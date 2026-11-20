@@ -19342,6 +19342,70 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Registering modules:** `increment.portfolio.program_impact`
 
+<span id="portfolio.replay.ambiguous_evidence"></span>
+
+### `portfolio.replay.ambiguous_evidence`
+
+**Cause and message:**
+
+<p>More than one set of facts could be used to replay {experiment_id!r}. Supply the exact facts the original rule used.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `experiment_id`
+
+**Registering modules:** `increment.portfolio.policy_replay`
+
+<span id="portfolio.replay.evidence_mismatch"></span>
+
+### `portfolio.replay.evidence_mismatch`
+
+**Cause and message:**
+
+<p>The archived score or guardrails for {experiment_id!r} do not match the original rule. Supply the facts the rule used at that decision.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `experiment_id`
+
+**Registering modules:** `increment.portfolio.policy_replay`
+
+<span id="portfolio.replay.recommendation_mismatch"></span>
+
+### `portfolio.replay.recommendation_mismatch`
+
+**Cause and message:**
+
+<p>The original rule does not reproduce the recorded recommendation for {experiment_id!r}. Check the pinned rule and facts, not the later ship decision.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `experiment_id`
+
+**Registering modules:** `increment.portfolio.policy_replay`
+
+<span id="portfolio.replay.rule_change_unsupported"></span>
+
+### `portfolio.replay.rule_change_unsupported`
+
+**Cause and message:**
+
+<p>Change only the cutoff and give a changed cutoff a new rule version. Keep the same rule name, score definition and guardrails.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** —
+
+**Registering modules:** `increment.portfolio.policy_replay`
+
 <span id="portfolio.roster.duplicate_experiment"></span>
 
 ### `portfolio.roster.duplicate_experiment`

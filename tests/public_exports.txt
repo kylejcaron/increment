@@ -288,7 +288,12 @@ ImpactProtocol: Bind the rollout question to its assigned groups and outcome win
 ImpactReport: Read estimated program impact or why it could not be estimated.
 IntegrityFinding: Record when a known experiment data or assignment problem became available.
 PortfolioExperiment: Declare one experiment in the eligible roster.
+ReplayReport: Read recommendation changes and unavailable comparisons for the full roster.
+ReplayRow: Read one experiment's recommendation under both cutoffs.
+ShipEvidence: Record the original score, guardrail results, and recommendation.
+ShipRule: Declare the score cutoff for recommending shipment.
 TerminalDecision: Record the experiment's final declaration under its registered rule.
+compare_ship_rules: Compare recommendations at two cutoffs using the original evidence.
 measure_impact: Measure a fixed-horizon difference between assigned groups.
 summarize_decisions: Count declared winners and actual launches by a date.
 
