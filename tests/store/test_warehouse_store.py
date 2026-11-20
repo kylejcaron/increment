@@ -799,10 +799,30 @@ def test_warehouse_reopen_of_an_unknown_manifest_version_refuses_with_code():
             assert error.value.code == "store.run.manifest_unsupported"
             assert dict(error.value.context) == {
                 "found": ("increment.run_manifest.v3",),
-                "supported": ("increment.run_manifest.v2",),
+                "supported": ("increment.run_manifest.v2", "increment.run_manifest.v4"),
             }
     finally:
         resolver.close()
+        backend.disconnect()
+
+
+@pytest.mark.integration
+def test_warehouse_reopens_joint_manifest_with_same_commitment():
+    backend = ibis.duckdb.connect()
+    experiment, reader = _analysis()
+    try:
+        joint = replace(
+            _warehouse_run(view_readout(experiment, reader)),
+            manifest_version=4,
+            joint_evidence_sha256="sha256:" + "1" * 64,
+        )
+        store = WarehouseResultsStore(backend)
+        store.put(joint)
+        restored = store.open_run(joint.experiment_id, joint.analysis_spec_hash, joint.run_id).run
+        assert restored.joint_evidence_sha256 == joint.joint_evidence_sha256
+        assert restored.manifest_hash == joint.manifest_hash
+    finally:
+        reader.close()
         backend.disconnect()
 
 

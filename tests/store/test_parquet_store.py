@@ -765,6 +765,38 @@ def _saved_run_path(tmp_path: Path) -> Path:
     return next(tmp_path.glob("*.parquet"))
 
 
+@pytest.mark.integration
+def test_joint_manifest_binds_paired_digest_on_reopen(tmp_path):
+    experiment, reader = _analysis()
+    try:
+        result = run_views(experiment, reader)
+    finally:
+        reader.close()
+    assert isinstance(result.run, Run)
+    pin = "sha256:" + "1" * 64
+    other_pin = "sha256:" + "2" * 64
+    joint = replace(result.run, manifest_version=4, joint_evidence_sha256=pin)
+    assert replace(joint, joint_evidence_sha256=other_pin).manifest_hash != joint.manifest_hash
+    store = ParquetResultsStore(tmp_path)
+    key = (joint.experiment_id, joint.analysis_spec_hash, joint.run_id)
+    store.put(joint)
+    restored = store.open_run(*key).run
+    assert restored.joint_evidence_sha256 == pin
+    assert restored.manifest_hash == joint.manifest_hash
+
+    path = next(tmp_path.glob("*.parquet"))
+    table = pq.read_table(path)
+    metadata = dict(table.schema.metadata or {})
+    manifest_key = b"increment.run_manifest.v4"
+    manifest = json.loads(metadata[manifest_key])
+    manifest["joint_evidence_sha256"] = other_pin
+    metadata[manifest_key] = json.dumps(manifest).encode()
+    pq.write_table(table.replace_schema_metadata(metadata), path)
+    with pytest.raises(CodedError) as error:
+        store.open_run(*key)
+    assert error.value.code == "store.run.corrupt"
+
+
 def _save_run_under_manifest_v3(tmp_path: Path) -> None:
     path = _saved_run_path(tmp_path)
     table = pq.read_table(path)
@@ -775,7 +807,7 @@ def _save_run_under_manifest_v3(tmp_path: Path) -> None:
 
 _UNSUPPORTED_MANIFEST_CONTEXT = {
     "found": ("increment.run_manifest.v3",),
-    "supported": ("increment.run_manifest.v2",),
+    "supported": ("increment.run_manifest.v2", "increment.run_manifest.v4"),
 }
 
 

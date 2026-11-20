@@ -5,7 +5,7 @@ import json
 import os
 import re
 import tempfile
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
 from typing import Any, NoReturn
@@ -27,16 +27,10 @@ from increment.store.types import (
     run_record_key,
 )
 
-
-def _read_manifest_v2(encoded: bytes) -> Any:
-    return json.loads(encoded)
-
-
 _MANIFEST_KEY_PREFIX = b"increment.run_manifest."
-# Readable saved-run manifests, by the schema-metadata key that holds each version.
-_MANIFEST_READERS: dict[bytes, Callable[[bytes], Any]] = {
-    b"increment.run_manifest.v2": _read_manifest_v2,
-}
+_LEGACY_MANIFEST_KEY = b"increment.run_manifest.v2"
+_JOINT_MANIFEST_KEY = b"increment.run_manifest.v4"
+_MANIFEST_VERSIONS = {_LEGACY_MANIFEST_KEY: (2, 3), _JOINT_MANIFEST_KEY: (4,)}
 # A format this release cannot read keeps its own code rather than reporting corruption.
 _UNSUPPORTED_FORMAT_CODES = frozenset(
     {
@@ -63,21 +57,60 @@ def _refuse_unreadable(run_id: str, exc: Exception) -> NoReturn:
     )
 
 
-def _decode_manifest(metadata: Mapping[bytes, bytes]) -> Any:
-    """Decode a saved run's manifest with the reader for its stored version.
-
-    A manifest only in versions this release cannot read refuses with
-    ``store.run.manifest_unsupported``; a record without one raises ``KeyError``.
-    """
-    version = next((key for key in _MANIFEST_READERS if key in metadata), None)
-    if version is None:
-        found = sorted(
-            key.decode(errors="replace") for key in metadata if key.startswith(_MANIFEST_KEY_PREFIX)
-        )
-        if found:
-            refuse_unsupported_run_manifest(found, [key.decode() for key in _MANIFEST_READERS])
+def _decode_manifest(metadata: Mapping[bytes, bytes]) -> dict[str, Any]:
+    """Select the stored format and validate the version before routing a record."""
+    keys = [key for key in metadata if key.startswith(_MANIFEST_KEY_PREFIX)]
+    if not keys:
         raise KeyError(_MANIFEST_KEY_PREFIX)
-    return _MANIFEST_READERS[version](metadata[version])
+    if not any(key in _MANIFEST_VERSIONS for key in keys):
+        refuse_unsupported_run_manifest(
+            sorted(key.decode(errors="replace") for key in keys),
+            [key.decode() for key in _MANIFEST_VERSIONS],
+        )
+    if len(keys) != 1:
+        raise ValueError("Multiple run manifest keys")
+    key = keys[0]
+    manifest = json.loads(metadata[key])
+    if (
+        not isinstance(manifest, dict)
+        or type(manifest.get("manifest_version")) is not int
+        or manifest["manifest_version"] not in _MANIFEST_VERSIONS[key]
+        or ("joint_evidence_sha256" in manifest) != (key == _JOINT_MANIFEST_KEY)
+        or (
+            key == _LEGACY_MANIFEST_KEY
+            and manifest["manifest_version"] == 2
+            and manifest.get("decision_plan") is not None
+        )
+    ):
+        raise ValueError("Run manifest does not match its schema key")
+    return manifest
+
+
+def _encode_manifest(run: Run) -> tuple[bytes, bytes]:
+    manifest = {
+        "experiment_id": run.experiment_id,
+        "run_id": run.run_id,
+        "analysis_spec_hash": run.analysis_spec_hash,
+        "execution_identity_hash": run.execution_identity_hash,
+        "registration_hash": run.registration_hash,
+        "source_content_digest": run.source_content_digest,
+        "source_content_digest_unavailable_reason": run.source_content_digest_unavailable_reason,
+        "artifact_manifest_sha256": run.artifact_manifest_sha256,
+        "artifact_relation_digests": [list(item) for item in run.artifact_relation_digests],
+        "scope_analysis_hashes": list(run.scope_analysis_hashes),
+        "cell_scope_hashes": [list(item) for item in run.cell_scope_hashes],
+        "expected_roster": [item.model_dump(mode="json") for item in run.expected_roster],
+        "captured_at": run.captured_at.isoformat(),
+        "committed_at": run.committed_at.isoformat(),
+        "manifest_version": run.manifest_version,
+        "decision_plan": None if run.decision_plan is None else run.decision_plan.to_payload(),
+        "manifest_hash": run._current_manifest_hash(),
+    }
+    key = _LEGACY_MANIFEST_KEY
+    if run.manifest_version == 4:
+        key = _JOINT_MANIFEST_KEY
+        manifest["joint_evidence_sha256"] = run.joint_evidence_sha256
+    return key, json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()
 
 
 def _read_manifest(metadata: Mapping[bytes, bytes] | None, *, run_id: str) -> dict[str, Any]:
@@ -133,31 +166,8 @@ class ParquetResultsStore:
             )
         table = AnalysisEnvelope(run.cells, run.metadata).to_arrow(include_capture_metadata=True)
         metadata = dict(table.schema.metadata or {})
-        metadata[b"increment.run_manifest.v2"] = json.dumps(
-            {
-                "experiment_id": run.experiment_id,
-                "run_id": run.run_id,
-                "analysis_spec_hash": run.analysis_spec_hash,
-                "execution_identity_hash": run.execution_identity_hash,
-                "registration_hash": run.registration_hash,
-                "source_content_digest": run.source_content_digest,
-                "source_content_digest_unavailable_reason": run.source_content_digest_unavailable_reason,
-                "artifact_manifest_sha256": run.artifact_manifest_sha256,
-                "artifact_relation_digests": [list(item) for item in run.artifact_relation_digests],
-                "scope_analysis_hashes": list(run.scope_analysis_hashes),
-                "cell_scope_hashes": [list(item) for item in run.cell_scope_hashes],
-                "expected_roster": [item.model_dump(mode="json") for item in run.expected_roster],
-                "captured_at": run.captured_at.isoformat(),
-                "committed_at": run.committed_at.isoformat(),
-                "manifest_version": run.manifest_version,
-                "decision_plan": (
-                    None if run.decision_plan is None else run.decision_plan.to_payload()
-                ),
-                "manifest_hash": run._current_manifest_hash(),
-            },
-            sort_keys=True,
-            separators=(",", ":"),
-        ).encode()
+        key, encoded_manifest = _encode_manifest(run)
+        metadata[key] = encoded_manifest
         table = table.replace_schema_metadata(metadata)
         target = self._path(run.experiment_id, run.analysis_spec_hash, run.run_id)
         fd, temporary = tempfile.mkstemp(dir=self.path, prefix=".run-")
@@ -211,6 +221,7 @@ class ParquetResultsStore:
             scope_analysis_hashes=tuple(manifest["scope_analysis_hashes"]),
             cell_scope_hashes=tuple(tuple(item) for item in manifest["cell_scope_hashes"]),
             manifest_version=manifest["manifest_version"],
+            joint_evidence_sha256=manifest.get("joint_evidence_sha256"),
             decision_plan=(
                 None
                 if manifest.get("decision_plan") is None

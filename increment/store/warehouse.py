@@ -1,11 +1,9 @@
 from __future__ import annotations
 
-import json
 import os
 import re
 import tempfile
 from pathlib import Path
-from typing import cast
 
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -20,6 +18,7 @@ from increment.kernel.program_refusals import refuse_store, refuse_unavailable_r
 from increment.store.parquet import (
     ParquetResultsStore,
     _decode_manifest,
+    _encode_manifest,
     _raise_unsupported_format,
 )
 from increment.store.types import (
@@ -115,31 +114,8 @@ class WarehouseResultsStore:
             )
         table = AnalysisEnvelope(run.cells, run.metadata).to_arrow(include_capture_metadata=True)
         metadata = dict(table.schema.metadata or {})
-        metadata[b"increment.run_manifest.v2"] = json.dumps(
-            {
-                "experiment_id": run.experiment_id,
-                "run_id": run.run_id,
-                "analysis_spec_hash": run.analysis_spec_hash,
-                "execution_identity_hash": run.execution_identity_hash,
-                "registration_hash": run.registration_hash,
-                "source_content_digest": run.source_content_digest,
-                "source_content_digest_unavailable_reason": run.source_content_digest_unavailable_reason,
-                "artifact_manifest_sha256": run.artifact_manifest_sha256,
-                "artifact_relation_digests": [list(item) for item in run.artifact_relation_digests],
-                "scope_analysis_hashes": list(run.scope_analysis_hashes),
-                "cell_scope_hashes": [list(item) for item in run.cell_scope_hashes],
-                "expected_roster": [item.model_dump(mode="json") for item in run.expected_roster],
-                "manifest_version": run.manifest_version,
-                "captured_at": run.captured_at.isoformat(),
-                "committed_at": run.committed_at.isoformat(),
-                "decision_plan": (
-                    None if run.decision_plan is None else run.decision_plan.to_payload()
-                ),
-                "manifest_hash": run._current_manifest_hash(),
-            },
-            sort_keys=True,
-            separators=(",", ":"),
-        ).encode()
+        key, encoded_manifest = _encode_manifest(run)
+        metadata[key] = encoded_manifest
         fd, temporary = tempfile.mkstemp(suffix=".parquet")
         os.close(fd)
         try:
@@ -207,18 +183,16 @@ class WarehouseResultsStore:
                 table=name,
                 error=type(exc).__name__,
             )
-        if not isinstance(manifest, dict):
-            refuse_store(
-                "store.run.corrupt",
-                "Warehouse run manifest must be an object",
-                table=name,
-            )
         experiment_id = manifest.get("experiment_id")
         analysis_spec_hash = manifest.get("analysis_spec_hash")
         run_id = manifest.get("run_id")
-        if not all(
-            isinstance(value, str) and value
-            for value in (experiment_id, analysis_spec_hash, run_id)
+        if (
+            not isinstance(experiment_id, str)
+            or not experiment_id
+            or not isinstance(analysis_spec_hash, str)
+            or not analysis_spec_hash
+            or not isinstance(run_id, str)
+            or not run_id
         ):
             refuse_store(
                 "store.run.corrupt",
@@ -231,7 +205,7 @@ class WarehouseResultsStore:
                 "Committed warehouse run routing coordinates do not match its table",
                 table=name,
             )
-        return cast(dict[str, object], manifest)
+        return manifest
 
     def _load_committed_name(self, name: str) -> Run:
         try:

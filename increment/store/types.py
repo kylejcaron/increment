@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from dataclasses import dataclass
 from dataclasses import field as dataclass_field
 from datetime import datetime
@@ -48,8 +49,25 @@ class Run:
     )
     decision_plan_unavailable_reason: str | None = None
     empty_selection_reason: str | None = None
+    joint_evidence_sha256: str | None = None
 
     def __post_init__(self) -> None:  # noqa: C901
+        if type(self.manifest_version) is not int or self.manifest_version not in (2, 3, 4):
+            refuse_store(
+                "store.run.corrupt",
+                "Run manifest version is invalid",
+                run_id=self.run_id,
+            )
+        pin = self.joint_evidence_sha256
+        if (self.manifest_version == 4) != (pin is not None) or (
+            pin is not None
+            and (not isinstance(pin, str) or re.fullmatch(r"sha256:[0-9a-f]{64}", pin) is None)
+        ):
+            refuse_store(
+                "store.run.corrupt",
+                "Run manifest does not have a valid paired evidence digest for its version",
+                run_id=self.run_id,
+            )
         for field in ("experiment_id", "run_id", "analysis_spec_hash", "execution_identity_hash"):
             if not getattr(self, field):
                 refuse_store(
@@ -297,6 +315,8 @@ class Run:
             payload["decision_plan"] = (
                 None if self.decision_plan is None else self.decision_plan.canonical_payload()
             )
+        if self.manifest_version == 4:
+            payload["joint_evidence_sha256"] = self.joint_evidence_sha256
         return "sha256:" + contract_hash(f"store_run_manifest_v{self.manifest_version}", payload)
 
 

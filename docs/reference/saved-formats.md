@@ -13,13 +13,13 @@ its release notes list each removal with its migration route.
 
 Applies to `ParquetResultsStore` and `WarehouseResultsStore`.
 
-**Writes**: `increment.run_manifest.v2`
+**Writes**: `increment.run_manifest.v2` for ordinary runs (inner version 2 or 3); `increment.run_manifest.v4` for runs saved with paired evidence (inner version 4).
 
 **Oldest readable**: `increment.run_manifest.v2`
 
-**Support window**: Version 2 only. Any other version refuses with `store.run.manifest_unsupported`; its context lists the versions `found` in the file and the versions this release reads (`supported`).
+**Support window**: Both keys above. The v4 run digest commits to the paired evidence digest. A missing digest, conflicting keys, or a mismatched inner version is corrupt. An unknown key refuses with `store.run.manifest_unsupported`; its context lists the keys `found` and those this release reads (`supported`).
 
-**Migration**: None needed: version 2 is the only version written so far.
+**Migration**: Ordinary runs read in place. A legacy run cannot verify a separate paired evidence file; that commitment must be made when the paired data and results are captured together.
 
 ## Result cells
 
