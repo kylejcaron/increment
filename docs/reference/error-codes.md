@@ -19198,6 +19198,150 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Registering modules:** `increment.portfolio.ledger`
 
+<span id="portfolio.impact.additive_interval_unavailable"></span>
+
+### `portfolio.impact.additive_interval_unavailable`
+
+**Cause and message:**
+
+<p>The randomized mean analysis did not return an additive interval.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** —
+
+**Registering modules:** `increment.portfolio.program_impact`
+
+<span id="portfolio.impact.comparator_mismatch"></span>
+
+### `portfolio.impact.comparator_mismatch`
+
+**Cause and message:**
+
+<p>The assigned conditions cannot answer {estimand!r}. Supply a bundle and its holdout, or two distinct decision policies for a policy comparison.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `estimand`
+
+**Registering modules:** `increment.portfolio.program_impact`
+
+<span id="portfolio.impact.duplicate_unit"></span>
+
+### `portfolio.impact.duplicate_unit`
+
+**Cause and message:**
+
+<p>Unit {unit_id!r} appears twice in the {records}. Supply one row per assigned unit.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `records`, `unit_id`
+
+**Registering modules:** `increment.portfolio.program_impact`
+
+<span id="portfolio.impact.invalid_window"></span>
+
+### `portfolio.impact.invalid_window`
+
+**Cause and message:**
+
+<p>Protocol {protocol_id!r} must be registered before the outcome window; set a later window end and assign every unit between registration and window start.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `protocol_id`
+
+**Registering modules:** `increment.portfolio.program_impact`
+
+<span id="portfolio.impact.measurement_mismatch"></span>
+
+### `portfolio.impact.measurement_mismatch`
+
+**Cause and message:**
+
+<p>Outcome for {unit_id!r} does not match the protocol and assigned units. Supply the outcome for one original assigned unit over that protocol&#x27;s window.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `unit_id`
+
+**Registering modules:** `increment.portfolio.program_impact`
+
+<span id="portfolio.impact.missing_arm"></span>
+
+### `portfolio.impact.missing_arm`
+
+**Cause and message:**
+
+<p>One of the two assigned groups has no units. Supply both groups&#x27; assignment records.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** —
+
+**Registering modules:** `increment.portfolio.program_impact`
+
+<span id="portfolio.impact.missing_outcomes"></span>
+
+### `portfolio.impact.missing_outcomes`
+
+**Cause and message:**
+
+<p>Some assigned units lack outcomes. Supply one measured outcome for every assigned unit.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** —
+
+**Registering modules:** `increment.portfolio.program_impact`
+
+<span id="portfolio.impact.missing_roster"></span>
+
+### `portfolio.impact.missing_roster`
+
+**Cause and message:**
+
+<p>No assigned units are recorded. Supply the original roster.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** —
+
+**Registering modules:** `increment.portfolio.program_impact`
+
+<span id="portfolio.impact.unsupported_design"></span>
+
+### `portfolio.impact.unsupported_design`
+
+**Cause and message:**
+
+<p>Impact measurement requires independent random assignment and no spillover between assigned units. Use a design that accounts for their dependence.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** —
+
+**Registering modules:** `increment.portfolio.program_impact`
+
 <span id="portfolio.roster.duplicate_experiment"></span>
 
 ### `portfolio.roster.duplicate_experiment`

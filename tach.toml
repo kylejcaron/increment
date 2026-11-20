@@ -67,7 +67,7 @@ depends_on = [
 [[modules]]
 path = "increment.portfolio"
 layer = "program"
-depends_on = ["increment.errors"]
+depends_on = ["increment", "increment.errors"]
 
 [[modules]]
 path = "increment._multiplicity"

@@ -281,9 +281,15 @@ DecisionRow: Read one experiment's declaration and observed deployment state.
 DecisionSummary: Read declared-win fractions and observed deployment counts.
 DeploymentEvent: Record an actual launch or confirmation of no launch through a date.
 ExperimentStop: Record that an experiment stopped before a final declaration.
+ImpactAssignment: Record a unit's original assigned group.
+ImpactCondition: Name the bundle, holdout, or policy assigned to a group.
+ImpactOutcome: Record an assigned unit's outcome for the protocol window.
+ImpactProtocol: Bind the rollout question to its assigned groups and outcome window.
+ImpactReport: Read estimated program impact or why it could not be estimated.
 IntegrityFinding: Record when a known experiment data or assignment problem became available.
 PortfolioExperiment: Declare one experiment in the eligible roster.
 TerminalDecision: Record the experiment's final declaration under its registered rule.
+measure_impact: Measure a fixed-horizon difference between assigned groups.
 summarize_decisions: Count declared winners and actual launches by a date.
 
 [increment.power]

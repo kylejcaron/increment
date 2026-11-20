@@ -1,4 +1,4 @@
-"""Account for experiment decisions and actual launches across a roster."""
+"""Report portfolio decisions and measure the impact of programs."""
 
 from increment.portfolio.ledger import (
     DecisionEvidence,
@@ -11,6 +11,14 @@ from increment.portfolio.ledger import (
     TerminalDecision,
     summarize_decisions,
 )
+from increment.portfolio.program_impact import (
+    ImpactAssignment,
+    ImpactCondition,
+    ImpactOutcome,
+    ImpactProtocol,
+    ImpactReport,
+    measure_impact,
+)
 
 __all__ = [
     "DecisionEvidence",
@@ -18,8 +26,14 @@ __all__ = [
     "DecisionSummary",
     "DeploymentEvent",
     "ExperimentStop",
+    "ImpactAssignment",
+    "ImpactCondition",
+    "ImpactOutcome",
+    "ImpactProtocol",
+    "ImpactReport",
     "IntegrityFinding",
     "PortfolioExperiment",
     "TerminalDecision",
+    "measure_impact",
     "summarize_decisions",
 ]

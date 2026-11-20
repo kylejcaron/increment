@@ -1,0 +1,149 @@
+"""Program effects use the original randomized populations and an additive scale."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from math import sqrt
+
+import pytest
+
+from increment import portfolio
+from increment.errors import IncrementWarning, InvalidRequestError
+
+_REGISTERED = datetime(2025, 1, 1, tzinfo=UTC)
+_START = datetime(2025, 2, 1, tzinfo=UTC)
+_END = datetime(2025, 3, 1, tzinfo=UTC)
+
+
+def _protocol(*, policy: bool = False) -> portfolio.ImpactProtocol:
+    return portfolio.ImpactProtocol(
+        protocol_id="winter-v1",
+        estimand="decision_policy_itt" if policy else "bundle_itt",
+        population="eligible markets" if policy else "eligible subscribers",
+        assignment_unit="market" if policy else "subscriber",
+        outcome="period order count",
+        outcome_unit="orders",
+        registered_at=_REGISTERED,
+        window_start=_START,
+        window_end=_END,
+        intervention=portfolio.ImpactCondition(
+            kind="ship_policy" if policy else "bundle", name="candidate", version="1"
+        ),
+        control=portfolio.ImpactCondition(
+            kind="ship_policy" if policy else "holdout", name="current", version="1"
+        ),
+        allocation_scheme="independent",
+        intervention_probability=0.5,
+        no_interference=True,
+        assignments=tuple(
+            portfolio.ImpactAssignment(
+                unit_id=f"assigned-{index}",
+                group="control" if index < 3 else "intervention",
+                assigned_at=_START,
+            )
+            for index in range(6)
+        ),
+    )
+
+
+def _outcomes(*values: float) -> tuple[portfolio.ImpactOutcome, ...]:
+    return tuple(
+        portfolio.ImpactOutcome(protocol_id="winter-v1", unit_id=f"assigned-{index}", value=value)
+        for index, value in enumerate(values)
+    )
+
+
+def _assert_welch_effect(report: portfolio.ImpactReport) -> None:
+    assert report.status == "estimated"
+    assert report.reason_code is None
+    assert report.effect == pytest.approx(2.0)
+    assert report.standard_error == pytest.approx(sqrt(8 / 3))
+    assert (report.lower, report.upper) == pytest.approx((-2.53391587105504, 6.53391587105504))
+    assert report.confidence_level == pytest.approx(0.95)
+
+
+def test_bundle_uses_original_assignments_and_welch_interval() -> None:
+    report = portfolio.measure_impact(_protocol(), reversed(_outcomes(8, 10, 12, 10, 12, 14)))
+    _assert_welch_effect(report)
+    assert (report.n_control, report.n_intervention, report.n_measured) == (3, 3, 6)
+
+
+def test_market_policy_interval_survives_zero_control_mean() -> None:
+    report = portfolio.measure_impact(_protocol(policy=True), _outcomes(-2, 0, 2, 0, 2, 4))
+    _assert_welch_effect(report)
+    assert report.estimand == "decision_policy_itt"
+    assert report.assignment_unit == "market"
+
+
+def test_bundle_holdout_cannot_identify_policy_effect() -> None:
+    protocol = _protocol().model_copy(update={"estimand": "decision_policy_itt"})
+    with pytest.raises(InvalidRequestError) as caught:
+        portfolio.measure_impact(protocol, ())
+    assert caught.value.code == "portfolio.impact.comparator_mismatch"
+
+
+@pytest.mark.parametrize(
+    "field,value", [("allocation_scheme", "quota"), ("no_interference", False)]
+)
+def test_dependence_outside_assigned_unit_contrast_refuses(field: str, value: object) -> None:
+    protocol = _protocol().model_copy(update={field: value})
+    with pytest.raises(InvalidRequestError) as caught:
+        portfolio.measure_impact(protocol, ())
+    assert caught.value.code == "portfolio.impact.unsupported_design"
+
+
+def test_assignment_after_outcome_window_starts_refuses() -> None:
+    protocol = _protocol()
+    late = protocol.assignments[0].model_copy(update={"assigned_at": _END})
+    protocol = protocol.model_copy(update={"assignments": (late, *protocol.assignments[1:])})
+    with pytest.raises(InvalidRequestError) as caught:
+        portfolio.measure_impact(protocol, ())
+    assert caught.value.code == "portfolio.impact.invalid_window"
+
+
+@pytest.mark.parametrize("binding", ["unit_id", "protocol_id"])
+def test_outcome_at_wrong_grain_or_for_wrong_protocol_refuses(binding: str) -> None:
+    outcome = _outcomes(1)[0].model_copy(update={binding: "unmatched"})
+    with pytest.raises(InvalidRequestError) as caught:
+        portfolio.measure_impact(_protocol(policy=True), (outcome,))
+    assert caught.value.code == "portfolio.impact.measurement_mismatch"
+
+
+@pytest.mark.parametrize("duplicate", ["assignment", "measurement"])
+def test_repeated_units_refuse_before_weighting(duplicate: str) -> None:
+    protocol = _protocol()
+    outcomes = _outcomes(8, 10, 12, 10, 12, 14)
+    if duplicate == "assignment":
+        protocol = protocol.model_copy(
+            update={"assignments": (*protocol.assignments, protocol.assignments[0])}
+        )
+    else:
+        outcomes = (*outcomes, outcomes[0])
+    with pytest.raises(InvalidRequestError) as caught:
+        portfolio.measure_impact(protocol, outcomes)
+    assert caught.value.code == "portfolio.impact.duplicate_unit"
+
+
+@pytest.mark.parametrize(
+    "assigned,measured,reason",
+    [(0, 0, "missing_roster"), (3, 3, "missing_arm"), (6, 5, "missing_outcomes")],
+)
+def test_incomplete_assigned_evidence_does_not_report_complete_case_effect(
+    assigned: int, measured: int, reason: str
+) -> None:
+    protocol = _protocol()
+    protocol = protocol.model_copy(update={"assignments": protocol.assignments[:assigned]})
+    report = portfolio.measure_impact(protocol, _outcomes(8, 10, 12, 10, 12, 14)[:measured])
+    assert report.status == "not_identified"
+    assert report.reason_code == f"portfolio.impact.{reason}"
+    assert report.n_control + report.n_intervention == assigned
+    assert report.n_measured == measured
+    assert (report.effect, report.standard_error, report.lower, report.upper) == (None,) * 4
+
+
+def test_degenerate_complete_arms_preserve_numeric_unavailability() -> None:
+    with pytest.warns(IncrementWarning):
+        report = portfolio.measure_impact(_protocol(), _outcomes(2, 2, 2, 4, 4, 4))
+    assert report.status == "unavailable"
+    assert report.reason_code == "estimation.engine.lift_guard"
+    assert (report.effect, report.standard_error, report.lower, report.upper) == (None,) * 4
