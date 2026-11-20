@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from math import fsum
+from math import copysign, fsum, isfinite, sqrt
+from sys import float_info
 
 import numpy as np
 from numpy.typing import NDArray
@@ -18,6 +19,22 @@ _PAIRING = RefusalSpec(
 )
 
 _Array = NDArray[np.float64]
+_Scatter = tuple[float, float, float]
+
+
+def _checked_scatter(scatter: _Scatter) -> _Scatter:
+    xx, xy, yy = scatter
+    if not all(map(isfinite, scatter)) or min(xx, yy) < 0:
+        refuse(_PAIRING, reason="the centered arm scatter is outside numeric range")
+    # Avoid overflow or underflow from multiplying the two variances first.
+    bound = xx if xx == yy else sqrt(xx) * sqrt(yy)
+    cross = abs(xy)
+    if cross <= bound:
+        return scatter
+    if cross - bound > 4 * float_info.epsilon * bound:
+        refuse(_PAIRING, reason="the paired arm covariance is not positive semidefinite")
+    # A rank-one block may cross the boundary by a few rounding units.
+    return xx, copysign(bound, xy), yy
 
 
 @dataclass(frozen=True, slots=True)
@@ -25,11 +42,16 @@ class _PairedArm:
     count: int
     reference: tuple[float, float]
     offset: tuple[float, float]
-    scatter: tuple[float, float, float]  # xx, xy, yy
+    scatter: _Scatter
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "scatter", _checked_scatter(self.scatter))
 
     def mean_covariance(self) -> _Array:
         xx, xy, yy = self.scatter
-        return np.array(((xx, xy), (xy, yy))) / (self.count * (self.count - 1))
+        denominator = self.count * (self.count - 1)
+        vx, cov, vy = _checked_scatter((xx / denominator, xy / denominator, yy / denominator))
+        return np.array(((vx, cov), (cov, vy)))
 
 
 def joint_contrasts(

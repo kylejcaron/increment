@@ -72,6 +72,28 @@ def test_matching_marginal_arm_counts_do_not_establish_paired_rows(backend, prob
     assert refused.value.code == "portfolio.joint.incomplete_pairing"
 
 
+def test_unrepresentable_scatter_cannot_claim_zero_variance_with_nonzero_covariance(backend):
+    unit = 2.0**-538
+    relation = ibis.memtable(
+        {
+            "id": list(range(4)),
+            "arm": ["C", "C", "A", "A"],
+            "x": [unit, -unit, 0.0, 0.0],
+            "y": [3 * unit, -3 * unit, 0.0, 0.0],
+        }
+    )
+    with pytest.raises(CapabilityError) as caught:
+        read_joint_moments(
+            relation,
+            backend.to_pyarrow,
+            unit="id",
+            arm="arm",
+            outcomes=("x", "y"),
+            assigned_counts={"C": 2, "A": 2},
+        )
+    assert caught.value.code == "portfolio.joint.incomplete_pairing"
+
+
 def test_common_outcome_offset_does_not_round_away_the_arm_contrast(backend):
     origin = float(2**52)
     relation = ibis.memtable(

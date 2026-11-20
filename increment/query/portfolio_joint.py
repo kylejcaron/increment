@@ -88,8 +88,6 @@ def read_joint_moments(
         dx, dy = sx / n, sy / n
         # First residual moments need not sum to zero around the rounded reference.
         scatter = (xx - dx * sx, xy - dx * sy, yy - dy * sy)
-        if not all(map(isfinite, scatter)) or min(scatter[0], scatter[2]) < 0:
-            refuse(_PAIRING, reason="the centered arm scatter is outside numeric range")
         result[row["arm"]] = _PairedArm(n, (mx, my), (dx, dy), scatter)
     return result
 
