@@ -69,6 +69,7 @@ namespace:
   artifact publication, integrity verification, and saving and reopening runs;
 - `increment.dashboard`, `increment.tables`, and `increment.simulate` for
   presentation and synthetic data;
+- `increment.portfolio` for reporting declared experiment decisions and observed launches;
 - `increment.errors` for errors and warnings callers catch;
 - `increment.query` for `build_panel_for_metric`, `panel_sql`, and `summary_sql`.
   Each operates on an `(experiment, reader)` pair; SQL previews preserve
@@ -150,6 +151,11 @@ numerical corrections in release notes; compatibility does not preserve wrong
 values.
 
 ### Current changes
+
+- `increment.portfolio.summarize_decisions` counts declared winners among all
+  eligible and among completed experiments at a chosen cutoff. It reports
+  observed launches separately and retains stopped, missing and inconclusive
+  experiments. See [counting declared wins and launches](guides/portfolio-decisions.md).
 
 - `increment.estimators.RelativeLiftPrior` explicitly declares a Normal,
   zero-centered Student-t, or Normal-mixture distribution on fractional
@@ -1634,6 +1640,16 @@ codes = {w.message.code for w in caught if isinstance(w.message, IncrementWarnin
 ::: increment.errors.IncrementDeprecationWarning
 
 ::: increment.errors.UnverifiedWarehouseWarning
+
+## Portfolio decisions
+
+Use [the portfolio decision guide](guides/portfolio-decisions.md) to build an
+as-of report from registration, decision and deployment records. This path
+does not rerun an experiment or decide whether to launch.
+
+::: increment.portfolio.summarize_decisions
+
+::: increment.portfolio.DecisionSummary
 
 ## Results (`increment.results`)
 

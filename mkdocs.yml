@@ -84,6 +84,7 @@ nav:
       - A/B Testing Dashboard: guides/dashboard.md
       - Registered Sequential Inference: guides/sequential-inference.md
       - Priors and Bayesian Decisions: guides/priors-and-decisions.md
+      - Portfolio Decisions: guides/portfolio-decisions.md
       - Multiplicity: guides/multiplicity.md
       - Quantile Metrics: guides/quantile-metrics.md
       - Heterogeneity and Rollout: guides/heterogeneity-and-rollout.md

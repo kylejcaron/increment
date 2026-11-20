@@ -1,0 +1,85 @@
+# Count declared wins and observed launches
+
+Use `summarize_decisions` to answer two different questions by a cutoff: how many eligible experiments were declared winners, and how many actually launched? Start from your **complete eligible experiment list**, not from the results you've received or the features you've shipped.
+
+## Build a report
+
+Use the organization's registration, decision and deployment records. For each record, distinguish when it happened from when it was first available. Use times with a UTC offset. The cutoff includes observations available at that instant.
+
+```python
+from datetime import UTC, datetime
+
+from increment.portfolio import (
+    DeploymentEvent,
+    ExperimentStop,
+    PortfolioExperiment,
+    TerminalDecision,
+    summarize_decisions,
+)
+
+
+def at(day):
+    return datetime(2026, 1, day, tzinfo=UTC)
+
+
+registration = dict(
+    intervention_class="checkout",
+    registered_at=at(1),
+    registration_available_at=at(1),
+    rule_id="checkout-decision",
+    rule_version="1",
+)
+rule = dict(
+    occurred_at=at(3),
+    available_at=at(3),
+    rule_id="checkout-decision",
+    rule_version="1",
+)
+roster = (
+    PortfolioExperiment(
+        experiment_id="express-checkout",
+        decisions=(TerminalDecision(outcome="win", **rule),),
+        **registration,
+    ),
+    PortfolioExperiment(
+        experiment_id="payment-copy",
+        decisions=(TerminalDecision(outcome="loss", **rule),),
+        deployments=(DeploymentEvent(occurred_at=at(4), available_at=at(4), launched=True),),
+        **registration,
+    ),
+    PortfolioExperiment(
+        experiment_id="saved-address",
+        decisions=(TerminalDecision(outcome="inconclusive", **rule),),
+        **registration,
+    ),
+    PortfolioExperiment(
+        experiment_id="delivery-preview",
+        stops=(ExperimentStop(occurred_at=at(2), available_at=at(2), reason="cancelled"),),
+        **registration,
+    ),
+    PortfolioExperiment(experiment_id="discount-entry", **registration),
+)
+report = summarize_decisions(roster, as_of=at(4))
+print(f"Declared winners among eligible: {report.observed_win_fraction:.0%}")
+print(f"Declared winners among completed: {report.completed_win_fraction:.1%}")
+print(f"Observed launches: {report.n_launched}")
+```
+
+<!-- output -->
+```text
+Declared winners among eligible: 20%
+Declared winners among completed: 33.3%
+Observed launches: 1
+```
+
+There is one declared winner among five eligible experiments. Three have a final declaration (`win`, `loss`, or `inconclusive`). The stopped and missing experiments stay in the first denominator, not the second. A zero denominator gives `None` and a reason, not a zero win rate. Neither fraction estimates how often a new idea truly works.
+
+Only `payment-copy` has a launch observation in this example. Unknown deployment does not mean “not launched.” To confirm no launch through the cutoff, supply `DeploymentEvent(launched=False, ...)` from a source that covers that instant; an older confirmation is retained in the row but leaves deployment unknown. A documented `IntegrityFinding` appears once it is available and does not rewrite the original declaration.
+
+Inspect the experiment-level facts in `report.rows`. To save the report locally, write `report.model_dump_json(indent=2)` to a file. Save your source records separately to recompute the report at another cutoff.
+
+## Check a declaration against saved results
+
+An experiment-level declaration may refer to the material used to make the decision. Attach it as `DecisionEvidence` only if it belongs to that experiment and was already available at decision time. The report checks these two facts using the supplied record; it does not verify the contents of an external reference. A declaration without an attachment is still counted.
+
+For native family results, select the exact event the organization recorded from `DecisionLog.events`; don't select the latest look in hindsight. Append that event to a new in-memory `DecisionLog()` and call `replay(resolve, registration)` with the original registration and a resolver that opens the expected saved run. Replay checks the run and the original family outcome before you record its digest, family ID, run ID and the archive's first availability time. Family rejection does not by itself declare an experiment a winner. See [saving and replaying analysis evidence](../reference/artifacts-and-replay.md).
