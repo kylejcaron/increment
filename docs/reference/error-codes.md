@@ -19342,6 +19342,22 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Registering modules:** `increment.portfolio.program_impact`
 
+<span id="portfolio.joint.incomplete_pairing"></span>
+
+### `portfolio.joint.incomplete_pairing`
+
+**Cause and message:**
+
+<p>Joint effects require both outcomes on each assigned unit: {reason}.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `CapabilityError`
+
+**Context keys:** `reason`
+
+**Registering modules:** `increment.query.portfolio_joint`
+
 <span id="portfolio.replay.ambiguous_evidence"></span>
 
 ### `portfolio.replay.ambiguous_evidence`

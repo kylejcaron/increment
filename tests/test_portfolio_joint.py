@@ -1,0 +1,185 @@
+"""One captured relation retains paired outcome and shared-control uncertainty."""
+
+from datetime import datetime
+from math import sqrt
+
+import ibis
+import numpy as np
+import pytest
+
+from increment.builders import _bind_definitions
+from increment.errors import CapabilityError
+from increment.estimation.portfolio_joint import _joint_contrasts
+from increment.query.portfolio_joint import _capture_definition_joint, _read_joint_moments
+
+pytestmark = pytest.mark.integration
+
+
+@pytest.fixture
+def backend():
+    connection = ibis.duckdb.connect()
+    try:
+        yield connection
+    finally:
+        connection.disconnect()
+
+
+def _relation(*, reverse_pairing=False, duplicate=False, missing=False):
+    h1 = np.array([1, 1, -1, -1]) / 2
+    h2 = np.array([1, -1, 1, -1]) / 2
+    x = sqrt(48) * h1
+    y = sqrt(3) * h1 + sqrt(105) * h2
+    unit = list(range(12))
+    if duplicate:
+        unit[4] = unit[0]
+    x_values = [*x, *([2.0] * 4), *([-1.0] * 4)]
+    yc = y[[2, 3, 0, 1]] if reverse_pairing else y
+    y_values = [*yc, *([3.0] * 4), *([1.0] * 4)]
+    if missing:
+        y_values[4] = None
+    return ibis.memtable(
+        {"id": unit, "arm": ["C"] * 4 + ["A"] * 4 + ["B"] * 4, "x": x_values, "y": y_values}
+    )
+
+
+def _capture(connection, relation):
+    return _read_joint_moments(
+        relation,
+        connection.to_pyarrow,
+        unit="id",
+        arm="arm",
+        outcomes=("x", "y"),
+        assigned_counts={"C": 4, "A": 4, "B": 4},
+    )
+
+
+def test_pairing_changes_cross_covariance_without_changing_marginals(backend):
+    for reverse, sign in ((False, 1.0), (True, -1.0)):
+        moments = _capture(backend, _relation(reverse_pairing=reverse))
+        effects, covariance = _joint_contrasts(moments, control="C", alternatives=("A", "B"))
+        # Treatment units are constant, so every covariance block is the shared control.
+        block = np.array([[4.0, sign], [sign, 9.0]])
+        np.testing.assert_allclose(effects, [[2.0, 3.0], [-1.0, 1.0]], atol=1e-12)
+        np.testing.assert_allclose(covariance, np.tile(block, (2, 2)), atol=1e-12)
+
+
+@pytest.mark.parametrize("problem", ["duplicate", "missing"])
+def test_matching_marginal_arm_counts_do_not_establish_paired_rows(backend, problem):
+    with pytest.raises(CapabilityError) as refused:
+        _capture(backend, _relation(**{problem: True}))
+    assert refused.value.code == "portfolio.joint.incomplete_pairing"
+
+
+def test_common_outcome_offset_does_not_round_away_the_arm_contrast(backend):
+    origin = float(2**52)
+    relation = ibis.memtable(
+        {
+            "id": list(range(8)),
+            "arm": ["C"] * 4 + ["A"] * 4,
+            "x": [origin + i for i in (0, 0, 0, 1, 1, 1, 1, 2)],
+            "y": [origin + i for i in (0, 0, 0, 1, 0, 0, 1, 1)],
+        }
+    )
+    moments = _read_joint_moments(
+        relation,
+        backend.to_pyarrow,
+        unit="id",
+        arm="arm",
+        outcomes=("x", "y"),
+        assigned_counts={"A": 4, "C": 4},
+    )
+    points, covariance = _joint_contrasts(moments, control="C", alternatives=("A",))
+    np.testing.assert_allclose(points, [[1.0, 0.25]], atol=1e-12)
+    np.testing.assert_allclose(covariance, [[1 / 8, 5 / 48], [5 / 48, 7 / 48]], atol=1e-12)
+
+
+@pytest.mark.parametrize("sign", (1, -1))
+def test_fractional_arm_means_keep_their_difference_at_large_offsets(backend, sign):
+    origin = float(2**52)
+    # Centered arm means 3/5 and 7/5 both round to origin + 1 in original units.
+    control = [0] * 2 + [1] * 3
+    treatment = [1] * 3 + [2] * 2
+    outcome = [sign * (origin + value) for value in (*control, *treatment)]
+    moments = _read_joint_moments(
+        ibis.memtable(
+            {"id": list(range(10)), "arm": ["C"] * 5 + ["A"] * 5, "x": outcome, "y": outcome}
+        ),
+        backend.to_pyarrow,
+        unit="id",
+        arm="arm",
+        outcomes=("x", "y"),
+        assigned_counts={"A": 5, "C": 5},
+    )
+    points, covariance = _joint_contrasts(moments, control="C", alternatives=("A",))
+    np.testing.assert_allclose(points, [[sign * 0.8, sign * 0.8]], atol=1e-12)
+    # Each sample variance is .3; variance of each arm mean is .3 / 5.
+    np.testing.assert_allclose(covariance, np.full((2, 2), 0.12), atol=1e-12)
+
+
+def test_definitions_capture_joint_metrics_from_one_pinned_snapshot(backend, tmp_path):
+    definitions = tmp_path / "paired.yaml"
+    definitions.write_text(
+        """
+fact_sources:
+  - name: outcomes
+    sql: >-
+      SELECT *, 'outcome_x' AS event FROM outcome_events
+      UNION ALL
+      SELECT *, 'outcome_y' AS event FROM outcome_events
+    timestamp_column: ts
+    entities: [unit_id]
+    facts:
+      - {name: outcome_x, column: x}
+      - {name: outcome_y, column: y}
+exposures:
+  - name: enrollment
+    sql: SELECT unit_id, ts, group_id FROM assigned
+metrics:
+  - {name: quality, type: mean, entity: unit_id, fact: outcome_x, aggregation: sum, window_days: 7}
+  - {name: spend, type: mean, entity: unit_id, fact: outcome_y, aggregation: sum, window_days: 7}
+experiments:
+  - name: paired
+    exposure: enrollment
+    unit: unit_id
+    start: 2025-01-01T00:00:00
+    end: 2025-01-09T00:00:00
+    control_group: C
+    allocation_scheme: independent
+    allocation: {C: 0.5, A: 0.5}
+    plan: {secondaries: [quality, spend]}
+"""
+    )
+    backend.create_table(
+        "assigned",
+        obj=ibis.memtable(
+            {
+                "unit_id": list(range(8)),
+                "ts": [datetime(2025, 1, 1, 9)] * 8,
+                "group_id": ["C"] * 4 + ["A"] * 4,
+            }
+        ),
+    )
+    outcomes = {
+        "unit_id": [*range(8), 0],
+        "ts": [datetime(2025, 1, 2, 9)] * 8 + [datetime(2025, 1, 10, 9)],
+        "x": [1.0, 1.0, 3.0, 3.0, 4.0, 4.0, 4.0, 4.0, 0.0],
+        "y": [2.0, 2.0, 6.0, 6.0, 5.0, 5.0, 5.0, 5.0, 0.0],
+    }
+    backend.create_table("outcome_events", obj=ibis.memtable(outcomes))
+    source = _bind_definitions("paired", definitions, backend).source
+    try:
+        with source.readout_snapshot(
+            metrics=source.context.metrics, population="assigned"
+        ) as pinned:
+            # Reverse the pairing live while holding the original warehouse snapshot.
+            backend.raw_sql(
+                "UPDATE outcome_events SET y = 8 - y WHERE unit_id < 4 AND ts < '2025-01-09'"
+            )
+            held = _capture_definition_joint(pinned, objectives=("quality", "spend"))
+        live = _capture_definition_joint(source, objectives=("quality", "spend"))
+    finally:
+        source.close()
+    for moments, cross in ((held, 2 / 3), (live, -2 / 3)):
+        points, covariance = _joint_contrasts(moments, control="C", alternatives=("A",))
+        np.testing.assert_allclose(points, [[2, 1]])
+        assert covariance[0, 1] == pytest.approx(cross)
