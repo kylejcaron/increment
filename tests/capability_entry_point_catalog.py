@@ -570,14 +570,7 @@ _INGRESS_ROWS: tuple[EntryRow, ...] = (
     _row(
         "observed-frontier",
         "Observed trade-offs between two mean effects",
-        {
-            ingress: (
-                _consumer("observed_frontier", S)
-                if ingress == S
-                else _unmeasured("No direct consumer check for this entry point."),
-            )
-            for ingress in INGRESSES
-        },
+        {ingress: (_consumer("observed_frontier", ingress),) for ingress in INGRESSES},
     ),
     _row(
         "shared-capture-exploratory",

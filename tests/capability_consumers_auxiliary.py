@@ -447,14 +447,33 @@ for _key, _operation, _evidence in _TRIGGER_READS:
 CONSUMER_CONTRACTS: tuple[ConsumerContract, ...] = (
     ConsumerContract(
         "observed_frontier",
-        (
+        tuple(
             _expectation(
-                "from_unit_summary",
+                ingress,
                 "observed_frontier()",
-                "from_unit_summary",
+                ingress,
                 "one whole-window randomized readout of two unadjusted additive mean effects",
                 "supported",
-                "tests.portfolio.test_frontier::test_lower_is_better_and_one_strict_improvement_dominates_at_inclusive_bound",
+                "tests.portfolio.test_frontier::test_matched_readouts_produce_the_same_observed_frontier",
+            )
+            for ingress in (
+                "from_definitions",
+                "from_unit_day_artifact",
+                "from_unit_summary",
+                "from_unit_panel",
+                "from_moments",
+            )
+        )
+        + (
+            _expectation(
+                "from_switchback_panel",
+                "observed_frontier()",
+                "from_switchback_panel",
+                "switchback readout instead of separately assigned arms",
+                "refused",
+                "tests.portfolio.test_frontier::test_switchback_contrasts_do_not_supply_parallel_arm_frontier_points",
+                codes=("portfolio.frontier.run_unsupported",),
+                reason="A switchback readout does not estimate effects between separately assigned arms.",
             ),
         ),
     ),

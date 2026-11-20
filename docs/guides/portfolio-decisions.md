@@ -175,7 +175,11 @@ With `observed_frontier`, compare two mean effects for the same assigned
 population after the experiment finishes. Use a whole-window, fixed-time
 readout without variance reduction or winsorization, with units randomized
 independently of any cluster and with one or two alternatives to the control.
-The example uses `from_frame(shape="summary")` with one row per assigned unit.
+
+You can use a native result from definitions, a unit-day artifact, a unit
+summary, a unit panel, or saved moments that retain those mean effects and
+their assigned population. Switchback contrasts compare a different design
+and cannot be used here. The example uses `from_frame(shape="summary")`.
 
 ```python
 import pyarrow as pa
@@ -226,6 +230,10 @@ The guardrail accepts latency changes of −3 ms or lower, including exactly
 −3 ms. Both alternatives satisfy it. Neither is at least as good on both
 metrics and better on at least one: `express` gained more orders, but `economy`
 reduced latency more.
+
+When the native row describes only units with recorded outcomes, the report
+shows the estimate and the row's `population` note but does not use that
+estimate to determine feasibility or dominance for all assigned units.
 
 If a missing effect prevents the comparison, its value and the unresolved
 status stay `None`. Inspect the affected point's `reason` for the error code

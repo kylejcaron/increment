@@ -11,7 +11,8 @@ import pytest
 from increment import MetricSpec, Randomized, from_frame, run
 from increment.errors import InvalidRequestError
 from increment.portfolio import FrontierGuardrail, FrontierObjective, observed_frontier
-from tests.capability_consumers_auxiliary import assert_support
+from tests.capability_consumers_auxiliary import assert_refusal, assert_support
+from tests.parity_harness.cases import PARITY_CASES, _close_parity_binding
 
 if TYPE_CHECKING:
     from increment import RunResult
@@ -26,6 +27,7 @@ def _run(
     *alternatives: tuple[float, float | None],
     latency_type: Literal["mean", "conversion"] = "mean",
     clustered: bool = False,
+    missing_latency: tuple[str, int] | None = None,
 ) -> RunResult:
     arms = ("current", "express", "economy", "extra")[: len(alternatives) + 1]
     shifts = ((0.0, 0.0), *alternatives)
@@ -33,7 +35,11 @@ def _run(
     latency = (
         [bool(i % 2) for _ in arms for i in range(size)]
         if latency_type == "conversion"
-        else [None if shift is None else 20 + shift + i for _, shift in shifts for i in range(size)]
+        else [
+            None if shift is None or (arm, i) == missing_latency else 20 + shift + i
+            for arm, (_, shift) in zip(arms, shifts, strict=True)
+            for i in range(size)
+        ]
     )
     frame = pa.table(
         {
@@ -60,7 +66,7 @@ def _run(
             MetricSpec(
                 name="latency",
                 type=latency_type,
-                missing="skip" if any(shift is None for _, shift in shifts) else "error",
+                missing="skip" if None in latency else "error",
                 preferred_direction="decrease",
             ),
         ],
@@ -75,7 +81,6 @@ def test_lower_is_better_and_one_strict_improvement_dominates_at_inclusive_bound
         objectives=_OBJECTIVES,
         guardrails=(FrontierGuardrail(metric="latency", bound=-1.0),),
     )
-    assert_support("observed_frontier", "from_unit_summary", report)
     options = {option.arm: option for option in report.options}
     assert report.control == "current"
     assert report.run_id == effects.run.run_id
@@ -113,9 +118,9 @@ def test_tied_points_and_a_tradeoff_do_not_dominate_each_other() -> None:
     assert options["economy"].nondominated is True
 
 
-@pytest.mark.parametrize("peer_orders,expected", [(2.0, None), (1.0, True), (-1.0, True)])
-def test_incomplete_peer_blocks_membership_only_if_it_could_dominate(
-    peer_orders: float, expected: bool | None
+@pytest.mark.parametrize("peer_orders", [2.0, -1.0])
+def test_missing_effect_keeps_its_source_reason_even_when_other_axis_sets_feasibility(
+    peer_orders: float,
 ) -> None:
     effects = _run((2.0, -1.0), (peer_orders, None))
     report = observed_frontier(
@@ -124,8 +129,7 @@ def test_incomplete_peer_blocks_membership_only_if_it_could_dominate(
         guardrails=(FrontierGuardrail(metric="orders", bound=0.0),),
     )
     options = {option.arm: option for option in report.options}
-    assert options["current"].nondominated is False
-    assert options["express"].nondominated is expected
+    assert options["express"].nondominated is None
     incomplete = options["economy"]
     assert incomplete.feasible is (peer_orders >= 0)
     assert incomplete.nondominated is (None if peer_orders >= 0 else False)
@@ -147,6 +151,22 @@ def test_incomplete_guardrail_is_not_a_failed_guardrail() -> None:
     options = {option.arm: option for option in report.options}
     assert options["economy"].feasible is None
     assert options["express"].nondominated is None
+
+
+def test_partly_observed_outcome_is_shown_but_cannot_set_assigned_feasibility() -> None:
+    effects = _run((2.0, -1.0), missing_latency=("express", 0))
+    report = observed_frontier(
+        effects,
+        objectives=_OBJECTIVES,
+        guardrails=(FrontierGuardrail(metric="latency", bound=0.0),),
+    )
+    express = next(option for option in report.options if option.arm == "express")
+    latency = express.points[1]
+    assert latency.effect == pytest.approx(-0.5)
+    assert express.feasible is None
+    assert express.nondominated is None
+    native = next(cell for cell in effects.cells if cell.identity == latency.identity)
+    assert latency.population == native.retained_row().population
 
 
 def test_cells_from_another_run_do_not_replace_native_effects() -> None:
@@ -174,3 +194,62 @@ def test_frontier_refuses_effects_outside_the_supported_run(unsupported: str) ->
         if unsupported == "arm_count"
         else "portfolio.frontier.run_unsupported"
     )
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "ingress",
+    [
+        "from_definitions",
+        "from_unit_day_artifact",
+        "from_unit_summary",
+        "from_unit_panel",
+        "from_moments",
+    ],
+)
+def test_matched_readouts_produce_the_same_observed_frontier(ingress: str) -> None:
+    case = next(
+        case for case in PARITY_CASES if case.id == "multiplicity_primary_secondaries_guardrail"
+    )
+    binding = case.build[ingress]()
+    try:
+        effects = run(*binding)
+    finally:
+        _close_parity_binding(binding)
+    report = observed_frontier(
+        effects,
+        objectives=(
+            FrontierObjective(metric="revenue", direction="increase"),
+            FrontierObjective(metric="latency", direction="decrease"),
+        ),
+        guardrails=(FrontierGuardrail(metric="latency", bound=-2.0),),
+    )
+    assert {
+        option.arm: (option.feasible, option.nondominated, option.dominated_by)
+        for option in report.options
+    } == {
+        "control": (False, False, ()),
+        "treatment_a": (True, True, ()),
+        "treatment_b": (True, False, ("treatment_a",)),
+    }
+    oracle = {"control": (0.0, 0.0), "treatment_a": (3.9, -5.0), "treatment_b": (1.2875, -2.0)}
+    source = {
+        (cell.identity.key.metric, cell.identity.key.group_id): cell.identity
+        for cell in effects.cells
+    }
+    for option in report.options:
+        assert [point.effect for point in option.points] == pytest.approx(oracle[option.arm])
+        for point in option.points:
+            assert point.reason is None
+            assert point.population is None
+            assert point.identity == source.get((point.objective.metric, option.arm))
+    assert report.probability_reason_code == "joint_evidence_missing"
+    assert_support("observed_frontier", ingress, report)
+
+
+def test_switchback_contrasts_do_not_supply_parallel_arm_frontier_points() -> None:
+    case = next(case for case in PARITY_CASES if case.id == "audit-switchback-neighboring-integers")
+    effects = run(*case.build["from_switchback_panel"]())
+    with pytest.raises(InvalidRequestError) as caught:
+        observed_frontier(effects, objectives=_OBJECTIVES)
+    assert_refusal("observed_frontier", "from_switchback_panel", caught.value, stage="read")

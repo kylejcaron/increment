@@ -29,7 +29,7 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 
 | Capability | Unit summary | Unit panel | Switchback panel | Definitions | Unit-day artifact | Portable moments |
 |---|---|---|---|---|---|---|
-| Observed trade-offs between two mean effects | [supported (conditional)](#capability-ingresses-observed-frontier-from_unit_summary) | [not measured](#capability-ingresses-observed-frontier-from_unit_panel) | [not measured](#capability-ingresses-observed-frontier-from_switchback_panel) | [not measured](#capability-ingresses-observed-frontier-from_definitions) | [not measured](#capability-ingresses-observed-frontier-from_unit_day_artifact) | [not measured](#capability-ingresses-observed-frontier-from_moments) |
+| Observed trade-offs between two mean effects | [supported (conditional)](#capability-ingresses-observed-frontier-from_unit_summary) | [supported (conditional)](#capability-ingresses-observed-frontier-from_unit_panel) | [refused (conditional)](#capability-ingresses-observed-frontier-from_switchback_panel) | [supported (conditional)](#capability-ingresses-observed-frontier-from_definitions) | [supported (conditional)](#capability-ingresses-observed-frontier-from_unit_day_artifact) | [supported (conditional)](#capability-ingresses-observed-frontier-from_moments) |
 | Declared + exploratory metrics in one physical capture | [refused (conditional)](#capability-ingresses-shared-capture-exploratory-from_unit_summary) | [refused (conditional)](#capability-ingresses-shared-capture-exploratory-from_unit_panel) | [refused (conditional)](#capability-ingresses-shared-capture-exploratory-from_switchback_panel) | [supported (conditional)](#capability-ingresses-shared-capture-exploratory-from_definitions) | [refused (conditional)](#capability-ingresses-shared-capture-exploratory-from_unit_day_artifact) | [refused (conditional)](#capability-ingresses-shared-capture-exploratory-from_moments) |
 | Whole-window + daily scopes in one physical capture | [refused (conditional)](#capability-ingresses-shared-capture-multiview-from_unit_summary) | [supported (conditional)](#capability-ingresses-shared-capture-multiview-from_unit_panel) | [refused (conditional)](#capability-ingresses-shared-capture-multiview-from_switchback_panel) | [supported (conditional)](#capability-ingresses-shared-capture-multiview-from_definitions) | [supported (conditional)](#capability-ingresses-shared-capture-multiview-from_unit_day_artifact) | [refused (conditional)](#capability-ingresses-shared-capture-multiview-from_moments) |
 | Mean CUPED, fixed horizon | [supported](#capability-ingresses-mean-cuped-fixed-horizon-from_unit_summary) | [supported](#capability-ingresses-mean-cuped-fixed-horizon-from_unit_panel) | [refused](#capability-ingresses-mean-cuped-fixed-horizon-from_switchback_panel) | [supported](#capability-ingresses-mean-cuped-fixed-horizon-from_definitions) | [supported](#capability-ingresses-mean-cuped-fixed-horizon-from_unit_day_artifact) | [supported](#capability-ingresses-mean-cuped-fixed-horizon-from_moments) |
@@ -135,9 +135,13 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 
 **Recorded path:** `from_unit_panel`
 
-**Status:** not measured
+**Condition:** one whole-window randomized readout of two unadjusted additive mean effects
 
-**Reason:** No direct consumer check for this entry point.
+**Status:** supported
+
+**Operation:** `observed_frontier()`
+
+**Stage:** read
 
 <span id="capability-ingresses-observed-frontier-from_switchback_panel"></span>
 
@@ -145,9 +149,17 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 
 **Recorded path:** `from_switchback_panel`
 
-**Status:** not measured
+**Condition:** switchback readout instead of separately assigned arms
 
-**Reason:** No direct consumer check for this entry point.
+**Status:** refused
+
+**Codes:** `portfolio.frontier.run_unsupported`
+
+**Reason:** A switchback readout does not estimate effects between separately assigned arms.
+
+**Operation:** `observed_frontier()`
+
+**Stage:** read
 
 <span id="capability-ingresses-observed-frontier-from_definitions"></span>
 
@@ -155,9 +167,13 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 
 **Recorded path:** `from_definitions`
 
-**Status:** not measured
+**Condition:** one whole-window randomized readout of two unadjusted additive mean effects
 
-**Reason:** No direct consumer check for this entry point.
+**Status:** supported
+
+**Operation:** `observed_frontier()`
+
+**Stage:** read
 
 <span id="capability-ingresses-observed-frontier-from_unit_day_artifact"></span>
 
@@ -165,9 +181,13 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 
 **Recorded path:** `from_unit_day_artifact`
 
-**Status:** not measured
+**Condition:** one whole-window randomized readout of two unadjusted additive mean effects
 
-**Reason:** No direct consumer check for this entry point.
+**Status:** supported
+
+**Operation:** `observed_frontier()`
+
+**Stage:** read
 
 <span id="capability-ingresses-observed-frontier-from_moments"></span>
 
@@ -175,9 +195,13 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 
 **Recorded path:** `from_moments`
 
-**Status:** not measured
+**Condition:** one whole-window randomized readout of two unadjusted additive mean effects
 
-**Reason:** No direct consumer check for this entry point.
+**Status:** supported
+
+**Operation:** `observed_frontier()`
+
+**Stage:** read
 
 
 <span id="capability-ingresses-shared-capture-exploratory"></span>

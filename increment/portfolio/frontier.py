@@ -73,12 +73,13 @@ class FrontierGuardrail(BaseModel):
 
 @dataclass(frozen=True, slots=True)
 class FrontierPoint:
-    """One raw additive effect and its source cell, or the reason it is missing."""
+    """A raw additive effect, with any native population restriction or failure."""
 
     objective: FrontierObjective
     effect: float | None
     identity: CellIdentity | None
     reason: ComponentStatus | None = None
+    population: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -241,7 +242,7 @@ def _point(cell: ResultCell, objective: FrontierObjective, run_id: str) -> Front
                 reason="No additive estimate was retained.",
                 context={"metric": objective.metric, "group_id": row.group_id},
             )
-    return FrontierPoint(objective, row.abs_diff, cell.identity, reason)
+    return FrontierPoint(objective, row.abs_diff, cell.identity, reason, row.population)
 
 
 def _metric_points(
@@ -275,7 +276,9 @@ def _orient(value: float, direction: _Direction) -> float:
 
 
 def _oriented(point: FrontierPoint) -> float | None:
-    return None if point.effect is None else _orient(point.effect, point.objective.direction)
+    if point.effect is None or point.population is not None:
+        return None
+    return _orient(point.effect, point.objective.direction)
 
 
 def _candidate(
