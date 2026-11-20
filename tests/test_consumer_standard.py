@@ -31,6 +31,7 @@ PROMISED_NAMESPACES = {
     "increment.errors",
     "increment.estimators",
     "increment.evidence",
+    "increment.portfolio",
     "increment.power",
     "increment.query",
     "increment.results",

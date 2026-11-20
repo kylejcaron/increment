@@ -63,6 +63,12 @@ depends_on = [
   "increment.kernel.program_refusals", "increment.decide.evaluator",
   "increment.result_envelope", "increment.estimation.readout_types",
 ]
+
+[[modules]]
+path = "increment.portfolio"
+layer = "program"
+depends_on = ["increment.errors"]
+
 [[modules]]
 path = "increment._multiplicity"
 layer = "core"

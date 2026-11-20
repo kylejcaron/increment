@@ -81,6 +81,7 @@ observational = [
 
 program = [
   "increment.program*",
+  "increment.portfolio*",
   "increment.store*",
 ]
 

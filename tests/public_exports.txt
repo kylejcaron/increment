@@ -275,6 +275,17 @@ request_evidence: Request evidence with the shared capability checks.
 require_evidence: Refuse an undeclared operation inside a custom provider before reading.
 EvidenceExecutionContext: Hold one pinned evidence scope across a run.
 
+[increment.portfolio]
+DecisionEvidence: Refer to material available when an experiment was decided.
+DecisionRow: Read one experiment's declaration and observed deployment state.
+DecisionSummary: Read declared-win fractions and observed deployment counts.
+DeploymentEvent: Record an actual launch or confirmation of no launch through a date.
+ExperimentStop: Record that an experiment stopped before a final declaration.
+IntegrityFinding: Record when a known experiment data or assignment problem became available.
+PortfolioExperiment: Declare one experiment in the eligible roster.
+TerminalDecision: Record the experiment's final declaration under its registered rule.
+summarize_decisions: Count declared winners and actual launches by a date.
+
 [increment.power]
 SwitchbackBaseline: Supply switchback planning variance and correlation assumptions.
 SwitchbackPowerResult: Read a switchback power solver's answer.
