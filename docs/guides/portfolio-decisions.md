@@ -85,3 +85,86 @@ An experiment-level declaration may refer to the material used to make the decis
 For native family results, select the exact event your organization recorded from `DecisionLog.events`, not the latest look. Append it to a new in-memory `DecisionLog()` and call `replay(resolve, registration)` with the original registration. Pass a function that opens the expected saved run as `resolve`. Replay checks the run and the original family outcome before you record its digest, family ID, run ID and the archive's first availability time. Family rejection does not by itself declare an experiment a winner. See [saving and replaying analysis evidence](../reference/artifacts-and-replay.md).
 
 To estimate what a rollout changed, use [a randomized comparison and the original assignments](program-impact.md), not the declared wins or launch counts.
+
+## Compare two ship thresholds on past decisions
+
+Use `compare_ship_rules` to find which recommendations would change if you changed only the cutoff. Supply the complete decision report, the old and proposed thresholds, and the score and guardrail results used for each original decision. A higher score must favor shipping. Keep the score definition and guardrails the same. An experiment's declared win, an operator's choice, and an actual launch are not the rule's recommendation.
+
+This example uses one final decision. The archived score of `0.93` cleared the guardrails but was below the original cutoff of `0.95`. The revised score of `0.97` arrived after the decision and does not enter the comparison.
+
+```python
+from datetime import UTC, datetime
+
+from increment.portfolio import (
+    PortfolioExperiment,
+    ShipEvidence,
+    ShipRule,
+    TerminalDecision,
+    compare_ship_rules,
+    summarize_decisions,
+)
+
+registered = datetime(2025, 1, 1, tzinfo=UTC)
+decided = datetime(2025, 2, 1, tzinfo=UTC)
+revised = datetime(2025, 3, 1, tzinfo=UTC)
+ledger = summarize_decisions(
+    (
+        PortfolioExperiment(
+            experiment_id="checkout-copy",
+            intervention_class="checkout",
+            registered_at=registered,
+            registration_available_at=registered,
+            rule_id="checkout",
+            rule_version="v1",
+            decisions=(
+                TerminalDecision(
+                    occurred_at=decided,
+                    available_at=decided,
+                    rule_id="checkout",
+                    rule_version="v1",
+                    outcome="win",
+                ),
+            ),
+        ),
+    ),
+    as_of=revised,
+)
+old = ShipRule(
+    rule_id="checkout",
+    version="v1",
+    score_id="checkout-benefit",
+    guardrails_id="complaints-v1",
+    threshold=0.95,
+)
+proposed = ShipRule(
+    rule_id="checkout",
+    version="v2",
+    score_id="checkout-benefit",
+    guardrails_id="complaints-v1",
+    threshold=0.90,
+)
+facts = ShipEvidence(
+    experiment_id="checkout-copy",
+    decision_at=decided,
+    available_at=decided,
+    rule_id="checkout",
+    rule_version="v1",
+    score_id="checkout-benefit",
+    guardrails_id="complaints-v1",
+    score=0.93,
+    guardrails_passed=True,
+    original_recommendation="no_ship",
+)
+later = facts.model_copy(update={"available_at": revised, "score": 0.97})
+comparison = compare_ship_rules(ledger, old=old, proposed=proposed, evidence=(facts, later))
+print(comparison.no_ship_to_ship)
+```
+
+<!-- output -->
+```text
+1
+```
+
+Each eligible experiment remains in `comparison.rows`, even if it stopped or lacks the facts needed to compare the rules. In those cases the two recommendations are unknown, and `reason` explains why. If the original rule can't reproduce a recommendation from complete archived facts, check that you have its exact version and inputs. When using saved native family tests, [verify the original run](#check-a-declaration-against-saved-results) separately. A family cutoff is not the ship score in this example.
+
+One recommendation would change. That doesn't tell you what the new policy would do to outcomes or whether anyone would follow its recommendation. For impact, [compare separately randomized policies](program-impact.md#compare-decision-policies).

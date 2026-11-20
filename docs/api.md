@@ -156,6 +156,9 @@ values.
   eligible and among completed experiments at a chosen cutoff. It reports
   observed launches separately and retains stopped, missing and inconclusive
   experiments. See [counting declared wins and launches](guides/portfolio-decisions.md).
+- `increment.portfolio.compare_ship_rules` compares two ship cutoffs using
+  the same scores and guardrail results available at the original decisions. See
+  [comparing ship thresholds](guides/portfolio-decisions.md#compare-two-ship-thresholds-on-past-decisions).
 - `increment.portfolio.measure_impact` compares original eligible randomized
   assignments on an additive outcome over one declared window. See
   [measuring program impact](guides/program-impact.md) for the difference
@@ -1654,6 +1657,10 @@ does not rerun an experiment or decide whether to launch.
 ::: increment.portfolio.summarize_decisions
 
 ::: increment.portfolio.DecisionSummary
+
+::: increment.portfolio.compare_ship_rules
+
+::: increment.portfolio.ReplayReport
 
 ## Program impact
 
