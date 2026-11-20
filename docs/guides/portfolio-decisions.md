@@ -168,3 +168,68 @@ print(comparison.no_ship_to_ship)
 Each eligible experiment remains in `comparison.rows`, even if it stopped or lacks the facts needed to compare the rules. In those cases the two recommendations are unknown, and `reason` explains why. If the original rule can't reproduce a recommendation from complete archived facts, check that you have its exact version and inputs. When using saved native family tests, [verify the original run](#check-a-declaration-against-saved-results) separately. A family cutoff is not the ship score in this example.
 
 One recommendation would change. That doesn't tell you what the new policy would do to outcomes or whether anyone would follow its recommendation. For impact, [compare separately randomized policies](program-impact.md#compare-decision-policies).
+
+## Compare measured trade-offs
+
+With `observed_frontier`, compare two mean effects for the same assigned
+population after the experiment finishes. Use a whole-window, fixed-time
+readout without variance reduction or winsorization, with units randomized
+independently of any cluster and with one or two alternatives to the control.
+The example uses `from_frame(shape="summary")` with one row per assigned unit.
+
+```python
+import pyarrow as pa
+
+from increment import MetricSpec, Randomized, from_frame, run
+from increment.portfolio import FrontierGuardrail, FrontierObjective, observed_frontier
+
+frame = pa.table(
+    {
+        "unit": [f"unit-{i}" for i in range(12)],
+        "arm": ["current"] * 4 + ["express"] * 4 + ["economy"] * 4,
+        "orders": [10, 11, 10, 11, 12, 13, 12, 13, 11, 12, 11, 12],
+        "latency": [60, 62, 60, 62, 57, 59, 57, 59, 56, 58, 56, 58],
+    }
+)
+experiment, reader = from_frame(
+    frame,
+    shape="summary",
+    unit="unit",
+    group="arm",
+    design=Randomized(
+        control_group="current",
+        allocation={"current": 1 / 3, "express": 1 / 3, "economy": 1 / 3},
+        allocation_scheme="independent",
+    ),
+    metrics=[MetricSpec(name="orders"), MetricSpec(name="latency")],
+)
+tradeoffs = observed_frontier(
+    run(experiment, reader),
+    objectives=(
+        FrontierObjective(metric="orders", direction="increase"),
+        FrontierObjective(metric="latency", direction="decrease", unit="ms"),
+    ),
+    guardrails=(FrontierGuardrail(metric="latency", bound=-3),),
+)
+print(", ".join(sorted(option.arm for option in tradeoffs.options if option.nondominated)))
+print(tradeoffs.probability_reason_code)
+```
+
+<!-- output -->
+```text
+economy, express
+joint_evidence_missing
+```
+
+The effects are measured differences from `current`, whose effects are zero.
+The guardrail accepts latency changes of −3 ms or lower, including exactly
+−3 ms. Both alternatives satisfy it. Neither is at least as good on both
+metrics and better on at least one: `express` gained more orders, but `economy`
+reduced latency more.
+
+If a missing effect prevents the comparison, its value and the unresolved
+status stay `None`. Inspect the affected point's `reason` for the error code
+and context. An option that did not satisfy the bound is separate from one
+whose measured feasibility is unknown. The report describes measured
+trade-offs: it does not give probabilities, control errors for picking an arm,
+or recommend what to ship.

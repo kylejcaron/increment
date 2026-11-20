@@ -1,5 +1,13 @@
 """Report portfolio decisions and measure the impact of programs."""
 
+from increment.portfolio.frontier import (
+    FrontierGuardrail,
+    FrontierObjective,
+    FrontierOption,
+    FrontierPoint,
+    FrontierReport,
+    observed_frontier,
+)
 from increment.portfolio.ledger import (
     DecisionEvidence,
     DecisionRow,
@@ -33,6 +41,11 @@ __all__ = [
     "DecisionSummary",
     "DeploymentEvent",
     "ExperimentStop",
+    "FrontierGuardrail",
+    "FrontierObjective",
+    "FrontierOption",
+    "FrontierPoint",
+    "FrontierReport",
     "ImpactAssignment",
     "ImpactCondition",
     "ImpactOutcome",
@@ -47,5 +60,6 @@ __all__ = [
     "TerminalDecision",
     "compare_ship_rules",
     "measure_impact",
+    "observed_frontier",
     "summarize_decisions",
 ]

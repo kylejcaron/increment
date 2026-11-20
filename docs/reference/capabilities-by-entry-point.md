@@ -29,6 +29,7 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 
 | Capability | Unit summary | Unit panel | Switchback panel | Definitions | Unit-day artifact | Portable moments |
 |---|---|---|---|---|---|---|
+| Observed trade-offs between two mean effects | [supported (conditional)](#capability-ingresses-observed-frontier-from_unit_summary) | [not measured](#capability-ingresses-observed-frontier-from_unit_panel) | [not measured](#capability-ingresses-observed-frontier-from_switchback_panel) | [not measured](#capability-ingresses-observed-frontier-from_definitions) | [not measured](#capability-ingresses-observed-frontier-from_unit_day_artifact) | [not measured](#capability-ingresses-observed-frontier-from_moments) |
 | Declared + exploratory metrics in one physical capture | [refused (conditional)](#capability-ingresses-shared-capture-exploratory-from_unit_summary) | [refused (conditional)](#capability-ingresses-shared-capture-exploratory-from_unit_panel) | [refused (conditional)](#capability-ingresses-shared-capture-exploratory-from_switchback_panel) | [supported (conditional)](#capability-ingresses-shared-capture-exploratory-from_definitions) | [refused (conditional)](#capability-ingresses-shared-capture-exploratory-from_unit_day_artifact) | [refused (conditional)](#capability-ingresses-shared-capture-exploratory-from_moments) |
 | Whole-window + daily scopes in one physical capture | [refused (conditional)](#capability-ingresses-shared-capture-multiview-from_unit_summary) | [supported (conditional)](#capability-ingresses-shared-capture-multiview-from_unit_panel) | [refused (conditional)](#capability-ingresses-shared-capture-multiview-from_switchback_panel) | [supported (conditional)](#capability-ingresses-shared-capture-multiview-from_definitions) | [supported (conditional)](#capability-ingresses-shared-capture-multiview-from_unit_day_artifact) | [refused (conditional)](#capability-ingresses-shared-capture-multiview-from_moments) |
 | Mean CUPED, fixed horizon | [supported](#capability-ingresses-mean-cuped-fixed-horizon-from_unit_summary) | [supported](#capability-ingresses-mean-cuped-fixed-horizon-from_unit_panel) | [refused](#capability-ingresses-mean-cuped-fixed-horizon-from_switchback_panel) | [supported](#capability-ingresses-mean-cuped-fixed-horizon-from_definitions) | [supported](#capability-ingresses-mean-cuped-fixed-horizon-from_unit_day_artifact) | [supported](#capability-ingresses-mean-cuped-fixed-horizon-from_moments) |
@@ -109,6 +110,75 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 | Mixed-covariate CUPED × breakouts | [source limited](#capability-ingresses-cuped-linear-interaction-breakouts-from_unit_summary) | [supported](#capability-ingresses-cuped-linear-interaction-breakouts-from_unit_panel) | [source limited](#capability-ingresses-cuped-linear-interaction-breakouts-from_switchback_panel) | [supported](#capability-ingresses-cuped-linear-interaction-breakouts-from_definitions) | [supported](#capability-ingresses-cuped-linear-interaction-breakouts-from_unit_day_artifact) | [source limited](#capability-ingresses-cuped-linear-interaction-breakouts-from_moments) |
 | Mixed-covariate CUPED × multiplicity roles | [supported](#capability-ingresses-cuped-linear-interaction-multiplicity_roles-from_unit_summary) | [supported](#capability-ingresses-cuped-linear-interaction-multiplicity_roles-from_unit_panel) | [source limited](#capability-ingresses-cuped-linear-interaction-multiplicity_roles-from_switchback_panel) | [supported](#capability-ingresses-cuped-linear-interaction-multiplicity_roles-from_definitions) | [supported](#capability-ingresses-cuped-linear-interaction-multiplicity_roles-from_unit_day_artifact) | [supported](#capability-ingresses-cuped-linear-interaction-multiplicity_roles-from_moments) |
 | Mixed-covariate CUPED × triggered population | [source limited](#capability-ingresses-cuped-linear-interaction-triggered_population-from_unit_summary) | [source limited](#capability-ingresses-cuped-linear-interaction-triggered_population-from_unit_panel) | [source limited](#capability-ingresses-cuped-linear-interaction-triggered_population-from_switchback_panel) | [supported](#capability-ingresses-cuped-linear-interaction-triggered_population-from_definitions) | [supported](#capability-ingresses-cuped-linear-interaction-triggered_population-from_unit_day_artifact) | [source limited](#capability-ingresses-cuped-linear-interaction-triggered_population-from_moments) |
+
+<span id="capability-ingresses-observed-frontier"></span>
+
+### Observed trade-offs between two mean effects
+
+<span id="capability-ingresses-observed-frontier-from_unit_summary"></span>
+
+#### Observed trade-offs between two mean effects — Unit summary
+
+**Recorded path:** `from_unit_summary`
+
+**Condition:** one whole-window randomized readout of two unadjusted additive mean effects
+
+**Status:** supported
+
+**Operation:** `observed_frontier()`
+
+**Stage:** read
+
+<span id="capability-ingresses-observed-frontier-from_unit_panel"></span>
+
+#### Observed trade-offs between two mean effects — Unit panel
+
+**Recorded path:** `from_unit_panel`
+
+**Status:** not measured
+
+**Reason:** No direct consumer check for this entry point.
+
+<span id="capability-ingresses-observed-frontier-from_switchback_panel"></span>
+
+#### Observed trade-offs between two mean effects — Switchback panel
+
+**Recorded path:** `from_switchback_panel`
+
+**Status:** not measured
+
+**Reason:** No direct consumer check for this entry point.
+
+<span id="capability-ingresses-observed-frontier-from_definitions"></span>
+
+#### Observed trade-offs between two mean effects — Definitions
+
+**Recorded path:** `from_definitions`
+
+**Status:** not measured
+
+**Reason:** No direct consumer check for this entry point.
+
+<span id="capability-ingresses-observed-frontier-from_unit_day_artifact"></span>
+
+#### Observed trade-offs between two mean effects — Unit-day artifact
+
+**Recorded path:** `from_unit_day_artifact`
+
+**Status:** not measured
+
+**Reason:** No direct consumer check for this entry point.
+
+<span id="capability-ingresses-observed-frontier-from_moments"></span>
+
+#### Observed trade-offs between two mean effects — Portable moments
+
+**Recorded path:** `from_moments`
+
+**Status:** not measured
+
+**Reason:** No direct consumer check for this entry point.
+
 
 <span id="capability-ingresses-shared-capture-exploratory"></span>
 

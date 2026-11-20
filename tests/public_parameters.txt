@@ -52,6 +52,7 @@ dimension_value_a: First value of a segment contrast.
 dimension_value_b: Second value of a segment contrast.
 distribution: Prior distribution expressed in fractional relative-lift units.
 effect_delta: Effect size used in unit-cycle planning.
+effects: Original result from one experiment run.
 fit: Fitted adjustment evidence used to improve treatment-effect precision.
 encouragement_uptake: Uptake declaration for an encouragement study.
 envelope: Declared design envelope for planning.
@@ -74,6 +75,7 @@ frame: Eager dataframe supplied as analysis input.
 freeze: Metrics to stop monitoring at the current checkpoint.
 grain: Unit at which observations or counts are represented; View derives it from its view when omitted.
 group: Column containing arm labels.
+guardrails: Bounds on acceptable measured effects in their original units.
 horizon_metrics: Metrics defined at the analysis horizon.
 identification: Randomized design used for switchback identification.
 include_evaluation_population: Whether to report the evaluation population.
@@ -88,6 +90,7 @@ n: Sample size or number of units.
 n_folds: Number of folds for honest validation.
 n_groups: Number of groups to evaluate.
 n_per_arm: Sample size per assignment arm.
+objectives: Metrics and directions used to compare named options.
 observation_end: Declared end of observation.
 on_mixed_assignment: Policy for units assigned to multiple or no arms.
 on_unassigned: Policy for rows without a recognized arm.

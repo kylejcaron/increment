@@ -19198,6 +19198,134 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Registering modules:** `increment.portfolio.ledger`
 
+<span id="portfolio.frontier.cells_unmatched"></span>
+
+### `portfolio.frontier.cells_unmatched`
+
+**Cause and message:**
+
+<p>Run {run_id!r} must have exactly one result for each alternative for metric {metric!r}.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `metric`, `run_id`
+
+**Registering modules:** `increment.portfolio.frontier`
+
+<span id="portfolio.frontier.direction_mismatch"></span>
+
+### `portfolio.frontier.direction_mismatch`
+
+**Cause and message:**
+
+<p>Objective {metric!r} uses direction {direction!r} but the run declares {declared!r}.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `declared`, `direction`, `metric`
+
+**Registering modules:** `increment.portfolio.frontier`
+
+<span id="portfolio.frontier.guardrail_invalid"></span>
+
+### `portfolio.frontier.guardrail_invalid`
+
+**Cause and message:**
+
+<p>Supply at most one FrontierGuardrail, on one of the two objective metrics.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** —
+
+**Registering modules:** `increment.portfolio.frontier`
+
+<span id="portfolio.frontier.objectives_invalid"></span>
+
+### `portfolio.frontier.objectives_invalid`
+
+**Cause and message:**
+
+<p>Supply two FrontierObjective objects for different metric names.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** —
+
+**Registering modules:** `increment.portfolio.frontier`
+
+<span id="portfolio.frontier.roster_unsupported"></span>
+
+### `portfolio.frontier.roster_unsupported`
+
+**Cause and message:**
+
+<p>Run {run_id!r} must name one control and one or two assigned alternatives.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `run_id`
+
+**Registering modules:** `increment.portfolio.frontier`
+
+<span id="portfolio.frontier.run_mismatch"></span>
+
+### `portfolio.frontier.run_mismatch`
+
+**Cause and message:**
+
+<p>The effects do not match run {run_id!r}. Pass the original result unchanged.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `run_id`
+
+**Registering modules:** `increment.portfolio.frontier`
+
+<span id="portfolio.frontier.run_required"></span>
+
+### `portfolio.frontier.run_required`
+
+**Cause and message:**
+
+<p>Pass a single result from increment.run().</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** —
+
+**Registering modules:** `increment.portfolio.frontier`
+
+<span id="portfolio.frontier.run_unsupported"></span>
+
+### `portfolio.frontier.run_unsupported`
+
+**Cause and message:**
+
+<p>Run {run_id!r} must contain one whole-window readout of unadjusted mean effects from randomized assignment of individual units.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `run_id`
+
+**Registering modules:** `increment.portfolio.frontier`
+
 <span id="portfolio.impact.additive_interval_unavailable"></span>
 
 ### `portfolio.impact.additive_interval_unavailable`

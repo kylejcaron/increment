@@ -281,6 +281,11 @@ DecisionRow: Read one experiment's declaration and observed deployment state.
 DecisionSummary: Read declared-win fractions and observed deployment counts.
 DeploymentEvent: Record an actual launch or confirmation of no launch through a date.
 ExperimentStop: Record that an experiment stopped before a final declaration.
+FrontierGuardrail: Set an inclusive minimum or maximum for an additive effect.
+FrontierObjective: Choose a metric, its better direction, and its units.
+FrontierOption: Read one option's observed feasibility and comparison.
+FrontierPoint: Read a metric's additive effect or why it is unavailable.
+FrontierReport: Read whether measured alternatives improve on one another.
 ImpactAssignment: Record a unit's original assigned group.
 ImpactCondition: Name the bundle, holdout, or policy assigned to a group.
 ImpactOutcome: Record an assigned unit's outcome for the protocol window.
@@ -295,6 +300,7 @@ ShipRule: Declare the score cutoff for recommending shipment.
 TerminalDecision: Record the experiment's final declaration under its registered rule.
 compare_ship_rules: Compare recommendations at two cutoffs using the original evidence.
 measure_impact: Measure a fixed-horizon difference between assigned groups.
+observed_frontier: Compare measured trade-offs across two metrics from one run.
 summarize_decisions: Count declared winners and actual launches by a date.
 
 [increment.power]

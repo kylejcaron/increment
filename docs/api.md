@@ -163,6 +163,9 @@ values.
   assignments on an additive outcome over one declared window. See
   [measuring program impact](guides/program-impact.md) for the difference
   between a bundle holdout and a randomized comparison of two decision policies.
+- `increment.portfolio.observed_frontier` compares the observed effects of
+  assigned alternatives on two metrics without inferring joint probabilities.
+  See [comparing measured trade-offs](guides/portfolio-decisions.md#compare-measured-trade-offs).
 
 - `increment.estimators.RelativeLiftPrior` explicitly declares a Normal,
   zero-centered Student-t, or Normal-mixture distribution on fractional
@@ -1661,6 +1664,14 @@ does not rerun an experiment or decide whether to launch.
 ::: increment.portfolio.compare_ship_rules
 
 ::: increment.portfolio.ReplayReport
+
+::: increment.portfolio.observed_frontier
+
+::: increment.portfolio.FrontierObjective
+
+::: increment.portfolio.FrontierGuardrail
+
+::: increment.portfolio.FrontierReport
 
 ## Program impact
 

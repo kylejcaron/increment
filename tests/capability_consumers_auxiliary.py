@@ -445,6 +445,19 @@ for _key, _operation, _evidence in _TRIGGER_READS:
         )
 
 CONSUMER_CONTRACTS: tuple[ConsumerContract, ...] = (
+    ConsumerContract(
+        "observed_frontier",
+        (
+            _expectation(
+                "from_unit_summary",
+                "observed_frontier()",
+                "from_unit_summary",
+                "one whole-window randomized readout of two unadjusted additive mean effects",
+                "supported",
+                "tests.portfolio.test_frontier::test_lower_is_better_and_one_strict_improvement_dominates_at_inclusive_bound",
+            ),
+        ),
+    ),
     ConsumerContract("triggered_auxiliary_reads", tuple(_TRIGGER_AUXILIARY_OUTCOMES)),
     ConsumerContract(
         "triggered-sequential-boundary",
