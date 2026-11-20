@@ -8,8 +8,8 @@ from typing import TYPE_CHECKING, cast
 
 import ibis
 
-from increment.errors import CapabilityError, RefusalSpec, refuse
-from increment.estimation.portfolio_joint import _PairedArm
+from increment.errors import refuse
+from increment.estimation.portfolio_joint import _PAIRING, _PairedArm
 from increment.query._nonfinite import nonfinite_parts
 from increment.semantics.design import Randomized
 from increment.semantics.models import MeanMetric
@@ -19,12 +19,6 @@ if TYPE_CHECKING:
     import pyarrow as pa
 
     from increment.query.native_source import DefinitionsMomentSource
-
-_PAIRING = RefusalSpec(
-    "portfolio.joint.incomplete_pairing",
-    CapabilityError,
-    template="Joint effects require both outcomes on each assigned unit: {reason}.",
-)
 
 
 def _paired_summary(
@@ -65,7 +59,7 @@ def _paired_summary(
     )
 
 
-def _read_joint_moments(
+def read_joint_moments(
     relation: ir.Table,
     fetch: Callable[[ir.Table], pa.Table],
     *,
@@ -100,7 +94,7 @@ def _read_joint_moments(
     return result
 
 
-def _capture_definition_joint(
+def capture_definition_joint(
     source: DefinitionsMomentSource, *, objectives: tuple[str, str]
 ) -> dict[str, _PairedArm]:
     """Reduce complete assigned outcomes from one pinned definitions execution."""
@@ -139,6 +133,6 @@ def _capture_definition_joint(
                 x=joined.y,
                 y=joined.y_right,
             )
-            return _read_joint_moments(
+            return read_joint_moments(
                 paired, fetch, unit="unit", arm="arm", outcomes=("x", "y"), assigned_counts=counts
             )

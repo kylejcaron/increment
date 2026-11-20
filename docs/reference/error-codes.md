@@ -19484,7 +19484,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `reason`
 
-**Registering modules:** `increment.query.portfolio_joint`
+**Registering modules:** `increment.estimation.portfolio_joint`, `increment.query.portfolio_joint`
 
 <span id="portfolio.replay.ambiguous_evidence"></span>
 

@@ -7,15 +7,17 @@ import ibis
 import numpy as np
 import pytest
 
-from increment.builders import _bind_definitions
+from increment import from_definitions
 from increment.errors import CapabilityError
-from increment.estimation.portfolio_joint import _joint_contrasts
-from increment.query.portfolio_joint import _capture_definition_joint, _read_joint_moments
+from increment.estimation.portfolio_joint import joint_contrasts
+from increment.query.portfolio_joint import capture_definition_joint, read_joint_moments
+from tests._unit_boundary import backend_fixture
+from tests.analysis_factory import bound_source
 
 pytestmark = pytest.mark.integration
 
 
-@pytest.fixture
+@backend_fixture()
 def backend():
     connection = ibis.duckdb.connect()
     try:
@@ -43,7 +45,7 @@ def _relation(*, reverse_pairing=False, duplicate=False, missing=False):
 
 
 def _capture(connection, relation):
-    return _read_joint_moments(
+    return read_joint_moments(
         relation,
         connection.to_pyarrow,
         unit="id",
@@ -56,7 +58,7 @@ def _capture(connection, relation):
 def test_pairing_changes_cross_covariance_without_changing_marginals(backend):
     for reverse, sign in ((False, 1.0), (True, -1.0)):
         moments = _capture(backend, _relation(reverse_pairing=reverse))
-        effects, covariance = _joint_contrasts(moments, control="C", alternatives=("A", "B"))
+        effects, covariance = joint_contrasts(moments, control="C", alternatives=("A", "B"))
         # Treatment units are constant, so every covariance block is the shared control.
         block = np.array([[4.0, sign], [sign, 9.0]])
         np.testing.assert_allclose(effects, [[2.0, 3.0], [-1.0, 1.0]], atol=1e-12)
@@ -80,7 +82,7 @@ def test_common_outcome_offset_does_not_round_away_the_arm_contrast(backend):
             "y": [origin + i for i in (0, 0, 0, 1, 0, 0, 1, 1)],
         }
     )
-    moments = _read_joint_moments(
+    moments = read_joint_moments(
         relation,
         backend.to_pyarrow,
         unit="id",
@@ -88,7 +90,7 @@ def test_common_outcome_offset_does_not_round_away_the_arm_contrast(backend):
         outcomes=("x", "y"),
         assigned_counts={"A": 4, "C": 4},
     )
-    points, covariance = _joint_contrasts(moments, control="C", alternatives=("A",))
+    points, covariance = joint_contrasts(moments, control="C", alternatives=("A",))
     np.testing.assert_allclose(points, [[1.0, 0.25]], atol=1e-12)
     np.testing.assert_allclose(covariance, [[1 / 8, 5 / 48], [5 / 48, 7 / 48]], atol=1e-12)
 
@@ -100,7 +102,7 @@ def test_fractional_arm_means_keep_their_difference_at_large_offsets(backend, si
     control = [0] * 2 + [1] * 3
     treatment = [1] * 3 + [2] * 2
     outcome = [sign * (origin + value) for value in (*control, *treatment)]
-    moments = _read_joint_moments(
+    moments = read_joint_moments(
         ibis.memtable(
             {"id": list(range(10)), "arm": ["C"] * 5 + ["A"] * 5, "x": outcome, "y": outcome}
         ),
@@ -110,7 +112,7 @@ def test_fractional_arm_means_keep_their_difference_at_large_offsets(backend, si
         outcomes=("x", "y"),
         assigned_counts={"A": 5, "C": 5},
     )
-    points, covariance = _joint_contrasts(moments, control="C", alternatives=("A",))
+    points, covariance = joint_contrasts(moments, control="C", alternatives=("A",))
     np.testing.assert_allclose(points, [[sign * 0.8, sign * 0.8]], atol=1e-12)
     # Each sample variance is .3; variance of each arm mean is .3 / 5.
     np.testing.assert_allclose(covariance, np.full((2, 2), 0.12), atol=1e-12)
@@ -166,7 +168,8 @@ experiments:
         "y": [2.0, 2.0, 6.0, 6.0, 5.0, 5.0, 5.0, 5.0, 0.0],
     }
     backend.create_table("outcome_events", obj=ibis.memtable(outcomes))
-    source = _bind_definitions("paired", definitions, backend).source
+    _, reader = from_definitions(definitions, backend, experiment_name="paired")
+    source = bound_source(reader)
     try:
         with source.readout_snapshot(
             metrics=source.context.metrics, population="assigned"
@@ -175,11 +178,11 @@ experiments:
             backend.raw_sql(
                 "UPDATE outcome_events SET y = 8 - y WHERE unit_id < 4 AND ts < '2025-01-09'"
             )
-            held = _capture_definition_joint(pinned, objectives=("quality", "spend"))
-        live = _capture_definition_joint(source, objectives=("quality", "spend"))
+            held = capture_definition_joint(pinned, objectives=("quality", "spend"))
+        live = capture_definition_joint(source, objectives=("quality", "spend"))
     finally:
         source.close()
     for moments, cross in ((held, 2 / 3), (live, -2 / 3)):
-        points, covariance = _joint_contrasts(moments, control="C", alternatives=("A",))
+        points, covariance = joint_contrasts(moments, control="C", alternatives=("A",))
         np.testing.assert_allclose(points, [[2, 1]])
         assert covariance[0, 1] == pytest.approx(cross)

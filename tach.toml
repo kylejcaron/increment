@@ -1188,7 +1188,7 @@ depends_on = [
 [[modules]]
 path = "increment.estimation.portfolio_joint"
 layer = "core"
-depends_on = []
+depends_on = ["increment.errors"]
 
 [[modules]]
 path = "increment.query.portfolio_joint"

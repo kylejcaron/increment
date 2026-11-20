@@ -9,6 +9,14 @@ from math import fsum
 import numpy as np
 from numpy.typing import NDArray
 
+from increment.errors import CapabilityError, RefusalSpec, refuse
+
+_PAIRING = RefusalSpec(
+    "portfolio.joint.incomplete_pairing",
+    CapabilityError,
+    template="Joint effects require both outcomes on each assigned unit: {reason}.",
+)
+
 _Array = NDArray[np.float64]
 
 
@@ -24,14 +32,14 @@ class _PairedArm:
         return np.array(((xx, xy), (xy, yy))) / (self.count * (self.count - 1))
 
 
-def _joint_contrasts(
+def joint_contrasts(
     arms: Mapping[str, _PairedArm], *, control: str, alternatives: tuple[str, ...]
 ) -> tuple[_Array, _Array]:
     """Return treatment-minus-control points and covariance in arm × metric order."""
     if len(alternatives) not in (1, 2) or len({control, *alternatives}) != len(alternatives) + 1:
-        raise ValueError("Choose one control and one or two distinct alternatives")
+        refuse(_PAIRING, reason="choose one control and one or two distinct alternatives")
     if {control, *alternatives} != arms.keys() or any(arm.count < 2 for arm in arms.values()):
-        raise ValueError("Every compared arm needs two or more matched units")
+        refuse(_PAIRING, reason="every compared arm needs two or more matched units")
     incumbent = arms[control]
     with np.errstate(over="ignore", invalid="ignore"):
         points = np.array(
@@ -55,5 +63,5 @@ def _joint_contrasts(
             component = slice(2 * index, 2 * index + 2)
             covariance[component, component] += arms[arm].mean_covariance()
     if not np.isfinite(points).all() or not np.isfinite(covariance).all():
-        raise ArithmeticError("The joint contrast is outside numeric range")
+        refuse(_PAIRING, reason="the joint contrast is outside numeric range")
     return points, covariance
