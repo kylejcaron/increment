@@ -68,6 +68,35 @@ def test_bundle_uses_original_assignments_and_welch_interval() -> None:
     assert (report.n_control, report.n_intervention, report.n_measured) == (3, 3, 6)
 
 
+@pytest.mark.parametrize("sign", [1.0, -1.0])
+def test_common_offset_does_not_erase_fractional_program_effect(sign: float) -> None:
+    protocol = _protocol().model_copy(
+        update={
+            "intervention_probability": 0.9,
+            "assignments": tuple(
+                portfolio.ImpactAssignment(
+                    unit_id=f"assigned-{index}",
+                    group="control" if index < 100 else "intervention",
+                    assigned_at=_START,
+                )
+                for index in reversed(range(1000))
+            ),
+        },
+    )
+    offset = 2.0**52
+    # The unrounded arm means are offset + 3/5 and offset + 7/5.
+    residuals = (0,) * 40 + (1,) * 600 + (2,) * 360
+    report = portfolio.measure_impact(
+        protocol, _outcomes(*(sign * (offset + residual) for residual in residuals))
+    )
+    assert report.status == "estimated"
+    assert report.effect == pytest.approx(sign * 0.8)
+    assert report.standard_error == pytest.approx(0.05187683217766577)
+    bounds = (0.697303296091153, 0.9026967039088468)
+    expected = bounds if sign > 0 else (-bounds[1], -bounds[0])
+    assert (report.lower, report.upper) == pytest.approx(expected)
+
+
 def test_market_policy_interval_survives_zero_control_mean() -> None:
     report = portfolio.measure_impact(_protocol(policy=True), _outcomes(-2, 0, 2, 0, 2, 4))
     _assert_welch_effect(report)

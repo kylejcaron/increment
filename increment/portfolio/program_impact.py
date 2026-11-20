@@ -173,11 +173,15 @@ def _match(
 def _estimate(protocol: ImpactProtocol, outcomes: dict[str, float]) -> LiftEstimate:
     import pyarrow as pa
 
+    low, high = min(outcomes.values()), max(outcomes.values())
+    # Sterbenz's lemma gives an exact common shift in this same-sign range.
+    # Translate before forming means so their rounding cannot erase the contrast.
+    origin = low if (0 < low and high * 0.5 <= low) or (high < 0 and high <= low * 0.5) else 0.0
     frame = pa.table(
         {
             "unit": pa.array(row.unit_id for row in protocol.assignments),
             "group": pa.array(row.group for row in protocol.assignments),
-            "outcome": pa.array(outcomes[row.unit_id] for row in protocol.assignments),
+            "outcome": pa.array(outcomes[row.unit_id] - origin for row in protocol.assignments),
         }
     )
     probability = protocol.intervention_probability
