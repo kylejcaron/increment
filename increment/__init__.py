@@ -142,6 +142,7 @@ _SUBMODULES = frozenset(
         "errors",
         "estimators",
         "evidence",
+        "portfolio",
         "power",
         "query",
         "results",
