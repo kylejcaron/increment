@@ -69,7 +69,7 @@ namespace:
   artifact publication, integrity verification, and saving and reopening runs;
 - `increment.dashboard`, `increment.tables`, and `increment.simulate` for
   presentation and synthetic data;
-- `increment.portfolio` for reporting declared experiment decisions and observed launches;
+- `increment.portfolio` for reporting experiment decisions and measuring rollout impact;
 - `increment.errors` for errors and warnings callers catch;
 - `increment.query` for `build_panel_for_metric`, `panel_sql`, and `summary_sql`.
   Each operates on an `(experiment, reader)` pair; SQL previews preserve
@@ -156,6 +156,10 @@ values.
   eligible and among completed experiments at a chosen cutoff. It reports
   observed launches separately and retains stopped, missing and inconclusive
   experiments. See [counting declared wins and launches](guides/portfolio-decisions.md).
+- `increment.portfolio.measure_impact` compares original eligible randomized
+  assignments on an additive outcome over one declared window. See
+  [measuring program impact](guides/program-impact.md) for the difference
+  between a bundle holdout and a randomized comparison of two decision policies.
 
 - `increment.estimators.RelativeLiftPrior` explicitly declares a Normal,
   zero-centered Student-t, or Normal-mixture distribution on fractional
@@ -1650,6 +1654,18 @@ does not rerun an experiment or decide whether to launch.
 ::: increment.portfolio.summarize_decisions
 
 ::: increment.portfolio.DecisionSummary
+
+## Program impact
+
+Use [the program impact guide](guides/program-impact.md) to compare two
+randomized groups at one outcome horizon. The result is an effect per
+originally assigned unit, not a return on investment.
+
+::: increment.portfolio.measure_impact
+
+::: increment.portfolio.ImpactProtocol
+
+::: increment.portfolio.ImpactReport
 
 ## Results (`increment.results`)
 
