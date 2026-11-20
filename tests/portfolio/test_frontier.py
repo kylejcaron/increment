@@ -28,6 +28,7 @@ def _run(
     latency_type: Literal["mean", "conversion"] = "mean",
     clustered: bool = False,
     missing_latency: tuple[str, int] | None = None,
+    skip_latency: bool = False,
 ) -> RunResult:
     arms = ("current", "express", "economy", "extra")[: len(alternatives) + 1]
     shifts = ((0.0, 0.0), *alternatives)
@@ -66,7 +67,7 @@ def _run(
             MetricSpec(
                 name="latency",
                 type=latency_type,
-                missing="skip" if None in latency else "error",
+                missing="skip" if skip_latency or None in latency else "error",
                 preferred_direction="decrease",
             ),
         ],
@@ -118,9 +119,9 @@ def test_tied_points_and_a_tradeoff_do_not_dominate_each_other() -> None:
     assert options["economy"].nondominated is True
 
 
-@pytest.mark.parametrize("peer_orders", [2.0, -1.0])
-def test_missing_effect_keeps_its_source_reason_even_when_other_axis_sets_feasibility(
-    peer_orders: float,
+@pytest.mark.parametrize("peer_orders,expected", [(2.0, None), (1.0, True), (-1.0, True)])
+def test_incomplete_peer_blocks_membership_only_if_it_could_dominate(
+    peer_orders: float, expected: bool | None
 ) -> None:
     effects = _run((2.0, -1.0), (peer_orders, None))
     report = observed_frontier(
@@ -129,7 +130,8 @@ def test_missing_effect_keeps_its_source_reason_even_when_other_axis_sets_feasib
         guardrails=(FrontierGuardrail(metric="orders", bound=0.0),),
     )
     options = {option.arm: option for option in report.options}
-    assert options["express"].nondominated is None
+    assert options["current"].nondominated is False
+    assert options["express"].nondominated is expected
     incomplete = options["economy"]
     assert incomplete.feasible is (peer_orders >= 0)
     assert incomplete.nondominated is (None if peer_orders >= 0 else False)
@@ -150,6 +152,7 @@ def test_incomplete_guardrail_is_not_a_failed_guardrail() -> None:
     )
     options = {option.arm: option for option in report.options}
     assert options["economy"].feasible is None
+    assert options["express"].feasible is True
     assert options["express"].nondominated is None
 
 
@@ -167,6 +170,20 @@ def test_partly_observed_outcome_is_shown_but_cannot_set_assigned_feasibility() 
     assert express.nondominated is None
     native = next(cell for cell in effects.cells if cell.identity == latency.identity)
     assert latency.population == native.retained_row().population
+
+
+def test_complete_skip_metric_has_same_tradeoffs_as_complete_required_metric() -> None:
+    statuses = []
+    for skip in (False, True):
+        report = observed_frontier(
+            _run((2.0, -1.0), skip_latency=skip),
+            objectives=_OBJECTIVES,
+            guardrails=(FrontierGuardrail(metric="latency", bound=-1.0),),
+        )
+        express = next(option for option in report.options if option.arm == "express")
+        assert [point.effect for point in express.points] == pytest.approx([2.0, -1.0])
+        statuses.append((express.feasible, express.nondominated))
+    assert statuses == [(True, True), (True, True)]
 
 
 def test_cells_from_another_run_do_not_replace_native_effects() -> None:

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Annotated, Literal
 
@@ -194,7 +194,13 @@ def _roster(source: SourceReadoutScope, run_id: str) -> tuple[str, tuple[str, ..
     return control, tuple(arm for arm in roster.arms if arm != control)
 
 
-def _point(cell: ResultCell, objective: FrontierObjective, run_id: str) -> FrontierPoint:
+def _point(
+    cell: ResultCell,
+    objective: FrontierObjective,
+    run_id: str,
+    *,
+    assigned: tuple[int | None, int | None],
+) -> FrontierPoint:
     key = cell.identity.key
     status, state = cell.components["sampling"]
     if (
@@ -242,11 +248,19 @@ def _point(cell: ResultCell, objective: FrontierObjective, run_id: str) -> Front
                 reason="No additive estimate was retained.",
                 context={"metric": objective.metric, "group_id": row.group_id},
             )
-    return FrontierPoint(objective, row.abs_diff, cell.identity, reason, row.population)
+    # A skip declaration may leave this pair complete, even when another arm lost units.
+    complete = None not in assigned and (row.n_control, row.n_treat) == assigned
+    population = None if complete else row.population
+    return FrontierPoint(objective, row.abs_diff, cell.identity, reason, population)
 
 
 def _metric_points(
-    effects: RunResult, objective: FrontierObjective, alternatives: tuple[str, ...]
+    effects: RunResult,
+    objective: FrontierObjective,
+    alternatives: tuple[str, ...],
+    *,
+    control: str,
+    enrollment: Mapping[str, int],
 ) -> dict[str, FrontierPoint]:
     run_id = effects.run.run_id
     points: dict[str, FrontierPoint] = {}
@@ -257,7 +271,9 @@ def _metric_points(
         arm = key.group_id
         if arm is None or arm not in alternatives or arm in points:
             _raise("portfolio.frontier.cells_unmatched", run_id=run_id, metric=objective.metric)
-        points[arm] = _point(cell, objective, run_id)
+        points[arm] = _point(
+            cell, objective, run_id, assigned=(enrollment.get(control), enrollment.get(arm))
+        )
     if len(points) != len(alternatives):
         _raise("portfolio.frontier.cells_unmatched", run_id=run_id, metric=objective.metric)
     return points
@@ -355,9 +371,24 @@ def observed_frontier(
     source, digest = _assigned_scope(effects)
     run = effects.run
     control, alternatives = _roster(source, run.run_id)
+    enrollment = (
+        next(
+            (
+                check.observed
+                for check in source.integrity
+                if check.analysis_population == "assigned" and check.randomization_grain == "unit"
+            ),
+            None,
+        )
+        or {}
+    )
     first, second = axes
-    first_points = _metric_points(effects, first, alternatives)
-    second_points = _metric_points(effects, second, alternatives)
+    first_points = _metric_points(
+        effects, first, alternatives, control=control, enrollment=enrollment
+    )
+    second_points = _metric_points(
+        effects, second, alternatives, control=control, enrollment=enrollment
+    )
     bounds = tuple(guardrails)
     bound = bounds[0] if bounds else None
     candidates = (

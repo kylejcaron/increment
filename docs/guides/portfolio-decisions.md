@@ -231,9 +231,11 @@ The guardrail accepts latency changes of −3 ms or lower, including exactly
 metrics and better on at least one: `express` gained more orders, but `economy`
 reduced latency more.
 
-When the native row describes only units with recorded outcomes, the report
-shows the estimate and the row's `population` note but does not use that
-estimate to determine feasibility or dominance for all assigned units.
+If the row covers only units with recorded outcomes, the report shows the
+estimate and its `population` note but does not use it to determine
+feasibility or dominance for all assigned units. An estimate still qualifies
+if its observed counts match the enrollment counts for both arms. If the
+run does not retain enough counts to verify that match, the restriction stays.
 
 If a missing effect prevents the comparison, its value and the unresolved
 status stay `None`. Inspect the affected point's `reason` for the error code
