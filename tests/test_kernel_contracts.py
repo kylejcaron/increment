@@ -17,6 +17,14 @@ from pydantic import BaseModel
 
 from increment.declarations import Method
 from increment.errors import CodedError
+from increment.evidence import (
+    BreakoutCell,
+    BreakoutIdentity,
+    BreakoutMethodMomentsRequest,
+    CountsRequest,
+    MethodFitRequest,
+    MomentsRequest,
+)
 from increment.kernel.contracts import (
     AnalysisRequest,
     CellIdentity,
@@ -1041,14 +1049,6 @@ def test_request_scope_a3_axes(case_index: int, agrees: bool) -> None:
         BreakoutSlicesRequest,
         BreakoutUnitRowsRequest,
         DayAxisRequest,
-    )
-    from increment.evidence import (
-        BreakoutCell,
-        BreakoutIdentity,
-        BreakoutMethodMomentsRequest,
-        CountsRequest,
-        MethodFitRequest,
-        MomentsRequest,
     )
     from increment.semantics.models import MeanMetric
 
