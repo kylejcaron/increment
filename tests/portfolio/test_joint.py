@@ -100,6 +100,37 @@ def test_portable_arm_means_do_not_export_a_units_paired_outcomes():
         assert control["offset"] == pytest.approx([0.0, 0.0], abs=1e-12)
 
 
+def test_two_units_per_arm_allow_live_contrasts_but_not_portable_scatter():
+    frame = pd.DataFrame(
+        {
+            "unit": ["c1", "c2", "a1", "a2"],
+            "arm": ["C", "C", "A", "A"],
+            "quality": [1.0, 2.0, 3.0, 4.0],
+            "spend": [3.0, 1.0, 6.0, 4.0],
+        }
+    )
+    experiment, reader = from_frame(
+        frame,
+        shape="summary",
+        unit="unit",
+        group="arm",
+        design=Randomized(
+            control_group="C", allocation={"C": 1, "A": 1}, allocation_scheme="independent"
+        ),
+        metrics={"quality": "mean", "spend": "mean"},
+    )
+    try:
+        capture = capture_joint(
+            experiment, reader, protocol=JointProtocol(metrics=("quality", "spend"))
+        )
+    finally:
+        reader.close()
+    np.testing.assert_allclose(capture.effects, [(2.0, 3.0)])
+    with pytest.raises(CodedError) as error:
+        capture.to_payload()
+    assert error.value.code == "portfolio.joint.payload_sensitive"
+
+
 @pytest.mark.integration
 def test_native_pairing_keeps_fractional_mean_differences_at_large_offset(tmp_path):
     origin = 2.0**52

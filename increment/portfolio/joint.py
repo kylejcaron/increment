@@ -19,6 +19,7 @@ from pydantic import (
 from increment import RunResult
 from increment._run import _events
 from increment.errors import (
+    CapabilityError,
     CodedError,
     CodedModel,
     InvalidRequestError,
@@ -44,6 +45,12 @@ _REPLAY = RefusalSpec(
     "portfolio.joint.replay_mismatch",
     WireFormatError,
     template="The paired outcomes do not match the original saved run: {reason}.",
+)
+_SENSITIVE = RefusalSpec(
+    "portfolio.joint.payload_sensitive",
+    CapabilityError,
+    template="The paired statistics can reveal both units in arms {arms!r}. "
+    "Use the capture locally or recapture with more assigned units.",
 )
 
 _Name = Annotated[str, StringConstraints(strict=True, min_length=1)]
@@ -102,6 +109,14 @@ class _Arm(BaseModel):
             offset=(fsum((x, -mx, dx)), fsum((y, -my, dy))),
             scatter=arm.scatter,
         )
+
+
+def _require_portable_cohorts(arms: tuple[_Arm, ...]) -> None:
+    # For two units, the centered scatter and mean identify the paired observations
+    # up to a swap. This floor is not an anonymization guarantee at larger sizes.
+    small = tuple(arm.name for arm in arms if arm.count == 2)
+    if small:
+        refuse(_SENSITIVE, arms=small)
 
 
 class _JointEvidence(BaseModel):
@@ -234,7 +249,7 @@ def _cell_hashes(
     return tuple(hashes)
 
 
-@dataclass(frozen=True, slots=True, init=False)
+@dataclass(frozen=True, slots=True, init=False, repr=False)
 class JointCapture:
     """A native run and checked paired uncertainty, in alternative then metric order."""
 
@@ -294,6 +309,7 @@ class JointCapture:
 
     def to_payload(self) -> dict[str, object]:
         """Export portable evidence; the payload alone does not verify a capture."""
+        _require_portable_cohorts(self._evidence.arms)
         return {
             **self._evidence.model_dump(mode="json"),
             "run_key": list(_run_key(self.run)),
@@ -317,9 +333,10 @@ class JointCapture:
                 or record.manifest_hash != portable.run_manifest_hash
             ):
                 refuse(_REPLAY, reason="run identity or paired evidence digest changed")
+            _require_portable_cohorts(evidence.arms)
             return cls._bind(record, evidence, replay=True)
         except CodedError as exc:
-            if exc.code == _REPLAY.code:
+            if exc.code in {_REPLAY.code, _SENSITIVE.code}:
                 raise
             refuse(_REPLAY, reason=exc.code)
         except (ValidationError, ValueError, TypeError, OverflowError):

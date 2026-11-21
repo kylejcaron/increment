@@ -19518,6 +19518,22 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Registering modules:** `increment.estimation.portfolio_joint`, `increment.frame`, `increment.query.portfolio_joint`
 
+<span id="portfolio.joint.payload_sensitive"></span>
+
+### `portfolio.joint.payload_sensitive`
+
+**Cause and message:**
+
+<p>The paired statistics can reveal both units in arms {arms!r}. Use the capture locally or recapture with more assigned units.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `CapabilityError`
+
+**Context keys:** `arms`
+
+**Registering modules:** `increment.portfolio.joint`
+
 <span id="portfolio.joint.protocol_invalid"></span>
 
 ### `portfolio.joint.protocol_invalid`
