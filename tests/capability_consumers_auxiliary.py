@@ -446,6 +446,29 @@ for _key, _operation, _evidence in _TRIGGER_READS:
 
 CONSUMER_CONTRACTS: tuple[ConsumerContract, ...] = (
     ConsumerContract(
+        "capture_joint",
+        tuple(
+            _expectation(
+                ingress,
+                "capture_joint()",
+                ingress,
+                "two complete assigned mean outcomes on the same units in one captured run",
+                "supported",
+                test,
+            )
+            for ingress, test in (
+                (
+                    "from_definitions",
+                    "tests.test_portfolio_joint::test_definitions_capture_joint_metrics_from_one_pinned_snapshot",
+                ),
+                (
+                    "from_unit_summary",
+                    "tests.portfolio.test_joint::test_shared_control_and_paired_metrics_survive_replay",
+                ),
+            )
+        ),
+    ),
+    ConsumerContract(
         "observed_frontier",
         tuple(
             _expectation(

@@ -3199,6 +3199,9 @@ def _relative_unavailable_outcome(
         # A ratio's denominator advisories qualify its additive difference too.
         advisories=_ratio_notes(contrast, strategy, method),
     )
+    if strategy.metric_type == "mean" and strategy.n_clusters is None:
+        treatment, control = contrast
+        row = row.model_copy(update={"n_control": control.n, "n_treat": treatment.n})
     if prior is None:
         return row
     return row.model_copy(update=_lift_guard_posterior_fields(contrast[0], method.name, exc))

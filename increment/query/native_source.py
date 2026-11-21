@@ -41,6 +41,7 @@ from increment._evidence_types import (
     AssignmentRequest,
     BreakoutIdentity,
     EvidenceScope,
+    JointMomentsRequest,
     MomentsRequest,
     evidence_scope_dependencies,
 )
@@ -171,6 +172,7 @@ from increment.query.native_contract import (
     DayEvidenceSource,
     SitewideEvidence,
 )
+from increment.query.portfolio_joint import read_pinned_joint
 from increment.query.session import SourceScope, SourceSnapshotEvidence, WarehouseSession
 from increment.semantics.artifact import UnitDayArtifactRef
 from increment.semantics.design import Encouragement
@@ -212,6 +214,7 @@ if TYPE_CHECKING:
     from increment._analysis_config import ResolvedMetricConfig
     from increment._evidence_types import RowValue
     from increment.decision import CompiledDecisionPlan
+    from increment.estimation.portfolio_joint import _PairedArm
     from increment.semantics.design import Observational, Randomized
     from increment.semantics.models import FactRef
     from increment.sequential_state import SequentialCheckpoint
@@ -331,7 +334,11 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
             temporal_quantiles=False,
             temporal_clusters=False,
             dimensioned_daily_metrics="declared",
+            joint_moments=True,
         )
+
+    def joint_moments(self, request: JointMomentsRequest) -> dict[str, _PairedArm]:
+        return read_pinned_joint(self, request)
 
     def declaration_identity(self) -> Mapping[str, Any]:
         """Return source declarations without capture or observation values."""

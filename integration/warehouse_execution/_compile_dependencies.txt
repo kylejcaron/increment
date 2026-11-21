@@ -1,4 +1,4 @@
-# Traced on commit: 21e2d5bf00d93a2e00a9262b191723a32f98acd5
+# Traced on commit: daa46401568128e18a84bace0032d72b66af3b98
 increment
 increment._analysis_config
 increment._artifact_identity
@@ -122,6 +122,7 @@ increment.estimation.health
 increment.estimation.inference
 increment.estimation.meta
 increment.estimation.multiplicity
+increment.estimation.portfolio_joint
 increment.estimation.priors
 increment.estimation.quantile
 increment.estimation.readout_types
@@ -170,6 +171,7 @@ increment.query.fact_resolution
 increment.query.integrity
 increment.query.native_contract
 increment.query.native_source
+increment.query.portfolio_joint
 increment.query.schemas
 increment.query.sequential_capture
 increment.query.session

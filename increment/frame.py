@@ -33,6 +33,7 @@ from increment._evidence_types import (
     AssignmentRequest,
     ComplianceArm,
     ComplianceSummary,
+    JointMomentsRequest,
     MissingValueAccount,
     SourceContext,
     unit_frame_covariate_columns,
@@ -139,6 +140,7 @@ from increment.errors import (
     refusals,
     refuse,
 )
+from increment.estimation.portfolio_joint import _PAIRING, _PairedArm, paired_arm_from_observations
 from increment.semantics.design import Encouragement, Observational, Randomized
 from increment.semantics.models import (
     AnalysisPlan,
@@ -336,6 +338,7 @@ class FrameTotalsSource(SequentialSourceMixin):
             temporal_quantiles=True,
             temporal_clusters=True,
             dimensioned_daily_metrics="any",
+            joint_moments=True,
         )
 
     def declaration_identity(self) -> Mapping[str, Any]:
@@ -775,6 +778,24 @@ class FrameTotalsSource(SequentialSourceMixin):
             if "y_raw" in out.columns:
                 out = out.drop("y_raw")
         return out.to_native()
+
+    def joint_moments(self, request: JointMomentsRequest) -> dict[str, _PairedArm]:
+        counts = self.unit_counts()
+        rows = {arm: [] for arm in counts}
+        seen = set()
+        x, y = (
+            nw.from_native(self.unit_frame(metric, outcome_stage="raw")).iter_rows()
+            for metric in request.metrics
+        )
+        for left, right in zip(x, y, strict=False):
+            unit, arm, first = left
+            if unit is None or unit in seen or (unit, arm) != right[:2] or arm not in counts:
+                refuse(_PAIRING, reason="the two outcomes do not use the same assigned units")
+            rows[arm].append((first, right[2]))
+            seen.add(unit)
+        if any(len(pairs) != counts[arm] for arm, pairs in rows.items()):
+            refuse(_PAIRING, reason="each assigned unit needs both measured outcomes")
+        return {arm: paired_arm_from_observations(pairs) for arm, pairs in rows.items()}
 
     def _per_group(self, expr: nw.Expr) -> dict[str, int]:
         """*expr* aggregated over the retained frame, keyed by group label."""

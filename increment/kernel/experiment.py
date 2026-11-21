@@ -264,6 +264,7 @@ def _capability_payload(value: EvidenceCapabilities | None) -> dict[str, object]
     if value is None:
         return None
     payload = _json_value(value)
+    del payload["joint_moments"]
     defaults = effective_capabilities(
         dataclasses.replace(
             value,

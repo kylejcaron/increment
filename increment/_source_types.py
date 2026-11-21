@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import nullcontext
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from inspect import getattr_static
 from typing import TYPE_CHECKING, Any, Literal, NoReturn, Protocol, TypeGuard, runtime_checkable
 
@@ -214,6 +214,8 @@ class EvidenceCapabilities:
     temporal_quantiles: bool | None = None
     temporal_clusters: bool | None = None
     dimensioned_daily_metrics: Literal["declared", "any"] | None = None
+    # Optional runtime method, not part of the experiment's statistical identity.
+    joint_moments: bool = field(default=False, compare=False)
 
 
 def effective_capabilities(value: EvidenceCapabilities) -> EvidenceCapabilities:

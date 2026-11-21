@@ -1,0 +1,84 @@
+from math import sqrt
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from increment import AnalysisPlan, Randomized, from_frame
+from increment.errors import CodedError
+from increment.kernel.contracts import Registration, contract_hash
+from increment.portfolio import JointCapture, JointProtocol, capture_joint
+from increment.store import DecisionLog, ParquetResultsStore
+from tests.capability_consumers_auxiliary import assert_support
+
+
+def _capture(*, reverse_pairing=False):
+    h1 = np.array([1.0, 1.0, -1.0, -1.0]) / 2
+    h2 = np.array([1.0, -1.0, 1.0, -1.0]) / 2
+    y = sqrt(3) * h1 + sqrt(105) * h2
+    if reverse_pairing:
+        y = y[[2, 3, 0, 1]]
+    frame = pd.DataFrame(
+        {
+            "unit": [f"u{index}" for index in range(12)],
+            "arm": ["C"] * 4 + ["A"] * 4 + ["B"] * 4,
+            "quality": [*(sqrt(48) * h1), *([2.0] * 4), *([4.0] * 4)],
+            "spend": [*y, *([1.0] * 4), *([-2.0] * 4)],
+        }
+    )
+    experiment, reader = from_frame(
+        frame,
+        shape="summary",
+        unit="unit",
+        group="arm",
+        design=Randomized(
+            control_group="C",
+            allocation={"C": 1, "A": 1, "B": 1},
+            allocation_scheme="independent",
+        ),
+        metrics={"quality": "mean", "spend": "mean"},
+        plan=AnalysisPlan(secondaries=["quality", "spend"]),
+        experiment_id="paired",
+    )
+    try:
+        return capture_joint(
+            experiment, reader, protocol=JointProtocol(metrics=("quality", "spend"))
+        )
+    finally:
+        reader.close()
+
+
+@pytest.mark.integration
+def test_shared_control_and_paired_metrics_survive_replay(tmp_path):
+    joint = _capture()
+    store = ParquetResultsStore(tmp_path)
+    log = DecisionLog()
+    joint.save(store, decision_log=log)
+    key = (joint.run.experiment_id, joint.run.analysis_spec_hash, joint.run.run_id)
+    expected_run = store.open_run(*key)
+    assert log.events and joint.run.registration_hash is not None
+    log.replay(lambda *_: expected_run, Registration(registration_hash=joint.run.registration_hash))
+    replayed = JointCapture.replay(joint.to_payload(), run=expected_run)
+    np.testing.assert_allclose(replayed.effects, ((2, 1), (4, -2)), atol=1e-12)
+    np.testing.assert_allclose(replayed.covariance, np.tile([[4, 1], [1, 9]], (2, 2)), atol=1e-12)
+    assert_support("capture_joint", "from_unit_summary", replayed)
+
+    other = _capture(reverse_pairing=True)
+    np.testing.assert_allclose(other.effects, joint.effects, atol=1e-12)
+    assert other.covariance[0][1] == pytest.approx(-1.0)
+    forged = other.to_payload()
+    original = joint.to_payload()
+    # Keep the original run locator and native coordinates, but replace the scientifically
+    # plausible paired summaries. The saved commitment must reject the changed pairing.
+    original["arms"] = forged["arms"]
+    original["joint_evidence_sha256"] = "sha256:" + contract_hash(
+        "portfolio_joint_evidence_v1",
+        {
+            name: value
+            for name, value in original.items()
+            if name not in {"run_manifest_hash", "run_key", "joint_evidence_sha256"}
+        },
+    )
+    with pytest.raises(CodedError) as error:
+        JointCapture.replay(original, run=expected_run)
+    assert error.value.code == "portfolio.joint.replay_mismatch"

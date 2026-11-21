@@ -34,6 +34,7 @@ if TYPE_CHECKING:
     from increment.estimation.cuped.types import CategoricalCells, MulticovariateCupedFit
     from increment.semantics.design import Encouragement, Observational, Randomized
     from increment.semantics.models import Experiment as ExperimentDefinition
+    from increment.semantics.models import MeanMetric
     from increment.sequential_state import SequentialSnapshot
 
 
@@ -294,6 +295,7 @@ class EvidenceScope:
     checkpoint_only: bool = False
     execution: bool = False
     assignment_requests: tuple[AssignmentRequest, ...] = ()
+    joint_requests: tuple[JointMomentsRequest, ...] = ()
 
 
 EVIDENCE_REQUEST_DEPENDENCIES: tuple[tuple[str, str, Callable[[Any], str] | None], ...] = (
@@ -310,6 +312,7 @@ EVIDENCE_REQUEST_DEPENDENCIES: tuple[tuple[str, str, Callable[[Any], str] | None
             f"{request.period}:{request.population}"
         ),
     ),
+    ("paired_outcomes", "joint_requests", None),
 )
 
 
@@ -480,6 +483,13 @@ class UnitRowsRequest:
 
 
 type UnitRows = IntoDataFrame
+
+
+@dataclass(frozen=True, slots=True)
+class JointMomentsRequest:
+    """Select two complete, matched assigned outcomes in one whole-window capture."""
+
+    metrics: tuple[MeanMetric, MeanMetric]
 
 
 @dataclass(frozen=True, slots=True)

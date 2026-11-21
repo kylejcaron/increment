@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from math import copysign, fsum, isfinite, sqrt
 from sys import float_info
@@ -45,6 +45,12 @@ class _PairedArm:
     scatter: _Scatter
 
     def __post_init__(self) -> None:
+        if (
+            type(self.count) is not int
+            or self.count < 2
+            or not all(map(isfinite, (*self.reference, *self.offset)))
+        ):
+            refuse(_PAIRING, reason="arm needs two or more units and finite outcome moments")
         object.__setattr__(self, "scatter", _checked_scatter(self.scatter))
 
     def mean_covariance(self) -> _Array:
@@ -52,6 +58,27 @@ class _PairedArm:
         denominator = self.count * (self.count - 1)
         vx, cov, vy = _checked_scatter((xx / denominator, xy / denominator, yy / denominator))
         return np.array(((vx, cov), (cov, vy)))
+
+
+def paired_arm_from_observations(values: Sequence[tuple[float, float]]) -> _PairedArm:
+    """Reduce aligned finite paired observations around a representable reference."""
+    if len(values) < 2:
+        refuse(_PAIRING, reason="each assigned arm needs at least two matched units")
+    data = np.asarray(values, dtype=np.float64)
+    if not np.isfinite(data).all():
+        refuse(_PAIRING, reason="each assigned unit needs two finite outcomes")
+    reference = data[0].copy()
+    with np.errstate(over="ignore", invalid="ignore"):
+        data -= reference
+        offset = data.mean(axis=0)
+        data -= offset
+        scatter = data.T @ data
+    return _PairedArm(
+        len(values),
+        (float(reference[0]), float(reference[1])),
+        (float(offset[0]), float(offset[1])),
+        (float(scatter[0, 0]), float(scatter[0, 1]), float(scatter[1, 1])),
+    )
 
 
 def joint_contrasts(

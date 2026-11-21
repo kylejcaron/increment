@@ -568,6 +568,20 @@ _RETENTION_CATALOG_READS = {
 
 _INGRESS_ROWS: tuple[EntryRow, ...] = (
     _row(
+        "paired-effect-capture",
+        "Capture and verify uncertainty between two paired mean effects",
+        {
+            ingress: (
+                _consumer("capture_joint", ingress)
+                if ingress in (D, S)
+                else _unmeasured(
+                    "The supported paired capture paths are definitions and unit summaries."
+                ),
+            )
+            for ingress in INGRESSES
+        },
+    ),
+    _row(
         "observed-frontier",
         "Observed trade-offs between two mean effects",
         {ingress: (_consumer("observed_frontier", ingress),) for ingress in INGRESSES},

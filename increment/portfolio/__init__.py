@@ -8,6 +8,7 @@ from increment.portfolio.frontier import (
     FrontierReport,
     observed_frontier,
 )
+from increment.portfolio.joint import JointCapture, JointProtocol, capture_joint
 from increment.portfolio.ledger import (
     DecisionEvidence,
     DecisionRow,
@@ -52,12 +53,15 @@ __all__ = [
     "ImpactProtocol",
     "ImpactReport",
     "IntegrityFinding",
+    "JointCapture",
+    "JointProtocol",
     "PortfolioExperiment",
     "ReplayReport",
     "ReplayRow",
     "ShipEvidence",
     "ShipRule",
     "TerminalDecision",
+    "capture_joint",
     "compare_ship_rules",
     "measure_impact",
     "observed_frontier",

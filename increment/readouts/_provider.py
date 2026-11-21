@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from increment._evidence_refusals import require_evidence
 from increment._evidence_types import (
@@ -15,6 +15,7 @@ from increment._evidence_types import (
     CountsRequest,
     EvidenceScope,
     EvidenceScopeResult,
+    JointMomentsRequest,
     MethodFitAnswer,
     MethodFitRequest,
     MomentRows,
@@ -33,6 +34,9 @@ from increment._source_types import (
     is_custom_source,
 )
 from increment.decision import ContrastContext
+
+if TYPE_CHECKING:
+    from increment.estimation.portfolio_joint import _PairedArm
 
 
 def _validate(provider: Any, request: object) -> None:
@@ -74,6 +78,10 @@ class _BuiltInEvidenceProvider(_OwnedLoaderAdapter):
         from increment.readouts._evidence import load_unit_rows
 
         return load_unit_rows(self.source, request)
+
+    def joint_moments(self, request: JointMomentsRequest) -> dict[str, _PairedArm]:
+        _validate(self.source, request)
+        return self.source.joint_moments(request)
 
     def method_fit(self, request: MethodFitRequest) -> MethodFitAnswer:
         _validate(self.source, request)

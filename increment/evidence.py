@@ -28,6 +28,7 @@ from increment._evidence_types import (
     DayAxisRequest,
     EvidenceScope,
     EvidenceScopeResult,
+    JointMomentsRequest,
     MethodFitAnswer,
     MethodFitRequest,
     MetricEvidenceRequest,
@@ -118,6 +119,16 @@ def request_evidence(provider: EvidenceProvider, request: object) -> object:
             from increment._evidence_refusals import refuse_assignment
 
             refuse_assignment(source, offered="declared capability without provider method")
+        return method(request)
+    if isinstance(request, JointMomentsRequest):
+        require_evidence(source, request=request)
+        method = getattr(provider, "joint_moments", None)
+        if not callable(method):
+            from increment._evidence_refusals import refuse_operation
+
+            refuse_operation(
+                source, "joint_moments", (), route="supply the declared paired-outcome provider"
+            )
         return method(request)
     names = {
         BreakoutMethodMomentsRequest: "breakout_method_moments",

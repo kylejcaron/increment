@@ -31,6 +31,7 @@ core = [
   "increment.evidence*",
   "increment.query*",
   "increment.query.portfolio_joint",
+  "increment.query._nonfinite",
   "increment.query._summary_sql",
   "increment.query._day_offsets",
   "increment.sources",
@@ -84,6 +85,8 @@ observational = [
 program = [
   "increment.program*",
   "increment.portfolio*",
+  "increment.portfolio._joint_capture",
+  "increment.portfolio.joint",
   "increment.store*",
 ]
 

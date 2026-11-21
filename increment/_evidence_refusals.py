@@ -369,14 +369,27 @@ def _has_count_method(source: object, kind: str) -> bool:
     return kind in declared_evidence(source).count_grains
 
 
-def _require_assignment_capability(src: object, request: object) -> bool:
-    from increment._evidence_types import AssignmentRequest, EvidenceScope
+def _require_optional_capability(src: object, request: object) -> bool:
+    from increment._evidence_types import AssignmentRequest, EvidenceScope, JointMomentsRequest
     from increment._source_types import declared_evidence
 
     if isinstance(request, EvidenceScope):
         for assignment_request in request.assignment_requests:
-            _require_assignment_capability(src, assignment_request)
+            _require_optional_capability(src, assignment_request)
+        for joint_request in request.joint_requests:
+            _require_optional_capability(src, joint_request)
         return False
+    if isinstance(request, JointMomentsRequest):
+        declaration = declared_evidence(src)
+        if not declaration.joint_moments or "total" not in declaration.grains:
+            refuse_operation(
+                src,
+                "joint_moments",
+                (),
+                route="use experiment definitions or a unit-summary frame with both outcomes",
+            )
+        _require_population(src, "assigned", declaration.populations)
+        return True
     if not isinstance(request, AssignmentRequest):
         return False
     declaration = declared_evidence(src)
@@ -611,9 +624,9 @@ def _require_evidence(
     covariates: Sequence[str] = (),
     operation: str | None = None,
 ) -> None:
-    assignment_request = request is not None and _require_assignment_capability(src, request)
+    optional_request = request is not None and _require_optional_capability(src, request)
     population = None
-    if request is not None and not assignment_request:
+    if request is not None and not optional_request:
         (
             grain,
             by,

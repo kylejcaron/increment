@@ -16360,7 +16360,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/frame.py#L237).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/frame.py#L241).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -16392,7 +16392,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/frame.py#L229).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/frame.py#L233).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -19485,6 +19485,54 @@ The cause depends on the supplied context; read the raised message. [Message rul
 **Context keys:** `reason`
 
 **Registering modules:** `increment.estimation.portfolio_joint`, `increment.query.portfolio_joint`
+
+<span id="portfolio.joint.protocol_invalid"></span>
+
+### `portfolio.joint.protocol_invalid`
+
+**Cause and message:**
+
+<p>Choose two different mean outcomes and list any planned arm counts once.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** —
+
+**Registering modules:** `increment.portfolio.joint`
+
+<span id="portfolio.joint.replay_mismatch"></span>
+
+### `portfolio.joint.replay_mismatch`
+
+**Cause and message:**
+
+<p>The paired outcomes do not match the original saved run: {reason}.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `WireFormatError`
+
+**Context keys:** `reason`
+
+**Registering modules:** `increment.portfolio.joint`
+
+<span id="portfolio.joint.run_unsupported"></span>
+
+### `portfolio.joint.run_unsupported`
+
+**Cause and message:**
+
+<p>Joint capture could not verify the assigned outcomes: {reason}.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `CapabilityError`
+
+**Context keys:** `reason`
+
+**Registering modules:** `increment.portfolio._joint_capture`, `increment.portfolio.joint`
 
 <span id="portfolio.replay.ambiguous_evidence"></span>
 

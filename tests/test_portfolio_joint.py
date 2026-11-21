@@ -1,5 +1,6 @@
 """One captured relation retains paired outcome and shared-control uncertainty."""
 
+from contextlib import contextmanager
 from datetime import datetime
 from math import sqrt
 
@@ -10,9 +11,13 @@ import pytest
 from increment import from_definitions
 from increment.errors import CapabilityError
 from increment.estimation.portfolio_joint import joint_contrasts
-from increment.query.portfolio_joint import capture_definition_joint, read_joint_moments
+from increment.kernel.contracts import Registration
+from increment.portfolio import JointCapture, JointProtocol, capture_joint
+from increment.query.portfolio_joint import read_joint_moments
+from increment.store import DecisionLog, WarehouseResultsStore
 from tests._unit_boundary import backend_fixture
 from tests.analysis_factory import bound_source
+from tests.capability_consumers_auxiliary import assert_support
 
 pytestmark = pytest.mark.integration
 
@@ -140,7 +145,7 @@ def test_fractional_arm_means_keep_their_difference_at_large_offsets(backend, si
     np.testing.assert_allclose(covariance, np.full((2, 2), 0.12), atol=1e-12)
 
 
-def test_definitions_capture_joint_metrics_from_one_pinned_snapshot(backend, tmp_path):
+def test_definitions_capture_joint_metrics_from_one_pinned_snapshot(backend, tmp_path, monkeypatch):
     definitions = tmp_path / "paired.yaml"
     definitions.write_text(
         """
@@ -190,21 +195,36 @@ experiments:
         "y": [2.0, 2.0, 6.0, 6.0, 5.0, 5.0, 5.0, 5.0, 0.0],
     }
     backend.create_table("outcome_events", obj=ibis.memtable(outcomes))
-    _, reader = from_definitions(definitions, backend, experiment_name="paired")
+    experiment, reader = from_definitions(definitions, backend, experiment_name="paired")
     source = bound_source(reader)
+    snapshot = type(source).readout_snapshot
+
+    @contextmanager
+    def change_live_after_capture(owner, **kwargs):
+        with snapshot(owner, **kwargs) as pinned:
+            if owner is source:
+                backend.raw_sql(
+                    "UPDATE outcome_events SET y = 8 - y WHERE unit_id < 4 AND ts < '2025-01-09'"
+                )
+            yield pinned
+
+    protocol = JointProtocol(metrics=("quality", "spend"))
     try:
-        with source.readout_snapshot(
-            metrics=source.context.metrics, population="assigned"
-        ) as pinned:
-            # Reverse the pairing live while holding the original warehouse snapshot.
-            backend.raw_sql(
-                "UPDATE outcome_events SET y = 8 - y WHERE unit_id < 4 AND ts < '2025-01-09'"
-            )
-            held = capture_definition_joint(pinned, objectives=("quality", "spend"))
-        live = capture_definition_joint(source, objectives=("quality", "spend"))
+        with monkeypatch.context() as schedule:
+            schedule.setattr(type(source), "readout_snapshot", change_live_after_capture)
+            held = capture_joint(experiment, reader, protocol=protocol)
+        live = capture_joint(experiment, reader, protocol=protocol)
     finally:
-        source.close()
-    for moments, cross in ((held, 2 / 3), (live, -2 / 3)):
-        points, covariance = joint_contrasts(moments, control="C", alternatives=("A",))
-        np.testing.assert_allclose(points, [[2, 1]])
-        assert covariance[0, 1] == pytest.approx(cross)
+        reader.close()
+    store = WarehouseResultsStore(backend)
+    log = DecisionLog()
+    held.save(store, decision_log=log)
+    key = (held.run.experiment_id, held.run.analysis_spec_hash, held.run.run_id)
+    expected = store.open_run(*key)
+    assert log.events
+    log.replay(lambda *_: expected, Registration(registration_hash=log.events[0].registration_hash))
+    restored = JointCapture.replay(held.to_payload(), run=expected)
+    assert_support("capture_joint", "from_definitions", restored)
+    for captured, cross in ((restored, 2 / 3), (live, -2 / 3)):
+        np.testing.assert_allclose(captured.effects, [[2, 1]])
+        assert captured.covariance[0][1] == pytest.approx(cross)

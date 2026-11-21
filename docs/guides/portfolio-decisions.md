@@ -243,3 +243,36 @@ and context. An option that did not satisfy the bound is separate from one
 whose measured feasibility is unknown. The report describes measured
 trade-offs: it does not give probabilities, control errors for picking an arm,
 or recommend what to ship.
+
+### Save a paired capture
+
+`capture_joint` checks that both outcomes cover the same assigned units as
+the ordinary run and agree with its additive estimates and standard errors.
+It retains covariance between the outcomes and between alternatives that
+share a control. Missing pairs are not treated as independent.
+
+Use `from_definitions` or `from_frame(shape="summary")` with a declared
+independent allocation, two unadjusted mean metrics over the same window,
+and no cluster or repeated monitoring. Saved moments do not retain pairing,
+even if both marginal results are present.
+
+```python
+from tempfile import TemporaryDirectory
+
+from increment.portfolio import JointCapture, JointProtocol, capture_joint
+from increment.store import ParquetResultsStore
+
+paired = capture_joint(experiment, reader, protocol=JointProtocol(metrics=("orders", "latency")))
+payload = paired.to_payload()
+with TemporaryDirectory() as directory:
+    store = ParquetResultsStore(directory)
+    recorded = paired.save(store).run
+    expected = store.open_run(recorded.experiment_id, recorded.analysis_spec_hash, recorded.run_id)
+    verified = JointCapture.replay(payload, run=expected)
+```
+
+In production, keep the expected run's three identifiers in the decision
+record. Open that run from the record, not from identifiers supplied by the
+paired payload. Both results stores can save the run. Pass `decision_log=log`
+to `save` to log registered family decisions against the saved run. Protect
+access to the trusted store and the original run's identifiers.
