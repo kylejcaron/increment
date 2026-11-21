@@ -6,9 +6,10 @@ from math import sqrt
 
 import ibis
 import numpy as np
+import pyarrow as pa
 import pytest
 
-from increment import from_definitions
+from increment import Randomized, from_definitions, from_frame
 from increment.errors import CapabilityError
 from increment.estimation.portfolio_joint import joint_contrasts
 from increment.kernel.contracts import Registration
@@ -228,3 +229,28 @@ experiments:
     for captured, cross in ((restored, 2 / 3), (live, -2 / 3)):
         np.testing.assert_allclose(captured.effects, [[2, 1]])
         assert captured.covariance[0][1] == pytest.approx(cross)
+
+    frame = pa.table(
+        {
+            "unit_id": outcomes["unit_id"][:8],
+            "group_id": ["C"] * 4 + ["A"] * 4,
+            "quality": outcomes["x"][:8],
+            "spend": outcomes["y"][:8],
+        }
+    )
+    frame_experiment, frame_reader = from_frame(
+        frame,
+        shape="summary",
+        unit="unit_id",
+        group="group_id",
+        design=Randomized(
+            control_group="C", allocation={"C": 1, "A": 1}, allocation_scheme="independent"
+        ),
+        metrics={"quality": "mean", "spend": "mean"},
+    )
+    try:
+        local = capture_joint(frame_experiment, frame_reader, protocol=protocol)
+    finally:
+        frame_reader.close()
+    np.testing.assert_allclose(local.effects, restored.effects, atol=1e-12)
+    np.testing.assert_allclose(local.covariance, restored.covariance, atol=1e-12)
