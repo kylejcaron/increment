@@ -22,6 +22,16 @@ from tests.parity_harness.comparison import TOLERANCE, nested_close
 
 BinomialCounts = tuple[int, int, int, int]
 
+# Refusal coordinates introduced after the frozen operations captures.
+ADDED_DISPOSITIONS: Mapping[tuple[str, str], Mapping[str, Any]] = {
+    ("estimation.engine.mean.contrast_out_of_range", "refusal"): {
+        "kind": "refusal",
+        "code": "estimation.engine.mean.contrast_out_of_range",
+        "stage": "run",
+        "context": {"metric": "rev"},
+    },
+}
+
 
 @dataclass(frozen=True, slots=True)
 class ExpectedDifference:

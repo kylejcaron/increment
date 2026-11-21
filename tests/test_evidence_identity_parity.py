@@ -1414,6 +1414,7 @@ def _offset_payload(cell: Mapping[str, Any], fraction: float) -> dict[str, Any]:
 
 def test_capture_scenario_inventory_matches_fixture() -> None:
     from scripts.capture_evidence_identity import iter_capture_keys
+    from tests.parity_harness.expected_differences import ADDED_DISPOSITIONS
 
     expected = set(iter_capture_keys()) | LINE2_ASOF_PAIRS
     record = _capture()
@@ -1422,7 +1423,8 @@ def test_capture_scenario_inventory_matches_fixture() -> None:
         for scenario_id, scenario in record["scenarios"].items()
         for ingress in scenario
     }
-    assert actual == expected
+    assert actual.isdisjoint(ADDED_DISPOSITIONS)
+    assert actual | ADDED_DISPOSITIONS.keys() == expected
     registered = set().union(*REGISTERED.values())
     assert len(_PUBLIC_CATALOGUE) == 14
     assert _PUBLIC_CATALOGUE <= actual & registered

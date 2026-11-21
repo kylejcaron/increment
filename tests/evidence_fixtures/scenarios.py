@@ -53,7 +53,7 @@ from tests.parity_harness.cases import (
     _capture_kwargs,
     _close_parity_binding,
 )
-from tests.parity_harness.expected_differences import declared_directions
+from tests.parity_harness.expected_differences import ADDED_DISPOSITIONS, declared_directions
 
 TEMPORAL_IDS = frozenset(
     {
@@ -568,11 +568,14 @@ def _frozen_dispositions() -> Mapping[tuple[str, str], Mapping[str, Any]]:
 
 
 def current_disposition(scenario_id: str, ingress: str) -> Mapping[str, Any]:
-    """The frozen disposition of one coordinate, migrated by its recorded disposition change."""
+    """The recorded disposition of one coordinate, including changes since the capture."""
     from tests.parity_harness.expected_differences import (
         DISPOSITION_DIFFERENCES,
         with_expected_difference,
     )
+
+    if (new := ADDED_DISPOSITIONS.get((scenario_id, ingress))) is not None:
+        return new
 
     return with_expected_difference(
         scenario_id,
@@ -679,7 +682,8 @@ def scenario_roster(*, include_temporal: bool = True) -> tuple[ScenarioIngress, 
                         ),
                     )
     for code in REFUSAL_SCENARIOS:
-        outcome = _frozen_dispositions()[(code, "refusal")]
+        coordinate = (code, "refusal")
+        outcome = ADDED_DISPOSITIONS.get(coordinate) or _frozen_dispositions()[coordinate]
         roster.append(
             ScenarioIngress(
                 code,
@@ -699,8 +703,9 @@ def scenario_roster(*, include_temporal: bool = True) -> tuple[ScenarioIngress, 
         )
     if include_temporal:
         coordinates = {(entry.scenario_id, entry.ingress) for entry in roster}
-        if len(coordinates) != len(roster) or coordinates != _frozen_dispositions().keys():
-            raise ValueError("declared scenario coordinates do not match the frozen inventory")
+        declared = _frozen_dispositions().keys() | ADDED_DISPOSITIONS.keys()
+        if len(coordinates) != len(roster) or coordinates != declared:
+            raise ValueError("declared scenario coordinates do not match the recorded inventory")
     return tuple(roster)
 
 
