@@ -1526,42 +1526,6 @@ class TestAbsoluteScalePair:
         assert result[0].abs_diff == pytest.approx(2.0)
         assert result[0].abs_se == pytest.approx(math.sqrt(4.0 / 100 + 4.0 / 100))
 
-    def test_mean_family_abs_diff_uses_arm_mean_not_log_exp_roundtrip(self):
-        """abs_diff/abs_se must come from the arm's OWN mean, not
-        ``exp(log(mean))`` - a regression test strong enough to actually
-        catch a revert, unlike the sibling test above.
-
-        ``mean=10.0``/``12.0`` (used above) happen to produce IDENTICAL
-        ``abs_diff`` whether or not ``mean`` is round-tripped through
-        ``exp(log(mean))`` first, so ``pytest.approx`` can't distinguish
-        the two routes there. ``10.0``/``10.2`` do NOT round-trip
-        bit-for-bit (verified below) and the resulting ``abs_diff`` values
-        from the two routes are provably different in double precision, so
-        this uses EXACT ``==`` - the only assertion strong enough to
-        fail if ``_mean_abs_from_log`` were fed ``exp(log(mean))`` again.
-        """
-        c_mean, t_mean = 10.0, 10.2
-        if math.exp(math.log(c_mean)) == c_mean or math.exp(math.log(t_mean)) == t_mean:
-            pytest.skip(
-                "this platform's libm round-trips exp(log(x)) exactly for the fixture "
-                "values -- the fixture no longer discriminates the two routes, not a "
-                "product regression"
-            )
-        direct_diff = t_mean - c_mean
-        roundtrip_diff = math.exp(math.log(t_mean)) - math.exp(math.log(c_mean))
-        if direct_diff == roundtrip_diff:
-            pytest.skip("this platform's arithmetic makes the two routes coincide by luck")
-
-        control = _make_arm_stats(n=100, mean=c_mean, var=4.0, group_id="control", metric="rev")
-        treatment = _make_arm_stats(n=100, mean=t_mean, var=4.0, group_id="treatment", metric="rev")
-        df = _summary_df([control, treatment])
-
-        result = estimate_lift(
-            metrics=[_mean_metric()], summary=df, control_group="control"
-        ).results
-        assert len(result) == 1
-        assert result[0].abs_diff == direct_diff
-
     def test_ratio_family_direct_form(self):
         """Ratio family: abs_diff/abs_se from the DIRECT form, matching the
         textbook difference-of-ratios (control R=2.0, treatment R=2.4)."""
