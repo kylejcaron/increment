@@ -1,0 +1,3793 @@
+{
+  "alpha": 0.05,
+  "equivalence_margin": 0.05,
+  "family": 818,
+  "implementation": {
+    "draws": 100000,
+    "method": "joint_normal_v1",
+    "seed": 20261120,
+    "sources": {
+      "calibration/portfolio_frontier.py": "117c61d993728edf1eb4bf09cc45ddf282b99fc92239e81e2d95955189c884ed",
+      "increment/estimation/pareto.py": "6bff2e8a8a2b992dc102610392e4f0ff455b9f4519719dedb4d12c9f19cb3bc7",
+      "increment/estimation/portfolio_joint.py": "65b9990c632614a6402e5ce34cf1eadd0836c5a043b9a4daa40e1d80bc31cb40"
+    }
+  },
+  "pilot_count": 1536,
+  "pilot_seed": 2026112001,
+  "plans": [
+    {
+      "bins": [
+        null,
+        null,
+        {
+          "boundaries": [
+            0.14976,
+            0.99997
+          ],
+          "pilot_counts": [
+            308,
+            308,
+            920
+          ]
+        },
+        {
+          "boundaries": [
+            0.0505,
+            0.99991
+          ],
+          "pilot_counts": [
+            308,
+            308,
+            920
+          ]
+        }
+      ],
+      "profile": {
+        "alternatives": 1,
+        "margin": null,
+        "minimum": 200,
+        "ratio": 1,
+        "rho": -0.8
+      },
+      "trials": 81932
+    },
+    {
+      "bins": [
+        null,
+        null,
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.18411,
+            0.99748
+          ],
+          "pilot_counts": [
+            328,
+            287,
+            307,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.87772
+          ],
+          "pilot_counts": [
+            314,
+            301,
+            921
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.94766
+          ],
+          "pilot_counts": [
+            322,
+            293,
+            921
+          ]
+        }
+      ],
+      "profile": {
+        "alternatives": 2,
+        "margin": null,
+        "minimum": 200,
+        "ratio": 1,
+        "rho": -0.8
+      },
+      "trials": 87927
+    },
+    {
+      "bins": [
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.01045,
+            0.98923
+          ],
+          "pilot_counts": [
+            530,
+            85,
+            307,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.14182
+          ],
+          "pilot_counts": [
+            308,
+            1228
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.01045,
+            0.98923
+          ],
+          "pilot_counts": [
+            530,
+            85,
+            307,
+            614
+          ]
+        }
+      ],
+      "profile": {
+        "alternatives": 1,
+        "margin": 0.0,
+        "minimum": 200,
+        "ratio": 1,
+        "rho": -0.8
+      },
+      "trials": 200000
+    },
+    {
+      "bins": [
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.0208,
+            0.9996
+          ],
+          "pilot_counts": [
+            490,
+            125,
+            308,
+            613
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.00339,
+            0.99725
+          ],
+          "pilot_counts": [
+            552,
+            63,
+            307,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.11107,
+            0.9968
+          ],
+          "pilot_counts": [
+            346,
+            269,
+            307,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            2e-05,
+            0.93543
+          ],
+          "pilot_counts": [
+            604,
+            15,
+            303,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.86444
+          ],
+          "pilot_counts": [
+            640,
+            282,
+            614
+          ]
+        }
+      ],
+      "profile": {
+        "alternatives": 2,
+        "margin": 0.0,
+        "minimum": 200,
+        "ratio": 1,
+        "rho": -0.8
+      },
+      "trials": 200000
+    },
+    {
+      "bins": [
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.00067,
+            0.97828
+          ],
+          "pilot_counts": [
+            556,
+            59,
+            307,
+            614
+          ]
+        },
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.00067,
+            0.97828
+          ],
+          "pilot_counts": [
+            556,
+            59,
+            307,
+            614
+          ]
+        }
+      ],
+      "profile": {
+        "alternatives": 1,
+        "margin": 1.0,
+        "minimum": 200,
+        "ratio": 1,
+        "rho": -0.8
+      },
+      "trials": 200000
+    },
+    {
+      "bins": [
+        null,
+        {
+          "boundaries": [
+            0.0,
+            4e-05,
+            0.95075
+          ],
+          "pilot_counts": [
+            592,
+            24,
+            306,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            5e-05,
+            0.92914
+          ],
+          "pilot_counts": [
+            598,
+            17,
+            307,
+            614
+          ]
+        },
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.63467
+          ],
+          "pilot_counts": [
+            677,
+            245,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.54862
+          ],
+          "pilot_counts": [
+            671,
+            251,
+            614
+          ]
+        }
+      ],
+      "profile": {
+        "alternatives": 2,
+        "margin": 1.0,
+        "minimum": 200,
+        "ratio": 1,
+        "rho": -0.8
+      },
+      "trials": 200000
+    },
+    {
+      "bins": [
+        null,
+        null,
+        {
+          "boundaries": [
+            0.11047,
+            0.99987
+          ],
+          "pilot_counts": [
+            308,
+            307,
+            921
+          ]
+        },
+        {
+          "boundaries": [
+            0.09571,
+            0.99961
+          ],
+          "pilot_counts": [
+            308,
+            307,
+            921
+          ]
+        }
+      ],
+      "profile": {
+        "alternatives": 1,
+        "margin": null,
+        "minimum": 200,
+        "ratio": 1,
+        "rho": 0.0
+      },
+      "trials": 82198
+    },
+    {
+      "bins": [
+        null,
+        null,
+        null,
+        {
+          "boundaries": [
+            1e-05,
+            0.37582,
+            0.99904
+          ],
+          "pilot_counts": [
+            318,
+            297,
+            307,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.86588
+          ],
+          "pilot_counts": [
+            326,
+            289,
+            921
+          ]
+        },
+        {
+          "boundaries": [
+            2e-05,
+            0.91462
+          ],
+          "pilot_counts": [
+            313,
+            302,
+            921
+          ]
+        }
+      ],
+      "profile": {
+        "alternatives": 2,
+        "margin": null,
+        "minimum": 200,
+        "ratio": 1,
+        "rho": 0.0
+      },
+      "trials": 87318
+    },
+    {
+      "bins": [
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.00562,
+            0.98628
+          ],
+          "pilot_counts": [
+            492,
+            123,
+            307,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.07037,
+            0.99944
+          ],
+          "pilot_counts": [
+            308,
+            307,
+            921
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.00562,
+            0.98628
+          ],
+          "pilot_counts": [
+            492,
+            123,
+            307,
+            614
+          ]
+        }
+      ],
+      "profile": {
+        "alternatives": 1,
+        "margin": 0.0,
+        "minimum": 200,
+        "ratio": 1,
+        "rho": 0.0
+      },
+      "trials": 200000
+    },
+    {
+      "bins": [
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.03908,
+            0.99717
+          ],
+          "pilot_counts": [
+            477,
+            138,
+            307,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.00175,
+            0.98551
+          ],
+          "pilot_counts": [
+            534,
+            81,
+            307,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.24561,
+            0.99718
+          ],
+          "pilot_counts": [
+            321,
+            294,
+            307,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.00081,
+            0.93334
+          ],
+          "pilot_counts": [
+            562,
+            54,
+            306,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.74148
+          ],
+          "pilot_counts": [
+            631,
+            291,
+            614
+          ]
+        }
+      ],
+      "profile": {
+        "alternatives": 2,
+        "margin": 0.0,
+        "minimum": 200,
+        "ratio": 1,
+        "rho": 0.0
+      },
+      "trials": 200000
+    },
+    {
+      "bins": [
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.00012,
+            0.93992
+          ],
+          "pilot_counts": [
+            564,
+            52,
+            306,
+            614
+          ]
+        },
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.00012,
+            0.93992
+          ],
+          "pilot_counts": [
+            564,
+            52,
+            306,
+            614
+          ]
+        }
+      ],
+      "profile": {
+        "alternatives": 1,
+        "margin": 1.0,
+        "minimum": 200,
+        "ratio": 1,
+        "rho": 0.0
+      },
+      "trials": 200000
+    },
+    {
+      "bins": [
+        null,
+        {
+          "boundaries": [
+            0.0,
+            3e-05,
+            0.89604
+          ],
+          "pilot_counts": [
+            602,
+            16,
+            304,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            3e-05,
+            0.88783
+          ],
+          "pilot_counts": [
+            597,
+            20,
+            305,
+            614
+          ]
+        },
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.43239
+          ],
+          "pilot_counts": [
+            682,
+            240,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.46811
+          ],
+          "pilot_counts": [
+            662,
+            260,
+            614
+          ]
+        }
+      ],
+      "profile": {
+        "alternatives": 2,
+        "margin": 1.0,
+        "minimum": 200,
+        "ratio": 1,
+        "rho": 0.0
+      },
+      "trials": 200000
+    },
+    {
+      "bins": [
+        null,
+        null,
+        {
+          "boundaries": [
+            0.227,
+            0.99992
+          ],
+          "pilot_counts": [
+            308,
+            308,
+            920
+          ]
+        },
+        {
+          "boundaries": [
+            0.03155,
+            0.99978
+          ],
+          "pilot_counts": [
+            308,
+            307,
+            921
+          ]
+        }
+      ],
+      "profile": {
+        "alternatives": 1,
+        "margin": null,
+        "minimum": 200,
+        "ratio": 1,
+        "rho": 0.8
+      },
+      "trials": 82198
+    },
+    {
+      "bins": [
+        null,
+        null,
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.22727,
+            0.99679
+          ],
+          "pilot_counts": [
+            342,
+            273,
+            307,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.64957
+          ],
+          "pilot_counts": [
+            328,
+            287,
+            921
+          ]
+        },
+        {
+          "boundaries": [
+            1e-05,
+            0.86454
+          ],
+          "pilot_counts": [
+            310,
+            305,
+            921
+          ]
+        }
+      ],
+      "profile": {
+        "alternatives": 2,
+        "margin": null,
+        "minimum": 200,
+        "ratio": 1,
+        "rho": 0.8
+      },
+      "trials": 92436
+    },
+    {
+      "bins": [
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.0148,
+            0.99874
+          ],
+          "pilot_counts": [
+            500,
+            115,
+            307,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0898,
+            0.99976
+          ],
+          "pilot_counts": [
+            308,
+            308,
+            920
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.0148,
+            0.99874
+          ],
+          "pilot_counts": [
+            500,
+            115,
+            307,
+            614
+          ]
+        }
+      ],
+      "profile": {
+        "alternatives": 1,
+        "margin": 0.0,
+        "minimum": 200,
+        "ratio": 1,
+        "rho": 0.8
+      },
+      "trials": 200000
+    },
+    {
+      "bins": [
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.00501,
+            0.98618
+          ],
+          "pilot_counts": [
+            508,
+            107,
+            307,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.0081,
+            0.99724
+          ],
+          "pilot_counts": [
+            528,
+            87,
+            307,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.18547,
+            0.99537
+          ],
+          "pilot_counts": [
+            324,
+            291,
+            307,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            2e-05,
+            0.75453
+          ],
+          "pilot_counts": [
+            593,
+            24,
+            305,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            5e-05,
+            0.91162
+          ],
+          "pilot_counts": [
+            598,
+            18,
+            306,
+            614
+          ]
+        }
+      ],
+      "profile": {
+        "alternatives": 2,
+        "margin": 0.0,
+        "minimum": 200,
+        "ratio": 1,
+        "rho": 0.8
+      },
+      "trials": 200000
+    },
+    {
+      "bins": [
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.00067,
+            0.98217
+          ],
+          "pilot_counts": [
+            572,
+            45,
+            305,
+            614
+          ]
+        },
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.00067,
+            0.98217
+          ],
+          "pilot_counts": [
+            572,
+            45,
+            305,
+            614
+          ]
+        }
+      ],
+      "profile": {
+        "alternatives": 1,
+        "margin": 1.0,
+        "minimum": 200,
+        "ratio": 1,
+        "rho": 0.8
+      },
+      "trials": 200000
+    },
+    {
+      "bins": [
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.00089,
+            0.95539
+          ],
+          "pilot_counts": [
+            560,
+            55,
+            307,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            1e-05,
+            0.91618
+          ],
+          "pilot_counts": [
+            614,
+            8,
+            300,
+            614
+          ]
+        },
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.62539
+          ],
+          "pilot_counts": [
+            635,
+            287,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.43024
+          ],
+          "pilot_counts": [
+            691,
+            231,
+            614
+          ]
+        }
+      ],
+      "profile": {
+        "alternatives": 2,
+        "margin": 1.0,
+        "minimum": 200,
+        "ratio": 1,
+        "rho": 0.8
+      },
+      "trials": 200000
+    },
+    {
+      "bins": [
+        null,
+        null,
+        {
+          "boundaries": [
+            0.1107,
+            0.99999
+          ],
+          "pilot_counts": [
+            308,
+            311,
+            917
+          ]
+        },
+        {
+          "boundaries": [
+            0.12192,
+            0.99998
+          ],
+          "pilot_counts": [
+            308,
+            313,
+            915
+          ]
+        }
+      ],
+      "profile": {
+        "alternatives": 1,
+        "margin": null,
+        "minimum": 200,
+        "ratio": 4,
+        "rho": -0.8
+      },
+      "trials": 81932
+    },
+    {
+      "bins": [
+        null,
+        null,
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.20953,
+            0.99876
+          ],
+          "pilot_counts": [
+            342,
+            273,
+            307,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            1e-05,
+            0.90094
+          ],
+          "pilot_counts": [
+            316,
+            299,
+            921
+          ]
+        },
+        {
+          "boundaries": [
+            0.00034,
+            0.81167
+          ],
+          "pilot_counts": [
+            308,
+            307,
+            921
+          ]
+        }
+      ],
+      "profile": {
+        "alternatives": 2,
+        "margin": null,
+        "minimum": 200,
+        "ratio": 4,
+        "rho": -0.8
+      },
+      "trials": 92436
+    },
+    {
+      "bins": [
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.00297,
+            0.98951
+          ],
+          "pilot_counts": [
+            526,
+            89,
+            307,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.15841
+          ],
+          "pilot_counts": [
+            308,
+            1228
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.00297,
+            0.98951
+          ],
+          "pilot_counts": [
+            526,
+            89,
+            307,
+            614
+          ]
+        }
+      ],
+      "profile": {
+        "alternatives": 1,
+        "margin": 0.0,
+        "minimum": 200,
+        "ratio": 4,
+        "rho": -0.8
+      },
+      "trials": 200000
+    },
+    {
+      "bins": [
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.02282,
+            0.99979
+          ],
+          "pilot_counts": [
+            502,
+            113,
+            307,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.00343,
+            0.99395
+          ],
+          "pilot_counts": [
+            524,
+            91,
+            307,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.24329,
+            0.99898
+          ],
+          "pilot_counts": [
+            320,
+            295,
+            307,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.00037,
+            0.95257
+          ],
+          "pilot_counts": [
+            573,
+            42,
+            307,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            1e-05,
+            0.74875
+          ],
+          "pilot_counts": [
+            604,
+            16,
+            302,
+            614
+          ]
+        }
+      ],
+      "profile": {
+        "alternatives": 2,
+        "margin": 0.0,
+        "minimum": 200,
+        "ratio": 4,
+        "rho": -0.8
+      },
+      "trials": 200000
+    },
+    {
+      "bins": [
+        null,
+        {
+          "boundaries": [
+            0.0,
+            7e-05,
+            0.96986
+          ],
+          "pilot_counts": [
+            594,
+            23,
+            305,
+            614
+          ]
+        },
+        null,
+        {
+          "boundaries": [
+            0.0,
+            7e-05,
+            0.96986
+          ],
+          "pilot_counts": [
+            594,
+            23,
+            305,
+            614
+          ]
+        }
+      ],
+      "profile": {
+        "alternatives": 1,
+        "margin": 1.0,
+        "minimum": 200,
+        "ratio": 4,
+        "rho": -0.8
+      },
+      "trials": 200000
+    },
+    {
+      "bins": [
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.00064,
+            0.95959
+          ],
+          "pilot_counts": [
+            573,
+            42,
+            307,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.00021,
+            0.95174
+          ],
+          "pilot_counts": [
+            562,
+            54,
+            306,
+            614
+          ]
+        },
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.73052
+          ],
+          "pilot_counts": [
+            629,
+            293,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.52975
+          ],
+          "pilot_counts": [
+            628,
+            294,
+            614
+          ]
+        }
+      ],
+      "profile": {
+        "alternatives": 2,
+        "margin": 1.0,
+        "minimum": 200,
+        "ratio": 4,
+        "rho": -0.8
+      },
+      "trials": 200000
+    },
+    {
+      "bins": [
+        null,
+        null,
+        {
+          "boundaries": [
+            0.07858,
+            0.99984
+          ],
+          "pilot_counts": [
+            308,
+            308,
+            920
+          ]
+        },
+        {
+          "boundaries": [
+            0.06995,
+            0.99979
+          ],
+          "pilot_counts": [
+            308,
+            308,
+            920
+          ]
+        }
+      ],
+      "profile": {
+        "alternatives": 1,
+        "margin": null,
+        "minimum": 200,
+        "ratio": 4,
+        "rho": 0.0
+      },
+      "trials": 81932
+    },
+    {
+      "bins": [
+        null,
+        null,
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.12337,
+            0.99585
+          ],
+          "pilot_counts": [
+            361,
+            254,
+            307,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            5e-05,
+            0.91132
+          ],
+          "pilot_counts": [
+            308,
+            307,
+            921
+          ]
+        },
+        {
+          "boundaries": [
+            2e-05,
+            0.77233
+          ],
+          "pilot_counts": [
+            309,
+            306,
+            921
+          ]
+        }
+      ],
+      "profile": {
+        "alternatives": 2,
+        "margin": null,
+        "minimum": 200,
+        "ratio": 4,
+        "rho": 0.0
+      },
+      "trials": 99350
+    },
+    {
+      "bins": [
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.00601,
+            0.99267
+          ],
+          "pilot_counts": [
+            501,
+            114,
+            307,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.15537,
+            0.99981
+          ],
+          "pilot_counts": [
+            308,
+            307,
+            921
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.00601,
+            0.99267
+          ],
+          "pilot_counts": [
+            501,
+            114,
+            307,
+            614
+          ]
+        }
+      ],
+      "profile": {
+        "alternatives": 1,
+        "margin": 0.0,
+        "minimum": 200,
+        "ratio": 4,
+        "rho": 0.0
+      },
+      "trials": 200000
+    },
+    {
+      "bins": [
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.0029,
+            0.97558
+          ],
+          "pilot_counts": [
+            514,
+            101,
+            307,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.00941,
+            0.99701
+          ],
+          "pilot_counts": [
+            514,
+            101,
+            307,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.28611,
+            0.99839
+          ],
+          "pilot_counts": [
+            314,
+            301,
+            307,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            3e-05,
+            0.69211
+          ],
+          "pilot_counts": [
+            597,
+            21,
+            304,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.00015,
+            0.85817
+          ],
+          "pilot_counts": [
+            579,
+            36,
+            307,
+            614
+          ]
+        }
+      ],
+      "profile": {
+        "alternatives": 2,
+        "margin": 0.0,
+        "minimum": 200,
+        "ratio": 4,
+        "rho": 0.0
+      },
+      "trials": 200000
+    },
+    {
+      "bins": [
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.00013,
+            0.9169
+          ],
+          "pilot_counts": [
+            561,
+            54,
+            307,
+            614
+          ]
+        },
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.00013,
+            0.9169
+          ],
+          "pilot_counts": [
+            561,
+            54,
+            307,
+            614
+          ]
+        }
+      ],
+      "profile": {
+        "alternatives": 1,
+        "margin": 1.0,
+        "minimum": 200,
+        "ratio": 4,
+        "rho": 0.0
+      },
+      "trials": 200000
+    },
+    {
+      "bins": [
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.0003,
+            0.95785
+          ],
+          "pilot_counts": [
+            566,
+            49,
+            307,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.00022,
+            0.9135
+          ],
+          "pilot_counts": [
+            572,
+            43,
+            307,
+            614
+          ]
+        },
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.6206
+          ],
+          "pilot_counts": [
+            624,
+            298,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.411
+          ],
+          "pilot_counts": [
+            632,
+            290,
+            614
+          ]
+        }
+      ],
+      "profile": {
+        "alternatives": 2,
+        "margin": 1.0,
+        "minimum": 200,
+        "ratio": 4,
+        "rho": 0.0
+      },
+      "trials": 200000
+    },
+    {
+      "bins": [
+        null,
+        null,
+        {
+          "boundaries": [
+            0.06334,
+            0.99981
+          ],
+          "pilot_counts": [
+            308,
+            308,
+            920
+          ]
+        },
+        {
+          "boundaries": [
+            0.0517,
+            0.9997
+          ],
+          "pilot_counts": [
+            308,
+            307,
+            921
+          ]
+        }
+      ],
+      "profile": {
+        "alternatives": 1,
+        "margin": null,
+        "minimum": 200,
+        "ratio": 4,
+        "rho": 0.8
+      },
+      "trials": 82198
+    },
+    {
+      "bins": [
+        null,
+        null,
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.39535,
+            0.99839
+          ],
+          "pilot_counts": [
+            311,
+            304,
+            307,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            3e-05,
+            0.71954
+          ],
+          "pilot_counts": [
+            309,
+            306,
+            921
+          ]
+        },
+        {
+          "boundaries": [
+            0.00016,
+            0.84948
+          ],
+          "pilot_counts": [
+            309,
+            306,
+            921
+          ]
+        }
+      ],
+      "profile": {
+        "alternatives": 2,
+        "margin": null,
+        "minimum": 200,
+        "ratio": 4,
+        "rho": 0.8
+      },
+      "trials": 83010
+    },
+    {
+      "bins": [
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.01672,
+            0.99953
+          ],
+          "pilot_counts": [
+            493,
+            122,
+            307,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.04138,
+            0.99946
+          ],
+          "pilot_counts": [
+            308,
+            307,
+            921
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.01672,
+            0.99953
+          ],
+          "pilot_counts": [
+            493,
+            122,
+            307,
+            614
+          ]
+        }
+      ],
+      "profile": {
+        "alternatives": 1,
+        "margin": 0.0,
+        "minimum": 200,
+        "ratio": 4,
+        "rho": 0.8
+      },
+      "trials": 200000
+    },
+    {
+      "bins": [
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.00177,
+            0.9874
+          ],
+          "pilot_counts": [
+            547,
+            68,
+            307,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.00639,
+            0.99342
+          ],
+          "pilot_counts": [
+            491,
+            124,
+            307,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            1e-05,
+            0.36936,
+            0.99825
+          ],
+          "pilot_counts": [
+            315,
+            300,
+            307,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            6e-05,
+            0.78161
+          ],
+          "pilot_counts": [
+            601,
+            14,
+            307,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            4e-05,
+            0.80656
+          ],
+          "pilot_counts": [
+            575,
+            46,
+            301,
+            614
+          ]
+        }
+      ],
+      "profile": {
+        "alternatives": 2,
+        "margin": 0.0,
+        "minimum": 200,
+        "ratio": 4,
+        "rho": 0.8
+      },
+      "trials": 200000
+    },
+    {
+      "bins": [
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.00015,
+            0.94614
+          ],
+          "pilot_counts": [
+            582,
+            33,
+            307,
+            614
+          ]
+        },
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.00015,
+            0.94614
+          ],
+          "pilot_counts": [
+            582,
+            33,
+            307,
+            614
+          ]
+        }
+      ],
+      "profile": {
+        "alternatives": 1,
+        "margin": 1.0,
+        "minimum": 200,
+        "ratio": 4,
+        "rho": 0.8
+      },
+      "trials": 200000
+    },
+    {
+      "bins": [
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.00014,
+            0.92105
+          ],
+          "pilot_counts": [
+            593,
+            22,
+            307,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            6e-05,
+            0.93612
+          ],
+          "pilot_counts": [
+            575,
+            41,
+            306,
+            614
+          ]
+        },
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.4742
+          ],
+          "pilot_counts": [
+            655,
+            267,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.53192
+          ],
+          "pilot_counts": [
+            632,
+            290,
+            614
+          ]
+        }
+      ],
+      "profile": {
+        "alternatives": 2,
+        "margin": 1.0,
+        "minimum": 200,
+        "ratio": 4,
+        "rho": 0.8
+      },
+      "trials": 200000
+    },
+    {
+      "bins": [
+        null,
+        null,
+        {
+          "boundaries": [
+            0.09232
+          ],
+          "pilot_counts": [
+            308,
+            1228
+          ]
+        },
+        {
+          "boundaries": [
+            0.09335,
+            0.99999
+          ],
+          "pilot_counts": [
+            308,
+            311,
+            917
+          ]
+        }
+      ],
+      "profile": {
+        "alternatives": 1,
+        "margin": null,
+        "minimum": 1000,
+        "ratio": 1,
+        "rho": -0.8
+      },
+      "trials": 81932
+    },
+    {
+      "bins": [
+        null,
+        null,
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.19039,
+            0.99869
+          ],
+          "pilot_counts": [
+            338,
+            277,
+            307,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.81585
+          ],
+          "pilot_counts": [
+            336,
+            279,
+            921
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.89815
+          ],
+          "pilot_counts": [
+            313,
+            302,
+            921
+          ]
+        }
+      ],
+      "profile": {
+        "alternatives": 2,
+        "margin": null,
+        "minimum": 1000,
+        "ratio": 1,
+        "rho": -0.8
+      },
+      "trials": 91101
+    },
+    {
+      "bins": [
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.00736,
+            0.99841
+          ],
+          "pilot_counts": [
+            513,
+            102,
+            307,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.07528,
+            0.99999
+          ],
+          "pilot_counts": [
+            308,
+            319,
+            909
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.00736,
+            0.99841
+          ],
+          "pilot_counts": [
+            513,
+            102,
+            307,
+            614
+          ]
+        }
+      ],
+      "profile": {
+        "alternatives": 1,
+        "margin": 0.0,
+        "minimum": 1000,
+        "ratio": 1,
+        "rho": -0.8
+      },
+      "trials": 200000
+    },
+    {
+      "bins": [
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.0025,
+            0.994
+          ],
+          "pilot_counts": [
+            542,
+            73,
+            307,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.00088,
+            0.9883
+          ],
+          "pilot_counts": [
+            569,
+            46,
+            307,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.29175,
+            0.99948
+          ],
+          "pilot_counts": [
+            322,
+            293,
+            307,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.86048
+          ],
+          "pilot_counts": [
+            615,
+            307,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.6888
+          ],
+          "pilot_counts": [
+            647,
+            275,
+            614
+          ]
+        }
+      ],
+      "profile": {
+        "alternatives": 2,
+        "margin": 0.0,
+        "minimum": 1000,
+        "ratio": 1,
+        "rho": -0.8
+      },
+      "trials": 200000
+    },
+    {
+      "bins": [
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.00013,
+            0.93631
+          ],
+          "pilot_counts": [
+            576,
+            40,
+            306,
+            614
+          ]
+        },
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.00013,
+            0.93631
+          ],
+          "pilot_counts": [
+            576,
+            40,
+            306,
+            614
+          ]
+        }
+      ],
+      "profile": {
+        "alternatives": 1,
+        "margin": 1.0,
+        "minimum": 1000,
+        "ratio": 1,
+        "rho": -0.8
+      },
+      "trials": 200000
+    },
+    {
+      "bins": [
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.0004,
+            0.92439
+          ],
+          "pilot_counts": [
+            563,
+            52,
+            307,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.00137,
+            0.97994
+          ],
+          "pilot_counts": [
+            552,
+            63,
+            307,
+            614
+          ]
+        },
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.45204
+          ],
+          "pilot_counts": [
+            666,
+            256,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.71366
+          ],
+          "pilot_counts": [
+            643,
+            279,
+            614
+          ]
+        }
+      ],
+      "profile": {
+        "alternatives": 2,
+        "margin": 1.0,
+        "minimum": 1000,
+        "ratio": 1,
+        "rho": -0.8
+      },
+      "trials": 200000
+    },
+    {
+      "bins": [
+        null,
+        null,
+        {
+          "boundaries": [
+            0.04795,
+            0.99913
+          ],
+          "pilot_counts": [
+            308,
+            307,
+            921
+          ]
+        },
+        {
+          "boundaries": [
+            0.1887,
+            0.99998
+          ],
+          "pilot_counts": [
+            308,
+            312,
+            916
+          ]
+        }
+      ],
+      "profile": {
+        "alternatives": 1,
+        "margin": null,
+        "minimum": 1000,
+        "ratio": 1,
+        "rho": 0.0
+      },
+      "trials": 82198
+    },
+    {
+      "bins": [
+        null,
+        null,
+        null,
+        {
+          "boundaries": [
+            1e-05,
+            0.33622,
+            0.99944
+          ],
+          "pilot_counts": [
+            329,
+            286,
+            307,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.77015
+          ],
+          "pilot_counts": [
+            311,
+            304,
+            921
+          ]
+        },
+        {
+          "boundaries": [
+            9e-05,
+            0.93072
+          ],
+          "pilot_counts": [
+            308,
+            307,
+            921
+          ]
+        }
+      ],
+      "profile": {
+        "alternatives": 2,
+        "margin": null,
+        "minimum": 1000,
+        "ratio": 1,
+        "rho": 0.0
+      },
+      "trials": 88234
+    },
+    {
+      "bins": [
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.01533,
+            0.99937
+          ],
+          "pilot_counts": [
+            475,
+            140,
+            307,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.08393,
+            0.9996
+          ],
+          "pilot_counts": [
+            308,
+            308,
+            920
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.01533,
+            0.99937
+          ],
+          "pilot_counts": [
+            475,
+            140,
+            307,
+            614
+          ]
+        }
+      ],
+      "profile": {
+        "alternatives": 1,
+        "margin": 0.0,
+        "minimum": 1000,
+        "ratio": 1,
+        "rho": 0.0
+      },
+      "trials": 180249
+    },
+    {
+      "bins": [
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.01907,
+            0.99674
+          ],
+          "pilot_counts": [
+            483,
+            132,
+            307,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.00232,
+            0.99292
+          ],
+          "pilot_counts": [
+            541,
+            75,
+            306,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.12432,
+            0.9868
+          ],
+          "pilot_counts": [
+            355,
+            260,
+            307,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.00026,
+            0.87835
+          ],
+          "pilot_counts": [
+            568,
+            47,
+            307,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.76628
+          ],
+          "pilot_counts": [
+            630,
+            292,
+            614
+          ]
+        }
+      ],
+      "profile": {
+        "alternatives": 2,
+        "margin": 0.0,
+        "minimum": 1000,
+        "ratio": 1,
+        "rho": 0.0
+      },
+      "trials": 200000
+    },
+    {
+      "bins": [
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.00017,
+            0.86789
+          ],
+          "pilot_counts": [
+            547,
+            68,
+            307,
+            614
+          ]
+        },
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.00017,
+            0.86789
+          ],
+          "pilot_counts": [
+            547,
+            68,
+            307,
+            614
+          ]
+        }
+      ],
+      "profile": {
+        "alternatives": 1,
+        "margin": 1.0,
+        "minimum": 1000,
+        "ratio": 1,
+        "rho": 0.0
+      },
+      "trials": 200000
+    },
+    {
+      "bins": [
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.00029,
+            0.98598
+          ],
+          "pilot_counts": [
+            566,
+            49,
+            307,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.00018,
+            0.97112
+          ],
+          "pilot_counts": [
+            583,
+            32,
+            307,
+            614
+          ]
+        },
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.69715
+          ],
+          "pilot_counts": [
+            650,
+            272,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.67043
+          ],
+          "pilot_counts": [
+            651,
+            271,
+            614
+          ]
+        }
+      ],
+      "profile": {
+        "alternatives": 2,
+        "margin": 1.0,
+        "minimum": 1000,
+        "ratio": 1,
+        "rho": 0.0
+      },
+      "trials": 200000
+    },
+    {
+      "bins": [
+        null,
+        null,
+        {
+          "boundaries": [
+            0.09056,
+            0.99967
+          ],
+          "pilot_counts": [
+            308,
+            307,
+            921
+          ]
+        },
+        {
+          "boundaries": [
+            0.05435,
+            0.99968
+          ],
+          "pilot_counts": [
+            308,
+            307,
+            921
+          ]
+        }
+      ],
+      "profile": {
+        "alternatives": 1,
+        "margin": null,
+        "minimum": 1000,
+        "ratio": 1,
+        "rho": 0.8
+      },
+      "trials": 82198
+    },
+    {
+      "bins": [
+        null,
+        null,
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.28921,
+            0.99792
+          ],
+          "pilot_counts": [
+            329,
+            286,
+            307,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            3e-05,
+            0.85219
+          ],
+          "pilot_counts": [
+            312,
+            303,
+            921
+          ]
+        },
+        {
+          "boundaries": [
+            1e-05,
+            0.79532
+          ],
+          "pilot_counts": [
+            318,
+            297,
+            921
+          ]
+        }
+      ],
+      "profile": {
+        "alternatives": 2,
+        "margin": null,
+        "minimum": 1000,
+        "ratio": 1,
+        "rho": 0.8
+      },
+      "trials": 88234
+    },
+    {
+      "bins": [
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.00752,
+            0.99348
+          ],
+          "pilot_counts": [
+            532,
+            83,
+            307,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.18128,
+            0.99992
+          ],
+          "pilot_counts": [
+            308,
+            310,
+            918
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.00752,
+            0.99348
+          ],
+          "pilot_counts": [
+            532,
+            83,
+            307,
+            614
+          ]
+        }
+      ],
+      "profile": {
+        "alternatives": 1,
+        "margin": 0.0,
+        "minimum": 1000,
+        "ratio": 1,
+        "rho": 0.8
+      },
+      "trials": 200000
+    },
+    {
+      "bins": [
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.00674,
+            0.98772
+          ],
+          "pilot_counts": [
+            505,
+            110,
+            307,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.02276,
+            0.99909
+          ],
+          "pilot_counts": [
+            505,
+            110,
+            307,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.19434,
+            0.99352
+          ],
+          "pilot_counts": [
+            349,
+            266,
+            307,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            1e-05,
+            0.77166
+          ],
+          "pilot_counts": [
+            611,
+            10,
+            301,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.00011,
+            0.91421
+          ],
+          "pilot_counts": [
+            588,
+            28,
+            306,
+            614
+          ]
+        }
+      ],
+      "profile": {
+        "alternatives": 2,
+        "margin": 0.0,
+        "minimum": 1000,
+        "ratio": 1,
+        "rho": 0.8
+      },
+      "trials": 200000
+    },
+    {
+      "bins": [
+        null,
+        {
+          "boundaries": [
+            0.0,
+            1e-05,
+            0.92232
+          ],
+          "pilot_counts": [
+            603,
+            19,
+            300,
+            614
+          ]
+        },
+        null,
+        {
+          "boundaries": [
+            0.0,
+            1e-05,
+            0.92232
+          ],
+          "pilot_counts": [
+            603,
+            19,
+            300,
+            614
+          ]
+        }
+      ],
+      "profile": {
+        "alternatives": 1,
+        "margin": 1.0,
+        "minimum": 1000,
+        "ratio": 1,
+        "rho": 0.8
+      },
+      "trials": 200000
+    },
+    {
+      "bins": [
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.00133,
+            0.9851
+          ],
+          "pilot_counts": [
+            550,
+            65,
+            307,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            2e-05,
+            0.95176
+          ],
+          "pilot_counts": [
+            601,
+            15,
+            306,
+            614
+          ]
+        },
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.67759
+          ],
+          "pilot_counts": [
+            626,
+            296,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.52318
+          ],
+          "pilot_counts": [
+            664,
+            258,
+            614
+          ]
+        }
+      ],
+      "profile": {
+        "alternatives": 2,
+        "margin": 1.0,
+        "minimum": 1000,
+        "ratio": 1,
+        "rho": 0.8
+      },
+      "trials": 200000
+    },
+    {
+      "bins": [
+        null,
+        null,
+        {
+          "boundaries": [
+            0.09225,
+            0.99994
+          ],
+          "pilot_counts": [
+            308,
+            309,
+            919
+          ]
+        },
+        {
+          "boundaries": [
+            0.1701
+          ],
+          "pilot_counts": [
+            308,
+            1228
+          ]
+        }
+      ],
+      "profile": {
+        "alternatives": 1,
+        "margin": null,
+        "minimum": 1000,
+        "ratio": 4,
+        "rho": -0.8
+      },
+      "trials": 81932
+    },
+    {
+      "bins": [
+        null,
+        null,
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.24985,
+            0.99962
+          ],
+          "pilot_counts": [
+            321,
+            294,
+            307,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            8e-05,
+            0.83726
+          ],
+          "pilot_counts": [
+            308,
+            307,
+            921
+          ]
+        },
+        {
+          "boundaries": [
+            1e-05,
+            0.85135
+          ],
+          "pilot_counts": [
+            311,
+            304,
+            921
+          ]
+        }
+      ],
+      "profile": {
+        "alternatives": 2,
+        "margin": null,
+        "minimum": 1000,
+        "ratio": 4,
+        "rho": -0.8
+      },
+      "trials": 85833
+    },
+    {
+      "bins": [
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.02252,
+            0.9993
+          ],
+          "pilot_counts": [
+            502,
+            113,
+            307,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.06929,
+            0.99997
+          ],
+          "pilot_counts": [
+            308,
+            308,
+            920
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.02252,
+            0.9993
+          ],
+          "pilot_counts": [
+            502,
+            113,
+            307,
+            614
+          ]
+        }
+      ],
+      "profile": {
+        "alternatives": 1,
+        "margin": 0.0,
+        "minimum": 1000,
+        "ratio": 4,
+        "rho": -0.8
+      },
+      "trials": 200000
+    },
+    {
+      "bins": [
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.00315,
+            0.99708
+          ],
+          "pilot_counts": [
+            534,
+            81,
+            307,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.00284,
+            0.9912
+          ],
+          "pilot_counts": [
+            528,
+            87,
+            307,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.14639,
+            0.99892
+          ],
+          "pilot_counts": [
+            342,
+            273,
+            307,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.84329
+          ],
+          "pilot_counts": [
+            622,
+            300,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            1e-05,
+            0.8128
+          ],
+          "pilot_counts": [
+            614,
+            12,
+            296,
+            614
+          ]
+        }
+      ],
+      "profile": {
+        "alternatives": 2,
+        "margin": 0.0,
+        "minimum": 1000,
+        "ratio": 4,
+        "rho": -0.8
+      },
+      "trials": 200000
+    },
+    {
+      "bins": [
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.00012,
+            0.95808
+          ],
+          "pilot_counts": [
+            583,
+            33,
+            306,
+            614
+          ]
+        },
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.00012,
+            0.95808
+          ],
+          "pilot_counts": [
+            583,
+            33,
+            306,
+            614
+          ]
+        }
+      ],
+      "profile": {
+        "alternatives": 1,
+        "margin": 1.0,
+        "minimum": 1000,
+        "ratio": 4,
+        "rho": -0.8
+      },
+      "trials": 200000
+    },
+    {
+      "bins": [
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.00013,
+            0.91777
+          ],
+          "pilot_counts": [
+            584,
+            32,
+            306,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.00019,
+            0.98378
+          ],
+          "pilot_counts": [
+            558,
+            57,
+            307,
+            614
+          ]
+        },
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.54824
+          ],
+          "pilot_counts": [
+            639,
+            283,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.79547
+          ],
+          "pilot_counts": [
+            629,
+            293,
+            614
+          ]
+        }
+      ],
+      "profile": {
+        "alternatives": 2,
+        "margin": 1.0,
+        "minimum": 1000,
+        "ratio": 4,
+        "rho": -0.8
+      },
+      "trials": 200000
+    },
+    {
+      "bins": [
+        null,
+        null,
+        {
+          "boundaries": [
+            0.04688,
+            0.99986
+          ],
+          "pilot_counts": [
+            308,
+            308,
+            920
+          ]
+        },
+        {
+          "boundaries": [
+            0.10976,
+            0.99992
+          ],
+          "pilot_counts": [
+            308,
+            308,
+            920
+          ]
+        }
+      ],
+      "profile": {
+        "alternatives": 1,
+        "margin": null,
+        "minimum": 1000,
+        "ratio": 4,
+        "rho": 0.0
+      },
+      "trials": 81932
+    },
+    {
+      "bins": [
+        null,
+        null,
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.27503,
+            0.99612
+          ],
+          "pilot_counts": [
+            314,
+            301,
+            307,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            7e-05,
+            0.90733
+          ],
+          "pilot_counts": [
+            308,
+            307,
+            921
+          ]
+        },
+        {
+          "boundaries": [
+            0.00017,
+            0.83264
+          ],
+          "pilot_counts": [
+            308,
+            307,
+            921
+          ]
+        }
+      ],
+      "profile": {
+        "alternatives": 2,
+        "margin": null,
+        "minimum": 1000,
+        "ratio": 4,
+        "rho": 0.0
+      },
+      "trials": 83837
+    },
+    {
+      "bins": [
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.00162,
+            0.99026
+          ],
+          "pilot_counts": [
+            505,
+            110,
+            307,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.08605,
+            0.99996
+          ],
+          "pilot_counts": [
+            308,
+            310,
+            918
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.00162,
+            0.99026
+          ],
+          "pilot_counts": [
+            505,
+            110,
+            307,
+            614
+          ]
+        }
+      ],
+      "profile": {
+        "alternatives": 1,
+        "margin": 0.0,
+        "minimum": 1000,
+        "ratio": 4,
+        "rho": 0.0
+      },
+      "trials": 200000
+    },
+    {
+      "bins": [
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.00497,
+            0.98767
+          ],
+          "pilot_counts": [
+            515,
+            100,
+            307,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.01127,
+            0.99524
+          ],
+          "pilot_counts": [
+            476,
+            139,
+            307,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.31851,
+            0.99911
+          ],
+          "pilot_counts": [
+            311,
+            304,
+            308,
+            613
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            4e-05,
+            0.72072
+          ],
+          "pilot_counts": [
+            591,
+            25,
+            306,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.0005,
+            0.91683
+          ],
+          "pilot_counts": [
+            546,
+            69,
+            307,
+            614
+          ]
+        }
+      ],
+      "profile": {
+        "alternatives": 2,
+        "margin": 0.0,
+        "minimum": 1000,
+        "ratio": 4,
+        "rho": 0.0
+      },
+      "trials": 200000
+    },
+    {
+      "bins": [
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.00036,
+            0.93411
+          ],
+          "pilot_counts": [
+            548,
+            67,
+            307,
+            614
+          ]
+        },
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.00036,
+            0.93411
+          ],
+          "pilot_counts": [
+            548,
+            67,
+            307,
+            614
+          ]
+        }
+      ],
+      "profile": {
+        "alternatives": 1,
+        "margin": 1.0,
+        "minimum": 1000,
+        "ratio": 4,
+        "rho": 0.0
+      },
+      "trials": 200000
+    },
+    {
+      "bins": [
+        null,
+        {
+          "boundaries": [
+            0.0,
+            6e-05,
+            0.92381
+          ],
+          "pilot_counts": [
+            594,
+            21,
+            307,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.00015,
+            0.93684
+          ],
+          "pilot_counts": [
+            578,
+            40,
+            304,
+            614
+          ]
+        },
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.58439
+          ],
+          "pilot_counts": [
+            651,
+            271,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.54224
+          ],
+          "pilot_counts": [
+            653,
+            269,
+            614
+          ]
+        }
+      ],
+      "profile": {
+        "alternatives": 2,
+        "margin": 1.0,
+        "minimum": 1000,
+        "ratio": 4,
+        "rho": 0.0
+      },
+      "trials": 200000
+    },
+    {
+      "bins": [
+        null,
+        null,
+        {
+          "boundaries": [
+            0.05989,
+            0.9997
+          ],
+          "pilot_counts": [
+            308,
+            307,
+            921
+          ]
+        },
+        {
+          "boundaries": [
+            0.11744,
+            0.99992
+          ],
+          "pilot_counts": [
+            308,
+            310,
+            918
+          ]
+        }
+      ],
+      "profile": {
+        "alternatives": 1,
+        "margin": null,
+        "minimum": 1000,
+        "ratio": 4,
+        "rho": 0.8
+      },
+      "trials": 82198
+    },
+    {
+      "bins": [
+        null,
+        null,
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.30738,
+            0.99843
+          ],
+          "pilot_counts": [
+            347,
+            268,
+            307,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            5e-05,
+            0.74713
+          ],
+          "pilot_counts": [
+            308,
+            307,
+            921
+          ]
+        },
+        {
+          "boundaries": [
+            4e-05,
+            0.73017
+          ],
+          "pilot_counts": [
+            309,
+            306,
+            921
+          ]
+        }
+      ],
+      "profile": {
+        "alternatives": 2,
+        "margin": null,
+        "minimum": 1000,
+        "ratio": 4,
+        "rho": 0.8
+      },
+      "trials": 94160
+    },
+    {
+      "bins": [
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.01774,
+            0.98294
+          ],
+          "pilot_counts": [
+            515,
+            100,
+            307,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.15025,
+            0.9999
+          ],
+          "pilot_counts": [
+            308,
+            307,
+            921
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.01774,
+            0.98294
+          ],
+          "pilot_counts": [
+            515,
+            100,
+            307,
+            614
+          ]
+        }
+      ],
+      "profile": {
+        "alternatives": 1,
+        "margin": 0.0,
+        "minimum": 1000,
+        "ratio": 4,
+        "rho": 0.8
+      },
+      "trials": 200000
+    },
+    {
+      "bins": [
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.023,
+            0.9969
+          ],
+          "pilot_counts": [
+            482,
+            133,
+            307,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.00355,
+            0.99
+          ],
+          "pilot_counts": [
+            524,
+            91,
+            307,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.19266,
+            0.994
+          ],
+          "pilot_counts": [
+            335,
+            280,
+            307,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.00036,
+            0.8953
+          ],
+          "pilot_counts": [
+            553,
+            62,
+            307,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            8e-05,
+            0.70775
+          ],
+          "pilot_counts": [
+            587,
+            28,
+            307,
+            614
+          ]
+        }
+      ],
+      "profile": {
+        "alternatives": 2,
+        "margin": 0.0,
+        "minimum": 1000,
+        "ratio": 4,
+        "rho": 0.8
+      },
+      "trials": 200000
+    },
+    {
+      "bins": [
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.00196,
+            0.97526
+          ],
+          "pilot_counts": [
+            552,
+            63,
+            307,
+            614
+          ]
+        },
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.00196,
+            0.97526
+          ],
+          "pilot_counts": [
+            552,
+            63,
+            307,
+            614
+          ]
+        }
+      ],
+      "profile": {
+        "alternatives": 1,
+        "margin": 1.0,
+        "minimum": 1000,
+        "ratio": 4,
+        "rho": 0.8
+      },
+      "trials": 200000
+    },
+    {
+      "bins": [
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.00011,
+            0.94143
+          ],
+          "pilot_counts": [
+            602,
+            13,
+            307,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.00021,
+            0.94171
+          ],
+          "pilot_counts": [
+            565,
+            51,
+            306,
+            614
+          ]
+        },
+        null,
+        {
+          "boundaries": [
+            0.0,
+            0.48962
+          ],
+          "pilot_counts": [
+            662,
+            260,
+            614
+          ]
+        },
+        {
+          "boundaries": [
+            0.0,
+            0.71296
+          ],
+          "pilot_counts": [
+            630,
+            292,
+            614
+          ]
+        }
+      ],
+      "profile": {
+        "alternatives": 2,
+        "margin": 1.0,
+        "minimum": 1000,
+        "ratio": 4,
+        "rho": 0.8
+      },
+      "trials": 200000
+    }
+  ],
+  "sha256": "95085845749dc700386bb53c4e99f1d508fad9fe57c40c4a498f4425917c557f",
+  "validation_seed": 2026112002
+}

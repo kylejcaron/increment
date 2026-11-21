@@ -22,3 +22,17 @@ uv run python -m calibration.portfolio_frontier_receipt frozen.json validated.js
 ```
 
 Keep the full frozen and validation records. To compare them with a shipped disposition, pass `--check` and give `increment/portfolio/_frontier_calibration.json` as the last path. Validation covers the actual implementation and cannot be carried over after changing its numerical method.
+
+## Retained results
+
+The frozen campaign scored 11,638,905 independent experiments across 72
+profiles and 818 stochastic bins. Thirty-nine profiles passed. Across the
+24 shapes that group the three correlations, 11 qualified. Of 61 failing
+bins, 58 were too small for the band to fit even at zero residual; three
+had bands outside the target despite sufficient bin size. No deterministic
+event disagreed with the truth or forecast. The positive one-SE-bound
+shapes did not qualify.
+
+- [Frozen pilot and trial budgets](portfolio_frontier_frozen.json)
+- [Independent validation results](portfolio_frontier_validation.json)
+- [Unqualified heavy-tail stress](portfolio_frontier_heavy_tails.json)
