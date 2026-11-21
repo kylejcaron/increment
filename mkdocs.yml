@@ -85,6 +85,7 @@ nav:
       - Registered Sequential Inference: guides/sequential-inference.md
       - Priors and Bayesian Decisions: guides/priors-and-decisions.md
       - Portfolio Decisions: guides/portfolio-decisions.md
+      - Compare Experiment Trade-offs: guides/portfolio-tradeoffs.md
       - Program Impact: guides/program-impact.md
       - Multiplicity: guides/multiplicity.md
       - Quantile Metrics: guides/quantile-metrics.md

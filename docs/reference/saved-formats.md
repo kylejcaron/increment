@@ -17,22 +17,28 @@ Applies to `ParquetResultsStore` and `WarehouseResultsStore`.
 
 **Oldest readable**: `increment.run_manifest.v2`
 
-**Support window**: Both keys above. The v4 run digest commits to the paired evidence digest. A missing digest, conflicting keys, or a mismatched inner version is corrupt. An unknown key refuses with `store.run.manifest_unsupported`; its context lists the keys `found` and those this release reads (`supported`).
+**Support window**: Both keys above. A v4 run stores a checksum for the paired
+summaries. A missing checksum, conflicting keys, or a mismatched inner version
+is corrupt. An unknown key refuses with `store.run.manifest_unsupported`; its
+context lists the keys `found` and those this release reads (`supported`).
 
-**Migration**: Ordinary runs read in place. A legacy run cannot verify a separate paired evidence file; that commitment must be made when the paired data and results are captured together.
+**Migration**: Ordinary runs read in place. To verify paired summaries later,
+capture them with the run and save it as v4. An older run cannot verify a
+separate file of paired summaries.
 
 ### Paired outcome records
 
-`JointCapture.to_payload()` writes version 1. Array order is control first,
-then sorted alternative labels; outcome order is the order in `JointProtocol`.
+`JointCapture.to_payload()` returns a version 1 record. The control comes
+first, then alternatives sorted by label. Outcomes follow the order in
+`JointProtocol`.
 Each arm contains its count, rounded mean, rounding correction, and centered
-cross-products. No individual outcomes are written. The paired digest is
-independent of the enclosing run digest, which in turn commits to it.
+cross-products, not rows of raw outcomes. The checksum for these summaries
+is included when computing the run's own checksum.
 
-`JointCapture.replay()` verifies the record against the original, independently
-opened version 4 run. A version, identity or digest mismatch is
-`portfolio.joint.replay_mismatch`. Replaying the payload alone, or passing a
-run chosen using the payload's own key, does not establish its provenance.
+`JointCapture.replay()` checks the exported summaries against the checksum
+in the original v4 run. Open that run using IDs from a trusted record, not
+from the export. A version, identity, or checksum mismatch is
+`portfolio.joint.replay_mismatch`.
 Export and replay refuse two-unit arms because the exact summary can reveal
 both outcomes for both units. Larger summaries are not anonymized;
 protect them with the same access controls as the source outcomes.
