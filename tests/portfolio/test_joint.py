@@ -67,6 +67,10 @@ def test_shared_control_and_paired_metrics_survive_replay(tmp_path):
     np.testing.assert_allclose(other.effects, joint.effects, atol=1e-12)
     assert other.covariance[0][1] == pytest.approx(-1.0)
     forged = other.to_payload()
+    other.save(store)
+    with pytest.raises(CodedError) as wrong_run:
+        JointCapture.replay(forged, run=expected_run)
+    assert wrong_run.value.code == "portfolio.joint.replay_mismatch"
     original = joint.to_payload()
     # Keep the original run locator and native coordinates, but replace the scientifically
     # plausible paired summaries. The saved commitment must reject the changed pairing.
