@@ -544,7 +544,29 @@ _NOT_PUBLICLY_REACHABLE = {
     if code in _UNREACHABLE_REASONS
 }
 
+
+def _out_of_range_centered_contrast() -> object:
+    from increment.estimation import estimate_lift
+    from increment.semantics.models import MeanMetric
+
+    rows = [
+        {
+            "experiment_id": "e",
+            "metric": "rev",
+            "group_id": arm,
+            "n": 2,
+            "ref_y": mean,
+            "cy1": 0.0,
+            "cy2": 0.0,
+        }
+        for arm, mean in (("control", -1e308), ("treatment", 1e308))
+    ]
+    metric = MeanMetric(name="rev", entity="user", fact="rev")
+    return estimate_lift([metric], rows, control_group="control")
+
+
 REFUSAL_SCENARIOS: dict[str, Callable[[], object] | Unreachable] = {
+    "estimation.engine.mean.contrast_out_of_range": _out_of_range_centered_contrast,
     **_NOT_PUBLICLY_REACHABLE,
     **{
         code: _engine_scenario(code)

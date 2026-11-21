@@ -121,8 +121,7 @@ def test_verified_pairing_without_planned_enrollment_keeps_measured_frontier():
     assert express.probability_feasible_and_nondominated is None
 
 
-@pytest.mark.integration
-def test_verified_forecast_orients_covariance_and_replays_with_same_calibration(tmp_path):
+def _forecast_capture(*, planned: int = 200, approximately_normal: bool = True) -> JointCapture:
     x = np.tile([-1.0, -1.0, 1.0, 1.0], 50)
     y = 0.5 * x + sqrt(0.75) * np.tile([-1.0, 1.0, -1.0, 1.0], 50)
     frame = pa.table(
@@ -146,18 +145,23 @@ def test_verified_forecast_orients_covariance_and_replays_with_same_calibration(
         metrics={"orders": "mean", "latency": "mean"},
     )
     try:
-        paired = capture_joint(
+        return capture_joint(
             experiment,
             reader,
             protocol=JointProtocol(
                 metrics=("orders", "latency"),
-                planned_counts=(("current", 200), ("express", 200)),
-                approximately_normal=True,
+                planned_counts=(("current", planned), ("express", planned)),
+                approximately_normal=approximately_normal,
                 planning_standard_errors=(0.1, 0.1),
             ),
         )
     finally:
         reader.close()
+
+
+@pytest.mark.integration
+def test_verified_forecast_orients_covariance_and_replays_with_same_calibration(tmp_path):
+    paired = _forecast_capture()
     store = ParquetResultsStore(tmp_path)
     paired.save(store)
     expected = store.open_run(
@@ -183,6 +187,26 @@ def test_verified_forecast_orients_covariance_and_replays_with_same_calibration(
     assert withheld.probability_reason_code == "calibration_profile_not_qualified"
     assert withheld.calibration_receipt_sha256 == report.calibration_receipt_sha256
     assert all(option.probability_feasible is None for option in withheld.options)
+
+
+@pytest.mark.parametrize(
+    ("planned", "approximately_normal", "reason"),
+    [
+        (100, True, "too_few_paired_units"),
+        (200, False, "normal_approximation_not_declared"),
+    ],
+    ids=["planned-below-floor", "normal-assumption-not-declared"],
+)
+def test_unqualified_design_keeps_measured_effects_without_probabilities(
+    planned, approximately_normal, reason
+):
+    capture = _forecast_capture(planned=planned, approximately_normal=approximately_normal)
+    report = frontier(capture, objectives=_OBJECTIVES)
+    assert report.probability_reason_code == reason
+    assert all(option.probability_feasible is None for option in report.options)
+    assert all(option.probability_feasible_and_nondominated is None for option in report.options)
+    alternative = next(option for option in report.options if option.arm == "express")
+    assert tuple(point.effect for point in alternative.points) == pytest.approx((0.0, 0.0))
 
 
 def test_lower_is_better_and_one_strict_improvement_dominates_at_inclusive_bound() -> None:
