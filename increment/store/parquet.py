@@ -57,8 +57,8 @@ def _refuse_unreadable(run_id: str, exc: Exception) -> NoReturn:
     )
 
 
-def _decode_manifest(metadata: Mapping[bytes, bytes]) -> dict[str, Any]:
-    """Select the stored format and validate the version before routing a record."""
+def _decode_manifest(metadata: Mapping[bytes, bytes]) -> dict[str, Any] | None:
+    """Decode a supported manifest, or return None for an inconsistent schema."""
     keys = [key for key in metadata if key.startswith(_MANIFEST_KEY_PREFIX)]
     if not keys:
         raise KeyError(_MANIFEST_KEY_PREFIX)
@@ -68,7 +68,7 @@ def _decode_manifest(metadata: Mapping[bytes, bytes]) -> dict[str, Any]:
             [key.decode() for key in _MANIFEST_VERSIONS],
         )
     if len(keys) != 1:
-        raise ValueError("Multiple run manifest keys")
+        return None
     key = keys[0]
     manifest = json.loads(metadata[key])
     if (
@@ -82,7 +82,7 @@ def _decode_manifest(metadata: Mapping[bytes, bytes]) -> dict[str, Any]:
             and manifest.get("decision_plan") is not None
         )
     ):
-        raise ValueError("Run manifest does not match its schema key")
+        return None
     return manifest
 
 
@@ -119,7 +119,7 @@ def _read_manifest(metadata: Mapping[bytes, bytes] | None, *, run_id: str) -> di
         manifest = _decode_manifest(metadata or {})
     except Exception as exc:
         _refuse_unreadable(run_id, exc)
-    if not isinstance(manifest, dict) or any(
+    if manifest is None or any(
         not isinstance(manifest.get(field), str) or not manifest[field]
         for field in ("experiment_id", "analysis_spec_hash", "run_id")
     ):

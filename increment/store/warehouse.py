@@ -183,6 +183,13 @@ class WarehouseResultsStore:
                 table=name,
                 error=type(exc).__name__,
             )
+        if manifest is None:
+            refuse_store(
+                "store.run.corrupt",
+                "Committed warehouse run record is unreadable or inconsistent",
+                table=name,
+                error="ValueError",
+            )
         experiment_id = manifest.get("experiment_id")
         analysis_spec_hash = manifest.get("analysis_spec_hash")
         run_id = manifest.get("run_id")

@@ -4910,6 +4910,29 @@ def _project_fixed_results(transcript):
     _assert_old_assembled_metadata(parts, transcript)
 
 
+def _project_late_additive_mean_counts(published, retained, transcript, population):
+    fields = ("n_control", "n_treat")
+    if (
+        published.get("metric_type") != "mean"
+        or published.get("n_clusters") is not None
+        or published.get("relative_unavailable_reason") is None
+        or all(retained.get(field) is not None for field in fields)
+    ):
+        return published
+
+    design = _consumer_context(transcript)[2]
+    evidence = _metric_evidence_inputs(transcript, population, design)[published["metric"]]
+    counts = {row["group_id"]: row["n"] for row in evidence.rows}
+    result = dict(published)
+    for field, arm in zip(fields, (design.control_group, published["group_id"]), strict=True):
+        assert type(published[field]) is int and published[field] == counts[arm]
+        if field not in retained:
+            del result[field]
+        elif retained[field] is None:
+            result[field] = None
+    return result
+
+
 @pytest.mark.integration
 @pytest.mark.slow
 @pytest.mark.grid(
@@ -4975,6 +4998,9 @@ def test_frozen_scalar_and_cuped_consumers_match_all_old_owned_fields():
                         retained,
                         differences=OBSERVATIONAL_FAMILY_SIZE_DIFFERENCES,
                     )
+                published = _project_late_additive_mean_counts(
+                    published, retained, transcript, population
+                )
                 _assert_old_readout_rows(
                     (published,),
                     (retained,),
