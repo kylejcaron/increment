@@ -83,22 +83,24 @@ it, each adjusted component is consistent for its own expectation (X is
 pre-period, so ``E[X_t] = E[X_c]``) and the adjusted ratio is consistent
 for the SAME estimand as the unadjusted one.
 
-The two adjusted components are correlated through the covariate they
-share even where the raw components were not, so the ratio's variance
-needs all three adjusted second moments::
+The adjusted components can be correlated through the shared covariate even
+when the raw components are uncorrelated. The ratio's variance needs all three
+adjusted second moments::
 
     Var(Num - s_n*X)                = Var(Num) - 2*s_n*Cov(Num,X) + s_n^2*Var(X)
     Var(Den - s_d*X)                = Var(Den) - 2*s_d*Cov(Den,X) + s_d^2*Var(X)
     Cov(Num - s_n*X, Den - s_d*X)   = Cov(Num,Den) - s_d*Cov(Num,X)
                                       - s_n*Cov(Den,X) + s_n*s_d*Var(X)
 
-Note which slope multiplies which cross moment: the numerator's own slope
-``s_n`` rides on ``Cov(Den,X)``, not on ``Cov(Num,X)``. Dropping the
-``s_n*s_d*Var(X)`` term (or the whole cross correction) understates the
-ratio's variance whenever both components load on the covariate with the
-same sign, which is the ordinary case. Those three moments are exactly
-what the delta method's -2*Cov form consumes, so the adjusted ratio is
-read through the same interval as an unadjusted one
+The delta method weights the adjusted covariance negatively when both
+component means are positive. For example, with unit means and covariate
+variance, raw component variances of 2, zero raw cross covariance, and
+both slopes and component–covariate covariances equal to 1/2, the adjusted
+covariance is -1/4. Dropping only the positive slope-product term lowers
+it to -1/2 and overstates ratio variance; dropping the entire covariance
+correction instead restores it to zero and understates ratio variance.
+
+The adjusted ratio uses the same interval as an unadjusted one
 (``variance.ratio_log_mean_se`` on the relative scale,
 ``variance.ratio_abs_diff_se`` on the absolute one) rather than a second
 path of its own.
@@ -532,13 +534,6 @@ def _absolute_ratio_jacobian(num_bar: float, den_bar: float) -> tuple[float, flo
 
 def _adjusted_cross_cov(arm: ArmStats, slope_num: float, slope_den: float) -> float:
     """``Cov(Num - s_n*X, Den - s_d*X)`` on *arm*.
-
-    Expanding the bilinear form puts the DENOMINATOR's slope on
-    ``Cov(Num, X)`` and the NUMERATOR's on ``Cov(Den, X)``; the final
-    ``s_n*s_d*Var(X)`` term is the correlation the shared covariate induces
-    between two components that may have had none. Dropping any of the three
-    corrections understates the ratio's variance whenever both components
-    load on the covariate with the same sign.
 
     Unlike a variance there is no sign constraint to police here: the
     reductions that consume it (``variance.ratio_log_mean_se`` and
