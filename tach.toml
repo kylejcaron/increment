@@ -1209,6 +1209,11 @@ layer = "core"
 depends_on = ["increment.errors"]
 
 [[modules]]
+path = "increment.estimation.pareto"
+layer = "core"
+depends_on = ["increment.errors"]
+
+[[modules]]
 path = "increment.query.portfolio_joint"
 layer = "core"
 depends_on = ["increment.errors", "increment.estimation.portfolio_joint", "increment.query._nonfinite"]

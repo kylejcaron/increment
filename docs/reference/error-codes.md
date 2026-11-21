@@ -19262,6 +19262,22 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Registering modules:** `increment.portfolio.frontier`
 
+<span id="portfolio.frontier.invalid_joint_distribution"></span>
+
+### `portfolio.frontier.invalid_joint_distribution`
+
+**Cause and message:**
+
+<p>Cannot calculate joint trade-off probabilities: {reason}.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `reason`
+
+**Registering modules:** `increment.estimation.pareto`
+
 <span id="portfolio.frontier.objectives_invalid"></span>
 
 ### `portfolio.frontier.objectives_invalid`
