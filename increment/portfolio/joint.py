@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from math import isclose, isfinite, sqrt
+from math import fsum, isclose, isfinite, sqrt
 from typing import TYPE_CHECKING, Annotated, Self
 
 from pydantic import (
@@ -84,6 +84,24 @@ class _Arm(BaseModel):
 
     def moments(self) -> _PairedArm:
         return _PairedArm(self.count, self.reference, self.offset, self.scatter)
+
+    @classmethod
+    def from_moments(cls, name: str, arm: _PairedArm) -> Self:
+        # The reduction may center on one participant's outcomes. Export only
+        # the aggregate mean and its rounding residual, not that private reference.
+        x, y = arm.reference
+        dx, dy = arm.offset
+        try:
+            mx, my = fsum((x, dx)), fsum((y, dy))
+        except OverflowError:
+            refuse(_CAPTURE, reason="paired arm means are outside the numeric range")
+        return cls(
+            name=name,
+            count=arm.count,
+            reference=(mx, my),
+            offset=(fsum((x, -mx, dx)), fsum((y, -my, dy))),
+            scatter=arm.scatter,
+        )
 
 
 class _JointEvidence(BaseModel):
@@ -343,16 +361,6 @@ def capture_joint(
         source_snapshot_id=snapshot,
         source_content_digest=digest,
         cell_hashes=(),
-        arms=tuple(
-            _Arm(
-                name=name,
-                count=arm.count,
-                reference=arm.reference,
-                offset=arm.offset,
-                scatter=arm.scatter,
-            )
-            for name in (control, *alternatives)
-            for arm in (moments[name],)
-        ),
+        arms=tuple(_Arm.from_moments(name, moments[name]) for name in (control, *alternatives)),
     )
     return JointCapture._bind(run, evidence, replay=False)

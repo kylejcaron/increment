@@ -12,7 +12,7 @@ from increment.store import DecisionLog, ParquetResultsStore
 from tests.capability_consumers_auxiliary import assert_support
 
 
-def _capture(*, reverse_pairing=False):
+def _capture(*, reverse_pairing=False, reverse_order=False):
     h1 = np.array([1.0, 1.0, -1.0, -1.0]) / 2
     h2 = np.array([1.0, -1.0, 1.0, -1.0]) / 2
     y = sqrt(3) * h1 + sqrt(105) * h2
@@ -26,6 +26,8 @@ def _capture(*, reverse_pairing=False):
             "spend": [*y, *([1.0] * 4), *([-2.0] * 4)],
         }
     )
+    if reverse_order:
+        frame = frame.iloc[::-1]
     experiment, reader = from_frame(
         frame,
         shape="summary",
@@ -86,6 +88,16 @@ def test_shared_control_and_paired_metrics_survive_replay(tmp_path):
     with pytest.raises(CodedError) as error:
         JointCapture.replay(original, run=expected_run)
     assert error.value.code == "portfolio.joint.replay_mismatch"
+
+
+def test_portable_arm_means_do_not_export_a_units_paired_outcomes():
+    for reverse_order in (False, True):
+        arms = _capture(reverse_order=reverse_order).to_payload()["arms"]
+        assert isinstance(arms, list)
+        control = arms[0]
+        assert control["name"] == "C"
+        assert control["reference"] == pytest.approx([0.0, 0.0], abs=1e-12)
+        assert control["offset"] == pytest.approx([0.0, 0.0], abs=1e-12)
 
 
 @pytest.mark.integration
