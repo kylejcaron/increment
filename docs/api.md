@@ -166,6 +166,12 @@ values.
 - `increment.portfolio.observed_frontier` compares the observed effects of
   assigned alternatives on two metrics without inferring joint probabilities.
   See [comparing measured trade-offs](guides/portfolio-decisions.md#compare-measured-trade-offs).
+- `increment.portfolio.capture_joint` saves paired uncertainty with the original
+  run. `increment.portfolio.frontier` includes joint probabilities only for
+  verified captures that match a validated profile.
+  See [requesting joint probabilities](guides/portfolio-decisions.md#request-joint-probabilities).
+- Additive effects for unadjusted mean outcomes preserve small differences at
+  large common offsets by subtracting centered arm summaries before rounding.
 
 - `increment.estimators.RelativeLiftPrior` explicitly declares a Normal,
   zero-centered Student-t, or Normal-mixture distribution on fractional
@@ -1666,6 +1672,14 @@ does not rerun an experiment or decide whether to launch.
 ::: increment.portfolio.ReplayReport
 
 ::: increment.portfolio.observed_frontier
+
+::: increment.portfolio.capture_joint
+
+::: increment.portfolio.JointProtocol
+
+::: increment.portfolio.JointCapture
+
+::: increment.portfolio.frontier
 
 ::: increment.portfolio.FrontierObjective
 

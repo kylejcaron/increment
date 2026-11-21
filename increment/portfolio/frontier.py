@@ -3,18 +3,29 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from math import isclose
 from typing import TYPE_CHECKING, Annotated, Literal
 
+import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from increment import RunResult
 from increment.errors import InvalidRequestError, raiser, refusals
+from increment.estimation.pareto import (
+    PARETO_DRAWS,
+    PARETO_METHOD,
+    PARETO_SEED,
+    pareto_probabilities,
+)
+from increment.portfolio._frontier_calibration import _calibration
+from increment.portfolio.joint import JointCapture
 from increment.result_envelope import ComponentStatus
 
 if TYPE_CHECKING:
     from increment.estimation.readout_types import SourceReadoutScope
     from increment.kernel.contracts import CellIdentity
+    from increment.kernel.ports import RunRecord
     from increment.result_envelope import ResultCell
 
 _REFUSALS = refusals(
@@ -50,6 +61,15 @@ _raise = raiser(_REFUSALS)
 _Text = Annotated[str, StringConstraints(strict=True, min_length=1)]
 _Direction = Literal["increase", "decrease"]
 _Effects = tuple[float | None, float | None]
+_ProbabilityReason = Literal[
+    "joint_evidence_missing",
+    "planned_enrollment_missing",
+    "too_few_paired_units",
+    "normal_approximation_not_declared",
+    "calibration_profile_unmatched",
+    "calibration_profile_not_qualified",
+    "calibration_receipt_unavailable",
+]
 
 
 class FrontierObjective(BaseModel):
@@ -91,13 +111,13 @@ class FrontierOption:
     feasible: bool | None
     nondominated: bool | None
     dominated_by: tuple[str, ...]
-    probability_feasible: None = None
-    probability_feasible_and_nondominated: None = None
+    probability_feasible: float | None = None
+    probability_feasible_and_nondominated: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class FrontierReport:
-    """Measured trade-offs against the named control, without joint probabilities."""
+    """Measured trade-offs and, when qualified, probabilities under a joint normal model."""
 
     experiment_id: str
     run_id: str
@@ -109,7 +129,12 @@ class FrontierReport:
     objectives: tuple[FrontierObjective, FrontierObjective]
     guardrails: tuple[FrontierGuardrail, ...]
     options: tuple[FrontierOption, ...]
-    probability_reason_code: Literal["joint_evidence_missing"] = "joint_evidence_missing"
+    probability_reason_code: _ProbabilityReason | None = "joint_evidence_missing"
+    probability_method: str | None = None
+    probability_draws: int | None = None
+    probability_seed: int | None = None
+    max_mc_standard_error: float | None = None
+    calibration_receipt_sha256: str | None = None
 
 
 def _axes(
@@ -137,10 +162,7 @@ def _axes(
     return first, second
 
 
-def _assigned_scope(effects: RunResult) -> tuple[SourceReadoutScope, str]:
-    run = effects.run
-    if effects.cells != run.cells:
-        _raise("portfolio.frontier.run_mismatch", run_id=run.run_id)
+def _assigned_scope(run: RunRecord) -> tuple[SourceReadoutScope, str]:
     metadata = run.metadata
     # The whole-window randomized readout records the digest of its actual inputs.
     if (
@@ -255,16 +277,16 @@ def _point(
 
 
 def _metric_points(
-    effects: RunResult,
+    run: RunRecord,
     objective: FrontierObjective,
     alternatives: tuple[str, ...],
     *,
     control: str,
     enrollment: Mapping[str, int],
 ) -> dict[str, FrontierPoint]:
-    run_id = effects.run.run_id
+    run_id = run.run_id
     points: dict[str, FrontierPoint] = {}
-    for cell in effects.cells:
+    for cell in run.cells:
         key = cell.identity.key
         if key.metric != objective.metric or key.method_role != "decision":
             continue
@@ -367,9 +389,15 @@ def observed_frontier(
     """
     if type(effects) is not RunResult:
         _raise("portfolio.frontier.run_required")
-    axes = _axes(objectives, guardrails)
-    source, digest = _assigned_scope(effects)
-    run = effects.run
+    return frontier(effects, objectives=objectives, guardrails=guardrails)
+
+
+def _observed(
+    run: RunRecord,
+    axes: tuple[FrontierObjective, FrontierObjective],
+    bounds: tuple[FrontierGuardrail, ...],
+) -> FrontierReport:
+    source, digest = _assigned_scope(run)
     control, alternatives = _roster(source, run.run_id)
     enrollment = (
         next(
@@ -383,13 +411,10 @@ def observed_frontier(
         or {}
     )
     first, second = axes
-    first_points = _metric_points(
-        effects, first, alternatives, control=control, enrollment=enrollment
-    )
+    first_points = _metric_points(run, first, alternatives, control=control, enrollment=enrollment)
     second_points = _metric_points(
-        effects, second, alternatives, control=control, enrollment=enrollment
+        run, second, alternatives, control=control, enrollment=enrollment
     )
-    bounds = tuple(guardrails)
     bound = bounds[0] if bounds else None
     candidates = (
         _candidate(
@@ -417,3 +442,117 @@ def observed_frontier(
         guardrails=bounds,
         options=tuple(options),
     )
+
+
+def _qualification(
+    joint: JointCapture, bound: tuple[int, float] | None
+) -> tuple[_ProbabilityReason | None, str | None]:
+    planned = joint.protocol.planned_counts
+    if planned is None:
+        return "planned_enrollment_missing", None
+    planned_by_arm = dict(planned)
+    observed = tuple(count for _, count in joint.counts)
+    planned_sizes = tuple(planned_by_arm[arm] for arm in joint.arms)
+    if min(*observed, *planned_sizes) < 200:
+        return "too_few_paired_units", None
+    if not joint.protocol.approximately_normal:
+        return "normal_approximation_not_declared", None
+    minimum = min(observed)
+    ratio = observed[0] // minimum
+    planned_min = min(planned_sizes)
+    if (
+        minimum not in (200, 1000)
+        or ratio not in (1, 4)
+        or observed != (ratio * minimum, *((minimum,) * (len(observed) - 1)))
+        or planned_sizes != (ratio * planned_min, *((planned_min,) * (len(observed) - 1)))
+    ):
+        return "calibration_profile_unmatched", None
+    margin: float | None = None
+    if bound is not None:
+        dimension, value = bound
+        typical = joint.protocol.planning_standard_errors
+        if value == 0:
+            margin = 0.0
+        elif typical is not None and isclose(value, typical[dimension], rel_tol=1e-12):
+            margin = 1.0
+        else:
+            return "calibration_profile_unmatched", None
+    calibration = _calibration()
+    if calibration is None:
+        return "calibration_receipt_unavailable", None
+    reason = (
+        None
+        if (minimum, ratio, margin, len(observed) - 1) in calibration.qualified
+        else "calibration_profile_not_qualified"
+    )
+    return reason, calibration.receipt_sha256
+
+
+def _with_probabilities(joint: JointCapture, report: FrontierReport) -> FrontierReport:
+    metrics = joint.protocol.metrics
+    columns = tuple(metrics.index(axis.metric) for axis in report.objectives)
+    limit = None
+    if report.guardrails:
+        (constraint,) = report.guardrails
+        objective = next(axis for axis in report.objectives if axis.metric == constraint.metric)
+        limit = metrics.index(constraint.metric), _orient(constraint.bound, objective.direction)
+    reason, receipt = _qualification(joint, limit)
+    if reason is not None:
+        return replace(report, probability_reason_code=reason, calibration_receipt_sha256=receipt)
+    signs = np.array([_orient(1.0, axis.direction) for axis in report.objectives])
+    positions = [2 * arm + column for arm in range(len(joint.arms) - 1) for column in columns]
+    mean = np.asarray(joint.effects)[:, columns] * signs
+    directions = np.tile(signs, len(joint.arms) - 1)
+    covariance = np.asarray(joint.covariance)[np.ix_(positions, positions)]
+    covariance *= directions[:, None] * directions
+    guard = None if limit is None else (columns.index(limit[0]), limit[1])
+    forecast = pareto_probabilities(mean, covariance, guardrail=guard)
+    by_arm = dict(
+        zip(
+            joint.arms,
+            zip(forecast.feasible, forecast.feasible_and_nondominated, strict=True),
+            strict=True,
+        )
+    )
+    return replace(
+        report,
+        options=tuple(
+            replace(
+                option,
+                probability_feasible=by_arm[option.arm][0],
+                probability_feasible_and_nondominated=by_arm[option.arm][1],
+            )
+            for option in report.options
+        ),
+        probability_reason_code=None,
+        probability_method=PARETO_METHOD,
+        probability_draws=PARETO_DRAWS if forecast.max_mc_standard_error else 0,
+        probability_seed=PARETO_SEED,
+        max_mc_standard_error=forecast.max_mc_standard_error,
+        calibration_receipt_sha256=receipt,
+    )
+
+
+def frontier(
+    effects: RunResult | JointCapture,
+    *,
+    objectives: Sequence[FrontierObjective],
+    guardrails: Sequence[FrontierGuardrail] = (),
+) -> FrontierReport:
+    """Compare measured effects; add probabilities only for a verified, qualified paired capture."""
+    axes = _axes(objectives, guardrails)
+    bounds = tuple(guardrails)
+    if isinstance(effects, JointCapture):
+        if {axis.metric for axis in axes} != set(effects.protocol.metrics):
+            unmatched = next(
+                axis.metric for axis in axes if axis.metric not in effects.protocol.metrics
+            )
+            _raise(
+                "portfolio.frontier.cells_unmatched", run_id=effects.run.run_id, metric=unmatched
+            )
+        return _with_probabilities(effects, _observed(effects.run, axes, bounds))
+    if type(effects) is not RunResult:
+        _raise("portfolio.frontier.run_required")
+    if effects.cells != effects.run.cells:
+        _raise("portfolio.frontier.run_mismatch", run_id=effects.run.run_id)
+    return _observed(effects.run, axes, bounds)

@@ -56,6 +56,7 @@ _SENSITIVE = RefusalSpec(
 _Name = Annotated[str, StringConstraints(strict=True, min_length=1)]
 _Count = Annotated[int, Field(strict=True, ge=2, le=2**53 - 1)]
 _Number = Annotated[float, Field(strict=True, allow_inf_nan=False)]
+_Positive = Annotated[float, Field(strict=True, gt=0, allow_inf_nan=False)]
 _Version = Annotated[int, Field(strict=True, ge=1, le=1)]
 _Digest = Annotated[str, StringConstraints(strict=True, pattern=r"^sha256:[0-9a-f]{64}$")]
 
@@ -67,6 +68,12 @@ class JointProtocol(CodedModel, BaseModel):
 
     metrics: tuple[_Name, _Name]
     planned_counts: tuple[tuple[_Name, _Count], ...] | None = None
+    approximately_normal: bool = Field(
+        default=False, strict=True, exclude_if=lambda value: not value
+    )
+    planning_standard_errors: tuple[_Positive, _Positive] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @model_validator(mode="after")
     def _check_roster(self) -> Self:

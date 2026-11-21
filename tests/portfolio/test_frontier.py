@@ -3,14 +3,25 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from math import sqrt
 from typing import TYPE_CHECKING, Literal
 
+import numpy as np
 import pyarrow as pa
 import pytest
 
 from increment import MetricSpec, Randomized, from_frame, run
 from increment.errors import InvalidRequestError
-from increment.portfolio import FrontierGuardrail, FrontierObjective, observed_frontier
+from increment.portfolio import (
+    FrontierGuardrail,
+    FrontierObjective,
+    JointCapture,
+    JointProtocol,
+    capture_joint,
+    frontier,
+    observed_frontier,
+)
+from increment.store import ParquetResultsStore
 from tests.capability_consumers_auxiliary import assert_refusal, assert_support
 from tests.parity_harness.cases import PARITY_CASES, _close_parity_binding
 
@@ -73,6 +84,105 @@ def _run(
         ],
     )
     return run(experiment, reader)
+
+
+def test_verified_pairing_without_planned_enrollment_keeps_measured_frontier():
+    frame = pa.table(
+        {
+            "unit": [str(i) for i in range(16)],
+            "arm": ["current"] * 8 + ["express"] * 8,
+            "orders": [*range(10, 18), *range(12, 20)],
+            "latency": [*range(60, 68), *range(57, 65)],
+        }
+    )
+    experiment, reader = from_frame(
+        frame,
+        shape="summary",
+        unit="unit",
+        group="arm",
+        design=Randomized(
+            control_group="current",
+            allocation={"current": 1, "express": 1},
+            allocation_scheme="independent",
+        ),
+        metrics={"orders": "mean", "latency": "mean"},
+    )
+    try:
+        paired = capture_joint(
+            experiment, reader, protocol=JointProtocol(metrics=("orders", "latency"))
+        )
+    finally:
+        reader.close()
+    report = frontier(paired, objectives=_OBJECTIVES)
+    assert report.probability_reason_code == "planned_enrollment_missing"
+    express = next(option for option in report.options if option.arm == "express")
+    assert [point.effect for point in express.points] == pytest.approx([2.0, -3.0])
+    assert express.nondominated is True
+    assert express.probability_feasible_and_nondominated is None
+
+
+@pytest.mark.integration
+def test_verified_forecast_orients_covariance_and_replays_with_same_calibration(tmp_path):
+    x = np.tile([-1.0, -1.0, 1.0, 1.0], 50)
+    y = 0.5 * x + sqrt(0.75) * np.tile([-1.0, 1.0, -1.0, 1.0], 50)
+    frame = pa.table(
+        {
+            "unit": [str(i) for i in range(400)],
+            "arm": ["current"] * 200 + ["express"] * 200,
+            "orders": np.tile(x, 2),
+            "latency": np.tile(y, 2),
+        }
+    )
+    experiment, reader = from_frame(
+        frame,
+        shape="summary",
+        unit="unit",
+        group="arm",
+        design=Randomized(
+            control_group="current",
+            allocation={"current": 1, "express": 1},
+            allocation_scheme="independent",
+        ),
+        metrics={"orders": "mean", "latency": "mean"},
+    )
+    try:
+        paired = capture_joint(
+            experiment,
+            reader,
+            protocol=JointProtocol(
+                metrics=("orders", "latency"),
+                planned_counts=(("current", 200), ("express", 200)),
+                approximately_normal=True,
+                planning_standard_errors=(0.1, 0.1),
+            ),
+        )
+    finally:
+        reader.close()
+    store = ParquetResultsStore(tmp_path)
+    paired.save(store)
+    expected = store.open_run(
+        paired.run.experiment_id, paired.run.analysis_spec_hash, paired.run.run_id
+    )
+    replayed = JointCapture.replay(paired.to_payload(), run=expected)
+    report = frontier(paired, objectives=_OBJECTIVES)
+    assert frontier(replayed, objectives=_OBJECTIVES) == report
+    assert report.probability_reason_code is None
+    assert report.calibration_receipt_sha256 is not None
+    assert report.probability_draws == 100_000
+    assert report.max_mc_standard_error == pytest.approx(0.5 / sqrt(100_000))
+    incumbent = next(option for option in report.options if option.arm == report.control)
+    assert incumbent.probability_feasible == 1
+    # Raw rho=+.5; the latency direction flips it to -.5. Orthant domination is 1/6.
+    assert incumbent.probability_feasible_and_nondominated == pytest.approx(5 / 6, abs=0.006)
+
+    withheld = frontier(
+        replayed,
+        objectives=_OBJECTIVES,
+        guardrails=(FrontierGuardrail(metric="orders", bound=0.1),),
+    )
+    assert withheld.probability_reason_code == "calibration_profile_not_qualified"
+    assert withheld.calibration_receipt_sha256 == report.calibration_receipt_sha256
+    assert all(option.probability_feasible is None for option in withheld.options)
 
 
 def test_lower_is_better_and_one_strict_improvement_dominates_at_inclusive_bound() -> None:

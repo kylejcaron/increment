@@ -67,7 +67,10 @@ depends_on = [
 [[modules]]
 path = "increment.portfolio"
 layer = "program"
-depends_on = ["increment", "increment.errors", "increment.result_envelope", "increment.portfolio.joint"]
+depends_on = [
+  "increment", "increment.errors", "increment.estimation.pareto", "increment.result_envelope",
+  "increment.portfolio._frontier_calibration", "increment.portfolio.joint",
+]
 
 [[modules]]
 path = "increment.portfolio.joint"
@@ -85,6 +88,11 @@ depends_on = [
   "increment._execute", "increment._run", "increment._runnability", "increment.evidence", "increment.errors",
   "increment.readouts._line2", "increment.semantics", "increment.store",
 ]
+
+[[modules]]
+path = "increment.portfolio._frontier_calibration"
+layer = "program"
+depends_on = ["increment.estimation.pareto"]
 
 [[modules]]
 path = "increment._multiplicity"

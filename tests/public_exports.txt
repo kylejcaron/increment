@@ -302,6 +302,7 @@ ShipRule: Declare the score cutoff for recommending shipment.
 TerminalDecision: Record the experiment's final declaration under its registered rule.
 capture_joint: Capture two assigned outcomes and their joint uncertainty in one run.
 compare_ship_rules: Compare recommendations at two cutoffs using the original evidence.
+frontier: Compare measured effects and any qualified joint trade-off probabilities.
 measure_impact: Measure a fixed-horizon difference between assigned groups.
 observed_frontier: Compare measured trade-offs across two metrics from one run.
 summarize_decisions: Count declared winners and actual launches by a date.

@@ -250,11 +250,19 @@ or recommend what to ship.
 the ordinary run and agree with its additive estimates and standard errors.
 It retains covariance between the outcomes and between alternatives that
 share a control. Missing pairs are not treated as independent.
+The paired payload contains arm-level summaries, not individual outcome pairs.
+Two-unit arms can be compared locally, but cannot be exported as portable
+paired statistics. Treat larger paired summaries as sensitive data too.
 
 Use `from_definitions` or `from_frame(shape="summary")` with a declared
-independent allocation, two unadjusted mean metrics over the same window,
-and no cluster or repeated monitoring. Saved moments do not retain pairing,
-even if both marginal results are present.
+independent allocation and a registration with two unadjusted mean metrics
+over the same window, with no clusters or repeated monitoring. If the current
+registration includes other decision metrics, declare a separate analysis
+for the two outcomes instead of dropping registered decisions. Saved
+moments do not retain pairing, even if both marginal results are present.
+Ratios, CUPED, winsorization and segmented results need a different paired
+calculation. Decision roles keep their original meaning: this report uses
+raw sampling effects, not posterior estimates or a multiplicity adjustment.
 
 ```python
 from tempfile import TemporaryDirectory
@@ -276,3 +284,45 @@ record. Open that run from the record, not from identifiers supplied by the
 paired payload. Both results stores can save the run. Pass `decision_log=log`
 to `save` to log registered family decisions against the saved run. Protect
 access to the trusted store and the original run's identifiers.
+
+### Request joint probabilities
+
+Pass the verified capture to `frontier` with the same objectives and bounds.
+You can also pass an ordinary run; it keeps the measured comparison and
+reports `joint_evidence_missing`.
+
+```python
+from increment.portfolio import frontier
+
+forecast = frontier(verified, objectives=tradeoffs.objectives, guardrails=tradeoffs.guardrails)
+print(forecast.probability_reason_code)
+```
+
+<!-- output -->
+```text
+planned_enrollment_missing
+```
+
+For a forecast, record `planned_counts` by arm and set
+`approximately_normal=True` in `JointProtocol` only when a joint normal
+approximation with similar outcome variability across arms is credible.
+Every arm needs at least 200 planned **and** observed units. Qualification
+is limited to validated profiles: 200 or 1,000 observed units per alternative,
+with the control equal in size or four times larger, and the same planned
+allocation ratio. A bound can be absent, zero, or one typical standard error
+in the better direction. For the last case, record `planning_standard_errors`
+in metric order, in the original units and from before the readout.
+Choose objectives, directions and any bound before reading the effects.
+
+The initial validation qualified 11 of 24 shapes. No shape with a bound one
+typical standard error above the status quo qualified. A zero bound
+qualified only with one alternative. Results outside these shapes still
+show the measured comparison.
+
+`probability_feasible_and_nondominated` is the probability of **both** events,
+not the chance of being undominated conditional on feasibility. The report
+records the simulation method, draw count, seed, maximum Monte Carlo standard
+error, and validation receipt. Monte Carlo error does not account for a poor
+normal approximation. These probabilities are not confidence levels or a
+recommendation to ship. Outside the validated profiles the report retains the
+measured trade-offs and gives the reason the probabilities are absent.

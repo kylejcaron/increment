@@ -6,6 +6,7 @@ from increment.portfolio.frontier import (
     FrontierOption,
     FrontierPoint,
     FrontierReport,
+    frontier,
     observed_frontier,
 )
 from increment.portfolio.joint import JointCapture, JointProtocol, capture_joint
@@ -63,6 +64,7 @@ __all__ = [
     "TerminalDecision",
     "capture_joint",
     "compare_ship_rules",
+    "frontier",
     "measure_impact",
     "observed_frontier",
     "summarize_decisions",

@@ -284,6 +284,7 @@
   "increment.portfolio.TerminalDecision": {},
   "increment.portfolio.capture_joint": {},
   "increment.portfolio.compare_ship_rules": {},
+  "increment.portfolio.frontier": {},
   "increment.portfolio.measure_impact": {},
   "increment.portfolio.observed_frontier": {},
   "increment.portfolio.summarize_decisions": {},
