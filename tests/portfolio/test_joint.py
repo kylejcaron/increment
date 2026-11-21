@@ -82,3 +82,47 @@ def test_shared_control_and_paired_metrics_survive_replay(tmp_path):
     with pytest.raises(CodedError) as error:
         JointCapture.replay(original, run=expected_run)
     assert error.value.code == "portfolio.joint.replay_mismatch"
+
+
+@pytest.mark.integration
+def test_native_pairing_keeps_fractional_mean_differences_at_large_offset(tmp_path):
+    origin = 2.0**52
+    # Each mean rounds to origin + 1 on its own; the contrast is exactly 4/5.
+    values = [origin + i for i in (0, 0, 1, 1, 1, 1, 1, 1, 2, 2)]
+    frame = pd.DataFrame(
+        {
+            "unit": [str(i) for i in range(10)],
+            "arm": ["C"] * 5 + ["A"] * 5,
+            "quality": values,
+            "spend": [-value for value in values],
+        }
+    )
+    experiment, reader = from_frame(
+        frame,
+        shape="summary",
+        unit="unit",
+        group="arm",
+        design=Randomized(
+            control_group="C",
+            allocation={"C": 1, "A": 1},
+            allocation_scheme="independent",
+        ),
+        metrics={"quality": "mean", "spend": "mean"},
+    )
+    try:
+        paired = capture_joint(
+            experiment, reader, protocol=JointProtocol(metrics=("quality", "spend"))
+        )
+    finally:
+        reader.close()
+    store = ParquetResultsStore(tmp_path)
+    paired.save(store)
+    expected = store.open_run(
+        paired.run.experiment_id, paired.run.analysis_spec_hash, paired.run.run_id
+    )
+    result = JointCapture.replay(paired.to_payload(), run=expected)
+    rows = {cell.identity.key.metric: cell.retained_row() for cell in expected.run.cells}
+    assert rows["quality"].abs_diff == pytest.approx(0.8)
+    assert rows["spend"].abs_diff == pytest.approx(-0.8)
+    assert rows["spend"].lift is None
+    np.testing.assert_allclose(result.effects, [(0.8, -0.8)], atol=1e-12)

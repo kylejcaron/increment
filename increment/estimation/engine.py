@@ -196,6 +196,7 @@ _REFUSALS = refusals(
             template="CUPED cannot be applied to ratio metric '{metric}' from this source: experiment '{experiment}' declares n_pre_periods=0, and the warehouse covariate for a ratio metric is its numerator's pre-period total, so no covariate moments (ref_x/cx1/cx2/cxy) or covariate-denominator cross moment (cxden) can be materialized. Declare n_pre_periods > 0 on the experiment, or supply the covariate through Method.cuped(covariates=...) in the frame's MetricSpec method declaration.",
         ),
         "estimation.engine.arm.duplicate_rows": "group_summary carries more than one row for (metric, group_id) {keys}; an unchecked duplicate control row silently overwrites an earlier one in the lookup dict, and an unchecked duplicate treatment row is silently iterated as if it were a second arm, either way returning an arbitrary lift instead of a refusal. Deduplicate group_summary to exactly one row per (metric, group_id) before calling estimate_lift.",
+        "estimation.engine.mean.contrast_out_of_range": "The difference between arm means for {metric!r} is outside the numeric range; rescale the outcome.",
         "estimation.engine.arm.invalid_count": "{what} is {value!r}, not a finite integer-valued count; ArmStats.n rejects a fractional value at direct construction, so the untyped dataframe ingress must too instead of silently truncating it (int(2.9) == 2) into a different arm size than the row declared. Round or fix the upstream aggregation so 'n' is integral.",
         "estimation.engine.ratio.negative_variance": "ratio_abs_diff_se refused these moments: {reason}; a deficit at this scale means the numerator/denominator moments violate Cauchy-Schwarz (an infeasible covariance), not merely cancelled, so reporting a clamped zero-SE (maximal confidence) would be the most dangerous possible failure mode for a decision number.",
         "estimation.engine.cuped_linear_unit_evidence": RefusalSpec(
@@ -2037,7 +2038,13 @@ def _infer_lift_result(
             )
         return cluster_result, None
     log_rr, se_t, se_c, abs_t, abs_se_t, abs_c, abs_se_c = moments
-    abs_diff = abs_t - abs_c
+    abs_diff = (
+        _centered_mean_difference(treatment, control)
+        if strategy.metric_type == "mean"
+        and method.variance_reduction == "none"
+        and type(strategy.variance_model) is MeanVarianceModel
+        else abs_t - abs_c
+    )
     abs_se: float | None = math.hypot(abs_se_t, abs_se_c)
     if abs_se == 0.0:
         # Both arms clamped to exactly zero variance (degenerate ratio arm).
@@ -2892,6 +2899,21 @@ def _ratio_log_lift(num_c: float, den_c: float, num_t: float, den_t: float) -> f
     return math.log(ratio.numerator) - math.log(ratio.denominator)
 
 
+def _centered_mean_difference(treatment: ArmStats, control: ArmStats) -> float:
+    t_offset = treatment.cy1 / treatment.n
+    c_offset = control.cy1 / control.n
+    try:
+        return math.fsum((treatment.ref_y, -control.ref_y, t_offset, -c_offset))
+    except OverflowError:
+        # A large intermediate sum can overflow even if cancellation leaves a finite delta.
+        exact = Fraction(treatment.ref_y) - Fraction(control.ref_y)
+        exact += Fraction(treatment.cy1) / treatment.n - Fraction(control.cy1) / control.n
+        try:
+            return float(exact)
+        except OverflowError:
+            _refuse("estimation.engine.mean.contrast_out_of_range", metric=treatment.metric)
+
+
 def _compute_lift_arm_moments(
     treatment: ArmStats,
     control: ArmStats,
@@ -2954,7 +2976,11 @@ def _compute_lift_arm_moments(
             raise _RelativeScaleUnavailable(
                 str(exc),
                 reason="non_positive_mean",
-                abs_diff=abs_t - abs_c,
+                abs_diff=(
+                    _centered_mean_difference(treatment, control)
+                    if strategy.metric_type == "mean"
+                    else abs_t - abs_c
+                ),
                 abs_se_t=abs_se_t,
                 abs_se_c=abs_se_c,
             ) from exc

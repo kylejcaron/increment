@@ -10290,6 +10290,22 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Registering modules:** `increment.estimation.engine`
 
+<span id="estimation.engine.mean.contrast_out_of_range"></span>
+
+### `estimation.engine.mean.contrast_out_of_range`
+
+**Cause and message:**
+
+<p>The difference between arm means for {metric!r} is outside the numeric range; rescale the outcome.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `metric`
+
+**Registering modules:** `increment.estimation.engine`
+
 <span id="estimation.engine.method.name_iptw_does"></span>
 
 ### `estimation.engine.method.name_iptw_does`
@@ -16360,7 +16376,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/frame.py#L241).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/frame.py#L239).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -16392,7 +16408,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/frame.py#L233).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/frame.py#L231).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -19484,7 +19500,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `reason`
 
-**Registering modules:** `increment.estimation.portfolio_joint`, `increment.query.portfolio_joint`
+**Registering modules:** `increment.estimation.portfolio_joint`, `increment.frame`, `increment.query.portfolio_joint`
 
 <span id="portfolio.joint.protocol_invalid"></span>
 
