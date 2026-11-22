@@ -19614,6 +19614,86 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Registering modules:** `increment.portfolio._joint_capture`, `increment.portfolio.joint`
 
+<span id="portfolio.relationship.covariance_missing"></span>
+
+### `portfolio.relationship.covariance_missing`
+
+**Cause and message:**
+
+<p>Experiment {experiment_id!r} lacks paired sampling covariance for {metrics!r}. Use paired evidence from the original run.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `CapabilityError`
+
+**Context keys:** `experiment_id`, `metrics`
+
+**Registering modules:** `increment.portfolio.relationships`
+
+<span id="portfolio.relationship.dependent_trials"></span>
+
+### `portfolio.relationship.dependent_trials`
+
+**Cause and message:**
+
+<p>Experiments {experiments!r} share independence group {group!r}; do not count them as independent trials.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `CapabilityError`
+
+**Context keys:** `experiments`, `group`
+
+**Registering modules:** `increment.portfolio.relationships`
+
+<span id="portfolio.relationship.invalid_input"></span>
+
+### `portfolio.relationship.invalid_input`
+
+**Cause and message:**
+
+<p>Cannot estimate a trial-effect relationship: {reason}.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `reason`
+
+**Registering modules:** `increment.portfolio.relationships`
+
+<span id="portfolio.relationship.numerical_range"></span>
+
+### `portfolio.relationship.numerical_range`
+
+**Cause and message:**
+
+<p>The trial covariance is outside the numeric range of the metric units.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `CapabilityError`
+
+**Context keys:** —
+
+**Registering modules:** `increment.portfolio.relationships`
+
+<span id="portfolio.relationship.trial_ineligible"></span>
+
+### `portfolio.relationship.trial_ineligible`
+
+**Cause and message:**
+
+<p>Cannot use experiment {experiment_id!r} to estimate the relationship: {reason}.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `CapabilityError`
+
+**Context keys:** `experiment_id`, `reason`
+
+**Registering modules:** `increment.portfolio.relationships`
+
 <span id="portfolio.replay.ambiguous_evidence"></span>
 
 ### `portfolio.replay.ambiguous_evidence`

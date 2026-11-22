@@ -64,6 +64,8 @@ class TrialEffect(_Record):
     identity: CellIdentity
     estimate: _Value | None = None
     standard_error: _Error | None = None
+    population: str | None = None
+    advisories: tuple[str, ...] = ()
     reason_code: _Name | None = None
     reason: str | None = None
     reason_context_json: str | None = None
@@ -253,10 +255,7 @@ def _matches_comparison(registration: TrialRegistration, run: Run) -> bool:
     if run.metadata is None:
         return False
     return any(
-        roster.analysis_population == "assigned"
-        and roster.control_group == control
-        and control in roster.arms
-        and treatment in roster.arms
+        roster.control_group == control and control in roster.arms and treatment in roster.arms
         for source in run.metadata.scope.by_source.values()
         for roster in source.rosters
     )
@@ -276,8 +275,9 @@ _DESIGN_CONTRASTS = frozenset(
 def _effect(cell: ResultCell) -> TrialEffect:
     status, state = cell.components["sampling"]
     estimate = error = None
+    population = None
     code, reason, context = status.code, status.reason, status.context
-    if status.state == "available":
+    if status.state in ("available", "advisory"):
         row = None
         if state is not None and state.kind == "lift_sampling" and cell.row_kind == "lift_estimate":
             row = cell.retained_row()
@@ -288,17 +288,26 @@ def _effect(cell: ResultCell) -> TrialEffect:
                 contrast = _restore_typed_report_row(cell.row_kind, cell.row_payload)
                 estimate, error = contrast.estimate.value, contrast.standard_error
         if row is not None:
+            population = row.population
             estimate, error = row.abs_diff, row.abs_se
             if row.value_scale == "absolute" and row.lift is not None:
                 estimate, error = row.lift.value, row.lift.log_se
             if row.absolute_error_code is not None:
                 code, context = row.absolute_error_code, row.absolute_error_context or {}
     if estimate is not None and error is not None:
-        return TrialEffect(identity=cell.identity, estimate=estimate, standard_error=error)
+        return TrialEffect(
+            identity=cell.identity,
+            estimate=estimate,
+            standard_error=error,
+            population=population,
+            advisories=status.advisories,
+        )
     return TrialEffect(
         identity=cell.identity,
         estimate=estimate,
         standard_error=error,
+        population=population,
+        advisories=status.advisories,
         reason_code=code or "results.component.unavailable",
         reason=reason,
         reason_context_json=canonical_json_bytes(context).decode() if context else None,

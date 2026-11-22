@@ -304,8 +304,10 @@ TerminalDecision: Record the experiment's final declaration under its registered
 TrialEffect: Read a native additive estimate, sampling error, or missing reason.
 TrialEvidence: Bind one saved run and its optional paired results to a registration.
 TrialRegistration: Register a trial comparison and the version archived with its run.
+TrialRelationship: Read how two effects vary together before and after removing sampling noise.
 capture_joint: Capture two assigned outcomes and their joint uncertainty in one run.
 compare_ship_rules: Compare recommendations at two cutoffs using the original evidence.
+estimate_trial_relationship: Estimate association between true effects across independent experiments.
 frontier: Compare measured effects and any qualified joint trade-off probabilities.
 measure_impact: Measure a fixed-horizon difference between assigned groups.
 observed_frontier: Compare measured trade-offs across two metrics from one run.

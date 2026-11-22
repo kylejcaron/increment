@@ -37,6 +37,7 @@ from increment.portfolio.program_impact import (
     ImpactReport,
     measure_impact,
 )
+from increment.portfolio.relationships import TrialRelationship, estimate_trial_relationship
 
 __all__ = [
     "DecisionEvidence",
@@ -67,8 +68,10 @@ __all__ = [
     "TrialEffect",
     "TrialEvidence",
     "TrialRegistration",
+    "TrialRelationship",
     "capture_joint",
     "compare_ship_rules",
+    "estimate_trial_relationship",
     "frontier",
     "measure_impact",
     "observed_frontier",

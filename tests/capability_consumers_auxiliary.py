@@ -469,6 +469,41 @@ CONSUMER_CONTRACTS: tuple[ConsumerContract, ...] = (
         ),
     ),
     ConsumerContract(
+        "estimate_trial_relationship",
+        tuple(
+            _expectation(
+                ingress,
+                "estimate_trial_relationship()",
+                ingress,
+                "an outcome-independent roster of comparable experiments with paired evidence",
+                "supported",
+                test,
+            )
+            for ingress, test in (
+                (
+                    "from_definitions",
+                    "tests.portfolio.test_relationships::test_matched_definitions_and_summary_corpora",
+                ),
+                (
+                    "from_unit_summary",
+                    "tests.portfolio.test_relationships::test_restored_trial_relationship_corrects_both_variances_and_shared_errors",
+                ),
+            )
+        )
+        + (
+            _expectation(
+                "scalar_archive",
+                "estimate_trial_relationship()",
+                "from_unit_summary",
+                "native effects and standard errors saved without paired evidence",
+                "refused",
+                "tests.portfolio.test_relationships::test_trial_relationship_never_turns_an_unknown_covariance_into_zero",
+                codes=("portfolio.relationship.covariance_missing",),
+                reason="Separate standard errors do not identify sampling covariance.",
+            ),
+        ),
+    ),
+    ConsumerContract(
         "observed_frontier",
         tuple(
             _expectation(

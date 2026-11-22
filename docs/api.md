@@ -171,6 +171,11 @@ values.
   to export the summaries separately. `increment.portfolio.frontier` adds
   probabilities only for supported designs.
   See [requesting joint probabilities](guides/portfolio-tradeoffs.md#request-joint-probabilities).
+- `increment.portfolio.EvidenceCorpus` keeps original experiment results and
+  missing entries together. `increment.portfolio.estimate_trial_relationship`
+  uses paired evidence to separate within-experiment sampling noise from the
+  observed association across experiments. See
+  [comparing effects across experiments](guides/portfolio-tradeoffs.md#compare-effects-across-experiments).
 - Additive effects for unadjusted mean outcomes preserve small differences at
   large common offsets by subtracting centered arm summaries before rounding.
 
@@ -1690,6 +1695,8 @@ does not rerun an experiment or decide whether to launch.
 
 ### Cross-experiment evidence
 
+See [comparing effects across experiments](guides/portfolio-tradeoffs.md#compare-effects-across-experiments).
+
 ::: increment.portfolio.TrialRegistration
 
 ::: increment.portfolio.TrialEffect
@@ -1697,6 +1704,10 @@ does not rerun an experiment or decide whether to launch.
 ::: increment.portfolio.TrialEvidence
 
 ::: increment.portfolio.EvidenceCorpus
+
+::: increment.portfolio.estimate_trial_relationship
+
+::: increment.portfolio.TrialRelationship
 
 ## Program impact
 

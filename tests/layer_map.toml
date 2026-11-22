@@ -10,6 +10,7 @@ core = [
   "increment.estimation*",
   "increment.estimation.portfolio_joint",
   "increment.estimation.pareto",
+  "increment.estimation.trial_relationship",
   "increment.estimation._relative_conjugate",
   "increment.estimation._relative_posterior",
   "increment.estimation._adjust.clustered_unadjusted",
@@ -90,6 +91,7 @@ program = [
   "increment.portfolio._joint_capture",
   "increment.portfolio.corpus",
   "increment.portfolio.joint",
+  "increment.portfolio.relationships",
   "increment.store*",
 ]
 

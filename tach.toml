@@ -71,6 +71,7 @@ depends_on = [
   "increment", "increment.errors", "increment.estimation.pareto", "increment.result_envelope",
   "increment.portfolio._frontier_calibration", "increment.portfolio.joint",
   "increment.portfolio.corpus",
+  "increment.portfolio.relationships",
 ]
 
 [[modules]]
@@ -80,6 +81,18 @@ depends_on = [
   "increment._canonical", "increment.errors", "increment.kernel.contracts",
   "increment.portfolio.joint", "increment.result_envelope", "increment.store",
 ]
+
+[[modules]]
+path = "increment.portfolio.relationships"
+layer = "program"
+depends_on = [
+  "increment.errors", "increment.estimation.trial_relationship", "increment.portfolio.corpus",
+]
+
+[[modules]]
+path = "increment.estimation.trial_relationship"
+layer = "core"
+depends_on = []
 
 [[modules]]
 path = "increment.portfolio.joint"

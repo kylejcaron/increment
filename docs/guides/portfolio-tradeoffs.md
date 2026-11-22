@@ -144,3 +144,99 @@ with TemporaryDirectory() as directory:
 ```
 
 Both results stores support this workflow. If the run has a registered decision plan, pass `decision_log=log` to `paired.save` to record its family decisions. See [saved formats](../reference/saved-formats.md#paired-outcome-records) for compatibility and error codes.
+
+## Compare effects across experiments
+
+Use an evidence corpus to keep the original results for a set of experiments,
+including those with no result. Choose the experiments, comparisons, and
+readouts without looking at their outcomes. Record the archived definition
+version and manifest for each run. Use the same `independence_group` for
+experiments whose estimates may share sampling error. The estimator refuses
+to count them as independent.
+
+`estimate_trial_relationship` compares two additive mean effects across
+independent experiments with matching metric definitions, interventions,
+populations, and observation windows. It subtracts the average sampling
+covariance from the covariance of the observed estimates. That matters
+because two estimates from the same units can move together even when their
+true effects don't. This is a descriptive estimate, not evidence that changing
+one metric causes or predicts a change in the other.
+
+This example captures four independently assigned experiments on synthetic
+data. The experiment roster and the comparison with `express` are fixed
+before the results are read.
+
+```python
+import pandas as pd
+
+from increment import Randomized, from_frame
+from increment.portfolio import (
+    EvidenceCorpus,
+    JointProtocol,
+    TrialEvidence,
+    TrialRegistration,
+    capture_joint,
+    estimate_trial_relationship,
+)
+
+metrics = ("spend", "latency")
+trials = []
+for i, (spend, latency) in enumerate([(-4, 4), (0, 2), (2, 1), (2, -7)]):
+    trial_id = f"checkout-{i}"
+    units = pd.DataFrame(
+        {
+            "unit": range(8),
+            "arm": ["current"] * 4 + ["express"] * 4,
+            "spend": [-1, -1, 1, 1] + [spend - 1, spend - 1, spend + 1, spend + 1],
+            "latency": [-1, 1, -1, 1] + [latency - 1, latency + 1, latency - 1, latency + 1],
+        }
+    )
+    experiment, reader = from_frame(
+        units,
+        shape="summary",
+        unit="unit",
+        group="arm",
+        design=Randomized(
+            control_group="current",
+            allocation={"current": 1, "express": 1},
+            allocation_scheme="independent",
+        ),
+        metrics=dict.fromkeys(metrics, "mean"),
+        experiment_id=trial_id,
+    )
+    with reader:
+        paired = capture_joint(experiment, reader, protocol=JointProtocol(metrics=metrics))
+    trial = TrialRegistration(
+        experiment_id=trial_id,
+        control="current",
+        treatment="express",
+        definition_version="checkout-v1",
+        expected_manifest=paired.run.manifest_hash,
+        intervention_class="checkout layout",
+        population="eligible shoppers",
+        observation_window="seven days",
+        independence_group=trial_id,
+    )
+    trials.append(TrialEvidence.capture(trial, paired.run, joint=paired))
+
+archive = EvidenceCorpus(trials=tuple(trials), selection="outcome_independent")
+restored = EvidenceCorpus.from_json(archive.to_json())
+relationship = estimate_trial_relationship(restored, metrics=metrics)
+assert relationship.observed_correlation < 0
+assert relationship.true_effect_correlation is not None
+assert relationship.true_effect_correlation < 0
+```
+
+For an experiment that never ran, keep the registration in a `TrialEvidence`
+record with `missing_reason`. A corpus can also retain results archived
+without paired evidence. The relationship estimate refuses both cases
+instead of dropping trials. Separate standard errors can't recover the
+sampling covariance. Pairing must come from the original `capture_joint`
+run on a summary frame or warehouse definitions. If all trials qualify but
+the corrected covariance doesn't resolve variation in both effects, the
+result keeps the observed estimates and returns `None` for the corrected
+correlation.
+
+In production, use the manifest and definition version from your trusted
+archive, not from a new run. `from_json` checks the record's structure, not
+who produced it. Protect the file like the original outcomes.

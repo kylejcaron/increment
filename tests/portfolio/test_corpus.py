@@ -14,7 +14,7 @@ from increment.store import Run
 from tests.test_result_envelope import _zero_control_conversion_run
 
 
-def _experiment(eid, arms, *, small=False):
+def _trial_frame(arms, *, small=False, varied_arms=False):
     # Each individual-arm sample covariance is [[2, 1], [1, 4]].
     u = sqrt(1.5) * np.array([-1, -1, 1, 1])
     v = u / 2 + sqrt(2.625) * np.array([-1, 1, -1, 1])
@@ -23,9 +23,14 @@ def _experiment(eid, arms, *, small=False):
         paired_rows = [paired_rows[0], paired_rows[-1]]
     rows = []
     for arm, (x, y) in arms.items():
+        spread = 2 if varied_arms and arm == "A" else 1
         for dx, dy in paired_rows:
-            rows.append((len(rows), arm, x + dx, y + dy))
-    frame = pd.DataFrame(rows, columns=["unit", "arm", "quality", "spend"])
+            rows.append((len(rows), arm, x + spread * dx, y + spread * dy))
+    return pd.DataFrame(rows, columns=["unit", "arm", "quality", "spend"])
+
+
+def _experiment(eid, arms, *, small=False, varied_arms=False):
+    frame = _trial_frame(arms, small=small, varied_arms=varied_arms)
     experiment, reader = from_frame(
         frame,
         shape="summary",
@@ -157,3 +162,57 @@ def test_corpus_cannot_export_pairing_that_can_reveal_individual_units():
             _registration("small", paired.run.manifest_hash), paired.run, joint=paired
         )
     assert error.value.code == "portfolio.joint.payload_sensitive"
+
+
+def test_corpus_keeps_observed_only_population_and_sampling_advisories():
+    from increment.portfolio import EvidenceCorpus, TrialEvidence
+    from increment.result_envelope import ComponentStatus
+    from tests.portfolio.test_frontier import _run
+
+    result = _run((2.0, -1.0), missing_latency=("express", 0))
+    terminal = result.run
+    assert isinstance(terminal, Run)
+    native = next(cell for cell in terminal.cells if cell.identity.key.metric == "latency")
+    raw = native.retained_row()
+    assert raw.population is not None
+    # A saved run may qualify a valid sampling component with a diagnostic.
+    status = ComponentStatus("advisory", advisories=("missing outcomes",))
+    wrapped = replace(
+        native,
+        components={**native.components, "sampling": (status, native.components["sampling"][1])},
+    )
+    terminal = replace(
+        terminal, cells=tuple(wrapped if cell == native else cell for cell in terminal.cells)
+    )
+    registration = _registration(
+        terminal.experiment_id, terminal.manifest_hash, treatment="express"
+    ).model_copy(update={"control": "current"})
+    trial = TrialEvidence.capture(registration, terminal)
+    corpus = EvidenceCorpus.from_json(
+        EvidenceCorpus(trials=(trial,), selection="outcome_independent").to_json()
+    )
+    observed = next(
+        effect for effect in corpus.trials[0].effects if effect.identity == native.identity
+    )
+    assert observed.estimate == pytest.approx(-0.5)
+    assert observed.population == raw.population
+    assert observed.advisories == ("missing outcomes",)
+
+
+@pytest.mark.integration
+def test_corpus_can_check_comparison_from_a_triggered_only_roster(tmp_path):
+    from increment.portfolio import TrialEvidence
+    from tests.test_analysis_trigger import _POPULATION_SCOPES, _analysis, _events
+
+    experiment, reader = _analysis(tmp_path, _events(trigger_rate=0.2))
+    triggered = _POPULATION_SCOPES[1]
+    try:
+        result = run(experiment.with_views(triggered), reader, views=(triggered,))
+    finally:
+        reader.close()
+    terminal = result.run
+    assert isinstance(terminal, Run)
+    trial = TrialEvidence.capture(
+        _registration("exp", terminal.manifest_hash, treatment="T"), terminal
+    )
+    assert {effect.identity.key.analysis_population for effect in trial.effects} == {"triggered"}

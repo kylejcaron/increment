@@ -43,6 +43,19 @@ Export and replay refuse two-unit arms because the exact summary can reveal
 both outcomes for both units. Larger summaries are not anonymized;
 protect them with the same access controls as the source outcomes.
 
+## Cross-experiment evidence
+
+`EvidenceCorpus.to_json()` writes version 1. It orders experiments by ID,
+cells by their identity hash, and paired coordinates by alternative and then
+by metric in the captured order. Duplicate experiment IDs and duplicate
+cells are invalid.
+
+`EvidenceCorpus.from_json()` checks the version, cell identities, and
+covariance consistency. It does not verify that the records came from your
+run store. Keep the original run references separately and accept corpora
+only from sources you trust. The same two-unit export restriction applies
+to paired covariance in the corpus.
+
 ## Result cells
 
 Applies to `ResultCell` and `AnalysisEnvelope`, including cells in a saved run.
