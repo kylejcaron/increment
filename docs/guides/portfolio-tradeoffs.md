@@ -161,6 +161,8 @@ covariance from the covariance of the observed estimates. That matters
 because two estimates from the same units can move together even when their
 true effects don't. This is a descriptive estimate, not evidence that changing
 one metric causes or predicts a change in the other.
+It needs at least three comparable experiments to estimate a covariance;
+three is a minimum, not a guarantee of precision.
 
 This example captures four independently assigned experiments on synthetic
 data. The experiment roster and the comparison with `express` are fixed
@@ -228,7 +230,7 @@ assert relationship.true_effect_correlation < 0
 ```
 
 For an experiment that never ran, keep the registration in a `TrialEvidence`
-record with `missing_reason`. A corpus can also retain results archived
+record with `unavailable_reason`. A corpus can also retain results archived
 without paired evidence. The relationship estimate refuses both cases
 instead of dropping trials. Separate standard errors can't recover the
 sampling covariance. Pairing must come from the original `capture_joint`
