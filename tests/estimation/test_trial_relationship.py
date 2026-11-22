@@ -24,3 +24,17 @@ def test_correction_resolves_correlation_when_published_covariance_is_subnormal(
 
     assert result.corrected is not None
     assert result.corrected_correlation == pytest.approx(-0.5)
+
+
+@pytest.mark.parametrize("large_power", [1000, 1023])
+def test_signed_sampling_covariance_survives_cancellation_between_trials(large_power):
+    large = np.ldexp(1.0, large_power)
+    small = np.ldexp(1.0, -500)
+    positive = [[large, large], [large, large]]
+    negative = [[large, -large], [-large, large]]
+    sampling = np.array([positive, positive, [[small, small], [small, small]], negative, negative])
+    effects = np.array([[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [0.0, 0.0], [1.0, 1.0]])
+    result = _trial_moments(effects, sampling)
+
+    assert result.sampling[0][1] / small == pytest.approx(1 / 5)
+    assert result.sampling[0][0] / large == pytest.approx(4 / 5)

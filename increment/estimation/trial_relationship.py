@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from math import sqrt
+from fractions import Fraction
+from math import frexp, fsum, sqrt
 
 import numpy as np
 from numpy.typing import NDArray
@@ -69,19 +70,40 @@ def _corrected(
     return _in_effect_units(delta, exponents), correlation
 
 
+def _mean_in_scaled_units(values: NDArray[np.float64]) -> tuple[float, int]:
+    # Sum before scaling: large signed terms can cancel and leave a small mean.
+    try:
+        mantissa, power = frexp(fsum(values))
+    except OverflowError:
+        # A sum can overflow even when the mean is representable.
+        total = sum((Fraction(float(value)) for value in values), start=Fraction())
+        power = total.numerator.bit_length() - total.denominator.bit_length()
+        mantissa = float(total / Fraction(2) ** power)
+    return mantissa / len(values), power
+
+
+def _sampling_mean(
+    sampling: NDArray[np.float64],
+) -> tuple[NDArray[np.float64], NDArray[np.int32]]:
+    values = np.empty((2, 2))
+    powers = np.empty((2, 2), dtype=np.int32)
+    for i, j in ((0, 0), (0, 1), (1, 1)):
+        value, power = _mean_in_scaled_units(sampling[:, i, j])
+        values[i, j] = values[j, i] = value
+        powers[i, j] = powers[j, i] = power
+    return values, powers
+
+
 def _trial_moments(effects: NDArray[np.float64], sampling: NDArray[np.float64]) -> _TrialMoments:
     # A power-of-two change of units avoids squaring raw offsets and preserves
     # differences between adjacent floats before centering.
     powers = np.frexp(np.abs(effects).max(axis=0))[1]
-    # Scale each covariance entry independently so small but representable
-    # sampling covariances survive even when the trial estimates are large.
-    noise_powers = np.frexp(np.abs(sampling).max(axis=0))[1]
     with np.errstate(under="ignore"):
         centered = np.ldexp(effects, -powers)
         centered -= centered[0].copy()
         centered -= centered.mean(axis=0)
         observed = (centered.T @ centered) / (len(effects) - 1)
-        noise = np.ldexp(sampling, -noise_powers).mean(axis=0)
+    noise, noise_powers = _sampling_mean(sampling)
     observed_r = _correlation(observed)
     if observed_r is not None:
         observed_r = min(1.0, max(-1.0, observed_r))
