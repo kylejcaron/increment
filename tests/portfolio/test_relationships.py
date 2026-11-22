@@ -6,7 +6,7 @@ import ibis
 import numpy as np
 import pytest
 
-from increment import from_definitions
+from increment import Randomized, from_definitions, from_frame
 from increment.artifacts import SourceSnapshotEvidence
 from increment.errors import CodedError
 from increment.portfolio import (
@@ -195,3 +195,32 @@ def test_no_true_effect_covariance_when_variation_does_not_clear_sampling_noise(
     assert result.true_effect_covariance is None
     assert result.true_effect_correlation is None
     assert result.unavailable_reason == "unresolved_true_effect_covariance"
+
+
+@pytest.mark.parametrize("sign", [1, -1])
+def test_proportional_paired_outcomes_can_have_perfect_true_effect_correlation(sign):
+    captures = []
+    for i, effect in enumerate((0, 2, 4)):
+        units = _trial_frame({"C": (0, 0), "B": (effect, 0)})
+        units["spend"] = sign * units["quality"]
+        experiment, reader = from_frame(
+            units,
+            shape="summary",
+            unit="unit",
+            group="arm",
+            design=Randomized(
+                control_group="C",
+                allocation={"C": 1, "B": 1},
+                allocation_scheme="independent",
+            ),
+            metrics=dict.fromkeys(_METRICS, "mean"),
+            experiment_id=f"proportional-{i}",
+        )
+        with reader:
+            captures.append(
+                capture_joint(experiment, reader, protocol=JointProtocol(metrics=_METRICS))
+            )
+    result = estimate_trial_relationship(_assemble_corpus(captures), metrics=_METRICS)
+    assert result.true_effect_correlation == pytest.approx(sign)
+    assert result.true_effect_covariance is not None
+    np.testing.assert_allclose(result.true_effect_covariance, [[3, 3 * sign], [3 * sign, 3]])

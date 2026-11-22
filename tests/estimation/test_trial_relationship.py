@@ -52,3 +52,13 @@ def test_observed_cross_covariance_retains_small_effect_after_large_cancellation
     assert result.observed[0][1] == pytest.approx(1 / 5)
     assert result.corrected is not None
     assert result.corrected[0][1] == pytest.approx(1 / 5)
+
+
+def test_indefinite_correction_does_not_clip_correlation_to_one():
+    effects = np.array([[0.0, 0.0], [2.0, 2.0], [4.0, 4.0]])
+    sampling = np.broadcast_to(np.eye(2), (3, 2, 2))
+    result = _trial_moments(effects, sampling)
+
+    # Subtracting the diagonal noise leaves variances of 3 and covariance of 4.
+    assert result.corrected is None
+    assert result.corrected_correlation is None

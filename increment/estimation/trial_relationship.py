@@ -13,8 +13,6 @@ if TYPE_CHECKING:
 
 _Matrix2 = tuple[tuple[float, float], tuple[float, float]]
 _UpperTriangle = tuple[Fraction, Fraction, Fraction]
-_TOL = Fraction(1, 1 << 47)
-_MAX_CORRECTED_R2 = (1 - _TOL) ** 2
 
 
 @dataclass(frozen=True, slots=True)
@@ -33,12 +31,12 @@ def _in_effect_units(matrix: _UpperTriangle) -> _Matrix2:
     return (a, b), (b, c)
 
 
-def _correlation(matrix: _UpperTriangle, *, corrected: bool = False) -> float | None:
+def _correlation(matrix: _UpperTriangle) -> float | None:
     a, b, c = matrix
     if min(a, c) <= 0:
         return None
     squared = b * b / (a * c)
-    if corrected and squared >= _MAX_CORRECTED_R2:
+    if squared > 1:
         return None
     if not squared:
         return 0.0
@@ -86,8 +84,7 @@ def _trial_moments(effects: NDArray[np.float64], sampling: NDArray[np.float64]) 
     a, b, c = observed
     aa, bb, cc = noise
     corrected = (a - aa, b - bb, c - cc)
-    resolved = corrected[0] > _TOL * max(a, aa) and corrected[2] > _TOL * max(c, cc)
-    corrected_r = _correlation(corrected, corrected=True) if resolved else None
+    corrected_r = _correlation(corrected)
     return _TrialMoments(
         _in_effect_units(observed),
         _in_effect_units(noise),

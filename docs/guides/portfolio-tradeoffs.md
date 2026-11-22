@@ -161,8 +161,8 @@ covariance from the covariance of the observed estimates. That matters
 because two estimates from the same units can move together even when their
 true effects don't. This is a descriptive estimate, not evidence that changing
 one metric causes or predicts a change in the other.
-It needs at least three comparable experiments to estimate a covariance;
-three is a minimum, not a guarantee of precision.
+It requires at least three comparable experiments, but more may be needed
+for a precise estimate.
 
 This example captures four independently assigned experiments on synthetic
 data. The experiment roster and the comparison with `express` are fixed
@@ -234,10 +234,9 @@ record with `unavailable_reason`. A corpus can also retain results archived
 without paired evidence. The relationship estimate refuses both cases
 instead of dropping trials. Separate standard errors can't recover the
 sampling covariance. Pairing must come from the original `capture_joint`
-run on a summary frame or warehouse definitions. If all trials qualify but
-the corrected covariance doesn't resolve variation in both effects, the
-result keeps the observed estimates and returns `None` for the corrected
-correlation.
+run on a summary frame or warehouse definitions. If the correction leaves
+no variation in one metric or produces an invalid covariance, the result
+keeps the observed estimates and returns `None` for the corrected correlation.
 
 In production, use the manifest and definition version from your trusted
 archive, not from a new run. `from_json` checks the record's structure, not
