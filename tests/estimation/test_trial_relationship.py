@@ -38,3 +38,17 @@ def test_signed_sampling_covariance_survives_cancellation_between_trials(large_p
 
     assert result.sampling[0][1] / small == pytest.approx(1 / 5)
     assert result.sampling[0][0] / large == pytest.approx(4 / 5)
+
+
+def test_observed_cross_covariance_retains_small_effect_after_large_cancellation():
+    large = float(2**60)
+    effects = np.array(
+        [[large, large], [large, -large], [-large, large], [-large, -large], [1.0, 1.0]]
+    )
+    sampling = np.broadcast_to(np.eye(2), (5, 2, 2))
+    result = _trial_moments(effects, sampling)
+
+    # sum(x*y) = sum(x) = sum(y) = 1, so sample covariance = (1 - 1/5)/4.
+    assert result.observed[0][1] == pytest.approx(1 / 5)
+    assert result.corrected is not None
+    assert result.corrected[0][1] == pytest.approx(1 / 5)
