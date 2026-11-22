@@ -287,6 +287,8 @@ def _effect(cell: ResultCell) -> TrialEffect:
             elif cell.row_kind in _DESIGN_CONTRASTS:
                 contrast = _restore_typed_report_row(cell.row_kind, cell.row_payload)
                 estimate, error = contrast.estimate.value, contrast.standard_error
+                if contrast.standard_error_unavailable_reason is not None:
+                    reason = contrast.standard_error_unavailable_reason
         if row is not None:
             population = row.population
             estimate, error = row.abs_diff, row.abs_se

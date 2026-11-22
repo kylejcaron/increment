@@ -16,3 +16,11 @@ def test_representable_covariance_is_not_erased_by_the_other_component(effect_po
     assert np.ldexp(result.observed[0][0], -2 * effect_power) == pytest.approx(1 / 3)
     assert np.ldexp(result.sampling[0][0], -noise_power) == pytest.approx(1)
     assert result.observed_correlation == pytest.approx(-0.5)
+
+
+def test_correction_resolves_correlation_when_published_covariance_is_subnormal():
+    effects = np.ldexp(np.array([[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]]), -536)
+    result = _trial_moments(effects, np.zeros((3, 2, 2)))
+
+    assert result.corrected is not None
+    assert result.corrected_correlation == pytest.approx(-0.5)

@@ -216,3 +216,44 @@ def test_corpus_can_check_comparison_from_a_triggered_only_roster(tmp_path):
         _registration("exp", terminal.manifest_hash, treatment="T"), terminal
     )
     assert {effect.identity.key.analysis_population for effect in trial.effects} == {"triggered"}
+
+
+@pytest.mark.integration
+def test_corpus_keeps_native_reason_for_missing_switchback_standard_error(tmp_path):
+    from increment import from_switchback_frame
+    from increment.portfolio import EvidenceCorpus, TrialEvidence
+    from increment.store import ParquetResultsStore
+    from tests.estimation.test_unit_cycle_envelope import envelope
+    from tests.test_readouts_switchback import _assignment, _frame
+
+    assignment = _assignment()
+    reference = envelope(p=0.5).model_copy(update={"assignment": assignment})
+    experiment, reader = from_switchback_frame(
+        _frame().query("unit == 'u1' and cycle == 0"),
+        unit="unit",
+        cycle="cycle",
+        period="period",
+        step="step",
+        group="group",
+        metrics={"value": "mean"},
+        identification=Randomized(
+            control_group="control", allocation={"control": 0.5, "treatment": 0.5}
+        ),
+        assignment=assignment,
+        contrast_references={"value": reference},
+    )
+    store = ParquetResultsStore(tmp_path / "switchback")
+    with reader:
+        terminal = run(experiment, reader, results_store=store).run
+    assert isinstance(terminal, Run)
+    registration = _registration(
+        terminal.experiment_id, terminal.manifest_hash, treatment="treatment"
+    ).model_copy(update={"control": "control"})
+    trial = TrialEvidence.capture(registration, terminal)
+    corpus = EvidenceCorpus.from_json(
+        EvidenceCorpus(trials=(trial,), selection="outcome_independent").to_json()
+    )
+    (effect,) = corpus.trials[0].effects
+    assert effect.estimate is not None
+    assert effect.standard_error is None
+    assert effect.reason == "insufficient_replicates"
