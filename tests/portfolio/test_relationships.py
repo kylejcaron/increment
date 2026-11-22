@@ -1,5 +1,6 @@
 """Across-trial associations from original paired native estimates."""
 
+import json
 from datetime import UTC, datetime
 
 import ibis
@@ -59,6 +60,35 @@ def restored_corpus():
         finally:
             reader.close()
     return _assemble_corpus(captures)
+
+
+@pytest.fixture(scope="module")
+def two_arm_corpus():
+    captures = []
+    for i in range(5):
+        experiment, reader = _experiment(f"numerical-{i}", {"C": (0, 0), "B": (1, 1)})
+        with reader:
+            captures.append(
+                capture_joint(experiment, reader, protocol=JointProtocol(metrics=_METRICS))
+            )
+    return _assemble_corpus(captures)
+
+
+def _estimate_archived_effects(corpus, effects, sampling):
+    # Keep native run identities while supplying exact synthetic values at
+    # the archive boundary, independent of the per-unit estimators' rounding.
+    payload = json.loads(corpus.to_json())
+    payload["trials"] = payload["trials"][: len(effects)]
+    for trial, point, covariance in zip(payload["trials"], effects, sampling, strict=True):
+        trial["covariance"] = covariance.tolist()
+        for effect in trial["effects"]:
+            metric = effect["identity"]["key"]["metric"]
+            j = _METRICS.index(metric)
+            effect["estimate"] = float(point[j])
+            effect["standard_error"] = float(np.sqrt(covariance[j, j]))
+    return estimate_trial_relationship(
+        EvidenceCorpus.from_json(json.dumps(payload)), metrics=_METRICS
+    )
 
 
 def test_restored_trial_relationship_corrects_both_variances_and_shared_errors(restored_corpus):
@@ -224,3 +254,65 @@ def test_proportional_paired_outcomes_can_have_perfect_true_effect_correlation(s
     assert result.true_effect_correlation == pytest.approx(sign)
     assert result.true_effect_covariance is not None
     np.testing.assert_allclose(result.true_effect_covariance, [[3, 3 * sign], [3 * sign, 3]])
+
+
+@pytest.mark.parametrize(("effect_power", "noise_power"), [(500, -500), (-300, 1000)])
+def test_representable_covariance_is_not_erased_by_the_other_component(
+    two_arm_corpus, effect_power, noise_power
+):
+    # The three corners give marginal sample variances of (2**effect_power)**2 / 3.
+    effects = np.ldexp(np.array([[1.0, 1.0], [2.0, 1.0], [1.0, 2.0]]), effect_power)
+    sampling = np.broadcast_to(np.ldexp(np.eye(2), noise_power), (3, 2, 2))
+    result = _estimate_archived_effects(two_arm_corpus, effects, sampling)
+
+    assert np.ldexp(result.observed_covariance[0][0], -2 * effect_power) == pytest.approx(1 / 3)
+    assert np.ldexp(result.sampling_covariance[0][0], -noise_power) == pytest.approx(1)
+    assert result.observed_correlation == pytest.approx(-0.5)
+
+
+def test_correction_resolves_correlation_when_published_covariance_is_subnormal(two_arm_corpus):
+    effects = np.ldexp(np.array([[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]]), -536)
+    result = _estimate_archived_effects(two_arm_corpus, effects, np.zeros((3, 2, 2)))
+
+    assert result.true_effect_covariance is not None
+    assert result.true_effect_correlation == pytest.approx(-0.5)
+
+
+@pytest.mark.parametrize("large_power", [1000, 1023])
+def test_signed_sampling_covariance_survives_cancellation_between_trials(
+    two_arm_corpus, large_power
+):
+    large = np.ldexp(1.0, large_power)
+    small = np.ldexp(1.0, -500)
+    positive = [[large, large], [large, large]]
+    negative = [[large, -large], [-large, large]]
+    sampling = np.array([positive, positive, [[small, small], [small, small]], negative, negative])
+    effects = np.array([[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [0.0, 0.0], [1.0, 1.0]])
+    result = _estimate_archived_effects(two_arm_corpus, effects, sampling)
+
+    assert result.sampling_covariance[0][1] / small == pytest.approx(1 / 5)
+    assert result.sampling_covariance[0][0] / large == pytest.approx(4 / 5)
+
+
+def test_observed_cross_covariance_retains_small_effect_after_large_cancellation(two_arm_corpus):
+    large = float(2**60)
+    effects = np.array(
+        [[large, large], [large, -large], [-large, large], [-large, -large], [1.0, 1.0]]
+    )
+    sampling = np.broadcast_to(np.eye(2), (5, 2, 2))
+    result = _estimate_archived_effects(two_arm_corpus, effects, sampling)
+
+    # sum(x*y) = sum(x) = sum(y) = 1, so sample covariance = (1 - 1/5)/4.
+    assert result.observed_covariance[0][1] == pytest.approx(1 / 5)
+    assert result.true_effect_covariance is not None
+    assert result.true_effect_covariance[0][1] == pytest.approx(1 / 5)
+
+
+def test_indefinite_correction_does_not_clip_correlation_to_one(two_arm_corpus):
+    effects = np.array([[0.0, 0.0], [2.0, 2.0], [4.0, 4.0]])
+    sampling = np.broadcast_to(np.eye(2), (3, 2, 2))
+    result = _estimate_archived_effects(two_arm_corpus, effects, sampling)
+
+    # Subtracting the diagonal noise leaves variances of 3 and covariance of 4.
+    assert result.true_effect_covariance is None
+    assert result.true_effect_correlation is None
