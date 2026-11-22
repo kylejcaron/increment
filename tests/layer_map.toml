@@ -88,6 +88,7 @@ program = [
   "increment.portfolio*",
   "increment.portfolio._frontier_calibration",
   "increment.portfolio._joint_capture",
+  "increment.portfolio.corpus",
   "increment.portfolio.joint",
   "increment.store*",
 ]

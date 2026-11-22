@@ -19118,6 +19118,38 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 ## `portfolio.*`
 
+<span id="portfolio.corpus.invalid_evidence"></span>
+
+### `portfolio.corpus.invalid_evidence`
+
+**Cause and message:**
+
+<p>The experiment evidence cannot be used: {reason}.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `WireFormatError`
+
+**Context keys:** `reason`
+
+**Registering modules:** `increment.portfolio.corpus`
+
+<span id="portfolio.corpus.run_mismatch"></span>
+
+### `portfolio.corpus.run_mismatch`
+
+**Cause and message:**
+
+<p>Experiment {experiment_id!r} does not match its archived run: {reason}.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `experiment_id`, `reason`
+
+**Registering modules:** `increment.portfolio.corpus`
+
 <span id="portfolio.decision.conflicting_terminal"></span>
 
 ### `portfolio.decision.conflicting_terminal`
@@ -19532,7 +19564,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `arms`
 
-**Registering modules:** `increment.portfolio.joint`
+**Registering modules:** `increment.portfolio.corpus`, `increment.portfolio.joint`
 
 <span id="portfolio.joint.protocol_invalid"></span>
 

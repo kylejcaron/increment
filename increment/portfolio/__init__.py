@@ -1,5 +1,6 @@
 """Report portfolio decisions and measure the impact of programs."""
 
+from increment.portfolio.corpus import EvidenceCorpus, TrialEffect, TrialEvidence, TrialRegistration
 from increment.portfolio.frontier import (
     FrontierGuardrail,
     FrontierObjective,
@@ -42,6 +43,7 @@ __all__ = [
     "DecisionRow",
     "DecisionSummary",
     "DeploymentEvent",
+    "EvidenceCorpus",
     "ExperimentStop",
     "FrontierGuardrail",
     "FrontierObjective",
@@ -62,6 +64,9 @@ __all__ = [
     "ShipEvidence",
     "ShipRule",
     "TerminalDecision",
+    "TrialEffect",
+    "TrialEvidence",
+    "TrialRegistration",
     "capture_joint",
     "compare_ship_rules",
     "frontier",

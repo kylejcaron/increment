@@ -1688,6 +1688,16 @@ does not rerun an experiment or decide whether to launch.
 
 ::: increment.portfolio.FrontierReport
 
+### Cross-experiment evidence
+
+::: increment.portfolio.TrialRegistration
+
+::: increment.portfolio.TrialEffect
+
+::: increment.portfolio.TrialEvidence
+
+::: increment.portfolio.EvidenceCorpus
+
 ## Program impact
 
 Use [the program impact guide](guides/program-impact.md) to compare two

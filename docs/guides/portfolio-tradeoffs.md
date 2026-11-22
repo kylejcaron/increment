@@ -90,9 +90,7 @@ report = frontier(
     paired,
     objectives=(
         FrontierObjective(metric="spend", direction="increase"),
-        FrontierObjective(
-            metric="latency", direction="decrease", unit="ms"
-        ),
+        FrontierObjective(metric="latency", direction="decrease", unit="ms"),
     ),
     guardrails=(FrontierGuardrail(metric="latency", bound=0),),
 )
