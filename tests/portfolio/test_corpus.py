@@ -7,10 +7,11 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from increment import AnalysisPlan, Randomized, from_frame, run
+from increment import AnalysisPlan, Randomized, View, from_frame, run
 from increment.errors import CodedError
 from increment.portfolio import JointProtocol, capture_joint
 from increment.store import Run
+from tests.test_result_envelope import _zero_control_conversion_run
 
 
 def _experiment(eid, arms, *, small=False):
@@ -114,6 +115,31 @@ def test_corpus_binds_the_archived_run_not_just_the_experiment_name():
             registration, replace(terminal, committed_at=terminal.committed_at.replace(year=2099))
         )
     assert wrong.value.code == "portfolio.corpus.run_mismatch"
+    with pytest.raises(CodedError) as wrong_comparison:
+        TrialEvidence.capture(registration.model_copy(update={"control": "unknown"}), terminal)
+    assert wrong_comparison.value.code == "portfolio.corpus.run_mismatch"
+
+
+def test_multiview_corpus_replays_available_breakout_and_daily_effects():
+    from increment.portfolio import EvidenceCorpus, TrialEvidence
+
+    _, result = _zero_control_conversion_run(View(view="breakout", grain="total"), View.daily())
+    terminal = result.run
+    assert isinstance(terminal, Run)
+    registration = _registration(terminal.experiment_id, terminal.manifest_hash)
+    registration = registration.model_copy(update={"control": "control", "treatment": "treatment"})
+    archived = TrialEvidence.capture(registration, terminal)
+    corpus = EvidenceCorpus.from_json(
+        EvidenceCorpus(trials=(archived,), selection="outcome_independent").to_json()
+    )
+    recovered = corpus.trials[0]
+    observed = {
+        scope.view
+        for effect in recovered.effects
+        if (scope := effect.identity.scope) is not None and effect.estimate is not None
+    }
+    assert {"breakout", "daily"} <= observed
+    assert dict(recovered.cell_scope_hashes) == dict(terminal.cell_scope_hashes)
 
 
 def test_corpus_cannot_export_pairing_that_can_reveal_individual_units():

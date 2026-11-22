@@ -12,7 +12,7 @@ from increment._canonical import canonical_json_bytes, canonical_json_loads
 from increment.errors import CodedModel, InvalidRequestError, RefusalSpec, WireFormatError, refuse
 from increment.kernel.contracts import CellIdentity
 from increment.portfolio.joint import _SENSITIVE, JointCapture
-from increment.result_envelope import ResultCell
+from increment.result_envelope import ResultCell, _restore_typed_report_row
 from increment.store import Run
 
 _Name = Annotated[str, StringConstraints(strict=True, min_length=1)]
@@ -96,6 +96,8 @@ class TrialEvidence(_Record):
     execution_identity_hash: _Name | None = None
     captured_at: AwareDatetime | None = None
     committed_at: AwareDatetime | None = None
+    scope_analysis_hashes: tuple[_Name, ...] = ()
+    cell_scope_hashes: tuple[tuple[_Name, _Name], ...] = ()
     effects: tuple[TrialEffect, ...] = ()
     paired_metrics: tuple[_Name, _Name] | None = None
     paired_arms: tuple[_Name, ...] = ()
@@ -115,6 +117,8 @@ class TrialEvidence(_Record):
             if (
                 any(value is not None for value in fields)
                 or self.effects
+                or self.scope_analysis_hashes
+                or self.cell_scope_hashes
                 or self.covariance is not None
             ):
                 refuse(_INVALID, reason="an unavailable trial cannot contain run results")
@@ -131,21 +135,34 @@ class TrialEvidence(_Record):
                 _INVALID,
                 reason="a captured trial needs its complete archived run identity and timing",
             )
-        for effect in self.effects:
-            if (
-                effect.identity.experiment_id != self.registration.experiment_id
-                or effect.identity.analysis_spec_hash != self.analysis_spec_hash
-            ):
-                refuse(
-                    _INVALID,
-                    reason="an effect does not belong to its archived experiment and analysis",
-                )
+        self._validate_scope()
+        self._validate_pairing()
+        return self
+
+    def _validate_scope(self) -> None:
+        scopes = set(self.scope_analysis_hashes)
+        if self.run_id is not None and (
+            self.analysis_spec_hash not in scopes or len(scopes) != len(self.scope_analysis_hashes)
+        ):
+            refuse(_INVALID, reason="the archived run's view identities are inconsistent")
+        lookup = dict(self.cell_scope_hashes)
         by_hash = {effect.identity.hash(): effect for effect in self.effects}
+        if (
+            len(lookup) != len(self.cell_scope_hashes)
+            or lookup.keys() != by_hash.keys()
+            or not set(lookup.values()) <= scopes
+            or any(
+                effect.identity.experiment_id != self.registration.experiment_id
+                or effect.identity.analysis_spec_hash != lookup[key]
+                for key, effect in by_hash.items()
+            )
+        ):
+            refuse(_INVALID, reason="result cells do not match the archived views")
         if len(by_hash) != len(self.effects):
             refuse(_INVALID, reason="a native result cell appears twice")
         object.__setattr__(self, "effects", tuple(by_hash[key] for key in sorted(by_hash)))
-        self._validate_pairing()
-        return self
+        object.__setattr__(self, "scope_analysis_hashes", tuple(sorted(scopes)))
+        object.__setattr__(self, "cell_scope_hashes", tuple(sorted(lookup.items())))
 
     def _validate_pairing(self) -> None:
         if self.covariance is None:
@@ -191,6 +208,12 @@ class TrialEvidence(_Record):
             or run.manifest_hash != registration.expected_manifest
         ):
             refuse(_RUN, experiment_id=eid, reason="supply the run with the expected manifest hash")
+        if not _matches_comparison(registration, run):
+            refuse(
+                _RUN,
+                experiment_id=eid,
+                reason="registered treatment or control does not match the run",
+            )
         if joint is not None:
             if not isinstance(joint, JointCapture) or joint.run.manifest_hash != run.manifest_hash:
                 refuse(_RUN, experiment_id=eid, reason="pairing must come from this exact run")
@@ -201,9 +224,7 @@ class TrialEvidence(_Record):
                 or registration.treatment not in joint.arms[1:]
             ):
                 refuse(
-                    _RUN,
-                    experiment_id=eid,
-                    reason="registered treatment or control does not match the run",
+                    _RUN, experiment_id=eid, reason="paired evidence does not cover the comparison"
                 )
         return cls(
             registration=registration,
@@ -212,6 +233,8 @@ class TrialEvidence(_Record):
             execution_identity_hash=run.execution_identity_hash,
             captured_at=run.captured_at,
             committed_at=run.committed_at,
+            scope_analysis_hashes=run.scope_analysis_hashes,
+            cell_scope_hashes=run.cell_scope_hashes,
             effects=tuple(_effect(cell) for cell in run.cells),
             paired_metrics=None if joint is None else joint.protocol.metrics,
             paired_arms=() if joint is None else joint.arms[1:],
@@ -220,15 +243,56 @@ class TrialEvidence(_Record):
         )
 
 
+def _matches_comparison(registration: TrialRegistration, run: Run) -> bool:
+    control, treatment = registration.control, registration.treatment
+    if any(
+        (cell.identity.key.control_group, cell.identity.key.treatment_group) == (control, treatment)
+        for cell in run.cells
+    ):
+        return True
+    if run.metadata is None:
+        return False
+    return any(
+        roster.analysis_population == "assigned"
+        and roster.control_group == control
+        and control in roster.arms
+        and treatment in roster.arms
+        for source in run.metadata.scope.by_source.values()
+        for roster in source.rosters
+    )
+
+
+_SCOPED_LIFTS = frozenset({"breakout", "daily_lift", "asof_lift"})
+_DESIGN_CONTRASTS = frozenset(
+    {
+        "switchback_variance",
+        "switchback_unit_t_approximation",
+        "switchback_block_t",
+        "switchback_unit_variance_envelope",
+    }
+)
+
+
 def _effect(cell: ResultCell) -> TrialEffect:
     status, state = cell.components["sampling"]
     estimate = error = None
     code, reason, context = status.code, status.reason, status.context
-    if state is not None and state.kind == "lift_sampling" and cell.row_kind == "lift_estimate":
-        row = cell.retained_row()
-        estimate, error = row.abs_diff, row.abs_se
-        if row.absolute_error_code is not None:
-            code, context = row.absolute_error_code, row.absolute_error_context or {}
+    if status.state == "available":
+        row = None
+        if state is not None and state.kind == "lift_sampling" and cell.row_kind == "lift_estimate":
+            row = cell.retained_row()
+        elif cell.row_payload is not None:
+            if cell.row_kind in _SCOPED_LIFTS:
+                row = _restore_typed_report_row(cell.row_kind, cell.row_payload)
+            elif cell.row_kind in _DESIGN_CONTRASTS:
+                contrast = _restore_typed_report_row(cell.row_kind, cell.row_payload)
+                estimate, error = contrast.estimate.value, contrast.standard_error
+        if row is not None:
+            estimate, error = row.abs_diff, row.abs_se
+            if row.value_scale == "absolute" and row.lift is not None:
+                estimate, error = row.lift.value, row.lift.log_se
+            if row.absolute_error_code is not None:
+                code, context = row.absolute_error_code, row.absolute_error_context or {}
     if estimate is not None and error is not None:
         return TrialEffect(identity=cell.identity, estimate=estimate, standard_error=error)
     return TrialEffect(
