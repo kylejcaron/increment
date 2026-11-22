@@ -257,6 +257,8 @@ values.
 - The dashboard can compare registered sets of three to five concurrent
   experiments from a sealed joint roster and outcomes. Pair scans and the
   **Possible interaction** badge are unchanged.
+- Interaction tables use the selected dashboard palette in Explore and Report,
+  including readable row backgrounds and text in dark mode.
 
 - DuckDB accumulates daily ratio statistics more accurately. A sparse day
   with valid data can now report an interval instead of refusing because
