@@ -261,6 +261,38 @@ def test_empty_allocated_arm_depends_on_assignment_design(
         assert band["plugin"] is None and band["reason"] == "empty_arm_leaf"
 
 
+@pytest.mark.integration
+def test_complete_trial_rejects_a_skewed_roster_even_when_both_arms_are_present(
+    tmp_path: Path, fixture_trial: tuple[Path, dict[str, object]]
+) -> None:
+    data, manifest = fixture_trial
+    data.write_text(
+        "unit_id,arm,y,s,b\n"
+        + "".join(f"fixture-{i},{int(i == 99)},0,{i // 2 % 2},{i % 2}\n" for i in range(100)),
+        encoding="utf-8",
+    )
+    manifest["expected_sha256"] = hashlib.sha256(data.read_bytes()).hexdigest()
+    design = Path(str(manifest["design_ref"]))
+    _write_json(design, {**_read_json(design), "assignment": "complete"})
+
+    code, out = _run(tmp_path, _write_json(tmp_path / "manifest.json", manifest))
+
+    packet = _read_json(out / "decision.json")
+    assert (code, packet["reason"]) == (1, "assignment_design_mismatch")
+    assert packet["bounds"] is packet["owner_decision"] is None
+    assert not packet["design_verified"]
+    receipt = _read_json(out / "input_manifest.json")
+    assert receipt["digest_verified"] and not receipt["design_verified"]
+
+    from calibration.harm_verdict import _read_field
+
+    run = packet["reproduction"]
+    verified, _ = _read_field(
+        out, packet["protocol_sha256"], run["harm_bounds_sha256"], run["harm_case_sha256"]
+    )
+    assert verified.reason == "assignment_design_mismatch" and not verified.design_verified
+
+
 @pytest.mark.parametrize(
     ("extra_row", "reason"),
     [
@@ -340,9 +372,10 @@ def test_ineligible_cards_cannot_supply_actions(
     assert diagnostic in {issue["reason"] for issue in packet["diagnostics"]}
 
 
+@pytest.mark.parametrize("risk_ceiling", [0.05, 0.049])
 @pytest.mark.integration
 def test_matching_future_cutoff_blocks_the_outcome_read(
-    tmp_path: Path, fixture_trial: tuple[Path, dict[str, object]]
+    tmp_path: Path, fixture_trial: tuple[Path, dict[str, object]], risk_ceiling: float
 ) -> None:
     _, manifest = fixture_trial
     unreadable_data = tmp_path / "not-a-readable-csv"
@@ -350,7 +383,12 @@ def test_matching_future_cutoff_blocks_the_outcome_read(
     manifest["csv_path"] = str(unreadable_data)
     card = _write_json(
         tmp_path / "card.json",
-        {**_card_fields(), "unblind_at": "9998-01-02T00:00:00Z", "tau": 0.21},
+        {
+            **_card_fields(),
+            "unblind_at": "9998-01-02T00:00:00Z",
+            "tau": 0.21,
+            "max_false_action_risk": risk_ceiling,
+        },
     )
     code, out = _run(
         tmp_path, _write_json(tmp_path / "manifest.json", manifest), "--card", str(card)

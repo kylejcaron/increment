@@ -639,6 +639,11 @@ def _read_field(
     thresholds = _checked_bytes(directory / c, field.receipts.thresholds)
     if bounds.protocol_sha256 != protocol:
         raise _problem("protocol_digest_mismatch", b)
+    allocation_mismatch = (
+        field.reason == "assignment_design_mismatch"
+        and inputs.assignment == "complete"
+        and inputs.digest_verified
+    )
     if (
         (bounds.status, bounds.reason) != (field.status, field.reason)
         or (
@@ -657,11 +662,18 @@ def _read_field(
         )
         or inputs.digest_verified
         != (inputs.csv_sha256 is not None and inputs.csv_sha256 == inputs.expected_csv_sha256)
-        or (inputs.digest_verified and not (field.permission_verified and field.design_verified))
+        or (
+            inputs.digest_verified
+            and not (field.permission_verified and (field.design_verified or allocation_mismatch))
+        )
         or (field.permission_verified and field.manifest_sha256 is None)
         or (field.design_verified and not field.permission_verified)
         or field.design_verified
-        != (inputs.assignment is not None and inputs.treatment_probability is not None)
+        != (
+            inputs.assignment is not None
+            and inputs.treatment_probability is not None
+            and not allocation_mismatch
+        )
         or (
             field.design_verified
             and (

@@ -412,8 +412,6 @@ def _check_card(
         raise _issue("nonprospective_decision_card", "card", "signed_at")
     if card.signed_at > started:
         raise _issue("future_card_signature", "card", "signed_at")
-    if card.max_false_action_risk < _RISK:
-        raise _issue("insufficient_risk_ceiling", "card", "max_false_action_risk")
     for key in ("arms", "outcome", "horizon", "positive_direction"):
         if getattr(card, key) != getattr(design, key):
             raise _issue("decision_card_mismatch", "card", key)
@@ -423,6 +421,10 @@ def _check_card(
     ):
         if getattr(card, key) != expected:
             raise _issue("decision_card_mismatch", "card", key)
+    if card.unblind_at > started:
+        raise _issue(_UNBLIND_PENDING, "card", "unblind_at")
+    if card.max_false_action_risk < _RISK:
+        raise _issue("insufficient_risk_ceiling", "card", "max_false_action_risk")
     for key, kind in (
         ("action_if_clear", "clear"),
         ("action_if_rule_out", "rule_out"),
@@ -430,8 +432,6 @@ def _check_card(
     ):
         if getattr(card, key).kind != kind:
             raise _issue("invalid_decision_card", "card", key)
-    if card.unblind_at > started:
-        raise _issue(_UNBLIND_PENDING, "card", "unblind_at")
 
 
 def _eligible_card(
@@ -534,8 +534,8 @@ def _read_rows(raw: bytes, source: _Source, design: _TrialDesign | None) -> list
             "hillstrom_count_mismatch", "adapter", "retained_sample", expected=_HILLSTROM_N
         )
     if design is not None and design.assignment == "complete":
-        first_arm = rows[0][0]
-        if not any(row[0] != first_arm for row in rows):
+        expected = Fraction(str(design.treatment_probability)) * len(rows)
+        if sum(arm for arm, _, _, _ in rows) != expected:
             raise _issue("assignment_design_mismatch", "adapter", "arm")
     return rows
 
@@ -1017,11 +1017,14 @@ def _run(request: _Request, args: tuple[str, ...]) -> int:
         if csv_digest != manifest.expected_sha256:
             raise _issue("digest_mismatch", "preflight", "expected_sha256")
         receipt = receipt.model_copy(update={"digest_verified": True})
+        rows = _read_rows(raw, request.source, design)
         input_artifact_sha = _artifact(request.out, "input_manifest.json", _json_bytes(receipt))
-        bounds = _estimate(_read_rows(raw, request.source, design), request.source)
+        bounds = _estimate(rows, request.source)
         status, reason, owner = _assess(bounds, card.eligible, diagnostics)
     except StudyError as issue:
         reason = issue.reason
+        if reason == "assignment_design_mismatch":
+            receipt = receipt.model_copy(update={"design_verified": False})
         diagnostics.append(_diagnostic(issue))
         status = "unavailable" if reason in _UNAVAILABLE else "failed"
     except (ArithmeticError, ValueError, RuntimeError):
