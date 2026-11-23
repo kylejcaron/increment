@@ -1996,7 +1996,7 @@ def _additive_welch_df(
 def _infer_lift_result(
     contrast: tuple[ArmStats, ArmStats],
     method: Method,
-    moments: tuple[float, float, float, float, float, float, float] | None,
+    moments: tuple[float, float, float, float, float, float] | None,
     strategy: _LiftVarianceStrategy,
     prior: Prior | None,
     alpha: float,
@@ -2037,14 +2037,7 @@ def _infer_lift_result(
                 }
             )
         return cluster_result, None
-    log_rr, se_t, se_c, abs_t, abs_se_t, abs_c, abs_se_c = moments
-    abs_diff = (
-        _centered_mean_difference(treatment, control)
-        if strategy.metric_type == "mean"
-        and method.variance_reduction == "none"
-        and type(strategy.variance_model) is MeanVarianceModel
-        else abs_t - abs_c
-    )
+    log_rr, se_t, se_c, abs_diff, abs_se_t, abs_se_c = moments
     abs_se: float | None = math.hypot(abs_se_t, abs_se_c)
     if abs_se == 0.0:
         # Both arms clamped to exactly zero variance (degenerate ratio arm).
@@ -2919,11 +2912,10 @@ def _compute_lift_arm_moments(
     control: ArmStats,
     method_strategy: _LiftMethodStrategy,
     strategy: _LiftVarianceStrategy,
-) -> tuple[float, float, float, float, float, float, float]:
-    """Return the joint log lift, arm log-scale SEs, and absolute sidecars.
+) -> tuple[float, float, float, float, float, float]:
+    """Return the log lift, its arm SEs, the additive difference and its arm SEs.
 
-    Mean paths compare raw means; ratio paths preserve the exact cross ratio.
-    Clustered inference bypasses these log moments.
+    Clustered inference bypasses these contrasts.
     """
     if method_strategy.use_cuped and strategy.metric_type == "ratio":
         return _ratio_cuped_arm_moments(treatment, control)
@@ -2986,7 +2978,17 @@ def _compute_lift_arm_moments(
             ) from exc
         se_c = se_log_mean(c_summary.var, c_summary.mean, c_summary.n)
         se_t = se_log_mean(t_summary.var, t_summary.mean, t_summary.n)
-        log_rr = stable_log_ratio(c_summary.mean, t_summary.mean)
+        if strategy.metric_type == "mean" and method_strategy.method.variance_reduction == "none":
+            abs_diff = _centered_mean_difference(treatment, control)
+            # Nearby means can round to the same float; keep their centered difference
+            # through log1p. Wide contrasts still use the overflow-safe log difference.
+            log_rr = (
+                math.log1p(abs_diff / abs_c)
+                if min(abs_c, abs_t) >= max(abs_c, abs_t) / 2.0
+                else stable_log_ratio(abs_c, abs_t)
+            )
+            return log_rr, se_t, se_c, abs_diff, abs_se_t, abs_se_c
+        log_rr = stable_log_ratio(abs_c, abs_t)
     else:
         try:
             log_c, se_c = strategy.variance_model.log_mean_se(control)
@@ -3019,7 +3021,7 @@ def _compute_lift_arm_moments(
                 )
             else:
                 log_rr = log_t - log_c
-    return log_rr, se_t, se_c, abs_t, abs_se_t, abs_c, abs_se_c
+    return log_rr, se_t, se_c, abs_t - abs_c, abs_se_t, abs_se_c
 
 
 class _PosteriorGuardFields(TypedDict):
@@ -3235,7 +3237,7 @@ def _relative_unavailable_outcome(
 
 def _ratio_cuped_arm_moments(
     treatment: ArmStats, control: ArmStats
-) -> tuple[float, float, float, float, float, float, float]:
+) -> tuple[float, float, float, float, float, float]:
     """A CUPED-adjusted ratio metric's log ratio, per-arm log-scale SEs, and
     absolute-scale sidecars.
 
@@ -3261,7 +3263,7 @@ def _ratio_cuped_arm_moments(
     ratio_t, abs_se_t = _adjusted_abs_diff_se(abs_t)
     ratio_c, abs_se_c = _adjusted_abs_diff_se(abs_c)
     log_rr = _ratio_log_lift(rel_c.num_bar, rel_c.den_bar, rel_t.num_bar, rel_t.den_bar)
-    return log_rr, se_t, se_c, ratio_t, abs_se_t, ratio_c, abs_se_c
+    return log_rr, se_t, se_c, ratio_t - ratio_c, abs_se_t, abs_se_c
 
 
 def _adjusted_log_mean_se(arm: ArmStats, moments: AdjustedRatioMoments) -> tuple[float, float]:

@@ -37,24 +37,35 @@ def test_three_native_runs_keep_losses_and_omission_points_on_replay():
     assert synthesize(roster, replay) == result == SynthesisResult.from_json(result.to_json())
 
 
-def test_saved_descriptive_synthesis_cannot_replay_an_incomplete_population_point():
+@pytest.mark.parametrize(
+    "blocker", ["incomplete-population", "failed-assignment", "missing-record"]
+)
+def test_saved_descriptive_synthesis_refuses_point_from_blocked_roster(blocker):
     from increment.errors import WireFormatError
-    from increment.synthesis import SynthesisResult, capture, synthesize
+    from increment.synthesis import Replication, SynthesisResult, capture, synthesize
 
     a, b = _member("checkout-a"), _member("checkout-b")
     records = tuple(capture(m, _terminal(m.experiment_id), scale="difference") for m in (a, b))
     result = synthesize(_roster(a, b), records)
     assert result.mean.point is not None and result.mean.lower is None
-    # The old reporter estimated a descriptive aggregate despite this mismatch.
+    assert SynthesisResult.from_json(result.to_json()) == result
     payload = json.loads(result.to_json())
-    payload["records"][1]["n_treat"] = 2
+    if blocker == "incomplete-population":
+        payload["records"][1]["n_treat"] = 2
+    elif blocker == "failed-assignment":
+        failed = capture(b, _terminal(b.experiment_id, n_control=198), scale="difference")
+        payload["records"][1] = json.loads(failed.to_json())
+    else:
+        missing = Replication.missing(b, scale="difference", reason="report.not_archived")
+        payload["records"][1] = json.loads(missing.to_json())
+        payload["k_estimable"] = 1
     with pytest.raises(WireFormatError) as error:
         SynthesisResult.from_json(json.dumps(payload))
     assert error.value.code == "synthesis.invalid_wire"
 
 
 def test_missing_member_blocks_aggregate_without_dropping_its_reason():
-    from increment.synthesis import Replication, capture, synthesize
+    from increment.synthesis import Replication, SynthesisResult, capture, synthesize
 
     a, b = _member("checkout-a"), _member("checkout-b")
     observed = capture(a, _terminal(a.experiment_id), scale="difference")
@@ -65,10 +76,11 @@ def test_missing_member_blocks_aggregate_without_dropping_its_reason():
     assert result.records[1].reason == missing.reason
     assert result.mean.interval_reason is not None
     assert result.mean.interval_reason.context["experiment_ids"] == (b.experiment_id,)
+    assert SynthesisResult.from_json(result.to_json()) == result
 
 
 def test_failed_assigned_integrity_blocks_aggregate_but_unchecked_does_not():
-    from increment.synthesis import capture, synthesize
+    from increment.synthesis import SynthesisResult, capture, synthesize
 
     a, b = _member("checkout-a"), _member("checkout-b")
     valid = capture(a, _terminal(a.experiment_id), scale="difference")
@@ -78,6 +90,7 @@ def test_failed_assigned_integrity_blocks_aggregate_but_unchecked_does_not():
     assert failed.mean.point is None and failed.k_estimable == 2
     assert failed.records[1].integrity is not None
     assert failed.records[1].integrity.status == "failed"
+    assert SynthesisResult.from_json(failed.to_json()) == failed
     unchecked = capture(b, _terminal(b.experiment_id, effect=2.0, check=False), scale="difference")
     descriptive = synthesize(roster, (valid, unchecked))
     assert descriptive.mean.point == pytest.approx(1.5)

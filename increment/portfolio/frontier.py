@@ -30,6 +30,7 @@ from increment.result_envelope import ComponentStatus
 if TYPE_CHECKING:
     from numpy.typing import NDArray
 
+    from increment.declarations import IntegrityResult
     from increment.estimation.pareto import ParetoProbabilities
     from increment.estimation.readout_types import SourceReadoutScope
     from increment.kernel.contracts import CellIdentity
@@ -145,6 +146,7 @@ class FrontierReport:
     probability_seed: int | None = None
     max_mc_standard_error: float | None = None
     calibration_receipt_sha256: str | None = None
+    assignment_integrity: IntegrityResult | None = None
 
 
 def _axes(
@@ -170,7 +172,7 @@ def _axes(
     return axes
 
 
-def _assigned_scope(run: RunRecord) -> tuple[SourceReadoutScope, str]:
+def _assigned_scope(run: RunRecord) -> tuple[SourceReadoutScope, str, IntegrityResult]:
     metadata = run.metadata
     # The whole-window randomized readout records the digest of its actual inputs.
     if (
@@ -182,6 +184,14 @@ def _assigned_scope(run: RunRecord) -> tuple[SourceReadoutScope, str]:
     ):
         _raise("portfolio.frontier.run_unsupported", run_id=run.run_id)
     snapshot, source = next(iter(metadata.scope.by_source.items()))
+    integrity = next(
+        (
+            check
+            for check in source.integrity
+            if check.analysis_population == "assigned" and check.randomization_grain == "unit"
+        ),
+        None,
+    )
     scope = run.cells[0].identity.scope if run.cells else None
     if (
         scope is None
@@ -189,10 +199,7 @@ def _assigned_scope(run: RunRecord) -> tuple[SourceReadoutScope, str]:
         or scope.population != "assigned"
         or scope.values
         or any(cell.identity.scope != scope for cell in run.cells)
-        or not any(
-            check.analysis_population == "assigned" and check.randomization_grain == "unit"
-            for check in source.integrity
-        )
+        or integrity is None
     ):
         _raise("portfolio.frontier.run_unsupported", run_id=run.run_id)
     if any(
@@ -204,7 +211,7 @@ def _assigned_scope(run: RunRecord) -> tuple[SourceReadoutScope, str]:
         for cell in run.cells
     ):
         _raise("portfolio.frontier.run_mismatch", run_id=run.run_id)
-    return source, metadata.source_content_digest
+    return source, metadata.source_content_digest, integrity
 
 
 def _roster(source: SourceReadoutScope, run_id: str) -> tuple[str, tuple[str, ...]]:
@@ -395,7 +402,7 @@ def observed_frontier(
 
     Returns:
         FrontierReport: The named control and alternatives, with observed effects,
-            feasibility, and membership in the observed frontier.
+            feasibility, membership in the observed frontier, and the original assignment check.
     """
     if type(effects) is not RunResult:
         _raise("portfolio.frontier.run_required")
@@ -407,19 +414,9 @@ def _observed(
     axes: tuple[FrontierObjective, ...],
     bounds: tuple[FrontierGuardrail, ...],
 ) -> FrontierReport:
-    source, digest = _assigned_scope(run)
+    source, digest, integrity = _assigned_scope(run)
     control, alternatives = _roster(source, run.run_id)
-    enrollment = (
-        next(
-            (
-                check.observed
-                for check in source.integrity
-                if check.analysis_population == "assigned" and check.randomization_grain == "unit"
-            ),
-            None,
-        )
-        or {}
-    )
+    enrollment = integrity.observed or {}
     points = tuple(
         _metric_points(run, axis, alternatives, control=control, enrollment=enrollment)
         for axis in axes
@@ -448,6 +445,7 @@ def _observed(
         objectives=axes,
         guardrails=bounds,
         options=tuple(options),
+        assignment_integrity=integrity,
     )
 
 

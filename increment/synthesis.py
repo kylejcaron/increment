@@ -164,23 +164,16 @@ def _validate_intervals(result: SynthesisResult) -> None:
         or (prediction.variance_upper is not None and prediction.variance_upper < 0)
     ):
         refuse(_WIRE, record="synthesis result", reason="inconsistent intervals")
+    blocked = _aggregate_reason(result.records)
+    if blocked is not None and (mean.point is not None or prediction.center is not None):
+        refuse(_WIRE, record="synthesis result", reason=blocked.code)
     if not approximate:
-        if (mean.point is not None or prediction.center is not None) and any(
-            _incomplete_outcomes(record) for record in result.records
-        ):
-            refuse(_WIRE, record="synthesis result", reason="assigned outcomes are incomplete")
         return
     checks = _integrity_qualifications(result.records) + _native_interval_reasons(result.records)
     if (
-        _aggregate_reason(result.records) is not None
-        or (
-            have_mean
-            and _qualification_reason(result.roster, checks, result.roster.model) is not None
-        )
-        or (
-            have_prediction
-            and _qualification_reason(result.roster, checks, "prediction") is not None
-        )
+        have_mean and _qualification_reason(result.roster, checks, result.roster.model) is not None
+    ) or (
+        have_prediction and _qualification_reason(result.roster, checks, "prediction") is not None
     ):
         refuse(
             _WIRE,

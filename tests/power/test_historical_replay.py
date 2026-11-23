@@ -191,6 +191,29 @@ def _panel(units, last_complete_day, plan):
     )
 
 
+@pytest.mark.slow
+def test_unresolved_required_size_keeps_other_retention_results():
+    pilot = _seal("pilot", _units("pilot", _JAN_1, 20, 8, 8, 8))
+    evaluation = _seal("evaluation", _units("evaluation", _FEB_1, 20, 8, 20, 12), start=_FEB_1)
+    # This target straddles the finite-sample solver's power enclosure at its search limit.
+    plan = _plan(draws=20).model_copy(update={"target_power": 0.8})
+    larger_lift = replay_retention_plan(pilot, evaluation, plan=plan)
+    small_lift = replay_retention_plan(
+        pilot, evaluation, plan=plan.model_copy(update={"relative_lift": 0.02})
+    )
+
+    assert small_lift.required is None
+    assert small_lift.unavailable_reasons == ("power.binomial_probability_unresolved",)
+    assert small_lift.observed == larger_lift.observed
+    assert small_lift.observed.relative_lift == pytest.approx(0.5)
+    assert small_lift.sharp_null == larger_lift.sharp_null
+    assert small_lift.sharp_null is not None
+    assert small_lift.achieved is not None and small_lift.achieved.n_total == 40
+    assert small_lift.achieved.power == pytest.approx(0.041909864977087465)
+    assert small_lift.treatment_risk == pytest.approx(0.408)
+    assert small_lift.bernoulli_alternative is not None
+
+
 @pytest.mark.integration
 @pytest.mark.slow
 def test_bounded_replay_matches_panel_baseline_native_readout_and_planning_power():

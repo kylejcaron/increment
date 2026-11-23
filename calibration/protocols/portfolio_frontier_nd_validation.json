@@ -9,9 +9,9 @@
       "sources": {
         "estimation/pareto.py": "6bff2e8a8a2b992dc102610392e4f0ff455b9f4519719dedb4d12c9f19cb3bc7",
         "estimation/pareto_nd.py": "535a693f27f728fcbb4d2dcd0d5906d5af46fd5cd124c00ba9244fcf45561463",
-        "estimation/portfolio_joint_nd.py": "b613f58e6399e8753fa96259f17000fadee949a5ecac1f040d1c96eb5c2abeca",
+        "estimation/portfolio_joint_nd.py": "5d92cd6a4a6e50fa3febf433eb34388244b7b0475b6edcd4858ecf6fb58b9c2f",
         "portfolio/_frontier_calibration.py": "ce0ba62a1e3be8c90dffd1d1f82381c7c6720807ef787047cdaf14bba96719ab",
-        "portfolio/frontier.py": "3b36c1c1652bc8a67835736d5085b5b47288dd5d6415a604208e9471a61f6423"
+        "portfolio/frontier.py": "ffaf79558a03f1a37677c2a511766a343cd16ba1d57cf5f01fee3e464c3b71ac"
       }
     },
     "sources": {
@@ -21,7 +21,7 @@
       "calibration/protocols/portfolio_frontier_nd.md": "f757234b481a964f15bb9a51a15006f14bc0c1d2a4045436b16029f62ebedde7"
     }
   },
-  "pilot_sha256": "dec1578950eec70429acecf99e09b55071cc032a998ca2aa4edded58b72d7f38",
+  "pilot_sha256": "e0b6e17b397fcdd22324e9380dce65b2d810a6426d4585c486a3832a0fdbdc5b",
   "results": [
     {
       "anchor": "independent",
@@ -189,6 +189,6 @@
       "trials": 48657
     }
   ],
-  "sha256": "b93f1cd1a04976bb3a18c927802302af706a942fb6e035dd7c8d5c4c66218754",
+  "sha256": "7b1967b504034a0a507c1720ba6db92b3059c3765913da4de6c735dfd930ea06",
   "validation_seed": 2026112202
 }

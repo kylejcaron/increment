@@ -63,7 +63,20 @@ def admit_predictions[FrameT: "IntoDataFrame"](
         or score in data.columns
     ):
         _raise("adjustment.predictions.frame_columns")
-    values = _admitted_values(data.select(unit, assigned_at).iter_rows(), predictions, model)
+    dtype = data[assigned_at].dtype if data.implementation.is_polars() else None
+    assignment_in_epoch_ns = (
+        isinstance(dtype, nw.Datetime) and dtype.time_unit == "ns" and dtype.time_zone is not None
+    )
+    assignment = nw.col(assigned_at)
+    if assignment_in_epoch_ns:
+        # Polars row iteration drops sub-microseconds from Python datetime values.
+        assignment = assignment.dt.timestamp("ns")
+    values = _admitted_values(
+        data.select(unit, assignment).iter_rows(),
+        predictions,
+        model,
+        assignment_in_epoch_ns=assignment_in_epoch_ns,
+    )
     try:
         finite = all(isfinite(value) for value in values)
     except (TypeError, OverflowError):

@@ -68,7 +68,8 @@ depends_on = [
 path = "increment.portfolio"
 layer = "program"
 depends_on = [
-  "increment", "increment.errors", "increment.estimation.pareto", "increment.result_envelope",
+  "increment", "increment.declarations", "increment.errors", "increment.estimation.pareto",
+  "increment.result_envelope",
   "increment.estimation.pareto_nd",
   "increment.portfolio._frontier_calibration", "increment.portfolio.joint",
   "increment.portfolio.corpus",

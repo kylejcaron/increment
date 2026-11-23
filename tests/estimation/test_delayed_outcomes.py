@@ -70,6 +70,18 @@ def test_a_shared_event_free_period_does_not_erase_the_effect():
     assert result.interval == pytest.approx((-0.5 - radius, -0.5 + radius))
 
 
+def test_a_shared_partial_survival_period_does_not_erase_the_effect():
+    offset = float(2**52)
+    control = _arm("C", (0, True), *((offset, True),) * 3)
+    treatment = _arm("T", (0, True), (offset, True), (offset, True), (offset + 1, True))
+    result = estimate_delayed_outcome(
+        control + treatment, horizon=offset + 10, control="C", treatment="T"
+    )
+
+    # With full follow-up, one of four treated units gains one time unit.
+    assert result.effect == pytest.approx(0.25)
+
+
 def test_nine_informative_events_are_not_enough_even_with_ten_observed_failures():
     control = _arm("C", *((1, True),) * 9, (3, True))
     treatment = _arm("T", *((1, True),) * 10, *((4, False),) * 10)

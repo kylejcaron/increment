@@ -1,4 +1,4 @@
-# Traced on commit: daa46401568128e18a84bace0032d72b66af3b98
+# Traced on commit: 1d67becb218e9fa6713f3596a1a9e9a42384b2ea
 increment
 increment._analysis_config
 increment._artifact_identity
@@ -101,6 +101,7 @@ increment.estimation.asymptotic_mean
 increment.estimation.binomial_rr
 increment.estimation.contrast
 increment.estimation.contrast_results
+increment.estimation.conversion_delta
 increment.estimation.conversion_route
 increment.estimation.crossfit
 increment.estimation.cuped
@@ -145,6 +146,18 @@ increment.kernel.ports
 increment.kernel.program_refusals
 increment.kernel.resolver
 increment.plan
+increment.power
+increment.power._binomial
+increment.power._noncentral_t
+increment.power._search
+increment.power._shared
+increment.power._validation
+increment.power.core
+increment.power.curve
+increment.power.pairwise
+increment.power.sequential
+increment.power.switchback
+increment.power.unit_cycle
 increment.query
 increment.query._artifact_float
 increment.query._cuped_cells
@@ -201,6 +214,7 @@ increment.readouts._source_digest
 increment.readouts._srm
 increment.readouts._whole_window
 increment.result_envelope
+increment.retention_replay
 increment.semantics
 increment.semantics.artifact
 increment.semantics.assignment

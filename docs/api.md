@@ -152,6 +152,16 @@ values.
 
 ### Current changes
 
+- Correct small relative mean effects that rounded to zero, paired effects that
+  depended on row order, delayed-outcome differences that lost small gaps, and
+  common-effect averages that lost small contributions when effects canceled.
+- Saved synthesis rejects a nonempty pooled result if the saved inputs do not
+  qualify. Observed portfolio comparisons retain the original assignment
+  check alongside the measured results.
+- Prediction checks preserve nanosecond ordering. Retention replay still
+  returns the original decision, achieved power, and eligible simulations if
+  the required sample size cannot be resolved.
+
 - Analyze an additive interaction in a [randomized 2×2 experiment](guides/factorial-interactions.md)
   from assigned-unit outcomes. `increment.estimators.estimate_factorial_interaction`
   reports the difference of differences and an approximate Welch interval.

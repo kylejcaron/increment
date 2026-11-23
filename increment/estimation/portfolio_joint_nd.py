@@ -11,7 +11,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from increment.errors import refuse
-from increment.estimation.portfolio_joint import _PAIRING
+from increment.estimation.portfolio_joint import _PAIRING, _center_paired
 
 _Array = NDArray[np.float64]
 
@@ -89,11 +89,8 @@ def paired_arm_from_observations_nd(values: Sequence[tuple[float, ...]]) -> _Pai
     data = np.asarray(values, dtype=np.float64)
     if not np.isfinite(data).all():
         refuse(_PAIRING, reason="each assigned unit needs finite outcomes")
-    reference = data[0].copy()
     with np.errstate(over="ignore", invalid="ignore"):
-        data -= reference
-        offset = data.mean(axis=0)
-        data -= offset
+        reference, offset = _center_paired(data)
         scatter = data.T @ data
     return _PairedArmND(
         len(values),

@@ -32,6 +32,23 @@ def test_large_common_offset_preserves_heterogeneity_and_permutation():
     assert fit.se == pytest.approx(step / sqrt(3))
 
 
+def test_common_fit_preserves_small_effect_between_canceling_studies():
+    from increment.estimation.replication import fit_mean
+
+    base = 2.0**53
+    for small in (-0.5, 0.5):
+        fit = fit_mean((-base, small, base), (1.0, 1.0, 1.0), model="common")
+        assert fit.estimate == pytest.approx(small / 3)
+
+
+def test_common_omission_preserves_small_effect_between_canceling_studies():
+    from increment.estimation.replication import leave_one_out
+
+    base = 2.0**53
+    points = leave_one_out((-base, 0.5, base, 1.0), (1.0,) * 4, model="common")
+    assert points[3] == pytest.approx(1 / 6)
+
+
 def test_common_fit_remains_finite_when_study_variances_overflow_or_underflow():
     from increment.estimation.replication import fit_mean
 

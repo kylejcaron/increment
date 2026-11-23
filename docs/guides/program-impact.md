@@ -67,6 +67,13 @@ print(report.effect)
 
 The estimate is **2 more orders per assigned subscriber**, with an approximate 95% interval of −2.53 to 6.53 orders. The interval covers zero. It applies once at the declared horizon, not to monitoring the bundle continuously. `report.standard_error`, `report.lower` and `report.upper` use the same units as `report.effect`.
 
+Read `report.assignment_integrity` alongside the estimate. If its `status`
+is `failed`, investigate the original arm counts against the declared
+allocation before treating the difference as causal. The report still shows
+the same measured difference and interval. `not_rejected` means the check
+found no mismatch, not that assignment was proved valid. `None` means no
+check was recorded, as when missing outcomes prevent the analysis from running.
+
 ## Compare decision policies
 
 If you assigned markets to policies, use `estimand="decision_policy_itt"`, `assignment_unit="market"` and two distinct `ImpactCondition(kind="ship_policy", ...)` versions. Supply one outcome per original market for the same window. For example, using orders per market gives every assigned market equal weight. It does not estimate the effect per user. If rollout in one market can change another market's outcome, this independent-unit analysis doesn't apply.

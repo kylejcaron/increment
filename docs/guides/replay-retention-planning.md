@@ -80,6 +80,17 @@ reallocation unavailable, but do not prevent planning from a complete pilot
 control arm. Missing pilot control outcomes leave planning and the alternative
 simulation unavailable. Pilot treatment outcomes are not used for either.
 
-`required` gives the native solver's sample size at the target power. `achieved` gives the native power at the declared evaluation counts. Compare that power to the simulated alternative interval, not to the single observed decision or the fixed-outcome reallocation. If the solver reports exact power, the alternative interval must fit within the prespecified tolerance around that power. For a guaranteed lower bound, only the interval's lower end is checked against that bound minus the tolerance.
+`required` gives the native solver's sample size at the target power. If the
+solver cannot resolve the required size, `required` is `None` and
+`unavailable_reasons` includes `power.binomial_probability_unresolved`. The
+observed decision, power at the declared counts and both simulations remain
+available when their inputs are complete.
+
+`achieved` gives the native power at the declared evaluation counts. Compare
+it with the simulated alternative interval, not with the original decision or
+the fixed-outcome reallocation. For an exact power result, that interval must
+fit within the prespecified tolerance around the reported power. For a lower
+bound, only the interval's lower end is checked against that bound minus the
+tolerance.
 
 Each simulated rate uses all scheduled draws. Unavailable draws count in the denominator but not as rejections. `availability_passes` separately checks the upper confidence limits for the two unavailable rates against `max_unavailable_rate`. The report gives Monte Carlo standard errors for rejection rates and exact binomial intervals with a shared error budget for the four rates. A failed comparison can mean the simulation is too imprecise to tell. A passing comparison checks agreement under the modeled conditions, not whether an upcoming experiment will achieve that power.

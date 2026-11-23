@@ -4,8 +4,10 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
+import narwhals as nw
 import pandas as pd
 import polars as pl
+import pyarrow as pa
 import pytest
 
 from increment import Method, MetricSpec, from_frame, run
@@ -102,6 +104,57 @@ def test_prediction_chronology_and_original_model_are_checked(change, code):
     with pytest.raises(CodedError) as exc:
         _attach(_frame(), predictions)
     assert exc.value.code == f"adjustment.predictions.{code}"
+
+
+@pytest.mark.parametrize(
+    ("backend", "available_ns", "computed_ns", "refusal"),
+    [
+        ("pandas", 0, 0, None),
+        ("pyarrow", 0, 0, None),
+        ("polars", 0, 0, None),
+        ("polars", 2, 2, "feature_after_assignment"),
+        ("polars", 3, 3, "feature_after_assignment"),
+        ("polars", 0, 2, "late_scoring"),
+        ("polars", 0, 3, "late_scoring"),
+    ],
+)
+def test_prediction_admission_checks_nanosecond_boundaries(
+    backend: str, available_ns: int, computed_ns: int, refusal: str | None
+) -> None:
+    before = pd.Timestamp("2025-04-05T00:00:00.000000500Z")
+    available = before + pd.Timedelta(available_ns, unit="ns")
+    computed = before + pd.Timedelta(computed_ns, unit="ns")
+    assert isinstance(before, datetime)
+    assert isinstance(available, datetime)
+    assert isinstance(computed, datetime)
+    table = pa.table(
+        {
+            "uid": [_IDS[0]],
+            "assigned": pa.array([before.value + 2], type=pa.timestamp("ns", tz="UTC")),
+        }
+    )
+    if backend == "pandas":
+        frame = table.to_pandas()
+    elif backend == "polars":
+        frame = pl.from_arrow(table)
+    else:
+        frame = table
+    prediction = FrozenPrediction(
+        _IDS[0],
+        _MODEL.bundle_id,
+        before,
+        available,
+        computed,
+        2.0,
+    )
+    model = replace(_MODEL, immutable_features=False)
+    if refusal is None:
+        result = nw.from_native(_attach(frame, [prediction], model=model), eager_only=True)
+        assert result["predicted_outcome"].to_list() == [2.0]
+    else:
+        with pytest.raises(CodedError) as exc:
+            _attach(frame, [prediction], model=model)
+        assert exc.value.code == f"adjustment.predictions.{refusal}"
 
 
 def test_fall_back_hour_does_not_make_a_late_feature_look_early():

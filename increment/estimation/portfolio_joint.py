@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from itertools import chain, repeat
 from math import copysign, fsum, isfinite, sqrt
 from sys import float_info
 
@@ -60,6 +61,30 @@ class _PairedArm:
         return np.array(((vx, cov), (cov, vy)))
 
 
+def _center_paired(data: _Array) -> tuple[_Array, _Array]:
+    count, width = data.shape
+    reference = np.empty(width, dtype=np.float64)
+    offset = np.empty_like(reference)
+    for index, column in enumerate(data.T):
+        values = memoryview(column)
+        try:
+            mean = fsum(values) / count
+        except OverflowError:
+            # An unscaled sum can overflow even for a constant arm.
+            mean = float(column[0])
+        # Sum the original values and the reference terms separately within
+        # fsum; subtracting first would round away the low bits of the mean.
+        try:
+            residual = fsum(chain.from_iterable(zip(values, repeat(-mean, count), strict=True)))
+        except OverflowError:
+            refuse(_PAIRING, reason="the centered arm scatter is outside numeric range")
+        reference[index] = mean
+        offset[index] = residual / count
+    data -= reference
+    data -= offset
+    return reference, offset
+
+
 def paired_arm_from_observations(values: Sequence[tuple[float, float]]) -> _PairedArm:
     """Reduce aligned finite paired observations around a representable reference."""
     if len(values) < 2:
@@ -67,11 +92,8 @@ def paired_arm_from_observations(values: Sequence[tuple[float, float]]) -> _Pair
     data = np.asarray(values, dtype=np.float64)
     if not np.isfinite(data).all():
         refuse(_PAIRING, reason="each assigned unit needs two finite outcomes")
-    reference = data[0].copy()
     with np.errstate(over="ignore", invalid="ignore"):
-        data -= reference
-        offset = data.mean(axis=0)
-        data -= offset
+        reference, offset = _center_paired(data)
         scatter = data.T @ data
     return _PairedArm(
         len(values),

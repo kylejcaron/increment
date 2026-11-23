@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import lru_cache
-from math import fsum, hypot, inf, isfinite, nextafter, sqrt, ulp
+from math import frexp, fsum, hypot, inf, isfinite, ldexp, nextafter, sqrt, ulp
 from struct import Struct
 from sys import float_info
 from typing import Literal
@@ -29,6 +29,7 @@ _NUMERIC_RANGE = RefusalSpec(
 _NORMAL_975 = -float(ndtri(0.025))
 _FLOAT64 = Struct(">d")
 _UINT64 = Struct(">Q")
+_SUBNORMAL_SHIFT = float_info.mant_dig - float_info.min_exp
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,22 +64,22 @@ def _validate(y: Sequence[float], se: Sequence[float]) -> None:
         )
 
 
-def _center(y: Sequence[float]) -> tuple[float, tuple[float, ...]]:
+def _center(y: Sequence[float]) -> tuple[float, ...]:
     lo, hi = min(y), max(y)
     span = hi - lo
     midpoint = lo + span * 0.5 if isfinite(span) else lo * 0.5 + hi * 0.5
-    return midpoint, tuple(value - midpoint for value in y)
+    return tuple(value - midpoint for value in y)
 
 
 def _precision_center(
     y: Sequence[float],
     se: Sequence[float],
-) -> tuple[float, tuple[float, ...]]:
+) -> tuple[float, ...]:
     # Center on the most precise estimate so a distant, noisy study cannot
     # round nearby precise effects to the same number before weighting.
     _, origin = min(zip(se, y, strict=True))
     shifted = tuple(value - origin for value in y)
-    return (origin, shifted) if all(map(isfinite, shifted)) else _center(y)
+    return shifted if all(map(isfinite, shifted)) else _center(y)
 
 
 def _average(y: Sequence[float]) -> float:
@@ -86,6 +87,22 @@ def _average(y: Sequence[float]) -> float:
         return fsum(y) / len(y)
     except OverflowError:
         return fsum(value / len(y) for value in y)
+
+
+def _common_point(y: Sequence[float], errors: Sequence[float]) -> float:
+    # Keep effects in subnormal units and reciprocal SEs on a shared binary
+    # grid. Integer products and sums preserve small effects through
+    # cancellation without overflowing effects or underflowing weights.
+    top_exponent = frexp(max(errors))[1]
+    numerator = total_weight = 0
+    for value, error in zip(y, errors, strict=True):
+        mantissa, exponent = frexp(error)
+        reciprocal = int(ldexp(1.0 / mantissa, float_info.mant_dig - 1))
+        weight = reciprocal**2 << (2 * (top_exponent - exponent))
+        effect, divisor = float(value).as_integer_ratio()
+        numerator += (weight * effect) << (_SUBNORMAL_SHIFT + 1 - divisor.bit_length())
+        total_weight += weight
+    return numerator / (total_weight << _SUBNORMAL_SHIFT)
 
 
 def _scaled_difference(a: float, b: float, scale: float) -> float:
@@ -159,7 +176,7 @@ def q_upper(y: Sequence[float], se: Sequence[float], *, critical: float) -> floa
     _validate(y, se)
     if not isfinite(critical) or critical <= 0.0:
         refuse(_INVALID_FIT_INPUT, reason="the Q threshold must be finite and positive")
-    _, shifted = _precision_center(y, se)
+    shifted = _precision_center(y, se)
     offset, _, _ = _weighted(shifted, se)
     return _variance_upper(shifted, se, critical, _q(shifted, se, offset))
 
@@ -185,19 +202,19 @@ def fit_mean(y: Sequence[float], se: Sequence[float], *, model: _Model) -> MeanF
     _validate(y, se)
     k = len(y)
     df = k - 1
-    origin, shifted = _precision_center(y, se)
+    shifted = _precision_center(y, se)
     weighted_offset, weighted_se, weighted_weights = _weighted(shifted, se)
     q0 = _q(shifted, se, weighted_offset)
     tau2 = None
     if model == "common":
-        point = fsum((origin, weighted_offset))
+        point = _common_point(y, se)
         mean_se = interval_scale = weighted_se
         weights = weighted_weights
         critical = _NORMAL_975
         heterogeneity_reason = "not_applicable"
     else:
         point = _average(y)
-        _, centered = _center(y)
+        centered = _center(y)
         offset = _average(centered)
         denominator = sqrt(k) * sqrt(df)
         mean_se = hypot(*(_scaled_difference(value, offset, denominator) for value in centered))
@@ -251,7 +268,5 @@ def leave_one_out(
             points.append(_average(remaining))
         else:
             remaining_errors = errors[:index] + errors[index + 1 :]
-            origin, centered = _precision_center(remaining, remaining_errors)
-            offset, _, _ = _weighted(centered, remaining_errors)
-            points.append(fsum((origin, offset)))
+            points.append(_common_point(remaining, remaining_errors))
     return tuple(points)

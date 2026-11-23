@@ -303,3 +303,43 @@ experiments:
     assert_support("capture_joint", "multimetric_summary", local)
     np.testing.assert_allclose(local.effects, restored.effects, atol=1e-12)
     np.testing.assert_allclose(local.covariance, restored.covariance, atol=1e-12)
+
+
+@pytest.mark.parametrize("width", (2, 3))
+def test_reordered_equal_arm_outcomes_keep_zero_effect_on_replay(backend, width):
+    metrics = ("x", "y", "z")[:width]
+    outcomes = [1.0, 1e16, 1.0, 1e16, 1e16, 1.0, 1e16, 1.0]
+    frame = pa.table(
+        {
+            "unit_id": list(range(8)),
+            "group_id": ["C"] * 4 + ["A"] * 4,
+            **dict.fromkeys(metrics, outcomes),
+        }
+    )
+    experiment, reader = from_frame(
+        frame,
+        shape="summary",
+        unit="unit_id",
+        group="group_id",
+        design=Randomized(
+            control_group="C",
+            allocation={"C": 1, "A": 1},
+            allocation_scheme="independent",
+        ),
+        metrics=dict.fromkeys(metrics, "mean"),
+    )
+    with reader:
+        captured = capture_joint(experiment, reader, protocol=JointProtocol(metrics=metrics))
+    saved = captured.save(WarehouseResultsStore(backend))
+    restored = JointCapture.replay(captured.to_payload(), run=saved)
+
+    np.testing.assert_allclose(
+        [cell.retained_row().abs_diff for cell in saved.run.cells], np.zeros(width), atol=1e-12
+    )
+    np.testing.assert_allclose(
+        [captured.effects, restored.effects], np.zeros((2, 1, width)), atol=1e-12
+    )
+    # Both arm means have the same variance, and all metric pairs are perfectly correlated.
+    np.testing.assert_allclose(
+        restored.covariance, np.full((width, width), (1e16 - 1.0) ** 2 / 6), rtol=1e-12
+    )

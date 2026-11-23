@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Annotated, Literal, cast
 from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints
 
 import increment
+from increment.declarations import IntegrityResult
 from increment.errors import InvalidRequestError, raiser, refusals
 
 if TYPE_CHECKING:
@@ -127,6 +128,7 @@ class ImpactReport(_Comparison):
     lower: _Finite | None = None
     upper: _Finite | None = None
     confidence_level: _Finite | None = None
+    assignment_integrity: IntegrityResult | None = None
 
 
 def _check_design(protocol: ImpactProtocol) -> None:
@@ -170,7 +172,9 @@ def _match(
     return outcomes, (len(assigned) - control, control, len(outcomes))
 
 
-def _estimate(protocol: ImpactProtocol, outcomes: dict[str, float]) -> LiftEstimate:
+def _estimate(
+    protocol: ImpactProtocol, outcomes: dict[str, float]
+) -> tuple[LiftEstimate, IntegrityResult | None]:
     import pyarrow as pa
 
     low, high = min(outcomes.values()), max(outcomes.values())
@@ -198,8 +202,22 @@ def _estimate(protocol: ImpactProtocol, outcomes: dict[str, float]) -> LiftEstim
             allocation_scheme="independent",
         ),
     )
-    (row,) = increment.run(experiment, reader).readout()
-    return cast("LiftEstimate", row)
+    result = increment.run(experiment, reader)
+    (retained,) = result.readout()
+    row = cast("LiftEstimate", retained)
+    metadata = result.metadata
+    snapshot = row.source_snapshot_id
+    source = metadata.scope.by_source.get(snapshot) if metadata and snapshot is not None else None
+    if source is None:
+        return row, None
+    return row, next(
+        (
+            check
+            for check in source.integrity
+            if check.analysis_population == "assigned" and check.randomization_grain == "unit"
+        ),
+        None,
+    )
 
 
 def measure_impact(
@@ -213,7 +231,8 @@ def measure_impact(
 
     Returns:
         ImpactReport: Assigned-arm difference with an approximate fixed-horizon interval,
-            or numeric nulls with the reason the comparison is not available.
+            or numeric nulls with the reason the comparison is not available. Includes the
+            native assignment check when available.
     """
     _check_design(protocol)
     outcomes, (intervention, control, measured) = _match(protocol, assigned_outcomes)
@@ -225,7 +244,7 @@ def measure_impact(
     elif measured != intervention + control:
         absent = "portfolio.impact.missing_outcomes"
 
-    row = _estimate(protocol, outcomes) if absent is None else None
+    row, integrity = _estimate(protocol, outcomes) if absent is None else (None, None)
     reason = absent
     if row is not None:
         reason = row.sampling_reason_code
@@ -252,4 +271,5 @@ def measure_impact(
         lower=None if row is None else row.abs_lb,
         upper=None if row is None else row.abs_ub,
         confidence_level=None if row is None or row.abs_alpha is None else 1 - row.abs_alpha,
+        assignment_integrity=integrity,
     )

@@ -54,6 +54,7 @@ _REFUSALS = refusals(
     },
 )
 _raise = raiser(_REFUSALS)
+_EPOCH_ORDINAL = datetime(1970, 1, 1, tzinfo=UTC).toordinal()
 
 
 @dataclass(frozen=True, slots=True)
@@ -106,9 +107,19 @@ def _validate_model(model: PredictionProvenance) -> datetime:
     return frozen
 
 
+def _at_or_after(time: datetime, assignment: datetime | int) -> bool:
+    if isinstance(assignment, datetime):
+        return time >= assignment
+    seconds = (time.toordinal() - _EPOCH_ORDINAL) * 86_400
+    seconds += time.hour * 3_600 + time.minute * 60 + time.second
+    # pandas.Timestamp carries an extra remainder beyond datetime.microsecond.
+    nanoseconds = time.microsecond * 1_000 + getattr(time, "nanosecond", 0)
+    return seconds * 1_000_000_000 + nanoseconds >= assignment
+
+
 def _verify_prediction[T](
     prediction: FrozenPrediction[T],
-    assigned_at: datetime,
+    assigned_at: datetime | int,
     model: PredictionProvenance,
     frozen: datetime,
 ) -> None:
@@ -129,12 +140,13 @@ def _verify_prediction[T](
     )
     if not measured <= available <= computed or frozen > computed:
         _raise("adjustment.predictions.invalid_chronology", unit_id=key)
-    assigned_at = assigned_at.astimezone(UTC)
-    if available >= assigned_at:
+    if isinstance(assigned_at, datetime):
+        assigned_at = assigned_at.astimezone(UTC)
+    if _at_or_after(available, assigned_at):
         _raise("adjustment.predictions.feature_after_assignment", unit_id=key)
-    if frozen >= assigned_at:
+    if _at_or_after(frozen, assigned_at):
         _raise("adjustment.predictions.model_after_assignment", unit_id=key)
-    if computed >= assigned_at and not model.immutable_features:
+    if not model.immutable_features and _at_or_after(computed, assigned_at):
         _raise("adjustment.predictions.late_scoring", unit_id=key)
 
 
@@ -142,6 +154,8 @@ def _admitted_values[T](
     assignments: Iterable[tuple[object, object]],
     predictions: Sequence[FrozenPrediction[T]],
     model: PredictionProvenance,
+    *,
+    assignment_in_epoch_ns: bool = False,
 ) -> list[T]:
     frozen = _validate_model(model)
     by_unit: dict[str, FrozenPrediction[T]] = {}
@@ -155,7 +169,12 @@ def _admitted_values[T](
     values = []
     seen: set[str] = set()
     for unit, assigned_at in assignments:
-        if not (_text(unit) and _aware(assigned_at)):
+        if not _text(unit):
+            _raise("adjustment.predictions.invalid_assignment")
+        if assignment_in_epoch_ns:
+            if not isinstance(assigned_at, int):
+                _raise("adjustment.predictions.invalid_assignment")
+        elif not _aware(assigned_at):
             _raise("adjustment.predictions.invalid_assignment")
         if unit in seen:
             _raise("adjustment.predictions.duplicate_assignment", unit_id=unit)

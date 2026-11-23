@@ -504,9 +504,16 @@ def _planning_results(
     design = PowerDesign(power=plan.target_power, allocation=share)
     achieved = achieved_power(plan.n_treatment, plan.relative_lift, baseline, procedure, design)
     assert achieved.n_total == plan.n_control + plan.n_treatment
-    required = required_sample_size(plan.relative_lift, baseline, procedure, design)
+    reason = None
+    try:
+        required = required_sample_size(plan.relative_lift, baseline, procedure, design)
+    except InvalidRequestError as exc:
+        if exc.code != "power.binomial_probability_unresolved":
+            raise
+        required = None
+        reason = exc.code
     p_t = float(Fraction(str(baseline.mean)) * (1 + Fraction(str(plan.relative_lift))))
-    return baseline, p_t, required, achieved, None
+    return baseline, p_t, required, achieved, reason
 
 
 def _arm_issues(*counts: RetentionArmCounts) -> list[str]:

@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from math import sqrt
 
 import pytest
+from scipy.stats import t
 
 from increment import portfolio
 from increment.errors import IncrementWarning, InvalidRequestError
@@ -66,6 +67,40 @@ def test_bundle_uses_original_assignments_and_welch_interval() -> None:
     report = portfolio.measure_impact(_protocol(), reversed(_outcomes(8, 10, 12, 10, 12, 14)))
     _assert_welch_effect(report)
     assert (report.n_control, report.n_intervention, report.n_measured) == (3, 3, 6)
+    assert report.assignment_integrity is not None
+    assert report.assignment_integrity.status == "not_rejected"
+
+
+def test_program_impact_discloses_failed_balance_without_changing_interval() -> None:
+    protocol = _protocol().model_copy(
+        update={
+            "assignments": tuple(
+                portfolio.ImpactAssignment(
+                    unit_id=f"assigned-{index}",
+                    group="control" if index < 96 else "intervention",
+                    assigned_at=_START,
+                )
+                for index in range(104)
+            ),
+        }
+    )
+    report = portfolio.measure_impact(protocol, _outcomes(*((9, 11) * 48 + (13, 15) * 4)))
+    v_control, v_intervention = 1 / 95, 1 / 7
+    variance = v_control + v_intervention
+    dof = variance**2 / (v_control**2 / 95 + v_intervention**2 / 7)
+    half_width = t.isf(0.025, dof) * sqrt(variance)
+    assert report.status == "estimated"
+    assert report.reason_code is None
+    assert report.effect == pytest.approx(4)
+    assert (report.lower, report.upper) == pytest.approx((4 - half_width, 4 + half_width))
+    check = report.assignment_integrity
+    assert check is not None
+    assert check.status == "failed"
+    assert check.analysis_population == "assigned"
+    assert check.randomization_grain == "unit"
+    assert check.observed == {"control": 96, "intervention": 8}
+    assert check.expected == {"control": 0.5, "intervention": 0.5}
+    assert portfolio.ImpactReport.model_validate_json(report.model_dump_json()) == report
 
 
 @pytest.mark.parametrize("sign", [1.0, -1.0])
@@ -168,6 +203,7 @@ def test_incomplete_assigned_evidence_does_not_report_complete_case_effect(
     assert report.n_control + report.n_intervention == assigned
     assert report.n_measured == measured
     assert (report.effect, report.standard_error, report.lower, report.upper) == (None,) * 4
+    assert report.assignment_integrity is None
 
 
 def test_degenerate_complete_arms_preserve_numeric_unavailability() -> None:

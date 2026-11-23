@@ -2453,6 +2453,41 @@ class TestLargeOffsetLogRatio:
         assert lift.lb is not None and lift.ub is not None
         assert lift.lb < true_lift < lift.ub
 
+    @pytest.mark.parametrize("base", [1.0, float(2**52)])
+    def test_unadjusted_log_lift_survives_coincident_rounded_arm_means(self, base: float):
+        from decimal import Decimal, localcontext
+
+        from increment import MetricSpec, run
+        from increment.estimation.results import LiftEstimate
+
+        upper = math.nextafter(base, math.inf)
+        frame = pd.DataFrame(
+            {
+                "unit": range(400),
+                "arm": ["control"] * 200 + ["treatment"] * 200,
+                "y": [base] * 180 + [upper] * 20 + [base] * 120 + [upper] * 80,
+            }
+        )
+        with localcontext() as context:
+            context.prec = 60
+            lo, hi = Decimal(base), Decimal(upper)
+            expected = float(((120 * lo + 80 * hi) / (180 * lo + 20 * hi)).ln())
+
+        experiment, reader = from_frame(
+            frame,
+            shape="summary",
+            unit="unit",
+            group="arm",
+            control="control",
+            metrics=[MetricSpec(name="y")],
+        )
+        try:
+            (row,) = run(experiment, reader).readout()
+        finally:
+            reader.close()
+        assert isinstance(row, LiftEstimate)
+        assert row.require_lift().log_mean == pytest.approx(expected, rel=1e-14, abs=0)
+
     @pytest.mark.parametrize("offset", [1e6, 1e12, 1e15])
     def test_per_arm_log_scale_se_is_the_delta_method_se(self, offset: float):
         """Only the joint point estimate changes representation: each arm's

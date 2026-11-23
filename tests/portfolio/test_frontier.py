@@ -252,6 +252,62 @@ def test_lower_is_better_and_one_strict_improvement_dominates_at_inclusive_bound
     ]
 
 
+@pytest.mark.parametrize(
+    "counts,scheme,status",
+    [
+        ((96, 8), "independent", "failed"),
+        ((96, 8), None, "not_checked_missing_declaration"),
+        ((52, 52), "independent", "not_rejected"),
+    ],
+)
+def test_observed_frontier_discloses_balance_without_changing_tradeoffs(
+    counts: tuple[int, int], scheme: Literal["independent"] | None, status: str
+) -> None:
+    arms = ("current", "express")
+    experiment, reader = from_frame(
+        pa.table(
+            {
+                "unit": range(sum(counts)),
+                "arm": [arm for arm, n in zip(arms, counts, strict=True) for _ in range(n)],
+                "orders": [
+                    10 + shift + i % 2
+                    for shift, n in zip((0, 4), counts, strict=True)
+                    for i in range(n)
+                ],
+                "latency": [
+                    20 + shift + i % 2
+                    for shift, n in zip((0, -2), counts, strict=True)
+                    for i in range(n)
+                ],
+            }
+        ),
+        shape="summary",
+        unit="unit",
+        group="arm",
+        design=Randomized(
+            control_group="current", allocation=dict.fromkeys(arms, 0.5), allocation_scheme=scheme
+        ),
+        metrics=[
+            MetricSpec(name=axis.metric, preferred_direction=axis.direction) for axis in _OBJECTIVES
+        ],
+    )
+    with reader:
+        effects = run(experiment, reader)
+    report = observed_frontier(
+        effects, objectives=_OBJECTIVES, guardrails=(FrontierGuardrail(metric="latency", bound=-1),)
+    )
+    express = next(option for option in report.options if option.arm == "express")
+    assert (express.feasible, express.nondominated) == (True, True)
+    assert [point.effect for point in express.points] == pytest.approx([4, -2])
+    assert effects.metadata is not None
+    snapshot = effects.cells[0].identity.source_snapshot_id
+    assert snapshot is not None
+    (native,) = effects.metadata.scope.by_source[snapshot].integrity
+    assert native.status == status
+    assert native.observed == dict(zip(arms, counts, strict=True))
+    assert report.assignment_integrity == native
+
+
 def test_tied_points_and_a_tradeoff_do_not_dominate_each_other() -> None:
     report = observed_frontier(_run((0.0, 0.0), (3.0, 2.0)), objectives=_OBJECTIVES)
     options = {option.arm: option for option in report.options}

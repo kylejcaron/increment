@@ -15,6 +15,14 @@ Choose which direction is better for each metric before looking at the results. 
 
 If an estimate covers only units with recorded outcomes, the report shows it but won't use it to judge all assigned units unless the counts match in both arms. If a missing value prevents a comparison, the affected status is `None`, not `False`. See the point's `reason` or `population` for details.
 
+Check `report.assignment_integrity.status` before acting on the comparison.
+`failed` means the original arm counts did not match the declared allocation
+closely enough. Investigate the assignment records: the report still shows
+measured effects, feasibility, and which options were unbeaten. `not_rejected`
+means the check found no mismatch, not that assignment was proved valid.
+An unchecked status, for example when saved moments lack original assignment
+counts, is not a pass.
+
 ## Request joint probabilities
 
 Use `capture_joint` with `from_definitions` or `from_frame(shape="summary")`.
