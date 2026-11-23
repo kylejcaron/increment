@@ -670,7 +670,15 @@ def test_successor_id_used_before_rename_is_unmatched_not_a_competing_assignment
 
 
 @pytest.mark.parametrize(
-    "defect", ["identity", "late_identity", "late_time", "late_entry_clock", "late_unknown"]
+    "defect",
+    [
+        "identity",
+        "late_identity",
+        "late_time",
+        "late_entry_clock",
+        "late_unknown",
+        "late_first_entry",
+    ],
 )
 def test_known_transaction_cannot_cover_an_invalid_asof_membership_identity(
     comparison: Comparison, defect: str
@@ -689,7 +697,10 @@ def test_known_transaction_cannot_cover_an_invalid_asof_membership_identity(
         later_entry = {
             **dict(entry),
             "entry_id": "entry-later",
-            "unit_id": "acct:1" if defect == "late_identity" else "acct:4",
+            "unit_id": {
+                "late_identity": "acct:1",
+                "late_first_entry": "acct:new-late",
+            }.get(defect, "acct:4"),
             "entered_at": "2025-03-24T00:00:00Z",
             "available_at": "2025-03-23T00:00:00Z"
             if defect == "late_entry_clock"

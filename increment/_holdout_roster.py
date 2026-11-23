@@ -203,7 +203,7 @@ def _membership_claims(
         if event.assigned_at >= freeze and by_unit not in included and by_entry not in included:
             continue
         # A later first entry contradicts this clock; it does not resolve the ID.
-        if any(
+        if event.assigned_at < freeze and any(
             unit is not None and unit in first and first[unit].entered_at >= freeze
             for unit in (event.unit_id, by_entry)
         ):
