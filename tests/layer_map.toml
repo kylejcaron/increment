@@ -98,6 +98,7 @@ program = [
   "increment.portfolio._joint_capture",
   "increment.portfolio.corpus",
   "increment.portfolio.joint",
+  "increment.portfolio.online_testing",
   "increment.portfolio.relationships",
   "increment.store*",
 ]

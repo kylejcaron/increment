@@ -163,6 +163,9 @@ values.
 - [Estimate an experiment effect for a new population](guides/transport-experiment-effects.md)
   with `increment.estimators.transport_effect`. Its interval accounts for the
   target sample's mix as well as the trial effects.
+- [Replay online discoveries](guides/replay-online-decisions.md) for a fixed
+  registered program using original, independently retained e-values. This
+  audits the recorded decisions; it does not generate evidence or launch tests.
 
 - `increment.portfolio.summarize_decisions` counts declared winners among all
   eligible and among completed experiments at a chosen cutoff. It reports
