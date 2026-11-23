@@ -790,3 +790,41 @@ def test_matched_ingresses_keep_the_third_observed_objective(ingress: str) -> No
             assert point.identity == source.get((point.objective.metric, option.arm))
             assert point.reason is point.population is None
     assert_support("observed_frontier", f"{ingress}_multimetric", report)
+
+
+@pytest.mark.integration
+def test_retained_two_objective_campaign_verifies_the_bundled_qualification() -> None:
+    from calibration.portfolio_frontier_receipt import pack
+
+    root = Path(__file__).resolve().parents[2]
+    campaign = root / "calibration/protocols"
+    compact = pack(
+        campaign / "portfolio_frontier_frozen.json",
+        campaign / "portfolio_frontier_validation.json",
+    )
+    bundled = root / "increment/portfolio/_frontier_calibration.json"
+    assert json.loads(json.dumps(compact)) == json.loads(bundled.read_text(encoding="utf-8"))
+
+
+@pytest.mark.integration
+def test_retained_two_objective_campaign_refuses_an_unrecognized_source(tmp_path: Path) -> None:
+    from calibration.portfolio_frontier_receipt import pack
+
+    campaign = Path(__file__).resolve().parents[2] / "calibration/protocols"
+    frozen_path, validation_path = (tmp_path / name for name in ("frozen", "validation"))
+    frozen = json.loads((campaign / "portfolio_frontier_frozen.json").read_text(encoding="utf-8"))
+    validated = json.loads(
+        (campaign / "portfolio_frontier_validation.json").read_text(encoding="utf-8")
+    )
+    source = "increment/estimation/portfolio_joint.py"
+    frozen["implementation"]["sources"][source] = "0" * 64
+    for record, path in ((frozen, frozen_path), (validated, validation_path)):
+        if path == validation_path:
+            record["freeze_sha256"] = frozen["sha256"]
+            record["implementation"] = frozen["implementation"]
+        del record["sha256"]
+        content = json.dumps(record, sort_keys=True, separators=(",", ":")).encode()
+        record["sha256"] = hashlib.sha256(content).hexdigest()
+        path.write_text(json.dumps(record), encoding="utf-8")
+    with pytest.raises(ValueError):
+        pack(frozen_path, validation_path)

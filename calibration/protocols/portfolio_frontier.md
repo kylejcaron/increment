@@ -21,7 +21,15 @@ uv run python -m calibration.portfolio_frontier stress --output heavy-tails.json
 uv run python -m calibration.portfolio_frontier_receipt frozen.json validated.json compact.json
 ```
 
-Keep the full frozen and validation records. To compare them with a shipped disposition, pass `--check` and give `increment/portfolio/_frontier_calibration.json` as the last path. Validation covers the actual implementation and cannot be carried over after changing its numerical method.
+Keep the full frozen and validation records. To compare them with a shipped
+disposition, pass `--check` and give
+`increment/portfolio/_frontier_calibration.json` as the last path. Validation
+cannot be carried over after changing its numerical method. The retained
+Gaussian campaign supplies arm means and scatters directly; it never calls
+the raw-row reducer. The check recognizes the exact source revision that
+changed only that reducer and leaves the original campaign records intact.
+The heavy-tail stress did use raw rows; its archived results are not a
+qualification.
 
 ## Retained results
 

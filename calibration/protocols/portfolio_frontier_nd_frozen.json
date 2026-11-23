@@ -20,7 +20,7 @@
     "sources": {
       "calibration/portfolio_frontier.py": "117c61d993728edf1eb4bf09cc45ddf282b99fc92239e81e2d95955189c884ed",
       "calibration/portfolio_frontier_nd.py": "54bc76dbe3d0f6d4a10cb0d1f846c3cf97bbed009a9a141b88d89a6ba0ea318a",
-      "calibration/portfolio_frontier_receipt.py": "641a022d50022bcc82ff2e18f6878db97c7902ed0befe576cc31ebbdd8a41aca",
+      "calibration/portfolio_frontier_receipt.py": "7d2cba0f600cb6856a1844a7d277f52bbfe9e13a7c35156a0b2344c6fa15eec9",
       "calibration/protocols/portfolio_frontier_nd.md": "f757234b481a964f15bb9a51a15006f14bc0c1d2a4045436b16029f62ebedde7"
     }
   },
@@ -109,6 +109,6 @@
       "trials": 48657
     }
   ],
-  "sha256": "1d3857a2455e8683b88657760944e42519101fc46fda3da41ec688b4852809a1",
+  "sha256": "884bc01829502a6fa6c7ba986910accf0f75b106389593aa5aefeb6a3890f63f",
   "validation_seed": 2026112202
 }

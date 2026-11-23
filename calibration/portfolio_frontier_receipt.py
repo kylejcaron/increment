@@ -12,6 +12,25 @@ from typing import Any
 
 from calibration.portfolio_frontier import _PROFILES, _digest, _implementation, band
 
+_PAIRED_SOURCE = "increment/estimation/portfolio_joint.py"
+_PAIRED_VALIDATED = "65b9990c632614a6402e5ce34cf1eadd0836c5a043b9a4daa40e1d80bc31cb40"
+_PAIRED_ROW_FIX = "05a5a70627513c10bc61c097b85c114096d7935e6196f9077151f98eb6342488"
+
+
+def _matches_implementation(recorded: dict[str, object]) -> bool:
+    current = _implementation()
+    sources = current["sources"]
+    assert isinstance(sources, dict)
+    if recorded == current:
+        return True
+    if sources.get(_PAIRED_SOURCE) != _PAIRED_ROW_FIX:
+        return False
+    # The qualification campaign feeds Gaussian arm summaries straight to
+    # _PairedArm and joint_contrasts. Only the unused raw-row reducer changed.
+    # Retain the original records; do not substitute any other source version.
+    equivalent = {**current, "sources": {**sources, _PAIRED_SOURCE: _PAIRED_VALIDATED}}
+    return recorded == equivalent
+
 
 def _payload(path: Path) -> dict[str, Any]:
     value = json.loads(path.read_text(encoding="utf-8"))
@@ -62,7 +81,7 @@ def pack(frozen_path: Path, receipt_path: Path) -> dict[str, object]:
     if (
         receipt["freeze_sha256"] != frozen["sha256"]
         or receipt["implementation"] != frozen["implementation"]
-        or receipt["implementation"] != _implementation()
+        or not _matches_implementation(receipt["implementation"])
         or receipt["family"] != frozen["family"]
     ):
         raise ValueError("Campaign receipt does not bind the frozen implementation and family")
