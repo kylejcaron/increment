@@ -29,6 +29,7 @@ core = [
   "increment._evidence*",
   "increment._source*",
   "increment._overlap_evidence",
+  "increment._overlap_moments",
   "increment._overlap_refusals",
   "increment.semantics.overlap",
   "increment.overlap",

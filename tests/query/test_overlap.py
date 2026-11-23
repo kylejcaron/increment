@@ -12,6 +12,7 @@ import pytest
 import sqlglot
 from sqlglot import exp
 
+from increment._overlap_evidence import OverlapCell
 from increment.errors import CodedError
 from increment.query.overlap import bind_overlap_warehouse, capture_overlap_warehouse
 from increment.semantics.overlap import OverlapCapture, OverlapPlan
@@ -351,6 +352,7 @@ def test_adjacent_floats_and_exact_binary_centers(warehouse):
     capture = bind_overlap_warehouse(plan, capture=template, **bindings)
     evidence = capture_overlap_warehouse(plan, capture=capture, **bindings)
     orders, binary = evidence.cells[1], evidence.cells[5]
+    assert isinstance(orders, OverlapCell) and isinstance(binary, OverlapCell)
     assert (orders.n_observed, orders.anchor, orders.mean_delta, orders.m2) == (2, 1e16, 1.0, 2.0)
     assert (binary.n_success, binary.anchor, binary.mean_delta, binary.m2) == (1, 0.0, 0.5, 0.5)
 

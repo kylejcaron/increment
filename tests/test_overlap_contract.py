@@ -7,11 +7,19 @@ from datetime import UTC, timedelta
 from fractions import Fraction
 from math import nextafter
 from pathlib import Path
+from sys import float_info
 
 import pytest
 from pydantic import ValidationError
 
+from increment._overlap_moments import (
+    ExactPowerBin,
+    centered_from_power_bins,
+    centered_from_values,
+    rounded_centered_ss,
+)
 from increment.errors import CodedError
+from increment.estimation.overlap import OverlapResult, analyze_overlap
 from increment.semantics.overlap import (
     OverlapCapture,
     OverlapCell,
@@ -184,6 +192,14 @@ def test_golden_wire_replays_exact_bounded_centers(contract):
         ("01", 13.0, 0.0, 0.0),
         ("11", None, None, None),
     )
+    result = analyze_overlap(evidence)
+    assert result.result_sha256 == (
+        "8429926c5a0381d0aab1f6a37f2bc4229e5b7fedbede26391ff8643e2be715e3"
+    )
+    assert (
+        OverlapResult.from_json(result.to_json(), expected_sha256=result.result_sha256).to_json()
+        == result.to_json()
+    )
 
 
 @pytest.mark.parametrize(
@@ -199,7 +215,7 @@ def test_ordered_wire_rejects_repeated_cell_and_future_version(contract, damage,
     if damage == "repeat_cell":
         raw["cells"][1] = raw["cells"][0]
     elif damage == "future_version":
-        raw["format"] = 2
+        raw["format"] = 3
     wire = json.dumps(raw, separators=(",", ":"), sort_keys=True)
     if damage == "repeat_key":
         wire = '{"format":1,' + wire[1:]
@@ -423,3 +439,162 @@ def test_numeric_range_does_not_expose_a_metric_from_unverified_input(contract, 
     assert diagnostic.code == "overlap.numeric.range"
     assert diagnostic.context["quantity"] == "mean"
     assert sentinel not in cause.json()
+
+
+def _dyadic(value):
+    value = Fraction(value)
+    coefficient = value.numerator
+    exponent = -(value.denominator.bit_length() - 1)
+    if not coefficient:
+        return {"coefficient": "0", "exponent": 0}
+    while coefficient % 2 == 0:
+        coefficient //= 2
+        exponent += 1
+    return {"coefficient": str(coefficient), "exponent": exponent}
+
+
+def _v2_evidence(contract, values):
+    raw = _evidence_with_target_count(contract, len(values) + 1)
+    raw["format"] = 2
+    for cell in raw["cells"]:
+        delta = cell.pop("mean_delta")
+        cell["residual_sum"] = (
+            None if delta is None else _dyadic(Fraction(delta) * cell["n_observed"])
+        )
+    xs = tuple(Fraction(x) for x in values)
+    mean = sum(xs) / len(xs)
+    raw["cells"][1].update(
+        anchor=float(min(xs)),
+        residual_sum=_dyadic(sum(x - min(xs) for x in xs)),
+        m2=float(sum((x - mean) ** 2 for x in xs)),
+    )
+    return raw
+
+
+def test_v2_wire_refuses_noncanonical_and_unbounded_residuals_without_leaks(contract):
+    raw = _v2_evidence(contract, [0.0, 2.0])
+    invalid = [
+        {"coefficient": "00", "exponent": 0},
+        {"coefficient": "+1", "exponent": 0},
+        {"coefficient": "-1", "exponent": 0},
+        {"coefficient": "2", "exponent": 0},
+        {"coefficient": "0", "exponent": 1},
+        {"coefficient": "1e2", "exponent": 0},
+        {"coefficient": "9" * 649, "exponent": 0},
+        {"coefficient": "1", "exponent": -1075},
+        {"coefficient": "1", "exponent": 1078},
+        {"coefficient": str(2**1078 + 1), "exponent": 0},
+        {"coefficient": "1", "exponent": True},
+        {"coefficient": "synthetic-private-record", "exponent": 0, "extra": 1},
+    ]
+    for residual in invalid:
+        raw["cells"][1]["residual_sum"] = residual
+        with pytest.raises(CodedError) as caught:
+            OverlapEvidence.from_json(json.dumps(raw), expected_sha256="0" * 64)
+        assert caught.value.code == "overlap.format.invalid"
+        assert caught.value.context["reason"] in {"invalid_value", "unexpected_field"}
+        for restored in (copy.deepcopy(caught.value), pickle.loads(pickle.dumps(caught.value))):
+            assert restored.context == caught.value.context
+            with pytest.raises(TypeError):
+                restored.context["reason"] = "changed"  # ty: ignore[invalid-assignment]
+        assert "synthetic-private-record" not in str(caught.value.__cause__)
+
+
+def test_v2_wire_checks_shape_and_complete_cell_constraints(contract):
+    raw = _v2_evidence(contract, [0.0, 2.0])
+    for version, fields, reason in (
+        (1, {}, "missing_field"),
+        (2, {"mean_delta": 1.0}, "unexpected_field"),
+        (2, {"n_observed": 1, "n_missing": 1}, "unusable_moments"),
+        (2, {"n_observed": 1, "n_assigned": 1}, "singleton_moments"),
+        (2, {"residual_sum": _dyadic(0)}, "inconsistent_moments"),
+        (2, {"m2": 0.0}, "inconsistent_moments"),
+        (2, {"m2": -1.0}, "inconsistent_moments"),
+    ):
+        damaged = copy.deepcopy(raw)
+        damaged["format"] = version
+        damaged["cells"][1].update(fields)
+        with pytest.raises(CodedError) as caught:
+            OverlapEvidence.from_json(json.dumps(damaged), expected_sha256="0" * 64)
+        assert caught.value.context["reason"] == reason
+    legacy = copy.deepcopy(contract["evidence"])
+    legacy["format"] = 2
+    with pytest.raises(CodedError) as caught:
+        OverlapEvidence.from_json(json.dumps(legacy), expected_sha256="0" * 64)
+    assert caught.value.context["reason"] == "missing_field"
+
+
+def test_v2_m2_feasibility_uses_exact_rounding_cells(contract):
+    for values in ([0.0, 1.0], [0.0, 1.25 * 2**-537], [0.0, 1e154]):
+        raw = _v2_evidence(contract, values)
+        evidence = OverlapEvidence.model_validate(raw)
+        cell = evidence.cells[1]
+        assert cell.mean_fraction() == sum(map(Fraction, values)) / len(values)
+        assert (
+            OverlapEvidence.from_json(evidence.to_json(), expected_sha256=evidence.evidence_sha256)
+            == evidence
+        )
+        assert cell.m2 is not None
+        for direction in (0.0, float("inf")):
+            raw["cells"][1]["m2"] = nextafter(cell.m2, direction)
+            with pytest.raises(CodedError) as caught:
+                OverlapEvidence.from_json(json.dumps(raw), expected_sha256="0" * 64)
+            assert caught.value.context["reason"] == "inconsistent_moments"
+    # The lower feasible endpoint is an exact midpoint; the odd neighbor excludes it.
+    raw = _v2_evidence(contract, [0.0, 1.0, 2.0])
+    k = 2**26 + 1
+    lower = Fraction(3 * k**2, 2)
+    stored = float(lower)
+    raw["cells"][1].update(residual_sum=_dyadic(3 * k), m2=stored)
+    assert OverlapEvidence.model_validate(raw).cells[1].m2 == stored
+    raw["cells"][1]["m2"] = nextafter(stored, 0.0)
+    with pytest.raises(CodedError) as caught:
+        OverlapEvidence.from_json(json.dumps(raw), expected_sha256="0" * 64)
+    assert caught.value.context["reason"] == "inconsistent_moments"
+    raw = _v2_evidence(contract, [0.0, 1e154, 1e154])
+    raw["cells"][1]["m2"] = float_info.max
+    assert OverlapEvidence.model_validate(raw).cells[1].m2 == float_info.max
+
+
+def test_exact_states_merge_and_power_bins_preserve_weighted_signed_inputs():
+    values = [-1.0, 1.0, 0.01]
+    state = centered_from_values(iter(values), frequencies=iter([10, 10, 10]))
+    xs = list(map(Fraction, values * 10))
+    mean = sum(xs) / len(xs)
+    assert (
+        Fraction(state.anchor_integer, 2**1074)
+        + Fraction(state.residual_integer, state.n * 2**1074)
+        == mean
+    )
+    assert rounded_centered_ss(state) == float(sum((x - mean) ** 2 for x in xs))
+    left = centered_from_values(values[:2], frequencies=[10, 10])
+    right = centered_from_values(values[2:], frequencies=[10])
+    assert left.combine(right) == right.combine(left) == state
+    assert centered_from_values([]).combine(state) == state
+    assert centered_from_values(reversed(values), frequencies=[10, 10, 10]) == state
+    bins = []
+    for value in values:
+        numerator, denominator = value.as_integer_ratio()
+        exponent = -(denominator.bit_length() - 1)
+        hi, lo = divmod(abs(numerator), 2**26)
+        bins.append(ExactPowerBin(exponent, 10 * numerator, 10 * lo**2, 20 * hi * lo, 10 * hi**2))
+    assert centered_from_power_bins(n=30, anchor=-1.0, bins=iter(bins)) == state
+    shifted = centered_from_values([x + 8.0 for x in [-1.0, 1.0, 0.5]])
+    original = centered_from_values([-1.0, 1.0, 0.5])
+    assert shifted.residual_integer == original.residual_integer
+    assert rounded_centered_ss(shifted) == rounded_centered_ss(original)
+    limit = 2**53 - 1
+    bounded = centered_from_values([0.0, 2.0, -1.0], frequencies=[limit - 1, 1, 0])
+    assert bounded.n == limit and bounded.anchor_integer == 0
+    assert Fraction(bounded.residual_integer, 2**1074) == 2
+
+
+def test_exact_m2_handles_raw_square_overflow_and_refuses_lost_variation():
+    value = 1e160
+    neighbor = nextafter(value, float("inf"))
+    state = centered_from_values([value, neighbor])
+    assert rounded_centered_ss(state) == float((Fraction(neighbor) - Fraction(value)) ** 2 / 2)
+    assert rounded_centered_ss(centered_from_values([float_info.max] * 2)) == 0.0
+    for values in ([0.0, 2**-1074], [-float_info.max, float_info.max]):
+        with pytest.raises(ArithmeticError):
+            rounded_centered_ss(centered_from_values(values))
