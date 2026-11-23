@@ -100,6 +100,18 @@ def test_complete_followup_preserves_exact_contrast_after_cancellation(
     assert result.effect == expected
 
 
+def test_censored_contrast_preserves_small_gap_after_shared_partial_survival():
+    offset = float(2**52)
+    control = _arm("C", (0.0, True), (0.0, False), (offset, True), (offset, True))
+    treatment = _arm("T", (0.0, True), (0.0, False), (offset, True), (offset + 1, True))
+    result = estimate_delayed_outcome(
+        control + treatment, horizon=offset + 10, control="C", treatment="T"
+    )
+    # The event at zero leaves 3/4 survival. Only treatment keeps half of
+    # those survivors for the extra unit of time.
+    assert result.effect == 3 / 8
+
+
 def test_nine_informative_events_are_not_enough_even_with_ten_observed_failures():
     control = _arm("C", *((1, True),) * 9, (3, True))
     treatment = _arm("T", *((1, True),) * 10, *((4, False),) * 10)

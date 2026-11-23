@@ -87,7 +87,8 @@ def _average(y: Sequence[float]) -> float:
     try:
         return fsum(y) / len(y)
     except OverflowError:
-        return fsum(value / len(y) for value in y)
+        # A representable mean can have an overflowing partial sum.
+        return float(sum(map(Fraction, y), Fraction(0)) / len(y))
 
 
 def _common_point(y: Sequence[float], errors: Sequence[float]) -> float:

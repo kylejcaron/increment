@@ -18,6 +18,17 @@ def test_ties_keep_nonzero_interval():
     assert fit.tau2 == 0.0 and fit.q == 0.0
 
 
+def test_exchangeable_mean_cancels_exactly_even_when_unscaled_sum_overflows():
+    from increment.estimation.replication import fit_mean
+
+    largest = 2.0**1023
+    step = 2.0**970
+    effects = (largest, largest, -largest, -largest + step, -step)
+    errors = (2.0**1020,) * len(effects)
+    for values in (effects, effects[::-1]):
+        assert fit_mean(values, errors, model="exchangeable").estimate == 0.0
+
+
 def test_large_common_offset_preserves_heterogeneity_and_permutation():
     from increment.estimation.replication import fit_mean
 

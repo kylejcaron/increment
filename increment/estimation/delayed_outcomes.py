@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from fractions import Fraction
 from itertools import groupby
-from math import hypot, isfinite, log, sqrt
+from math import hypot, isfinite, log, sqrt, ulp
 from operator import attrgetter
 from sys import float_info
 from typing import Literal
@@ -135,23 +135,28 @@ def _restricted_moments(
     return tail, sd * sd
 
 
-def _estimate_arm(
-    rows: list[EventTimeUnit], arm: str, horizon: float, origin: float
-) -> tuple[DelayedOutcomeArm, float]:
-    duration_key = attrgetter("duration")
-    rows.sort(key=duration_key)
+def _risk_sets(rows: list[EventTimeUnit], horizon: float) -> Iterator[tuple[float, int, int, int]]:
     at_risk = len(rows)
-    survival = 1.0
-    previous_event = origin
-    informative_events = 0
-    steps: list[tuple[float, float]] = []
-    for duration, ties in groupby(rows, key=duration_key):
+    for duration, ties in groupby(rows, key=attrgetter("duration")):
         if duration >= horizon:
             break
         removed = events = 0
         for unit in ties:
             removed += 1
             events += unit.event_observed
+        yield duration, at_risk, events, removed
+        at_risk -= removed
+
+
+def _estimate_arm(
+    rows: list[EventTimeUnit], arm: str, horizon: float, origin: float
+) -> tuple[DelayedOutcomeArm, float]:
+    rows.sort(key=attrgetter("duration"))
+    survival = 1.0
+    previous_event = origin
+    informative_events = 0
+    steps: list[tuple[float, float]] = []
+    for duration, at_risk, events, removed in _risk_sets(rows, horizon):
         if events:
             area = (duration - previous_event) * survival
             previous_event = duration
@@ -164,8 +169,7 @@ def _estimate_arm(
             steps.append((area, sqrt((events / at_risk) / survivors)))
             survival *= survivors / at_risk
             informative_events += events
-        at_risk -= removed
-        if at_risk == 0:
+        if at_risk == removed:
             _raise(
                 "estimation.delayed_outcomes.insufficient_followup",
                 arm=arm,
@@ -188,10 +192,19 @@ def _estimate_arm(
     )
 
 
-def _complete_mean(rows: list[EventTimeUnit], horizon: float) -> Fraction:
-    # Complete follow-up makes restricted time directly observable. Avoid
-    # rounding either average before computing the difference.
-    return sum((Fraction(min(row.duration, horizon)) for row in rows), Fraction(0)) / len(rows)
+def _exact_centered_mean(rows: list[EventTimeUnit], horizon: float, origin: float) -> Fraction:
+    # At an event the Kaplan–Meier factor is an exact ratio of risk counts.
+    # Keep the durations exact too so a short interval is not lost next to a long one.
+    area, survival, previous = Fraction(0), Fraction(1), Fraction(origin)
+    for duration, at_risk, events, _ in _risk_sets(rows, horizon):
+        if events:
+            event = Fraction(duration)
+            area += (event - previous) * survival
+            if at_risk == events:
+                return area
+            survival *= Fraction(at_risk - events, at_risk)
+            previous = event
+    return area + (Fraction(horizon) - previous) * survival
 
 
 def _normal_interval(
@@ -260,11 +273,14 @@ def estimate_delayed_outcome(
     c_rows, t_rows = arms[control], arms[treatment]
     c, c_centered = _estimate_arm(c_rows, control, horizon, origin)
     t, t_centered = _estimate_arm(t_rows, treatment, horizon, origin)
-    if any(not unit.event_observed and unit.duration < horizon for unit in units):
-        # Both survival curves start at one; the area before the first event cancels.
-        effect = t_centered - c_centered
-    else:
-        effect = float(_complete_mean(t_rows, horizon) - _complete_mean(c_rows, horizon))
+    # Shared event-free time cancels at the common origin. Recompute when
+    # the remaining arm areas nearly cancel, rounding only their difference.
+    effect = t_centered - c_centered
+    if abs(effect) <= 4096 * max(ulp(c_centered), ulp(t_centered)):
+        effect = float(
+            _exact_centered_mean(t_rows, horizon, origin)
+            - _exact_centered_mean(c_rows, horizon, origin)
+        )
     interval, reason = _normal_interval(c, t, effect, alpha)
     return DelayedOutcomeEffect(
         horizon=horizon,
