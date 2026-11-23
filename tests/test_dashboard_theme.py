@@ -3,6 +3,7 @@
 import copy
 import dataclasses
 import pickle
+from html.parser import HTMLParser
 
 import pytest
 
@@ -77,3 +78,59 @@ def test_standalone_styles_refuse_unstructured_theme():
     with pytest.raises(InvalidRequestError) as caught:
         dashboard_styles(theme={})  # ty: ignore[invalid-argument-type]
     assert caught.value.code == "dashboard.invalid_theme"
+
+
+class _BodyPalette(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.stack: list[tuple[str, str | None, str | None, bool]] = [("", None, None, False)]
+        self.cells: list[tuple[str | None, str | None]] = []
+
+    def handle_starttag(self, tag, attrs):
+        _, foreground, background, in_body = self.stack[-1]
+        attributes = dict(attrs)
+        declarations = {}
+        for declaration in (attributes.get("style") or "").split(";"):
+            name, separator, value = declaration.partition(":")
+            if separator:
+                declarations[name.strip()] = value.strip()
+        ink = declarations.get("color")
+        if ink and ink != "inherit":
+            foreground = ink
+        fill = declarations.get("background-color")
+        if fill and fill not in {"transparent", "inherit"}:
+            background = fill
+        in_body = in_body or tag == "tbody"
+        self.stack.append((tag, foreground, background, in_body))
+        if tag == "td" and in_body:
+            self.cells.append((foreground, background))
+
+    def handle_endtag(self, tag):
+        while len(self.stack) > 1:
+            if self.stack.pop()[0] == tag:
+                break
+
+
+@pytest.mark.integration
+def test_native_cells_inherit_container_palette_without_losing_bands():
+    import coeftable as ct
+    import pandas as pd
+    from css_inline import inline
+
+    from increment.dashboard._native import native_html
+
+    palette = ct.Theme(text="#f0f1f2", surface="#101112", band="#202122")
+    table = ct.CoefTable(
+        pd.DataFrame({"metric": ["first", "second"], "value": ["one", "two"]}),
+        rows="metric",
+        columns=(ct.Passthrough("Outcome", "value"),),
+        theme=palette,
+    )
+    parsed = _BodyPalette()
+    markup = (
+        f'<div style="color:{palette.text};background-color:{palette.surface}">'
+        f"{native_html(table, {})}</div>"
+    )
+    parsed.feed(inline(markup))
+    assert {foreground for foreground, _ in parsed.cells} == {palette.text}
+    assert {background for _, background in parsed.cells} == {palette.band, palette.surface}

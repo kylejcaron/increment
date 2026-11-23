@@ -1855,6 +1855,7 @@ depends_on = [
   "increment.breakout.estimates",
   "increment.declarations",
   "increment.estimation.readout_types",
+  "increment.estimation.interaction_scan",
   "increment.errors",
   "increment.tables", "increment.estimation.health", "increment.estimation.diagnostics", "increment.estimation.exploratory_family",
 ]
@@ -1889,7 +1890,6 @@ layer = "core"
 depends_on = [
   "increment.dashboard._native",
   "increment.dashboard._theme",
-  "increment.estimation.interaction_scan",
   "increment.semantics.interaction_scan",
 ]
 

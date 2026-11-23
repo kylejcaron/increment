@@ -85,6 +85,7 @@ from increment.estimation.exploratory_family import (
     select_exploratory_family,
 )
 from increment.estimation.health import ExperimentHealth
+from increment.estimation.interaction_scan import retain_relative_rows
 from increment.estimation.readout_types import CellKey, partial_metadata
 from increment.tables import _retained_coverage_alpha, estimates_to_readout
 
@@ -761,6 +762,8 @@ def _prepare_dashboard(
     ]:
         pinned = capture.binding
         scan = None if interactions is None else verify_dashboard_interaction(pinned, interactions)
+        if scan is not None:
+            scan = retain_relative_rows(scan)
         allocation, allocation_refusal = _allocation_check(capture, config)
         allocation_history, allocation_history_refusal = _allocation_history(
             pinned, allocation_refusal

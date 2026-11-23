@@ -338,7 +338,12 @@ def _interaction_payload(
     pairs = []
     health = []
     if scan.coverage != "complete":
-        health.append("The source did not establish a complete list of overlapping experiments.")
+        health.append(
+            {
+                "code": "incomplete_inventory",
+                "text": "The source did not establish a complete list of overlapping experiments.",
+            }
+        )
     names = Counter(detail.candidate.entry.display_name for detail in scan.details)
     for detail in scan.details:
         entry = detail.candidate.entry
@@ -349,13 +354,42 @@ def _interaction_payload(
         pairs.append({"id": detail.candidate.key.pair_id, "label": label})
         reasons = {reason.code for reason in (*detail.candidate.reasons, *detail.reasons)}
         if "archive_missing" in reasons:
-            health.append(f"The original assignment record for {label} was not captured.")
+            health.append(
+                {
+                    "code": "archive_missing",
+                    "text": f"The original assignment record for {label} was not captured.",
+                }
+            )
         elif "pair_evidence_missing" in reasons:
-            health.append(f"Original assignment and outcome evidence for {label} is missing.")
+            health.append(
+                {
+                    "code": "pair_evidence_missing",
+                    "text": f"Original assignment and outcome evidence for {label} is missing.",
+                }
+            )
         if "delivery_conflicts" in reasons:
             health.append(
-                f"Some deliveries for the comparison with {label} did not match assignment."
+                {
+                    "code": "delivery_conflicts",
+                    "text": (
+                        f"Some deliveries for the comparison with {label} did not match assignment."
+                    ),
+                }
             )
+        missing_metrics = {cell.metric for cell in detail.cells if cell.n_missing}
+        for metric in scan.plan.metrics:
+            if metric.name in missing_metrics:
+                health.append(
+                    {
+                        "code": "missing_outcomes",
+                        "pair": detail.candidate.key.pair_id,
+                        "metric": metric.name,
+                        "text": (
+                            f"Some {_label(metric.name)} outcomes are missing from the completed "
+                            f"data for {label}. Affected comparisons are unavailable."
+                        ),
+                    }
+                )
     count = len(pairs)
     metric_status = status or f"{count} concurrent experiment{'s' if count != 1 else ''}."
     # Trigger the badge from the absolute family only, not the union of both scales.
@@ -377,20 +411,39 @@ def _interaction_payload(
         fragments = interaction_tables(
             scan, metric_key=metric, theme=snapshot.config.theme, neutral=neutral
         )
-        relative = interaction_tables(
-            scan, metric_key=metric, theme=snapshot.config.theme, relative=True, neutral=neutral
+        relative = (
+            interaction_tables(
+                scan, metric_key=metric, theme=snapshot.config.theme, relative=True, neutral=neutral
+            )
+            if scan.relative_rows
+            else None
         )
         if alert_row is not None and alert_row.key.metric == metric:
             pair_id = alert_row.key.pair.pair_id
-            scale = "relative" if pair_id in relative.detected_pairs else "absolute"
+            scale = (
+                "relative"
+                if relative is not None and pair_id in relative.detected_pairs
+                else "absolute"
+            )
             alert = {"metric": metric, "pair": pair_id, "scale": scale}
         metric_packets[metric] = {
             "status": metric_status,
-            "explanation": explanation,
+            "explanation": explanation
+            + (
+                " Only absolute effects were saved. Prepare a new dashboard to include relative lift."
+                if relative is None
+                else ""
+            ),
             "overview": fragments.overview,
             "details": dict(fragments.details),
-            "relative": {"overview": relative.overview, "details": dict(relative.details)},
-            "defaultScale": "relative" if relative.has_interaction else "absolute",
+            "relative": (
+                {"overview": relative.overview, "details": dict(relative.details)}
+                if relative is not None
+                else None
+            ),
+            "defaultScale": "relative"
+            if relative is not None and relative.has_interaction
+            else "absolute",
             "absoluteLabel": f"{_label(metric)} in {fragments.absolute_unit}",
             "pairs": pairs,
             "combinations": [
