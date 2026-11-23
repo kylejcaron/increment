@@ -254,31 +254,38 @@ def test_binding_refuses_a_scan_inconsistent_with_the_saved_definition(
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("opposite_arm", [False, True])
+@pytest.mark.parametrize("record", ["missing", "same_time_conflict", "earlier_conflict"])
 def test_binding_reconciles_comparable_focal_arms_in_a_sealed_generation(
-    tmp_path, monkeypatch, opposite_arm
+    tmp_path, monkeypatch, record
 ):
     from examples import interaction_discovery as demo
 
     # Change the source data before sealing: omit one cohort's entire exposure
     # log, or contradict its recorded assignment. The pair archive is untouched.
-    prefix = "WHERE selected_experiment = focal"
-    if opposite_arm:
-        sql = demo._WAREHOUSE.replace(
-            "arm AS group_id, selected_experiment AS experiment_id",
-            "CASE arm WHEN 'off' THEN 'on' ELSE 'off' END AS group_id, "
-            "selected_experiment AS experiment_id",
-        )
+    if record == "missing":
+        mutation = """
+            DELETE FROM analytics.event_log
+            WHERE event = 'assignment' AND starts_with(account_id, 'quick_filters:');
+        """
     else:
-        sql = demo._WAREHOUSE.replace(prefix, prefix + " AND study_id != 'quick_filters'", 1)
-    monkeypatch.setattr(demo, "_WAREHOUSE", sql)
+        mutation = """
+            UPDATE analytics.event_log
+            SET group_id = CASE group_id WHEN 'off' THEN 'on' ELSE 'off' END
+            WHERE event = 'assignment';
+        """
+        if record == "earlier_conflict":
+            mutation += """
+                UPDATE analytics.event_log SET event_at = event_at - INTERVAL '1 hour'
+                WHERE event = 'assignment';
+            """
+    monkeypatch.setattr(demo, "_WAREHOUSE", demo._WAREHOUSE + mutation)
     with demo.open_example(tmp_path) as example:
         capture = capture_interaction_scan(
             example.plan,
             observed_inventory=example.observed_inventory,
             evidence_by_study=example.evidence_by_study,
         )
-        if opposite_arm:
+        if record != "missing":
             with pytest.raises(CodedError) as error:
                 bind_interaction_scan(capture, source=example.source)
             assert error.value.code == "overlap.scan.invalid"

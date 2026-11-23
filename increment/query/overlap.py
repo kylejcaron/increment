@@ -518,14 +518,12 @@ def _check_focal_pair_assignments(
 ) -> None:
     prefix = "a" if (plan.a.target, plan.a.experiment, plan.a.revision) == focal.sort_key else "b"
     target = _verified_joint_assignments(roster, decisions, plan)
-    archived = target.select("unit_id", arm=f"{prefix}_arm", decided_at=f"{prefix}_decided_at")
+    archived = target.select("unit_id", arm=f"{prefix}_arm")
     native = _native_focal_assignments(source, plan)
     # A report can include accounts outside this pair, and a pair's participants
     # may never be exposed. Contradictory records, not absent records, are evidence.
     matches = archived.inner_join(native, "unit_id")
-    contrary = matches.filter(
-        matches.recorded_at >= matches.decided_at, matches.arm != matches.focal_arm
-    )
+    contrary = matches.filter(matches.arm != matches.focal_arm)
     backend = source._session.con
     if _query(backend.con, backend, contrary.select(found=ibis.literal(True)).limit(1)):
         refuse(SCAN_INVALID, field="pair_sources", reason="focal_pair_assignment_mismatch")
