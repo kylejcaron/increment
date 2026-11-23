@@ -25,14 +25,15 @@ import pandas as pd
 from coeftable.collapsible import make_collapsible
 from coeftable.frame import SPLIT_JOINER
 from coeftable.labels import ROW_LABEL
+from great_tables import loc, style
 
 from increment.dashboard._format import guardrail_text
 from increment.dashboard._theme import coeftable_theme
 from increment.tables import readout_table
 
 if TYPE_CHECKING:
-    # Annotation-only: great_tables is a transitive dependency and this module is private.
     from coeftable.spec import Cell, Footer, Prepared, Scan
+    from great_tables import GT
     from great_tables._gt_data import FormatFn, FormatterSkipElement
 
     from increment.dashboard._theme import DashboardTheme
@@ -113,6 +114,15 @@ def _metric_label(
     return to_html
 
 
+def _native_gt(table: ct.CoefTable) -> GT:
+    """Keep native body colors in the active dashboard palette."""
+    return (
+        table.gt()
+        .tab_options(table_background_color="inherit")
+        .tab_style(style=style.text(color=table.theme.text), locations=loc.body())
+    )
+
+
 def native_html(
     table: ct.CoefTable,
     metrics: Mapping[str, str],
@@ -121,7 +131,7 @@ def native_html(
     references: Mapping[str, Sequence[str]] | None = None,
 ) -> str:
     """``table`` as an HTML fragment whose identified row labels carry ``data-inc-metric``."""
-    rendered = table.gt()
+    rendered = _native_gt(table)
     html_columns = [
         column.label
         for column in table.columns
@@ -333,7 +343,7 @@ def interaction_native(
     )
     labels = {row.key: row.label_html for row in rows}
     return (
-        table.gt()
+        _native_gt(table)
         .cols_label(row_key=row_heading)
         .fmt(lambda key: labels.get(key, ""), columns="row_key")
         .fmt(lambda value: value, columns=["Status", "Interval plot", estimate.label])
