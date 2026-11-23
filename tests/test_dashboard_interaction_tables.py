@@ -424,6 +424,7 @@ def test_four_way_nondetection_does_not_claim_pairwise_interactions_stay_the_sam
             ),
         )
     ).model_copy(update={"combinations": (result,)})
+    scan = InteractionScan.model_validate_json(scan.model_dump_json())
     (packet,) = _interaction_packets(scan)["metrics"]["save"]["combinations"]
     explanation = _text(packet["change"])
     assert "three-way interaction" in explanation

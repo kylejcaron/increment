@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Annotated, Literal, NoReturn, Self
 
-from pydantic import Field, StrictFloat, computed_field
+from pydantic import Field, StrictFloat
 
 from increment._overlap_evidence import (
     FEED_ROLES,
@@ -134,11 +134,7 @@ class CombinationResult:
     cells: tuple[CombinationCell, ...]
     family_size: int
 
-    @computed_field
-    @property
-    def format(self) -> Literal[2]:
-        """Version of the exact retained combination moments."""
-        return 2
+    format: Literal[2] = 2
 
 
 class InventoryEntry(_ScanModel):
