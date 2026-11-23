@@ -6,13 +6,14 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from increment.errors import CodedError
-from increment.estimation.quantile_adjustment import (
+from increment.estimators import (
     ArmCDFPrediction,
+    FrozenPrediction,
+    PredictionProvenance,
     QuantileAdjustmentPlan,
     QuantileUnit,
     estimate_adjusted_quantile,
 )
-from increment.estimators import FrozenPrediction, PredictionProvenance
 
 _ASSIGNED = datetime(2026, 1, 5, tzinfo=UTC)
 _PRE = _ASSIGNED - timedelta(days=1)
@@ -43,6 +44,25 @@ def test_complete_registered_support_preserves_a_cdf_jump_at_the_quantile():
     assert result.control.point == 0.0
     assert result.treatment.point == 1.0
     assert result.effect == 1.0
+
+
+def test_sampling_uncertainty_widens_both_binary_quantile_bounds():
+    # At the first threshold the estimated probabilities are .75 and .25.
+    # With 256 units, score range length 3, and eight one-tailed bounds sharing
+    # .05 error, the Hoeffding half-width is about .299, exceeding either arm's
+    # .25 distance from the median threshold.
+    units = _trial(
+        [0.0, 0.0, 0.0, 1.0],
+        [0.0, 1.0, 1.0, 1.0],
+        ArmCDFPrediction((0.75, 1.0), (0.25, 1.0)),
+        repeats=32,
+    )
+    plan = QuantileAdjustmentPlan((0.0, 1.0), 0.5, complete_support=True)
+    result = estimate_adjusted_quantile(units, plan=plan, model=_MODEL)
+    assert result.effect == 1.0
+    assert (result.control.lower, result.control.upper) == (0.0, 1.0)
+    assert (result.treatment.lower, result.treatment.upper) == (0.0, 1.0)
+    assert (result.lower, result.upper) == (-1.0, 1.0)
 
 
 def test_assignment_weighted_residuals_correct_a_wrong_frozen_distribution():
