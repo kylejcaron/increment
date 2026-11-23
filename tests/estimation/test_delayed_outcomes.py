@@ -56,6 +56,20 @@ def test_complete_followup_matches_restricted_arithmetic_mean():
     assert result.control.informative_events == 2
 
 
+def test_a_shared_event_free_period_does_not_erase_the_effect():
+    offset = float(2**52 - 1)
+    control = _arm("C", *((offset + 1, True),) * 100, *((offset + 2, True),) * 100)
+    treatment = _arm("T", *((offset, True),) * 100, *((offset + 2, True),) * 100)
+    result = estimate_delayed_outcome(
+        control + treatment, horizon=offset + 3, control="C", treatment="T"
+    )
+    assert result.effect == pytest.approx(-0.5)
+    assert result.control.greenwood_variance == pytest.approx(0.00125)
+    assert result.treatment.greenwood_variance == pytest.approx(0.005)
+    radius = 1.95996398454 * sqrt(0.00125 + 0.005)
+    assert result.interval == pytest.approx((-0.5 - radius, -0.5 + radius))
+
+
 def test_nine_informative_events_are_not_enough_even_with_ten_observed_failures():
     control = _arm("C", *((1, True),) * 9, (3, True))
     treatment = _arm("T", *((1, True),) * 10, *((4, False),) * 10)

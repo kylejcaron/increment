@@ -88,10 +88,11 @@ class DelayedOutcomeEffect(BaseModel):
 
 
 def _by_arm(
-    units: Sequence[EventTimeUnit], control: str, treatment: str
-) -> dict[str, list[EventTimeUnit]]:
+    units: Sequence[EventTimeUnit], control: str, treatment: str, horizon: float
+) -> tuple[dict[str, list[EventTimeUnit]], float]:
     arms: dict[str, list[EventTimeUnit]] = {control: [], treatment: []}
     seen: set[str] = set()
+    origin = horizon
     for index, unit in enumerate(units):
         if (
             not isinstance(unit, EventTimeUnit)
@@ -106,10 +107,12 @@ def _by_arm(
             _raise("estimation.delayed_outcomes.unknown_arm", unit_id=unit.unit_id, arm=unit.arm)
         seen.add(unit.unit_id)
         arms[unit.arm].append(unit)
+        if unit.event_observed and unit.duration < origin:
+            origin = unit.duration
     for arm, rows in arms.items():
         if not rows:
             _raise("estimation.delayed_outcomes.empty_arm", arm=arm)
-    return arms
+    return arms, origin
 
 
 def _restricted_moments(
@@ -131,12 +134,14 @@ def _restricted_moments(
     return tail, sd * sd
 
 
-def _estimate_arm(rows: list[EventTimeUnit], arm: str, horizon: float) -> DelayedOutcomeArm:
+def _estimate_arm(
+    rows: list[EventTimeUnit], arm: str, horizon: float, origin: float
+) -> tuple[DelayedOutcomeArm, float]:
     duration_key = attrgetter("duration")
     rows.sort(key=duration_key)
     at_risk = len(rows)
     survival = 1.0
-    previous_event = 0.0
+    previous_event = origin
     informative_events = 0
     steps: list[tuple[float, float]] = []
     for duration, ties in groupby(rows, key=duration_key):
@@ -166,15 +171,19 @@ def _estimate_arm(rows: list[EventTimeUnit], arm: str, horizon: float) -> Delaye
                 last_duration=duration,
                 horizon=horizon,
             )
-    mean, variance = _restricted_moments(steps, (horizon - previous_event) * survival)
+    centered_mean, variance = _restricted_moments(steps, (horizon - previous_event) * survival)
+    mean = origin + centered_mean
     if not isfinite(mean) or not isfinite(variance) or (informative_events and variance == 0):
         _raise("estimation.delayed_outcomes.numeric_range", arm=arm, horizon=horizon)
-    return DelayedOutcomeArm(
-        arm=arm,
-        n=len(rows),
-        restricted_mean=mean,
-        greenwood_variance=variance,
-        informative_events=informative_events,
+    return (
+        DelayedOutcomeArm(
+            arm=arm,
+            n=len(rows),
+            restricted_mean=mean,
+            greenwood_variance=variance,
+            informative_events=informative_events,
+        ),
+        centered_mean,
     )
 
 
@@ -240,10 +249,11 @@ def estimate_delayed_outcome(
     ):
         _raise("estimation.delayed_outcomes.invalid_arms")
     horizon = float(horizon)
-    arms = _by_arm(units, control, treatment)
-    c = _estimate_arm(arms[control], control, horizon)
-    t = _estimate_arm(arms[treatment], treatment, horizon)
-    effect = t.restricted_mean - c.restricted_mean
+    arms, origin = _by_arm(units, control, treatment, horizon)
+    # Both survival curves are one before the first event; that area cancels.
+    c, c_centered = _estimate_arm(arms[control], control, horizon, origin)
+    t, t_centered = _estimate_arm(arms[treatment], treatment, horizon, origin)
+    effect = t_centered - c_centered
     interval, reason = _normal_interval(c, t, effect, alpha)
     return DelayedOutcomeEffect(
         horizon=horizon,

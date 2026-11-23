@@ -75,6 +75,11 @@ Keep the report, not the protected inputs. The report includes each extract's ha
 - **`sharp_null`** keeps every mature evaluation outcome fixed and randomly assigns units to the two arms at the declared sizes. This represents no effect on any unit. The original arms do not determine the simulated assignments.
 - **`bernoulli_alternative`** draws outcomes independently at the pilot control rate `p0` and the treatment rate `p0 * (1 + relative_lift)`. A treatment rate above one is refused, not clipped. At a zero pilot control rate the report still shows the observed decision and the reallocation simulation, but no modeled relative power.
 
+Unknown or immature outcomes in the evaluation trial leave its decision and
+reallocation unavailable, but do not prevent planning from a complete pilot
+control arm. Missing pilot control outcomes leave planning and the alternative
+simulation unavailable. Pilot treatment outcomes are not used for either.
+
 `required` gives the native solver's sample size at the target power. `achieved` gives the native power at the declared evaluation counts. Compare that power to the simulated alternative interval, not to the single observed decision or the fixed-outcome reallocation. If the solver reports exact power, the alternative interval must fit within the prespecified tolerance around that power. For a guaranteed lower bound, only the interval's lower end is checked against that bound minus the tolerance.
 
 Each simulated rate uses all scheduled draws. Unavailable draws count in the denominator but not as rejections. `availability_passes` separately checks the upper confidence limits for the two unavailable rates against `max_unavailable_rate`. The report gives Monte Carlo standard errors for rejection rates and exact binomial intervals with a shared error budget for the four rates. A failed comparison can mean the simulation is too imprecise to tell. A passing comparison checks agreement under the modeled conditions, not whether an upcoming experiment will achieve that power.

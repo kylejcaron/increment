@@ -509,8 +509,7 @@ def _planning_results(
     return baseline, p_t, required, achieved, None
 
 
-def _cohort_issues(*cohorts: RetentionCohortSummary) -> list[str]:
-    counts = tuple(arm for cohort in cohorts for arm in (cohort.control, cohort.treatment))
+def _arm_issues(*counts: RetentionArmCounts) -> list[str]:
     reasons = []
     if any(arm.immature for arm in counts):
         reasons.append("retention_replay.immature_units")
@@ -520,9 +519,8 @@ def _cohort_issues(*cohorts: RetentionCohortSummary) -> list[str]:
 
 
 def _observed_decision(
-    summary: RetentionCohortSummary, plan: RetentionReplayPlan
+    summary: RetentionCohortSummary, plan: RetentionReplayPlan, issues: list[str]
 ) -> RetentionReplayDecision:
-    issues = _cohort_issues(summary)
     if issues:
         return RetentionReplayDecision(unavailable_reason=issues[0])
     c, t = summary.control, summary.treatment
@@ -549,16 +547,17 @@ def replay_retention_plan(
     plan = RetentionReplayPlan.model_validate(plan)
     _validate_pair(pilot, evaluation)
     pilot_summary, eval_summary = (_summarize(cohort, plan.band) for cohort in (pilot, evaluation))
-    reasons = _cohort_issues(pilot_summary, eval_summary)
-    observed = _observed_decision(eval_summary, plan)
+    c, t = eval_summary.control, eval_summary.treatment
+    eval_issues = _arm_issues(c, t)
+    reasons = _arm_issues(pilot_summary.control, pilot_summary.treatment, c, t)
+    observed = _observed_decision(eval_summary, plan, eval_issues)
     if observed.unavailable_reason is not None and observed.unavailable_reason not in reasons:
         reasons.append(observed.unavailable_reason)
-    if reasons:
-        return RetentionReplayReport(
-            plan, pilot_summary, eval_summary, observed, unavailable_reasons=tuple(reasons)
-        )
-
-    baseline, p_t, required, achieved, reason = _planning_results(pilot_summary.control, plan)
+    baseline = p_t = required = achieved = None
+    if not _arm_issues(pilot_summary.control):
+        baseline, p_t, required, achieved, reason = _planning_results(pilot_summary.control, plan)
+        if reason is not None:
+            reasons.append(reason)
     n_c, n_t = plan.n_control, plan.n_treatment
 
     @cache
@@ -566,33 +565,23 @@ def replay_retention_plan(
         return _count_decision(x_c, n_c, x_t, n_t, plan)
 
     null_seed, control_seed, treatment_seed = SeedSequence(plan.seed).spawn(3)
-    returns = eval_summary.control.returns + eval_summary.treatment.returns
-    sharp = _summarize_draws(
-        _sharp_null_frequencies(Generator(PCG64(null_seed)), n_c, n_t, returns, plan.draws),
-        decide,
-        plan,
-    )
-    if reason is not None:
-        return RetentionReplayReport(
+    sharp = alternative = None
+    if not eval_issues and (c.assigned, t.assigned) == (n_c, n_t):
+        sharp = _summarize_draws(
+            _sharp_null_frequencies(
+                Generator(PCG64(null_seed)), n_c, n_t, c.returns + t.returns, plan.draws
+            ),
+            decide,
             plan,
-            pilot_summary,
-            eval_summary,
-            observed,
-            baseline=baseline,
-            sharp_null=sharp,
-            unavailable_reasons=(reason,),
         )
-    assert baseline is not None and p_t is not None and achieved is not None
-    control = Generator(PCG64(control_seed)).binomial(n_c, baseline.mean, size=plan.draws)
-    treatment = Generator(PCG64(treatment_seed)).binomial(n_t, p_t, size=plan.draws)
-    alternative = _summarize_draws(
-        Counter((int(c), int(t)) for c, t in zip(control, treatment, strict=True)),
-        decide,
-        plan,
-    )
-    unavailable_upper = max(
-        sharp.unavailable_interval.upper, alternative.unavailable_interval.upper
-    )
+    if baseline is not None and p_t is not None:
+        control = Generator(PCG64(control_seed)).binomial(n_c, baseline.mean, size=plan.draws)
+        treatment = Generator(PCG64(treatment_seed)).binomial(n_t, p_t, size=plan.draws)
+        alternative = _summarize_draws(
+            Counter((int(x_c), int(x_t)) for x_c, x_t in zip(control, treatment, strict=True)),
+            decide,
+            plan,
+        )
     return RetentionReplayReport(
         plan,
         pilot_summary,
@@ -604,8 +593,18 @@ def replay_retention_plan(
         achieved=achieved,
         sharp_null=sharp,
         bernoulli_alternative=alternative,
-        alternative_power_agrees=_power_agrees(alternative, achieved, plan.power_tolerance),
-        availability_passes=unavailable_upper <= plan.max_unavailable_rate,
+        alternative_power_agrees=(
+            _power_agrees(alternative, achieved, plan.power_tolerance)
+            if alternative is not None and achieved is not None
+            else None
+        ),
+        availability_passes=(
+            max(sharp.unavailable_interval.upper, alternative.unavailable_interval.upper)
+            <= plan.max_unavailable_rate
+            if sharp is not None and alternative is not None
+            else None
+        ),
+        unavailable_reasons=tuple(reasons),
     )
 
 

@@ -295,3 +295,33 @@ def test_infeasible_alternative_refuses_but_zero_pilot_risk_preserves_actual_dec
     assert report.sharp_null is not None and report.sharp_null.draws == plan.draws
     assert report.required is report.achieved is report.bernoulli_alternative is None
     assert report.unavailable_reasons == ("power.baseline.mean",)
+
+
+def test_unknown_evaluation_outcome_withholds_only_its_decision_and_null_replay():
+    pilot = _seal("pilot", _units("pilot", _JAN_1, 5, 2, 0, 0))
+    units = _units("evaluation", _FEB_1, 2, 1, 2, 1)
+    plan = _plan(n_control=2, n_treatment=2, draws=100)
+    complete = replay_retention_plan(pilot, _seal("evaluation", units, start=_FEB_1), plan=plan)
+    partial = _seal(
+        "evaluation", (*units[:-1], replace(units[-1], return_dates=None)), start=_FEB_1
+    )
+    report = replay_retention_plan(pilot, partial, plan=plan)
+    assert report.observed.unavailable_reason == "retention_replay.unknown_outcomes"
+    assert report.sharp_null is report.availability_passes is None
+    assert report.baseline is not None and report.baseline.mean == pytest.approx(0.4)
+    assert report.required == complete.required and report.achieved == complete.achieved
+    assert report.bernoulli_alternative is not None
+    assert report.bernoulli_alternative == complete.bernoulli_alternative
+
+
+def test_unknown_pilot_treatment_outcome_does_not_withhold_control_based_planning():
+    units = _units("pilot", _JAN_1, 5, 2, 1, 0)
+    pilot = _seal("pilot", (*units[:-1], replace(units[-1], return_dates=None)))
+    evaluation = _seal("evaluation", _units("evaluation", _FEB_1, 2, 1, 2, 1), start=_FEB_1)
+    report = replay_retention_plan(
+        pilot, evaluation, plan=_plan(n_control=2, n_treatment=2, draws=100)
+    )
+    assert report.unavailable_reasons == ("retention_replay.unknown_outcomes",)
+    assert report.observed.relative_lift == pytest.approx(0)
+    assert report.sharp_null is not None and report.bernoulli_alternative is not None
+    assert report.availability_passes is not None

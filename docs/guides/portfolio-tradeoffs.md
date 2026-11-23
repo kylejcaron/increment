@@ -4,7 +4,12 @@ Compare how one or two alternatives changed two or more metrics relative to the 
 
 ## Compare measured trade-offs
 
-Use `observed_frontier` with a completed run. Compare unadjusted mean differences over the same period for all assigned units, without winsorization (capping extreme values). Use a fixed-time analysis of individually randomized units, not clusters or a switchback experiment. Runs from definitions, unit-day artifacts, unit summaries, unit panels, and saved moments can supply this comparison.
+Use `observed_frontier` with a completed fixed-time run of individually
+randomized units. It compares unadjusted mean differences without
+winsorization (capping extreme values). Each metric keeps its registered
+measurement window; use the same window when the decision calls for it.
+Runs from definitions, unit-day artifacts, unit summaries, unit panels, and
+saved moments can supply this comparison.
 
 Choose which direction is better for each metric before looking at the results. You can set one limit, called a guardrail, on the change in one objective. For example, a latency limit of −3 ms accepts changes of −3 ms or lower. Among options that meet the limit, an option is unbeaten if no other option is at least as good on every objective and better on at least one.
 
@@ -23,21 +28,29 @@ Record `planned_counts` by arm, with at least 200 planned units in each arm.
 Set `approximately_normal=True` only if a joint normal model with similar
 outcome variability across arms is reasonable. The planned and observed
 control-to-alternative size ratios must match.
+Ordinary independent 1:1 assignment seldom hits one of the exact balances:
+with 400 units, about 4% of runs have exactly 200 in each arm. Don't drop
+units to make the counts fit; use the measured comparison instead.
 
-For **two objectives**, each alternative must have exactly **200 or 1,000
-observed units**. The control must have the same number or four times as many.
+For joint probabilities, capture **exactly two metrics**. Each alternative
+must have exactly **200 or 1,000 observed units**. The control must have the
+same number or four times as many.
 
 - **No limit:** one or two alternatives. With 800 units in control and 200
   per alternative, the experiment must have only one alternative.
 - **Zero limit (no worsening):** the experiment must have one alternative.
 - **Any other limit:** the report doesn't give probabilities.
 
-For **three or more objectives**, the report shows measured trade-offs
-without probabilities. With strongly correlated outcomes, the calibration
-check did not establish that the three-objective forecast was accurate enough.
+With three or more captured metrics, the report shows measured trade-offs
+without probabilities, even if you ask for just two objectives. With
+strongly correlated outcomes, the calibration check did not establish that
+the three-objective forecast was accurate enough.
 
 Choose the limit before reading the effects. The forecast accounts for
 outcomes measured together and for alternatives sharing one control.
+The two-metric check covered specific simulated conditions, including an
+effect standard deviation ten times the typical standard error. Passing
+that check is not a guarantee for other experiments.
 
 ### Run a forecast
 

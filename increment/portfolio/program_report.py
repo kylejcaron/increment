@@ -17,6 +17,7 @@ from increment.store import Run
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
+    from increment.declarations import IntegrityResult
     from increment.estimation.readout_types import FamilyScope
     from increment.kernel.contracts import CellIdentity
     from increment.portfolio.corpus import EvidenceCorpus, TrialEvidence, TrialRegistration
@@ -57,7 +58,19 @@ _REFUSALS = refusals(
 _raise = raiser(_REFUSALS)
 
 _Sign = Literal["positive", "negative"]
-_Cohort = tuple[str, str, str, str, str | None]
+_Cohort = tuple[str, str, str, str]
+_ReplicationStatus = Literal[
+    "reversed",
+    "sign_change_only",
+    "no_sign_change",
+    "original_not_in_expected_direction",
+    "original_not_available_at_declaration",
+    "replication_captured_before_registration",
+    "unavailable",
+    "source_mismatch",
+    "not_comparable",
+    "shared_group",
+]
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -115,6 +128,7 @@ class ProgramEvidenceRow:
     family_procedure: str | None = None
     family_guarantee: str | None = None
     has_covariance: bool = False
+    assignment_integrity: IntegrityResult | None = None
 
     @property
     def interval_width(self) -> float | None:
@@ -138,7 +152,7 @@ class ProgramEvidenceRow:
     @property
     def direction(self) -> Literal["positive", "negative", "inconclusive", "unavailable"]:
         """Describe the sign supported by the original interval, not a new test."""
-        if self.status != "observed" or self.identity is None:
+        if not self.has_qualified_inference or self.identity is None:
             return "unavailable"
         alternative = self.identity.key.alternative
         if alternative != "less" and self.lower is not None and self.lower > 0:
@@ -149,9 +163,10 @@ class ProgramEvidenceRow:
 
     @property
     def has_qualified_inference(self) -> bool:
-        """Whether the original interval has a recorded confidence level and reference."""
+        """Whether the saved interval can support a direction for assigned units."""
         return (
             self.status == "observed"
+            and self.reason_code is None
             and self.confidence_level is not None
             and self.reference is not None
             and (self.reference != "t" or self.degrees_of_freedom is not None)
@@ -165,17 +180,7 @@ class ReplicationResult:
     declaration: ReplicationComparison
     original: ProgramEvidenceRow
     replication: ProgramEvidenceRow
-    status: Literal[
-        "reversed",
-        "sign_change_only",
-        "no_sign_change",
-        "original_not_in_expected_direction",
-        "original_not_available_at_declaration",
-        "unavailable",
-        "source_mismatch",
-        "not_comparable",
-        "shared_group",
-    ]
+    status: _ReplicationStatus
 
 
 @dataclass(frozen=True, slots=True)
@@ -311,17 +316,60 @@ def _original_cell(trial: TrialEvidence, run: Run, metric: str) -> ResultCell | 
     return native[0] if native else None
 
 
+def _assigned_integrity(run: Run, cell: ResultCell) -> IntegrityResult | None:
+    snapshot = cell.identity.source_snapshot_id
+    if run.metadata is None or snapshot is None:
+        return None
+    source = run.metadata.scope.by_source.get(snapshot)
+    if source is None:
+        return None
+    checks = tuple(check for check in source.integrity if check.analysis_population == "assigned")
+    return checks[0] if len(checks) == 1 else None
+
+
+def _assignment_issue(
+    check: IntegrityResult | None,
+    control: str,
+    treatment: str,
+    counts: tuple[int | None, int | None],
+    population_label: str | None,
+) -> tuple[str, str] | None:
+    if check is not None and check.status == "failed":
+        return "assignment_integrity_failed", "The saved assignment balance check failed."
+    assigned = None if check is None or check.randomization_grain != "unit" else check.observed
+    if (
+        assigned is not None
+        and control in assigned
+        and treatment in assigned
+        and None not in counts
+    ):
+        if (assigned[control], assigned[treatment]) != counts:
+            return (
+                "incomplete_assigned_outcomes",
+                "The saved interval does not include every assigned unit in these arms.",
+            )
+    elif population_label is not None:
+        return (
+            "assigned_outcome_counts_unavailable",
+            "The recorded population could not be checked against the assigned counts.",
+        )
+    return None
+
+
 def _read_sampling(
-    base: ProgramEvidenceRow, trial: TrialEvidence, cell: ResultCell
+    base: ProgramEvidenceRow, trial: TrialEvidence, run: Run, cell: ResultCell
 ) -> ProgramEvidenceRow:
     sampling, state = cell.components["sampling"]
+    check = _assigned_integrity(run, cell)
     base = replace(
         base,
         identity=cell.identity,
         family=cell.family,
         sampling_status=sampling,
+        assignment_integrity=check,
         has_covariance=(
-            trial.covariance is not None
+            run.joint_evidence_sha256 is not None
+            and trial.covariance is not None
             and cell.identity.key.metric in (trial.paired_metrics or ())
             and _is_paired_cell(cell.identity)
         ),
@@ -355,19 +403,28 @@ def _read_sampling(
     has_interval = (lower is not None or alternative == "less") and (
         upper is not None or alternative == "greater"
     )
+    issue = _assignment_issue(
+        check,
+        trial.registration.control,
+        trial.registration.treatment,
+        (row.n_control, row.n_treat),
+        row.population,
+    )
     return replace(
         base,
         status="observed" if has_interval else "missing",
-        reason_code=None
+        reason_code=(None if issue is None else issue[0])
         if has_interval
         else row.absolute_error_code or "assigned_interval_not_retained",
         reason=(
-            None
+            (None if issue is None else issue[1])
             if has_interval
             else (cell.summary.reason if cell.summary is not None else None)
             or "No original additive interval was saved."
         ),
-        reason_context=None if has_interval else row.absolute_error_context,
+        reason_context=(None if check is None or issue is None else check.context)
+        if has_interval
+        else row.absolute_error_context,
         estimate=estimate,
         standard_error=error,
         lower=lower,
@@ -416,8 +473,6 @@ def _evidence_row(
             reason_code="trial_not_in_corpus",
             reason="The experiment is missing from the historical corpus.",
         )
-    if trial.unavailable_reason is not None and (archive is None or archive.run is None):
-        return replace(base, reason_code="trial_unavailable", reason=trial.unavailable_reason)
     if archive is None or archive.run is None:
         return replace(
             base,
@@ -457,13 +512,14 @@ def _evidence_row(
             reason_code="unknown_metric_definition",
             reason="The saved result does not identify its metric definition.",
         )
-    return _read_sampling(base, trial, cell)
+    return _read_sampling(base, trial, run, cell)
 
 
 def _cohort(row: ProgramEvidenceRow) -> _Cohort | None:
     registration, identity = row.registration, row.identity
     if (
         row.status != "observed"
+        or row.reason_code is not None
         or registration is None
         or identity is None
         or identity.metric_hash is None
@@ -474,7 +530,6 @@ def _cohort(row: ProgramEvidenceRow) -> _Cohort | None:
         registration.population,
         registration.observation_window,
         identity.metric_hash,
-        row.sampling_population,
     )
 
 
@@ -514,18 +569,9 @@ def _compare_replication(
     original: ProgramEvidenceRow,
     replication: ProgramEvidenceRow,
     declared_at: datetime,
+    registered_at: datetime,
 ) -> ReplicationResult:
-    status: Literal[
-        "reversed",
-        "sign_change_only",
-        "no_sign_change",
-        "original_not_in_expected_direction",
-        "original_not_available_at_declaration",
-        "unavailable",
-        "source_mismatch",
-        "not_comparable",
-        "shared_group",
-    ]
+    status: _ReplicationStatus
     if (
         original.status != "observed"
         or replication.status != "observed"
@@ -540,10 +586,16 @@ def _compare_replication(
         for time in (original.captured_at, original.pinned_at, original.available_at)
     ):
         status = "original_not_available_at_declaration"
+    elif replication.captured_at is None:
+        status = "unavailable"
+    elif replication.captured_at.astimezone(UTC) < registered_at.astimezone(UTC):
+        status = "replication_captured_before_registration"
     elif not _matches_replication(
         declaration, original.identity, replication.identity, replication.registration
     ):
         status = "source_mismatch"
+    elif original.reason_code is not None or replication.reason_code is not None:
+        status = "unavailable"
     elif _cohort(original) != _cohort(replication):
         status = "not_comparable"
     elif original.registration.independence_group == replication.registration.independence_group:
@@ -551,12 +603,7 @@ def _compare_replication(
     else:
         expected = declaration.expected_sign
         opposite = "negative" if expected == "positive" else "positive"
-        if (
-            original.has_qualified_inference
-            and replication.has_qualified_inference
-            and original.direction == expected
-            and replication.direction == opposite
-        ):
+        if original.direction == expected and replication.direction == opposite:
             status = "reversed"
         elif original.point_sign == "unavailable" or replication.point_sign == "unavailable":
             status = "unavailable"
@@ -627,7 +674,7 @@ def _replication_results(
                 replication=replication,
             )
         results[key] = _compare_replication(
-            declaration, by_id[original], by_id[replication], available
+            declaration, by_id[original], by_id[replication], available, target.registered_at
         )
     return tuple(
         sorted(

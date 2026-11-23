@@ -49,12 +49,24 @@ print(report.decisions.n_win, report.decisions.n_launched)
 print(report.n_observed, report.n_missing_evidence, report.n_invalid_evidence)
 for result in report.rows:
     if result.status == "observed":
-        print(result.experiment_id, result.direction, result.interval_width)
+        print(result.experiment_id, result.direction, result.interval_width, result.reason)
     else:
         print(result.experiment_id, result.status, result.reason)
 ```
 
-The report keeps declared wins, losses, inconclusive decisions, stops, and missing decisions separate from measured results and launches. Its evidence rows use additive differences for the originally assigned population. Check each interval's width, confidence level, reference distribution, and original multiple-testing status. An unavailable interval has no width, not a width of zero. The report keeps the saved bounds rather than constructing a new interval from the standard error. A positive point with an interval spanning zero has a positive point sign but an inconclusive direction.
+The report keeps declared decisions and launches separate from measured
+results. It uses the original additive estimates and bounds, not an interval
+recomputed from the standard error. A positive point with an interval spanning
+zero has a positive sign but an inconclusive direction.
+
+If the original assignment balance check failed or the estimate covers only
+part of the assigned population, the report keeps the measured interval but
+does not use it to support a direction for assigned units. Read the row's
+`reason` and `assignment_integrity`. An unavailable interval has no width, not
+zero width. To show why a run was missing at a cutoff, record the reason in a
+dated `TrialAvailability`; an undated corpus note doesn't establish when it
+was known. `has_covariance` requires both covariance in the corpus and a
+paired-evidence pin in the original saved run.
 
 ## Distinguish opposite directions from a reversal
 
@@ -63,6 +75,9 @@ Opposite directions among comparable experiments are descriptive, even when the 
 The original result must already have been available and its archive pinned
 when you declared the comparison. If not, the report shows
 `original_not_available_at_declaration`, not a reversal.
+If the replication was captured before it was registered, the report shows
+`replication_captured_before_registration`. The measured results stay visible,
+but the comparison does not count as a prospective reversal.
 
 A reversal requires the original interval to support the declared sign and the replication interval to support the opposite sign, for the same metric definition, population, and measurement window in distinct independence groups. If only the points change sign, the report says `sign_change_only`. If the comparison was not declared in time, it says `no_prior_declaration`. A missing result or shared independence group is not evidence of no reversal. Each reported comparison keeps both original rows so you can inspect the intervals.
 

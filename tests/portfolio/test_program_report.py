@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, tzinfo
 from math import sqrt
 from typing import TYPE_CHECKING, Literal
+from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 import pyarrow as pa
@@ -13,6 +14,7 @@ import pytest
 
 from increment import AnalysisPlan, Randomized, from_frame, run
 from increment.errors import CodedError
+from increment.frame import MetricSpec
 from increment.portfolio import (
     DeploymentEvent,
     EvidenceCorpus,
@@ -36,16 +38,28 @@ _REGISTERED = datetime(2025, 1, 1, tzinfo=UTC)
 _T_975_DF_2 = 4.302652729749464
 
 
-def _saved(store: ParquetResultsStore, eid: str, effect: float, se: float) -> Run:
-    # Two units per arm, equal arm variances; Welch has exactly two degrees of freedom.
+def _saved(
+    store: ParquetResultsStore,
+    eid: str,
+    effect: float,
+    se: float,
+    *,
+    captured_at: datetime = _REGISTERED + 7 * _DAY,
+    counts: tuple[int, int] = (2, 2),
+    skip: bool = False,
+    missing_treatment: int = 0,
+    second_metric: bool = False,
+) -> Run:
+    nc, nt = counts
     spread = se / sqrt(2)
-    frame = pa.table(
-        {
-            "unit": ["c0", "c1", "t0", "t1"],
-            "arm": ["control", "control", "treatment", "treatment"],
-            "orders": [10 - spread, 10 + spread, 10 + effect - spread, 10 + effect + spread],
-        }
-    )
+    orders: list[float | None] = [10 + (-1) ** i * spread for i in range(nc)] + [
+        None if i < missing_treatment else 10 + effect + (-1) ** i * spread for i in range(nt)
+    ]
+    data = {"unit": list(range(nc + nt)), "arm": ["control"] * nc + ["treatment"] * nt}
+    frame = pa.table({**data, "orders": orders, **({"visits": orders} if second_metric else {})})
+    metrics = [MetricSpec(name="orders", type="mean", missing="skip" if skip else "error")]
+    if second_metric:
+        metrics.append(MetricSpec(name="visits", type="mean"))
     experiment, reader = from_frame(
         frame,
         shape="summary",
@@ -56,11 +70,17 @@ def _saved(store: ParquetResultsStore, eid: str, effect: float, se: float) -> Ru
             allocation={"control": 0.5, "treatment": 0.5},
             allocation_scheme="independent",
         ),
-        metrics={"orders": "mean"},
+        metrics=metrics,
         plan=AnalysisPlan(primary="orders"),
         experiment_id=eid,
     )
-    with reader:
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz: tzinfo | None = None) -> datetime:
+            return captured_at.astimezone(tz)
+
+    with reader, patch("increment._run.datetime", new=Clock):
         saved = run(experiment, reader, run_id="terminal", results_store=store).run
     assert isinstance(saved, Run)
     return store.open_run(eid, saved.analysis_spec_hash, "terminal").run
@@ -183,10 +203,20 @@ def test_identical_decisions_do_not_imply_equal_precision_or_independent_reversa
         _experiment(ids[2], stopped=True),
         _experiment(ids[3]),
     )
-    saved = [original_run, _saved(store, ids[1], -1, width / _T_975_DF_2)]
+    saved = [
+        original_run,
+        _saved(store, ids[1], -1, width / _T_975_DF_2, captured_at=roster[1].registered_at + _DAY),
+    ]
     trials = tuple(_trial(r.experiment_id, r, group="reused" if shared else None) for r in saved)
     corpus = EvidenceCorpus(trials=(*trials, _trial(ids[2])), selection="outcome_independent")
-    archives = tuple(_archive(r) for r in saved)
+    archives = (
+        *(_archive(r) for r in saved),
+        TrialAvailability(
+            experiment_id=ids[2],
+            available_at=roster[2].registered_at + 2 * _DAY,
+            unavailable_reason="assignment cancelled",
+        ),
+    )
     cutoff = max(archives[1].available_at, roster[1].registered_at + 2 * _DAY) + _DAY
 
     def summarize(
@@ -263,6 +293,119 @@ def test_identical_decisions_do_not_imply_equal_precision_or_independent_reversa
         not_comparable = summarize(comparison, source=source)
         assert not not_comparable.has_independent_opposite_directions
         assert not_comparable.replications[0].status == "not_comparable"
+
+
+@pytest.mark.integration
+def test_replication_captured_before_registration_is_not_prospective(tmp_path: Path) -> None:
+    store = ParquetResultsStore(tmp_path)
+    original = _saved(store, "original", 2, 0.1)
+    archive = _archive(original)
+    replicate = _saved(store, "replicate", -2, 0.1, captured_at=archive.available_at + _DAY)
+    trials = (_trial("original", original), _trial("replicate", replicate))
+    report = summarize_program(
+        [
+            _experiment("original"),
+            _experiment("replicate", registered=replicate.captured_at + _DAY),
+        ],
+        EvidenceCorpus(trials=trials, selection="outcome_independent"),
+        cutoff=replicate.committed_at + 3 * _DAY,
+        archives=[archive, _archive(replicate)],
+        metric="orders",
+        replications=[
+            ReplicationComparison(
+                original_experiment_id="original",
+                original_cell_hash=trials[0].effects[0].identity.hash(),
+                replication_experiment_id="replicate",
+                replication_metric="orders",
+                replication_control="control",
+                replication_treatment="treatment",
+                expected_sign="positive",
+                available_at=archive.available_at,
+            )
+        ],
+    )
+    (comparison,) = report.replications
+    assert comparison.original.direction == "positive"
+    assert comparison.replication.direction == "negative"
+    assert comparison.status == "replication_captured_before_registration"
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("counts", "missing", "direction", "reason"),
+    [
+        ((8, 8), 0, "negative", None),
+        ((8, 8), 4, "unavailable", "incomplete_assigned_outcomes"),
+        ((96, 8), 0, "unavailable", "assignment_integrity_failed"),
+    ],
+)
+def test_program_direction_requires_comparable_assigned_outcomes(
+    tmp_path: Path, counts: tuple[int, int], missing: int, direction: str, reason: str | None
+) -> None:
+    store = ParquetResultsStore(tmp_path)
+    original = _saved(store, "original", 2, 0.1, counts=(4, 4), skip=True)
+    replicate = _saved(
+        store, "replicate", -2, 0.1, counts=counts, skip=True, missing_treatment=missing
+    )
+    trials = (_trial("original", original), _trial("replicate", replicate))
+    report = summarize_program(
+        [_experiment("original"), _experiment("replicate")],
+        EvidenceCorpus(trials=trials, selection="outcome_independent"),
+        cutoff=replicate.committed_at + 2 * _DAY,
+        archives=[_archive(original), _archive(replicate)],
+        metric="orders",
+    )
+    measured = next(row for row in report.rows if row.experiment_id == "replicate")
+    assert measured.estimate == pytest.approx(-2)
+    assert measured.upper is not None and measured.upper < 0
+    assert measured.direction == direction and measured.reason_code == reason
+    assert report.has_independent_opposite_directions is (reason is None)
+
+
+@pytest.mark.integration
+def test_corpus_covariance_is_not_present_in_an_unpinned_native_run(tmp_path: Path) -> None:
+    saved = _saved(
+        ParquetResultsStore(tmp_path), "checkout", 2, 0.1, counts=(4, 4), second_metric=True
+    )
+    ordinary = _trial("checkout", saved)
+    error = next(effect.standard_error for effect in ordinary.effects if effect.standard_error)
+    trial = TrialEvidence.model_validate(
+        {
+            **ordinary.model_dump(),
+            "paired_metrics": ("orders", "visits"),
+            "paired_arms": ("treatment",),
+            "paired_counts": (("control", 4), ("treatment", 4)),
+            "covariance": ((error**2, 0), (0, error**2)),
+        }
+    )
+    archive = _archive(saved)
+    report = summarize_program(
+        [_experiment("checkout")],
+        EvidenceCorpus(trials=(trial,), selection="outcome_independent"),
+        cutoff=archive.available_at + _DAY,
+        archives=[archive],
+        metric="orders",
+    )
+    assert report.rows[0].direction == "positive"
+    assert report.n_with_covariance == 0
+
+
+def test_undated_corpus_unavailability_is_not_visible_before_dated_archive():
+    roster = [_experiment("cancelled")]
+    outcome = TrialAvailability(
+        experiment_id="cancelled",
+        available_at=_REGISTERED + 3 * _DAY,
+        unavailable_reason="assignment cancelled",
+    )
+    corpus = EvidenceCorpus(trials=(_trial("cancelled"),), selection="outcome_independent")
+    before = summarize_program(
+        roster, corpus, cutoff=outcome.available_at, archives=[outcome], metric="orders"
+    )
+    assert before.rows[0].reason_code == "archive_not_available"
+    after = summarize_program(
+        roster, corpus, cutoff=outcome.available_at + _DAY, archives=[outcome], metric="orders"
+    )
+    assert after.rows[0].reason == "assignment cancelled"
 
 
 @pytest.mark.integration
