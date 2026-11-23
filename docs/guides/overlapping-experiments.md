@@ -10,7 +10,7 @@ From the repository root, run the synthetic checkout-and-promotion example:
 uv run python examples/overlap.py tests/fixtures/overlap/sdk_config.json
 ```
 
-Launching both clears the preset criteria, with an estimated gain of **2 orders per account** versus launching neither. Adding B after A is already on estimates a **loss of 2 orders per account**, but that result is inconclusive. A second example with three accounts reports `insufficient_evidence`. Neither example uses customer data.
+Launching both clears the preset criteria and gains about **2 orders per account** versus launching neither. Adding B when A is already on does not meet the benefit criterion: the estimated effect is **−2 orders per account** and the adjusted interval lies below zero. A second example with three accounts reports `insufficient_evidence`. Both examples use synthetic data.
 
 The result labels `00`, `10`, `01`, and `11` mean neither treatment, A only, B only, and both.
 
@@ -51,6 +51,11 @@ Register the metric and comparison pairs that can drive decisions before looking
 - `not_met`: The required results were available, but at least one did not pass. This does not necessarily mean harm.
 - `insufficient_evidence`: A required result was unavailable or had too little data, or delivery disagreed with assignment. If delivery disagreed, estimates still describe what happened under the original assignments, not what a rollout as planned would do.
 - `not_requested`: No primary claim was registered for launching both.
+
+Check `delivery_counts` separately. If there were no delivery events in a covered
+window, the result still estimates the effect of assignment. It does not show
+that treatment was delivered as planned. An input with unverified delivery
+coverage cannot stand in for that covered, empty log.
 
 A benefit passes when the whole interval favors treatment. For a guardrail where lower is better, the upper bound must be below the allowed increase. Where higher is better, the lower bound must be above the negative of the allowed decrease. A bound exactly on the threshold is inconclusive.
 

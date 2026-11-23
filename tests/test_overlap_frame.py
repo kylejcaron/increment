@@ -386,13 +386,19 @@ def test_deliveries_change_only_diagnostics_and_cannot_predate_start(external):
         "delivered_at": plan.start,
     }
     logs["deliveries"].extend(
-        [event, {**event, "event_id": "two"}, {**event, "event_id": "wrong", "revision": "old"}]
+        [
+            event,
+            {**event, "event_id": "two"},
+            {**event, "event_id": "wrong", "revision": "old"},
+            {**event, "event_id": "other-experiment", "experiment": "unregistered"},
+            {**event, "event_id": "unrelated", "target": "elsewhere", "experiment": "unregistered"},
+        ]
     )
     result = _capture(plan, capture, logs)
     assert baseline.cells == result.cells
     row = result.delivery_counts[2]
-    assert (row.n_without_delivery, row.n_matching, row.n_inconsistent) == (0, 2, 1)
-    logs["deliveries"][-1]["delivered_at"] -= timedelta(microseconds=1)
+    assert (row.n_without_delivery, row.n_matching, row.n_inconsistent) == (0, 2, 2)
+    logs["deliveries"][2]["delivered_at"] -= timedelta(microseconds=1)
     with pytest.raises(CodedError) as error:
         _capture(plan, capture, logs)
     _expect(
@@ -542,6 +548,20 @@ def test_centered_offset_matches_exact_rationals_under_order_and_backend(externa
     )
     binary = arrow.cells[5]
     assert (binary.n_success, binary.anchor, binary.mean_delta, binary.m2) == (2, 0, 0.5, 1)
+
+
+def test_frame_refuses_a_signed_mean_lost_by_minimum_anchor_rounding(external):
+    plan, capture, logs, _ = external
+    logs["outcomes"][0]["value"] = -1e16
+    for i, value in enumerate((1e16, 1.0, 0.0)):
+        unit = f"cancellation-{i}"
+        logs["roster"].append({**logs["roster"][0], "unit_id": unit})
+        logs["decisions"].extend({**row, "unit_id": unit} for row in logs["decisions"][:2])
+        logs["outcomes"].append({**logs["outcomes"][0], "unit_id": unit, "value": value})
+    with pytest.raises(CodedError) as error:
+        _capture(plan, capture, logs)
+    assert error.value.code == "overlap.numeric.range"
+    assert error.value.context["quantity"] == "mean_delta"
 
 
 def test_nanosecond_frame_cannot_round_ambiguous_chronology(external):
