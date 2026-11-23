@@ -103,33 +103,106 @@ for JSON, frames, exports and trusted pickle.
 
 ## Historical evidence: predict the next true effect
 
-Use a prior for the **next experiment's true effect**, not uncertainty in the
-historical pooled mean or a future noisy estimate. More studies can locate
-the pooled mean precisely without removing variation among experiments.
-
-For example, suppose the historical mean's posterior is exactly
-$N(0.02, 0.01^2)$, between-experiment SD is known to be 0.10, and a new
-exchangeable true effect varies independently and Normally around that mean:
+Use comparable past experiments to learn a prior for the next experiment's
+true effect. Pass each experiment's original estimate and its sampling
+standard error, not an estimate already adjusted by another prior.
 
 ```python
-import math
-from increment.estimators import Normal, RelativeLiftPrior
+from increment.historical_prior import ExperimentEffect, fit_treatment_effect_prior
 
-next_effect_prior = RelativeLiftPrior(distribution=Normal(mu=0.02, sigma=math.hypot(0.01, 0.10)))
+history = [
+    ExperimentEffect("north", estimate=-0.03, standard_error=0.018),
+    ExperimentEffect("south", estimate=0.04, standard_error=0.035),
+    ExperimentEffect("west", estimate=0.105, standard_error=0.08),
+]
+prior = fit_treatment_effect_prior(history, prior_scale=0.12)
+before = prior.summarize(threshold=0.025)
+after = prior.update(ExperimentEffect("east", 0.07, 0.025), threshold=0.025)
 ```
 
-Its SD is about 10.05%, not 1%. Do not add the next experiment's sampling SE
-to this prior: that noise belongs in the likelihood. Unknown heterogeneity
-requires integrating over its uncertainty; the result is generally neither
-a single Normal nor a Student-t. Increment does not fit or automatically
-convert a historical model for you.
+With effects expressed as fractional lift, the model puts about 39% probability
+on a true lift above 2.5% before seeing `east`, and 93% after. Both results also
+report a 90% credible interval by default. `update` leaves the prior unchanged;
+it does not change an Increment readout, its confidence interval, or its decision.
 
-Check that historical studies match the metric, denominator, analysis unit,
-scale, follow-up window, population and intervention. Preserve treatment/control
-orientation: reversing a relative ratio is not generally a sign flip.
-Account for shared data and selection, reporting or stopping biases.
-Never reuse current outcomes in both the historical prior and likelihood.
-See the [predictive-distribution comparison and full checklist](../reference/bayesian-results.md#historical-evidence-predict-the-next-true-effect).
+Choose `prior_scale` before looking at outcomes. It describes the plausible
+size of the average effect and of the variation between experiments, in the
+same units as the estimates. There is no minimum beyond one experiment and no
+holdout requirement. With little history, check how much the answer changes
+under other plausible scales.
+
+The default assumes true effects are Normally distributed around a common
+average. If unusually large gains or losses are more plausible in your
+setting, compare with `effect_distribution="student_t"`:
+
+```python
+heavy_tailed_prior = fit_treatment_effect_prior(
+    history, prior_scale=0.12, effect_distribution="student_t"
+)
+heavy_tailed_after = heavy_tailed_prior.update(
+    ExperimentEffect("east", 0.07, 0.025), threshold=0.025
+)
+```
+
+This changes the distribution of true effects, not how the model uses
+sampling errors. The Student-t has four fixed degrees of freedom; the
+historical data do not have to tell the model how heavy the tails are.
+
+Include losses and inconclusive results, not just wins. Use independent studies
+with the same metric, effect units, and arm direction, drawn from a setting where
+you expect effects to vary in the same way. The API rejects repeated experiment
+IDs, but it cannot verify comparability, shared data, or how the history was
+selected. See the [model and comparability checklist](../reference/bayesian-results.md#historical-evidence-predict-the-next-true-effect).
+
+### Check a frozen prior on later experiments
+
+Use this optional workflow if you want evidence that a learned Normal prior
+predicts later experiment results better than a benchmark you declared in
+advance. It is not a prerequisite for fitting or updating the Normal or
+Student-t priors above.
+
+1. Register independent, comparable training and validation cohorts with
+   `Cohort` and `History`, and name the eventual target. Use `PriorHeader`
+   to declare a zero-centered `Baseline`, the direction of improvement,
+   and the threshold that defines a win.
+2. Before the validation experiments start, call `fit_prior(header, training_runs)`.
+   Save the returned `identity` with the original declarations and run receipts.
+   A `PinnedRun` uses the manifest hash and availability time recorded in your
+   archive, not a hash and timestamp reconstructed now from an unverified run.
+3. When the validation results are available, and before the target starts,
+   call `evaluate_prior` with the frozen candidate, the validation receipts,
+   the saved `expected_identity`, and `evaluated_at`.
+4. If `qualified` is true, save the evaluation's `identity`. Use it as
+   `expected_identity` in `update_prior`, along with the registered target's
+   final unadjusted run receipt and `updated_at`. Otherwise use
+   `retained_baseline` and read `failures`; results that do not qualify do
+   not become zero probabilities.
+
+This check currently supports native fixed-horizon, two-arm differences
+in means with independent equal-probability assignment, 400 units total
+(at least 160 in either arm), no prior-adjusted results, and a recorded
+pre-enrollment basis for independent, equal-variance Normal outcomes.
+It checks receipt consistency and time order, not whether the archive or
+scientific assumptions are trustworthy.
+
+The check uses at least five training experiments and at least 30 validation
+experiments. These are evaluation floors, not sufficient sample sizes.
+The exact 90% confidence interval for coverage of the 90% **noisy-readout**
+interval must lie inside 85–95%. The one-sided 95% bootstrap lower bound
+for the mean paired log-score gain over the benchmark must also be positive.
+Even with ideal observed coverage, the coverage check cannot pass with fewer
+than 110 validation experiments. At 110, 100 covered readouts give an exact
+90% confidence interval of approximately 85.07–94.98%. Neither this check nor
+its sample sizes are required to fit a historical prior.
+
+To describe the already observed training cohort without claiming future
+calibration, call `frozen.historical_win_counts()` before or after evaluation.
+`probabilities[k]` is the model-based probability that exactly `k` training
+experiments truly cleared the threshold. Its weighted sum over `k` is the
+expected number of historical wins. This is neither the count of statistically
+significant results nor the chance a new experiment wins. A missing fit gives
+`None`, not zero wins. The reported Monte Carlo error describes simulation
+precision, not uncertainty about how many experiments truly won.
 
 ### Student-t spread and transformed historical models
 

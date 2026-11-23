@@ -423,6 +423,96 @@ def _definitions_file_binding(con: Any, filename: str, text: str, experiment_nam
     return _track_cleanup(bound, directory.cleanup)
 
 
+def build_replication_source(path: str, experiment_id: str, *, shift: float) -> Bound:
+    """Build the ordinary mean on matched unit totals and independently named cohorts."""
+    import yaml
+
+    allocation = {"control": 0.5, "treatment": 0.5}
+    design = Randomized(
+        control_group="control",
+        allocation=allocation,
+        allocation_scheme="independent",
+    )
+    plan = AnalysisPlan(primary="revenue")
+    rows = ds.event_rows(n_per_arm=200)
+    for row in rows:
+        row["user_id"] = f"{experiment_id}-{row['user_id']}"
+        if row["event"] == "exposure":
+            row["experiment_id"] = experiment_id
+        if row["event"] == "purchase" and row["user_id"].rsplit("-", 1)[1].startswith("t"):
+            row["revenue"] += shift
+
+    con = ds.duckdb_connection(rows)
+    if path in {"from_definitions", "from_unit_day_artifact"}:
+        definitions = ds.definitions_dict(plan=plan, allocation=allocation)
+        definitions["metrics"] = definitions["metrics"][:1]
+        definitions["experiments"][0].update(
+            name=experiment_id,
+            allocation_scheme="independent",
+            n_pre_periods=0,
+        )
+        try:
+            native = _definitions_file_binding(
+                con,
+                "replication.yaml",
+                yaml.safe_dump(definitions),
+                experiment_id,
+            )
+        except BaseException:
+            con.disconnect()
+            raise
+        if path == "from_unit_day_artifact":
+            return _publish_and_adopt(con, native, kinds=("assignment_counts",))
+        return _track_connection(native, con)
+
+    try:
+        summary = ds.unit_summary_frame(con)
+    finally:
+        con.disconnect()
+    spec = MetricSpec(name="revenue", type="mean", preferred_direction="increase", missing="zero")
+    if path == "from_unit_panel":
+        return builders.from_frame(
+            ds.unit_panel_frame(summary),
+            shape="panel",
+            unit="user_id",
+            group="variant",
+            date="date",
+            experiment_id=experiment_id,
+            design=design,
+            metrics=[spec],
+            plan=plan,
+        )
+    native = builders.from_frame(
+        summary,
+        shape="summary",
+        unit="user_id",
+        group="variant",
+        experiment_id=experiment_id,
+        design=design,
+        metrics=[spec],
+        plan=plan,
+    )
+    if path == "from_unit_summary":
+        return native
+    try:
+        if path != "from_moments":
+            raise ValueError(f"Unexpected replication parity path {path}")
+        with tempfile.TemporaryDirectory() as td:
+            saved = Path(td) / "replication.parquet"
+            workflows.export_moments(*native, saved)
+            moments = pq.read_table(saved).to_pylist()
+        metric = MetricSpec(name="revenue", type="mean", preferred_direction="increase")
+        return builders.from_moments(
+            moments,
+            experiment_id=experiment_id,
+            design=design,
+            metrics=[metric],
+            plan=plan,
+        )
+    finally:
+        _close_parity_binding(native)
+
+
 def _triggered_day_axis_cases() -> tuple[ParityCase, ...]:
     """Definition/artifact parity for all four triggered day-axis readouts."""
     base_rows = ds.event_rows(n_per_arm=12)

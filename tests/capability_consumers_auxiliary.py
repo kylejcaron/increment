@@ -13,6 +13,7 @@ from tests.capability_contracts import (
     OutcomeKind,
     ParityDeclaration,
 )
+from tests.parity_harness.matrix import REPLICATION_INGRESSES, REPLICATION_SWITCHBACK_REFUSAL
 
 
 def _expectation(
@@ -1693,6 +1694,43 @@ CONSUMER_CONTRACTS: tuple[ConsumerContract, ...] = (
                 codes=("readout.margin.breakout",),
                 reason="Shifted encouragement hypotheses have no supported segment construction.",
                 stage="read",
+            ),
+        ),
+    ),
+    ConsumerContract(
+        "replication_synthesis",
+        tuple(
+            _expectation(
+                ingress,
+                "capture() → synthesize()",
+                ingress,
+                "independent fixed-horizon assigned mean comparisons with the required assignment checks",
+                "supported",
+                "tests.test_synthesis::test_replication_ingress_parity_matches_standalone_replay",
+                stage="capture",
+            )
+            for ingress in REPLICATION_INGRESSES
+        )
+        + (
+            _expectation(
+                "switchback_refused",
+                "capture()",
+                "from_switchback_panel",
+                "the matching terminal result is a switchback contrast",
+                "refused",
+                "tests.test_synthesis::test_switchback_terminal_comparison_refuses_replication_capture",
+                codes=(REPLICATION_SWITCHBACK_REFUSAL,),
+                reason="This workflow requires individually randomized fixed-horizon comparisons.",
+                stage="capture",
+            ),
+            _expectation(
+                "record_replay",
+                "Replication.from_json() → synthesize()",
+                "standalone",
+                "saved records preserve the selected comparison, sampling uncertainty and exact qualifications",
+                "supported",
+                "tests.test_synthesis::test_replication_ingress_parity_matches_standalone_replay",
+                stage="replay",
             ),
         ),
     ),

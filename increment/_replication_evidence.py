@@ -1,0 +1,686 @@
+"""Freeze comparable terminal sampling evidence without reopening a source."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from datetime import UTC
+from math import isfinite
+from typing import TYPE_CHECKING, Annotated, Literal, Self, cast
+
+from pydantic import AwareDatetime, Field, ValidationError, field_validator, model_validator
+
+from increment._canonical import canonical_json_bytes, canonical_json_loads
+from increment.declarations import IntegrityResult, PopulationRoster, _ReadoutModel, thaw
+from increment.errors import (
+    CapabilityError,
+    InvalidRequestError,
+    RefusalSpec,
+    WireFormatError,
+    refuse,
+)
+from increment.estimation.advisory import ReadoutAdvisory
+from increment.kernel.contracts import CellIdentity
+
+if TYPE_CHECKING:
+    from increment.estimation.readout_types import CellRecord, ReadoutMetadata, SourceReadoutScope
+    from increment.estimation.results import LiftEstimate
+    from increment.result_envelope import AnalysisEnvelope, ResultCell
+
+Scale = Literal["difference", "log_ratio"]
+Reference = Literal["normal", "t"]
+Model = Literal["common", "exchangeable"]
+_Text = Annotated[str, Field(min_length=1)]
+_Count = Annotated[int, Field(ge=0, strict=True)]
+
+_IDENTITY = RefusalSpec(
+    "synthesis.identity_conflict",
+    InvalidRequestError,
+    template="Cannot bind replication {experiment_id}: {reason}.",
+)
+_TARGET = RefusalSpec(
+    "synthesis.target_mismatch",
+    InvalidRequestError,
+    template="Replication {experiment_id} does not match the declared comparison: {reason}.",
+)
+_DEPENDENT = RefusalSpec(
+    "synthesis.dependent",
+    CapabilityError,
+    template="Independent replication is not established for {experiment_id}: {reason}.",
+)
+_SELECTION = RefusalSpec(
+    "synthesis.outcome_selected",
+    CapabilityError,
+    template="Choose the replication roster without using results; selection is {selection}.",
+)
+_UNSUPPORTED = RefusalSpec(
+    "synthesis.unsupported_evidence",
+    CapabilityError,
+    template="Replication {experiment_id} is not a supported terminal comparison: {reason}.",
+)
+_PAIR = RefusalSpec(
+    "synthesis.invalid_sampling_pair",
+    InvalidRequestError,
+    template="Invalid {scale} sampling evidence for {experiment_id}: {reason}.",
+)
+_WIRE = RefusalSpec(
+    "synthesis.invalid_wire",
+    WireFormatError,
+    template="Cannot read the saved {record}: {reason}.",
+)
+
+
+class _WireRecord(_ReadoutModel):
+    schema_version: Literal[1] = 1
+
+    def to_json(self) -> str:
+        """Encode this record as canonical JSON."""
+        return canonical_json_bytes(self.model_dump(mode="json")).decode()
+
+    @classmethod
+    def from_json(cls, payload: str) -> Self:
+        """Read and validate a saved version-one record."""
+        try:
+            value = canonical_json_loads(payload)
+            if not isinstance(value, Mapping) or type(value.get("schema_version")) is not int:
+                refuse(_WIRE, record=cls.__name__, reason="missing or invalid schema_version")
+            return cls.model_validate_json(canonical_json_bytes(value), strict=True)
+        except (CapabilityError, InvalidRequestError) as exc:
+            if exc.code.startswith("synthesis."):
+                raise
+            refuse(_WIRE, record=cls.__name__, reason=exc.code)
+        except (TypeError, ValueError) as exc:
+            if isinstance(exc, WireFormatError):
+                raise
+            reason = exc.errors()[0]["type"] if isinstance(exc, ValidationError) else str(exc)
+            refuse(_WIRE, record=cls.__name__, reason=reason)
+
+
+class Member(_WireRecord):
+    """A prespecified experiment, contrast and outcome in a replication roster."""
+
+    experiment_id: _Text
+    metric: _Text
+    treatment: _Text
+    control: _Text
+    setting: _Text
+    independence_group: _Text
+    protocol_id: _Text
+    intervention: _Text
+    comparator: _Text
+    metric_definition: _Text
+    metric_unit: _Text
+    observation_window: _Text
+    randomization_unit: _Text
+    fixed_terminal: bool
+    independent_units: bool
+    untransformed: bool
+    finite_variance: bool | None = None
+    positive_ratio_scale: bool | None = None
+    planned_n_control: _Count | None = None
+    planned_n_treat: _Count | None = None
+    expected_source_snapshot_id: _Text | None = None
+    enrollment_start: AwareDatetime | None = None
+    evidence_available_at: AwareDatetime | None = None
+    intervention_class: _Text | None = None
+
+    @model_validator(mode="after")
+    def _validate_member(self) -> Self:
+        if self.treatment == self.control:
+            refuse(_TARGET, experiment_id=self.experiment_id, reason="same treatment and control")
+        if (
+            self.enrollment_start is not None
+            and self.evidence_available_at is not None
+            and self.evidence_available_at.astimezone(UTC) < self.enrollment_start.astimezone(UTC)
+        ):
+            refuse(_TARGET, experiment_id=self.experiment_id, reason="readout precedes enrollment")
+        return self
+
+
+class ReplicationSet(_WireRecord):
+    """The frozen target, assumptions and complete list of replications."""
+
+    members: tuple[Member, ...]
+    model: Model
+    scale: Scale
+    target_settings: _Text
+    inclusion_rule: _Text
+    selection: Literal["outcome_independent", "outcome_selected", "unknown"]
+    dependence: Literal["independent", "dependent", "unknown"]
+    independence_basis: _Text
+    model_rationale: _Text
+    setting_effects: Literal["approximately_normal", "unspecified"] = "unspecified"
+    setting_effects_rationale: _Text | None = None
+    new_setting_independent_draw: bool = False
+
+    @model_validator(mode="after")
+    def _validate_roster(self) -> Self:
+        members = tuple(sorted(self.members, key=lambda member: member.experiment_id.encode()))
+        seen: set[str] = set()
+        for member in members:
+            if member.experiment_id in seen:
+                refuse(
+                    _IDENTITY, experiment_id=member.experiment_id, reason="duplicate roster slot"
+                )
+            seen.add(member.experiment_id)
+        if (
+            self.model == "common"
+            and (self.setting_effects != "unspecified" or self.new_setting_independent_draw)
+        ) or (
+            self.setting_effects == "approximately_normal" and not self.setting_effects_rationale
+        ):
+            refuse(_TARGET, experiment_id="roster", reason="incompatible setting assumptions")
+        object.__setattr__(self, "members", members)
+        return self
+
+
+class EvidenceReason(_ReadoutModel):
+    code: _Text
+    context: Mapping[str, object] = Field(default_factory=dict)
+
+
+class _TerminalBinding(_ReadoutModel):
+    identity: CellIdentity
+    run_id: _Text
+    execution_identity_hash: _Text
+    created_at: AwareDatetime
+    package_version: _Text
+    source_reference: str | None = None
+    source_content_digest: _Text | None = None
+    artifact_manifest_sha256: _Text | None = None
+    artifact_relation_digests: tuple[tuple[str, str], ...] = ()
+    assigned_roster: PopulationRoster
+
+    @field_validator("identity", mode="before")
+    @classmethod
+    def _restore_native_identity(cls, value: object) -> object:
+        if isinstance(value, Mapping):
+            identity = CellIdentity.from_payload(cast(Mapping[str, object], value))
+            if canonical_json_bytes(value) != canonical_json_bytes(identity.canonical_payload()):
+                refuse(_WIRE, record="terminal identity", reason="noncanonical fields")
+            return identity
+        return value
+
+
+class Replication(_WireRecord):
+    """One slot's retained terminal sampling evidence or an explicit absence."""
+
+    member: Member
+    scale: Scale
+    binding: _TerminalBinding | None = None
+    status: Literal["available", "unavailable", "missing"]
+    reason: EvidenceReason | None = None
+    y: float | None = None
+    se: float | None = None
+    reference: Reference | None = None
+    reference_df: float | None = None
+    n_control: _Count | None = None
+    n_treat: _Count | None = None
+    integrity: IntegrityResult | None = None
+    advisories: tuple[ReadoutAdvisory, ...] = ()
+
+    @classmethod
+    def missing(cls, member: Member, *, scale: Scale, reason: str) -> Replication:
+        """Represent a roster member with no archived terminal readout."""
+        return cls(member=member, scale=scale, status="missing", reason=EvidenceReason(code=reason))
+
+    @model_validator(mode="after")
+    def _validate_record(self) -> Self:
+        member = self.member
+        if self.status == "available":
+            if (
+                self.y is None
+                or not isfinite(self.y)
+                or self.se is None
+                or not isfinite(self.se)
+                or self.se <= 0
+                or self.reference is None
+                or self.reason is not None
+                or (self.reference == "t") != (self.reference_df is not None)
+                or (
+                    self.reference_df is not None
+                    and (not isfinite(self.reference_df) or self.reference_df <= 0)
+                )
+            ):
+                refuse(
+                    _PAIR,
+                    experiment_id=member.experiment_id,
+                    scale=self.scale,
+                    reason="expected a finite estimate, positive SE and matching reference",
+                )
+        elif self.reason is None or any(
+            value is not None for value in (self.y, self.se, self.reference, self.reference_df)
+        ):
+            refuse(
+                _PAIR,
+                experiment_id=member.experiment_id,
+                scale=self.scale,
+                reason="unavailable sampling evidence needs a reason and null numbers",
+            )
+        if self.binding is None:
+            if (
+                self.status == "available"
+                or self.integrity is not None
+                or self.advisories
+                or any(value is not None for value in (self.n_control, self.n_treat))
+            ):
+                refuse(
+                    _IDENTITY, experiment_id=member.experiment_id, reason="missing terminal binding"
+                )
+        elif self.status == "missing":
+            refuse(
+                _IDENTITY, experiment_id=member.experiment_id, reason="missing slot has a binding"
+            )
+        else:
+            _check_identity(member, self.binding.identity)
+            _check_assigned_roster(member, self.binding.assigned_roster)
+            if self.binding.identity.source_content_digest not in (
+                None,
+                self.binding.source_content_digest,
+            ):
+                refuse(
+                    _IDENTITY,
+                    experiment_id=member.experiment_id,
+                    reason="conflicting source digest",
+                )
+            _check_protocol(member)
+            _check_integrity(member, self.integrity)
+        return self
+
+
+def _check_protocol(member: Member) -> None:
+    if not (member.fixed_terminal and member.independent_units and member.untransformed):
+        refuse(
+            _UNSUPPORTED,
+            experiment_id=member.experiment_id,
+            reason="requires independent randomized units, one fixed look and no transforms",
+        )
+
+
+def _eligible_identity(identity: CellIdentity) -> bool:
+    key = identity.key
+    scope = identity.scope
+    return (
+        key.kind == "arm"
+        and key.estimand == "itt"
+        and key.analysis_population == "assigned"
+        and key.method_role == "decision"
+        and key.inference == "fixed"
+        and key.ds is None
+        and identity.estimator_id == "randomized.unadjusted"
+        and identity.trigger_name is None
+        and scope is not None
+        and scope.view == "run"
+        and scope.grain == "total"
+        and scope.through_day is None
+        and scope.population == "assigned"
+        and not scope.segment
+    )
+
+
+def _check_identity(member: Member, identity: CellIdentity) -> None:
+    if (
+        (identity.experiment_id, identity.key.metric, identity.key.group_id)
+        != (member.experiment_id, member.metric, member.treatment)
+        or (
+            member.expected_source_snapshot_id is not None
+            and identity.source_snapshot_id != member.expected_source_snapshot_id
+        )
+        or not all((identity.source_snapshot_id, identity.analysis_spec_hash, identity.metric_hash))
+    ):
+        refuse(_IDENTITY, experiment_id=member.experiment_id, reason="terminal identity mismatch")
+    if not _eligible_identity(identity):
+        refuse(
+            _UNSUPPORTED,
+            experiment_id=member.experiment_id,
+            reason="requires a whole-window assigned unadjusted decision estimate",
+        )
+
+
+def _check_integrity(member: Member, integrity: IntegrityResult | None) -> None:
+    if integrity is None:
+        return
+    if integrity.analysis_population != "assigned":
+        refuse(_IDENTITY, experiment_id=member.experiment_id, reason="wrong integrity population")
+    if integrity.status in {"unsupported_assignment", "not_applicable"} or (
+        integrity.randomization_grain not in {None, "unit"}
+        or integrity.context.get("allocation_scheme") not in (None, "independent")
+    ):
+        refuse(
+            _UNSUPPORTED,
+            experiment_id=member.experiment_id,
+            reason="recorded assignment is not independently randomized by unit",
+        )
+
+
+def _select(member: Member, envelope: AnalysisEnvelope) -> ResultCell:
+    candidates = [
+        cell
+        for cell in envelope.cells
+        if cell.identity.experiment_id in (member.experiment_id, None)
+        and cell.identity.key.metric == member.metric
+        and (cell.identity.key.group_id or cell.identity.key.treatment_group) == member.treatment
+    ]
+    eligible = [
+        cell
+        for cell in candidates
+        if cell.row_kind == "lift_estimate" and _eligible_identity(cell.identity)
+    ]
+    if len(eligible) == 1:
+        return eligible[0]
+    if not eligible and len(candidates) == 1:
+        (cell,) = candidates
+        if cell.row_kind == "lift_estimate" and (
+            cell.identity.scope is None or cell.identity.estimator_id is None
+        ):
+            return cell
+        refuse(
+            _UNSUPPORTED,
+            experiment_id=member.experiment_id,
+            reason="requires a whole-window assigned unadjusted decision estimate",
+        )
+    refuse(
+        _IDENTITY,
+        experiment_id=member.experiment_id,
+        reason="expected exactly one matching terminal cell",
+    )
+
+
+def _check_assigned_roster(member: Member, roster: PopulationRoster) -> None:
+    if roster.analysis_population != "assigned" or roster.control_group != member.control:
+        refuse(
+            _TARGET,
+            experiment_id=member.experiment_id,
+            reason="assigned control does not match the protocol",
+        )
+    if set(roster.arms) != {member.control, member.treatment}:
+        refuse(
+            _UNSUPPORTED, experiment_id=member.experiment_id, reason="requires a two-arm comparison"
+        )
+
+
+def _source_records(
+    member: Member,
+    cell: ResultCell,
+    metadata: ReadoutMetadata,
+    snapshot: str,
+) -> tuple[SourceReadoutScope, CellRecord, PopulationRoster, IntegrityResult | None]:
+    eid = member.experiment_id
+    key = cell.identity.key
+    source = metadata.scope.by_source.get(snapshot)
+    records = [
+        record
+        for record in metadata.cells
+        if record.source_snapshot_id == snapshot and record.cell == key
+    ]
+    if source is None or key not in source.decision_cells or len(records) != 1:
+        refuse(_IDENTITY, experiment_id=eid, reason="cell has no unique matching source record")
+    rosters = [roster for roster in source.rosters if roster.analysis_population == "assigned"]
+    if len(rosters) != 1:
+        refuse(_IDENTITY, experiment_id=eid, reason="no unique assigned roster")
+    (roster,) = rosters
+    _check_assigned_roster(member, roster)
+    checks = [item for item in source.integrity if item.analysis_population == "assigned"]
+    if len(checks) > 1 or source.source_snapshot_id != snapshot:
+        refuse(_IDENTITY, experiment_id=eid, reason="conflicting source or assigned integrity")
+    integrity = checks[0] if checks else None
+    _check_integrity(member, integrity)
+    return source, records[0], roster, integrity
+
+
+_INCOMPLETE_ASSIGNED_OUTCOMES = "synthesis.incomplete_assigned_outcomes"
+
+
+def _has_incomplete_outcomes(
+    member: Member,
+    counts: tuple[int | None, int | None],
+    integrity: IntegrityResult | None,
+) -> bool:
+    if integrity is None or integrity.observed is None:
+        return False
+    return any(
+        analyzed is not None and enrolled != analyzed
+        for arm, analyzed in zip((member.control, member.treatment), counts, strict=True)
+        if (enrolled := integrity.observed.get(arm)) is not None
+    )
+
+
+def _sampling(
+    member: Member, row: LiftEstimate, scale: Scale, integrity: IntegrityResult | None
+) -> dict[str, object]:
+    if row.metric_type != "mean" or any(
+        value is not None
+        for value in (
+            row.n_clusters,
+            row.dof,
+            row.winsor_lower_percentile,
+            row.winsor_upper_percentile,
+            row.winsor_lower_bound,
+            row.winsor_upper_bound,
+            row.confidence_set,
+            row.sequential_result,
+        )
+    ):
+        refuse(
+            _UNSUPPORTED,
+            experiment_id=member.experiment_id,
+            reason="requires an ordinary mean without clustering or winsorization",
+        )
+    if scale == "difference":
+        y, se, reference, df = (
+            row.abs_diff,
+            row.abs_se,
+            row.abs_reference_kind,
+            row.abs_reference_df,
+        )
+        why = "additive_sampling_not_retained"
+    else:
+        lift = row.lift if row.relative_confidence_set is None and row.scale == "log" else None
+        y, se = (lift.log_mean, lift.log_se) if lift is not None else (None, None)
+        reference, df = row.reference_kind, row.reference_df
+        why = row.relative_unavailable_reason or "log_sampling_not_retained"
+    counts = {"n_control": row.n_control, "n_treat": row.n_treat}
+    if _has_incomplete_outcomes(member, (row.n_control, row.n_treat), integrity):
+        assert integrity is not None and integrity.observed is not None
+        return {
+            **counts,
+            "status": "unavailable",
+            "reason": EvidenceReason(
+                code=_INCOMPLETE_ASSIGNED_OUTCOMES,
+                context={"experiment_id": member.experiment_id, "assigned": integrity.observed},
+            ),
+        }
+    if y is None or se is None or reference not in {"normal", "t"}:
+        return {
+            **counts,
+            "status": "unavailable",
+            "reason": EvidenceReason(
+                code=row.failure_code or "results.component.unavailable",
+                context=thaw(row.failure_context) if row.failure_context else {"reason": why},
+            ),
+        }
+    return {
+        **counts,
+        "status": "available",
+        "y": y,
+        "se": se,
+        "reference": reference,
+        "reference_df": df,
+    }
+
+
+def capture(member: Member, envelope: AnalysisEnvelope, *, scale: Scale) -> Replication:
+    """Freeze a registered comparison from a retained terminal run envelope."""
+    _check_protocol(member)
+    cell = _select(member, envelope)
+    identity, provenance = cell.identity, cell.provenance
+    snapshot, metadata = cell.source_snapshot_id, envelope.metadata
+    if (
+        member.expected_source_snapshot_id is not None
+        and snapshot != member.expected_source_snapshot_id
+    ):
+        refuse(_IDENTITY, experiment_id=member.experiment_id, reason="source pin mismatch")
+    if metadata is None or not all(
+        (
+            snapshot,
+            identity.source_snapshot_id,
+            identity.experiment_id,
+            identity.analysis_spec_hash,
+            identity.metric_hash,
+            identity.estimator_id,
+            identity.scope,
+            provenance.run_id,
+            provenance.execution_identity_hash,
+            provenance.package_version,
+        )
+    ):
+        return Replication(
+            member=member,
+            scale=scale,
+            status="unavailable",
+            reason=EvidenceReason(
+                code="results.component.unavailable",
+                context={"reason": "terminal_provenance_not_retained"},
+            ),
+        )
+    assert snapshot is not None and provenance.run_id and provenance.execution_identity_hash
+    _check_identity(member, identity)
+    source, record, roster, integrity = _source_records(member, cell, metadata, snapshot)
+    digests = {
+        digest
+        for digest in (
+            identity.source_content_digest,
+            provenance.source_content_digest,
+            record.source_content_digest,
+        )
+        if digest is not None
+    }
+    if (
+        identity.source_snapshot_id != snapshot
+        or len(digests) > 1
+        or metadata.run_id not in (None, provenance.run_id)
+        or metadata.analysis_spec_hash not in (None, identity.analysis_spec_hash)
+    ):
+        refuse(
+            _IDENTITY, experiment_id=member.experiment_id, reason="conflicting terminal provenance"
+        )
+    binding = _TerminalBinding(
+        identity=identity,
+        run_id=provenance.run_id,
+        execution_identity_hash=provenance.execution_identity_hash,
+        created_at=provenance.created_at,
+        package_version=provenance.package_version,
+        source_reference=source.source if isinstance(source.source, str) else None,
+        source_content_digest=next(iter(digests), None),
+        artifact_manifest_sha256=provenance.artifact_manifest_sha256,
+        artifact_relation_digests=provenance.artifact_relation_digests,
+        assigned_roster=roster,
+    )
+    status, state = cell.components["sampling"]
+    if record.failure is not None:
+        fields: dict[str, object] = {
+            "status": "unavailable",
+            "reason": EvidenceReason(
+                code=record.failure.code,
+                context=thaw(record.failure.context),
+            ),
+        }
+    elif status.state == "unavailable" or state is None:
+        fields = {
+            "status": "unavailable",
+            "reason": EvidenceReason(
+                code=status.code or "results.component.unavailable",
+                context=thaw(status.context),
+            ),
+        }
+    else:
+        row = cell.retained_row()
+        if row.source_snapshot_id != snapshot or type(identity.key).from_row(row) != identity.key:
+            refuse(
+                _IDENTITY,
+                experiment_id=member.experiment_id,
+                reason="retained sampling cell mismatch",
+            )
+        fields = _sampling(member, row, scale, integrity)
+    return Replication.model_validate(
+        {
+            "member": member,
+            "scale": scale,
+            "binding": binding,
+            "integrity": integrity,
+            "advisories": record.advisories,
+            **fields,
+        }
+    )
+
+
+def admit(roster: ReplicationSet, records: Sequence[Replication]) -> tuple[Replication, ...]:
+    """Validate the complete outcome-blind roster and return records in slot order."""
+    if roster.selection != "outcome_independent":
+        refuse(_SELECTION, selection=roster.selection)
+    if roster.dependence != "independent":
+        refuse(_DEPENDENT, experiment_id="roster", reason=roster.dependence)
+    registered = {member.experiment_id: member for member in roster.members}
+    _check_roster_targets(roster)
+    by_id: dict[str, Replication] = {}
+    runs: set[tuple[str, str]] = set()
+    cells: set[tuple[str, str, str]] = set()
+    for record in records:
+        eid = record.member.experiment_id
+        if eid not in registered or eid in by_id:
+            refuse(_IDENTITY, experiment_id=eid, reason="duplicate or unregistered experiment")
+        if record.member != registered[eid] or record.scale != roster.scale:
+            refuse(
+                _TARGET, experiment_id=eid, reason="record does not match the frozen roster slot"
+            )
+        if (binding := record.binding) is not None:
+            identity = binding.identity
+            run = (binding.run_id, binding.execution_identity_hash)
+            cell = (
+                cast(str, identity.source_snapshot_id),
+                cast(str, identity.metric_hash),
+                identity.key.model_dump_json(),
+            )
+            if run in runs or cell in cells:
+                refuse(
+                    _IDENTITY,
+                    experiment_id=eid,
+                    reason="terminal run or sampling cell already used",
+                )
+            runs.add(run)
+            cells.add(cell)
+        by_id[eid] = record
+    for member in roster.members:
+        if member.experiment_id not in by_id:
+            refuse(
+                _IDENTITY,
+                experiment_id=member.experiment_id,
+                reason="no record; represent a missing run explicitly",
+            )
+    return tuple(by_id[member.experiment_id] for member in roster.members)
+
+
+def _check_roster_targets(roster: ReplicationSet) -> None:
+    groups: set[str] = set()
+    targets: set[tuple[str, ...]] = set()
+    for member in roster.members:
+        eid = member.experiment_id
+        _check_protocol(member)
+        if member.independence_group in groups:
+            refuse(_DEPENDENT, experiment_id=eid, reason="shared independence group")
+        groups.add(member.independence_group)
+        targets.add(
+            (
+                member.intervention,
+                member.comparator,
+                member.metric_definition,
+                member.metric_unit,
+                member.observation_window,
+                member.randomization_unit,
+            )
+        )
+        if len(targets) > 1:
+            refuse(
+                _TARGET,
+                experiment_id=eid,
+                reason="incompatible intervention, metric, window or unit",
+            )

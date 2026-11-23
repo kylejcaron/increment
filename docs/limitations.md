@@ -1867,9 +1867,24 @@ or an unsupported source is a coded refusal, never a fallback to the assigned po
 
 ## Meta-analysis
 
+### Replication intervals are approximate
+
+Repeating an experiment does not establish that studies are independent or
+that they represent a new setting. Synthesis depends on an outcome-blind
+roster and comparable, independently randomized comparisons. The mean
+across comparable settings is not the effect of deploying to a particular
+mix of users. Do not count segments or repeated looks as independent studies.
+
+A prediction interval also needs a model for how true effects vary across
+settings and an independent new draw from those settings. Native sampling
+standard errors are estimated. The intervals have
+[measured coverage](reference/validation-evidence.md#ev-replication-synthesis)
+in named designs, not finite-sample coverage for arbitrary outcomes or a
+guarantee for a specific future market.
+
 ### Meta-analysis can be anticonservative at small K
 
-Pooled intervals use a DerSimonian–Laird heterogeneity estimate with an unmodified
+Pooled intervals for segments use a DerSimonian–Laird heterogeneity estimate with an unmodified
 Hartung–Knapp–Sidik–Jonkman adjustment. In the tested design the HKSJ interval covers
 93.7–95.2% at nominal 95% for every K from 2 to 12, against 80.0% at K = 2 for the plug-in
 interval. For segment-specific inference prefer the marginalized segment intervals, which

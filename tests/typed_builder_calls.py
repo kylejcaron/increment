@@ -20,9 +20,18 @@ from increment.artifacts import SourceSnapshotEvidence
 from increment.estimators import MixturePrior, Normal, RelativeLiftPrior, StudentTPrior
 from increment.frame import IntoDataFrame
 from increment.query.artifact_contract import ArtifactStore
+from increment.results import AnalysisEnvelope
 from increment.semantics.artifact import ArtifactContext, UnitDayArtifactRef
 from increment.semantics.unit_cycle import UnitCycleReference
 from increment.switchback import SwitchbackAssignment
+from increment.synthesis import (
+    Member,
+    Replication,
+    ReplicationSet,
+    SynthesisResult,
+    capture,
+    synthesize,
+)
 
 
 def frame_calls(frame: IntoDataFrame, design: Randomized, plan: AnalysisPlan) -> None:
@@ -169,3 +178,16 @@ def relative_prior_calls(frame: IntoDataFrame) -> None:
             control="control",
             metrics=[MetricSpec(name="value", prior=RelativeLiftPrior(distribution=distribution))],
         )
+
+
+def synthesis_calls(
+    roster: ReplicationSet, envelopes: Mapping[str, AnalysisEnvelope]
+) -> tuple[float | None, float | None, float | None]:
+    records: list[Replication] = []
+    for member in roster.members:
+        slot: Member = member
+        record = capture(slot, envelopes[slot.experiment_id], scale=roster.scale)
+        records.append(Replication.from_json(record.to_json()))
+    result: SynthesisResult = synthesize(roster, records)
+    replayed = SynthesisResult.from_json(result.to_json())
+    return replayed.mean.point, replayed.mean.lower, replayed.prediction.lower

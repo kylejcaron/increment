@@ -464,6 +464,35 @@ AnalysisEnvelope: Save and reopen a run's result cells for rendering.
 ResultCell: Save and reopen one result's identity, outcome and supported operations.
 ReadoutResults: Reopen a saved readout collection.
 
+[increment.historical_prior]
+ExperimentEffect: Supply one experiment's raw estimate and sampling standard error.
+fit_treatment_effect_prior: Learn a prior from comparable past experiments.
+HistoricalPrior: Summarize a learned prior or update it with a new experiment.
+EffectSummary: Read an interval and a probability for the new experiment's true effect.
+Baseline: Declare the benchmark effect distribution before training begins.
+Cohort: Register a set of comparable experiments and its registration date.
+History: Declare which experiments train, validate, and use a frozen prior.
+PinnedRun: Supply a saved run with its archived manifest hash and availability time.
+SamplingBasis: Record the pre-enrollment basis for the sampling assumptions.
+PriorHeader: Declare the benchmark, target, and definition of a win.
+FrozenPrior: Keep the original prior identity and summarize possible historical win counts.
+PriorEvaluation: Read how the frozen prior performed on later experiments.
+HoldoutStatistics: Read uncertainty in coverage and predictive score improvement.
+PriorPrediction: Compare the chance of a future win with the distribution of historical wins.
+PriorUpdate: Read the target experiment's true-effect win probability or why it is unavailable.
+WinCounts: Read the probability of each number of true historical wins.
+fit_prior: Freeze a historical prior from archived native results.
+evaluate_prior: Check a frozen prior on later experiments against the benchmark.
+update_prior: Apply a qualified prior to its registered target.
+
+[increment.synthesis]
+Member: Register one experiment and the comparison to use.
+ReplicationSet: Freeze which experiments to combine and what their mean represents.
+Replication: Save one experiment's sampling estimate or why it is missing.
+SynthesisResult: Read and replay a combined effect and the influence of each experiment.
+capture: Save one registered comparison from a terminal experiment run.
+synthesize: Combine comparable experiments without dropping unavailable results.
+
 [increment.simulate]
 true_policy_value: Compute a policy's exact value under a simulated reward law.
 EvalResult: Read a synthetic A/B evaluation's recovered effects and coverage.

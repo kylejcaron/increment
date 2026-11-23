@@ -59,7 +59,7 @@ effect_delta: Effect size used in unit-cycle planning.
 effects: Original result from one experiment run.
 fit: Fitted adjustment evidence used to improve treatment-effect precision.
 encouragement_uptake: Uptake declaration for an encouragement study.
-envelope: Declared design envelope for planning.
+envelope: Declared design for planning or the retained result cells of a run.
 estimands: Requested causal estimands.
 experiments: Registered experiments for the program report.
 estimate: One estimate row to evaluate.
@@ -92,6 +92,7 @@ kind: Kind or category of the requested value.
 manifest: Artifact manifest describing source contents.
 max_workers: Maximum parallel workers to use.
 model: Declared inference model or the original trained prediction bundle.
+member: The registered experiment and comparison to capture.
 n: Sample size or number of units.
 n_folds: Number of folds for honest validation.
 n_groups: Number of groups to evaluate.
@@ -117,7 +118,7 @@ procedure: Statistical procedure used for planning.
 predictions: Frozen predictions for the assigned units.
 positions: Maximum number of candidates that the registered ranking displays.
 queries: Recorded displays and first eligible clicks, one per independent query unit.
-records: Sequential observation records.
+records: Observations for sequential inference or saved results for synthesis.
 ref: Artifact reference.
 reference: Reference policy or reference values.
 refresh_of: Generation that a refreshed artifact replaces.
@@ -128,6 +129,8 @@ request: Portable request describing desired evidence.
 reveal_cursor: Position of the next sequential reveal.
 role: Semantic role of an artifact relation or metric.
 rollout_cost: Cost used to compare rollout recommendations.
+roster: Prespecified experiment list and comparison assumptions.
+scale: Units in which to combine the experiment estimates.
 row: Single relation row.
 provider: Source supplying typed statistical evidence.
 rows: Collection of rows.

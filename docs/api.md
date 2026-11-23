@@ -208,6 +208,19 @@ values.
   [comparing effects across experiments](guides/portfolio-tradeoffs.md#compare-effects-across-experiments).
 - Additive effects for unadjusted mean outcomes preserve small differences at
   large common offsets by subtracting centered arm summaries before rounding.
+- `increment.synthesis` combines independent repeats of a fixed-horizon
+  randomized experiment. It saves each comparison's original sampling
+  estimate, reports how the combined estimate changes when one experiment
+  is left out, and keeps missing results visible.
+  [Combine replications](guides/replication-synthesis.md).
+
+- `increment.historical_prior` learns an effect prior from past estimates and
+  their standard errors and updates it with a new experiment's estimate.
+  Choose Normal or heavy-tailed Student-t true effects. The
+  [prior guide](guides/priors-and-decisions.md#historical-evidence-predict-the-next-true-effect)
+  shows the workflow and explains when experiments are comparable.
+  The optional archived-run workflow checks a frozen Normal prior on later
+  experiments and estimates the number of true wins in its training cohort.
 
 - `increment.estimators.RelativeLiftPrior` explicitly declares a Normal,
   zero-centered Student-t, or Normal-mixture distribution on fractional
@@ -1750,6 +1763,73 @@ originally assigned unit, not a return on investment.
 ::: increment.portfolio.ImpactProtocol
 
 ::: increment.portfolio.ImpactReport
+## Replication synthesis (`increment.synthesis`)
+
+Use [the replication guide](guides/replication-synthesis.md) to combine
+independent final comparisons. This is a consumer of results, not another
+way to load data.
+
+::: increment.synthesis.Member
+
+::: increment.synthesis.ReplicationSet
+
+::: increment.synthesis.Replication
+
+::: increment.synthesis.capture
+
+::: increment.synthesis.synthesize
+
+::: increment.synthesis.SynthesisResult
+
+## Historical treatment-effect priors (`increment.historical_prior`)
+
+Learn a prior from comparable completed experiments and apply it to a new
+estimate. This works on estimates and standard errors, not warehouse data
+or an experiment's decision rules.
+
+::: increment.historical_prior.ExperimentEffect
+
+::: increment.historical_prior.fit_treatment_effect_prior
+
+::: increment.historical_prior.HistoricalPrior
+
+::: increment.historical_prior.EffectSummary
+
+### Optional validation on later experiments
+
+Use archived native results to check a frozen Normal prior against a
+benchmark. This workflow is separate from `fit_treatment_effect_prior`.
+See [when to use it and which experiments qualify](guides/priors-and-decisions.md#check-a-frozen-prior-on-later-experiments).
+
+::: increment.historical_prior.Baseline
+
+::: increment.historical_prior.Cohort
+
+::: increment.historical_prior.History
+
+::: increment.historical_prior.PinnedRun
+
+::: increment.historical_prior.SamplingBasis
+
+::: increment.historical_prior.PriorHeader
+
+::: increment.historical_prior.fit_prior
+
+::: increment.historical_prior.FrozenPrior
+
+::: increment.historical_prior.evaluate_prior
+
+::: increment.historical_prior.PriorEvaluation
+
+::: increment.historical_prior.HoldoutStatistics
+
+::: increment.historical_prior.PriorPrediction
+
+::: increment.historical_prior.WinCounts
+
+::: increment.historical_prior.update_prior
+
+::: increment.historical_prior.PriorUpdate
 
 ## Results (`increment.results`)
 

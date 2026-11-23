@@ -3,6 +3,8 @@
 Use one breakout readout to ask whether segment effects differ and whether
 segment-level rollout looks worthwhile. Do not combine estimates from
 different runs: the consumers would silently merge their analyses.
+For repeats of the same change in separate experiments, use
+[replication synthesis](replication-synthesis.md) instead.
 
 For individual targeting rather than segment summaries, use the
 [separate targeting route](#categorical-adjustment-in-individual-targeting).

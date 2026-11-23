@@ -32,11 +32,13 @@ PROMISED_NAMESPACES = {
     "increment.estimators",
     "increment.evidence",
     "increment.portfolio",
+    "increment.historical_prior",
     "increment.power",
     "increment.query",
     "increment.results",
     "increment.simulate",
     "increment.store",
+    "increment.synthesis",
     "increment.tables",
     "increment.workflows",
 }
@@ -611,7 +613,7 @@ def _frame_factory_functions(module: _ExportingModule) -> list[tuple[str, Functi
     return functions
 
 
-# Source operations that replaced the removed ``Analysis`` members.
+# Promised operations provided outside the package root.
 _SOURCE_OPERATIONS = {
     "estimators": (
         "estimate_cate",
@@ -623,6 +625,7 @@ _SOURCE_OPERATIONS = {
     "query": ("build_panel_for_metric", "panel_sql", "summary_sql"),
     "artifacts": ("artifact_context", "publish_unit_day_artifact"),
     "dashboard": ("prepare_dashboard", "load_explore"),
+    "synthesis": ("capture", "synthesize"),
 }
 
 

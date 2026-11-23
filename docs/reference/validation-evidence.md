@@ -14,6 +14,7 @@ mathematical guarantee.
 | Clopper–Pearson single-arm interval | [EV-CP-BINOM-TEST](#ev-cp-binom-test) |
 | Benjamini–Hochberg selection | [EV-BH-P-ADJUST](#ev-bh-p-adjust) |
 | Meta-analysis: DL, HKSJ and HT | [EV-META-DL-HKSJ-HT](#ev-meta-dl-hksj-ht) |
+| Independent replication synthesis | [EV-REPLICATION-SYNTHESIS](#ev-replication-synthesis) |
 | Quantile order-statistic bracket | [EV-QUANTILE-QBINOM](#ev-quantile-qbinom) |
 | DML, AIPW and IPTW aggregation | [EV-ADJ-DML-AIPW-IPTW](#ev-adj-dml-aipw-iptw) |
 | Marginal confounding bound | [EV-CONFOUNDING-MARGINAL](#ev-confounding-marginal) |
@@ -234,6 +235,62 @@ These records compare the named estimator and assumptions, not every use of the 
 **Committed digest and provenance:** `helper:tests/oracles/fixtures/meta_dl_hksj.json` `8eaa14439a24`, introduced in `94f4b6b` (2026-10-01)
 
 **One-time regeneration (2026-10-03, macOS arm64):** byte-identical
+
+
+### EV-REPLICATION-SYNTHESIS
+
+**Public workflow:** `increment.synthesis.capture` and `synthesize`. The
+separate segment estimator above is unchanged.
+
+**Independent arithmetic checks:** R 4.4.2 and metafor 4.8.0 for the common
+mean and Paule–Mandel variance; base R for the equal-experiment mean interval
+and independent analytic checks for prediction. See
+`tests/oracles/test_replication_oracle.py` and
+`tests/estimation/test_replication_prediction.py`.
+
+**Coverage:** Frozen seed `2026111903`; 400 design cells, 20,000
+replications per cell, and 900 primary checks. Each check uses a one-sided
+exact lower bound with family error 5%. The acceptance threshold was 0.94 for
+nominal 95% intervals. No primary cell had a missing or nonfinite candidate.
+The minimum lower bounds over the estimated-SE designs were:
+
+| Input scale | Common mean | Exchangeable mean | New true effect |
+|---|---:|---:|---:|
+| Mean difference | 0.939408 (withheld) | 0.941252 | 0.986825 |
+| Log ratio of two means | 0.940251 | 0.941727 | 0.987052 |
+
+The two additive common-effect failures were at zero heterogeneity: 18,917 of
+20,000 covered with 200 units per arm, 30 experiments and one fourfold-more
+precise study; 18,922 with 1,000 per arm, 10 experiments and one tenfold-more
+precise study. The gate requires 18,929. Neither result was rerun or excluded.
+The shared-effect point estimate remains available.
+
+**Scope and widths:** Known-variance Normal designs were also measured.
+Estimated-SE designs used additive Gaussian and positive lognormal outcomes,
+equal arm sizes, and independent Normal setting effects. The new-effect
+interval is deliberately conservative; in some two-study designs it is too
+wide to be useful. The empirical SD of the estimated mean and the fitted
+interval scale are reported separately. The adverse small-study comparison
+covered 81.61% with PM/modified Knapp–Hartung versus 99.825% with the
+equal-experiment interval. All 20,000 near-zero-denominator stress rosters
+lacked a complete set of usable log estimates. That stress panel does not
+qualify or disqualify a v1 interval.
+
+**Native paths:** Summary frame, panel frame, DuckDB definitions, unit-day
+artifact and moments retain equivalent estimates and returned intervals for
+matched independent experiments. Switchbacks answer a different question.
+Standalone replay preserves the saved comparison, not a fresh warehouse
+read. See `tests/test_synthesis.py` and the
+[capability table](capabilities-by-entry-point.md#what-runs-where).
+
+**Protocol and artifact:** `helper:calibration/protocols/replication_synthesis.md`;
+`helper:calibration/reports/replication_synthesis_v1.json.gz` (uncompressed SHA-256
+`77917e117327fabb81d393f632d582930797405efddc04c9072acc7cf5b93c1d`).
+Campaign candidate `9a2fc15f6a`; the archive records the unchanged primary
+receipt and a correction to the independently seeded near-zero stress case.
+Run `uv run python -m calibration.replication_synthesis --profile qualification --output <path>`
+to regenerate the measured cells. Environment: Python 3.15.2, NumPy 2.5.4
+and SciPy 1.18.1. Passing the gate is not exact coverage outside these designs.
 
 
 ### EV-QUANTILE-QBINOM

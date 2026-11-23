@@ -1,0 +1,431 @@
+"""Combine comparable terminal experiment results on a declared scale."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from typing import Annotated, Literal, Self
+
+from pydantic import Field, model_validator
+
+from increment._replication_evidence import (
+    _INCOMPLETE_ASSIGNED_OUTCOMES,
+    _WIRE,
+    EvidenceReason,
+    Member,
+    Replication,
+    ReplicationSet,
+    _has_incomplete_outcomes,
+    _WireRecord,
+    admit,
+    capture,
+)
+from increment.declarations import _ReadoutModel, thaw
+from increment.errors import InvalidRequestError, refuse
+from increment.estimation._tails import resolvable_expm1
+from increment.estimation.replication import MeanFit, fit_mean, leave_one_out
+from increment.estimation.replication_prediction import predict_new_effect
+
+__all__ = ["Member", "Replication", "ReplicationSet", "SynthesisResult", "capture", "synthesize"]
+
+_Finite = Annotated[float, Field(allow_inf_nan=False)]
+_Component = Literal["common", "exchangeable", "prediction"]
+# Frozen qualification of version one, not selected by outcomes or heterogeneity.
+_QUALIFIED_INTERVALS = frozenset(
+    {
+        ("difference", "exchangeable"),
+        ("difference", "prediction"),
+        ("log_ratio", "common"),
+        ("log_ratio", "exchangeable"),
+        ("log_ratio", "prediction"),
+    }
+)
+
+
+class _Mean(_ReadoutModel):
+    point: _Finite | None = None
+    se: _Finite | None = None
+    interval_scale: _Finite | None = None
+    lower: _Finite | None = None
+    upper: _Finite | None = None
+    interval_reason: EvidenceReason | None = None
+    display_point: _Finite | None = None
+    display_reason: EvidenceReason | None = None
+    display_lower: _Finite | None = None
+    display_upper: _Finite | None = None
+    display_interval_reason: EvidenceReason | None = None
+
+
+class _Heterogeneity(_ReadoutModel):
+    q: _Finite | None = None
+    q_p_value: _Finite | None = None
+    df: int | None = None
+    tau2: _Finite | None = None
+    tau: _Finite | None = None
+    reason: EvidenceReason | None = None
+
+
+class _Prediction(_ReadoutModel):
+    target: Literal["new_true_effect"] = "new_true_effect"
+    center: _Finite | None = None
+    lower: _Finite | None = None
+    upper: _Finite | None = None
+    interval_reason: EvidenceReason | None = None
+    variance_upper: _Finite | None = None
+    method: Literal["q_profile_bonferroni"] | None = None
+    display_lower: _Finite | None = None
+    display_upper: _Finite | None = None
+    display_interval_reason: EvidenceReason | None = None
+
+
+class _Study(_ReadoutModel):
+    experiment_id: str
+    weight: _Finite | None = None
+    omission_point: _Finite | None = None
+    omission_reason: EvidenceReason | None = None
+
+
+class SynthesisResult(_WireRecord):
+    """The combined effect, experiment spread and reasons for missing results."""
+
+    roster: ReplicationSet
+    records: tuple[Replication, ...]
+    k_declared: int
+    k_estimable: int
+    mean: _Mean
+    heterogeneity: _Heterogeneity
+    prediction: _Prediction
+    studies: tuple[_Study, ...]
+    qualifications: tuple[EvidenceReason, ...]
+    method: Literal["common_inverse_variance", "exchangeable_equal_weight"]
+    guarantee: Literal["descriptive", "approximate"] = "descriptive"
+    qualification_version: Literal["replication_v1"] = "replication_v1"
+    alpha: float = Field(default=0.05, ge=0.05, le=0.05)
+
+    @model_validator(mode="after")
+    def _validate_alignment(self) -> Self:
+        if (
+            self.records != admit(self.roster, self.records)
+            or self.k_declared != len(self.records)
+            or self.k_estimable != sum(record.y is not None for record in self.records)
+            or tuple(study.experiment_id for study in self.studies)
+            != tuple(record.member.experiment_id for record in self.records)
+            or self.method != _method(self.roster)
+        ):
+            refuse(_WIRE, record="synthesis result", reason="result and roster do not align")
+        _validate_intervals(self)
+        return self
+
+
+def _method(
+    roster: ReplicationSet,
+) -> Literal["common_inverse_variance", "exchangeable_equal_weight"]:
+    return "common_inverse_variance" if roster.model == "common" else "exchangeable_equal_weight"
+
+
+def _reason(label: str, **context: object) -> EvidenceReason:
+    return EvidenceReason(code=f"synthesis.{label}", context=context)
+
+
+def _valid_bounds(
+    lower: float | None,
+    upper: float | None,
+    point: float | None,
+    reason: EvidenceReason | None,
+) -> bool:
+    if reason is not None:
+        return lower is None and upper is None
+    return lower is not None and upper is not None and point is not None and lower < point < upper
+
+
+def _valid_display_bounds(interval: _Mean | _Prediction) -> bool:
+    lower, upper = interval.display_lower, interval.display_upper
+    reason = interval.display_interval_reason
+    if interval.lower is None:
+        return lower is None and upper is None and reason is None
+    if reason is not None:
+        return lower is None and upper is None
+    return lower is not None and upper is not None and lower <= upper
+
+
+def _validate_intervals(result: SynthesisResult) -> None:
+    mean, prediction = result.mean, result.prediction
+    have_mean, have_prediction = mean.lower is not None, prediction.lower is not None
+    approximate = have_mean or have_prediction
+    if (
+        not _valid_bounds(mean.lower, mean.upper, mean.point, mean.interval_reason)
+        or not _valid_bounds(
+            prediction.lower, prediction.upper, prediction.center, prediction.interval_reason
+        )
+        or not _valid_display_bounds(mean)
+        or not _valid_display_bounds(prediction)
+        or approximate != (result.guarantee == "approximate")
+        or have_prediction
+        != (prediction.method is not None and prediction.variance_upper is not None)
+        or (prediction.variance_upper is not None and prediction.variance_upper < 0)
+    ):
+        refuse(_WIRE, record="synthesis result", reason="inconsistent intervals")
+    if not approximate:
+        if (mean.point is not None or prediction.center is not None) and any(
+            _incomplete_outcomes(record) for record in result.records
+        ):
+            refuse(_WIRE, record="synthesis result", reason="assigned outcomes are incomplete")
+        return
+    checks = _integrity_qualifications(result.records) + _native_interval_reasons(result.records)
+    if (
+        _aggregate_reason(result.records) is not None
+        or (
+            have_mean
+            and _qualification_reason(result.roster, checks, result.roster.model) is not None
+        )
+        or (
+            have_prediction
+            and _qualification_reason(result.roster, checks, "prediction") is not None
+        )
+    ):
+        refuse(
+            _WIRE,
+            record="synthesis result",
+            reason="interval does not meet its recorded qualification",
+        )
+
+
+def _integrity_qualifications(records: Sequence[Replication]) -> tuple[EvidenceReason, ...]:
+    qualifications = []
+    for record in records:
+        if record.binding is None:
+            continue
+        eid = record.member.experiment_id
+        check = record.integrity
+        if check is None:
+            qualifications.append(_reason("assignment_integrity_missing", experiment_id=eid))
+        elif check.status != "not_rejected":
+            qualifications.append(
+                EvidenceReason(
+                    code=check.code or f"synthesis.assignment_integrity_{check.status.value}",
+                    context={
+                        "experiment_id": eid,
+                        "status": check.status.value,
+                        **thaw(check.context),
+                    },
+                )
+            )
+    return tuple(qualifications)
+
+
+def _incomplete_outcomes(record: Replication) -> bool:
+    return (
+        record.reason is not None and record.reason.code == _INCOMPLETE_ASSIGNED_OUTCOMES
+    ) or _has_incomplete_outcomes(
+        record.member, (record.n_control, record.n_treat), record.integrity
+    )
+
+
+def _aggregate_reason(records: Sequence[Replication]) -> EvidenceReason | None:
+    failed = tuple(
+        record.member.experiment_id
+        for record in records
+        if record.integrity is not None and record.integrity.status == "failed"
+    )
+    if failed:
+        return _reason("assignment_integrity_failed", experiment_ids=failed)
+    incomplete = tuple(
+        record.member.experiment_id for record in records if _incomplete_outcomes(record)
+    )
+    if incomplete:
+        return EvidenceReason(
+            code=_INCOMPLETE_ASSIGNED_OUTCOMES, context={"experiment_ids": incomplete}
+        )
+    if missing := tuple(record.member.experiment_id for record in records if record.y is None):
+        return _reason("incomplete_roster", experiment_ids=missing)
+    if len(records) < 2:
+        return _reason("too_few", experiments=len(records))
+    return None
+
+
+def _native_interval_reasons(records: Sequence[Replication]) -> tuple[EvidenceReason, ...]:
+    reasons = []
+    for record in records:
+        if record.y is None:
+            continue
+        member = record.member
+        tests = (
+            (
+                None in (member.planned_n_control, member.planned_n_treat),
+                "planned_arm_counts_missing",
+            ),
+            (
+                min(member.planned_n_control or 0, member.planned_n_treat or 0) < 200,
+                "planned_arm_below_200",
+            ),
+            (None in (record.n_control, record.n_treat), "observed_arm_counts_missing"),
+            (min(record.n_control or 0, record.n_treat or 0) < 200, "observed_arm_below_200"),
+            (member.finite_variance is not True, "finite_variance_not_declared"),
+            (
+                record.scale == "log_ratio" and member.positive_ratio_scale is not True,
+                "positive_ratio_scale_not_declared",
+            ),
+        )
+        if reason := next((label for failed, label in tests if failed), None):
+            reasons.append(
+                _reason("interval_not_qualified", reason=reason, experiment_id=member.experiment_id)
+            )
+    return tuple(reasons)
+
+
+def _qualification_reason(
+    roster: ReplicationSet,
+    qualifications: tuple[EvidenceReason, ...],
+    component: _Component,
+) -> EvidenceReason | None:
+    if not (2 <= len(roster.members) <= 30):
+        reason = "study_count_outside_2_to_30"
+    elif roster.model == "exchangeable" and roster.setting_effects != "approximately_normal":
+        reason = "setting_effect_distribution_unspecified"
+    elif component == "prediction" and (
+        roster.model != "exchangeable" or not roster.new_setting_independent_draw
+    ):
+        reason = "new_setting_not_an_independent_draw"
+    elif qualifications:
+        reason = "member_checks_not_met"
+    elif (roster.scale, component) not in _QUALIFIED_INTERVALS:
+        reason = "estimated_se_not_qualified"
+    else:
+        return None
+    return _reason("interval_not_qualified", reason=reason)
+
+
+def _display(
+    roster: ReplicationSet,
+    point: float,
+) -> tuple[float | None, EvidenceReason | None]:
+    if roster.scale == "difference":
+        return point, None
+    try:
+        return resolvable_expm1(point, what="fractional lift"), None
+    except InvalidRequestError:
+        return None, _reason("transformation_range", scale="fractional_lift")
+
+
+def _display_bounds(
+    roster: ReplicationSet,
+    lower: float | None,
+    upper: float | None,
+) -> tuple[float | None, float | None, EvidenceReason | None]:
+    if lower is None or upper is None:
+        return None, None, None
+    lo, lo_reason = _display(roster, lower)
+    hi, hi_reason = _display(roster, upper)
+    if lo_reason or hi_reason:
+        return None, None, lo_reason or hi_reason
+    return lo, hi, None
+
+
+def _mean_result(
+    roster: ReplicationSet,
+    fit: MeanFit,
+    qualifications: tuple[EvidenceReason, ...],
+) -> _Mean:
+    display, display_reason = _display(roster, fit.estimate)
+    interval_reason = _qualification_reason(roster, qualifications, roster.model)
+    if interval_reason is None and fit.interval_reason is not None:
+        interval_reason = _reason(fit.interval_reason)
+    lower, upper = (fit.lower, fit.upper) if interval_reason is None else (None, None)
+    display_lower, display_upper, display_interval_reason = _display_bounds(roster, lower, upper)
+    return _Mean(
+        point=fit.estimate,
+        se=fit.se,
+        interval_scale=fit.interval_scale,
+        lower=lower,
+        upper=upper,
+        interval_reason=interval_reason,
+        display_point=display,
+        display_reason=display_reason,
+        display_lower=display_lower,
+        display_upper=display_upper,
+        display_interval_reason=display_interval_reason,
+    )
+
+
+def _prediction(
+    roster: ReplicationSet,
+    effects: Sequence[float],
+    errors: Sequence[float],
+    center: float,
+    qualifications: tuple[EvidenceReason, ...],
+) -> _Prediction:
+    if roster.model == "common":
+        return _Prediction(interval_reason=_reason("not_applicable"))
+    reason = _qualification_reason(roster, qualifications, "prediction")
+    if reason is not None:
+        return _Prediction(center=center, interval_reason=reason)
+    fit = predict_new_effect(effects, errors)
+    if fit.reason is not None:
+        return _Prediction(center=fit.center, interval_reason=_reason(fit.reason))
+    display_lower, display_upper, display_interval_reason = _display_bounds(
+        roster, fit.lower, fit.upper
+    )
+    return _Prediction(
+        center=fit.center,
+        lower=fit.lower,
+        upper=fit.upper,
+        method=fit.method,
+        variance_upper=fit.variance_upper,
+        display_lower=display_lower,
+        display_upper=display_upper,
+        display_interval_reason=display_interval_reason,
+    )
+
+
+def synthesize(roster: ReplicationSet, records: Sequence[Replication]) -> SynthesisResult:
+    """Combine a complete roster without dropping missing or unfavorable experiments."""
+    ordered = admit(roster, records)
+    qualifications = _integrity_qualifications(ordered) + _native_interval_reasons(ordered)
+    blocked = _aggregate_reason(ordered)
+    if blocked is not None:
+        mean = _Mean(interval_reason=blocked)
+        heterogeneity = _Heterogeneity(reason=blocked)
+        prediction = _Prediction(
+            interval_reason=_reason("not_applicable") if roster.model == "common" else blocked,
+        )
+        studies = tuple(
+            _Study(experiment_id=r.member.experiment_id, omission_reason=blocked) for r in ordered
+        )
+    else:
+        pairs = [(r.y, r.se) for r in ordered if r.y is not None and r.se is not None]
+        effects, errors = zip(*pairs, strict=True)
+        fit = fit_mean(effects, errors, model=roster.model)
+        mean = _mean_result(roster, fit, qualifications)
+        prediction = _prediction(roster, effects, errors, fit.estimate, qualifications)
+        heterogeneity = _Heterogeneity(
+            q=fit.q,
+            q_p_value=fit.q_p_value,
+            df=fit.df,
+            tau2=fit.tau2,
+            tau=fit.tau,
+            reason=None if fit.heterogeneity_reason is None else _reason(fit.heterogeneity_reason),
+        )
+        omissions = leave_one_out(effects, errors, model=roster.model)
+        studies = tuple(
+            _Study(
+                experiment_id=r.member.experiment_id,
+                weight=weight,
+                omission_point=point,
+                omission_reason=_reason("too_few", experiments=1) if point is None else None,
+            )
+            for r, weight, point in zip(ordered, fit.weights, omissions, strict=True)
+        )
+    return SynthesisResult(
+        roster=roster,
+        records=ordered,
+        k_declared=len(ordered),
+        k_estimable=sum(r.y is not None for r in ordered),
+        mean=mean,
+        heterogeneity=heterogeneity,
+        prediction=prediction,
+        studies=studies,
+        qualifications=qualifications,
+        method=_method(roster),
+        guarantee="approximate"
+        if mean.lower is not None or prediction.lower is not None
+        else "descriptive",
+    )

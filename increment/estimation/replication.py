@@ -1,0 +1,257 @@
+"""Mean, spread and omission estimates for independent replications."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from functools import lru_cache
+from math import fsum, hypot, inf, isfinite, nextafter, sqrt, ulp
+from struct import Struct
+from sys import float_info
+from typing import Literal
+
+from scipy.special import gammaincc, ndtri
+
+from increment.errors import InvalidRequestError, RefusalSpec, refuse
+from increment.estimation._tails import student_t_isf
+
+_Model = Literal["common", "exchangeable"]
+_INVALID_FIT_INPUT = RefusalSpec(
+    "synthesis.invalid_fit_input",
+    InvalidRequestError,
+    template="Invalid replication fit input: {reason}.",
+)
+_NUMERIC_RANGE = RefusalSpec(
+    "synthesis.numeric_range",
+    InvalidRequestError,
+    template="The {component} is outside the supported numeric range.",
+)
+_NORMAL_975 = -float(ndtri(0.025))
+_FLOAT64 = Struct(">d")
+_UINT64 = Struct(">Q")
+
+
+@dataclass(frozen=True, slots=True)
+class MeanFit:
+    estimate: float
+    se: float | None
+    interval_scale: float | None
+    lower: float | None
+    upper: float | None
+    interval_reason: str | None
+    q: float | None
+    q_p_value: float | None
+    df: int
+    tau2: float | None
+    tau: float | None
+    heterogeneity_reason: str | None
+    weights: tuple[float, ...]
+
+
+def _validate(y: Sequence[float], se: Sequence[float]) -> None:
+    if len(y) != len(se) or len(y) < 2:
+        refuse(
+            _INVALID_FIT_INPUT,
+            reason="at least two paired estimates and standard errors are required",
+        )
+    if any(not isfinite(value) for value in y) or any(
+        not isfinite(error) or error <= 0.0 for error in se
+    ):
+        refuse(
+            _INVALID_FIT_INPUT,
+            reason="estimates must be finite and standard errors finite and positive",
+        )
+
+
+def _center(y: Sequence[float]) -> tuple[float, tuple[float, ...]]:
+    lo, hi = min(y), max(y)
+    span = hi - lo
+    midpoint = lo + span * 0.5 if isfinite(span) else lo * 0.5 + hi * 0.5
+    return midpoint, tuple(value - midpoint for value in y)
+
+
+def _precision_center(
+    y: Sequence[float],
+    se: Sequence[float],
+) -> tuple[float, tuple[float, ...]]:
+    # Center on the most precise estimate so a distant, noisy study cannot
+    # round nearby precise effects to the same number before weighting.
+    _, origin = min(zip(se, y, strict=True))
+    shifted = tuple(value - origin for value in y)
+    return (origin, shifted) if all(map(isfinite, shifted)) else _center(y)
+
+
+def _average(y: Sequence[float]) -> float:
+    try:
+        return fsum(y) / len(y)
+    except OverflowError:
+        return fsum(value / len(y) for value in y)
+
+
+def _scaled_difference(a: float, b: float, scale: float) -> float:
+    gap = a - b
+    return gap / scale if isfinite(gap) else a / scale - b / scale
+
+
+def _weighted(
+    shifted: Sequence[float],
+    errors: Sequence[float],
+) -> tuple[float, float, tuple[float, ...]]:
+    smallest = min(errors)
+    ratios = tuple(smallest / error for error in errors)
+    squares = tuple(ratio * ratio for ratio in ratios)
+    total = fsum(squares)
+    # Multiply the effect by each ratio first; its squared weight may underflow.
+    offset = fsum(
+        (value * ratio) * ratio / total for value, ratio in zip(shifted, ratios, strict=True)
+    )
+    return offset, smallest / sqrt(total), tuple(square / total for square in squares)
+
+
+def _q(shifted: Sequence[float], errors: Sequence[float], offset: float) -> float:
+    length = hypot(
+        *(
+            _scaled_difference(value, offset, error)
+            for value, error in zip(shifted, errors, strict=True)
+        )
+    )
+    return length * length
+
+
+def _q_at(shifted: Sequence[float], se: Sequence[float], variance: float) -> float:
+    tau = sqrt(variance)
+    errors = tuple(hypot(error, tau) for error in se)
+    offset, _, _ = _weighted(shifted, errors)
+    return _q(shifted, errors, offset)
+
+
+def _variance_upper(
+    shifted: Sequence[float], se: Sequence[float], critical: float, q0: float
+) -> float:
+    # Leave slack in the sign test for rounding in the residuals and the norm.
+    threshold = critical * (1.0 - 32.0 * float_info.epsilon)
+    if q0 <= threshold:
+        return 0.0
+    # Unweighted RSS / threshold is an upper bracket because Q(t) <= RSS / t.
+    avg = _average(shifted)
+    spread = hypot(*(_scaled_difference(value, avg, sqrt(threshold)) for value in shifted))
+    upper = min(float_info.max, nextafter(spread * spread, inf))
+    if _q_at(shifted, se, upper) > threshold:
+        upper = float_info.max
+        if _q_at(shifted, se, upper) > threshold:
+            refuse(_NUMERIC_RANGE, component="heterogeneity variance")
+    # Positive binary64 encodings are ordered as integers. This bisects both
+    # near-zero and extreme brackets in at most 63 steps without a scale cutoff.
+    low_bits = 0
+    high_bits = _UINT64.unpack(_FLOAT64.pack(upper))[0]
+    while high_bits - low_bits > 1:
+        mid_bits = (low_bits + high_bits) // 2
+        midpoint = _FLOAT64.unpack(_UINT64.pack(mid_bits))[0]
+        if _q_at(shifted, se, midpoint) <= threshold:
+            high_bits = mid_bits
+        else:
+            low_bits = mid_bits
+    return _FLOAT64.unpack(_UINT64.pack(high_bits))[0]
+
+
+def q_upper(y: Sequence[float], se: Sequence[float], *, critical: float) -> float:
+    """Return a nonnegative upper bracket for the crossing of Q in variance units."""
+    _validate(y, se)
+    if not isfinite(critical) or critical <= 0.0:
+        refuse(_INVALID_FIT_INPUT, reason="the Q threshold must be finite and positive")
+    _, shifted = _precision_center(y, se)
+    offset, _, _ = _weighted(shifted, se)
+    return _variance_upper(shifted, se, critical, _q(shifted, se, offset))
+
+
+@lru_cache(maxsize=64)
+def _t_975(df: int) -> float:
+    return student_t_isf(0.025, df)
+
+
+def _bounds(point: float, scale: float, critical: float) -> tuple[float | None, float | None]:
+    width = scale * critical
+    low, high = point - width, point + width
+    if width > 0.0:
+        if low == point:
+            low = nextafter(point, -inf)
+        if high == point:
+            high = nextafter(point, inf)
+    return (low, high) if isfinite(low) and isfinite(high) and width > 0.0 else (None, None)
+
+
+def fit_mean(y: Sequence[float], se: Sequence[float], *, model: _Model) -> MeanFit:
+    """Fit the requested mean; estimate between-experiment spread separately."""
+    _validate(y, se)
+    k = len(y)
+    df = k - 1
+    origin, shifted = _precision_center(y, se)
+    weighted_offset, weighted_se, weighted_weights = _weighted(shifted, se)
+    q0 = _q(shifted, se, weighted_offset)
+    tau2 = None
+    if model == "common":
+        point = fsum((origin, weighted_offset))
+        mean_se = interval_scale = weighted_se
+        weights = weighted_weights
+        critical = _NORMAL_975
+        heterogeneity_reason = "not_applicable"
+    else:
+        point = _average(y)
+        _, centered = _center(y)
+        offset = _average(centered)
+        denominator = sqrt(k) * sqrt(df)
+        mean_se = hypot(*(_scaled_difference(value, offset, denominator) for value in centered))
+        interval_scale = max(mean_se, hypot(*(value / k for value in se)))
+        weights = (1.0 / k,) * k
+        critical = _t_975(df)
+        heterogeneity_reason = None
+        try:
+            tau2 = 0.0 if q0 <= df else _variance_upper(shifted, se, df, q0)
+            if tau2 == ulp(0.0):
+                tau2 = None
+                heterogeneity_reason = "numeric_range"
+        except InvalidRequestError:
+            heterogeneity_reason = "numeric_range"
+    lower, upper = _bounds(point, interval_scale, critical)
+    return MeanFit(
+        estimate=point,
+        se=mean_se if isfinite(mean_se) else None,
+        interval_scale=interval_scale
+        if interval_scale > 0.0 and isfinite(interval_scale)
+        else None,
+        lower=lower,
+        upper=upper,
+        interval_reason=None if lower is not None else "numeric_range",
+        q=q0 if isfinite(q0) else None,
+        q_p_value=float(gammaincc(0.5 * df, 0.5 * q0)) if isfinite(q0) else None,
+        df=df,
+        tau2=tau2,
+        tau=None if tau2 is None else sqrt(tau2),
+        heterogeneity_reason=heterogeneity_reason,
+        weights=weights,
+    )
+
+
+def leave_one_out(
+    y: Sequence[float],
+    se: Sequence[float],
+    *,
+    model: _Model,
+) -> tuple[float | None, ...]:
+    """Refit only the requested mean with each experiment omitted."""
+    _validate(y, se)
+    if len(y) == 2:
+        return (None, None)
+    values = tuple(y)
+    errors = tuple(se)
+    points: list[float | None] = []
+    for index in range(len(y)):
+        remaining = values[:index] + values[index + 1 :]
+        if model == "exchangeable":
+            points.append(_average(remaining))
+        else:
+            remaining_errors = errors[:index] + errors[index + 1 :]
+            origin, centered = _precision_center(remaining, remaining_errors)
+            offset, _, _ = _weighted(centered, remaining_errors)
+            points.append(fsum((origin, offset)))
+    return tuple(points)

@@ -1,0 +1,188 @@
+{
+  "campaign_sha256": "40706ad672315325b0e7354e840a5fe36f00e70abd0892a778b3d7c857eec9ba",
+  "cells": [
+    {
+      "above": 940,
+      "attempted": 20000,
+      "below": 1031,
+      "effect": -0.1,
+      "lower_tail_interval": [
+        0.04686181043364543,
+        0.05653853418176624
+      ],
+      "n_control": 160,
+      "n_treatment": 240,
+      "qualified": true,
+      "unavailable": 0,
+      "upper_tail_interval": [
+        0.04251956535103638,
+        0.05178392244596193
+      ]
+    },
+    {
+      "above": 1020,
+      "attempted": 20000,
+      "below": 982,
+      "effect": 0.0,
+      "lower_tail_interval": [
+        0.04452229531274747,
+        0.053979739875343796
+      ],
+      "n_control": 160,
+      "n_treatment": 240,
+      "qualified": true,
+      "unavailable": 0,
+      "upper_tail_interval": [
+        0.04633634281880807,
+        0.05596438095007063
+      ]
+    },
+    {
+      "above": 963,
+      "attempted": 20000,
+      "below": 1017,
+      "effect": 0.1,
+      "lower_tail_interval": [
+        0.04619306018944779,
+        0.055807767020352284
+      ],
+      "n_control": 160,
+      "n_treatment": 240,
+      "qualified": true,
+      "unavailable": 0,
+      "upper_tail_interval": [
+        0.04361599497163352,
+        0.05298669692016713
+      ]
+    },
+    {
+      "above": 1035,
+      "attempted": 20000,
+      "below": 954,
+      "effect": -0.1,
+      "lower_tail_interval": [
+        0.043186868584077616,
+        0.052516134622256565
+      ],
+      "n_control": 200,
+      "n_treatment": 200,
+      "qualified": true,
+      "unavailable": 0,
+      "upper_tail_interval": [
+        0.047052927422523504,
+        0.05674727936879284
+      ]
+    },
+    {
+      "above": 1000,
+      "attempted": 20000,
+      "below": 992,
+      "effect": 0.0,
+      "lower_tail_interval": [
+        0.04499949179889208,
+        0.054502198028019214
+      ],
+      "n_control": 200,
+      "n_treatment": 200,
+      "qualified": true,
+      "unavailable": 0,
+      "upper_tail_interval": [
+        0.0453813447401525,
+        0.05492006892894238
+      ]
+    },
+    {
+      "above": 1007,
+      "attempted": 20000,
+      "below": 990,
+      "effect": 0.1,
+      "lower_tail_interval": [
+        0.0449040418116175,
+        0.05439771707283962
+      ],
+      "n_control": 200,
+      "n_treatment": 200,
+      "qualified": true,
+      "unavailable": 0,
+      "upper_tail_interval": [
+        0.04571553505693627,
+        0.05528563706773525
+      ]
+    },
+    {
+      "above": 1000,
+      "attempted": 20000,
+      "below": 984,
+      "effect": -0.1,
+      "lower_tail_interval": [
+        0.04461772388908587,
+        0.05408424221200594
+      ],
+      "n_control": 240,
+      "n_treatment": 160,
+      "qualified": true,
+      "unavailable": 0,
+      "upper_tail_interval": [
+        0.0453813447401525,
+        0.05492006892894238
+      ]
+    },
+    {
+      "above": 1017,
+      "attempted": 20000,
+      "below": 1051,
+      "effect": 0.0,
+      "lower_tail_interval": [
+        0.047817594439140514,
+        0.05758206131544364
+      ],
+      "n_control": 240,
+      "n_treatment": 160,
+      "qualified": true,
+      "unavailable": 0,
+      "upper_tail_interval": [
+        0.04619306018944779,
+        0.055807767020352284
+      ]
+    },
+    {
+      "above": 983,
+      "attempted": 20000,
+      "below": 986,
+      "effect": 0.1,
+      "lower_tail_interval": [
+        0.044713157841330745,
+        0.05418873918018006
+      ],
+      "n_control": 240,
+      "n_treatment": 160,
+      "qualified": true,
+      "unavailable": 0,
+      "upper_tail_interval": [
+        0.04457000892795657,
+        0.054031991715705316
+      ]
+    }
+  ],
+  "conditional_tail_range": [
+    0.050000000000000044,
+    0.050987795787826376
+  ],
+  "gate_sha256": "1fa1b4ca358d8b1dd9d7e0ba7a19a4503d31caca0599acfe5efafab629dd8b8f",
+  "generator_sha256": "79b843dd6ecf59ebe632669554acc1b133d511042d37749bdb0111d3b3936a4d",
+  "probability_counts_outside_domain": 4.84061308639746e-05,
+  "protocol_sha256": "845217357fbe6aa9006ff7f81204b37ad89962e399f8a7724192d9a56ad32b5c",
+  "qualification_version": "historical_independent_difference_400_v1",
+  "qualified": true,
+  "realized_count_range": [
+    160,
+    240
+  ],
+  "seed": 2026112011,
+  "total_assigned": 400,
+  "versions": {
+    "numpy": "2.5.4",
+    "python": "3.15.2",
+    "scipy": "1.18.1"
+  }
+}

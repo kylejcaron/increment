@@ -8,7 +8,7 @@ Context keys include template fields, explicitly declared keys and named rendere
 
 ## Registered refusal codes
 
-[`absorption.*`](#family-absorption) · [`adjust.*`](#family-adjust) · [`adjustment.*`](#family-adjustment) · [`allocation.*`](#family-allocation) · [`analysis.*`](#family-analysis) · [`arm.*`](#family-arm) · [`arm_planning.*`](#family-arm_planning) · [`artifact.*`](#family-artifact) · [`artifact_contract.*`](#family-artifact_contract) · [`breakout.*`](#family-breakout) · [`cate.*`](#family-cate) · [`compatibility.*`](#family-compatibility) · [`contrast.*`](#family-contrast) · [`conversion_inference.*`](#family-conversion_inference) · [`dashboard.*`](#family-dashboard) · [`decision.*`](#family-decision) · [`definition.*`](#family-definition) · [`design.*`](#family-design) · [`estimation.*`](#family-estimation) · [`evidence.*`](#family-evidence) · [`facade.*`](#family-facade) · [`family.*`](#family-family) · [`frame.*`](#family-frame) · [`identification.*`](#family-identification) · [`impute.*`](#family-impute) · [`install.*`](#family-install) · [`integrity.*`](#family-integrity) · [`kernel.*`](#family-kernel) · [`logged_policy.*`](#family-logged_policy) · [`model.*`](#family-model) · [`moments.*`](#family-moments) · [`package.*`](#family-package) · [`plan.*`](#family-plan) · [`portfolio.*`](#family-portfolio) · [`power.*`](#family-power) · [`query.*`](#family-query) · [`readout.*`](#family-readout) · [`report.*`](#family-report) · [`reporting.*`](#family-reporting) · [`results.*`](#family-results) · [`retention_replay.*`](#family-retention_replay) · [`sensitivity.*`](#family-sensitivity) · [`sequential.*`](#family-sequential) · [`simulate.*`](#family-simulate) · [`source.*`](#family-source) · [`store.*`](#family-store) · [`tables.*`](#family-tables) · [`unit_cycle.*`](#family-unit_cycle) · [`wire.*`](#family-wire)
+[`absorption.*`](#family-absorption) · [`adjust.*`](#family-adjust) · [`adjustment.*`](#family-adjustment) · [`allocation.*`](#family-allocation) · [`analysis.*`](#family-analysis) · [`arm.*`](#family-arm) · [`arm_planning.*`](#family-arm_planning) · [`artifact.*`](#family-artifact) · [`artifact_contract.*`](#family-artifact_contract) · [`breakout.*`](#family-breakout) · [`cate.*`](#family-cate) · [`compatibility.*`](#family-compatibility) · [`contrast.*`](#family-contrast) · [`conversion_inference.*`](#family-conversion_inference) · [`dashboard.*`](#family-dashboard) · [`decision.*`](#family-decision) · [`definition.*`](#family-definition) · [`design.*`](#family-design) · [`estimation.*`](#family-estimation) · [`evidence.*`](#family-evidence) · [`facade.*`](#family-facade) · [`family.*`](#family-family) · [`frame.*`](#family-frame) · [`historical_prior.*`](#family-historical_prior) · [`identification.*`](#family-identification) · [`impute.*`](#family-impute) · [`install.*`](#family-install) · [`integrity.*`](#family-integrity) · [`kernel.*`](#family-kernel) · [`logged_policy.*`](#family-logged_policy) · [`model.*`](#family-model) · [`moments.*`](#family-moments) · [`package.*`](#family-package) · [`plan.*`](#family-plan) · [`portfolio.*`](#family-portfolio) · [`power.*`](#family-power) · [`query.*`](#family-query) · [`readout.*`](#family-readout) · [`report.*`](#family-report) · [`reporting.*`](#family-reporting) · [`results.*`](#family-results) · [`retention_replay.*`](#family-retention_replay) · [`sensitivity.*`](#family-sensitivity) · [`sequential.*`](#family-sequential) · [`simulate.*`](#family-simulate) · [`source.*`](#family-source) · [`store.*`](#family-store) · [`synthesis.*`](#family-synthesis) · [`tables.*`](#family-tables) · [`unit_cycle.*`](#family-unit_cycle) · [`wire.*`](#family-wire)
 
 <span id="family-absorption"></span>
 
@@ -11510,6 +11510,38 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Registering modules:** `increment.estimation.health`
 
+<span id="estimation.historical_effects.invalid_input"></span>
+
+### `estimation.historical_effects.invalid_input`
+
+**Cause and message:**
+
+<p>Invalid historical effect input ({field}): {reason}.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `field`, `reason`
+
+**Registering modules:** `increment.estimation.historical_effects`
+
+<span id="estimation.historical_validation.invalid_input"></span>
+
+### `estimation.historical_validation.invalid_input`
+
+**Cause and message:**
+
+<p>Invalid historical scoring input ({field}): {reason}.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `field`, `reason`
+
+**Registering modules:** `increment.estimation.historical_validation`
+
 <span id="estimation.inference.abs_dof_requires_dof"></span>
 
 ### `estimation.inference.abs_dof_requires_dof`
@@ -18086,6 +18118,58 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Registering modules:** `increment._frame_moments`
 
+<span id="family-historical_prior"></span>
+
+## `historical_prior.*`
+
+<span id="historical_prior.duplicate_experiment"></span>
+
+### `historical_prior.duplicate_experiment`
+
+**Cause and message:**
+
+<p>Experiment {experiment_id!r} is already in the history for this prior.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `experiment_id`
+
+**Registering modules:** `increment.historical_prior`
+
+<span id="historical_prior.invalid_input"></span>
+
+### `historical_prior.invalid_input`
+
+**Cause and message:**
+
+<p>Cannot use {field} to learn or update a treatment-effect prior: {reason}.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `field`, `reason`
+
+**Registering modules:** `increment.historical_prior`
+
+<span id="historical_prior.numerical_range"></span>
+
+### `historical_prior.numerical_range`
+
+**Cause and message:**
+
+<p>Cannot calculate the historical prior or update at this scale; rescale the effects and standard errors.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `CapabilityError`
+
+**Context keys:** —
+
+**Registering modules:** `increment.historical_prior`
+
 <span id="family-identification"></span>
 
 ## `identification.*`
@@ -20321,6 +20405,38 @@ The cause depends on the supplied context; read the raised message. [Message rul
 **Context keys:** `run_id`
 
 **Registering modules:** `increment.portfolio.frontier`
+
+<span id="portfolio.historical_prior.chronology"></span>
+
+### `portfolio.historical_prior.chronology`
+
+**Cause and message:**
+
+<p>Historical evidence for {experiment_id} violates the declared timing: {reason}.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `experiment_id`, `reason`
+
+**Registering modules:** `increment.historical_prior`, `increment.historical_prior_evidence`
+
+<span id="portfolio.historical_prior.sampling_profile_unsupported"></span>
+
+### `portfolio.historical_prior.sampling_profile_unsupported`
+
+**Cause and message:**
+
+<p>The reported effect for {experiment_id} does not match a checked sampling design.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `CapabilityError`
+
+**Context keys:** `experiment_id`
+
+**Registering modules:** `increment.historical_prior_evidence`
 
 <span id="portfolio.impact.additive_interval_unavailable"></span>
 
@@ -27697,6 +27813,154 @@ The cause depends on the supplied context; read the raised message. [Message rul
 **Context keys:** `backend`, `limit`, `schema`, `store`
 
 **Registering modules:** `increment._warehouse_namespace`
+
+<span id="family-synthesis"></span>
+
+## `synthesis.*`
+
+<span id="synthesis.dependent"></span>
+
+### `synthesis.dependent`
+
+**Cause and message:**
+
+<p>Independent replication is not established for {experiment_id}: {reason}.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `CapabilityError`
+
+**Context keys:** `experiment_id`, `reason`
+
+**Registering modules:** `increment._replication_evidence`, `increment.historical_prior_evidence`
+
+<span id="synthesis.identity_conflict"></span>
+
+### `synthesis.identity_conflict`
+
+**Cause and message:**
+
+<p>Cannot bind replication {experiment_id}: {reason}.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `experiment_id`, `reason`
+
+**Registering modules:** `increment._replication_evidence`, `increment.historical_prior`, `increment.historical_prior_evidence`
+
+<span id="synthesis.invalid_fit_input"></span>
+
+### `synthesis.invalid_fit_input`
+
+**Cause and message:**
+
+<p>Invalid replication fit input: {reason}.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `reason`
+
+**Registering modules:** `increment.estimation.replication`
+
+<span id="synthesis.invalid_sampling_pair"></span>
+
+### `synthesis.invalid_sampling_pair`
+
+**Cause and message:**
+
+<p>Invalid {scale} sampling evidence for {experiment_id}: {reason}.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `experiment_id`, `reason`, `scale`
+
+**Registering modules:** `increment._replication_evidence`
+
+<span id="synthesis.invalid_wire"></span>
+
+### `synthesis.invalid_wire`
+
+**Cause and message:**
+
+<p>Cannot read the saved {record}: {reason}.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `WireFormatError`
+
+**Context keys:** `reason`, `record`
+
+**Registering modules:** `increment._replication_evidence`, `increment.synthesis`
+
+<span id="synthesis.numeric_range"></span>
+
+### `synthesis.numeric_range`
+
+**Cause and message:**
+
+<p>The {component} is outside the supported numeric range.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `component`
+
+**Registering modules:** `increment.estimation.replication`
+
+<span id="synthesis.outcome_selected"></span>
+
+### `synthesis.outcome_selected`
+
+**Cause and message:**
+
+<p>Choose the replication roster without using results; selection is {selection}.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `CapabilityError`
+
+**Context keys:** `selection`
+
+**Registering modules:** `increment._replication_evidence`, `increment.historical_prior_evidence`
+
+<span id="synthesis.target_mismatch"></span>
+
+### `synthesis.target_mismatch`
+
+**Cause and message:**
+
+<p>Replication {experiment_id} does not match the declared comparison: {reason}.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `experiment_id`, `reason`
+
+**Registering modules:** `increment._replication_evidence`, `increment.historical_prior`, `increment.historical_prior_evidence`
+
+<span id="synthesis.unsupported_evidence"></span>
+
+### `synthesis.unsupported_evidence`
+
+**Cause and message:**
+
+<p>Replication {experiment_id} is not a supported terminal comparison: {reason}.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `CapabilityError`
+
+**Context keys:** `experiment_id`, `reason`
+
+**Registering modules:** `increment._replication_evidence`, `increment.historical_prior`
 
 <span id="family-tables"></span>
 

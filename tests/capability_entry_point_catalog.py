@@ -568,6 +568,20 @@ _RETENTION_CATALOG_READS = {
 
 _INGRESS_ROWS: tuple[EntryRow, ...] = (
     _row(
+        "independent-replication-synthesis",
+        "Synthesis across independent experiment replications",
+        {
+            ingress: (
+                _consumer(
+                    "replication_synthesis",
+                    "switchback_refused" if ingress == SB else ingress,
+                ),
+            )
+            for ingress in INGRESSES
+        },
+        family=(_consumer("replication_synthesis", "record_replay"),),
+    ),
+    _row(
         "paired-effect-capture",
         "Capture and verify uncertainty between two paired mean effects",
         {

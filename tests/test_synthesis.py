@@ -1,0 +1,316 @@
+"""An experimenter can synthesize and replay comparable terminal runs."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from increment.result_envelope import AnalysisEnvelope
+from tests.parity_harness.matrix import REPLICATION_INGRESSES
+from tests.test_replication_evidence import _member, _roster, _terminal
+
+
+def test_three_native_runs_keep_losses_and_omission_points_on_replay():
+    from increment.synthesis import Replication, SynthesisResult, capture, synthesize
+
+    members = tuple(_member(f"checkout-{market}") for market in ("a", "b", "c"))
+    roster = _roster(*members).model_copy(update={"model": "exchangeable"})
+    records = tuple(
+        capture(member, AnalysisEnvelope.from_arrow(native.to_arrow()), scale="difference")
+        for member, effect in zip(members, (1.0, 0.0, -2.0), strict=True)
+        for native in [_terminal(member.experiment_id, effect=effect)]
+    )
+    result = synthesize(roster, records)
+    assert result.k_declared == result.k_estimable == 3
+    assert result.mean.point == pytest.approx(-1 / 3)
+    assert result.heterogeneity.q == pytest.approx(5.6)
+    assert [item.weight for item in result.studies] == pytest.approx([1 / 3] * 3)
+    assert [item.omission_point for item in result.studies] == pytest.approx([-1, -0.5, 0.5])
+    assert result.mean.lower is None and result.mean.upper is None
+    assert result.mean.interval_reason is not None
+    assert result.mean.interval_reason.code == "synthesis.interval_not_qualified"
+    assert result.prediction.lower is None and result.prediction.upper is None
+    assert result.prediction.interval_reason is not None
+    assert result.prediction.interval_reason.code == "synthesis.interval_not_qualified"
+    replay = tuple(Replication.from_json(record.to_json()) for record in records[::-1])
+    assert synthesize(roster, replay) == result == SynthesisResult.from_json(result.to_json())
+
+
+def test_saved_descriptive_synthesis_cannot_replay_an_incomplete_population_point():
+    from increment.errors import WireFormatError
+    from increment.synthesis import SynthesisResult, capture, synthesize
+
+    a, b = _member("checkout-a"), _member("checkout-b")
+    records = tuple(capture(m, _terminal(m.experiment_id), scale="difference") for m in (a, b))
+    result = synthesize(_roster(a, b), records)
+    assert result.mean.point is not None and result.mean.lower is None
+    # The old reporter estimated a descriptive aggregate despite this mismatch.
+    payload = json.loads(result.to_json())
+    payload["records"][1]["n_treat"] = 2
+    with pytest.raises(WireFormatError) as error:
+        SynthesisResult.from_json(json.dumps(payload))
+    assert error.value.code == "synthesis.invalid_wire"
+
+
+def test_missing_member_blocks_aggregate_without_dropping_its_reason():
+    from increment.synthesis import Replication, capture, synthesize
+
+    a, b = _member("checkout-a"), _member("checkout-b")
+    observed = capture(a, _terminal(a.experiment_id), scale="difference")
+    missing = Replication.missing(b, scale="difference", reason="report.not_archived")
+    result = synthesize(_roster(a, b), (missing, observed))
+    assert result.k_declared == 2 and result.k_estimable == 1
+    assert result.mean.point is None
+    assert result.records[1].reason == missing.reason
+    assert result.mean.interval_reason is not None
+    assert result.mean.interval_reason.context["experiment_ids"] == (b.experiment_id,)
+
+
+def test_failed_assigned_integrity_blocks_aggregate_but_unchecked_does_not():
+    from increment.synthesis import capture, synthesize
+
+    a, b = _member("checkout-a"), _member("checkout-b")
+    valid = capture(a, _terminal(a.experiment_id), scale="difference")
+    roster = _roster(a, b)
+    skewed = capture(b, _terminal(b.experiment_id, n_control=198), scale="difference")
+    failed = synthesize(roster, (valid, skewed))
+    assert failed.mean.point is None and failed.k_estimable == 2
+    assert failed.records[1].integrity is not None
+    assert failed.records[1].integrity.status == "failed"
+    unchecked = capture(b, _terminal(b.experiment_id, effect=2.0, check=False), scale="difference")
+    descriptive = synthesize(roster, (valid, unchecked))
+    assert descriptive.mean.point == pytest.approx(1.5)
+    assert descriptive.mean.lower is None
+    assert descriptive.qualifications[0].code == "integrity.allocation_scheme_missing"
+
+
+def test_unrepresentable_fractional_display_keeps_valid_log_point():
+    from increment.synthesis import Replication, capture, synthesize
+
+    a, b = _member("checkout-a"), _member("checkout-b")
+    roster = _roster(a, b).model_copy(update={"scale": "log_ratio"})
+    records = []
+    for member, effect in ((a, 1.0), (b, 2.0)):
+        record = capture(member, _terminal(member.experiment_id, effect=effect), scale="log_ratio")
+        payload = json.loads(record.to_json())
+        payload["y"] = 710.0
+        records.append(Replication.from_json(json.dumps(payload)))
+    result = synthesize(roster, records)
+    assert result.mean.point == pytest.approx(710.0)
+    assert result.mean.display_point is None
+    assert result.mean.display_reason is not None
+    assert result.mean.display_reason.code == "synthesis.transformation_range"
+
+
+def test_qualified_intervals_match_for_live_and_replayed_evidence():
+    from increment.synthesis import Replication, SynthesisResult, capture, synthesize
+
+    members = tuple(_member(f"checkout-{market}") for market in ("a", "b", "c"))
+    roster = _roster(*members).model_copy(
+        update={
+            "model": "exchangeable",
+            "setting_effects": "approximately_normal",
+            "setting_effects_rationale": "Independent, comparable markets on the additive scale",
+            "new_setting_independent_draw": True,
+        },
+    )
+    records = tuple(
+        capture(
+            member,
+            _terminal(member.experiment_id, n_control=200, n_treat=200, effect=effect),
+            scale="difference",
+        )
+        for member, effect in zip(members, (1.0, 0.0, -2.0), strict=True)
+    )
+    live = synthesize(roster, records)
+    replay = synthesize(roster, [Replication.from_json(r.to_json()) for r in records])
+    assert replay == live == SynthesisResult.from_json(live.to_json())
+    # Base R qt/qnorm/qchisq from y=(1,0,-2) and the common arm sampling variance 5/398.
+    assert (live.mean.lower, live.mean.upper) == pytest.approx((-4.127916367, 3.461249700))
+    assert (live.prediction.lower, live.prediction.upper) == pytest.approx(
+        (-25.178528070, 24.511861403)
+    )
+    assert live.mean.interval_reason is None and live.prediction.interval_reason is None
+
+    without_future_assumption = roster.model_copy(update={"new_setting_independent_draw": False})
+    descriptive = synthesize(without_future_assumption, records)
+    assert descriptive.mean == live.mean
+    assert descriptive.prediction.center == live.prediction.center
+    assert descriptive.prediction.lower is None and descriptive.prediction.upper is None
+    assert descriptive.prediction.interval_reason is not None
+    assert descriptive.prediction.interval_reason.code == "synthesis.interval_not_qualified"
+
+
+def test_common_additive_class_is_withheld_independently_of_log_ratio_class():
+    from increment.synthesis import capture, synthesize
+
+    a, b = _member("checkout-a"), _member("checkout-b")
+    envelopes = [_terminal(m.experiment_id, n_control=200, n_treat=200) for m in (a, b)]
+    additive = _roster(a, b)
+    log_scale = additive.model_copy(update={"scale": "log_ratio"})
+    add, ratio = (
+        synthesize(
+            roster,
+            [
+                capture(m, envelope, scale=roster.scale)
+                for m, envelope in zip((a, b), envelopes, strict=True)
+            ],
+        )
+        for roster in (additive, log_scale)
+    )
+    assert add.mean.point == pytest.approx(1.0) and add.mean.lower is None
+    assert add.mean.interval_reason is not None
+    assert add.mean.interval_reason.context["reason"] == "estimated_se_not_qualified"
+    assert ratio.mean.point == pytest.approx(0.09097177820572679)
+    assert ratio.mean.lower is not None and ratio.mean.interval_reason is None
+    assert ratio.prediction.interval_reason is not None
+    assert ratio.prediction.interval_reason.code == "synthesis.not_applicable"
+
+
+@pytest.mark.integration
+def test_31_replications_keep_points_but_exceed_the_interval_domain():
+    from increment.synthesis import capture, synthesize
+
+    members = tuple(_member(f"checkout-{i:02}") for i in range(31))
+    records = tuple(
+        capture(m, _terminal(m.experiment_id, n_control=200, n_treat=200), scale="log_ratio")
+        for m in members
+    )
+    results = [
+        synthesize(_roster(*members[:k]).model_copy(update={"scale": "log_ratio"}), records[:k])
+        for k in (30, 31)
+    ]
+    assert results[0].mean.lower is not None and results[1].mean.lower is None
+    assert results[0].mean.point == results[1].mean.point
+    assert results[1].mean.interval_reason is not None
+    assert results[1].mean.interval_reason.context["reason"] == "study_count_outside_2_to_30"
+
+
+@pytest.mark.parametrize(
+    ("component", "prefix"), [("mean", ""), ("mean", "display_"), ("prediction", "display_")]
+)
+def test_replay_does_not_accept_uncertainty_hidden_behind_a_withheld_reason(component, prefix):
+    from increment.errors import WireFormatError
+    from increment.synthesis import SynthesisResult, capture, synthesize
+
+    a, b = _member("checkout-a"), _member("checkout-b")
+    records = tuple(
+        capture(m, _terminal(m.experiment_id, n_control=200, n_treat=200), scale="difference")
+        for m in (a, b)
+    )
+    payload = json.loads(synthesize(_roster(a, b), records).to_json())
+    payload[component].update({f"{prefix}lower": 0.0, f"{prefix}upper": 2.0})
+    with pytest.raises(WireFormatError) as caught:
+        SynthesisResult.from_json(json.dumps(payload))
+    assert caught.value.code == "synthesis.invalid_wire"
+
+
+@pytest.mark.integration
+def test_switchback_terminal_comparison_refuses_replication_capture():
+    from increment import run
+    from increment.errors import CapabilityError
+    from increment.synthesis import capture
+    from tests.capability_consumers_auxiliary import assert_refusal
+    from tests.parity_harness.cases import (
+        _close_parity_binding,
+        _neighboring_integer_switchback_binding,
+    )
+
+    bound = _neighboring_integer_switchback_binding()
+    try:
+        envelope = run(*bound).envelope
+        member = _member("frame").model_copy(update={"metric": "y"})
+        with pytest.raises(CapabilityError) as caught:
+            capture(member, envelope, scale="difference")
+        assert_refusal("replication_synthesis", "switchback_refused", caught.value, stage="capture")
+    finally:
+        _close_parity_binding(bound)
+
+
+@pytest.mark.integration
+def test_replication_ingress_parity_matches_standalone_replay():
+    from increment import run
+    from increment.synthesis import Replication, capture, synthesize
+    from tests.capability_consumers_auxiliary import assert_expected
+    from tests.parity_harness.cases import _close_parity_binding, build_replication_source
+
+    members = tuple(
+        _member(f"synth-{market}").model_copy(update={"metric": "revenue"})
+        for market in ("a", "b", "c")
+    )
+    template = _roster(*members).model_copy(
+        update={
+            "model": "exchangeable",
+            "setting_effects": "approximately_normal",
+            "setting_effects_rationale": "Independent markets with comparable settings",
+            "new_setting_independent_draw": True,
+        }
+    )
+    batches = {}
+    for ingress in REPLICATION_INGRESSES:
+        by_scale = {"difference": [], "log_ratio": []}
+        for member, shift in zip(members, (2.0, 0.0, -2.0), strict=True):
+            bound = build_replication_source(ingress, member.experiment_id, shift=shift)
+            try:
+                terminal = run(*bound)
+                by_scale["difference"].append(
+                    capture(member, terminal.envelope, scale="difference")
+                )
+                by_scale["log_ratio"].append(capture(member, terminal.envelope, scale="log_ratio"))
+            finally:
+                _close_parity_binding(bound)
+        batches[ingress] = by_scale
+
+    for scale in ("difference", "log_ratio"):
+        roster = template.model_copy(update={"scale": scale})
+        baseline = None
+        for path, sets in batches.items():
+            records = sets[scale]
+            result = synthesize(roster, records)
+            assert result.k_declared == result.k_estimable == 3
+            assert (result.mean.lower, result.mean.upper) != (None, None)
+            assert (result.prediction.lower, result.prediction.upper) != (None, None)
+            replay = [Replication.from_json(record.to_json()) for record in records[::-1]]
+            assert synthesize(roster, replay) == result
+            for record in records:
+                assert record.integrity is not None and record.integrity.status == "not_rejected"
+            if baseline is None:
+                baseline = result
+            else:
+                _assert_numeric_parity(baseline, result)
+            assert_expected("replication_synthesis", path, kind="supported")
+    assert_expected("replication_synthesis", "record_replay", kind="supported")
+
+
+def _assert_numeric_parity(reference, other):
+    fields = ("y", "se", "reference_df")
+    for left, right in zip(reference.records, other.records, strict=True):
+        assert [getattr(right, field) for field in fields] == pytest.approx(
+            [getattr(left, field) for field in fields],
+            rel=1e-9,
+            abs=1e-12,
+        )
+        assert (right.reference, right.n_control, right.n_treat) == (
+            left.reference,
+            left.n_control,
+            left.n_treat,
+        )
+    for section, numeric in (
+        ("mean", ("point", "se", "lower", "upper")),
+        ("heterogeneity", ("q", "tau", "tau2")),
+        ("prediction", ("center", "lower", "upper", "variance_upper")),
+    ):
+        expected, actual = getattr(reference, section), getattr(other, section)
+        assert [getattr(actual, name) for name in numeric] == pytest.approx(
+            [getattr(expected, name) for name in numeric],
+            rel=1e-9,
+            abs=1e-12,
+        )
+    assert other.mean.interval_reason == reference.mean.interval_reason
+    assert other.prediction.interval_reason == reference.prediction.interval_reason
+    for expected, actual in zip(reference.studies, other.studies, strict=True):
+        assert actual.experiment_id == expected.experiment_id
+        assert actual.omission_reason == expected.omission_reason
+        assert actual.weight == pytest.approx(expected.weight)
+        assert actual.omission_point == pytest.approx(expected.omission_point, abs=1e-12)

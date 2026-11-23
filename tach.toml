@@ -258,6 +258,54 @@ depends_on = [
   "increment._posterior_projection",
   "increment.estimation.sequential_result", "increment.estimation.results", "increment.estimation.multiplicity", "increment.estimation.readout_types", "increment.estimation._fcr_reinterval", "increment.estimation.family",
 ]
+
+[[modules]]
+path = "increment._replication_evidence"
+layer = "core"
+depends_on = [
+  "increment._canonical",
+  "increment.declarations",
+  "increment.errors",
+  "increment.estimation.advisory",
+  "increment.kernel.contracts",
+]
+
+[[modules]]
+path = "increment.historical_prior"
+layer = "core"
+depends_on = [
+  "increment",
+  "increment._canonical",
+  "increment._replication_evidence",
+  "increment.errors",
+  "increment.estimation._historical_student_t",
+  "increment.estimation.historical_effects",
+  "increment.estimation.historical_validation",
+  "increment.historical_prior_evidence",
+]
+
+[[modules]]
+path = "increment.historical_prior_evidence"
+layer = "core"
+depends_on = [
+  "increment._replication_evidence",
+  "increment.errors",
+  "increment.result_envelope",
+  "increment.synthesis",
+]
+
+[[modules]]
+path = "increment.synthesis"
+layer = "core"
+depends_on = [
+  "increment._replication_evidence",
+  "increment.declarations",
+  "increment.errors",
+  "increment.estimation._tails",
+  "increment.estimation.replication",
+  "increment.estimation.replication_prediction",
+]
+
 [[modules]]
 path = "increment._labels"
 layer = "core"
@@ -304,6 +352,21 @@ depends_on = [
   "increment.errors",
 ]
 
+
+[[modules]]
+path = "increment.estimation.historical_effects"
+layer = "core"
+depends_on = ["increment.errors"]
+
+[[modules]]
+path = "increment.estimation._historical_student_t"
+layer = "core"
+depends_on = ["increment.estimation.historical_effects"]
+
+[[modules]]
+path = "increment.estimation.historical_validation"
+layer = "core"
+depends_on = ["increment.errors", "increment.estimation.binomial_rr"]
 
 [[modules]]
 path = "increment.estimation.advisory"
@@ -1037,6 +1100,16 @@ depends_on = [
 path = "increment.estimation.meta"
 layer = "core"
 depends_on = ["increment.errors", "increment.estimation._tails"]
+
+[[modules]]
+path = "increment.estimation.replication"
+layer = "core"
+depends_on = ["increment.errors", "increment.estimation._tails"]
+
+[[modules]]
+path = "increment.estimation.replication_prediction"
+layer = "core"
+depends_on = ["increment.errors", "increment.estimation.replication"]
 
 [[modules]]
 path = "increment.estimation.multiplicity"

@@ -143,11 +143,13 @@ _SUBMODULES = frozenset(
         "estimators",
         "evidence",
         "portfolio",
+        "historical_prior",
         "power",
         "query",
         "results",
         "simulate",
         "store",
+        "synthesis",
         "tables",
         "workflows",
     }

@@ -165,8 +165,29 @@ integrates over their joint posterior. It is generally neither a single
 Normal nor a Student-t. A finite Normal mixture can describe a genuinely
 discrete model or a separately assessed approximation; a family name does
 not validate that approximation. A frequentist pooled estimate and SE are not
-automatically a Bayesian predictive distribution. No fitting or automatic
-conversion is performed here.
+automatically a Bayesian predictive distribution.
+
+### Model used by `fit_treatment_effect_prior`
+
+For experiment $i$, the raw estimate is modeled as
+$\hat{\theta}_i\mid\theta_i\sim N(\theta_i,s_i^2)$, with reported standard
+error $s_i$. By default, independent true effects follow
+$\theta_i\mid\mu,\tau\sim N(\mu,\tau^2)$. With
+`effect_distribution="student_t"`, they instead follow a Student-t with
+location $\mu$, scale $\tau$, and four fixed degrees of freedom. In that
+model, the standard deviation at fixed $\tau$ is $\sqrt{2}\tau$.
+
+Both models use independent priors $\mu\sim N(0,a^2)$ and
+$\tau\sim\operatorname{HalfNormal}(a)$, where $a$ is `prior_scale`.
+They treat standard errors as known and assume the next true effect is
+drawn from the same distribution as the historical effects.
+
+`summarize` integrates over the uncertainty in both $\mu$ and $\tau$ to
+predict the next true effect. `update` conditions that prediction on the
+new experiment's estimate and standard error. Both report an equal-tailed
+interval for the true effect and the probability it exceeds `threshold`.
+These are model-based results, not confidence intervals or guarantees.
+The learned distribution is not converted to a `Prior` for `run`.
 
 ### Student-t spread and transformed historical models
 

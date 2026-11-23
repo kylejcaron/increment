@@ -1,0 +1,71 @@
+"""Synthesis uses stable centered calculations and does not infer its model from Q."""
+
+from __future__ import annotations
+
+from math import nextafter, sqrt, ulp
+
+import pytest
+
+
+def test_ties_keep_nonzero_interval():
+    from increment.estimation.replication import fit_mean
+
+    fit = fit_mean((2.0, 2.0, 2.0), (0.3, 0.4, 1.2), model="exchangeable")
+    assert fit.estimate == 2.0 and fit.se == 0.0
+    assert fit.interval_scale == pytest.approx(1.3 / 3)
+    assert fit.lower is not None and fit.lower < 2.0
+    assert fit.upper is not None and fit.upper > 2.0
+    assert fit.tau2 == 0.0 and fit.q == 0.0
+
+
+def test_large_common_offset_preserves_heterogeneity_and_permutation():
+    from increment.estimation.replication import fit_mean
+
+    origin = 2.0**50
+    step = ulp(origin)
+    values = (origin, nextafter(origin, float("inf")), origin + 2 * step)
+    fit = fit_mean(values, (step, step, step), model="common")
+    reversed_fit = fit_mean(values[::-1], (step, step, step), model="common")
+    assert fit.estimate == values[1] == reversed_fit.estimate
+    assert fit.q == pytest.approx(2.0)
+    assert fit.q == reversed_fit.q
+    assert fit.se == pytest.approx(step / sqrt(3))
+
+
+def test_common_fit_remains_finite_when_study_variances_overflow_or_underflow():
+    from increment.estimation.replication import fit_mean
+
+    for base in (1e-200, 1e200):
+        fit = fit_mean((-base, base), (base, base), model="common")
+        assert fit.estimate == 0.0
+        assert fit.se is not None and fit.se / base == pytest.approx(1 / sqrt(2))
+        assert fit.q == pytest.approx(2.0)
+        assert fit.upper is not None and fit.upper / base == pytest.approx(1.38590382435)
+
+
+def test_imprecise_extreme_does_not_erase_precise_studies():
+    from increment.estimation.replication import fit_mean
+
+    fit = fit_mean((1.0, 2.0, 1e300), (1.0, 1.0, 1e300), model="common")
+    assert fit.estimate == pytest.approx(1.5)
+    assert fit.q == pytest.approx(1.5)
+
+
+def test_omitting_dominant_study_reweights_remaining_studies():
+    from increment.estimation.replication import leave_one_out
+
+    points = leave_one_out((7.0, -4.0, 6.0), (1e-180, 0.5, 1.0), model="common")
+    assert points == pytest.approx((-2.0, 7.0, 7.0))
+    assert leave_one_out((1.0, 2.0), (1.0, 2.0), model="exchangeable") == (None, None)
+
+
+def test_q_upper_bounds_crossing_in_variance_units():
+    from increment.estimation.replication import q_upper
+
+    scores, errors = (-0.02, 0.0, 0.02), (0.01, 0.04, 0.01)
+    roots = tuple(q_upper(scores, errors, critical=critical) for critical in (4.0, 2.0, 1.0))
+    exact = tuple(0.0008 / critical - 0.0001 for critical in (4.0, 2.0, 1.0))
+    assert roots == pytest.approx(exact, rel=1e-11)
+    assert all(
+        0.0008 / (0.0001 + root) <= c for root, c in zip(roots, (4.0, 2.0, 1.0), strict=True)
+    )

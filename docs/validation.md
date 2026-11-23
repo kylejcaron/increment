@@ -110,6 +110,12 @@ of automatic `run(experiment, reader)` behavior. Trigger-declared producer behav
 and a complete dashboard journey are not established by matched-arm parity.
 Missing feed certificates remain unavailable, and failed cells keep their reasons.
 
+Independent replication synthesis separates a confidence interval for the
+mean from a prediction interval for a new true effect. The
+[replication evidence record](reference/validation-evidence.md#ev-replication-synthesis)
+shows which combinations of scale and interval passed simulated coverage
+checks, and why the additive common-effect interval is withheld.
+
 ### Numerical qualification reconciliation
 
 Exact-binomial statistical validity is distinct from its numerical enclosure,
@@ -123,7 +129,7 @@ for completed changes and remaining investigations (`1tce`, `xeth`, `0p4v`, `4xw
 ## Reference inventory
 
 The [evidence index](reference/validation-evidence.md#find-an-evidence-record) leads
-to all 19 evidence IDs. Each record keeps the method, guarantee, assumptions,
+to all 20 evidence IDs. Each record keeps the method, guarantee, assumptions,
 reference version, tolerance, source files, direct and transitive input-path
 coverage, and regimes not covered.
 

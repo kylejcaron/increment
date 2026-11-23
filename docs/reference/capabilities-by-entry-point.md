@@ -29,6 +29,7 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 
 | Capability | Unit summary | Unit panel | Switchback panel | Definitions | Unit-day artifact | Portable moments |
 |---|---|---|---|---|---|---|
+| Synthesis across independent experiment replications | [supported (conditional)](#capability-ingresses-independent-replication-synthesis-from_unit_summary) | [supported (conditional)](#capability-ingresses-independent-replication-synthesis-from_unit_panel) | [refused (conditional)](#capability-ingresses-independent-replication-synthesis-from_switchback_panel) | [supported (conditional)](#capability-ingresses-independent-replication-synthesis-from_definitions) | [supported (conditional)](#capability-ingresses-independent-replication-synthesis-from_unit_day_artifact) | [supported (conditional)](#capability-ingresses-independent-replication-synthesis-from_moments) |
 | Capture and verify uncertainty between two paired mean effects | [supported (conditional)](#capability-ingresses-paired-effect-capture-from_unit_summary) | [not measured](#capability-ingresses-paired-effect-capture-from_unit_panel) | [not measured](#capability-ingresses-paired-effect-capture-from_switchback_panel) | [supported (conditional)](#capability-ingresses-paired-effect-capture-from_definitions) | [not measured](#capability-ingresses-paired-effect-capture-from_unit_day_artifact) | [not measured](#capability-ingresses-paired-effect-capture-from_moments) |
 | Observed trade-offs between two mean effects | [supported (conditional)](#capability-ingresses-observed-frontier-from_unit_summary) | [supported (conditional)](#capability-ingresses-observed-frontier-from_unit_panel) | [refused (conditional)](#capability-ingresses-observed-frontier-from_switchback_panel) | [supported (conditional)](#capability-ingresses-observed-frontier-from_definitions) | [supported (conditional)](#capability-ingresses-observed-frontier-from_unit_day_artifact) | [supported (conditional)](#capability-ingresses-observed-frontier-from_moments) |
 | Declared + exploratory metrics in one physical capture | [refused (conditional)](#capability-ingresses-shared-capture-exploratory-from_unit_summary) | [refused (conditional)](#capability-ingresses-shared-capture-exploratory-from_unit_panel) | [refused (conditional)](#capability-ingresses-shared-capture-exploratory-from_switchback_panel) | [supported (conditional)](#capability-ingresses-shared-capture-exploratory-from_definitions) | [refused (conditional)](#capability-ingresses-shared-capture-exploratory-from_unit_day_artifact) | [refused (conditional)](#capability-ingresses-shared-capture-exploratory-from_moments) |
@@ -111,6 +112,111 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 | Mixed-covariate CUPED × breakouts | [source limited](#capability-ingresses-cuped-linear-interaction-breakouts-from_unit_summary) | [supported](#capability-ingresses-cuped-linear-interaction-breakouts-from_unit_panel) | [source limited](#capability-ingresses-cuped-linear-interaction-breakouts-from_switchback_panel) | [supported](#capability-ingresses-cuped-linear-interaction-breakouts-from_definitions) | [supported](#capability-ingresses-cuped-linear-interaction-breakouts-from_unit_day_artifact) | [source limited](#capability-ingresses-cuped-linear-interaction-breakouts-from_moments) |
 | Mixed-covariate CUPED × multiplicity roles | [supported](#capability-ingresses-cuped-linear-interaction-multiplicity_roles-from_unit_summary) | [supported](#capability-ingresses-cuped-linear-interaction-multiplicity_roles-from_unit_panel) | [source limited](#capability-ingresses-cuped-linear-interaction-multiplicity_roles-from_switchback_panel) | [supported](#capability-ingresses-cuped-linear-interaction-multiplicity_roles-from_definitions) | [supported](#capability-ingresses-cuped-linear-interaction-multiplicity_roles-from_unit_day_artifact) | [supported](#capability-ingresses-cuped-linear-interaction-multiplicity_roles-from_moments) |
 | Mixed-covariate CUPED × triggered population | [source limited](#capability-ingresses-cuped-linear-interaction-triggered_population-from_unit_summary) | [source limited](#capability-ingresses-cuped-linear-interaction-triggered_population-from_unit_panel) | [source limited](#capability-ingresses-cuped-linear-interaction-triggered_population-from_switchback_panel) | [supported](#capability-ingresses-cuped-linear-interaction-triggered_population-from_definitions) | [supported](#capability-ingresses-cuped-linear-interaction-triggered_population-from_unit_day_artifact) | [source limited](#capability-ingresses-cuped-linear-interaction-triggered_population-from_moments) |
+
+<span id="capability-ingresses-independent-replication-synthesis"></span>
+
+### Synthesis across independent experiment replications
+
+<span id="capability-ingresses-independent-replication-synthesis-from_unit_summary"></span>
+
+#### Synthesis across independent experiment replications — Unit summary
+
+**Recorded path:** `from_unit_summary`
+
+**Condition:** independent fixed-horizon assigned mean comparisons with the required assignment checks
+
+**Status:** supported
+
+**Operation:** `capture() → synthesize()`
+
+**Stage:** capture
+
+<span id="capability-ingresses-independent-replication-synthesis-from_unit_panel"></span>
+
+#### Synthesis across independent experiment replications — Unit panel
+
+**Recorded path:** `from_unit_panel`
+
+**Condition:** independent fixed-horizon assigned mean comparisons with the required assignment checks
+
+**Status:** supported
+
+**Operation:** `capture() → synthesize()`
+
+**Stage:** capture
+
+<span id="capability-ingresses-independent-replication-synthesis-from_switchback_panel"></span>
+
+#### Synthesis across independent experiment replications — Switchback panel
+
+**Recorded path:** `from_switchback_panel`
+
+**Condition:** the matching terminal result is a switchback contrast
+
+**Status:** refused
+
+**Codes:** `synthesis.unsupported_evidence`
+
+**Reason:** This workflow requires individually randomized fixed-horizon comparisons.
+
+**Operation:** `capture()`
+
+**Stage:** capture
+
+<span id="capability-ingresses-independent-replication-synthesis-from_definitions"></span>
+
+#### Synthesis across independent experiment replications — Definitions
+
+**Recorded path:** `from_definitions`
+
+**Condition:** independent fixed-horizon assigned mean comparisons with the required assignment checks
+
+**Status:** supported
+
+**Operation:** `capture() → synthesize()`
+
+**Stage:** capture
+
+<span id="capability-ingresses-independent-replication-synthesis-from_unit_day_artifact"></span>
+
+#### Synthesis across independent experiment replications — Unit-day artifact
+
+**Recorded path:** `from_unit_day_artifact`
+
+**Condition:** independent fixed-horizon assigned mean comparisons with the required assignment checks
+
+**Status:** supported
+
+**Operation:** `capture() → synthesize()`
+
+**Stage:** capture
+
+<span id="capability-ingresses-independent-replication-synthesis-from_moments"></span>
+
+#### Synthesis across independent experiment replications — Portable moments
+
+**Recorded path:** `from_moments`
+
+**Condition:** independent fixed-horizon assigned mean comparisons with the required assignment checks
+
+**Status:** supported
+
+**Operation:** `capture() → synthesize()`
+
+**Stage:** capture
+
+<span id="capability-ingresses-independent-replication-synthesis-family"></span>
+
+#### Synthesis across independent experiment replications: family-owned operations
+
+**Condition:** saved records preserve the selected comparison, sampling uncertainty and exact qualifications
+
+**Status:** supported
+
+**Operation:** `Replication.from_json() → synthesize()`
+
+**Stage:** replay
+
 
 <span id="capability-ingresses-paired-effect-capture"></span>
 

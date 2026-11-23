@@ -144,6 +144,16 @@ QR_CUPED_SOURCE_REFUSALS = {
     "from_switchback_panel": "source.frame.switchback.metric",
 }
 
+# This consumer runs after terminal readouts, not as a builder option.
+REPLICATION_INGRESSES = (
+    "from_unit_summary",
+    "from_unit_panel",
+    "from_definitions",
+    "from_unit_day_artifact",
+    "from_moments",
+)
+REPLICATION_SWITCHBACK_REFUSAL = "synthesis.unsupported_evidence"
+
 
 @dataclass(frozen=True)
 class Cell:

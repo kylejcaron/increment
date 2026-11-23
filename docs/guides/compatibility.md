@@ -5,6 +5,8 @@ Select a capability and metric type to see its support, reason and tested intera
 
 For result interpretation, see [Reading results](reading-results.md); for comparison roles, see [Family inference](../reference/family-inference.md#error-control-by-plan-role).
 
+For comparisons across independent experiments, see [replication synthesis](replication-synthesis.md) and its [measured entry points](../reference/capabilities-by-entry-point.md#what-runs-where).
+
 !!! warning "Supported does not mean calibrated"
     SUPPORTED means the combination runs and passes the runtime checks behind this page. It does not establish statistical calibration. Any open calibration gaps still apply; check [Statistical limitations](../limitations.md) before using a result.
 
