@@ -25,6 +25,10 @@ from increment._evidence_types import (
 from increment._source_operations import (
     DashboardGroupDataOperation,
     ExploratorySourceOperation,
+    InteractionCombinationCellsOperation,
+    InteractionCombinationRegistrationOperation,
+    InteractionFocalFactsOperation,
+    InteractionPairFactsOperation,
     NativeCoreSource,
 )
 from increment._source_types import (
@@ -284,7 +288,7 @@ def load_interaction_focal_facts(
     """Verify the focal fact projections on the existing pinned definitions source."""
     if not is_builtin_source(source) or declared_evidence(source).kind != "definitions":
         return None
-    return cast(Any, source).interaction_focal_facts(plan)
+    return cast(InteractionFocalFactsOperation, source).interaction_focal_facts(plan)
 
 
 def load_interaction_pair_facts(
@@ -294,7 +298,9 @@ def load_interaction_pair_facts(
     focal: ExperimentIdentity,
 ) -> tuple[StudyFeedFact, ...]:
     """Verify original warehouse evidence against its qualified physical feeds."""
-    return cast(Any, source).interaction_pair_facts(evidence, tables, focal)
+    return cast(InteractionPairFactsOperation, source).interaction_pair_facts(
+        evidence, tables, focal
+    )
 
 
 def load_interaction_combination_cells(
@@ -306,14 +312,18 @@ def load_interaction_combination_cells(
     pairs: Mapping[ExperimentIdentity, _PairAssignmentSource],
 ) -> tuple[CombinationCell, ...]:
     """Reduce qualified joint facts without returning per-unit rows."""
-    return cast(Any, source).interaction_combination_cells(catalog, plan, combination, feed, pairs)
+    return cast(InteractionCombinationCellsOperation, source).interaction_combination_cells(
+        catalog, plan, combination, feed, pairs
+    )
 
 
 def load_interaction_combination_registration(
     source: EvidenceSource, catalog: str, registration: CombinationRegistration
 ) -> bool:
     """Verify the registered joint-comparison commitment on the sealed source."""
-    return cast(Any, source).interaction_combination_registered(catalog, registration)
+    return cast(
+        InteractionCombinationRegistrationOperation, source
+    ).interaction_combination_registered(catalog, registration)
 
 
 def build_triggered_srm_provider(

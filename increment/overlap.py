@@ -8,7 +8,6 @@ from increment._frame_overlap import capture_overlap_frame
 from increment._interaction_binding import (
     InteractionDuckDBSource,
     bind_scan,
-    interaction_metric_sha256,
 )
 from increment._interaction_capture import capture_interaction_scan
 from increment._overlap_sdk import OverlapSdkArchive, sdk_overlap_decision, sdk_overlap_plan
@@ -24,6 +23,7 @@ from increment.power.overlap import (
     evaluate_overlap_scenario,
     prepare_overlap_scenario,
 )
+from increment.semantics.interaction_history import interaction_metric_sha256
 from increment.semantics.interaction_scan import (
     CombinationFeed,
     CombinationRegistration,

@@ -9,7 +9,7 @@ from hashlib import sha256
 from typing import TYPE_CHECKING
 
 from increment._binding import binding_for
-from increment._canonical import canonical_json_bytes, declaration_value
+from increment._canonical import canonical_json_bytes
 from increment._dashboard_capture import DashboardCapture, capture_dashboard
 from increment._evidence_loaders import (
     load_interaction_combination_cells,
@@ -19,6 +19,7 @@ from increment._evidence_loaders import (
 )
 from increment._overlap_refusals import SCAN_INVALID
 from increment.errors import refuse
+from increment.semantics.interaction_history import interaction_metric_sha256
 from increment.semantics.interaction_scan import (
     CapturedPair,
     FocalBindingReceipt,
@@ -59,11 +60,6 @@ class VerifiedInteractionAttachment:
 
     value: InteractionAttachment
     facts: FocalSourceFacts
-
-
-def interaction_metric_sha256(metric: Metric) -> str:
-    """Identify the exact saved outcome recipe, even when not shown on the dashboard."""
-    return sha256(canonical_json_bytes(declaration_value(metric))).hexdigest()
 
 
 def _fixed_utc(timestamp: datetime) -> datetime:

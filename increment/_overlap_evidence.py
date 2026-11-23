@@ -584,7 +584,10 @@ def _legacy_overlap_binary_moments(n_observed: int, n_success: int) -> tuple[flo
 
 
 def overlap_digest(
-    kind: Literal["law", "plan", "family", "evidence", "result"], value: object
+    kind: Literal[
+        "law", "plan", "family", "evidence", "result", "study", "joint_assignment_evidence"
+    ],
+    value: object,
 ) -> str:
     """Hash canonical bytes under the declared overlap document kind."""
     digest = sha256(f"increment.overlap.v1\0{kind}\0".encode("ascii"))

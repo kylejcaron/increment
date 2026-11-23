@@ -5,6 +5,7 @@ import json
 import pickle
 from datetime import UTC, timedelta
 from fractions import Fraction
+from hashlib import sha256
 from math import nextafter
 from pathlib import Path
 from sys import float_info
@@ -22,10 +23,12 @@ from increment._overlap_moments import (
 from increment.errors import CodedError
 from increment.estimation.overlap import OverlapResult, analyze_overlap
 from increment.semantics.overlap import (
+    JointAssignmentEvidence,
     OverlapCapture,
     OverlapEvidence,
     OverlapFactor,
     OverlapPlan,
+    OverlapStudy,
 )
 
 
@@ -35,12 +38,24 @@ def contract():
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def test_same_layer_is_structurally_exclusive_before_reads(contract):
-    spec = copy.deepcopy(contract["evidence"]["plan"])
+def _study_payload(contract):
+    raw = copy.deepcopy(contract["evidence"]["plan"])
+    for field in ("registered_at", "claims", "alpha"):
+        raw.pop(field)
+    return raw
+
+
+@pytest.mark.parametrize("model", (OverlapPlan, OverlapStudy), ids=("plan", "study"))
+def test_same_layer_is_structurally_exclusive_before_reads(contract, model):
+    spec = (
+        copy.deepcopy(contract["evidence"]["plan"])
+        if model is OverlapPlan
+        else _study_payload(contract)
+    )
     for factor in ("a", "b"):
         spec[factor].update(layer="shared", target="shared")
     with pytest.raises(CodedError) as caught:
-        OverlapPlan.model_validate(spec)
+        model.model_validate(spec)
     assert caught.value.code == "overlap.law.unsupported"
     assert caught.value.context == {"reason": "same_layer", "factors": ("A", "B")}
     for restored in (copy.deepcopy(caught.value), pickle.loads(pickle.dumps(caught.value))):
@@ -50,16 +65,21 @@ def test_same_layer_is_structurally_exclusive_before_reads(contract):
             restored.context["reason"] = "changed"  # ty: ignore[invalid-assignment]
 
 
-def test_all_eligible_cannot_have_partial_admission(contract):
-    spec = copy.deepcopy(contract["evidence"]["plan"])
+@pytest.mark.parametrize("model", (OverlapPlan, OverlapStudy), ids=("plan", "study"))
+def test_all_eligible_cannot_have_partial_admission(contract, model):
+    spec = (
+        copy.deepcopy(contract["evidence"]["plan"])
+        if model is OverlapPlan
+        else _study_payload(contract)
+    )
     spec.update(target="jointly_eligible")
     spec["law"]["admission"] = "joint_gate_required"
     with pytest.raises(CodedError) as caught:
-        OverlapPlan.model_validate(spec)
+        model.model_validate(spec)
     assert caught.value.code == "overlap.law.unsupported"
     assert caught.value.context == {"reason": "admission_not_guaranteed", "factors": ("A", "B")}
     spec.update(target="jointly_eligible_and_enrolled")
-    assert OverlapPlan.model_validate(spec).law.admission == "joint_gate_required"
+    assert model.model_validate(spec).law.admission == "joint_gate_required"
 
 
 @pytest.mark.parametrize(
@@ -181,6 +201,26 @@ def test_golden_wire_replays_exact_bounded_centers(contract):
     evidence = _replay(contract, contract["wire"])
     assert evidence.to_json() == contract["wire"]
     assert evidence.evidence_sha256 == contract["evidence"]["evidence_sha256"]
+    assert evidence.plan.plan_sha256 == contract["plan_sha256"]
+    assert evidence.plan.family_sha256 == contract["family_sha256"]
+    assert tuple(evidence.plan.model_dump()) == (
+        "study_id",
+        "unit_namespace",
+        "population_id",
+        "eligibility_rule_sha256",
+        "enrollment_rule_sha256",
+        "registered_at",
+        "entry_open",
+        "start",
+        "end",
+        "target",
+        "a",
+        "b",
+        "law",
+        "metrics",
+        "claims",
+        "alpha",
+    )
     assert evidence.eligibility_counts == (0, 0, 1, 2)
     assert evidence.gate_counts[0] == 2
     assert evidence.replay_status == "not_certified"
@@ -200,6 +240,18 @@ def test_golden_wire_replays_exact_bounded_centers(contract):
         OverlapResult.from_json(result.to_json(), expected_sha256=result.result_sha256).to_json()
         == result.to_json()
     )
+    # Nonempty fixture cells are singletons, so their exact residual sums are zero.
+    exact = json.loads(contract["wire"])
+    exact.pop("evidence_sha256")
+    exact["format"] = 2
+    for cell in exact["cells"]:
+        delta = cell.pop("mean_delta")
+        assert delta in (None, 0)
+        cell["residual_sum"] = None if delta is None else {"coefficient": "0", "exponent": 0}
+    body = json.dumps(exact, sort_keys=True, separators=(",", ":"))
+    digest = sha256(b"increment.overlap.v1\0evidence\0" + body.encode()).hexdigest()
+    wire = json.dumps({**exact, "evidence_sha256": digest}, sort_keys=True, separators=(",", ":"))
+    assert OverlapEvidence.from_json(wire, expected_sha256=digest).to_json() == wire
 
 
 @pytest.mark.parametrize(
@@ -469,6 +521,106 @@ def _v2_evidence(contract, values):
         m2=float(sum((x - mean) ** 2 for x in xs)),
     )
     return raw
+
+
+def _joint_assignment_payload(contract):
+    raw = _v2_evidence(contract, [0.0, 2.0])
+    study = _study_payload(contract)
+    study["metrics"] = [{**study["metrics"][0], "role": "secondary"}]
+    return {
+        "study": study,
+        "capture": raw["capture"],
+        "eligibility_counts": raw["eligibility_counts"],
+        "gate_counts": raw["gate_counts"],
+        "delivery_counts": raw["delivery_counts"],
+        "cells": raw["cells"][:4],
+    }
+
+
+def test_secondary_only_assignment_evidence_round_trips_without_launch_claims(contract):
+    evidence = JointAssignmentEvidence.model_validate(_joint_assignment_payload(contract))
+    wire = evidence.to_json()
+    replay = JointAssignmentEvidence.from_json(wire, expected_sha256=evidence.evidence_sha256)
+    assert replay.to_json() == wire
+    assert replay.model_dump(mode="json")["format"] == 2
+    for invalid_format in (1, 2.0, True):
+        with pytest.raises(CodedError) as unsupported:
+            replay.model_copy(update={"format": invalid_format})
+        assert unsupported.value.context == {"field": "format", "reason": "unsupported_version"}
+    assert not {"registered_at", "claims", "alpha"} & replay.study.model_dump().keys()
+    assert tuple(metric.role for metric in replay.study.metrics) == ("secondary",)
+    assert replay.study.cell_probabilities == (
+        Fraction(3, 16),
+        Fraction(9, 16),
+        Fraction(1, 16),
+        Fraction(3, 16),
+    )
+    assert replay.study.law_sha256 == contract["evidence"]["capture"]["law_sha256"]
+    assert replay.capture.outcomes_cover(replay.study)
+    assert replay.target_count == 3
+    assert tuple(
+        (cell.cell, cell.n_assigned, cell.n_observed, cell.n_missing, cell.n_pending)
+        for cell in replay.cells
+    ) == (("00", 0, 0, 0, 0), ("10", 2, 2, 0, 0), ("01", 1, 1, 0, 0), ("11", 0, 0, 0, 0))
+    assert replay.cells[1].mean_fraction() == 1
+    assert replay.cells[1].m2 == 2.0
+    changed = replay.study.model_copy(update={"population_id": "different-population"})
+    assert changed.study_sha256 != replay.study.study_sha256
+    assert replay.model_copy(update={"study": changed}).evidence_sha256 != replay.evidence_sha256
+    with pytest.raises(CodedError) as unpinned:
+        JointAssignmentEvidence.from_json(wire, expected_sha256="0" * 64)
+    assert unpinned.value.context == {"field": "evidence_sha256", "reason": "digest_mismatch"}
+    with pytest.raises(CodedError) as launch:
+        OverlapEvidence.from_json(wire, expected_sha256=evidence.evidence_sha256)
+    assert launch.value.code == "overlap.format.invalid"
+    assert launch.value.context == {"field": "plan", "reason": "missing_field"}
+
+
+@pytest.mark.parametrize(
+    ("change", "field", "reason"),
+    (
+        ("window", "window", "window_out_of_order"),
+        ("duplicate_metrics", "metrics", "duplicate_metric"),
+        ("empty_metrics", "metrics", "invalid_value"),
+    ),
+)
+def test_claim_free_study_checks_real_window_and_metric_definitions(
+    contract, change, field, reason
+):
+    evidence = JointAssignmentEvidence.model_validate(_joint_assignment_payload(contract))
+    study = evidence.study
+    if change == "window":
+        update = {"entry_open": study.start}
+    else:
+        update = {"metrics": study.metrics * 2 if change == "duplicate_metrics" else ()}
+    with pytest.raises(CodedError) as caught:
+        study.model_copy(update=update)
+    assert caught.value.code == "overlap.plan.invalid"
+    assert caught.value.context == {"field": field, "reason": reason}
+
+
+def test_claim_free_assignment_evidence_conserves_randomized_counts(contract):
+    evidence = JointAssignmentEvidence.model_validate(_joint_assignment_payload(contract))
+    with pytest.raises(CodedError) as caught:
+        evidence.model_copy(
+            update={
+                "eligibility_counts": (*evidence.eligibility_counts[:3], 4),
+                "gate_counts": (4, *evidence.gate_counts[1:]),
+            }
+        )
+    assert caught.value.code == "overlap.evidence.invalid"
+    assert caught.value.context == {"role": "cells", "reason": "target_count_mismatch", "count": 1}
+
+
+def test_claim_free_assignment_evidence_does_not_upgrade_legacy_cells(contract):
+    raw = _joint_assignment_payload(contract)
+    for field in ("eligibility_counts", "gate_counts", "delivery_counts"):
+        raw[field] = copy.deepcopy(contract["evidence"][field])
+    raw["cells"] = copy.deepcopy(contract["evidence"]["cells"][:4])
+    with pytest.raises(CodedError) as caught:
+        JointAssignmentEvidence.model_validate(raw)
+    assert caught.value.code == "overlap.evidence.invalid"
+    assert caught.value.context == {"role": "cells", "reason": "missing_field", "count": 1}
 
 
 def test_v2_wire_refuses_noncanonical_and_unbounded_residuals_without_leaks(contract):

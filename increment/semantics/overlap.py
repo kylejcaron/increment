@@ -29,6 +29,7 @@ from increment._overlap_evidence import (
     OverlapCells,
     OverlapIngress,
     OverlapModel,
+    OverlapMomentCell,
     Sha256,
     overlap_digest,
     overlap_wire_payload,
@@ -141,6 +142,54 @@ class OverlapLaw(OverlapModel):
         super()._invalid_field(field, reason)
 
 
+def _cell_probabilities(
+    a: OverlapFactor, b: OverlapFactor
+) -> tuple[Fraction, Fraction, Fraction, Fraction]:
+    a0, a1 = a.arm_probabilities
+    b0, b1 = b.arm_probabilities
+    return a0 * b0, a1 * b0, a0 * b1, a1 * b1
+
+
+def _check_pair_law(
+    a: OverlapFactor, b: OverlapFactor, law: OverlapLaw, target: OverlapTarget
+) -> None:
+    if a.layer is not None and a.layer == b.layer:
+        refuse(LAW_UNSUPPORTED, reason="same_layer", factors=FACTOR_IDS)
+    if a.experiment == b.experiment:
+        refuse(LAW_UNSUPPORTED, reason="duplicate_experiment", factors=FACTOR_IDS)
+    if a.arm_draw_id == b.arm_draw_id:
+        refuse(LAW_UNSUPPORTED, reason="shared_arm_draw", factors=FACTOR_IDS)
+    if a.target == b.target:
+        refuse(LAW_UNSUPPORTED, reason="duplicate_target", factors=FACTOR_IDS)
+    if law.admission == "joint_gate_impossible":
+        refuse(LAW_UNSUPPORTED, reason="joint_gate_impossible", factors=FACTOR_IDS)
+    if target == "jointly_eligible" and law.admission != "both_guaranteed":
+        refuse(LAW_UNSUPPORTED, reason="admission_not_guaranteed", factors=FACTOR_IDS)
+    if law.origin == "sdk_v1":
+        if (law.gate_basis, law.rule_source_id, law.rule_version) != (
+            "common_entry_archived_draws",
+            "increment.assignment.protocol-v1",
+            "1",
+        ):
+            refuse(LAW_UNSUPPORTED, reason="incompatible_sdk_law", factors=FACTOR_IDS)
+        for factor, declaration in zip(FACTOR_IDS, (a, b), strict=True):
+            if declaration.target != (declaration.layer or declaration.experiment):
+                refuse(LAW_UNSUPPORTED, reason="incompatible_sdk_target", factors=(factor,))
+            if declaration.off_weight + declaration.on_weight != 10_000:
+                refuse(LAW_UNSUPPORTED, reason="incompatible_sdk_weights", factors=(factor,))
+    elif law.gate_basis != "preassigned_roster":
+        refuse(LAW_UNSUPPORTED, reason="external_gates_not_preassigned", factors=FACTOR_IDS)
+    if not all(float(probability) > 0 for probability in _cell_probabilities(a, b)):
+        refuse(LAW_UNSUPPORTED, reason="joint_probability_unrepresentable", factors=FACTOR_IDS)
+
+
+def _metric_definitions(metrics: tuple[OverlapMetric, ...]) -> dict[str, OverlapMetric]:
+    by_name = {metric.name: metric for metric in metrics}
+    if len(by_name) != len(metrics):
+        refuse(PLAN_INVALID, field="metrics", reason="duplicate_metric")
+    return by_name
+
+
 class OverlapPlan(OverlapModel):
     """Prespecified population, binary assignments, fixed window, and claims."""
 
@@ -164,9 +213,7 @@ class OverlapPlan(OverlapModel):
     @property
     def cell_probabilities(self) -> tuple[Fraction, Fraction, Fraction, Fraction]:
         """Exact joint probabilities in cell order 00, 10, 01, 11."""
-        a0, a1 = self.a.arm_probabilities
-        b0, b1 = self.b.arm_probabilities
-        return a0 * b0, a1 * b0, a0 * b1, a1 * b1
+        return _cell_probabilities(self.a, self.b)
 
     @property
     def law_sha256(self) -> str:
@@ -189,41 +236,8 @@ class OverlapPlan(OverlapModel):
             },
         )
 
-    def _check_law(self) -> None:
-        a, b, law = self.a, self.b, self.law
-        if a.layer is not None and a.layer == b.layer:
-            refuse(LAW_UNSUPPORTED, reason="same_layer", factors=FACTOR_IDS)
-        if a.experiment == b.experiment:
-            refuse(LAW_UNSUPPORTED, reason="duplicate_experiment", factors=FACTOR_IDS)
-        if a.arm_draw_id == b.arm_draw_id:
-            refuse(LAW_UNSUPPORTED, reason="shared_arm_draw", factors=FACTOR_IDS)
-        if a.target == b.target:
-            refuse(LAW_UNSUPPORTED, reason="duplicate_target", factors=FACTOR_IDS)
-        if law.admission == "joint_gate_impossible":
-            refuse(LAW_UNSUPPORTED, reason="joint_gate_impossible", factors=FACTOR_IDS)
-        if self.target == "jointly_eligible" and law.admission != "both_guaranteed":
-            refuse(LAW_UNSUPPORTED, reason="admission_not_guaranteed", factors=FACTOR_IDS)
-        if law.origin == "sdk_v1":
-            if (law.gate_basis, law.rule_source_id, law.rule_version) != (
-                "common_entry_archived_draws",
-                "increment.assignment.protocol-v1",
-                "1",
-            ):
-                refuse(LAW_UNSUPPORTED, reason="incompatible_sdk_law", factors=FACTOR_IDS)
-            for factor, declaration in zip(FACTOR_IDS, (a, b), strict=True):
-                if declaration.target != (declaration.layer or declaration.experiment):
-                    refuse(LAW_UNSUPPORTED, reason="incompatible_sdk_target", factors=(factor,))
-                if declaration.off_weight + declaration.on_weight != 10_000:
-                    refuse(LAW_UNSUPPORTED, reason="incompatible_sdk_weights", factors=(factor,))
-        elif law.gate_basis != "preassigned_roster":
-            refuse(LAW_UNSUPPORTED, reason="external_gates_not_preassigned", factors=FACTOR_IDS)
-        if not all(float(probability) > 0 for probability in self.cell_probabilities):
-            refuse(LAW_UNSUPPORTED, reason="joint_probability_unrepresentable", factors=FACTOR_IDS)
-
     def _ordered_claims(self) -> tuple[OverlapClaim, ...]:
-        metrics = {metric.name: metric for metric in self.metrics}
-        if len(metrics) != len(self.metrics):
-            refuse(PLAN_INVALID, field="metrics", reason="duplicate_metric")
+        metrics = _metric_definitions(self.metrics)
         claims: dict[tuple[str, ContrastId], OverlapClaim] = {}
         has_primary = False
         joint_primary = False
@@ -264,8 +278,48 @@ class OverlapPlan(OverlapModel):
             refuse(PLAN_INVALID, field="window", reason="registration_or_window_out_of_order")
         if not 0 < self.alpha < 1:
             refuse(PLAN_INVALID, field="alpha", reason="invalid_value")
-        self._check_law()
+        _check_pair_law(self.a, self.b, self.law, self.target)
         object.__setattr__(self, "claims", self._ordered_claims())
+        return self
+
+
+class OverlapStudy(OverlapModel):
+    """Pair population, assignments, and fixed-window outcome definitions."""
+
+    study_id: Identity
+    unit_namespace: Identity
+    population_id: Identity
+    eligibility_rule_sha256: Sha256
+    enrollment_rule_sha256: Sha256
+    entry_open: Instant
+    start: Instant
+    end: Instant
+    target: OverlapTarget
+    a: OverlapFactor
+    b: OverlapFactor
+    law: OverlapLaw
+    metrics: Annotated[Ordered[tuple[OverlapMetric, ...]], Field(min_length=1)]
+
+    @property
+    def cell_probabilities(self) -> tuple[Fraction, Fraction, Fraction, Fraction]:
+        """Exact joint probabilities in cell order 00, 10, 01, 11."""
+        return _cell_probabilities(self.a, self.b)
+
+    @property
+    def law_sha256(self) -> str:
+        """Identity of the declared assignment law and bound factors."""
+        return overlap_digest("law", self.model_dump(mode="json", include={"law", "a", "b"}))
+
+    @property
+    def study_sha256(self) -> str:
+        """Integrity digest of the population, assignment, and metric facts."""
+        return overlap_digest("study", self.model_dump(mode="json"))
+
+    def _validate_overlap(self) -> Self:
+        if not self.entry_open < self.start < self.end:
+            refuse(PLAN_INVALID, field="window", reason="window_out_of_order")
+        _check_pair_law(self.a, self.b, self.law, self.target)
+        _metric_definitions(self.metrics)
         return self
 
 
@@ -290,7 +344,7 @@ class OverlapFeed(OverlapModel):
 
 
 class OverlapCapture(OverlapModel):
-    """A declared coherent generation of sources, checked against its plan.
+    """A declared coherent generation of sources, checked against study facts.
 
     A version is a producer's content identifier, not a wall-clock cutoff.
     The acquisition path must bind the identifiers to the supplied sources.
@@ -330,9 +384,9 @@ class OverlapCapture(OverlapModel):
                 return feed
         refuse(CAPTURE_INVALID, role="feeds", reason="unknown_role")
 
-    def validate_for(self, plan: OverlapPlan) -> None:
+    def validate_for(self, plan: OverlapPlan | OverlapStudy) -> None:
         """Refuse contradictory law or coverage declarations before acquisition."""
-        if not isinstance(plan, OverlapPlan):
+        if not isinstance(plan, (OverlapPlan, OverlapStudy)):
             refuse(PLAN_INVALID, field="plan", reason="invalid_value")
         if self.origin != plan.law.origin:
             refuse(CAPTURE_INVALID, role="decisions", reason="origin_mismatch")
@@ -353,10 +407,46 @@ class OverlapCapture(OverlapModel):
             if feed.complete_through is None or feed.complete_through < required:
                 refuse(CAPTURE_INVALID, role=role, reason="incomplete_coverage")
 
-    def outcomes_cover(self, plan: OverlapPlan) -> bool:
+    def outcomes_cover(self, plan: OverlapPlan | OverlapStudy) -> bool:
         """Whether the declared outcome feed covers the fixed window."""
         watermark = self.feed("outcomes").complete_through
         return self.cutoff >= plan.end and watermark is not None and watermark >= plan.end
+
+
+def _check_assignment_evidence(
+    evidence: OverlapEvidence | JointAssignmentEvidence, study: OverlapPlan | OverlapStudy
+) -> None:
+    evidence.capture.validate_for(study)
+    both = evidence.eligibility_counts[3]
+    if len(evidence.gate_counts) != len(GATE_KEYS) or sum(evidence.gate_counts) != both:
+        evidence._invalid_field("decisions", "gate_count_mismatch")
+    if study.law.admission == "both_guaranteed" and evidence.target_count != both:
+        evidence._invalid_field("decisions", "admission_count_mismatch")
+    keys = tuple((metric.name, cell) for metric in study.metrics for cell in CELL_IDS)
+    if tuple((cell.metric, cell.cell) for cell in evidence.cells) != keys:
+        evidence._invalid_field("cells", "cell_order")
+    assigned = {cell.cell: cell.n_assigned for cell in evidence.cells[: len(CELL_IDS)]}
+    if sum(assigned.values()) != evidence.target_count:
+        evidence._invalid_field("cells", "target_count_mismatch")
+    kinds = {metric.name: metric.kind for metric in study.metrics}
+    complete = evidence.capture.outcomes_cover(study)
+    for cell in evidence.cells:
+        if cell.n_assigned != assigned[cell.cell]:
+            evidence._invalid_field("cells", "assigned_count_mismatch")
+        if not complete and cell.n_pending != cell.n_assigned:
+            evidence._invalid_field("cells", "followup_not_complete")
+        cell.validate_metric_kind(binary=kinds[cell.metric] == "binary_mean")
+    if tuple((row.cell, row.factor) for row in evidence.delivery_counts) != DELIVERY_KEYS:
+        evidence._invalid_field("deliveries", "delivery_order")
+    for row in evidence.delivery_counts:
+        if row.cell == "outside_target":
+            if row.n_without_delivery or row.n_matching:
+                evidence._invalid_field("deliveries", "outside_target_count")
+            continue
+        delivered = assigned[row.cell] - row.n_without_delivery
+        events = row.n_matching + row.n_inconsistent
+        if not 0 <= delivered <= events or (delivered == 0 and events != 0):
+            evidence._invalid_field("deliveries", "delivery_count_mismatch")
 
 
 class OverlapEvidence(OverlapModel):
@@ -388,43 +478,10 @@ class OverlapEvidence(OverlapModel):
         """Count of jointly randomized units in the declared population."""
         return self.gate_counts[0]
 
-    def _check_deliveries(self, assigned: dict[CellId, int]) -> None:
-        if tuple((row.cell, row.factor) for row in self.delivery_counts) != DELIVERY_KEYS:
-            self._invalid_field("deliveries", "delivery_order")
-        for row in self.delivery_counts:
-            if row.cell == "outside_target":
-                if row.n_without_delivery or row.n_matching:
-                    self._invalid_field("deliveries", "outside_target_count")
-                continue
-            delivered = assigned[row.cell] - row.n_without_delivery
-            events = row.n_matching + row.n_inconsistent
-            if not 0 <= delivered <= events or (delivered == 0 and events != 0):
-                self._invalid_field("deliveries", "delivery_count_mismatch")
-
     def _validate_overlap(self) -> Self:
         if self.format not in (1, 2):
             refuse(FORMAT_INVALID, field="format", reason="unsupported_version")
-        self.capture.validate_for(self.plan)
-        both = self.eligibility_counts[3]
-        if len(self.gate_counts) != len(GATE_KEYS) or sum(self.gate_counts) != both:
-            self._invalid_field("decisions", "gate_count_mismatch")
-        if self.plan.law.admission == "both_guaranteed" and self.target_count != both:
-            self._invalid_field("decisions", "admission_count_mismatch")
-        keys = tuple((metric.name, cell) for metric in self.plan.metrics for cell in CELL_IDS)
-        if tuple((cell.metric, cell.cell) for cell in self.cells) != keys:
-            self._invalid_field("cells", "cell_order")
-        assigned = {cell.cell: cell.n_assigned for cell in self.cells[: len(CELL_IDS)]}
-        if sum(assigned.values()) != self.target_count:
-            self._invalid_field("cells", "target_count_mismatch")
-        kinds = {metric.name: metric.kind for metric in self.plan.metrics}
-        complete = self.capture.outcomes_cover(self.plan)
-        for cell in self.cells:
-            if cell.n_assigned != assigned[cell.cell]:
-                self._invalid_field("cells", "assigned_count_mismatch")
-            if not complete and cell.n_pending != cell.n_assigned:
-                self._invalid_field("cells", "followup_not_complete")
-            cell.validate_metric_kind(binary=kinds[cell.metric] == "binary_mean")
-        self._check_deliveries(assigned)
+        _check_assignment_evidence(self, self.plan)
         return self
 
     @property
@@ -441,6 +498,68 @@ class OverlapEvidence(OverlapModel):
     @classmethod
     def from_json(cls, payload: str, *, expected_sha256: str) -> Self:
         """Check format, population, counts, order, and a caller-pinned digest."""
+        body = overlap_wire_payload(payload)
+        claimed = body.pop("evidence_sha256", None)
+        try:
+            evidence = cls.model_validate(body)
+        except CodedError as exc:
+            field = exc.context.get("field", exc.context.get("role", "evidence"))
+            reason = exc.context.get("reason", "invalid_value")
+            cause = exc.__cause__
+        else:
+            actual = evidence.evidence_sha256
+            if claimed != actual or expected_sha256 != actual:
+                refuse(FORMAT_INVALID, field="evidence_sha256", reason="digest_mismatch")
+            if evidence.to_json() != payload:
+                refuse(FORMAT_INVALID, field="payload", reason="noncanonical_encoding")
+            return evidence
+        try:
+            refuse(FORMAT_INVALID, field=field, reason=reason)
+        except CodedError as exc:
+            exc.__cause__ = cause
+            raise
+
+
+class JointAssignmentEvidence(OverlapModel):
+    """Bounded exact assignment evidence without registered launch claims."""
+
+    format: Annotated[StrictInt, Field(ge=2, le=2)] = 2
+    study: OverlapStudy
+    capture: OverlapCapture
+    eligibility_counts: Ordered[tuple[Count, Count, Count, Count]]
+    gate_counts: Ordered[tuple[Count, ...]]
+    delivery_counts: Ordered[tuple[OverlapDeliveryCount, ...]]
+    cells: Ordered[tuple[OverlapMomentCell, ...]]
+
+    @classmethod
+    def _invalid_field(cls, field: str, reason: str) -> NoReturn:
+        if field == "format":
+            refuse(FORMAT_INVALID, field=field, reason="unsupported_version")
+        refuse(EVIDENCE_INVALID, role=field, reason=reason, count=1)
+
+    @property
+    def target_count(self) -> int:
+        """Count of jointly randomized units in the study population."""
+        return self.gate_counts[0]
+
+    def _validate_overlap(self) -> Self:
+        _check_assignment_evidence(self, self.study)
+        return self
+
+    @property
+    def evidence_sha256(self) -> str:
+        """Integrity digest of format, study, capture, and exact bounded evidence."""
+        return overlap_digest("joint_assignment_evidence", self.model_dump(mode="json"))
+
+    def to_json(self) -> str:
+        """Return the exact version-2 assignment document, including its digest."""
+        body = self.model_dump(mode="json")
+        digest = overlap_digest("joint_assignment_evidence", body)
+        return canonical_json_bytes({**body, "evidence_sha256": digest}).decode("utf-8")
+
+    @classmethod
+    def from_json(cls, payload: str, *, expected_sha256: str) -> Self:
+        """Check study, source receipt, counts, and the caller-pinned digest."""
         body = overlap_wire_payload(payload)
         claimed = body.pop("evidence_sha256", None)
         try:
