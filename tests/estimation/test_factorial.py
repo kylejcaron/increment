@@ -47,6 +47,12 @@ def test_reversed_cells_change_the_interaction_and_row_order_does_not():
     assert result.upper == pytest.approx(-0.4471097896)
 
 
+def test_reordering_identical_large_cells_does_not_create_an_interaction():
+    units = _units((1.0, 1e16), (1e16, 1.0), (0.0, 0.0), (0.0, 0.0))
+    result = estimate_factorial_interaction(units, design=_DESIGN)
+    assert result.effect == pytest.approx(0.0, abs=1e-12)
+
+
 def test_exact_point_without_variation_has_no_fitted_interval():
     result = estimate_factorial_interaction(
         _units((1, 1), (2, 2), (3, 3), (10, 10)), design=_DESIGN

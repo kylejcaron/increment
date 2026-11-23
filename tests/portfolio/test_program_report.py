@@ -6,6 +6,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from math import sqrt
 from typing import TYPE_CHECKING, Literal
+from zoneinfo import ZoneInfo
 
 import pyarrow as pa
 import pytest
@@ -278,6 +279,26 @@ def test_archive_pin_and_first_availability_are_both_needed_at_cutoff(tmp_path: 
     ):
         assert summarize(missing, late) == before
         assert summarize(late, as_of=cutoff + 2 * _DAY).rows[0].direction == "positive"
+
+
+def test_archive_in_second_repeated_hour_is_hidden_from_first_hour_cutoff() -> None:
+    local = ZoneInfo("America/New_York")
+    earlier_cutoff = datetime(2025, 11, 2, 1, 30, tzinfo=local)
+    available = datetime(2025, 11, 2, 1, 15, tzinfo=local, fold=1)
+    later_cutoff = datetime(2025, 11, 2, 1, 30, tzinfo=local, fold=1)
+    archive = TrialAvailability(
+        experiment_id="later", available_at=available, unavailable_reason="awaiting export"
+    )
+    roster = [_experiment("later")]
+    corpus = EvidenceCorpus(trials=(), selection="outcome_independent")
+    earlier = summarize_program(
+        roster, corpus, archives=[archive], metric="orders", cutoff=earlier_cutoff
+    )
+    later = summarize_program(
+        roster, corpus, archives=[archive], metric="orders", cutoff=later_cutoff
+    )
+    assert earlier.rows[0].reason_code == "trial_not_in_corpus"
+    assert later.rows[0].reason_code == "archive_unavailable"
 
 
 @pytest.mark.integration

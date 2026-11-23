@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
-from typing import Literal
+from typing import Literal, cast
 
 import numpy as np
 import pytest
@@ -121,6 +121,14 @@ def test_inclusive_maturity_keeps_roster_and_counts_any_in_band_return():
     earlier = replay_retention_plan(snapshots[2], evaluation, plan=_plan())
     assert earlier.pilot.last_complete_day == date(2025, 1, 14)
     assert earlier.pilot.control.mature == 1
+
+
+def test_missing_pandas_watermark_refuses_with_cutoff_code():
+    import pandas as pd
+
+    with pytest.raises(InvalidRequestError) as raised:
+        _seal("missing-watermark", (), watermark=cast("datetime", pd.NaT))
+    assert raised.value.code == "retention_replay.cutoff"
 
 
 def test_sharp_null_reallocates_fixed_successes_at_fixed_arm_sizes():

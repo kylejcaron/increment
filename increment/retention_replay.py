@@ -263,7 +263,11 @@ def _last_complete_day(watermark: date | datetime, day_boundary: str) -> date:
     _validate_day_boundary(day_boundary)
     if type(watermark) is date:
         return watermark
-    if not isinstance(watermark, datetime) or watermark.utcoffset() is None:
+    if (
+        not isinstance(watermark, datetime)
+        or watermark.tzinfo is None
+        or watermark.utcoffset() is None
+    ):
         _raise("retention_replay.cutoff", watermark=watermark)
     offset = timedelta(0)
     if day_boundary != "UTC":

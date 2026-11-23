@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field, replace
-from datetime import datetime
+from datetime import UTC, datetime
 from math import isfinite
 from typing import TYPE_CHECKING, Literal
 
@@ -207,7 +207,7 @@ def _checked_time(value: datetime, eid: str, event: str) -> datetime:
             occurred_at=value.isoformat(),
             experiment_id=eid,
         )
-    return value
+    return value.astimezone(UTC)
 
 
 def _visible_archives(
@@ -265,7 +265,7 @@ def _verify_run(trial: TrialEvidence, archive: TrialAvailability, run: Run) -> N
         )
     times = ((archive.available_at, "archive availability"), (archive.pinned_at, "archive pin"))
     for value, event in times:
-        if value is not None and value < run.committed_at:
+        if value is not None and _checked_time(value, eid, event) < run.committed_at:
             _raise(
                 "portfolio.event.invalid_chronology",
                 event=event,
@@ -654,6 +654,7 @@ def summarize_program(
         ProgramReport: Descriptive evidence and separate counts for decisions and launches.
     """
     decisions = summarize_decisions(experiments, as_of=cutoff)
+    cutoff = decisions.as_of
     if not isinstance(metric, str) or not metric.strip():
         _raise("portfolio.program.invalid_metric")
     roster = {row.experiment_id: row for row in decisions.rows}

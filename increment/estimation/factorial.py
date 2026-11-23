@@ -125,17 +125,17 @@ def _summarize(
     values: list[float], *, group_id: str, coefficient: float
 ) -> tuple[IndependentMeanComponent, Fraction]:
     n = len(values)
-    center = values[0]
     try:
-        shift = fsum((value - center) / n for value in values)
-        mean = Fraction(center) + Fraction(shift)
-        ss = fsum(((value - center) - shift) ** 2 for value in values)
+        mean = sum((Fraction(value) for value in values), Fraction()) / n
+        center = float(mean)
+        correction = float(mean - Fraction(center))
+        ss = fsum(fsum((value, -center, -correction)) ** 2 for value in values)
     except (OverflowError, ValueError):
         _raise("estimation.factorial.numeric_range")
     if not isfinite(ss) or (ss == 0.0 and any(value != center for value in values)):
         _raise("estimation.factorial.numeric_range")
     component = IndependentMeanComponent(
-        group_id=group_id, n=n, mean=float(mean), centered_sum_squares=ss, coefficient=coefficient
+        group_id=group_id, n=n, mean=center, centered_sum_squares=ss, coefficient=coefficient
     )
     return component, mean
 
