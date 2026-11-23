@@ -631,7 +631,7 @@ def main() -> None:
         "--show-second-metric", action="store_true", help="show the offered share rate"
     )
     parser.add_argument(
-        "--replay-pairs", action="store_true", help="restore the original format-1 pair JSON"
+        "--replay-pairs", action="store_true", help="restore the archived pair JSON"
     )
     parser.add_argument("--combinations", action="store_true", help="include the joint experiments")
     args = parser.parse_args()

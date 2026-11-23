@@ -30,6 +30,7 @@ from increment.semantics.interaction_scan import (
     PairInput,
     ScanCapture,
     ScanReason,
+    ScanRow,
     UnavailablePair,
     freeze_interaction_scan,
 )
@@ -302,6 +303,14 @@ def test_frozen_family_includes_unavailable_candidates_and_metrics(
             )
 
 
+def _saved_relative_rows(scan):
+    return tuple(
+        ScanRow.model_validate(row)
+        for row in scan.model_dump(mode="json").get("relative_rows", ())
+        if row["key"]["metric"] == "orders"
+    )
+
+
 @pytest.mark.parametrize("side", ["A", "B"])
 def test_relative_bounds_account_for_each_baseline_and_the_full_family(saved_pair, side):
     counts = (10_000,) * 4
@@ -311,11 +320,7 @@ def test_relative_bounds_account_for_each_baseline_and_the_full_family(saved_pai
     scan = evaluate_interaction_scan(
         _capture(evidence, focal_side=side, candidates=3, other_metric=True)
     )
-    off, on, difference = (
-        row
-        for row in scan_estimation._relative_interaction_rows(scan, "orders")
-        if row.evidence_sha256
-    )
+    off, on, difference = (row for row in _saved_relative_rows(scan) if row.evidence_sha256)
     pairs = ((0.31, 0.34), (0.30, 0.28)) if side == "A" else ((0.31, 0.30), (0.34, 0.28))
     critical = t.isf(0.05 / 36, 9999)
     estimates = []
@@ -340,7 +345,7 @@ def test_relative_bounds_account_for_each_baseline_and_the_full_family(saved_pai
 def test_weak_relative_baseline_does_not_erase_the_other_comparison(saved_pair):
     cells = _mean_cells((-0.99, -0.60, 1.0, 2.0), (1.0,) * 4, (40.0,) * 4)
     scan = evaluate_interaction_scan(_capture(_evidence(saved_pair, cells)))
-    off, on, difference = scan_estimation._relative_interaction_rows(scan, "orders")
+    off, on, difference = _saved_relative_rows(scan)
     assert off.estimate is off.lower is off.upper is None
     assert off.reasons[-1] == ScanReason(code="relative_baseline_uncertain", cell="00")
     assert on.estimate == pytest.approx(0.5)
@@ -354,7 +359,7 @@ def test_weak_relative_baseline_does_not_erase_the_other_comparison(saved_pair):
 def test_relative_interaction_retains_the_difference_of_large_lifts(saved_pair):
     cells = _mean_cells((0.0, 1e16, 0.0, 1e16), (1.0, 1.0, 1.0, 2.0), (40.0,) * 4)
     scan = evaluate_interaction_scan(_capture(_evidence(saved_pair, cells)))
-    _, _, difference = scan_estimation._relative_interaction_rows(scan, "orders")
+    _, _, difference = _saved_relative_rows(scan)
     assert difference.estimate == pytest.approx(1.0)
 
 
@@ -379,7 +384,7 @@ def test_exact_relative_means_survive_pair_detail_serialization_and_replay(saved
     for receipt in (evidence, _restored(evidence)):
         scan = evaluate_interaction_scan(_capture(receipt))
         assert tuple(row.estimate for row in scan.rows) == (2.0, 6.0, 4.0)
-        relative = scan_estimation._relative_interaction_rows(scan, "orders")
+        relative = _saved_relative_rows(scan)
         assert tuple(row.estimate for row in relative) == tuple(
             float(Fraction(numerator) / baseline) for numerator in (2, 6, 4)
         )

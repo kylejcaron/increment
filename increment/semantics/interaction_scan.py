@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Annotated, Literal, NoReturn, Self
 
-from pydantic import Field, StrictFloat, computed_field
+from pydantic import Field, StrictFloat
 
 from increment._overlap_evidence import (
     FEED_ROLES,
@@ -134,11 +134,7 @@ class CombinationResult:
     cells: tuple[CombinationCell, ...]
     family_size: int
 
-    @computed_field
-    @property
-    def format(self) -> Literal[2]:
-        """Version of the exact retained combination moments."""
-        return 2
+    format: Literal[2] = 2
 
 
 class InventoryEntry(_ScanModel):
@@ -880,6 +876,9 @@ class InteractionScan(_ScanModel):
     observed_inventory: ObservedInventory | None
     coverage: ScanCoverage
     rows: Ordered[tuple[ScanRow, ...]]
+    relative_rows: Ordered[tuple[ScanRow, ...]] = Field(
+        default=(), exclude_if=lambda rows: not rows
+    )
     details: Ordered[tuple[PairDetail, ...]]
     combinations: Ordered[tuple[CombinationResult, ...]] = Field(
         default=(), exclude_if=lambda value: not value
@@ -892,10 +891,11 @@ class InteractionScan(_ScanModel):
         expected = tuple(
             key for candidate in candidates for key in _keys(candidate.key, self.plan.metrics)
         )
-        if tuple(row.key for row in self.rows) != expected:
-            self._invalid_field("rows", "not_in_candidate_metric_contrast_order")
-        if self.coverage != "complete" and any(row.lower is not None for row in self.rows):
-            self._invalid_field("rows", "interval_without_complete_coverage")
+        for field, rows in (("rows", self.rows), ("relative_rows", self.relative_rows)):
+            if (rows or field == "rows") and tuple(row.key for row in rows) != expected:
+                self._invalid_field(field, "not_in_candidate_metric_contrast_order")
+            if self.coverage != "complete" and any(row.lower is not None for row in rows):
+                self._invalid_field(field, "interval_without_complete_coverage")
         return self
 
     @property

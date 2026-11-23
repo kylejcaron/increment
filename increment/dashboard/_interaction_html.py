@@ -14,7 +14,6 @@ from typing import TYPE_CHECKING
 
 from increment.dashboard._native import InteractionNativeRow, interaction_native
 from increment.dashboard._theme import MIDNIGHT
-from increment.estimation.interaction_scan import _relative_interaction_rows
 from increment.semantics.interaction_scan import SCAN_CONTRASTS
 
 if TYPE_CHECKING:
@@ -91,10 +90,10 @@ def interaction_tables(
     """Render the selected metric without refitting or changing the scan family."""
     metric = {item.name: item for item in scan.plan.metrics}[metric_key]
     better = None if neutral else metric.better
-    rows = (
-        _relative_interaction_rows(scan, metric_key)
-        if relative
-        else tuple(row for row in scan.rows if row.key.metric == metric_key)
+    rows = tuple(
+        row
+        for row in (scan.relative_rows if relative else scan.rows)
+        if row.key.metric == metric_key
     )
     extent = (
         max(

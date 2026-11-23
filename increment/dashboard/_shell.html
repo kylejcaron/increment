@@ -1322,7 +1322,7 @@ button.metric-select { cursor: pointer; }
   }
 
   function interactionView(packet) {
-    return (interactionScale || packet?.defaultScale) === 'relative' ? packet?.relative : packet;
+    return packet?.relative && (interactionScale || packet.defaultScale) === 'relative' ? packet.relative : packet;
   }
 
   function renderInteractionDetail(packet, moveFocus = false) {
@@ -1381,6 +1381,8 @@ button.metric-select { cursor: pointer; }
       interactionFocusPair = null;
     }
     const packet = own(scan?.metrics, interactionMetric);
+    const relativeAvailable = Boolean(packet?.relative);
+    if (!relativeAvailable && interactionScale === 'relative') interactionScale = 'absolute';
     const view = interactionView(packet);
     const controls = $('interaction-controls');
     const metric = $('interaction-metric');
@@ -1392,11 +1394,15 @@ button.metric-select { cursor: pointer; }
       ...(packet?.pairs || []).map((option) => el('option', { value: option.id, text: option.label })));
     pair.disabled = !packet?.pairs?.length;
     const scale = $('interaction-scale');
+    const relativeOption = el('option', {
+      value: 'relative', text: relativeAvailable ? '% lift vs. control' : '% lift vs. control (not saved)',
+    });
+    relativeOption.disabled = !relativeAvailable;
     scale.replaceChildren(...(packet ? [
-      el('option', { value: 'relative', text: '% lift vs. control' }),
+      relativeOption,
       el('option', { value: 'absolute', text: packet.absoluteLabel }),
     ] : []));
-    scale.value = interactionScale || packet?.defaultScale || 'absolute';
+    scale.value = relativeAvailable ? interactionScale || packet.defaultScale || 'absolute' : 'absolute';
     $('interaction-status').textContent = packet?.status || scan?.status || 'Overlapping experiments were not checked for this snapshot.';
     $('interaction-overview').hidden = !view?.overview;
     mountNative($('interaction-overview'), view?.overview || '');
@@ -1782,8 +1788,22 @@ button.metric-select { cursor: pointer; }
     const health = $('interaction-health');
     health.hidden = issues.length === 0;
     health.replaceChildren();
-    if (!health.hidden) health.append(el('h3', { text: 'Overlap data checks' }),
-      el('ul', {}, ...issues.map((text) => el('li', { text }))));
+    if (!health.hidden) {
+      const items = issues.map((issue) => {
+        const item = el('li', { text: issue.text + ' ' });
+        if (issue.metric && issue.pair &&
+            data.interactions.metrics?.[issue.metric]?.details?.[issue.pair]) {
+          const link = el('button', { type: 'button', text: 'View comparison' });
+          link.addEventListener('click', () => {
+            openInteractions(issue.metric, issue.pair);
+            if (interactionPair) $('interaction-detail-heading').focus();
+          });
+          item.append(link);
+        }
+        return item;
+      });
+      health.append(el('h3', { text: 'Overlap data checks' }), el('ul', {}, ...items));
+    }
   }
 
   /* The Report is one compact summary. Its payload (data.report) is separate from the detailed

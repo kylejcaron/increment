@@ -113,7 +113,7 @@ test("absolute-only alert opens absolute evidence and clears for the triggered v
 
 const retentionDetail = "Search tips: retention alongside concurrent assignment";
 
-function refreshInteractionPage(changeScan = () => {}) {
+function refreshInteractionPage(changeScan = () => {}, selectedScale = "absolute") {
   const configure = (payload) => {
     payload.metrics.push({ key: "retention", label: "Retention", role: "secondary" });
     payload.exploratory = { available: [{ key: "pace", label: "Pace" }], selected: [] };
@@ -165,7 +165,7 @@ function refreshInteractionPage(changeScan = () => {}) {
     pair.value = "tips-v2";
     pair.dispatch("change");
     const scale = get("interaction-scale");
-    scale.value = "absolute";
+    scale.value = selectedScale;
     scale.dispatch("change");
     const heading = get("interaction-detail-heading");
     heading.focus();
@@ -251,4 +251,41 @@ test("a saved joint selection restores the chosen question and hides on triggere
   dashboard.populationSelect.dispatch("change");
   assert.equal(get("interaction-combinations").hidden, true);
   assert.equal(get("interaction-combination-body").innerHTML, "");
+});
+
+test("relative selection falls back to saved absolute effects after a legacy refresh", () => {
+  const dashboard = refreshInteractionPage((scan) => {
+    for (const packet of Object.values(scan.metrics)) {
+      delete packet.relative;
+      packet.defaultScale = "absolute";
+    }
+  }, "relative");
+  const get = (id) => dashboard.document.getElementById(id);
+  const scale = get("interaction-scale");
+  assert.equal(scale.value, "absolute");
+  assert.equal([...scale.children].find((option) => option.getAttribute("value") === "relative").disabled, true);
+  assert.equal(get("interaction-pair").value, "tips-v2");
+  assert.equal(get("interaction-detail-body").innerHTML, retentionDetail);
+});
+
+test("Health links open only the affected visible comparison", () => {
+  const dashboard = page((payload) => {
+    payload.interactions.health = [
+      { code: "missing_outcomes", text: "Missing Save rate outcomes for Search tips.",
+        metric: "save", pair: "tips-v2" },
+      { code: "missing_outcomes", text: "Missing outcomes on a metric not shown.",
+        metric: "hidden", pair: "tips-v2" },
+    ];
+  });
+  const get = (id) => dashboard.document.getElementById(id);
+  dashboard.tabs.health.dispatch("click");
+  const links = get("interaction-health").querySelectorAll("button");
+  assert.equal(links.length, 1);
+  links[0].dispatch("click");
+  assert.equal(dashboard.tabs.explore.getAttribute("aria-selected"), "true");
+  assert.equal(get("interaction-metric").value, "save");
+  assert.equal(get("interaction-pair").value, "tips-v2");
+  assert.equal(get("interaction-detail-body").innerHTML, unavailableDetail);
+  assert.equal(dashboard.document.activeElement?.id, "interaction-detail-heading");
+  assert.equal(dashboard.heroEffect.textContent, "+0.5 pp");
 });

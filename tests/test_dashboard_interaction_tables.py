@@ -206,10 +206,11 @@ def _assignment_rows(markup: str) -> list[tuple[str, ...]]:
     ]
 
 
-def _interaction_packets(scan: InteractionScan, *, neutral: bool = False):
+def _interaction_packets(scan: InteractionScan, *, neutral: bool = False, saved: bool = False):
     from dataclasses import replace
 
     from increment.dashboard import dashboard_html
+    from increment.estimation.interaction_scan import retain_relative_rows
     from tests.dashboard_snapshots import experiment_for
     from tests.dashboard_snapshots import snapshot as make_snapshot
     from tests.test_dashboard_capture import _page_payload
@@ -230,18 +231,22 @@ def _interaction_packets(scan: InteractionScan, *, neutral: bool = False):
             if group.metric in names
         ),
         primary_metric="save",
-        interactions=scan,
+        interactions=scan if saved else retain_relative_rows(scan),
     )
     page = dashboard_html(experiment_for(snapshot), snapshot=snapshot)
-    return _page_payload(page)["interactions"]["metrics"]
+    return _page_payload(page)["interactions"]
 
 
 def test_same_name_buttons_open_their_own_four_cell_evidence(_scan):
-    packet = _interaction_packets(_scan)["save"]
+    packets = _interaction_packets(_scan)
+    packet = packets["metrics"]["save"]
     overview, details = packet["overview"], packet["details"]
 
     first, second = (detail.candidate.key.pair_id for detail in _scan.details)
     assert tuple(details) == (first, second)
+    assert [
+        (issue["code"], issue.get("pair"), issue.get("metric")) for issue in packets["health"]
+    ] == [("missing_outcomes", second, "save")]
     for pair, revision in ((first, "r1"), (second, "r2")):
         row = _candidate_row(overview, pair)
         assert _NAME in _text(row)
@@ -269,7 +274,7 @@ def test_same_name_buttons_open_their_own_four_cell_evidence(_scan):
 
 
 def test_stored_rate_numbers_and_absence_are_visible_in_both_levels(_scan):
-    packet = _interaction_packets(_scan)["save"]
+    packet = _interaction_packets(_scan)["metrics"]["save"]
     overview, details = packet["overview"], packet["details"]
 
     first, second = tuple(details)
@@ -293,8 +298,17 @@ def test_stored_rate_numbers_and_absence_are_visible_in_both_levels(_scan):
     assert "<svg " in point_only and "<polygon" not in point_only
 
 
+def test_legacy_saved_scan_keeps_absolute_estimates_without_saved_relative_rows(_scan):
+    legacy = InteractionScan.model_validate_json(_scan.model_dump_json(exclude={"relative_rows"}))
+    packet = _interaction_packets(legacy, saved=True)["metrics"]["save"]
+    pair = legacy.details[0].candidate.key.pair_id
+    comparison = _accessible_numbers(packet["details"][pair])
+    assert "−5 pp of save" in comparison
+    assert "−7.56 pp of save" in comparison and "−2.44 pp of save" in comparison
+
+
 def test_relative_pair_shows_its_own_lifts_and_supported_metric_direction(_scan):
-    packet = _interaction_packets(_scan)["save"]
+    packet = _interaction_packets(_scan)["metrics"]["save"]
     relative = packet["relative"]
     overview, details = relative["overview"], relative["details"]
 
@@ -314,7 +328,7 @@ def test_relative_pair_shows_its_own_lifts_and_supported_metric_direction(_scan)
 
 
 def test_neutral_metrics_show_detected_sign_without_judging_it(_scan):
-    packet = _interaction_packets(_scan, neutral=True)["save"]
+    packet = _interaction_packets(_scan, neutral=True)["metrics"]["save"]
     pair = _scan.details[0].candidate.key.pair_id
     for markup in (packet["details"][pair], packet["relative"]["details"][pair]):
         comparison = _accessible_numbers(markup)
@@ -323,7 +337,7 @@ def test_neutral_metrics_show_detected_sign_without_judging_it(_scan):
 
 
 def test_outlying_stored_bound_shares_an_unclipped_axis_and_small_fit_keeps_interval(_scan):
-    packet = _interaction_packets(_scan)["revenue"]
+    packet = _interaction_packets(_scan)["metrics"]["revenue"]
     overview, details = packet["overview"], packet["details"]
 
     first, second = tuple(details)
@@ -410,7 +424,8 @@ def test_four_way_nondetection_does_not_claim_pairwise_interactions_stay_the_sam
             ),
         )
     ).model_copy(update={"combinations": (result,)})
-    (packet,) = _interaction_packets(scan)["save"]["combinations"]
+    scan = InteractionScan.model_validate_json(scan.model_dump_json())
+    (packet,) = _interaction_packets(scan)["metrics"]["save"]["combinations"]
     explanation = _text(packet["change"])
     assert "three-way interaction" in explanation
     assert all(name in explanation for name in ("Same name", "B", "C", "D"))
