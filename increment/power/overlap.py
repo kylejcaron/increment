@@ -7,7 +7,6 @@ from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from fractions import Fraction
 from hashlib import sha256
-from math import frexp, isfinite, ldexp
 from types import MappingProxyType
 from typing import Literal, Protocol
 
@@ -27,12 +26,15 @@ from increment._overlap_evidence import (
     Identity,
     Ordered,
     OverlapModel,
+    OverlapMomentCell,
+    OverlapResidualSum,
     Sha256,
-    overlap_binary_moments,
+    exact_overlap_binary_moments,
 )
+from increment._overlap_moments import centered_from_values, rounded_centered_ss
 from increment._overlap_refusals import NUMERIC_RANGE, PLAN_INVALID
 from increment.errors import refuse
-from increment.semantics.overlap import CellId, ContrastId, OverlapCell, OverlapMetric, OverlapPlan
+from increment.semantics.overlap import CellId, ContrastId, OverlapMetric, OverlapPlan
 
 type CellCounts = tuple[int, int, int, int]
 type ClaimKey = tuple[str, ContrastId]
@@ -44,7 +46,7 @@ class OverlapDraw:
     """Four assigned counts and complete metric-major statistics, not a source receipt."""
 
     counts: CellCounts
-    cells: tuple[OverlapCell, ...]
+    cells: tuple[OverlapMomentCell, ...]
 
 
 class PlanningRow(Protocol):
@@ -338,44 +340,37 @@ def _draw_vectors(rng: np.random.Generator, n: int, data: _EmpiricalCell) -> _Pi
 
 def _continuous_moments(
     column: NDArray[np.float64], frequency: NDArray[np.int64], n: int, metric: str
-) -> tuple[float, float, float]:
-    anchor = float(column.min())
-    scale = float(column.max()) - anchor
-    if scale == 0:
-        return anchor, 0.0, 0.0
-    if not isfinite(scale):
-        refuse(NUMERIC_RANGE, metric=metric, quantity="m2")
-    with np.errstate(under="ignore"):
-        normalized = (column - anchor) / scale
-        center = float(normalized @ frequency) / n
-        residual = normalized - center
-        ss_normalized = float((residual * residual) @ frequency)
-    mantissa, exponent = frexp(scale)
+) -> tuple[float, OverlapResidualSum, float]:
+    state = centered_from_values(map(float, column), frequencies=map(int, frequency))
+    assert state.n == n
     try:
-        m2 = ldexp(ss_normalized * mantissa * mantissa, 2 * exponent)
-    except OverflowError:
-        m2 = float("inf")
-    delta = center * scale
-    if not isfinite(m2) or m2 == 0 or delta == 0:
-        refuse(NUMERIC_RANGE, metric=metric, quantity="mean_delta" if delta == 0 else "m2")
-    return anchor, delta, m2
+        m2 = rounded_centered_ss(state)
+    except ArithmeticError:
+        pass
+    else:
+        return (
+            float(Fraction(state.anchor_integer, 2**1074)),
+            OverlapResidualSum.from_grid_integer(state.residual_integer),
+            m2,
+        )
+    refuse(NUMERIC_RANGE, metric=metric, quantity="m2")
 
 
 def _draw_cell(
     metric: OverlapMetric, cell: CellId, n: int, selected: _PickedVectors | None, column: int
-) -> OverlapCell:
+) -> OverlapMomentCell:
     binary = metric.kind == "binary_mean"
     successes = 0 if binary else None
-    anchor = delta = m2 = None
+    anchor = residual = m2 = None
     if selected is not None:
         vectors, frequency = selected
         values = vectors[:, column]
         if binary:
             successes = int(frequency[values == 1].sum())
-            anchor, delta, m2 = overlap_binary_moments(n, successes)
+            anchor, residual, m2 = exact_overlap_binary_moments(n, successes)
         else:
-            anchor, delta, m2 = _continuous_moments(values, frequency, n, metric.name)
-    return OverlapCell(
+            anchor, residual, m2 = _continuous_moments(values, frequency, n, metric.name)
+    return OverlapMomentCell(
         metric=metric.name,
         cell=cell,
         n_assigned=n,
@@ -384,7 +379,7 @@ def _draw_cell(
         n_pending=0,
         n_success=successes,
         anchor=anchor,
-        mean_delta=delta,
+        residual_sum=residual,
         m2=m2,
     )
 

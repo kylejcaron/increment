@@ -6,10 +6,11 @@ import re
 from collections import Counter
 from collections.abc import Callable, Iterable
 from datetime import datetime
+from fractions import Fraction
 from functools import reduce
-from math import isfinite, ulp
+from math import isfinite
 from operator import or_
-from typing import TYPE_CHECKING, Any, NoReturn, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import narwhals as nw
 
@@ -27,12 +28,14 @@ from increment._overlap_evidence import (
     DeliveryCellId,
     FeedRole,
     GateDisposition,
-    OverlapCell,
     OverlapColumn,
     OverlapDeliveryCount,
+    OverlapMomentCell,
+    OverlapResidualSum,
     _utc_microsecond,
-    overlap_binary_moments,
+    exact_overlap_binary_moments,
 )
+from increment._overlap_moments import centered_from_values, rounded_centered_ss
 from increment._overlap_refusals import CAPTURE_INVALID, EVIDENCE_INVALID, NUMERIC_RANGE
 from increment.errors import refuse
 from increment.semantics.overlap import OverlapCapture, OverlapEvidence, OverlapFactor, OverlapPlan
@@ -411,41 +414,19 @@ def _delivery_counts(
     )
 
 
-def _numeric_range(metric: str, quantity: str) -> NoReturn:
-    refuse(NUMERIC_RANGE, metric=metric, quantity=quantity)
-
-
-def _centered(values: list[float], metric: str) -> tuple[float, float, float]:
-    anchor, maximum = min(values), max(values)
-    if anchor == maximum:
-        return (0.0 if anchor == 0.0 else anchor), 0.0, 0.0
-    if not isfinite(maximum - anchor):
-        _numeric_range(metric, "centered_range")
-    # Floats are dyadic rationals. Accumulate on their common integer grid
-    # and round once, preserving the residual even when anchor + residual rounds.
-    ratios = [value.as_integer_ratio() for value in values]
-    scale = max(denominator for _, denominator in ratios)
-    base, denominator = anchor.as_integer_ratio()
-    base *= scale // denominator
-    deltas = [numerator * (scale // denominator) - base for numerator, denominator in ratios]
-    n = len(values)
-    total = sum(deltas)
-    divisor = n * scale
-    delta = total / divisor
-    if not delta or not isfinite(anchor + delta):
-        _numeric_range(metric, "mean_delta")
-    if anchor < 0 < maximum:
-        direct_mean = (n * base + total) / divisor
-        if abs(anchor + delta - direct_mean) > 4 * ulp(direct_mean):
-            _numeric_range(metric, "mean_delta")
+def _centered(values: Iterable[float], metric: str) -> tuple[float, OverlapResidualSum, float]:
+    state = centered_from_values(values)
     try:
-        m2 = sum((n * residual - total) ** 2 for residual in deltas) / (divisor**2)
-    except OverflowError:
+        m2 = rounded_centered_ss(state)
+    except ArithmeticError:
         pass
     else:
-        if m2 > 0:
-            return (0.0 if anchor == 0.0 else anchor), delta, m2
-    _numeric_range(metric, "m2")
+        return (
+            float(Fraction(state.anchor_integer, 2**1074)),
+            OverlapResidualSum.from_grid_integer(state.residual_integer),
+            m2,
+        )
+    refuse(NUMERIC_RANGE, metric=metric, quantity="m2")
 
 
 def _cells(
@@ -454,7 +435,7 @@ def _cells(
     outcomes: dict[_Key, _Row],
     spine: dict[str, CellId],
     assigned: Counter[CellId],
-) -> tuple[OverlapCell, ...]:
+) -> tuple[OverlapMomentCell, ...]:
     metrics = {metric.name: metric for metric in plan.metrics}
     _violations(
         "outcomes",
@@ -487,7 +468,7 @@ def _cells(
         ),
     )
     complete_feed = capture.outcomes_cover(plan)
-    cells: list[OverlapCell] = []
+    cells: list[OverlapMomentCell] = []
     for metric in plan.metrics:
         binary = metric.kind == "binary_mean"
         observed: Counter[CellId] = Counter()
@@ -513,15 +494,15 @@ def _cells(
         for cell in CELL_IDS:
             n, count = assigned[cell], observed[cell]
             n_pending = pending[cell] if complete_feed else n
-            anchor = delta = m2 = None
+            anchor = residual = m2 = None
             if count and count == n:
-                anchor, delta, m2 = (
-                    overlap_binary_moments(count, successes[cell])
+                anchor, residual, m2 = (
+                    exact_overlap_binary_moments(count, successes[cell])
                     if binary
                     else _centered(values[cell], metric.name)
                 )
             cells.append(
-                OverlapCell(
+                OverlapMomentCell(
                     metric=metric.name,
                     cell=cell,
                     n_assigned=n,
@@ -530,7 +511,7 @@ def _cells(
                     n_pending=n_pending,
                     n_success=successes[cell] if binary else None,
                     anchor=anchor,
-                    mean_delta=delta,
+                    residual_sum=residual,
                     m2=m2,
                 )
             )
@@ -578,6 +559,7 @@ def capture_overlap_frame(
     )
     cells = _cells(plan, capture, indexed["outcomes"], spine, assigned)
     return OverlapEvidence(
+        format=2,
         plan=plan,
         capture=capture,
         eligibility_counts=eligibility,

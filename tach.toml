@@ -231,6 +231,7 @@ layer = "core"
 depends_on = [
   "increment._assignment_refusals",
   "increment._overlap_evidence",
+  "increment._overlap_moments",
   "increment._overlap_refusals",
   "increment.errors",
   "increment.semantics.overlap",
@@ -1388,6 +1389,7 @@ layer = "core"
 depends_on = [
   "increment._canonical",
   "increment._overlap_evidence",
+  "increment._overlap_moments",
   "increment._overlap_refusals",
   "increment.errors",
   "increment.semantics.overlap",

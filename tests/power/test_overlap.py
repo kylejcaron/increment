@@ -13,7 +13,7 @@ import polars as pl
 import pyarrow as pa
 import pytest
 
-from calibration.overlap_campaign import QualificationTruth
+from calibration.overlap_campaign import QualificationTruth, _normal_cell
 from increment.errors import CodedError
 from increment.overlap import simulate_overlap
 from increment.power.overlap import prepare_overlap_scenario
@@ -99,24 +99,22 @@ def test_paired_metrics_stay_paired(plan, outcomes):
             assert event.n_success == k
             assert value.n_success is None
             if n == 0:
-                assert event.anchor is event.mean_delta is event.m2 is None
-                assert value.anchor is value.mean_delta is value.m2 is None
+                assert event.anchor is event.residual_sum is event.m2 is None
+                assert value.anchor is value.residual_sum is value.m2 is None
             else:
-                assert (
-                    event.anchor is not None
-                    and event.mean_delta is not None
-                    and event.m2 is not None
-                )
-                assert (event.anchor, event.mean_delta, event.m2) == (
-                    (1.0, 0.0, 0.0) if k == n else (0.0, k / n, k * (n - k) / n)
-                )
-                assert (value.anchor, value.mean_delta, value.m2) == pytest.approx(
-                    (2 * event.anchor, 2 * event.mean_delta, 4 * event.m2)
-                )
+                assert event.residual_sum is not None and event.m2 is not None
+                assert value.residual_sum is not None
+                assert event.mean_fraction() == Fraction(k, n)
+                assert event.residual_sum.as_fraction() == (0 if k == n else k)
+                assert event.m2 == float(Fraction(k * (n - k), n))
+                assert value.mean_fraction() == 2 * event.mean_fraction()
+                assert value.residual_sum.as_fraction() == 2 * event.residual_sum.as_fraction()
+                assert value.m2 == 4 * event.m2
 
 
 def test_scenario_id_ignores_order_not_multiplicity(plan, outcomes):
     first = prepare_overlap_scenario(plan, n_target=9, cell_outcomes=outcomes)
+    assert first.scenario_id == "3c156ba8d241e3be5f76c03e8ede2e4ecd07cf1838b963190e302d17b87fb2cc"
     reordered = {
         cell: pa.Table.from_pandas(data.iloc[::-1, ::-1].astype({"event": bool}))
         for cell, data in reversed(tuple(outcomes.items()))
@@ -418,5 +416,16 @@ def test_scaled_ss_representable_when_raw_square_overflows(plan, outcomes):
     outcomes["01"] = outcomes["01"].assign(value=[1.4e154, 0.0, 1.4e154])
     scenario = prepare_overlap_scenario(plan, n_target=9, cell_outcomes=outcomes)
     cell = next(scenario.draws(replications=1, seed=718)).cells[2]
-    assert cell.mean_delta == pytest.approx(1.12e154)
+    assert float(cell.mean_fraction()) == pytest.approx(1.12e154)
     assert cell.m2 == pytest.approx(1.568e308)
+
+
+def test_direct_calibration_cells_retain_exact_signed_and_binary_moments(plan):
+    for metric, values in zip(
+        plan.metrics, ([-1.0, 1.0, 0.01] * 10, [0.0, 1.0, 1.0] * 10), strict=True
+    ):
+        exact = [Fraction(x) for x in values]
+        mean = sum(exact) / len(exact)
+        cell = _normal_cell(metric, "00", np.asarray(values))
+        assert cell.mean_fraction() == mean
+        assert cell.m2 == float(sum((x - mean) ** 2 for x in exact))

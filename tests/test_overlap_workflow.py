@@ -5,13 +5,16 @@ from __future__ import annotations
 import hashlib
 import json
 from datetime import datetime
+from fractions import Fraction
 from pathlib import Path
+from sys import float_info
 from typing import TYPE_CHECKING, Literal
 
 import ibis
 import pyarrow as pa
 import pytest
 
+from increment._overlap_evidence import CELL_IDS
 from increment.assignment import compile_allocation
 from increment.errors import CodedError
 from increment.overlap import (
@@ -27,6 +30,7 @@ from increment.overlap import (
     sdk_overlap_plan,
     simulate_overlap,
 )
+from increment.power.overlap import prepare_overlap_scenario
 from increment.query.overlap import bind_overlap_warehouse
 
 if TYPE_CHECKING:
@@ -128,7 +132,21 @@ def _scientific_projection(evidence):
         evidence.eligibility_counts,
         evidence.gate_counts,
         evidence.delivery_counts,
-        evidence.cells,
+        tuple(
+            (
+                cell.metric,
+                cell.cell,
+                cell.n_assigned,
+                cell.n_observed,
+                cell.n_missing,
+                cell.n_pending,
+                cell.n_success,
+                cell.anchor,
+                cell.mean_fraction() if cell.anchor is not None else None,
+                cell.m2,
+            )
+            for cell in evidence.cells
+        ),
         result.rows,
         result.covariance,
         result.joint_decision,
@@ -414,3 +432,116 @@ def test_planning_runtime_main_and_guardrail_decisions_agree(external_contract):
         assert (claim.n_point, claim.n_fit, claim.n_reject) == (0, 0, 0)
         assert claim.rejection_rate == 0.0
         assert claim.mc_interval[1] > 0
+
+
+def _capture_groups(plan, contract, groups):
+    base = contract["external"]
+    rows = {"roster": [], "decisions": [], "deliveries": [], "outcomes": []}
+    for cell, values in zip(CELL_IDS, groups, strict=True):
+        for index, pair in enumerate(values):
+            unit = f"{cell}-{index}"
+            rows["roster"].append({**base["roster"][0], "unit_id": unit})
+            for factor, template, bit in zip(
+                (plan.a, plan.b), base["decisions"][:2], cell, strict=True
+            ):
+                rows["decisions"].append(
+                    {
+                        **template,
+                        "unit_id": unit,
+                        "arm": factor.on if bit == "1" else factor.off,
+                        "assigned_weight": factor.on_weight if bit == "1" else factor.off_weight,
+                    }
+                )
+            for template, value in zip(
+                (base["outcomes"][0], base["outcomes"][3]), pair, strict=True
+            ):
+                rows["outcomes"].append({**template, "unit_id": unit, "value": value})
+    return capture_overlap_frame(plan, capture=_capture_for(plan, contract), **_tables(rows))
+
+
+def test_signed_planning_draw_matches_captured_weighted_rows(external_contract):
+    raw = external_contract["evidence"]["plan"]
+    plan = OverlapPlan.model_validate(
+        {
+            **raw,
+            "a": {**raw["a"], "off_weight": 3, "on_weight": 1},
+            "b": {**raw["b"], "off_weight": 1, "on_weight": 3},
+        }
+    )
+    support = [(-1.0, 0.0), (0.01, 1.0), (1.0, 1.0)]
+    frames = {
+        cell: pa.table({"orders": [x for x, _ in support], "complaint": [y for _, y in support]})
+        for cell in CELL_IDS
+    }
+    scenario = prepare_overlap_scenario(plan, n_target=120, cell_outcomes=frames)
+    draw = next(scenario.draws(replications=1, seed=718))
+    # PCG64(718), conditional assignment binomials, then uniform three-point multinomials.
+    frequencies = ((10, 5, 6), (3, 4, 3), (16, 23, 28), (14, 5, 3))
+    groups = [
+        [pair for pair, frequency in zip(support, weights, strict=True) for _ in range(frequency)]
+        for weights in frequencies
+    ]
+    for column in (0, 1):
+        for cell, group in zip(draw.cells[column * 4 : (column + 1) * 4], groups, strict=True):
+            values = [Fraction(pair[column]) for pair in group]
+            mean = sum(values) / len(values)
+            assert cell.mean_fraction() == mean
+            assert cell.m2 == float(sum((x - mean) ** 2 for x in values))
+    assert draw.counts == (21, 10, 67, 22)
+    runtime = _capture_groups(plan, external_contract, groups)
+    assert draw.cells == runtime.cells
+    assert runtime.format == 2
+    _round_trip(runtime)
+
+
+@pytest.mark.parametrize(
+    ("values", "interaction"),
+    [([-1.0, 1.0, 1 / 64] * 10, -1.0), ([-1e16, 1e16, 1.0, 0.0], -1.5)],
+    ids=["exact-dyadic-shift", "represented-extreme-shift"],
+)
+def test_signed_translation_respects_exactly_represented_inputs(
+    external_contract, values, interaction
+):
+    plan = OverlapPlan.model_validate(external_contract["evidence"]["plan"])
+    results = []
+    for common in (0.0, 1.0) if interaction == -1.0 else (0.0,):
+        groups = [[(float(x + offset + common), 0.0) for x in values] for offset in (0, 2, 3, 4)]
+        evidence = _capture_groups(plan, external_contract, groups)
+        means = [sum(Fraction(x) for x, _ in group) / len(group) for group in groups]
+        result = analyze_overlap(evidence)
+        joint = next(
+            row for row in result.rows if (row.metric, row.contrast) == ("orders", "joint_launch")
+        )
+        cross = next(
+            row for row in result.rows if (row.metric, row.contrast) == ("orders", "interaction")
+        )
+        assert joint.estimate == float(means[3] - means[0]) == 4.0
+        assert cross.estimate == float(means[3] - means[2] - means[1] + means[0]) == interaction
+        assert [cell.mean_fraction() for cell in evidence.cells[:4]] == means
+        if interaction == -1.5:
+            assert means == [Fraction(1, 4), Fraction(9, 4), Fraction(15, 4), Fraction(17, 4)]
+        results.append(
+            (joint.estimate, cross.estimate, tuple(cell.m2 for cell in evidence.cells[:4]))
+        )
+    assert all(result == results[0] for result in results)
+
+
+def test_unsupported_m2_keeps_frame_and_planning_refusal_context(external_contract):
+    plan = OverlapPlan.model_validate(external_contract["evidence"]["plan"])
+    for values in ([0.0, 2**-1074], [-float_info.max, float_info.max]):
+        frames = {cell: pa.table({"orders": values, "complaint": [0.0, 0.0]}) for cell in CELL_IDS}
+        scenario = prepare_overlap_scenario(plan, n_target=120, cell_outcomes=frames)
+        groups = [[(value, 0.0) for value in values]] * 4
+        with pytest.raises(CodedError) as frame:
+            _capture_groups(plan, external_contract, groups)
+        with pytest.raises(CodedError) as planning:
+            next(scenario.draws(replications=1, seed=718))
+        assert frame.value.code == planning.value.code == "overlap.numeric.range"
+        assert (
+            frame.value.context
+            == planning.value.context
+            == {
+                "metric": "orders",
+                "quantity": "m2",
+            }
+        )
