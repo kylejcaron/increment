@@ -534,8 +534,8 @@ def _read_rows(raw: bytes, source: _Source, design: _TrialDesign | None) -> list
             "hillstrom_count_mismatch", "adapter", "retained_sample", expected=_HILLSTROM_N
         )
     if design is not None and design.assignment == "complete":
-        expected = Fraction(str(design.treatment_probability)) * len(rows)
-        if sum(arm for arm, _, _, _ in rows) != expected:
+        observed = Fraction(sum(arm for arm, _, _, _ in rows), len(rows))
+        if float(observed) != design.treatment_probability:
             raise _issue("assignment_design_mismatch", "adapter", "arm")
     return rows
 

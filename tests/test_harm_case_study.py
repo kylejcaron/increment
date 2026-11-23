@@ -2,6 +2,7 @@ import csv
 import hashlib
 import io
 import json
+import math
 from pathlib import Path
 
 import pytest
@@ -262,18 +263,65 @@ def test_empty_allocated_arm_depends_on_assignment_design(
 
 
 @pytest.mark.integration
-def test_complete_trial_rejects_a_skewed_roster_even_when_both_arms_are_present(
+def test_complete_trial_accepts_a_representable_one_third_allocation_without_owner_clearance(
     tmp_path: Path, fixture_trial: tuple[Path, dict[str, object]]
 ) -> None:
     data, manifest = fixture_trial
     data.write_text(
         "unit_id,arm,y,s,b\n"
-        + "".join(f"fixture-{i},{int(i == 99)},0,{i // 2 % 2},{i % 2}\n" for i in range(100)),
+        + "".join(
+            f"fixture-{i},{int(i < 100)},{int(i < 100)},{i // 2 % 2},{i % 2}\n" for i in range(300)
+        ),
         encoding="utf-8",
     )
     manifest["expected_sha256"] = hashlib.sha256(data.read_bytes()).hexdigest()
     design = Path(str(manifest["design_ref"]))
-    _write_json(design, {**_read_json(design), "assignment": "complete"})
+    _write_json(
+        design,
+        {**_read_json(design), "assignment": "complete", "treatment_probability": 1 / 3},
+    )
+
+    code, out = _run(tmp_path, _write_json(tmp_path / "manifest.json", manifest))
+
+    packet = _read_json(out / "decision.json")
+    assert code == 2
+    assert packet["design_verified"]
+    assert (packet["status"], packet["reason"]) == ("research_only", "missing_decision_card")
+    assert packet["owner_decision"] is None
+    bounds = _read_json(out / "bounds.json")["bounds"]
+    assert bounds["observed"] == {
+        "n0": 200,
+        "y0": 0,
+        "n1": 100,
+        "y1": 100,
+        "mean_difference": 1.0,
+    }
+
+
+@pytest.mark.parametrize(
+    ("n", "treated", "probability"),
+    [(100, 1, 0.5), (300, 99, 1 / 3), (300, 100, math.nextafter(1 / 3, math.inf))],
+)
+@pytest.mark.integration
+def test_complete_trial_rejects_a_skewed_roster_even_when_both_arms_are_present(
+    tmp_path: Path,
+    fixture_trial: tuple[Path, dict[str, object]],
+    n: int,
+    treated: int,
+    probability: float,
+) -> None:
+    data, manifest = fixture_trial
+    data.write_text(
+        "unit_id,arm,y,s,b\n"
+        + "".join(f"fixture-{i},{int(i < treated)},0,{i // 2 % 2},{i % 2}\n" for i in range(n)),
+        encoding="utf-8",
+    )
+    manifest["expected_sha256"] = hashlib.sha256(data.read_bytes()).hexdigest()
+    design = Path(str(manifest["design_ref"]))
+    _write_json(
+        design,
+        {**_read_json(design), "assignment": "complete", "treatment_probability": probability},
+    )
 
     code, out = _run(tmp_path, _write_json(tmp_path / "manifest.json", manifest))
 
