@@ -307,35 +307,53 @@ def test_binding_reconciles_comparable_focal_arms_in_a_sealed_generation(
             """
     monkeypatch.setattr(demo, "_WAREHOUSE", demo._WAREHOUSE + archive + mutation)
     with demo.open_example(tmp_path) as example:
-        source = example.source
-        if archive:
-            con = source.reader._source._con
-            catalog = source.manifest.focal_assignments.coordinate[0]
-            assignments = interaction_duckdb_fact(
-                con.table("focal_ledger", database=(catalog, "analytics"))
-            )
-            source = replace(
-                source,
-                manifest=source.manifest.model_copy(
-                    update={
-                        "focal_assignments": assignments,
-                        "focal_exposures": source.manifest.focal_assignments,
-                    }
-                ),
-            )
+        manifest = example.source.manifest
         capture = capture_interaction_scan(
             example.plan,
             observed_inventory=example.observed_inventory,
             evidence_by_study=example.evidence_by_study,
         )
-        if record != "missing":
-            with pytest.raises(CodedError) as error:
-                bind_interaction_scan(capture, source=source)
-            assert error.value.code == "overlap.scan.invalid"
-            assert error.value.context["reason"] == "focal_pair_assignment_mismatch"
-        else:
-            attachment = bind_interaction_scan(capture, source=source)
+        if record == "missing":
+            attachment = bind_interaction_scan(capture, source=example.source)
             assert attachment.value.scan.details
+            return
+        if not archive:
+            with pytest.raises(CodedError) as error:
+                bind_interaction_scan(capture, source=example.source)
+        else:
+            # A separate test-owned reader below supplies the matching ledger.
+            error = None
+
+    if error is None:
+        con = ibis.duckdb.connect(tmp_path / "search.duckdb", read_only=True)
+        try:
+            catalog = manifest.focal_assignments.coordinate[0]
+            assignments = interaction_duckdb_fact(
+                con.table("focal_ledger", database=(catalog, "analytics"))
+            )
+            experiment, reader = from_definitions(
+                tmp_path / "search.yaml",
+                con,
+                source_snapshot_evidence=SourceSnapshotEvidence(
+                    manifest.cutoff, {"event_log": capture.plan.scope.end}
+                ),
+            )
+            source = InteractionDuckDBSource(
+                experiment,
+                reader,
+                manifest.model_copy(
+                    update={
+                        "focal_assignments": assignments,
+                        "focal_exposures": manifest.focal_assignments,
+                    }
+                ),
+            )
+            with reader, pytest.raises(CodedError) as error:
+                bind_interaction_scan(capture, source=source)
+        finally:
+            con.disconnect()
+    assert error.value.code == "overlap.scan.invalid"
+    assert error.value.context["reason"] == "focal_pair_assignment_mismatch"
 
 
 def test_snapshot_rejects_same_count_data_from_another_sealed_generation(tmp_path):

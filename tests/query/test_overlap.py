@@ -13,7 +13,7 @@ import sqlglot
 from sqlglot import exp
 
 from increment.errors import CodedError
-from increment.query.overlap import _cell_moments, bind_overlap_warehouse, capture_overlap_warehouse
+from increment.query.overlap import bind_overlap_warehouse, capture_overlap_warehouse
 from increment.semantics.overlap import OverlapCapture, OverlapPlan
 from tests._unit_boundary import backend_fixture
 
@@ -213,23 +213,37 @@ def test_common_entry_duckdb_fixture(warehouse):
 
 
 def test_mean_cell_moments_do_not_depend_on_warehouse_row_order(warehouse):
-    backend, *_ = warehouse
-    values = [0.0, 1.0, 1e16, 2.0]
+    backend, _, plan, template, bindings, _ = warehouse
+    backend.raw_sql("""
+        INSERT INTO roster SELECT roster.* REPLACE (id AS unit_id)
+            FROM roster, (VALUES ('first'), ('second'), ('third')) AS ids(id)
+            WHERE unit_id='001';
+        INSERT INTO decisions SELECT decisions.* REPLACE (id AS unit_id)
+            FROM decisions, (VALUES ('first'), ('second'), ('third')) AS ids(id)
+            WHERE unit_id='001';
+        UPDATE outcomes SET value=0 WHERE unit_id='001' AND metric='orders';
+        INSERT INTO outcomes SELECT outcomes.* REPLACE (id AS unit_id,
+            CASE WHEN metric='orders' THEN amount ELSE value END AS value)
+            FROM outcomes, (VALUES ('first', 1::DOUBLE), ('second', 1e16), ('third', 2))
+                 AS inputs(id, amount)
+            WHERE unit_id='001';
+        CREATE TEMP TABLE same_outcomes AS SELECT * FROM outcomes;
+        """)
 
-    def moments(rows):
-        relation = ibis.memtable(
-            {
-                "metric": ["amount"] * len(rows),
-                "cell": ["00"] * len(rows),
-                "mean_value": rows,
-                "observed": [True] * len(rows),
-                "pending": [False] * len(rows),
-                "success": [False] * len(rows),
-            }
+    def capture_in_order(order):
+        backend.raw_sql("DELETE FROM outcomes")
+        backend.raw_sql(
+            f"INSERT INTO outcomes SELECT * FROM same_outcomes ORDER BY unit_id {order}"
         )
-        return backend.to_pyarrow(_cell_moments(relation)).to_pylist()[0]
+        capture = bind_overlap_warehouse(plan, capture=template, **bindings)
+        return capture_overlap_warehouse(plan, capture=capture, **bindings)
 
-    assert moments(values) == moments(values[::-1])
+    before = capture_in_order("ASC")
+    after = capture_in_order("DESC")
+    orders = next(cell for cell in before.cells if cell.metric == "orders" and cell.cell == "10")
+    assert orders.n_observed == 4
+    assert orders.mean_delta == pytest.approx(2.5e15)
+    assert before.evidence_sha256 == after.evidence_sha256
 
 
 def test_delivery_at_or_after_window_end_does_not_count(warehouse):
