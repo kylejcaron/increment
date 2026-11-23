@@ -42,6 +42,7 @@ from increment.errors import CapabilityError, _ArtifactContractErrorMarker
 if TYPE_CHECKING:
     from increment.kernel.context import EvidenceExecutionContext
     from increment.semantics.interaction_scan import (
+        ExperimentIdentity,
         FocalSourceFacts,
         InteractionScanPlan,
         StudyFeedFact,
@@ -285,9 +286,10 @@ def load_interaction_pair_facts(
     source: EvidenceSource,
     evidence: OverlapEvidence,
     tables: Mapping[str, tuple[str, str, str]],
+    focal: ExperimentIdentity,
 ) -> tuple[StudyFeedFact, ...]:
     """Verify original warehouse evidence against its qualified physical feeds."""
-    return cast(Any, source).interaction_pair_facts(evidence, tables)
+    return cast(Any, source).interaction_pair_facts(evidence, tables, focal)
 
 
 def build_triggered_srm_provider(

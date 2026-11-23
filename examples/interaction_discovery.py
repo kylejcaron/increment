@@ -367,7 +367,7 @@ class Example:
 
     source: InteractionDuckDBSource
     plan: InteractionScanPlan
-    observed_inventory: ObservedInventory
+    observed_inventory: ObservedInventory | None
     evidence_by_study: dict[str, OverlapEvidence]
 
     def prepare(
@@ -498,6 +498,7 @@ def open_example(directory: Path, *, triggered: bool = False) -> Iterator[Exampl
                 focal_assignments=event_log,
                 focal_outcomes=tuple((metric.name, event_log) for metric in metrics),
                 pair_feeds=pair_feeds,
+                observed_inventory_sha256=observed.roster_sha256,
             )
             source = InteractionDuckDBSource(experiment, reader, manifest)
             yield Example(source, plan, observed, receipts)

@@ -1,6 +1,7 @@
 """The dashboard accepts interaction evidence only for its pinned focal generation."""
 
 from contextlib import contextmanager
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from hashlib import file_digest
 
@@ -76,7 +77,7 @@ def _reader(path, definitions, *, watermark=_CUTOFF, read_only=True):
         con.disconnect()
 
 
-def _empty_capture(definitions, names=("checkout_conversion",)):
+def _empty_capture(definitions, names=("checkout_conversion",), *, reverse_direction=False):
     metrics = {item.name: item for item in load_definitions(definitions).metrics}
     entry = InventoryEntry(
         identity=ExperimentIdentity(
@@ -115,7 +116,14 @@ def _empty_capture(definitions, names=("checkout_conversion",)):
                 definition_sha256=interaction_metric_sha256(metrics[name]),
                 kind="binary_mean" if name == "checkout_conversion" else "mean",
                 role="primary" if name == "checkout_conversion" else "secondary",
-                better="higher",
+                better=(
+                    "lower"
+                    if (
+                        not reverse_direction
+                        and metrics[name].declared_preferred_direction == "decrease"
+                    )
+                    else "higher"
+                ),
             )
             for name in names
         ),
@@ -163,6 +171,7 @@ def _manifest(path, con, experiment, capture, *, generation=_GENERATION, split=F
     )
     with path.open("rb") as stream:
         dataset = file_digest(stream, "sha256").hexdigest()
+    observed = capture.observed_inventory
     return SourceGenerationManifest(
         source_id=capture.plan.scope.source_id,
         generation_id=generation,
@@ -176,7 +185,107 @@ def _manifest(path, con, experiment, capture, *, generation=_GENERATION, split=F
             for metric in capture.plan.metrics
         ),
         pair_feeds=(),
+        observed_inventory_sha256=observed.roster_sha256 if observed is not None else None,
     )
+
+
+def test_binding_rejects_an_observed_experiment_removed_from_the_published_roster(tmp_path):
+    definitions = _write_definitions(tmp_path / "definitions")
+    path = tmp_path / "facts.duckdb"
+    _publish(path)
+    empty = _empty_capture(definitions)
+    observed = empty.observed_inventory
+    assert observed is not None
+    (focal,) = observed.entries
+    concurrent = focal.model_copy(
+        update={
+            "identity": ExperimentIdentity(target="offers", experiment_id="offers", revision="v1")
+        }
+    )
+    real = capture_interaction_scan(
+        empty.plan,
+        observed_inventory=observed.model_copy(update={"entries": (focal, concurrent)}),
+        evidence_by_study={},
+    )
+    with _reader(path, definitions) as (experiment, reader, con):
+        manifest = _manifest(path, con, experiment, real)
+        source = InteractionDuckDBSource(experiment, reader, manifest)
+        assert not bind_interaction_scan(real, source=source).value.scan.no_candidates
+        with pytest.raises(CodedError) as error:
+            bind_interaction_scan(empty, source=source)
+        legacy = replace(
+            source, manifest=manifest.model_copy(update={"observed_inventory_sha256": None})
+        )
+        with pytest.raises(CodedError) as legacy_error:
+            bind_interaction_scan(real, source=legacy)
+        assert legacy_error.value.context["reason"] == "observed_inventory_not_verified"
+    assert error.value.code == "overlap.scan.invalid"
+    assert error.value.context["reason"] == "observed_inventory_not_verified"
+
+
+@pytest.mark.parametrize(
+    ("scheme", "reverse_direction", "reason"),
+    [
+        ("adaptive", False, "incompatible_focal_allocation"),
+        ("independent", True, "focal_direction_mismatch"),
+    ],
+)
+def test_binding_refuses_a_scan_inconsistent_with_the_saved_definition(
+    tmp_path, scheme, reverse_direction, reason
+):
+    definitions = _write_definitions(
+        tmp_path / "definitions",
+        experiments=EXPERIMENTS.replace(
+            "allocation_scheme: independent", f"allocation_scheme: {scheme}", 1
+        ),
+    )
+    path = tmp_path / "facts.duckdb"
+    _publish(path)
+    capture = _empty_capture(
+        definitions, ("checkout_conversion", "session_seconds"), reverse_direction=reverse_direction
+    )
+    with _reader(path, definitions) as (experiment, reader, con):
+        manifest = _manifest(path, con, experiment, capture)
+        source = InteractionDuckDBSource(experiment, reader, manifest)
+        with pytest.raises(CodedError) as error:
+            bind_interaction_scan(capture, source=source)
+    assert error.value.code == "overlap.scan.invalid"
+    assert error.value.context["reason"] == reason
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("opposite_arm", [False, True])
+def test_binding_reconciles_comparable_focal_arms_in_a_sealed_generation(
+    tmp_path, monkeypatch, opposite_arm
+):
+    from examples import interaction_discovery as demo
+
+    # Change the source data before sealing: omit one cohort's entire exposure
+    # log, or contradict its recorded assignment. The pair archive is untouched.
+    prefix = "WHERE selected_experiment = focal"
+    if opposite_arm:
+        sql = demo._WAREHOUSE.replace(
+            "arm AS group_id, selected_experiment AS experiment_id",
+            "CASE arm WHEN 'off' THEN 'on' ELSE 'off' END AS group_id, "
+            "selected_experiment AS experiment_id",
+        )
+    else:
+        sql = demo._WAREHOUSE.replace(prefix, prefix + " AND study_id != 'quick_filters'", 1)
+    monkeypatch.setattr(demo, "_WAREHOUSE", sql)
+    with demo.open_example(tmp_path) as example:
+        capture = capture_interaction_scan(
+            example.plan,
+            observed_inventory=example.observed_inventory,
+            evidence_by_study=example.evidence_by_study,
+        )
+        if opposite_arm:
+            with pytest.raises(CodedError) as error:
+                bind_interaction_scan(capture, source=example.source)
+            assert error.value.code == "overlap.scan.invalid"
+            assert error.value.context["reason"] == "focal_pair_assignment_mismatch"
+        else:
+            attachment = bind_interaction_scan(capture, source=example.source)
+            assert attachment.value.scan.details
 
 
 def test_snapshot_rejects_same_count_data_from_another_sealed_generation(tmp_path):

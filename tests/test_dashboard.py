@@ -1630,12 +1630,7 @@ def test_interaction_report_uses_the_frozen_family_after_pair_evidence_replay(tm
         experiment = example.source.experiment
         hidden = example.prepare()
         replayed = example.prepare(show_second_metric=True, replay_pairs=True)
-        partial = replace(
-            example,
-            observed_inventory=example.observed_inventory.model_copy(
-                update={"coverage": "partial"}
-            ),
-        ).prepare()
+        partial = replace(example, observed_inventory=None).prepare()
         manifest = example.source.manifest
         first, *other_feeds = manifest.pair_feeds
         wrong_fact = first.fact.model_copy(update={"content_sha256": "a" * 64})

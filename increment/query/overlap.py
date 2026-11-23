@@ -6,7 +6,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from hashlib import file_digest, sha256
-from math import isfinite
+from math import isfinite, ulp
 from pathlib import Path
 from string import ascii_lowercase, ascii_uppercase
 from typing import TYPE_CHECKING, Any, NoReturn, cast
@@ -57,7 +57,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping
 
     from increment._overlap_evidence import CellId, FactorId, FeedRole, OverlapColumn
-    from increment.semantics.interaction_scan import InteractionScanPlan
+    from increment.semantics.interaction_scan import ExperimentIdentity, InteractionScanPlan
     from increment.semantics.overlap import OverlapFactor, OverlapMetric
 
 
@@ -484,10 +484,58 @@ def interaction_focal_facts(source: Any, plan: InteractionScanPlan) -> FocalSour
     )
 
 
+def _verified_joint_assignments(
+    roster: ir.Table, decisions: ir.Table, plan: OverlapPlan
+) -> ir.Table:
+    """Restrict already verified pair tables to their analysis population."""
+    spine = _with_gates(_decisions_spine(roster, decisions, plan), plan)
+    return _joint_assignments(spine)
+
+
+def _native_focal_assignments(source: Any, plan: OverlapPlan) -> ir.Table:
+    ledger = source._experiment.assignment_ledger
+    if ledger is None:
+        exposure = source._build_exposure_events_table()
+        native = exposure.select(unit_id="unit_id", focal_arm="group_id", recorded_at="ts")
+    else:
+        ledger_rows = source._session.source_sql(ledger.sql)
+        roles = ledger.roles
+        names = tuple(roles.get(role) for role in ("experiment", "unit", "arm", "allocated_at"))
+        if any(name is None or name not in ledger_rows.columns for name in names):
+            refuse(SCAN_INVALID, field="source", reason="focal_assignments_not_comparable")
+        scoped = ledger_rows.filter(ledger_rows[roles["experiment"]] == source._experiment.name)
+        native = scoped.select(
+            unit_id=roles["unit"], focal_arm=roles["arm"], recorded_at=roles["allocated_at"]
+        )
+    native = native.mutate(
+        unit_id=native.unit_id.cast("string"), focal_arm=native.focal_arm.cast("string")
+    )
+    return native.filter(native.recorded_at >= plan.entry_open, native.recorded_at < plan.end)
+
+
+def _check_focal_pair_assignments(
+    source: Any, roster: ir.Table, decisions: ir.Table, plan: OverlapPlan, focal: ExperimentIdentity
+) -> None:
+    prefix = "a" if (plan.a.target, plan.a.experiment, plan.a.revision) == focal.sort_key else "b"
+    target = _verified_joint_assignments(roster, decisions, plan)
+    archived = target.select("unit_id", arm=f"{prefix}_arm", decided_at=f"{prefix}_decided_at")
+    native = _native_focal_assignments(source, plan)
+    # A report can include accounts outside this pair, and a pair's participants
+    # may never be exposed. Contradictory records, not absent records, are evidence.
+    matches = archived.inner_join(native, "unit_id")
+    contrary = matches.filter(
+        matches.recorded_at >= matches.decided_at, matches.arm != matches.focal_arm
+    )
+    backend = source._session.con
+    if _query(backend.con, backend, contrary.select(found=ibis.literal(True)).limit(1)):
+        refuse(SCAN_INVALID, field="pair_sources", reason="focal_pair_assignment_mismatch")
+
+
 def interaction_pair_facts(
     source: Any,
     evidence: OverlapEvidence,
     tables: Mapping[str, tuple[str, str, str]],
+    focal: ExperimentIdentity,
 ) -> tuple[StudyFeedFact, ...]:
     """Check bounded warehouse evidence against the original native relations."""
     backend = source._session.con
@@ -511,6 +559,14 @@ def interaction_pair_facts(
     )
     if verified.evidence_sha256 != evidence.evidence_sha256:
         refuse(SCAN_INVALID, field="pair_sources", reason="pair_evidence_mismatch")
+    plan = evidence.plan
+    _check_focal_pair_assignments(
+        source,
+        roster.filter(roster.study_id == plan.study_id),
+        decisions.filter(decisions.study_id == plan.study_id),
+        plan,
+        focal,
+    )
     return tuple(
         StudyFeedFact(
             study_id=evidence.plan.study_id,
@@ -820,12 +876,16 @@ def _tallies(spine: ir.Table) -> ir.Table:
     return spine.aggregate([count.name(name) for name, count in (eligibility | gates).items()])
 
 
-def _joint_spine(spine: ir.Table, plan: OverlapPlan) -> ir.Table:
-    target = spine.filter(
+def _joint_assignments(spine: ir.Table) -> ir.Table:
+    return spine.filter(
         spine.eligible_a & spine.eligible_b,
         spine.a_disposition == "assigned",
         spine.b_disposition == "assigned",
     )
+
+
+def _joint_spine(spine: ir.Table, plan: OverlapPlan) -> ir.Table:
+    target = _joint_assignments(spine)
     cell = (target.a_arm == plan.a.on).ifelse("1", "0") + (target.b_arm == plan.b.on).ifelse(
         "1", "0"
     )

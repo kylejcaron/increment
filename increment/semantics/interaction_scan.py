@@ -201,6 +201,16 @@ class ObservedInventory(_InventoryRoster):
             self._invalid_field("cutoff", "coverage_after_cutoff")
         return self
 
+    def _receipt_payload(self) -> dict[str, object]:
+        return self.model_dump(mode="json", exclude={"entries": {"__all__": {"display_name"}}})
+
+    @property
+    def roster_sha256(self) -> str:
+        """Identify the published roster, including its coverage, but not display names."""
+        return overlap_digest(
+            "evidence", {"kind": "observed_inventory.v1", "receipt": self._receipt_payload()}
+        )
+
     def coverage_for(self, scope: ScanScope) -> ScanCoverage:
         """Return observed coverage for exactly this look; a later look is different."""
         scope.require_cutoff(self.cutoff)
@@ -624,13 +634,7 @@ class ScanCapture(_ScanModel):
                 "kind": "interaction_scan.v1",
                 "plan_id": self.plan.plan_id,
                 "coverage": self.coverage,
-                "observed": (
-                    observed.model_dump(
-                        mode="json", exclude={"entries": {"__all__": {"display_name"}}}
-                    )
-                    if observed is not None
-                    else None
-                ),
+                "observed": observed._receipt_payload() if observed is not None else None,
                 "pairs": pairs,
             },
         )
@@ -759,6 +763,7 @@ class SourceGenerationManifest(_ScanModel):
     focal_exposures: SourceFact | None = None
     focal_outcomes: Ordered[tuple[tuple[Identity, SourceFact], ...]]
     pair_feeds: Ordered[tuple[StudyFeedFact, ...]]
+    observed_inventory_sha256: Sha256 | None = Field(default=None, exclude_if=lambda v: v is None)
 
     def _validate_overlap(self) -> Self:
         if len({metric for metric, _ in self.focal_outcomes}) != len(self.focal_outcomes):

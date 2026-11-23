@@ -222,6 +222,7 @@ if TYPE_CHECKING:
     from increment.decision import CompiledDecisionPlan
     from increment.semantics.design import Observational, Randomized
     from increment.semantics.interaction_scan import (
+        ExperimentIdentity,
         FocalSourceFacts,
         InteractionScanPlan,
         StudyFeedFact,
@@ -386,12 +387,15 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
         return interaction_focal_facts(self, plan)
 
     def interaction_pair_facts(
-        self, evidence: OverlapEvidence, tables: Mapping[str, tuple[str, str, str]]
+        self,
+        evidence: OverlapEvidence,
+        tables: Mapping[str, tuple[str, str, str]],
+        focal: ExperimentIdentity,
     ) -> tuple[StudyFeedFact, ...]:
         """Verify the archived pair receipts on an already qualified DuckDB source."""
         from increment.query.overlap import interaction_pair_facts
 
-        return interaction_pair_facts(self, evidence, tables)
+        return interaction_pair_facts(self, evidence, tables, focal)
 
     def __init__(
         self,

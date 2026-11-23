@@ -79,4 +79,8 @@ If you need to know whether B works differently with A before choosing a rollout
 
 The 95% Monte Carlo intervals describe uncertainty from the finite number of simulated runs, not whether the assumed outcomes or effect reflect real traffic. Power here means the chance of detecting the assumed nonzero interaction. If you instead assume exactly zero interaction, detections estimate the false-detection rate. This example does not request joint launch criteria; if you register them, check the chance of meeting them separately from the chance of detecting an interaction.
 
+Read the joint launch rate only when `joint_criteria_requested` is true. A zero
+rate then means none of the draws met the criteria. Without a primary joint
+launch claim, the simulation did not assess that question.
+
 This is planning for one specified pair, not for discovery across a larger set of pairs. Correcting for multiple comparisons limits false detections; it cannot make up for small groups. The pair simulation does not estimate power for a discovery scan.
