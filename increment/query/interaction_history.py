@@ -910,8 +910,7 @@ def _spine(
         "eligibility_history_unavailable": ibis.or_(
             *[spine[f"eligible_{prefix}"].isnull() for prefix in prefixes]
         ),
-        "enrollment_timing_unavailable": both
-        & (
+        "enrollment_timing_unavailable": (
             (latest_eligibility >= first)
             | ibis.or_(
                 *[

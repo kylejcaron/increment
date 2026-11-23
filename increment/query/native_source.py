@@ -167,10 +167,6 @@ from increment.query.integrity import (
     validate_cluster_labels,
     validate_cluster_uniqueness,
 )
-from increment.query.interaction_history import (
-    interaction_history,
-    interaction_history_focal_facts,
-)
 from increment.query.native_contract import (
     _NATIVE_COVARIATE_RESERVED,
     _OUTCOMES_INCOMPLETE_ROUTES,
@@ -399,6 +395,8 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
         }
 
     def _interaction_history_supported(self) -> bool:
+        if self._con.name != "duckdb":
+            return False
         from ibis.backends.duckdb import Backend
 
         if not isinstance(self._con, Backend):
@@ -518,12 +516,18 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
 
     def interaction_history(self, request: InteractionHistoryRequest) -> InteractionHistoryCapture:
         """Acquire shared original assignments and bounded metric evidence."""
+        self._interaction_require_route()
+        from increment.query.interaction_history import interaction_history
+
         return interaction_history(cast("_HistorySource", self), request)
 
     def interaction_history_focal_facts(
         self, request: InteractionHistoryRequest
     ) -> FocalSourceFacts | None:
         """Recheck the sealed history and the reader's actual focal projections."""
+        self._interaction_require_route()
+        from increment.query.interaction_history import interaction_history_focal_facts
+
         return interaction_history_focal_facts(cast("_HistorySource", self), request)
 
     def _interaction_outcome_relation(

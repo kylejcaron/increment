@@ -19,6 +19,9 @@ instructions for the current API.
   limited to native, file-backed, read-only DuckDB and compatible independent
   binary, fixed-date experiments. Registered launch and archive tools remain
   available separately. Start with the [complete setup](overlap-warehouse.md#prepare-reports-from-shared-history).
+  Other warehouse readers keep their existing optional dependencies. Original
+  eligibility, including a decision that someone was not eligible, must be
+  recorded before either assignment.
 - Pair correction now protects the directional comparisons across configured
   focal views using the smallest saved `AnalysisPlan.alpha`, not discovery
   `q`. Unknown and unavailable comparisons still count. Relative scales and
@@ -40,6 +43,8 @@ instructions for the current API.
   estimates, intervals, and exact unavailable reasons. The high-order view
   now names the interaction changed by the last experiment; it does not
   claim to summarize every lower-order interaction.
+  Requested combinations keep their unavailable rows and reasons even when
+  no pair of experiments overlaps in the analysis window.
 - Original holdout membership now retains a later contradictory claim about
   an already included identity, even when it refers to another entry.
   The first assignment and denominators remain fixed; new late entrants

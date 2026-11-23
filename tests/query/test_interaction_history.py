@@ -1114,6 +1114,37 @@ def test_source_visible_units_need_original_history_unless_exclusion_is_known(
             assert sum(cell.n_assigned for cell in joint.cells if cell.metric == "spend") == 31
 
 
+@pytest.mark.parametrize("delay", [-1, 0, 1])
+def test_negative_eligibility_is_fixed_before_the_first_other_assignment(shared_source, delay):
+    rows = _records()
+    unit = rows["decisions"][-1]["unit_id"]
+    _remove_original_history(rows, unit, "logged_ineligible")
+    record = next(
+        row for row in rows["eligibility"] if row["unit_id"] == unit and row["experiment_id"] == "B"
+    )
+    first = min(row["decided_at"] for row in rows["decisions"] if row["unit_id"] == unit)
+    record["eligibility_at"] = first + timedelta(microseconds=delay)
+    with shared_source(rows, combinations=(("A", "B", "C", "D"),)) as (
+        source,
+        request,
+        _,
+        _,
+        _,
+    ):
+        capture = load_interaction_history(source, request)
+        pair = _pair(capture, "B").value
+        (joint,) = capture.combinations
+        if delay < 0:
+            assert isinstance(pair, CapturedAssignmentPair)
+            assert pair.evidence.target_count == 31
+            assert sum(cell.n_assigned for cell in joint.cells if cell.metric == "spend") == 31
+        else:
+            assert isinstance(pair, UnavailablePair)
+            assert {reason.code for reason in pair.reasons} == {"enrollment_timing_unavailable"}
+            assert not joint.cells
+            assert {reason.code for reason in joint.reasons} == {"enrollment_timing_unavailable"}
+
+
 @pytest.mark.parametrize("role", ["decisions", "eligibility"])
 def test_future_archive_does_not_certify_an_unexpected_observed_revision(shared_source, role):
     rows = _records()

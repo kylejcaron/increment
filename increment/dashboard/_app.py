@@ -315,7 +315,7 @@ def _interaction_payload(
         f"Source: {scope.source_id}. Inventory: {inventory_name}. "
         f"Fixed cutoff: {scope.cutoff.isoformat(sep=' ')}."
     )
-    if scan.no_candidates:
+    if scan.no_candidates and not scan.combinations:
         return {"status": "No concurrent experiments in this window.", "scope": scan_scope}
     status = {
         "complete": "",
@@ -450,7 +450,7 @@ def _interaction_payload(
             "explanation": explanation
             + (
                 " Only absolute effects were saved. Prepare a new dashboard to include relative lift."
-                if relative is None
+                if relative is None and scan.rows
                 else ""
             ),
             "overview": fragments.overview,

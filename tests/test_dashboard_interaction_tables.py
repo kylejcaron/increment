@@ -623,3 +623,42 @@ def test_distinct_history_coverage_failures_remain_distinguishable_in_the_table(
         markup = combination_packet(result, scan, MIDNIGHT)["effects"]
         visible.append({_text(cell) for cell in re.findall(r"<td\b[^>]*>(.*?)</td>", markup, re.S)})
     assert visible[0] != visible[1]
+
+
+def test_unavailable_requested_combination_remains_visible_without_concurrent_pairs():
+    definitions = _history_definitions(names=("A", "B", "C"))
+    rows = tuple(_external_row(name) for name in "ABC")
+    for row in rows[1:]:
+        row["active_until"] = definitions.experiments[0].start
+    plan = _history_family(definitions, rows=rows, combinations=(("A", "B", "C"),)).plan_for("A")
+    scan = _configured_scan(plan)
+    assert scan.no_candidates
+    results = tuple(
+        CombinationResult(
+            declaration=declaration,
+            metric=metric,
+            rows=tuple(
+                CombinationRow(
+                    kind=kind,
+                    assignment=assignment,
+                    reasons=(CombinationReason(code="incompatible_window"),),
+                )
+                for kind, assignment in declaration.contrasts
+            ),
+            cells=(),
+            family_size=plan.combination_family_size,
+        )
+        for declaration in plan.combinations
+        for metric in plan.metrics
+    )
+    scan = scan.model_copy(update={"combinations": results})
+    (packet,) = _interaction_packets(scan, saved=True)["metrics"]["spend"]["combinations"]
+    assert packet["label"] == "B + C"
+    rendered = re.findall(r"<tr\b[^>]*>(.*?)</tr>", packet["effects"], re.S)
+    unavailable = [
+        _text(re.findall(r"<td\b[^>]*>(.*?)</td>", row, re.S)[-1])
+        for row in rendered
+        if "data-inc-assignment" in row
+    ]
+    assert len(unavailable) == 4
+    assert all(unavailable)
