@@ -8604,13 +8604,13 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-<p>Supply a nonempty {role} cohort matching its registered ID, baseline, candidate order, and harm order.</p>
+<p>Check {role} cohort {cohort_id!r}. Supply a nonempty cohort matching its registered ID, baseline, candidate order, and harm order.</p>
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
 **Error class:** `InvalidRequestError`
 
-**Context keys:** `role`
+**Context keys:** `cohort_id`, `role`
 
 **Registering modules:** `increment.estimation.constrained_policy`
 
@@ -20616,13 +20616,13 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-<p>Check {field}: timestamps must include a time zone and respect the archive order.</p>
+<p>Check {field} in {record}: timestamps need a time zone and must respect archive order.</p>
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
 **Error class:** `InvalidRequestError`
 
-**Context keys:** `field`
+**Context keys:** `field`, `record`
 
 **Registering modules:** `increment.portfolio.online_testing`
 

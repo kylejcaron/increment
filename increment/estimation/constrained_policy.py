@@ -21,8 +21,8 @@ _REFUSALS = refusals(
             "margins, and supply finite limits, a treated fraction in [0, 1], and alpha in (0, 0.5)."
         ),
         "estimation.constrained_policy.cohort_mismatch": (
-            "Supply a nonempty {role} cohort matching its registered ID, baseline, "
-            "candidate order, and harm order."
+            "Check {role} cohort {cohort_id!r}. Supply a nonempty cohort matching its "
+            "registered ID, baseline, candidate order, and harm order."
         ),
         "estimation.constrained_policy.invalid_row": (
             "Unit {unit_id!r} in cohort {cohort_id!r} needs an ID, one action per candidate, "

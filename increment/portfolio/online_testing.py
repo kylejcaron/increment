@@ -29,7 +29,7 @@ _REFUSALS = refusals(
             "Supply the original nonnegative e-value for slot {slot} as an integer or Fraction."
         ),
         "portfolio.online_testing.invalid_chronology": (
-            "Check {field}: timestamps must include a time zone and respect the archive order."
+            "Check {field} in {record}: timestamps need a time zone and must respect archive order."
         ),
         "portfolio.online_testing.family_mismatch": (
             "The record for slot {slot} does not match the original family registration."
@@ -86,13 +86,13 @@ def _exact(value: object) -> bool:
     return type(value) is int or type(value) is Fraction
 
 
-def _utc(value: datetime, field_name: str, **context: object) -> datetime:
+def _utc(value: datetime, field_name: str, record: str) -> datetime:
     if isinstance(value, datetime) and value.tzinfo is not None and value.utcoffset() is not None:
         try:
             return value.astimezone(UTC)
         except OverflowError:
             pass
-    _raise("portfolio.online_testing.invalid_chronology", field=field_name, **context)
+    _raise("portfolio.online_testing.invalid_chronology", field=field_name, record=record)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -113,13 +113,14 @@ class OnlineTestingSlot:
         _identifier(self.contrast_id, "contrast_id")
         _identifier(self.metric_id, "metric_id")
         _identifier(self.procedure_id, "procedure_id")
-        cut = _utc(self.cut_at, "cut_at", hypothesis_id=self.hypothesis_id)
-        deadline = _utc(self.deadline, "deadline", hypothesis_id=self.hypothesis_id)
+        record = f"hypothesis {self.hypothesis_id!r}"
+        cut = _utc(self.cut_at, "cut_at", record)
+        deadline = _utc(self.deadline, "deadline", record)
         if deadline < cut:
             _raise(
                 "portfolio.online_testing.invalid_chronology",
                 field="deadline",
-                hypothesis_id=self.hypothesis_id,
+                record=record,
             )
         object.__setattr__(self, "cut_at", cut)
         object.__setattr__(self, "deadline", deadline)
@@ -157,7 +158,7 @@ class FixedCutEValueReceipt:
         if not _exact(self.e_value) or self.e_value < 0:
             _raise("portfolio.online_testing.invalid_e_value", slot=self.slot)
         object.__setattr__(self, "e_value", Fraction(self.e_value))
-        object.__setattr__(self, "cut_at", _utc(self.cut_at, "cut_at", slot=self.slot))
+        object.__setattr__(self, "cut_at", _utc(self.cut_at, "cut_at", f"slot {self.slot}"))
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -249,13 +250,12 @@ def _append_times(
     sequence: int, occurred_at: datetime, available_at: datetime, committed_at: datetime
 ) -> tuple[datetime, datetime, datetime]:
     _positive_integer(sequence, "sequence")
-    occurred = _utc(occurred_at, "occurred_at", sequence=sequence)
-    available = _utc(available_at, "available_at", sequence=sequence)
-    committed = _utc(committed_at, "committed_at", sequence=sequence)
+    record = f"append position {sequence}"
+    occurred = _utc(occurred_at, "occurred_at", record)
+    available = _utc(available_at, "available_at", record)
+    committed = _utc(committed_at, "committed_at", record)
     if not occurred <= available <= committed:
-        _raise(
-            "portfolio.online_testing.invalid_chronology", field="event times", sequence=sequence
-        )
+        _raise("portfolio.online_testing.invalid_chronology", field="event times", record=record)
     return occurred, available, committed
 
 
@@ -346,8 +346,7 @@ def _append_order(
             _raise(
                 "portfolio.online_testing.invalid_chronology",
                 field="committed_at",
-                sequence=sequence,
-                previous_sequence=previous.sequence,
+                record=f"append positions {previous.sequence} and {sequence}",
             )
         previous = event
         yield event
@@ -358,17 +357,17 @@ def _launch_row(
 ) -> OnlineTestingRow:
     slot = event.slot
     if event.family_digest != family.registration_digest:
-        _raise("portfolio.online_testing.family_mismatch", slot=slot, sequence=event.sequence)
+        _raise("portfolio.online_testing.family_mismatch", slot=slot)
     if slot > len(family.slots):
         _raise("portfolio.online_testing.unregistered_slot", slot=slot, sequence=event.sequence)
     if slot <= last_slot:
-        _raise("portfolio.online_testing.conflicting_launch", slot=slot, sequence=event.sequence)
+        _raise("portfolio.online_testing.conflicting_launch", slot=slot)
     declaration = family.slots[slot - 1]
     if event.committed_at >= declaration.cut_at:
         _raise(
             "portfolio.online_testing.invalid_chronology",
             field="launch commit before cut",
-            sequence=event.sequence,
+            record=f"append position {event.sequence}",
         )
     return OnlineTestingRow(
         slot=slot,
@@ -389,7 +388,7 @@ def _terminal_row(
     if row is None:
         _raise("portfolio.online_testing.unregistered_slot", slot=slot, sequence=event.sequence)
     if row.terminal is not None:
-        _raise("portfolio.online_testing.conflicting_terminal", slot=slot, sequence=event.sequence)
+        _raise("portfolio.online_testing.conflicting_terminal", slot=slot)
     if receipt.cut_at != row.declaration.cut_at:
         _raise(
             "portfolio.online_testing.wrong_cut",
@@ -398,7 +397,7 @@ def _terminal_row(
             actual_cut=receipt.cut_at,
         )
     if receipt != pin:
-        _raise("portfolio.online_testing.receipt_mismatch", slot=slot, sequence=event.sequence)
+        _raise("portfolio.online_testing.receipt_mismatch", slot=slot)
     status: _Status
     if event.committed_at > row.declaration.deadline:
         status = "late"
@@ -431,7 +430,7 @@ def replay_online_discoveries(
     OnlineTestingReplay
         Thresholds and decisions for launches committed by the reporting time.
     """
-    as_of = _utc(as_of, "as_of")
+    as_of = _utc(as_of, "as_of", "the report cutoff")
     pins = {receipt.slot: receipt for receipt in family.receipts}
     rows: dict[int, OnlineTestingRow] = {}
     discoveries = last_slot = 0

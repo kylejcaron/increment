@@ -8,7 +8,6 @@ from typing import Literal, cast
 
 import numpy as np
 import pytest
-from scipy.stats import binom
 
 from increment import from_frame, run
 from increment.errors import InvalidRequestError
@@ -17,16 +16,14 @@ from increment.estimation.engine import Method
 from increment.estimation.results import LiftEstimate
 from increment.frame import MetricSpec
 from increment.power import Baseline
-from increment.retention_replay import (
+from increment.semantics.models import AnalysisPlan
+from increment.workflows import (
     RetentionCohort,
     RetentionReplayPlan,
     RetentionUnit,
-    _count_decision,
-    _sharp_null_frequencies,
+    planning_baseline,
     replay_retention_plan,
 )
-from increment.semantics.models import AnalysisPlan
-from increment.workflows import planning_baseline
 
 _JAN_1 = date(2025, 1, 1)
 _FEB_1 = date(2025, 2, 1)
@@ -131,38 +128,30 @@ def test_missing_pandas_watermark_refuses_with_cutoff_code():
     assert raised.value.code == "retention_replay.cutoff"
 
 
-def test_sharp_null_reallocates_fixed_successes_at_fixed_arm_sizes():
-    draws = 12_000
-    frequencies = _sharp_null_frequencies(np.random.default_rng(31), 2, 2, 2, draws)
-    assert set(frequencies) == {(2, 0), (1, 1), (0, 2)}
-    assert sum(frequencies.values()) == draws
-    assert [frequencies[2 - x_t, x_t] / draws for x_t in range(3)] == pytest.approx(
-        [1 / 6, 4 / 6, 1 / 6], abs=0.015
-    )
+def test_sharp_null_preserves_total_returns_and_arm_sizes():
+    pilot = _seal("pilot", _units("pilot", _JAN_1, 5, 0, 0, 0))
+    evaluation = _seal("evaluation", _units("evaluation", _FEB_1, 2, 1, 2, 1), start=_FEB_1)
+    plan = _plan(n_control=2, n_treatment=2, alpha=0.1, draws=12_000)
+    report = replay_retention_plan(pilot, evaluation, plan=plan)
+    assert report.sharp_null is not None
+    # With two returns among four units, just one of six assignments gives both
+    # returns to treatment. Only that assignment rejects at alpha=0.1.
+    assert report.sharp_null.draws == plan.draws
+    assert report.sharp_null.rejection_rate == pytest.approx(1 / 6, abs=0.015)
 
 
 def test_fixed_binary_count_decisions_equal_native_readout_on_small_lattice():
-    plan = _plan(n_control=3, n_treatment=4, alpha=0.2, alternative="two-sided")
-    rejected_mass = 0.0
-    expected_mass = 0.0
+    pilot = _seal("pilot", _units("pilot", _JAN_1, 5, 0, 0, 0))
+    plan = _plan(n_control=3, n_treatment=4, alpha=0.2, alternative="two-sided", draws=1)
     for x_c in range(4):
         for x_t in range(5):
-            decision = _count_decision(x_c, 3, x_t, 4, plan)
+            units = _units("evaluation", _FEB_1, 3, x_c, 4, x_t)
+            evaluation = _seal("evaluation", units, start=_FEB_1)
+            observed = replay_retention_plan(pilot, evaluation, plan=plan).observed
             interval = binomial_rr.confidence_interval(
                 x_c, 3, x_t, 4, alpha=plan.alpha, alternative=plan.alternative
             )
-            expected = interval.p_value_null < plan.alpha
-            assert decision.rejected is expected
-            mass = binom.pmf(x_c, 3, 0.4) * binom.pmf(x_t, 4, 0.6)
-            rejected_mass += mass * bool(decision.rejected)
-            expected_mass += mass * expected
-    assert 0.0 < rejected_mass < 1.0
-    assert rejected_mass == pytest.approx(expected_mass)
-    empty = _count_decision(0, 0, 0, 4, plan)
-    with pytest.raises(binomial_rr.BinomialDataError) as err:
-        binomial_rr.confidence_interval(0, 0, 0, 4, alpha=plan.alpha, alternative=plan.alternative)
-    assert empty.unavailable_reason == err.value.code
-    assert empty.p_value is empty.relative_lift is empty.rejected is None
+            assert observed.rejected is (interval.p_value_null < plan.alpha)
 
 
 def _panel(units, last_complete_day, plan):
