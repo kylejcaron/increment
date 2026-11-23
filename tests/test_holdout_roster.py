@@ -154,7 +154,7 @@ def test_archive_reactivation_uses_original_clock_and_freeze_is_exclusive(
 
 
 @pytest.mark.parametrize(
-    "defect", ["archive_gap", "replay_group", "transaction", "late", "competing"]
+    "defect", ["archive_gap", "replay_group", "transaction", "late", "competing", "clock"]
 )
 def test_claimed_membership_cannot_replace_the_first_assignment(
     comparison: Comparison, defect: str
@@ -175,6 +175,8 @@ def test_claimed_membership_cannot_replace_the_first_assignment(
         claim["payload"] = {**dict(first.payload), "group": "held_out", "group_bps": 1000}
     elif defect == "transaction":
         claim["entry_id"] = "entry-unknown"
+    elif defect == "clock":
+        claim["available_at"] = _at("2025-03-04T23:59:59Z")
     else:
         claim["assigned_at"] = _at("2025-03-05T00:00:01Z")
     if defect == "competing":
@@ -200,7 +202,15 @@ def test_foreign_snapshot_cannot_supply_roster_evidence(comparison: Comparison, 
 
 
 @pytest.mark.parametrize(
-    "claim", ["original_entry", "later_entry", "changed_law", "same_group", "unavailable"]
+    "claim",
+    [
+        "original_entry",
+        "later_entry",
+        "changed_law",
+        "same_group",
+        "unavailable",
+        "original_entry_bad_clock",
+    ],
 )
 def test_later_claim_preserves_the_replayed_original_arm(
     comparison: Comparison, shopping: dict[str, Any], claim: str
@@ -229,11 +239,14 @@ def test_later_claim_preserves_the_replayed_original_arm(
     later = {
         **first,
         "event_id": "ext/later-claim",
-        "entry_id": entry.entry_id if claim == "original_entry" else later_entry["entry_id"],
+        "entry_id": entry.entry_id
+        if claim in {"original_entry", "original_entry_bad_clock"}
+        else later_entry["entry_id"],
         "assigned_at": "2025-03-24T00:00:00Z",
-        "available_at": "2025-04-12T00:00:01Z"
-        if claim == "unavailable"
-        else "2025-03-24T00:01:00Z",
+        "available_at": {
+            "unavailable": "2025-04-12T00:00:01Z",
+            "original_entry_bad_clock": "2025-03-23T00:00:00Z",
+        }.get(claim, "2025-03-24T00:01:00Z"),
         "law_id": "shopping-independent/v2" if claim == "changed_law" else first["law_id"],
         "payload": {
             **first["payload"],

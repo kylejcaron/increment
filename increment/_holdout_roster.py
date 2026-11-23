@@ -182,6 +182,7 @@ def _membership_claims(
         by_unit = _original_at(identity, event.unit_id, event.assigned_at)
         if by_unit is not None and first[by_unit].entry_id == event.entry_id:
             if by_unit in included:
+                unmatched |= event.assigned_at > event.available_at
                 claims[by_unit].append(event)
             continue
         transaction = entries.get(event.entry_id)
