@@ -878,6 +878,7 @@ class InteractionScan(_ScanModel):
     combinations: Ordered[tuple[CombinationResult, ...]] = Field(
         default=(), exclude_if=lambda value: not value
     )
+    combination_evidence_sha256: Sha256 | None = Field(default=None, exclude_if=lambda v: v is None)
 
     def _validate_overlap(self) -> Self:
         candidates = tuple(detail.candidate for detail in self.details)
@@ -912,6 +913,16 @@ class StudyFeedFact(_ScanModel):
     fact: SourceFact
 
 
+@dataclass(frozen=True, slots=True)
+class _PairAssignmentSource:
+    """Redeemable native pair inputs, checked before any joint analysis."""
+
+    plan: OverlapPlan
+    focal_side: FactorId
+    roster: SourceFact
+    decisions: SourceFact
+
+
 class CombinationFeed(_ScanModel):
     """Native joint roster and outcomes published for one ordered registration."""
 
@@ -935,6 +946,7 @@ class SourceGenerationManifest(_ScanModel):
     focal_exposures: SourceFact | None = None
     focal_outcomes: Ordered[tuple[tuple[Identity, SourceFact], ...]]
     pair_feeds: Ordered[tuple[StudyFeedFact, ...]]
+    observed_inventory_sha256: Sha256 | None = Field(default=None, exclude_if=lambda v: v is None)
     combination_feeds: Ordered[tuple[CombinationFeed, ...]] = Field(
         default=(), exclude_if=lambda value: not value
     )

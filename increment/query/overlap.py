@@ -66,7 +66,11 @@ if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping
 
     from increment._overlap_evidence import CellId, FactorId, FeedRole
-    from increment.semantics.interaction_scan import InteractionScanPlan
+    from increment.semantics.interaction_scan import (
+        ExperimentIdentity,
+        InteractionScanPlan,
+        _PairAssignmentSource,
+    )
     from increment.semantics.overlap import OverlapFactor, OverlapMetric
 
 
@@ -893,8 +897,7 @@ def _joint_assignments(spine: ir.Table) -> ir.Table:
     )
 
 
-def _joint_spine(spine: ir.Table, plan: OverlapPlan) -> ir.Table:
-    target = _joint_assignments(spine)
+def _assignment_cells(target: ir.Table, plan: OverlapPlan) -> ir.Table:
     cell = (target.a_arm == plan.a.on).ifelse("1", "0") + (target.b_arm == plan.b.on).ifelse(
         "1", "0"
     )
@@ -1103,7 +1106,7 @@ def _aggregate_capture(
             for role in FEED_ROLES
         ],
     )
-    target = _guard(_joint_spine(spine, plan), verified)
+    target = _guard(_assignment_cells(_joint_assignments(spine), plan), verified)
     cells = _cell_moments(_metric_observations(target, outcomes, plan, capture))
     in_window = deliveries.filter(deliveries.delivered_at < plan.end)
     delivery_counts = _delivery_counts(_guard(in_window, verified), spine, target, plan)
@@ -1314,12 +1317,48 @@ def _joint_moments(
     return _union_sections((proof, stats)), checks
 
 
+def _check_combination_assignments(
+    cursor: DuckDBPyConnection,
+    backend: Backend,
+    catalog: str,
+    roster: ir.Table,
+    combination: InteractionCombination,
+    pairs: Mapping[ExperimentIdentity, _PairAssignmentSource],
+) -> None:
+    for index, candidate in enumerate(combination.candidates, start=1):
+        if candidate not in pairs:
+            refuse(SCAN_INVALID, field="combination_feeds", reason="joint_pair_evidence_missing")
+        pair = pairs[candidate]
+        pair_plan = pair.plan
+        # This is a subset check, not a reconstruction from marginal counts.
+        pair_tables = []
+        for fact in (pair.roster, pair.decisions):
+            source_catalog, schema, name = fact.coordinate
+            if source_catalog != catalog:
+                refuse(
+                    SCAN_INVALID, field="combination_feeds", reason="different_source_generation"
+                )
+            table = backend.table(name, database=(source_catalog, schema))
+            pair_tables.append(table.filter(table.study_id == pair_plan.study_id))
+        archived_roster, archived_decisions = pair_tables
+        target = _verified_joint_assignments(archived_roster, archived_decisions, pair_plan)
+        cell = _assignment_cells(target, pair_plan)
+        focal_bit = roster.assignment.substr(0, 1)
+        other_bit = roster.assignment.substr(index, 1)
+        bits = focal_bit + other_bit if pair.focal_side == "A" else other_bit + focal_bit
+        projected = roster.select("unit_id", cell=bits)
+        unmatched = projected.anti_join(cell, ["unit_id", "cell"])
+        if _query(cursor, backend, unmatched.select(found=ibis.literal(True)).limit(1)):
+            refuse(SCAN_INVALID, field="combination_feeds", reason="joint_pair_assignment_mismatch")
+
+
 def interaction_combination_cells(
     source: Any,
     catalog: str,
     plan: InteractionScanPlan,
     combination: InteractionCombination,
     feed: CombinationFeed,
+    pairs: Mapping[ExperimentIdentity, _PairAssignmentSource],
 ) -> tuple[CombinationCell, ...]:
     """Reduce native joint assignments rooted in the already qualified generation."""
     backend = source._session.con
@@ -1330,6 +1369,7 @@ def interaction_combination_cells(
         with backend.con.cursor() as cursor:
             cursor.execute("SET TimeZone = 'UTC'")
             cursor.execute("SET default_collation = ''")
+            _check_combination_assignments(cursor, backend, catalog, roster, combination, pairs)
             records = _query(cursor, backend, expr)
     except (DuckDBError, IbisError, TableNotFound, OSError, SqlglotError, KeyError):
         refuse(SCAN_INVALID, field="combination_feeds", reason="joint_relation_unavailable")

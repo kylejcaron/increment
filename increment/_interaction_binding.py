@@ -25,6 +25,7 @@ from increment.semantics.interaction_scan import (
     InteractionAttachment,
     ScanWindow,
     SourceGenerationManifest,
+    _PairAssignmentSource,
 )
 from increment.semantics.models import ConversionMetric, MeanMetric
 
@@ -155,7 +156,9 @@ def bind_scan(
     metrics, recipes = _check_focal_definition(source.experiment, binding, plan)
     scope, focal = plan.scope, plan.scope.focal.entry
     retained = tuple(
-        pair.value.evidence for pair in capture.pairs if isinstance(pair.value, CapturedPair)
+        (pair.candidate.entry.identity, pair.value)
+        for pair in capture.pairs
+        if isinstance(pair.value, CapturedPair)
     )
     manifest = source.manifest
     scope.require_cutoff(manifest.cutoff)
@@ -171,7 +174,7 @@ def bind_scan(
     published = {}
     for feed in manifest.pair_feeds:
         published.setdefault(feed.study_id, {})[feed.role] = feed.fact
-    if any(item.plan.study_id not in published for item in retained):
+    if any(pair.evidence.plan.study_id not in published for _, pair in retained):
         refuse(SCAN_INVALID, field="manifest", reason="study_inventory_mismatch")
 
     declarations = {item.candidates: item for item in plan.combinations}
@@ -186,16 +189,25 @@ def bind_scan(
         if facts is None:
             refuse(SCAN_INVALID, field="source", reason="focal_facts_not_verified")
         _check_manifest_focal(manifest, facts)
-        for item in retained:
+        pair_sources = {}
+        for candidate, pair in retained:
+            item = pair.evidence
             declared = published[item.plan.study_id]
             tables = {role: fact.coordinate for role, fact in declared.items()}
             proven = load_interaction_pair_facts(pinned, item, tables, focal.identity)
             if declared != {feed.role: feed.fact for feed in proven}:
                 refuse(SCAN_INVALID, field="manifest", reason="pair_evidence_mismatch")
+            if manifest.combination_feeds:
+                pair_sources[candidate] = _PairAssignmentSource(
+                    plan=item.plan,
+                    focal_side=pair.focal_side,
+                    roster=declared["roster"],
+                    decisions=declared["decisions"],
+                )
         catalog = facts.assignments.coordinate[0]
         captured = {
             combination: load_interaction_combination_cells(
-                pinned, catalog, plan, combination, feed
+                pinned, catalog, plan, combination, feed, pair_sources
             )
             for feed in manifest.combination_feeds
             for combination in (declarations[feed.candidates],)
@@ -231,11 +243,30 @@ def bind_scan(
                 [(key, fact.content_sha256) for key, fact in manifest.focal_outcomes]
             )
         ).hexdigest(),
-        pair_evidence_sha256=tuple(item.evidence_sha256 for item in retained),
+        pair_evidence_sha256=tuple(pair.evidence.evidence_sha256 for _, pair in retained),
     )
-    evaluated = evaluated.model_copy(
-        update={"combinations": evaluate_joint(capture, joint, verified_registration)}
-    )
+    registration = plan.combination_registration
+    if registration is not None:
+        evidence_sha256 = sha256(
+            b"increment.interaction.combinations.v1\0"
+            + canonical_json_bytes(
+                {
+                    "capture_id": evaluated.capture_id,
+                    "dataset_sha256": facts.dataset_sha256,
+                    "registration_id": registration.registration_id,
+                    "registration_verified": verified_registration,
+                    "feeds": [
+                        record.model_dump(mode="json") for record in manifest.combination_feeds
+                    ],
+                }
+            )
+        ).hexdigest()
+        evaluated = evaluated.model_copy(
+            update={
+                "combinations": evaluate_joint(capture, joint, verified_registration),
+                "combination_evidence_sha256": evidence_sha256,
+            }
+        )
     attachment = object.__new__(VerifiedInteractionAttachment)
     object.__setattr__(
         attachment, "value", InteractionAttachment(scan=evaluated, focal_receipt=receipt)

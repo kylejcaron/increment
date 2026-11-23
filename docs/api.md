@@ -154,11 +154,19 @@ per set with the same ordered candidates and two native table fingerprints:
   timestamps. A finalized zero is an outcome; an absent row is missing and
   an unfinalized row is pending.
 
-The publisher must derive each roster from the original independent
-assignments at common entry, not from observed outcomes, exposure, or
-pairwise counts. The file and table fingerprints bind the inputs but cannot
-prove the assignment law or the completeness of the roster. Then bind and
-prepare the dashboard as above. See the
+Publish each joint roster from the original assignments at common entry. Each
+unit and its two relevant assignment flags must match the original
+focal–candidate evidence for **every** candidate in the set. The joint roster
+may be smaller than a pair's roster, but cannot include unrelated accounts
+or switch their groups. If original pair evidence is missing, omit the joint
+feed; its scheduled comparisons stay visible but unavailable. These checks
+do not prove that the assignments were independent or that the roster is
+complete.
+
+The bound scan's `combination_evidence_sha256` identifies the selected joint
+inputs and registration status, including when no joint feeds were supplied.
+It is separate from the focal receipt. `analyze_interaction_scan` without a
+sealed source shows the registered joint rows as unavailable. See the
 [worked example](guides/dashboard.md#compare-a-combination).
 
 ## Compatibility policy

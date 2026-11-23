@@ -225,10 +225,12 @@ if TYPE_CHECKING:
         CombinationCell,
         CombinationFeed,
         CombinationRegistration,
+        ExperimentIdentity,
         FocalSourceFacts,
         InteractionCombination,
         InteractionScanPlan,
         StudyFeedFact,
+        _PairAssignmentSource,
     )
     from increment.semantics.models import FactRef
     from increment.semantics.overlap import OverlapEvidence
@@ -406,11 +408,12 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
         plan: InteractionScanPlan,
         combination: InteractionCombination,
         feed: CombinationFeed,
+        pairs: Mapping[ExperimentIdentity, _PairAssignmentSource],
     ) -> tuple[CombinationCell, ...]:
         """Reduce joint source facts in the qualified DuckDB generation."""
         from increment.query.overlap import interaction_combination_cells
 
-        return interaction_combination_cells(self, catalog, plan, combination, feed)
+        return interaction_combination_cells(self, catalog, plan, combination, feed, pairs)
 
     def interaction_combination_registered(
         self, catalog: str, registration: CombinationRegistration

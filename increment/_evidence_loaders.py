@@ -45,10 +45,12 @@ if TYPE_CHECKING:
         CombinationCell,
         CombinationFeed,
         CombinationRegistration,
+        ExperimentIdentity,
         FocalSourceFacts,
         InteractionCombination,
         InteractionScanPlan,
         StudyFeedFact,
+        _PairAssignmentSource,
     )
     from increment.semantics.overlap import OverlapEvidence
 
@@ -301,9 +303,10 @@ def load_interaction_combination_cells(
     plan: InteractionScanPlan,
     combination: InteractionCombination,
     feed: CombinationFeed,
+    pairs: Mapping[ExperimentIdentity, _PairAssignmentSource],
 ) -> tuple[CombinationCell, ...]:
     """Reduce qualified joint facts without returning per-unit rows."""
-    return cast(Any, source).interaction_combination_cells(catalog, plan, combination, feed)
+    return cast(Any, source).interaction_combination_cells(catalog, plan, combination, feed, pairs)
 
 
 def load_interaction_combination_registration(

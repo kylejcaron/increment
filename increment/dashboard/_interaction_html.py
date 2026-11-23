@@ -403,7 +403,9 @@ def _observed_value(cell: OverlapCell | None, *, binary: bool) -> str:
     return "—"
 
 
-def _combination_row(row: CombinationRow, label: str, *, better: str) -> InteractionNativeRow:
+def _combination_row(
+    row: CombinationRow, label: str, *, better: str | None
+) -> InteractionNativeRow:
     status = "; ".join(
         dict.fromkeys(
             _COMBINATION_REASONS.get(reason.code, "The comparison could not be fully assessed")
@@ -412,7 +414,10 @@ def _combination_row(row: CombinationRow, label: str, *, better: str) -> Interac
     )
     tone: InteractionTone = "neutral"
     if row.kind == "effect" and row.decision == "detected" and row.estimate is not None:
-        tone = "favorable" if (row.estimate > 0) == (better == "higher") else "unfavorable"
+        if better is None:
+            tone = "detected"
+        else:
+            tone = "favorable" if (row.estimate > 0) == (better == "higher") else "unfavorable"
     return InteractionNativeRow(
         f"{row.kind}:{row.assignment or ''}",
         escape(label),
@@ -452,6 +457,8 @@ def combination_packet(
     result: CombinationResult,
     scan: InteractionScan,
     theme: DashboardTheme,
+    *,
+    neutral: bool = False,
 ) -> dict[str, str]:
     """Render both questions from saved contrasts, without additional estimation."""
     entries = (
@@ -472,6 +479,7 @@ def combination_packet(
     last = names[-1]
     rate = result.metric.kind == "binary_mean"
     unit = "pp" if rate else result.metric.unit
+    better = None if neutral else result.metric.better
 
     def number(value: float) -> str:
         return _number(value, percent=rate, signed=True, places=2)
@@ -489,14 +497,12 @@ def combination_packet(
         or 1.0
     )
     effects = [
-        _combination_row(row, "", better=result.metric.better)
-        for row in result.rows
-        if row.kind == "effect"
+        _combination_row(row, "", better=better) for row in result.rows if row.kind == "effect"
     ]
     contrast_rows = tuple(row for row in result.rows if row.kind != "effect")
     labels = (f"Without {last}", f"With {last}", "Change (with − without)")
     change = [
-        _combination_row(row, label, better=result.metric.better)
+        _combination_row(row, label, better=better)
         for row, label in zip(contrast_rows, labels, strict=True)
     ]
     chart = interaction_native(

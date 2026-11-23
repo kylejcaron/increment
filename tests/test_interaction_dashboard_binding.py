@@ -268,16 +268,18 @@ def test_binding_reconciles_comparable_focal_arms_in_a_sealed_generation(
 
     # Change the source data before sealing: omit one cohort's entire exposure
     # log, or contradict its recorded assignment. The pair archive is untouched.
-    prefix = "WHERE selected_experiment = focal"
     if opposite_arm:
-        sql = demo._WAREHOUSE.replace(
-            "arm AS group_id, selected_experiment AS experiment_id",
-            "CASE arm WHEN 'off' THEN 'on' ELSE 'off' END AS group_id, "
-            "selected_experiment AS experiment_id",
-        )
+        mutation = """
+            UPDATE analytics.event_log
+            SET group_id = CASE group_id WHEN 'off' THEN 'on' ELSE 'off' END
+            WHERE event = 'assignment';
+        """
     else:
-        sql = demo._WAREHOUSE.replace(prefix, prefix + " AND study_id != 'quick_filters'", 1)
-    monkeypatch.setattr(demo, "_WAREHOUSE", sql)
+        mutation = """
+            DELETE FROM analytics.event_log
+            WHERE event = 'assignment' AND starts_with(account_id, 'quick_filters:');
+        """
+    monkeypatch.setattr(demo, "_WAREHOUSE", demo._WAREHOUSE + mutation)
     with demo.open_example(tmp_path) as example:
         capture = capture_interaction_scan(
             example.plan,
@@ -557,8 +559,141 @@ def _joint_capture(definitions):
     return capture_interaction_scan(plan, observed_inventory=observed, evidence_by_study={})
 
 
-def _joint_manifest(path, con, experiment, capture):
-    from increment.overlap import CombinationFeed
+def _archive_joint_pairs(con):
+    con.con.execute(
+        """
+        CREATE TABLE analytics.roster AS
+        SELECT study_id, unit_id, ?::TIMESTAMPTZ AS entry_at, true AS eligible_a, true AS eligible_b,
+               entry_at AS eligibility_at_a, entry_at AS eligibility_at_b,
+               true AS gate_a, true AS gate_b,
+               entry_at + INTERVAL '1 hour' AS gate_at_a,
+               entry_at + INTERVAL '1 hour' AS gate_at_b
+        FROM analytics.joint_roster CROSS JOIN (VALUES ('Cards'), ('Filters')) AS candidates(study_id)
+        """,
+        [_ENTRY],
+    )
+    con.con.execute(
+        """
+        CREATE TABLE analytics.decisions AS
+        SELECT study_id, unit_id, target, ?::TIMESTAMPTZ AS decided_at, 'v1' AS revision,
+               repeat('a', 64) AS archive_sha256, target AS selected_experiment, 'assigned' AS status,
+               CASE WHEN substr(assignment, pos, 1) = '1' THEN 'treatment' ELSE 'control' END AS arm,
+               1::BIGINT AS assigned_weight
+        FROM analytics.roster JOIN analytics.joint_roster USING (unit_id),
+             LATERAL (VALUES ('storefront', 1),
+                             (study_id, CASE WHEN study_id = 'Cards' THEN 2 ELSE 3 END)) AS f(target, pos)
+        """,
+        [_START],
+    )
+    con.raw_sql("""
+        UPDATE analytics.decisions SET selected_experiment = 'storefront_refresh'
+        WHERE target = 'storefront';
+        CREATE TABLE analytics.deliveries AS
+        SELECT study_id, concat_ws(':', unit_id, target) AS event_id, unit_id, target,
+               selected_experiment AS experiment, revision, arm AS delivered_arm,
+               decided_at AS delivered_at
+        FROM analytics.decisions WHERE false;
+        """)
+    con.con.execute(
+        """
+        CREATE TABLE analytics.outcomes AS
+        SELECT study_id, unit_id, metric, definition_sha256, value, finalized_at,
+               ?::TIMESTAMPTZ AS window_start, ?::TIMESTAMPTZ AS window_end
+        FROM analytics.roster JOIN analytics.joint_outcomes USING (unit_id)
+        """,
+        [_START, _END],
+    )
+
+
+def _read_joint_pairs(con, catalog, capture):
+    from increment._overlap_evidence import FEED_ROLES
+    from increment.overlap import (
+        OverlapCapture,
+        OverlapClaim,
+        OverlapFactor,
+        OverlapFeed,
+        OverlapLaw,
+        OverlapPlan,
+        capture_overlap_warehouse,
+    )
+    from increment.query.overlap import bind_overlap_warehouse
+
+    scope = capture.plan.scope
+    focal = scope.focal
+    a = OverlapFactor(
+        target="storefront",
+        experiment="storefront_refresh",
+        revision="v1",
+        off="control",
+        on="treatment",
+        off_weight=1,
+        on_weight=1,
+        arm_draw_id="storefront",
+        layer=None,
+    )
+    tables = {role: con.table(role, database=(catalog, "analytics")) for role in FEED_ROLES}
+    evidence = {}
+    for candidate in capture.plan.candidates:
+        name = candidate.entry.identity.experiment_id
+        b = a.model_copy(update={"target": name, "experiment": name, "arm_draw_id": name})
+        plan = OverlapPlan(
+            study_id=name,
+            a=a,
+            b=b,
+            unit_namespace="user_id",
+            population_id=focal.population_id,
+            eligibility_rule_sha256=focal.eligibility_rule_sha256,
+            enrollment_rule_sha256=focal.enrollment_rule_sha256,
+            registered_at=_ENTRY - timedelta(days=1),
+            entry_open=_ENTRY,
+            start=_START,
+            end=_END,
+            target=focal.target,
+            metrics=capture.plan.metrics,
+            alpha=scope.alpha,
+            claims=(
+                OverlapClaim(
+                    metric=capture.plan.metrics[0].name,
+                    contrast="interaction",
+                    alternative="difference",
+                ),
+            ),
+            law=OverlapLaw(
+                scheme="independent_unit_bernoulli",
+                origin="external",
+                archive_sha256=("a" * 64,) * 2,
+                gate_basis="preassigned_roster",
+                admission="both_guaranteed",
+                rule_source_id="test",
+                rule_version="v1",
+                serving_barrier_id="test",
+            ),
+        )
+        declaration = OverlapCapture(
+            generation_id="test",
+            origin=plan.law.origin,
+            law_sha256=plan.law_sha256,
+            archive_sha256=plan.law.archive_sha256,
+            cutoff=_CUTOFF,
+            feeds=tuple(
+                OverlapFeed(
+                    role=role,
+                    source_id=role,
+                    version="v1",
+                    recipe_sha256="c" * 64,
+                    covered_from=_START if role == "outcomes" else _ENTRY,
+                    complete_through=_END,
+                )
+                for role in FEED_ROLES
+            ),
+        )
+        bound = bind_overlap_warehouse(plan, capture=declaration, **tables)
+        evidence[name] = capture_overlap_warehouse(plan, capture=bound, **tables)
+    return evidence
+
+
+def _joint_manifest(path, con, experiment, capture, evidence):
+    from increment.overlap import CombinationFeed, SourceFact, StudyFeedFact
 
     manifest = _manifest(path, con, experiment, capture)
     catalog = manifest.focal_assignments.coordinate[0]
@@ -569,7 +704,47 @@ def _joint_manifest(path, con, experiment, capture):
             con.table("joint_outcomes", database=(catalog, "analytics"))
         ),
     )
-    return manifest.model_copy(update={"combination_feeds": (feed,)})
+    return manifest.model_copy(
+        update={
+            "combination_feeds": (feed,),
+            "pair_feeds": tuple(
+                StudyFeedFact(
+                    study_id=name,
+                    role=record.role,
+                    fact=SourceFact(
+                        coordinate=(catalog, "analytics", record.role),
+                        content_sha256=record.version.removeprefix("duckdb-rows-v1:"),
+                    ),
+                )
+                for name, pair in evidence.items()
+                for record in pair.capture.feeds
+            ),
+        }
+    )
+
+
+def _with_joint_pairs(path, con, experiment, capture):
+    [(catalog,)] = con.con.execute("SELECT current_database()").fetchall()
+    evidence = _read_joint_pairs(con, catalog, capture)
+    return (
+        capture_interaction_scan(
+            capture.plan, observed_inventory=capture.observed_inventory, evidence_by_study=evidence
+        ),
+        _joint_manifest(path, con, experiment, capture, evidence),
+    )
+
+
+def test_standalone_scan_preserves_registered_joint_rows_without_source_data(tmp_path):
+    from increment.overlap import analyze_interaction_scan
+
+    capture = _joint_capture(_write_definitions(tmp_path / "definitions"))
+    result = analyze_interaction_scan(capture)
+    (combined,) = result.combinations
+    assert len(combined.rows) == 7
+    assert all(
+        row.estimate is None and row.reasons[0].code == "joint_feed_missing"
+        for row in combined.rows
+    )
 
 
 def test_joint_roster_keeps_pending_missing_and_zero_outcomes_distinct(tmp_path):
@@ -601,12 +776,13 @@ def test_joint_roster_keeps_pending_missing_and_zero_outcomes_distinct(tmp_path)
                 )
             ],
         )
+        _archive_joint_pairs(con)
         con.raw_sql("CHECKPOINT")
     finally:
         con.disconnect()
 
     with _reader(path, definitions) as (experiment, reader, con):
-        manifest = _joint_manifest(path, con, experiment, capture)
+        capture, manifest = _with_joint_pairs(path, con, experiment, capture)
         bound = bind_interaction_scan(
             capture, source=InteractionDuckDBSource(experiment, reader, manifest)
         )
@@ -644,7 +820,9 @@ def test_joint_roster_keeps_pending_missing_and_zero_outcomes_distinct(tmp_path)
         assert mismatch.value.context["reason"] == "unknown_combination"
 
 
-@pytest.mark.parametrize("receipt", ["matching", "wrong_hash", "wrong_timestamp"])
+@pytest.mark.parametrize(
+    "receipt", ["matching", "wrong_hash", "wrong_timestamp", "flipped", "disjoint"]
+)
 def test_only_matching_native_registration_enables_adjusted_joint_intervals(tmp_path, receipt):
     definitions = _write_definitions(tmp_path / "definitions")
     path = tmp_path / "facts.duckdb"
@@ -672,6 +850,17 @@ def test_only_matching_native_registration_enables_adjusted_joint_intervals(tmp_
             """,
             [metric.name, metric.definition_sha256, _CUTOFF],
         )
+        _archive_joint_pairs(con)
+        if receipt == "flipped":
+            con.raw_sql("""
+                UPDATE analytics.joint_roster SET assignment =
+                    (CASE WHEN starts_with(assignment, '1') THEN '0' ELSE '1' END) || substr(assignment, 2)
+                """)
+        elif receipt == "disjoint":
+            con.raw_sql("""
+                UPDATE analytics.joint_roster SET unit_id = 'unrelated:' || unit_id;
+                UPDATE analytics.joint_outcomes SET unit_id = 'unrelated:' || unit_id
+                """)
         con.con.execute("""
             CREATE TABLE main.increment_interaction_combination_registration (
                 registration_sha256 VARCHAR, registered_at TIMESTAMPTZ
@@ -689,10 +878,28 @@ def test_only_matching_native_registration_enables_adjusted_joint_intervals(tmp_
         con.disconnect()
 
     with _reader(path, definitions) as (experiment, reader, con):
-        manifest = _joint_manifest(path, con, experiment, capture)
+        capture, manifest = _with_joint_pairs(path, con, experiment, capture)
+        if receipt in ("flipped", "disjoint"):
+            with pytest.raises(CodedError) as mismatch:
+                bind_interaction_scan(
+                    capture, source=InteractionDuckDBSource(experiment, reader, manifest)
+                )
+            assert mismatch.value.context["reason"] == "joint_pair_assignment_mismatch"
+            return
         bound = bind_interaction_scan(
             capture, source=InteractionDuckDBSource(experiment, reader, manifest)
         )
+        if receipt == "matching":
+            withdrawn = bind_interaction_scan(
+                capture,
+                source=InteractionDuckDBSource(
+                    experiment, reader, manifest.model_copy(update={"combination_feeds": ()})
+                ),
+            )
+            assert bound.value.focal_receipt == withdrawn.value.focal_receipt
+            assert bound.value.scan.combination_evidence_sha256 != (
+                withdrawn.value.scan.combination_evidence_sha256
+            )
         snapshot = prepare_dashboard(experiment, reader, config=_CONFIG, interactions=bound)
     assert snapshot.interactions is not None
     (result,) = snapshot.interactions.combinations

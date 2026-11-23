@@ -104,7 +104,16 @@ __all__ = [
 
 def analyze_interaction_scan(capture: ScanCapture) -> InteractionScan:
     """Analyze the fixed family of concurrent experiment comparisons."""
-    return evaluate_interaction_scan(capture)
+    result = evaluate_interaction_scan(capture)
+    if capture.plan.combinations:
+        result = result.model_copy(
+            update={
+                "combinations": evaluate_combinations(
+                    capture.plan, {}, coverage=capture.coverage, observed=None
+                )
+            }
+        )
+    return result
 
 
 def bind_interaction_scan(

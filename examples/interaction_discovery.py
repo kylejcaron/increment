@@ -193,11 +193,21 @@ def _roster_fields(entries: tuple[InventoryEntry, ...]) -> _RosterFields:
 
 
 _WAREHOUSE = """
-    CREATE TEMP TABLE joint_units AS
-    SELECT study_id, concat_ws(':', study_id, cell, slot) AS unit_id,
-           cell % 2 = 1 AS focal_on, cell >= 2 AS other_on, slot,
-           slot < saves AS saved
-    FROM cell_counts, LATERAL range(assigned) AS units(slot);
+    CREATE TEMP TABLE unit_ledger AS
+    SELECT concat_ws(':', study_id, cell, slot) AS unit_id,
+           (cell % 2)::VARCHAR || (cell // 2)::VARCHAR AS assignment,
+           [study_id] AS candidates, slot, slot < saves AS saved
+    FROM cell_counts, LATERAL range(assigned) AS units(slot)
+    UNION ALL
+    SELECT concat_ws(':', 'joint', length(assignment), assignment, slot),
+           assignment, candidates, slot, slot < saves
+    FROM combo_counts, LATERAL range(assigned) AS units(slot);
+
+    CREATE TEMP TABLE pair_units AS
+    SELECT unit_id, unnest(candidates) AS study_id, saved,
+           starts_with(assignment, '1') AS focal_on,
+           substr(assignment, generate_subscripts(candidates, 1) + 1, 1) = '1' AS other_on
+    FROM unit_ledger;
 
     CREATE TABLE analytics.roster AS
     SELECT study_id, unit_id, entry_at, true AS eligible_a, true AS eligible_b,
@@ -205,7 +215,7 @@ _WAREHOUSE = """
            true AS gate_a, true AS gate_b,
            entry_at + INTERVAL '1 hour' AS gate_at_a,
            entry_at + INTERVAL '2 hours' AS gate_at_b
-    FROM joint_units, fixed_look;
+    FROM pair_units, fixed_look;
 
     CREATE TABLE analytics.decisions AS
     SELECT study_id, unit_id, factor->>'target' AS target, window_start AS decided_at,
@@ -214,7 +224,7 @@ _WAREHOUSE = """
            CASE WHEN arm_on THEN 'on' ELSE 'off' END AS arm,
            (factor->>CASE WHEN arm_on THEN 'on_weight' ELSE 'off_weight' END)::BIGINT
                AS assigned_weight
-    FROM joint_units, fixed_look, analytics.assignment_archive,
+    FROM pair_units, fixed_look, analytics.assignment_archive,
          LATERAL (SELECT archive_json::JSON AS factor),
          LATERAL (SELECT CASE WHEN experiment_id = focal THEN focal_on ELSE other_on END AS arm_on)
     WHERE experiment_id IN (focal, study_id);
@@ -226,25 +236,24 @@ _WAREHOUSE = """
     FROM analytics.decisions;
 
     CREATE TABLE analytics.event_log AS
-    SELECT unit_id AS account_id, decided_at AS event_at, 'assignment' AS event,
-           arm AS group_id, selected_experiment AS experiment_id
-    FROM analytics.decisions, fixed_look
-    WHERE selected_experiment = focal
+    SELECT unit_id AS account_id, window_start AS event_at, 'assignment' AS event,
+           CASE WHEN starts_with(assignment, '1') THEN 'on' ELSE 'off' END AS group_id,
+           focal AS experiment_id
+    FROM unit_ledger, fixed_look
     UNION ALL
     SELECT unit_id, window_start + INTERVAL '1 hour', 'search_opened', NULL, focal
-    FROM joint_units, fixed_look WHERE slot % 2 = 0
+    FROM unit_ledger, fixed_look WHERE slot % 2 = 0
     UNION ALL
     SELECT unit_id, window_end - INTERVAL '1 hour', 'saved', NULL, focal
-    FROM joint_units, fixed_look WHERE saved
+    FROM unit_ledger, fixed_look WHERE saved
     UNION ALL
     SELECT unit_id, window_end - INTERVAL '1 hour', 'shared', NULL, focal
-    FROM joint_units, fixed_look WHERE slot % 5 = 0;
+    FROM unit_ledger, fixed_look WHERE slot % 5 = 0;
 
     CREATE TABLE analytics.outcomes AS
     SELECT study_id, unit_id, metric, definition_sha256, window_start, window_end,
-           (events.account_id IS NOT NULL)::DOUBLE AS value, cutoff AS finalized_at
-    FROM joint_units CROSS JOIN fixed_look
-    LEFT JOIN analytics.event_log AS events ON events.account_id = unit_id AND events.event = 'saved';
+           saved::DOUBLE AS value, cutoff AS finalized_at
+    FROM pair_units CROSS JOIN fixed_look;
 """
 
 
@@ -282,8 +291,10 @@ def _write_warehouse(
             ? AS definition_sha256, ? AS entry_at, ? AS window_start, ? AS window_end, ? AS cutoff""",
             [_FOCAL, metric.name, metric.definition_sha256, _ENTRY, _START, _END, _CUTOFF],
         )
+        _stage_combinations(con, plan)
         con.execute(_WAREHOUSE)
-        _write_combinations(con, plan)
+        if plan.combinations:
+            _publish_combinations(con, plan)
         con.execute(
             "CREATE TABLE main.increment_interaction_generation AS "
             "SELECT 1 AS version, CAST(? AS VARCHAR) AS generation_id",
@@ -292,7 +303,9 @@ def _write_warehouse(
         con.execute("CHECKPOINT")
 
 
-def _write_combinations(con: duckdb.DuckDBPyConnection, plan: InteractionScanPlan) -> None:
+def _stage_combinations(con: duckdb.DuckDBPyConnection, plan: InteractionScanPlan) -> None:
+    con.execute("""CREATE TEMP TABLE combo_counts (
+        assignment VARCHAR, candidates VARCHAR[], assigned INTEGER, saves INTEGER)""")
     registration = plan.combination_registration
     if registration is None:
         return
@@ -302,12 +315,12 @@ def _write_combinations(con: duckdb.DuckDBPyConnection, plan: InteractionScanPla
         "INSERT INTO main.increment_interaction_combination_registration VALUES (?, ?)",
         [registration.registration_id, registration.registered_at],
     )
-    con.execute(
-        "CREATE TEMP TABLE combo_counts (size INTEGER, assignment VARCHAR, n INTEGER, saves INTEGER)"
-    )
+    # These realized synthetic cohorts share original unit records with each
+    # relevant pair. The five-factor cohort intentionally lacks all-on units.
     for item in registration.combinations:
         n = len(item.candidates) + 1
-        sample_size = {3: 20_000, 4: 12_000, 5: 2500}[n]
+        sample_size = {3: 3_000, 4: 2_000, 5: 250}[n]
+        candidates = [candidate.experiment_id for candidate in item.candidates]
         rows = []
         for bits in product((0, 1), repeat=n):
             if n == 5 and all(bits):
@@ -315,21 +328,22 @@ def _write_combinations(con: duckdb.DuckDBPyConnection, plan: InteractionScanPla
             a, b, c, d, e = (*bits, 0, 0)[:5]
             percent = (
                 30
-                + 4 * a
+                + 8 * a
                 + 2 * b
                 + c
                 + 2 * d
                 + e
-                + a * b * (1 - 6 * c)
+                + a * b * (2 - 22 * c)
                 + a * b * c * d
                 + a * b * c * d * e
             )
-            rows.append((n, "".join(map(str, bits)), sample_size, sample_size * percent // 100))
+            rows.append(
+                ("".join(map(str, bits)), candidates, sample_size, sample_size * percent // 100)
+            )
         con.executemany("INSERT INTO combo_counts VALUES (?, ?, ?, ?)", rows)
-    con.execute("""CREATE TEMP TABLE combo_units AS
-        SELECT size, assignment, concat_ws(':', 'joint', size, assignment, slot) AS unit_id,
-               slot < saves AS saved, slot % 5 = 0 AS shared
-        FROM combo_counts, LATERAL range(n) AS units(slot)""")
+
+
+def _publish_combinations(con: duckdb.DuckDBPyConnection, plan: InteractionScanPlan) -> None:
     con.execute("CREATE TEMP TABLE combo_metrics(metric VARCHAR, definition_sha256 VARCHAR)")
     con.executemany(
         "INSERT INTO combo_metrics VALUES (?, ?)",
@@ -337,23 +351,13 @@ def _write_combinations(con: duckdb.DuckDBPyConnection, plan: InteractionScanPla
     )
     for size in (3, 4, 5):
         con.execute(f"""CREATE TABLE analytics.combination_{size}_roster AS
-            SELECT unit_id, assignment FROM combo_units WHERE size = {size}""")
+            SELECT unit_id, assignment FROM unit_ledger WHERE length(assignment) = {size}""")
         con.execute(f"""CREATE TABLE analytics.combination_{size}_outcomes AS
             SELECT unit_id, metric, combo_metrics.definition_sha256,
-                   (CASE WHEN combo_metrics.metric = 'save_rate' THEN saved ELSE shared END)::DOUBLE AS value,
+                   (CASE WHEN combo_metrics.metric = 'save_rate' THEN saved ELSE slot % 5 = 0 END)::DOUBLE AS value,
                    cutoff AS finalized_at
-            FROM combo_units CROSS JOIN combo_metrics CROSS JOIN (SELECT cutoff FROM fixed_look)
-            WHERE size = {size}""")
-    con.execute("""INSERT INTO analytics.event_log
-        SELECT unit_id, window_start, 'assignment',
-               CASE WHEN starts_with(assignment, '1') THEN 'on' ELSE 'off' END, focal
-        FROM combo_units, fixed_look
-        UNION ALL
-        SELECT unit_id, window_end - INTERVAL '1 hour', 'saved', NULL, focal
-        FROM combo_units, fixed_look WHERE saved
-        UNION ALL
-        SELECT unit_id, window_end - INTERVAL '1 hour', 'shared', NULL, focal
-        FROM combo_units, fixed_look WHERE shared""")
+            FROM unit_ledger CROSS JOIN combo_metrics CROSS JOIN (SELECT cutoff FROM fixed_look)
+            WHERE length(assignment) = {size}""")
 
 
 def _capture_pair(con: Backend, plan: OverlapPlan, catalog: str) -> OverlapEvidence:
@@ -536,7 +540,7 @@ def open_example(
         plan = plan.model_copy(update={"combination_registration": registration})
     pair_plans = tuple(
         _pair_plan(focal, focal_regime[1], factor, archive, primary)
-        for _, factor, archive in candidates
+        for _, factor, archive in regimes[1:]
     )
 
     database = directory / "search.duckdb"
@@ -594,6 +598,7 @@ def open_example(
                 focal_assignments=event_log,
                 focal_outcomes=tuple((metric.name, event_log) for metric in metrics),
                 pair_feeds=pair_feeds,
+                observed_inventory_sha256=observed.roster_sha256,
                 combination_feeds=tuple(
                     CombinationFeed(
                         candidates=item.candidates,

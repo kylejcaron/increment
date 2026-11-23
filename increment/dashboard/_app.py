@@ -394,7 +394,7 @@ def _interaction_payload(
             "absoluteLabel": f"{_label(metric)} in {fragments.absolute_unit}",
             "pairs": pairs,
             "combinations": [
-                combination_packet(result, scan, snapshot.config.theme)
+                combination_packet(result, scan, snapshot.config.theme, neutral=neutral)
                 for result in scan.combinations
                 if result.metric.name == metric
             ],
