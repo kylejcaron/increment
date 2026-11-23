@@ -38,7 +38,7 @@ print(result.effect)  # 4.0
 
 The checkout adds 1 outcome unit without the offer and 5 with it. The interaction is 4 outcome units, not 4%. It does not depend on the relative number assigned to each cell. The approximate 95% interval here is −1.55 to 9.55; this example does not establish a nonzero interaction. Read `result.cells` to see which outcomes produced each mean.
 
-The interval uses the cells' separate sample variances. If every cell's outcomes are constant, the point is still reported, but the interval is unavailable. The interval is approximate, including with very small cells.
+The interval uses the cells' separate sample variances and is approximate, especially with very small cells. The estimate is still reported if every cell is constant or if rounding prevents the bounds from enclosing the estimate; in either case the interval is unavailable.
 
 ## When to use a different route
 

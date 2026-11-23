@@ -62,6 +62,15 @@ def test_exact_point_without_variation_has_no_fitted_interval():
     assert result.interval_unavailable_reason == "zero_within_cell_variation"
 
 
+def test_positive_standard_error_does_not_produce_a_rounded_point_interval():
+    units = _units((1.0, 1.0), (-1e-20, 1e-20), (0.0, 0.0), (0.0, 0.0))
+    result = estimate_factorial_interaction(units, design=_DESIGN)
+    assert result.effect == pytest.approx(1.0)
+    assert result.standard_error == pytest.approx(1e-20, rel=1e-12, abs=0)
+    assert result.lower is result.upper is None
+    assert result.interval_unavailable_reason == "interval_endpoints_unrepresentable"
+
+
 def test_common_large_offset_does_not_round_each_cell_mean_before_contrasting():
     a = 2.0**52
     units = _units((a, a + 1), (a, a), (a, a), (a, a + 1))

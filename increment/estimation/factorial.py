@@ -83,7 +83,9 @@ class FactorialInteraction:
     alpha: float
     lower: float | None
     upper: float | None
-    interval_unavailable_reason: Literal["zero_within_cell_variation"] | None
+    interval_unavailable_reason: (
+        Literal["zero_within_cell_variation", "interval_endpoints_unrepresentable"] | None
+    )
 
 
 def _declared_levels(design: FactorialDesign) -> tuple[tuple[str, str], ...]:
@@ -178,4 +180,16 @@ def estimate_factorial_interaction(
     )
     se, df = reference.se(), reference.df
     lower, upper = _joint_additive_bounds(effect, se, alpha, "two-sided", df)
+    if lower is None or upper is None or not lower < effect < upper:
+        return FactorialInteraction(
+            design,
+            tuple(cells),
+            effect,
+            se,
+            df,
+            alpha,
+            None,
+            None,
+            "interval_endpoints_unrepresentable",
+        )
     return FactorialInteraction(design, tuple(cells), effect, se, df, alpha, lower, upper, None)
