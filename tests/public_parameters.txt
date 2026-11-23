@@ -108,6 +108,8 @@ run_id: Immutable identifier for one execution of an analysis.
 primary_key: Columns uniquely identifying relation rows.
 prior: Prior distribution or prior parameter values.
 procedure: Statistical procedure used for planning.
+positions: Maximum number of candidates that the registered ranking displays.
+queries: Recorded displays and first eligible clicks, one per independent query unit.
 records: Sequential observation records.
 ref: Artifact reference.
 reference: Reference policy or reference values.

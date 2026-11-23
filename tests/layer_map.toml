@@ -9,6 +9,7 @@ core = [
   "increment.semantics*",
   "increment.estimation*",
   "increment.estimation.factorial",
+  "increment.estimation.ranking_interleaving",
   "increment.estimation.portfolio_joint",
   "increment.estimation.portfolio_joint_nd",
   "increment.estimation.pareto",

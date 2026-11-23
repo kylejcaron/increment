@@ -14,6 +14,12 @@ _EXPORTS = {
         "increment.estimation.factorial",
         "estimate_factorial_interaction",
     ),
+    "InterleavedQuery": ("increment.estimation.ranking_interleaving", "InterleavedQuery"),
+    "RankingCredit": ("increment.estimation.ranking_interleaving", "RankingCredit"),
+    "estimate_ranking_credit": (
+        "increment.estimation.ranking_interleaving",
+        "estimate_ranking_credit",
+    ),
     "impute": ("increment.impute", None),
     "moments_from_summaries": ("increment.summaries", "moments_from_summaries"),
     "MetricTrends": ("increment.reporting", "MetricTrends"),
@@ -243,6 +249,15 @@ if TYPE_CHECKING:
     from increment.estimation.priors import Normal as Normal
     from increment.estimation.priors import RelativeLiftPrior as RelativeLiftPrior
     from increment.estimation.priors import StudentTPrior as StudentTPrior
+    from increment.estimation.ranking_interleaving import (
+        InterleavedQuery as InterleavedQuery,
+    )
+    from increment.estimation.ranking_interleaving import (
+        RankingCredit as RankingCredit,
+    )
+    from increment.estimation.ranking_interleaving import (
+        estimate_ranking_credit as estimate_ranking_credit,
+    )
     from increment.estimation.sequential import (
         AlwaysValid as AlwaysValid,
     )
@@ -392,6 +407,9 @@ __all__ = [
     "FactorialInteraction",
     "FactorialUnit",
     "estimate_factorial_interaction",
+    "InterleavedQuery",
+    "RankingCredit",
+    "estimate_ranking_credit",
     "impute",
     "moments_from_summaries",
     "MetricTrends",

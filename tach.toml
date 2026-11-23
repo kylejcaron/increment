@@ -1048,6 +1048,11 @@ depends_on = [
 ]
 
 [[modules]]
+path = "increment.estimation.ranking_interleaving"
+layer = "core"
+depends_on = ["increment.errors"]
+
+[[modules]]
 path = "increment.estimation.readout_types"
 layer = "core"
 depends_on = [

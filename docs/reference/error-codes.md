@@ -11826,6 +11826,86 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Registering modules:** `increment.estimation.quantile`
 
+<span id="estimation.ranking_interleaving.click_not_displayed"></span>
+
+### `estimation.ranking_interleaving.click_not_displayed`
+
+**Cause and message:**
+
+<p>The recorded first click for query {unit_id!r} is not on a displayed item.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `unit_id`
+
+**Registering modules:** `increment.estimation.ranking_interleaving`
+
+<span id="estimation.ranking_interleaving.display_mismatch"></span>
+
+### `estimation.ranking_interleaving.display_mismatch`
+
+**Cause and message:**
+
+<p>Query {unit_id!r} does not match the display reconstructed from the two candidate lists, first chooser and display limit.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `unit_id`
+
+**Registering modules:** `increment.estimation.ranking_interleaving`
+
+<span id="estimation.ranking_interleaving.duplicate_unit"></span>
+
+### `estimation.ranking_interleaving.duplicate_unit`
+
+**Cause and message:**
+
+<p>Unit {unit_id!r} is listed twice. Use one query per independent unit.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `unit_id`
+
+**Registering modules:** `increment.estimation.ranking_interleaving`
+
+<span id="estimation.ranking_interleaving.invalid_query"></span>
+
+### `estimation.ranking_interleaving.invalid_query`
+
+**Cause and message:**
+
+<p>Query {unit_id!r} needs an ID, a recorded first chooser and ordered lists with no repeated or empty candidate IDs.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `unit_id`
+
+**Registering modules:** `increment.estimation.ranking_interleaving`
+
+<span id="estimation.ranking_interleaving.invalid_request"></span>
+
+### `estimation.ranking_interleaving.invalid_request`
+
+**Cause and message:**
+
+<p>Supply eligible query records and a positive display limit.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** —
+
+**Registering modules:** `increment.estimation.ranking_interleaving`
+
 <span id="estimation.results.binomial.counts_out_of_range"></span>
 
 ### `estimation.results.binomial.counts_out_of_range`
