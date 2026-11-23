@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
+from fractions import Fraction
 from hashlib import sha256
 from math import isfinite, ulp
 from pathlib import Path
@@ -35,13 +37,27 @@ from increment._overlap_evidence import (
     MAX_EXACT_INTEGER,
     OVERLAP_RELATIONS,
     PREASSIGNED_GATE_COLUMNS,
-    overlap_binary_moments,
+    OverlapMomentCell,
+    OverlapResidualSum,
+    _legacy_overlap_binary_moments,
+    _LegacyOverlapCell,
+    exact_overlap_binary_moments,
 )
-from increment._overlap_refusals import CAPTURE_INVALID, EVIDENCE_INVALID, NUMERIC_RANGE
+from increment._overlap_moments import (
+    ExactPowerBin,
+    centered_from_power_bins,
+    rounded_centered_ss,
+)
+from increment._overlap_refusals import (
+    CAPTURE_INVALID,
+    EVIDENCE_INVALID,
+    FORMAT_INVALID,
+    NUMERIC_RANGE,
+)
 from increment.errors import refuse
+from increment.query._artifact_float import float64_parts
 from increment.semantics.overlap import (
     OverlapCapture,
-    OverlapCell,
     OverlapDeliveryCount,
     OverlapEvidence,
     OverlapPlan,
@@ -684,9 +700,8 @@ def _metric_observations(
     )
 
 
-def _cell_moments(observations: ir.Table) -> ir.Table:
-    keys = ["metric", "cell"]
-    counts = observations.group_by(*keys).aggregate(
+def _cell_counts(observations: ir.Table) -> ir.Table:
+    return observations.group_by("metric", "cell").aggregate(
         n_assigned=observations.count(),
         n_observed=observations.count(where=observations.observed),
         n_pending=observations.count(where=observations.pending),
@@ -694,6 +709,11 @@ def _cell_moments(observations: ir.Table) -> ir.Table:
         anchor=observations.mean_value.min(),
         maximum=observations.mean_value.max(),
     )
+
+
+def _legacy_cell_moments(observations: ir.Table) -> ir.Table:
+    keys = ["metric", "cell"]
+    counts = _cell_counts(observations)
     complete = counts.filter(counts.n_assigned == counts.n_observed, counts.anchor.notnull())
     anchors = complete.select(
         *keys,
@@ -744,6 +764,56 @@ def _cell_moments(observations: ir.Table) -> ir.Table:
     )
 
 
+def _cell_moment_bins(observations: ir.Table) -> tuple[ir.Table, ir.Table]:
+    counts = _cell_counts(observations)
+    complete = counts.filter(counts.n_assigned == counts.n_observed, counts.anchor.notnull())
+    observed = observations.inner_join(
+        complete.select("metric", "cell"), ["metric", "cell"]
+    ).select(observations)
+    observed = observed.filter(
+        observed.mean_value.notnull(),
+        observed.mean_value != 0.0,
+        ~observed.mean_value.isnan(),
+        ~observed.mean_value.isinf(),
+    )
+    significand, exponent = float64_parts(observed.mean_value)
+    raw = observed.select("metric", "cell", significand=significand, exponent=exponent)
+    magnitude = cast("ir.IntegerValue", raw.significand.abs())
+    decimal = dt.Decimal(38, 0)
+    split = raw.select(
+        "metric",
+        "cell",
+        "exponent",
+        signed=raw.significand.cast(decimal),
+        low=(magnitude % 2**26).cast(decimal),
+        high=(magnitude >> 26).cast(decimal),
+    )
+    two = ibis.literal(2, type=decimal)
+    bins = split.group_by("metric", "cell", "exponent").aggregate(
+        signed_sum=split.signed.sum(),
+        square_low=(split.low * split.low).sum(),
+        square_cross=(two * split.high * split.low).sum(),
+        square_high=(split.high * split.high).sum(),
+    )
+    return (
+        counts.select(
+            *[name for name in counts.columns if name not in ("anchor", "maximum")],
+            anchor=(counts.n_observed == counts.n_assigned).ifelse(
+                counts.anchor, ibis.null("float64")
+            ),
+        ),
+        bins.select(
+            "metric",
+            "cell",
+            "exponent",
+            **{
+                name: bins[name].cast("string")
+                for name in ("signed_sum", "square_low", "square_cross", "square_high")
+            },
+        ),
+    )
+
+
 def _union_sections(sections: tuple[ir.Table, ...]) -> ir.Table:
     # Only the summary carries integrity counts and digests, and each cell is emitted once.
     schema = {name: dtype for section in sections for name, dtype in section.schema().items()}
@@ -766,6 +836,8 @@ def _aggregate_capture(
     sources: _Sources,
     scoped: Mapping[FeedRole, ir.Table],
     digests: ir.Table,
+    *,
+    legacy: bool = False,
 ) -> tuple[ir.Table, _Checks]:
     checks = _Checks()
     tables = _checked_keys(plan, sources, scoped, checks)
@@ -789,6 +861,31 @@ def _aggregate_capture(
         | (events.eligibility_at_b >= events.delivered_at),
     )
     _check_outcomes(outcomes, plan, capture, checks)
+    tallies = _tallies(spine)
+    checks.add(
+        tallies,
+        "eligibility_counts",
+        invalid_value=cast(
+            "ir.BooleanValue",
+            ibis.or_(*(tallies[name] > MAX_EXACT_INTEGER for name in tallies.columns)),
+        ),
+    )
+    target = _joint_spine(spine, plan)
+    in_window = deliveries.filter(deliveries.delivered_at < plan.end)
+    delivery_counts = _delivery_counts(in_window, spine, target, plan)
+    checks.add(
+        delivery_counts,
+        "deliveries",
+        invalid_value=cast(
+            "ir.BooleanValue",
+            ibis.or_(
+                *(
+                    delivery_counts[name] > MAX_EXACT_INTEGER
+                    for name in ("n_without_delivery", "n_matching", "n_inconsistent")
+                )
+            ),
+        ),
+    )
     proof = checks.summary().cross_join(digests)
     verified = proof.filter(
         _zero_violations(proof),
@@ -797,14 +894,19 @@ def _aggregate_capture(
             for role in FEED_ROLES
         ],
     )
-    target = _guard(_joint_spine(spine, plan), verified)
-    cells = _cell_moments(_metric_observations(target, outcomes, plan, capture))
-    in_window = deliveries.filter(deliveries.delivered_at < plan.end)
-    delivery_counts = _delivery_counts(_guard(in_window, verified), spine, target, plan)
-    return _union_sections((proof.cross_join(_tallies(spine)), delivery_counts, cells)), checks
+    target = _guard(target, verified)
+    observations = _metric_observations(target, outcomes, plan, capture)
+    delivery_counts = _guard(delivery_counts, verified)
+    if legacy:
+        sections = (_legacy_cell_moments(observations),)
+    else:
+        sections = _cell_moment_bins(observations)
+    return _union_sections((proof.cross_join(tallies), delivery_counts, *sections)), checks
 
 
-def _make_cell(metric: OverlapMetric, cell: CellId, row: Mapping[str, Any]) -> OverlapCell:
+def _legacy_make_cell(
+    metric: OverlapMetric, cell: CellId, row: Mapping[str, Any]
+) -> _LegacyOverlapCell:
     assigned = row.get("n_assigned", 0)
     observed = row.get("n_observed", 0)
     pending = row.get("n_pending", 0)
@@ -813,7 +915,7 @@ def _make_cell(metric: OverlapMetric, cell: CellId, row: Mapping[str, Any]) -> O
     anchor = delta = m2 = None
     if observed and assigned == observed:
         if success is not None:
-            anchor, delta, m2 = overlap_binary_moments(observed, success)
+            anchor, delta, m2 = _legacy_overlap_binary_moments(observed, success)
         else:
             anchor, delta, m2 = row["anchor"], row["mean_delta"], row["m2"]
             spread = row["spread"]
@@ -831,7 +933,7 @@ def _make_cell(metric: OverlapMetric, cell: CellId, row: Mapping[str, Any]) -> O
                 refuse(NUMERIC_RANGE, metric=metric.name, quantity="m2")
             if anchor == 0.0:
                 anchor = 0.0
-    return OverlapCell(
+    return _LegacyOverlapCell(
         metric=metric.name,
         cell=cell,
         n_assigned=assigned,
@@ -845,8 +947,59 @@ def _make_cell(metric: OverlapMetric, cell: CellId, row: Mapping[str, Any]) -> O
     )
 
 
+def _make_cell(
+    metric: OverlapMetric, cell: CellId, counts: Mapping[str, Any], bins: list[dict[str, Any]]
+) -> OverlapMomentCell:
+    assigned = counts.get("n_assigned", 0)
+    observed = counts.get("n_observed", 0)
+    pending = counts.get("n_pending", 0)
+    success = counts.get("n_success", 0) if metric.kind == "binary_mean" else None
+    anchor = residual = m2 = None
+    if observed and assigned == observed:
+        if success is not None:
+            anchor, residual, m2 = exact_overlap_binary_moments(observed, success)
+        else:
+            state = centered_from_power_bins(
+                n=observed,
+                anchor=counts["anchor"],
+                bins=(
+                    ExactPowerBin(
+                        row["exponent"],
+                        int(row["signed_sum"]),
+                        int(row["square_low"]),
+                        int(row["square_cross"]),
+                        int(row["square_high"]),
+                    )
+                    for row in bins
+                ),
+            )
+            try:
+                m2 = rounded_centered_ss(state)
+            except ArithmeticError:
+                refuse(NUMERIC_RANGE, metric=metric.name, quantity="m2")
+            anchor = float(Fraction(state.anchor_integer, 2**1074))
+            residual = OverlapResidualSum.from_grid_integer(state.residual_integer)
+    return OverlapMomentCell(
+        metric=metric.name,
+        cell=cell,
+        n_assigned=assigned,
+        n_observed=observed,
+        n_missing=assigned - observed - pending,
+        n_pending=pending,
+        n_success=success,
+        anchor=anchor,
+        residual_sum=residual,
+        m2=m2,
+    )
+
+
 def _evidence(
-    plan: OverlapPlan, capture: OverlapCapture, rows: list[dict[str, Any]], checks: _Checks
+    plan: OverlapPlan,
+    capture: OverlapCapture,
+    rows: list[dict[str, Any]],
+    checks: _Checks,
+    *,
+    legacy: bool = False,
 ) -> OverlapEvidence:
     (summary,) = (row for row in rows if row["section"] == 0)
     if any(capture.feed(role).version != version for role, version in _versions(summary).items()):
@@ -854,7 +1007,12 @@ def _evidence(
     checks.check(summary)
     deliveries = {(row["cell"], row["factor"]): row for row in rows if row["section"] == 1}
     outcomes = {(row["metric"], row["cell"]): row for row in rows if row["section"] == 2}
+    bins: dict[tuple[str, CellId], list[dict[str, Any]]] = defaultdict(list)
+    for row in rows:
+        if row["section"] == 3:
+            bins[row["metric"], row["cell"]].append(row)
     return OverlapEvidence(
+        format=1 if legacy else 2,
         plan=plan,
         capture=capture,
         ingress="warehouse",
@@ -872,14 +1030,18 @@ def _evidence(
             for row in (deliveries.get((cell, factor), {}),)
         ),
         cells=tuple(
-            _make_cell(metric, cell, outcomes.get((metric.name, cell), {}))
+            _legacy_make_cell(metric, cell, outcomes.get((metric.name, cell), {}))
+            if legacy
+            else _make_cell(
+                metric, cell, outcomes.get((metric.name, cell), {}), bins[metric.name, cell]
+            )
             for metric in plan.metrics
             for cell in CELL_IDS
         ),
     )
 
 
-def capture_overlap_warehouse(
+def _capture_overlap_warehouse(
     plan: OverlapPlan,
     *,
     capture: OverlapCapture,
@@ -887,6 +1049,7 @@ def capture_overlap_warehouse(
     decisions: ir.Table,
     deliveries: ir.Table,
     outcomes: ir.Table,
+    legacy: bool = False,
 ) -> OverlapEvidence:
     """Capture bounded counts and moments from a verified DuckDB generation.
 
@@ -910,10 +1073,57 @@ def capture_overlap_warehouse(
                 _unbound()
             scoped = sources.scoped(plan)
             digests = _combine([_feed_digest(table, role) for role, table in scoped.items()])
-            expr, checks = _aggregate_capture(plan, capture, sources, scoped, digests)
+            expr, checks = _aggregate_capture(
+                plan, capture, sources, scoped, digests, legacy=legacy
+            )
             rows = _query(cursor, sources.backend, expr)
-        return _evidence(plan, capture, rows, checks)
+        return _evidence(plan, capture, rows, checks, legacy=legacy)
     except (DuckDBError, IbisError, OSError, SqlglotError):
         pass
     # A driver error can contain source values, SQL literals or filesystem paths.
     _unbound()
+
+
+def capture_overlap_warehouse(
+    plan: OverlapPlan,
+    *,
+    capture: OverlapCapture,
+    roster: ir.Table,
+    decisions: ir.Table,
+    deliveries: ir.Table,
+    outcomes: ir.Table,
+) -> OverlapEvidence:
+    """Capture exact bounded moments and counts from a verified DuckDB generation."""
+    return _capture_overlap_warehouse(
+        plan,
+        capture=capture,
+        roster=roster,
+        decisions=decisions,
+        deliveries=deliveries,
+        outcomes=outcomes,
+    )
+
+
+def _replay_overlap_warehouse(
+    evidence: OverlapEvidence,
+    *,
+    roster: ir.Table,
+    decisions: ir.Table,
+    deliveries: ir.Table,
+    outcomes: ir.Table,
+) -> OverlapEvidence:
+    """Verify retained versioned evidence against its original native sources."""
+    if not isinstance(evidence, OverlapEvidence):
+        refuse(EVIDENCE_INVALID, role="evidence", reason="typed_evidence_required", count=1)
+    current = _capture_overlap_warehouse(
+        evidence.plan,
+        capture=evidence.capture,
+        roster=roster,
+        decisions=decisions,
+        deliveries=deliveries,
+        outcomes=outcomes,
+        legacy=evidence.format == 1,
+    )
+    if current.evidence_sha256 != evidence.evidence_sha256:
+        refuse(FORMAT_INVALID, field="evidence_sha256", reason="digest_mismatch")
+    return current

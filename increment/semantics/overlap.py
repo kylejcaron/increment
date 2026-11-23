@@ -32,13 +32,12 @@ from increment._overlap_evidence import (
     OverlapModel,
     OverlapMomentCell,
     Sha256,
+    _legacy_overlap_binary_moments,
     exact_overlap_binary_moments,
-    overlap_binary_moments,
     overlap_digest,
     overlap_wire_payload,
 )
 from increment._overlap_evidence import CellId as CellId
-from increment._overlap_evidence import OverlapCell as OverlapCell
 from increment._overlap_evidence import OverlapDeliveryCount as OverlapDeliveryCount
 from increment._overlap_refusals import (
     CAPTURE_INVALID,
@@ -418,7 +417,7 @@ class OverlapEvidence(OverlapModel):
             expected = exact_overlap_binary_moments(cell.n_observed, success)
         else:
             observed = (cell.anchor, cell.mean_delta, cell.m2)
-            expected = overlap_binary_moments(cell.n_observed, success)
+            expected = _legacy_overlap_binary_moments(cell.n_observed, success)
         if observed != expected:
             refuse(EVIDENCE_INVALID, role="cells", reason="binary_moments_mismatch", count=1)
 

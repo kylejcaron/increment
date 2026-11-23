@@ -41,6 +41,12 @@ Read the original assignment configuration files as bytes. Pass those bytes, bot
 
 Record the source versions and dates covered in `OverlapFeed` and `OverlapCapture`. For dataframes, pass materialized inputs from the same snapshot to `capture_overlap_frame`; a dataframe cannot verify where it came from. For DuckDB, follow the [warehouse capture steps](../reference/overlap-warehouse.md). You can also [reload saved evidence for the same plan](../reference/saved-formats.md#overlap-evidence-and-results). Exposure logs or separate experiment summaries alone are not enough.
 
+New captures retain exact first sums in format 2, preserving small signed
+effects before cell means are rounded for display. Saved format-1 evidence
+keeps its original precision and digest when read. To obtain corrected numbers,
+recapture the original rows with the original plan and cutoff rather than
+changing an old document's format.
+
 ## Read the result
 
 Pass the captured evidence to `analyze_overlap`, not the single-experiment `run` builders. Effects use the metric's original units per assigned unit: for a binary metric, `0.01` is one percentage point. The result also shows A's corresponding comparisons and each experiment's average effect under the other's **planned** assignment probabilities, not the observed split.
