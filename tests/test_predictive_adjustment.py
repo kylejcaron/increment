@@ -126,6 +126,12 @@ def test_later_scoring_requires_immutable_historical_features():
     assert exc.value.code == "adjustment.predictions.late_scoring"
 
 
+def test_historical_features_do_not_allow_a_model_frozen_at_assignment():
+    with pytest.raises(CodedError) as exc:
+        _attach(_frame(), _predictions(), model=replace(_MODEL, frozen_at=_ASSIGNMENT))
+    assert exc.value.code == "adjustment.predictions.model_after_assignment"
+
+
 def test_training_units_cannot_appear_in_analysis():
     model = replace(_MODEL, training_unit_ids=_MODEL.training_unit_ids | {_IDS[0]})
     with pytest.raises(CodedError) as exc:
