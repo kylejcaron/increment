@@ -254,11 +254,31 @@ def test_binding_refuses_a_scan_inconsistent_with_the_saved_definition(
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("record", ["missing", "same_time_conflict", "earlier_conflict"])
+@pytest.mark.parametrize(
+    "record", ["missing", "same_time_conflict", "earlier_conflict", "exposure_conflict_with_ledger"]
+)
 def test_binding_reconciles_comparable_focal_arms_in_a_sealed_generation(
     tmp_path, monkeypatch, record
 ):
     from examples import interaction_discovery as demo
+
+    archive = ""
+    if record == "exposure_conflict_with_ledger":
+        original = demo._definitions
+
+        def definitions(path, *, triggered):
+            original(path, triggered=triggered)
+            extra = _ASSIGNMENT_LEDGER.replace("analytics.assignments", "analytics.focal_ledger")
+            path.write_text(path.read_text() + extra)
+
+        monkeypatch.setattr(demo, "_definitions", definitions)
+        archive = """
+            CREATE TABLE analytics.focal_ledger AS
+            SELECT account_id AS subject, experiment_id AS experiment_key, group_id AS arm_name,
+                   1 AS revision, 0 AS period, event_at AS assigned_at, event_at AS exposure_at,
+                   NULL::TIMESTAMPTZ AS trigger_at
+            FROM analytics.event_log WHERE event = 'assignment';
+        """
 
     # Change the source data before sealing: omit one cohort's entire exposure
     # log, or contradict its recorded assignment. The pair archive is untouched.
@@ -278,8 +298,24 @@ def test_binding_reconciles_comparable_focal_arms_in_a_sealed_generation(
                 UPDATE analytics.event_log SET event_at = event_at - INTERVAL '1 hour'
                 WHERE event = 'assignment';
             """
-    monkeypatch.setattr(demo, "_WAREHOUSE", demo._WAREHOUSE + mutation)
+    monkeypatch.setattr(demo, "_WAREHOUSE", demo._WAREHOUSE + archive + mutation)
     with demo.open_example(tmp_path) as example:
+        source = example.source
+        if archive:
+            con = source.reader._source._con
+            catalog = source.manifest.focal_assignments.coordinate[0]
+            assignments = interaction_duckdb_fact(
+                con.table("focal_ledger", database=(catalog, "analytics"))
+            )
+            source = replace(
+                source,
+                manifest=source.manifest.model_copy(
+                    update={
+                        "focal_assignments": assignments,
+                        "focal_exposures": source.manifest.focal_assignments,
+                    }
+                ),
+            )
         capture = capture_interaction_scan(
             example.plan,
             observed_inventory=example.observed_inventory,
@@ -287,11 +323,11 @@ def test_binding_reconciles_comparable_focal_arms_in_a_sealed_generation(
         )
         if record != "missing":
             with pytest.raises(CodedError) as error:
-                bind_interaction_scan(capture, source=example.source)
+                bind_interaction_scan(capture, source=source)
             assert error.value.code == "overlap.scan.invalid"
             assert error.value.context["reason"] == "focal_pair_assignment_mismatch"
         else:
-            attachment = bind_interaction_scan(capture, source=example.source)
+            attachment = bind_interaction_scan(capture, source=source)
             assert attachment.value.scan.details
 
 

@@ -493,24 +493,28 @@ def _verified_joint_assignments(
 
 
 def _native_focal_assignments(source: Any, plan: OverlapPlan) -> ir.Table:
+    def in_window(raw: ir.Table) -> ir.Table:
+        scope = raw.filter(raw.recorded_at >= plan.entry_open, raw.recorded_at < plan.end)
+        return scope.select(
+            unit_id=scope.unit_id.cast("string"), focal_arm=scope.focal_arm.cast("string")
+        )
+
+    exposure = source._build_exposure_events_table()
+    native = in_window(exposure.select(unit_id="unit_id", focal_arm="group_id", recorded_at="ts"))
     ledger = source._experiment.assignment_ledger
     if ledger is None:
-        exposure = source._build_exposure_events_table()
-        native = exposure.select(unit_id="unit_id", focal_arm="group_id", recorded_at="ts")
-    else:
-        ledger_rows = source._session.source_sql(ledger.sql)
-        roles = ledger.roles
-        names = tuple(roles.get(role) for role in ("experiment", "unit", "arm", "allocated_at"))
-        if any(name is None or name not in ledger_rows.columns for name in names):
-            refuse(SCAN_INVALID, field="source", reason="focal_assignments_not_comparable")
-        scoped = ledger_rows.filter(ledger_rows[roles["experiment"]] == source._experiment.name)
-        native = scoped.select(
-            unit_id=roles["unit"], focal_arm=roles["arm"], recorded_at=roles["allocated_at"]
-        )
-    native = native.mutate(
-        unit_id=native.unit_id.cast("string"), focal_arm=native.focal_arm.cast("string")
+        return native
+    ledger_rows = source._session.source_sql(ledger.sql)
+    roles = ledger.roles
+    names = tuple(roles.get(role) for role in ("experiment", "unit", "arm", "allocated_at"))
+    if any(name is None or name not in ledger_rows.columns for name in names):
+        refuse(SCAN_INVALID, field="source", reason="focal_assignments_not_comparable")
+    scoped = ledger_rows.filter(ledger_rows[roles["experiment"]] == source._experiment.name)
+    # The headline still groups by exposures even when a ledger is configured.
+    ledger_arms = scoped.select(
+        unit_id=roles["unit"], focal_arm=roles["arm"], recorded_at=roles["allocated_at"]
     )
-    return native.filter(native.recorded_at >= plan.entry_open, native.recorded_at < plan.end)
+    return native.union(in_window(ledger_arms))
 
 
 def _check_focal_pair_assignments(
