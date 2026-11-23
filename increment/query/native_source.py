@@ -215,6 +215,7 @@ if TYPE_CHECKING:
     from increment._evidence_types import RowValue
     from increment.decision import CompiledDecisionPlan
     from increment.estimation.portfolio_joint import _PairedArm
+    from increment.estimation.portfolio_joint_nd import _PairedArmND
     from increment.semantics.design import Observational, Randomized
     from increment.semantics.models import FactRef
     from increment.sequential_state import SequentialCheckpoint
@@ -337,7 +338,7 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
             joint_moments=True,
         )
 
-    def joint_moments(self, request: JointMomentsRequest) -> dict[str, _PairedArm]:
+    def joint_moments(self, request: JointMomentsRequest) -> dict[str, _PairedArm | _PairedArmND]:
         return read_pinned_joint(self, request)
 
     def declaration_identity(self) -> Mapping[str, Any]:

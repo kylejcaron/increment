@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from math import fsum, isclose, isfinite, sqrt
-from typing import TYPE_CHECKING, Annotated, Self
+from typing import TYPE_CHECKING, Annotated, Self, cast
 
 from pydantic import (
     BaseModel,
@@ -28,6 +28,7 @@ from increment.errors import (
     refuse,
 )
 from increment.estimation.portfolio_joint import _PairedArm, joint_contrasts
+from increment.estimation.portfolio_joint_nd import _PairedArmND, joint_contrasts_nd
 from increment.kernel.contracts import Registration, contract_hash
 from increment.portfolio._joint_capture import _CAPTURE, capture_joint_run
 from increment.store import Run
@@ -39,7 +40,8 @@ if TYPE_CHECKING:
 _PROTOCOL = RefusalSpec(
     "portfolio.joint.protocol_invalid",
     InvalidRequestError,
-    template="Choose two different mean outcomes and list any planned arm counts once.",
+    template="Choose two or more different mean outcomes, one planning standard error per outcome "
+    "when provided, and list any planned arm counts once.",
 )
 _REPLAY = RefusalSpec(
     "portfolio.joint.replay_mismatch",
@@ -57,29 +59,35 @@ _Name = Annotated[str, StringConstraints(strict=True, min_length=1)]
 _Count = Annotated[int, Field(strict=True, ge=2, le=2**53 - 1)]
 _Number = Annotated[float, Field(strict=True, allow_inf_nan=False)]
 _Positive = Annotated[float, Field(strict=True, gt=0, allow_inf_nan=False)]
-_Version = Annotated[int, Field(strict=True, ge=1, le=1)]
+_Version = Annotated[int, Field(strict=True, ge=1, le=2)]
 _Digest = Annotated[str, StringConstraints(strict=True, pattern=r"^sha256:[0-9a-f]{64}$")]
 
 
 class JointProtocol(CodedModel, BaseModel):
-    """Name two outcomes and, when available, the prespecified enrollment by arm."""
+    """Name ordered outcomes and, when available, the prespecified enrollment by arm."""
 
     model_config = ConfigDict(frozen=True, extra="forbid", revalidate_instances="always")
 
-    metrics: tuple[_Name, _Name]
+    metrics: Annotated[tuple[_Name, ...], Field(min_length=2)]
     planned_counts: tuple[tuple[_Name, _Count], ...] | None = None
     approximately_normal: bool = Field(
         default=False, strict=True, exclude_if=lambda value: not value
     )
-    planning_standard_errors: tuple[_Positive, _Positive] | None = Field(
+    planning_standard_errors: tuple[_Positive, ...] | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
 
     @model_validator(mode="after")
     def _check_roster(self) -> Self:
         counts = self.planned_counts
-        if self.metrics[0] == self.metrics[1] or (
-            counts is not None and (len(counts) not in (2, 3) or len(dict(counts)) != len(counts))
+        errors = self.planning_standard_errors
+        if (
+            len(set(self.metrics)) != len(self.metrics)
+            or (
+                counts is not None
+                and (len(counts) not in (2, 3) or len(dict(counts)) != len(counts))
+            )
+            or (errors is not None and len(errors) != len(self.metrics))
         ):
             refuse(_PROTOCOL)
         if counts is not None:
@@ -92,28 +100,35 @@ class _Arm(BaseModel):
 
     name: _Name
     count: _Count
-    reference: tuple[_Number, _Number]
-    offset: tuple[_Number, _Number]
-    scatter: tuple[_Number, _Number, _Number]
+    reference: tuple[_Number, ...]
+    offset: tuple[_Number, ...]
+    scatter: tuple[_Number, ...]
 
-    def moments(self) -> _PairedArm:
-        return _PairedArm(self.count, self.reference, self.offset, self.scatter)
+    def moments(self) -> _PairedArm | _PairedArmND:
+        if len(self.reference) == 2:
+            x, y = self.reference
+            dx, dy = self.offset
+            xx, xy, yy = self.scatter
+            return _PairedArm(self.count, (x, y), (dx, dy), (xx, xy, yy))
+        return _PairedArmND(self.count, self.reference, self.offset, self.scatter)
 
     @classmethod
-    def from_moments(cls, name: str, arm: _PairedArm) -> Self:
+    def from_moments(cls, name: str, arm: _PairedArm | _PairedArmND) -> Self:
         # The reduction may center on one participant's outcomes. Export only
         # the aggregate mean and its rounding residual, not that private reference.
-        x, y = arm.reference
-        dx, dy = arm.offset
+        coordinates = tuple(zip(arm.reference, arm.offset, strict=True))
         try:
-            mx, my = fsum((x, dx)), fsum((y, dy))
+            reference = tuple(fsum((value, residual)) for value, residual in coordinates)
         except OverflowError:
             refuse(_CAPTURE, reason="paired arm means are outside the numeric range")
         return cls(
             name=name,
             count=arm.count,
-            reference=(mx, my),
-            offset=(fsum((x, -mx, dx)), fsum((y, -my, dy))),
+            reference=reference,
+            offset=tuple(
+                fsum((value, -mean, residual))
+                for (value, residual), mean in zip(coordinates, reference, strict=True)
+            ),
             scatter=arm.scatter,
         )
 
@@ -129,21 +144,32 @@ def _require_portable_cohorts(arms: tuple[_Arm, ...]) -> None:
 class _JointEvidence(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    version: _Version = 1
+    version: _Version
     protocol: JointProtocol
     source_snapshot_id: _Name
     source_content_digest: _Digest
     cell_hashes: tuple[_Name, ...]
     arms: tuple[_Arm, ...]
 
+    @model_validator(mode="after")
+    def _check_dimensions(self) -> Self:
+        width = len(self.protocol.metrics)
+        if self.version != (1 if width == 2 else 2) or any(
+            len(arm.reference) != width
+            or len(arm.offset) != width
+            or len(arm.scatter) != width * (width + 1) // 2
+            for arm in self.arms
+        ):
+            refuse(_CAPTURE, reason="portable evidence version and outcome dimensions do not match")
+        return self
+
     def digest(self) -> str:
         return "sha256:" + contract_hash(
-            "portfolio_joint_evidence_v1", self.model_dump(mode="json")
+            f"portfolio_joint_evidence_v{self.version}", self.model_dump(mode="json")
         )
 
 
 class _JointPayload(_JointEvidence):
-    version: _Version
     run_key: tuple[_Name, _Name, _Name]
     run_manifest_hash: _Digest
     joint_evidence_sha256: _Digest
@@ -207,6 +233,7 @@ def _cell_hashes(
         refuse(_CAPTURE, reason="expected exactly one native result for every arm and outcome")
     count_by_arm = {arm.name: arm.count for arm in evidence.arms}
     hashes = []
+    width = len(evidence.protocol.metrics)
     scope = run.cells[0].identity.scope
     for index, (arm, metric) in enumerate(expected):
         cell = cell_by_axis[arm, metric]
@@ -240,7 +267,7 @@ def _cell_hashes(
         ):
             refuse(_CAPTURE, reason="native mean result does not cover those assigned units")
         se = standard_errors[index]
-        estimate = effects[index // 2][index % 2]
+        estimate = effects[index // width][index % width]
         if (
             row.abs_diff is None
             or not isfinite(row.abs_diff)
@@ -270,7 +297,7 @@ class JointCapture:
 
     @property
     def protocol(self) -> JointProtocol:
-        """The two metric coordinates and any planned counts."""
+        """The ordered metric coordinates and any planned counts."""
         return self._evidence.protocol
 
     @property
@@ -297,7 +324,14 @@ class JointCapture:
             )
         ):
             refuse(_CAPTURE, reason="paired arms, unit counts or source do not match the run")
-        points, matrix = joint_contrasts(arms, control=control, alternatives=alternatives)
+        if evidence.version == 1:
+            points, matrix = joint_contrasts(
+                cast("Mapping[str, _PairedArm]", arms), control=control, alternatives=alternatives
+            )
+        else:
+            points, matrix = joint_contrasts_nd(
+                cast("Mapping[str, _PairedArmND]", arms), control=control, alternatives=alternatives
+            )
         effects = tuple(tuple(map(float, row)) for row in points)
         covariance = tuple(tuple(map(float, row)) for row in matrix)
         hashes = _cell_hashes(run, evidence, effects, tuple(map(sqrt, matrix.diagonal())))
@@ -369,7 +403,7 @@ class JointCapture:
 def capture_joint(
     experiment: Experiment, reader: ExperimentReader, *, protocol: JointProtocol
 ) -> JointCapture:
-    """Run two declared unadjusted means and capture their paired outcomes together."""
+    """Run declared unadjusted means and capture their paired outcomes together."""
     if not isinstance(protocol, JointProtocol):
         refuse(_PROTOCOL)
     try:
@@ -381,6 +415,7 @@ def capture_joint(
     if moments.keys() != {control, *alternatives}:
         refuse(_CAPTURE, reason="the paired result did not retain every assigned arm")
     evidence = _JointEvidence(
+        version=1 if len(protocol.metrics) == 2 else 2,
         protocol=protocol,
         source_snapshot_id=snapshot,
         source_content_digest=digest,

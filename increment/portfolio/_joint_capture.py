@@ -22,6 +22,7 @@ from increment.store import Run
 if TYPE_CHECKING:
     from increment import Experiment, ExperimentReader
     from increment.estimation.portfolio_joint import _PairedArm
+    from increment.estimation.portfolio_joint_nd import _PairedArmND
     from increment.portfolio.joint import JointProtocol
 
 _CAPTURE = RefusalSpec(
@@ -33,7 +34,7 @@ _CAPTURE = RefusalSpec(
 
 def capture_joint_run(
     experiment: Experiment, reader: ExperimentReader, protocol: JointProtocol
-) -> tuple[Run, dict[str, _PairedArm]]:
+) -> tuple[Run, dict[str, _PairedArm | _PairedArmND]]:
     """Preflight the declared target, then borrow the same pinned scope for both reads."""
     binding = binding_for(experiment, reader)
     views = experiment.views
@@ -61,18 +62,24 @@ def capture_joint_run(
     ):
         refuse(_CAPTURE, reason="planned counts must name precisely the declared arms")
     by_name = {metric.name: metric for metric in binding.metrics}
-    first, second = (by_name.get(name) for name in protocol.metrics)
-    if (
-        not isinstance(first, MeanMetric)
-        or not isinstance(second, MeanMetric)
-        or first.winsorization is not None
-        or second.winsorization is not None
-        or first.window_days != second.window_days
-    ):
-        refuse(
-            _CAPTURE,
-            reason="choose two untransformed mean outcomes with the same observation window",
-        )
+    metrics: list[MeanMetric] = []
+    legacy = len(protocol.metrics) == 2
+    for name in protocol.metrics:
+        metric = by_name.get(name)
+        if (
+            not isinstance(metric, MeanMetric)
+            or metric.winsorization is not None
+            or (metrics and metric.window_days != metrics[0].window_days)
+        ):
+            refuse(
+                _CAPTURE,
+                reason=(
+                    "choose two untransformed mean outcomes with the same observation window"
+                    if legacy
+                    else "choose untransformed mean outcomes with the same observation window"
+                ),
+            )
+        metrics.append(metric)
     for name in protocol.metrics:
         procedure = binding.plan.procedures[name]
         if (
@@ -81,11 +88,18 @@ def capture_joint_run(
             or procedure.decision_method.variance_reduction != "none"
             or procedure.sensitivity_methods
         ):
-            refuse(_CAPTURE, reason="both outcomes need fixed-time unadjusted sampling estimates")
+            refuse(
+                _CAPTURE,
+                reason=(
+                    "both outcomes need fixed-time unadjusted sampling estimates"
+                    if legacy
+                    else "all outcomes need fixed-time unadjusted sampling estimates"
+                ),
+            )
     (view,) = views
     overrides = {"metrics": protocol.metrics}
     _preflight_persistence(reader, experiment, overrides, saving=True, logging=False)
-    request = JointMomentsRequest((first, second))
+    request = JointMomentsRequest(tuple(metrics))
     require_evidence(binding.source, request=request)
     planned = operation_scope(
         binding, "run", operation_options(experiment, view, overrides), planner=_PLANNER
@@ -97,7 +111,8 @@ def capture_joint_run(
         result = run(experiment, reader, metrics=protocol.metrics, execution_context=context)
         with context.borrow(source=binding.source, metrics=request.metrics) as pinned:
             moments = cast(
-                "dict[str, _PairedArm]", request_evidence(evidence_provider(pinned), request)
+                "dict[str, _PairedArm | _PairedArmND]",
+                request_evidence(evidence_provider(pinned), request),
             )
     if not isinstance(result.run, Run):
         refuse(_CAPTURE, reason="the result cannot be saved as a native run")

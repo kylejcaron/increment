@@ -37,6 +37,7 @@ from increment.decision import ContrastContext
 
 if TYPE_CHECKING:
     from increment.estimation.portfolio_joint import _PairedArm
+    from increment.estimation.portfolio_joint_nd import _PairedArmND
 
 
 def _validate(provider: Any, request: object) -> None:
@@ -79,7 +80,7 @@ class _BuiltInEvidenceProvider(_OwnedLoaderAdapter):
 
         return load_unit_rows(self.source, request)
 
-    def joint_moments(self, request: JointMomentsRequest) -> dict[str, _PairedArm]:
+    def joint_moments(self, request: JointMomentsRequest) -> dict[str, _PairedArm | _PairedArmND]:
         _validate(self.source, request)
         return self.source.joint_moments(request)
 

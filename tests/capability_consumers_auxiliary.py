@@ -466,6 +466,20 @@ CONSUMER_CONTRACTS: tuple[ConsumerContract, ...] = (
                     "tests.portfolio.test_joint::test_shared_control_and_paired_metrics_survive_replay",
                 ),
             )
+        )
+        + tuple(
+            _expectation(
+                outcome,
+                "capture_joint()",
+                ingress,
+                "three complete assigned means captured together on the same units",
+                "supported",
+                "tests.test_portfolio_joint::test_definitions_capture_joint_metrics_from_one_pinned_snapshot",
+            )
+            for outcome, ingress in (
+                ("multimetric_definitions", "from_definitions"),
+                ("multimetric_summary", "from_unit_summary"),
+            )
         ),
     ),
     ConsumerContract(
@@ -492,6 +506,14 @@ CONSUMER_CONTRACTS: tuple[ConsumerContract, ...] = (
         )
         + (
             _expectation(
+                "four_metric_summary",
+                "estimate_trial_relationship()",
+                "from_unit_summary",
+                "four jointly captured additive effects with a reordered reporting subset",
+                "supported",
+                "tests.portfolio.test_relationships::test_four_metric_native_round_trip_preserves_reordered_relationships",
+            ),
+            _expectation(
                 "scalar_archive",
                 "estimate_trial_relationship()",
                 "from_unit_summary",
@@ -513,6 +535,23 @@ CONSUMER_CONTRACTS: tuple[ConsumerContract, ...] = (
                 "one whole-window randomized readout of two unadjusted additive mean effects",
                 "supported",
                 "tests.portfolio.test_frontier::test_matched_readouts_produce_the_same_observed_frontier",
+            )
+            for ingress in (
+                "from_definitions",
+                "from_unit_day_artifact",
+                "from_unit_summary",
+                "from_unit_panel",
+                "from_moments",
+            )
+        )
+        + tuple(
+            _expectation(
+                f"{ingress}_multimetric",
+                "observed_frontier()",
+                ingress,
+                "a third unadjusted mean effect changes measured dominance",
+                "supported",
+                "tests.portfolio.test_frontier::test_matched_ingresses_keep_the_third_observed_objective",
             )
             for ingress in (
                 "from_definitions",

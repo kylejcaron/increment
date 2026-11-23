@@ -404,3 +404,229 @@ def test_switchback_contrasts_do_not_supply_parallel_arm_frontier_points() -> No
     with pytest.raises(InvalidRequestError) as caught:
         observed_frontier(effects, objectives=_OBJECTIVES)
     assert_refusal("observed_frontier", "from_switchback_panel", caught.value, stage="read")
+
+
+_ND_OBJECTIVES = (
+    *_OBJECTIVES,
+    FrontierObjective(metric="refunds", direction="decrease"),
+    FrontierObjective(metric="quality", direction="increase"),
+)
+
+
+def _native_frontier_binding(
+    objectives: tuple[FrontierObjective, ...],
+    shifts: tuple[tuple[float, ...], ...],
+    *,
+    size: int = 200,
+    correlation: float = 0.0,
+    missing: str | None = None,
+    missing_rows: tuple[int, ...] = (),
+):
+    arms = ("current", "express", "economy")[: len(shifts)]
+    width = len(objectives)
+    # A complete sign grid has centered, mutually orthogonal columns.
+    signs = np.array([[1.0 if i & 1 << j else -1.0 for j in range(width)] for i in range(size)])
+    root = np.linalg.cholesky(np.eye(width) * (1 - correlation) + correlation)
+    columns = np.concatenate([signs @ root.T + shift for shift in shifts])
+    outcomes = {
+        axis.metric: pa.array(columns[:, j], mask=np.isin(np.arange(len(columns)), missing_rows))
+        if axis.metric == missing
+        else columns[:, j]
+        for j, axis in enumerate(objectives)
+    }
+    return from_frame(
+        pa.table(
+            {
+                "unit": [str(i) for i in range(size * len(arms))],
+                "arm": [arm for arm in arms for _ in range(size)],
+                **outcomes,
+            }
+        ),
+        shape="summary",
+        unit="unit",
+        group="arm",
+        design=Randomized(
+            control_group="current",
+            allocation=dict.fromkeys(arms, 1.0 / len(arms)),
+            allocation_scheme="independent",
+        ),
+        metrics=[
+            MetricSpec(
+                name=axis.metric,
+                preferred_direction=axis.direction,
+                missing="skip" if axis.metric == missing else "error",
+            )
+            for axis in objectives
+        ],
+    )
+
+
+def test_fourth_objective_changes_measured_dominance_without_inheriting_a_receipt() -> None:
+    axes = _ND_OBJECTIVES
+    experiment, reader = _native_frontier_binding(
+        axes, ((0.0, 0.0, 0.0, 0.0), (3.0, -3.0, -3.0, -1.0), (1.0, -1.0, -1.0, 1.0))
+    )
+    try:
+        effects = run(experiment, reader)
+        projected = observed_frontier(effects, objectives=axes[:3])
+        measured = observed_frontier(effects, objectives=axes)
+        joint = capture_joint(
+            experiment,
+            reader,
+            protocol=JointProtocol(
+                metrics=tuple(axis.metric for axis in reversed(axes)),
+                planned_counts=(("current", 200), ("express", 200), ("economy", 200)),
+                approximately_normal=True,
+            ),
+        )
+    finally:
+        reader.close()
+
+    assert {option.arm: option.dominated_by for option in projected.options} == {
+        "current": ("economy", "express"),
+        "economy": ("express",),
+        "express": (),
+    }
+    assert {option.arm: option.dominated_by for option in measured.options} == {
+        "current": ("economy",),
+        "economy": (),
+        "express": (),
+    }
+    report = frontier(joint, objectives=axes)
+    assert report.options == measured.options
+    assert report.probability_reason_code == "calibration_profile_unmatched"
+    report = frontier(joint, objectives=axes[:2])
+    assert report.probability_reason_code == "calibration_profile_unmatched"
+    assert report.calibration_receipt_sha256 is None
+    assert all(option.probability_feasible is None for option in report.options)
+
+
+def test_third_metric_bound_uses_the_named_coordinate_after_reordering() -> None:
+    axes = _ND_OBJECTIVES[:3]
+    experiment, reader = _native_frontier_binding(
+        axes, ((0.0, 0.0, 0.0), (2.0, -1.0, -2.0), (1.0, -2.0, -1.0))
+    )
+    try:
+        effects = run(experiment, reader)
+        report = observed_frontier(
+            effects,
+            objectives=(axes[1], axes[2], axes[0]),
+            guardrails=(FrontierGuardrail(metric="refunds", bound=-2.0),),
+        )
+    finally:
+        reader.close()
+
+    assert {option.arm: (option.feasible, option.nondominated) for option in report.options} == {
+        "current": (False, False),
+        "economy": (False, False),
+        "express": (True, True),
+    }
+    express = next(option for option in report.options if option.arm == "express")
+    assert [point.effect for point in express.points] == pytest.approx((-1.0, -2.0, 2.0))
+
+
+def test_incomplete_third_metric_cannot_resolve_assigned_dominance() -> None:
+    axes = _ND_OBJECTIVES[:3]
+    experiment, reader = _native_frontier_binding(
+        axes,
+        ((0.0, 0.0, 0.0), (2.0, -1.0, -2.0), (1.0, -1.0, -1.0)),
+        size=8,
+        missing="refunds",
+        missing_rows=(8, *range(16, 24)),
+    )
+    try:
+        effects = run(experiment, reader)
+        report = observed_frontier(effects, objectives=axes)
+    finally:
+        reader.close()
+
+    assert all(option.nondominated is None for option in report.options)
+    express = next(option for option in report.options if option.arm == "express")
+    assert express.points[2].effect is not None
+    assert express.points[2].population is not None
+    economy = next(option for option in report.options if option.arm == "economy")
+    assert economy.points[2].effect is None
+    assert economy.points[2].reason is not None
+
+
+def test_outside_three_axis_covariance_profile_keeps_matched_effects() -> None:
+    axes = _ND_OBJECTIVES[:3]
+    experiment, reader = _native_frontier_binding(
+        axes, ((0.0, 0.0, 0.0), (1.0, -2.0, -3.0)), size=1000, correlation=0.4
+    )
+    try:
+        effects = run(experiment, reader)
+        measured = observed_frontier(effects, objectives=axes)
+        joint = capture_joint(
+            experiment,
+            reader,
+            protocol=JointProtocol(
+                metrics=tuple(axis.metric for axis in reversed(axes)),
+                planned_counts=(("current", 1000), ("express", 1000)),
+                approximately_normal=True,
+            ),
+        )
+    finally:
+        reader.close()
+
+    report = frontier(joint, objectives=axes)
+    assert report.options == measured.options
+    assert report.probability_reason_code == "calibration_profile_unmatched"
+    assert report.calibration_receipt_sha256 is None
+    express = next(option for option in report.options if option.arm == "express")
+    assert express.nondominated is True
+    assert express.probability_feasible_and_nondominated is None
+    assert [point.effect for point in express.points] == pytest.approx((1.0, -2.0, -3.0))
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "ingress",
+    [
+        "from_definitions",
+        "from_unit_day_artifact",
+        "from_unit_summary",
+        "from_unit_panel",
+        "from_moments",
+    ],
+)
+def test_matched_ingresses_keep_the_third_observed_objective(ingress: str) -> None:
+    from tests.portfolio.frontier_cases import multimetric_frontier_case
+
+    binding = multimetric_frontier_case().build[ingress]()
+    try:
+        effects = run(*binding)
+    finally:
+        _close_parity_binding(binding)
+    report = observed_frontier(
+        effects,
+        objectives=(
+            FrontierObjective(metric="revenue", direction="increase"),
+            FrontierObjective(metric="latency", direction="decrease"),
+            FrontierObjective(metric="sessions", direction="increase"),
+        ),
+        guardrails=(FrontierGuardrail(metric="latency", bound=-2.0),),
+    )
+    assert {
+        option.arm: (option.feasible, option.nondominated, option.dominated_by)
+        for option in report.options
+    } == {
+        "control": (False, False, ()),
+        "treatment_a": (True, True, ()),
+        "treatment_b": (True, True, ()),
+    }
+    source = {
+        (cell.identity.key.metric, cell.identity.key.group_id): cell.identity
+        for cell in effects.cells
+    }
+    oracle = {
+        "control": (0.0, 0.0, 0.0),
+        "treatment_a": (3.9, -5.0, 0.0),
+        "treatment_b": (1.2875, -2.0, 1.0),
+    }
+    for option in report.options:
+        assert [point.effect for point in option.points] == pytest.approx(oracle[option.arm])
+        for point in option.points:
+            assert point.identity == source.get((point.objective.metric, option.arm))
+            assert point.reason is point.population is None
+    assert_support("observed_frontier", f"{ingress}_multimetric", report)

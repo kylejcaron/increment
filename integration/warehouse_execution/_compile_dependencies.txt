@@ -123,6 +123,7 @@ increment.estimation.inference
 increment.estimation.meta
 increment.estimation.multiplicity
 increment.estimation.portfolio_joint
+increment.estimation.portfolio_joint_nd
 increment.estimation.priors
 increment.estimation.quantile
 increment.estimation.readout_types

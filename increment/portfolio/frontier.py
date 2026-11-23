@@ -18,24 +18,34 @@ from increment.estimation.pareto import (
     PARETO_SEED,
     pareto_probabilities,
 )
-from increment.portfolio._frontier_calibration import _calibration
+from increment.estimation.pareto_nd import PARETO_ND_METHOD, pareto_probabilities_nd
+from increment.portfolio._frontier_calibration import (
+    _calibration,
+    _calibration_nd,
+    _matches_nd_covariance,
+)
 from increment.portfolio.joint import JointCapture
 from increment.result_envelope import ComponentStatus
 
 if TYPE_CHECKING:
+    from numpy.typing import NDArray
+
+    from increment.estimation.pareto import ParetoProbabilities
     from increment.estimation.readout_types import SourceReadoutScope
     from increment.kernel.contracts import CellIdentity
     from increment.kernel.ports import RunRecord
     from increment.result_envelope import ResultCell
 
+    _FloatArray = NDArray[np.float64]
+
 _REFUSALS = refusals(
     InvalidRequestError,
     {
         "portfolio.frontier.objectives_invalid": (
-            "Supply two FrontierObjective objects for different metric names."
+            "Supply at least two FrontierObjective objects for different metric names."
         ),
         "portfolio.frontier.guardrail_invalid": (
-            "Supply at most one FrontierGuardrail, on one of the two objective metrics."
+            "Supply at most one FrontierGuardrail, on an objective metric."
         ),
         "portfolio.frontier.run_required": "Pass a single result from increment.run().",
         "portfolio.frontier.run_mismatch": (
@@ -60,7 +70,7 @@ _raise = raiser(_REFUSALS)
 
 _Text = Annotated[str, StringConstraints(strict=True, min_length=1)]
 _Direction = Literal["increase", "decrease"]
-_Effects = tuple[float | None, float | None]
+_Effects = tuple[float | None, ...]
 _ProbabilityReason = Literal[
     "joint_evidence_missing",
     "planned_enrollment_missing",
@@ -107,7 +117,7 @@ class FrontierOption:
     """A named arm's feasibility and frontier membership, if they can be determined."""
 
     arm: str
-    points: tuple[FrontierPoint, FrontierPoint]
+    points: tuple[FrontierPoint, ...]
     feasible: bool | None
     nondominated: bool | None
     dominated_by: tuple[str, ...]
@@ -126,7 +136,7 @@ class FrontierReport:
     source_snapshot_id: str
     source_content_digest: str
     control: str
-    objectives: tuple[FrontierObjective, FrontierObjective]
+    objectives: tuple[FrontierObjective, ...]
     guardrails: tuple[FrontierGuardrail, ...]
     options: tuple[FrontierOption, ...]
     probability_reason_code: _ProbabilityReason | None = "joint_evidence_missing"
@@ -139,27 +149,25 @@ class FrontierReport:
 
 def _axes(
     objectives: Sequence[FrontierObjective], guardrails: Sequence[FrontierGuardrail]
-) -> tuple[FrontierObjective, FrontierObjective]:
-    if not isinstance(objectives, Sequence) or len(objectives) != 2:
+) -> tuple[FrontierObjective, ...]:
+    if not isinstance(objectives, Sequence) or len(objectives) < 2:
         _raise("portfolio.frontier.objectives_invalid")
-    first, second = objectives
-    if (
-        type(first) is not FrontierObjective
-        or type(second) is not FrontierObjective
-        or first.metric == second.metric
-    ):
+    axes = tuple(objectives)
+    if any(type(axis) is not FrontierObjective for axis in axes):
+        _raise("portfolio.frontier.objectives_invalid")
+    metrics = {axis.metric for axis in axes}
+    if len(metrics) != len(axes):
         _raise("portfolio.frontier.objectives_invalid")
     if (
         not isinstance(guardrails, Sequence)
         or len(guardrails) > 1
         or any(
-            type(guardrail) is not FrontierGuardrail
-            or guardrail.metric not in (first.metric, second.metric)
+            type(guardrail) is not FrontierGuardrail or guardrail.metric not in metrics
             for guardrail in guardrails
         )
     ):
         _raise("portfolio.frontier.guardrail_invalid")
-    return first, second
+    return axes
 
 
 def _assigned_scope(run: RunRecord) -> tuple[SourceReadoutScope, str]:
@@ -304,7 +312,7 @@ def _metric_points(
 @dataclass(frozen=True, slots=True)
 class _Candidate:
     arm: str
-    points: tuple[FrontierPoint, FrontierPoint]
+    points: tuple[FrontierPoint, ...]
     oriented: _Effects
     feasible: bool | None
 
@@ -320,16 +328,18 @@ def _oriented(point: FrontierPoint) -> float | None:
 
 
 def _candidate(
-    arm: str, points: tuple[FrontierPoint, FrontierPoint], guardrail: FrontierGuardrail | None
+    arm: str, points: tuple[FrontierPoint, ...], guardrail: FrontierGuardrail | None
 ) -> _Candidate:
-    first, second = points
-    oriented = (_oriented(first), _oriented(second))
+    oriented = tuple(_oriented(point) for point in points)
     feasible = None
     if guardrail is None:
         feasible = True
     else:
-        index = 0 if first.objective.metric == guardrail.metric else 1
-        point, value = points[index], oriented[index]
+        point, value = next(
+            (point, value)
+            for point, value in zip(points, oriented, strict=True)
+            if point.objective.metric == guardrail.metric
+        )
         if value is not None:
             feasible = value >= _orient(guardrail.bound, point.objective.direction)
     return _Candidate(arm, points, oriented, feasible)
@@ -380,7 +390,7 @@ def observed_frontier(
 
     Args:
         effects: One whole-window, fixed-time result from :func:`increment.run`.
-        objectives: Two named mean metrics, in the desired display order.
+        objectives: At least two named mean metrics, in the desired display order.
         guardrails: At most one bound in the original units of an objective's effect.
 
     Returns:
@@ -394,7 +404,7 @@ def observed_frontier(
 
 def _observed(
     run: RunRecord,
-    axes: tuple[FrontierObjective, FrontierObjective],
+    axes: tuple[FrontierObjective, ...],
     bounds: tuple[FrontierGuardrail, ...],
 ) -> FrontierReport:
     source, digest = _assigned_scope(run)
@@ -410,17 +420,14 @@ def _observed(
         )
         or {}
     )
-    first, second = axes
-    first_points = _metric_points(run, first, alternatives, control=control, enrollment=enrollment)
-    second_points = _metric_points(
-        run, second, alternatives, control=control, enrollment=enrollment
+    points = tuple(
+        _metric_points(run, axis, alternatives, control=control, enrollment=enrollment)
+        for axis in axes
     )
     bound = bounds[0] if bounds else None
     candidates = (
-        _candidate(
-            control, (FrontierPoint(first, 0.0, None), FrontierPoint(second, 0.0, None)), bound
-        ),
-        *(_candidate(arm, (first_points[arm], second_points[arm]), bound) for arm in alternatives),
+        _candidate(control, tuple(FrontierPoint(axis, 0.0, None) for axis in axes), bound),
+        *(_candidate(arm, tuple(metric[arm] for metric in points), bound) for arm in alternatives),
     )
     options = []
     for candidate in candidates:
@@ -488,8 +495,72 @@ def _qualification(
     return reason, calibration.receipt_sha256
 
 
+def _forecast_inputs_nd(
+    effects: tuple[tuple[float, ...], ...] | _FloatArray,
+    covariance: tuple[tuple[float, ...], ...] | _FloatArray,
+    *,
+    columns: tuple[int, ...],
+    signs: tuple[float, ...],
+    observed: tuple[int, ...],
+    planned: tuple[int, ...] | None,
+    approximately_normal: bool,
+    has_guardrail: bool,
+) -> tuple[_FloatArray, _FloatArray] | None:
+    if (
+        len(columns) != 3
+        or len(effects) != 1
+        or len(effects[0]) != 3
+        or observed != (1000, 1000)
+        or planned != observed
+        or not approximately_normal
+        or has_guardrail
+    ):
+        return None
+    directions = np.asarray(signs)
+    oriented = np.asarray(covariance)[np.ix_(columns, columns)]
+    oriented *= directions[:, None] * directions
+    if not _matches_nd_covariance(oriented):
+        return None
+    return np.asarray(effects)[:, columns] * directions, oriented
+
+
+def _with_probabilities_nd(joint: JointCapture, report: FrontierReport) -> FrontierReport:
+    planned = dict(joint.protocol.planned_counts or ())
+    positions = {metric: column for column, metric in enumerate(joint.protocol.metrics)}
+    admitted = _forecast_inputs_nd(
+        joint.effects,
+        joint.covariance,
+        columns=tuple(positions[axis.metric] for axis in report.objectives),
+        signs=tuple(_orient(1.0, axis.direction) for axis in report.objectives),
+        observed=tuple(count for _, count in joint.counts),
+        planned=tuple(planned[arm] for arm in joint.arms) if planned else None,
+        approximately_normal=joint.protocol.approximately_normal,
+        has_guardrail=bool(report.guardrails),
+    )
+    if admitted is None:
+        return replace(report, probability_reason_code="calibration_profile_unmatched")
+    calibration = _calibration_nd()
+    if calibration is None:
+        return replace(report, probability_reason_code="calibration_receipt_unavailable")
+    if not calibration.qualified:
+        return replace(
+            report,
+            probability_reason_code="calibration_profile_not_qualified",
+            calibration_receipt_sha256=calibration.receipt_sha256,
+        )
+    return _attach_probabilities(
+        joint,
+        report,
+        pareto_probabilities_nd(*admitted, guardrail=None),
+        method=PARETO_ND_METHOD,
+        receipt=calibration.receipt_sha256,
+    )
+
+
 def _with_probabilities(joint: JointCapture, report: FrontierReport) -> FrontierReport:
     metrics = joint.protocol.metrics
+    if len(metrics) > 2:
+        return _with_probabilities_nd(joint, report)
     columns = tuple(metrics.index(axis.metric) for axis in report.objectives)
     limit = None
     if report.guardrails:
@@ -507,6 +578,17 @@ def _with_probabilities(joint: JointCapture, report: FrontierReport) -> Frontier
     covariance *= directions[:, None] * directions
     guard = None if limit is None else (columns.index(limit[0]), limit[1])
     forecast = pareto_probabilities(mean, covariance, guardrail=guard)
+    return _attach_probabilities(joint, report, forecast, method=PARETO_METHOD, receipt=receipt)
+
+
+def _attach_probabilities(
+    joint: JointCapture,
+    report: FrontierReport,
+    forecast: ParetoProbabilities,
+    *,
+    method: str,
+    receipt: str | None,
+) -> FrontierReport:
     by_arm = dict(
         zip(
             joint.arms,
@@ -525,7 +607,7 @@ def _with_probabilities(joint: JointCapture, report: FrontierReport) -> Frontier
             for option in report.options
         ),
         probability_reason_code=None,
-        probability_method=PARETO_METHOD,
+        probability_method=method,
         probability_draws=PARETO_DRAWS if forecast.max_mc_standard_error else 0,
         probability_seed=PARETO_SEED,
         max_mc_standard_error=forecast.max_mc_standard_error,
@@ -543,10 +625,9 @@ def frontier(
     axes = _axes(objectives, guardrails)
     bounds = tuple(guardrails)
     if isinstance(effects, JointCapture):
-        if {axis.metric for axis in axes} != set(effects.protocol.metrics):
-            unmatched = next(
-                axis.metric for axis in axes if axis.metric not in effects.protocol.metrics
-            )
+        captured = set(effects.protocol.metrics)
+        unmatched = next((axis.metric for axis in axes if axis.metric not in captured), None)
+        if unmatched is not None:
             _raise(
                 "portfolio.frontier.cells_unmatched", run_id=effects.run.run_id, metric=unmatched
             )

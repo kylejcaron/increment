@@ -171,4 +171,4 @@ One recommendation would change. That doesn't tell you what the new policy would
 
 ## Compare alternatives in one experiment
 
-To compare two outcomes rather than count decisions, see [Compare experiment trade-offs](portfolio-tradeoffs.md).
+To compare alternatives across several metrics rather than count decisions, see [Compare experiment trade-offs](portfolio-tradeoffs.md).

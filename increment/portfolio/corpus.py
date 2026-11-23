@@ -101,7 +101,7 @@ class TrialEvidence(_Record):
     scope_analysis_hashes: tuple[_Name, ...] = ()
     cell_scope_hashes: tuple[tuple[_Name, _Name], ...] = ()
     effects: tuple[TrialEffect, ...] = ()
-    paired_metrics: tuple[_Name, _Name] | None = None
+    paired_metrics: tuple[_Name, ...] | None = None
     paired_arms: tuple[_Name, ...] = ()
     paired_counts: tuple[tuple[_Name, _Count], ...] = ()
     covariance: _Matrix | None = None
@@ -173,7 +173,8 @@ class TrialEvidence(_Record):
             return
         if (
             self.paired_metrics is None
-            or self.paired_metrics[0] == self.paired_metrics[1]
+            or len(self.paired_metrics) < 2
+            or len(set(self.paired_metrics)) != len(self.paired_metrics)
             or not self.paired_arms
             or self.paired_arms != tuple(sorted(set(self.paired_arms)))
             or tuple(arm for arm, _ in self.paired_counts)
@@ -188,8 +189,10 @@ class TrialEvidence(_Record):
         small = tuple(arm for arm, count in self.paired_counts if count == 2)
         if small:
             refuse(_SENSITIVE, arms=small)
-        short = len(self.paired_arms) * 2
-        if len(self.covariance) != short or any(len(row) != short for row in self.covariance):
+        dimension = len(self.paired_arms) * len(self.paired_metrics)
+        if len(self.covariance) != dimension or any(
+            len(row) != dimension for row in self.covariance
+        ):
             refuse(
                 _INVALID,
                 reason="paired covariance dimensions disagree with the declared coordinates",
@@ -317,7 +320,7 @@ def _effect(cell: ResultCell) -> TrialEffect:
 
 
 def _paired_standard_errors(
-    effects: tuple[TrialEffect, ...], arms: tuple[str, ...], metrics: tuple[str, str]
+    effects: tuple[TrialEffect, ...], arms: tuple[str, ...], metrics: tuple[str, ...]
 ) -> tuple[float, ...]:
     matching: dict[tuple[str | None, str], TrialEffect] = {}
     for effect in effects:
@@ -389,14 +392,18 @@ class EvidenceCorpus(_Record):
 
     trials: tuple[TrialEvidence, ...]
     selection: Literal["outcome_independent", "outcome_selected"]
-    version: Annotated[int, Field(strict=True, ge=1, le=1)] = 1
+    version: Annotated[int, Field(strict=True, ge=1, le=2)] = 1
 
     @model_validator(mode="after")
-    def _one_run_per_experiment(self) -> Self:
+    def _coherent(self) -> Self:
         trials = tuple(sorted(self.trials, key=lambda trial: trial.registration.experiment_id))
         ids = {trial.registration.experiment_id for trial in trials}
         if len(ids) != len(trials):
             refuse(_INVALID, reason="a registered experiment appears twice")
+        version = 2 if any(len(trial.paired_metrics or ()) > 2 for trial in trials) else 1
+        if "version" in self.model_fields_set and self.version != version:
+            refuse(_INVALID, reason="the corpus format version disagrees with the captured metrics")
+        object.__setattr__(self, "version", version)
         object.__setattr__(self, "trials", trials)
         return self
 

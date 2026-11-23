@@ -3,6 +3,7 @@
 from contextlib import contextmanager
 from datetime import datetime
 from math import sqrt
+from typing import Any, cast
 
 import ibis
 import numpy as np
@@ -10,9 +11,9 @@ import pyarrow as pa
 import pytest
 
 from increment import Randomized, from_definitions, from_frame
-from increment.errors import CapabilityError
+from increment.errors import CapabilityError, CodedError
 from increment.estimation.portfolio_joint import joint_contrasts
-from increment.kernel.contracts import Registration
+from increment.kernel.contracts import Registration, contract_hash
 from increment.portfolio import JointCapture, JointProtocol, capture_joint
 from increment.query.portfolio_joint import read_joint_moments
 from increment.store import DecisionLog, WarehouseResultsStore
@@ -43,20 +44,27 @@ def _relation(*, reverse_pairing=False, duplicate=False, missing=False):
     x_values = [*x, *([2.0] * 4), *([-1.0] * 4)]
     yc = y[[2, 3, 0, 1]] if reverse_pairing else y
     y_values = [*yc, *([3.0] * 4), *([1.0] * 4)]
+    z_values: list[int | None] = list(range(12))
     if missing:
-        y_values[4] = None
+        z_values[4] = None
     return ibis.memtable(
-        {"id": unit, "arm": ["C"] * 4 + ["A"] * 4 + ["B"] * 4, "x": x_values, "y": y_values}
+        {
+            "id": unit,
+            "arm": ["C"] * 4 + ["A"] * 4 + ["B"] * 4,
+            "x": x_values,
+            "y": y_values,
+            "z": z_values,
+        }
     )
 
 
-def _capture(connection, relation):
+def _capture(connection, relation, *, outcomes=("x", "y")):
     return read_joint_moments(
         relation,
         connection.to_pyarrow,
         unit="id",
         arm="arm",
-        outcomes=("x", "y"),
+        outcomes=outcomes,
         assigned_counts={"C": 4, "A": 4, "B": 4},
     )
 
@@ -64,18 +72,23 @@ def _capture(connection, relation):
 def test_pairing_changes_cross_covariance_without_changing_marginals(backend):
     for reverse, sign in ((False, 1.0), (True, -1.0)):
         moments = _capture(backend, _relation(reverse_pairing=reverse))
-        effects, covariance = joint_contrasts(moments, control="C", alternatives=("A", "B"))
+        effects, covariance = joint_contrasts(
+            cast("Any", moments), control="C", alternatives=("A", "B")
+        )
         # Treatment units are constant, so every covariance block is the shared control.
         block = np.array([[4.0, sign], [sign, 9.0]])
         np.testing.assert_allclose(effects, [[2.0, 3.0], [-1.0, 1.0]], atol=1e-12)
         np.testing.assert_allclose(covariance, np.tile(block, (2, 2)), atol=1e-12)
 
 
-@pytest.mark.parametrize("problem", ["duplicate", "missing"])
-def test_matching_marginal_arm_counts_do_not_establish_paired_rows(backend, problem):
-    with pytest.raises(CapabilityError) as refused:
-        _capture(backend, _relation(**{problem: True}))
-    assert refused.value.code == "portfolio.joint.incomplete_pairing"
+def test_matching_marginal_arm_counts_do_not_establish_paired_rows(backend):
+    outcomes = ("x", "y", "z")
+    complete = _capture(backend, _relation(), outcomes=outcomes)
+    assert {name: arm.count for name, arm in complete.items()} == {"C": 4, "A": 4, "B": 4}
+    for problem in ("duplicate", "missing"):
+        with pytest.raises(CapabilityError) as refused:
+            _capture(backend, _relation(**{problem: True}), outcomes=outcomes)
+        assert refused.value.code == "portfolio.joint.incomplete_pairing"
 
 
 def test_unrepresentable_scatter_cannot_claim_zero_variance_with_nonzero_covariance(backend):
@@ -118,7 +131,7 @@ def test_common_outcome_offset_does_not_round_away_the_arm_contrast(backend):
         outcomes=("x", "y"),
         assigned_counts={"A": 4, "C": 4},
     )
-    points, covariance = joint_contrasts(moments, control="C", alternatives=("A",))
+    points, covariance = joint_contrasts(cast("Any", moments), control="C", alternatives=("A",))
     np.testing.assert_allclose(points, [[1.0, 0.25]], atol=1e-12)
     np.testing.assert_allclose(covariance, [[1 / 8, 5 / 48], [5 / 48, 7 / 48]], atol=1e-12)
 
@@ -140,7 +153,7 @@ def test_fractional_arm_means_keep_their_difference_at_large_offsets(backend, si
         outcomes=("x", "y"),
         assigned_counts={"A": 5, "C": 5},
     )
-    points, covariance = joint_contrasts(moments, control="C", alternatives=("A",))
+    points, covariance = joint_contrasts(cast("Any", moments), control="C", alternatives=("A",))
     np.testing.assert_allclose(points, [[sign * 0.8, sign * 0.8]], atol=1e-12)
     # Each sample variance is .3; variance of each arm mean is .3 / 5.
     np.testing.assert_allclose(covariance, np.full((2, 2), 0.12), atol=1e-12)
@@ -156,17 +169,21 @@ fact_sources:
       SELECT *, 'outcome_x' AS event FROM outcome_events
       UNION ALL
       SELECT *, 'outcome_y' AS event FROM outcome_events
+      UNION ALL
+      SELECT *, 'outcome_z' AS event FROM outcome_events
     timestamp_column: ts
     entities: [unit_id]
     facts:
       - {name: outcome_x, column: x}
       - {name: outcome_y, column: y}
+      - {name: outcome_z, column: z}
 exposures:
   - name: enrollment
     sql: SELECT unit_id, ts, group_id FROM assigned
 metrics:
   - {name: quality, type: mean, entity: unit_id, fact: outcome_x, aggregation: sum, window_days: 7}
   - {name: spend, type: mean, entity: unit_id, fact: outcome_y, aggregation: sum, window_days: 7}
+  - {name: retention, type: mean, entity: unit_id, fact: outcome_z, aggregation: sum, window_days: 7}
 experiments:
   - name: paired
     exposure: enrollment
@@ -175,25 +192,26 @@ experiments:
     end: 2025-01-09T00:00:00
     control_group: C
     allocation_scheme: independent
-    allocation: {C: 0.5, A: 0.5}
-    plan: {secondaries: [quality, spend]}
+    allocation: {C: 1, A: 1, B: 1}
+    plan: {secondaries: [quality, spend, retention]}
 """
     )
     backend.create_table(
         "assigned",
         obj=ibis.memtable(
             {
-                "unit_id": list(range(8)),
-                "ts": [datetime(2025, 1, 1, 9)] * 8,
-                "group_id": ["C"] * 4 + ["A"] * 4,
+                "unit_id": list(range(12)),
+                "ts": [datetime(2025, 1, 1, 9)] * 12,
+                "group_id": ["C"] * 4 + ["A"] * 4 + ["B"] * 4,
             }
         ),
     )
     outcomes = {
-        "unit_id": [*range(8), 0],
-        "ts": [datetime(2025, 1, 2, 9)] * 8 + [datetime(2025, 1, 10, 9)],
-        "x": [1.0, 1.0, 3.0, 3.0, 4.0, 4.0, 4.0, 4.0, 0.0],
-        "y": [2.0, 2.0, 6.0, 6.0, 5.0, 5.0, 5.0, 5.0, 0.0],
+        "unit_id": [*range(12), 0],
+        "ts": [datetime(2025, 1, 2, 9)] * 12 + [datetime(2025, 1, 10, 9)],
+        "x": [1.0, 1, 3, 3, 4, 4, 4, 4, 1, 1, 1, 1, 0],
+        "y": [2.0, 2, 6, 6, 5, 5, 5, 5, 7, 7, 7, 7, 0],
+        "z": [6.0, 4, 2, 0, 5, 3, 5, 3, 1, 1, 1, 1, 0],
     }
     backend.create_table("outcome_events", obj=ibis.memtable(outcomes))
     experiment, reader = from_definitions(definitions, backend, experiment_name="paired")
@@ -209,7 +227,7 @@ experiments:
                 )
             yield pinned
 
-    protocol = JointProtocol(metrics=("quality", "spend"))
+    protocol = JointProtocol(metrics=("retention", "quality", "spend"))
     try:
         with monkeypatch.context() as schedule:
             schedule.setattr(type(source), "readout_snapshot", change_live_after_capture)
@@ -224,18 +242,48 @@ experiments:
     expected = store.open_run(*key)
     assert log.events
     log.replay(lambda *_: expected, Registration(registration_hash=log.events[0].registration_hash))
-    restored = JointCapture.replay(held.to_payload(), run=expected)
+    payload = held.to_payload()
+    assert payload["version"] == 2
+    canonical = {
+        key: value
+        for key, value in payload.items()
+        if key not in {"run_key", "run_manifest_hash", "joint_evidence_sha256"}
+    }
+    assert payload["joint_evidence_sha256"] == "sha256:" + contract_hash(
+        "portfolio_joint_evidence_v2", canonical
+    )
+    restored = JointCapture.replay(payload, run=expected)
     assert_support("capture_joint", "from_definitions", restored)
-    for captured, cross in ((restored, 2 / 3), (live, -2 / 3)):
-        np.testing.assert_allclose(captured.effects, [[2, 1]])
-        assert captured.covariance[0][1] == pytest.approx(cross)
+    assert_support("capture_joint", "multimetric_definitions", restored)
+    control = np.array([[5, -2, -4], [-2, 1, 2], [-4, 2, 4]]) / 3
+    matrix = np.tile(control, (2, 2))
+    matrix[0, 0] += 1 / 3  # Only A's retention varies within its own arm.
+    for captured in (restored, live):
+        np.testing.assert_allclose(captured.effects, [[1, 2, 1], [-2, -1, 3]], atol=1e-12)
+    np.testing.assert_allclose(restored.covariance, matrix, atol=1e-12)
+    signs = np.tile([1, 1, -1], 2)
+    np.testing.assert_allclose(live.covariance, matrix * np.outer(signs, signs), atol=1e-12)
+
+    for version in (1, 3):
+        with pytest.raises(CodedError) as wrong_version:
+            JointCapture.replay({**payload, "version": version}, run=expected)
+        assert wrong_version.value.code == "portfolio.joint.replay_mismatch"
+    forged = {**payload, "arms": live.to_payload()["arms"]}
+    forged["joint_evidence_sha256"] = "sha256:" + contract_hash(
+        "portfolio_joint_evidence_v2",
+        {**canonical, "arms": forged["arms"]},
+    )
+    with pytest.raises(CodedError) as tampered:
+        JointCapture.replay(forged, run=expected)
+    assert tampered.value.code == "portfolio.joint.replay_mismatch"
 
     frame = pa.table(
         {
-            "unit_id": outcomes["unit_id"][:8],
-            "group_id": ["C"] * 4 + ["A"] * 4,
-            "quality": outcomes["x"][:8],
-            "spend": outcomes["y"][:8],
+            "unit_id": outcomes["unit_id"][:12],
+            "group_id": ["C"] * 4 + ["A"] * 4 + ["B"] * 4,
+            "quality": outcomes["x"][:12],
+            "spend": outcomes["y"][:12],
+            "retention": outcomes["z"][:12],
         }
     )
     frame_experiment, frame_reader = from_frame(
@@ -244,13 +292,14 @@ experiments:
         unit="unit_id",
         group="group_id",
         design=Randomized(
-            control_group="C", allocation={"C": 1, "A": 1}, allocation_scheme="independent"
+            control_group="C",
+            allocation={"C": 1, "A": 1, "B": 1},
+            allocation_scheme="independent",
         ),
-        metrics={"quality": "mean", "spend": "mean"},
+        metrics={"quality": "mean", "spend": "mean", "retention": "mean"},
     )
-    try:
+    with frame_reader:
         local = capture_joint(frame_experiment, frame_reader, protocol=protocol)
-    finally:
-        frame_reader.close()
+    assert_support("capture_joint", "multimetric_summary", local)
     np.testing.assert_allclose(local.effects, restored.effects, atol=1e-12)
     np.testing.assert_allclose(local.covariance, restored.covariance, atol=1e-12)

@@ -1,43 +1,44 @@
-"""Centered moment estimates for two noisy effects per independent trial."""
+"""Centered moment estimates for noisy effects from independent trials."""
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from fractions import Fraction
 from math import ldexp, sqrt
-from typing import TYPE_CHECKING
 
-if TYPE_CHECKING:
-    import numpy as np
-    from numpy.typing import NDArray
-
-_Matrix2 = tuple[tuple[float, float], tuple[float, float]]
-_UpperTriangle = tuple[Fraction, Fraction, Fraction]
+_Matrix = tuple[tuple[float, ...], ...]
+_ExactTriangle = tuple[tuple[Fraction, ...], ...]
 
 
 @dataclass(frozen=True, slots=True)
 class _TrialMoments:
-    observed: _Matrix2
-    sampling: _Matrix2
-    corrected: _Matrix2 | None
-    observed_correlation: float | None
-    corrected_correlation: float | None
+    observed: _Matrix
+    sampling: _Matrix
+    corrected: _Matrix | None
+    observed_correlation: _Matrix | None
+    corrected_correlation: _Matrix | None
 
 
-def _in_effect_units(matrix: _UpperTriangle) -> _Matrix2:
-    a, b, c = (float(value) for value in matrix)
-    if any(value and rounded == 0 for value, rounded in zip(matrix, (a, b, c), strict=True)):
+def _symmetric_matrix(upper: _Matrix) -> _Matrix:
+    return tuple(
+        tuple(upper[min(i, j)][abs(i - j)] for j in range(len(upper))) for i in range(len(upper))
+    )
+
+
+def _in_effect_units(matrix: _ExactTriangle) -> _Matrix:
+    rounded = tuple(tuple(map(float, row)) for row in matrix)
+    if any(
+        value and stored == 0
+        for exact_row, rounded_row in zip(matrix, rounded, strict=True)
+        for value, stored in zip(exact_row, rounded_row, strict=True)
+    ):
         raise ArithmeticError("Trial covariance cannot be represented in the metric units")
-    return (a, b), (b, c)
+    return _symmetric_matrix(rounded)
 
 
-def _correlation(matrix: _UpperTriangle) -> float | None:
-    a, b, c = matrix
-    if min(a, c) <= 0:
-        return None
+def _correlation(a: Fraction, b: Fraction, c: Fraction) -> float:
     squared = b * b / (a * c)
-    if squared > 1:
-        return None
     if not squared:
         return 0.0
     # Scale the squared correlation before conversion: the square root may
@@ -49,46 +50,86 @@ def _correlation(matrix: _UpperTriangle) -> float | None:
     return -magnitude if b < 0 else magnitude
 
 
-def _components(
-    effects: NDArray[np.float64], sampling: NDArray[np.float64]
-) -> tuple[_UpperTriangle, _UpperTriangle]:
-    # Binary floats are exact rationals. Round only after centering, summing
-    # signed terms and subtracting noise so cancellation cannot erase signal.
-    x0, y0 = (Fraction(float(value)) for value in effects[0])
-    sx = sy = sxx = sxy = syy = nxx = nxy = nyy = Fraction()
-    for (x_raw, y_raw), within in zip(effects, sampling, strict=True):
-        x = Fraction(float(x_raw)) - x0
-        y = Fraction(float(y_raw)) - y0
-        sx += x
-        sy += y
-        sxx += x * x
-        sxy += x * y
-        syy += y * y
-        nxx += Fraction(float(within[0, 0]))
-        nxy += Fraction(float(within[0, 1]))
-        nyy += Fraction(float(within[1, 1]))
-    n = len(effects)
-    denominator = n * (n - 1)
-    return (
-        (
-            (n * sxx - sx * sx) / denominator,
-            (n * sxy - sx * sy) / denominator,
-            (n * syy - sy * sy) / denominator,
-        ),
-        (nxx / n, nxy / n, nyy / n),
+def _correlations(matrix: _ExactTriangle) -> _Matrix | None:
+    variances = tuple(row[0] for row in matrix)
+    if any(variance <= 0 for variance in variances):
+        return None
+    return _symmetric_matrix(
+        tuple(
+            (
+                1.0,
+                *(
+                    _correlation(variances[i], row[j - i], variances[j])
+                    for j in range(i + 1, len(matrix))
+                ),
+            )
+            for i, row in enumerate(matrix)
+        )
     )
 
 
-def _trial_moments(effects: NDArray[np.float64], sampling: NDArray[np.float64]) -> _TrialMoments:
+def _is_positive_semidefinite(matrix: _ExactTriangle) -> bool:
+    # Eliminate positive pivots via symmetric Schur complements. For a
+    # zero pivot, a nonzero entry in the row would make a principal minor negative.
+    schur = [list(row) for row in matrix]
+    for i, row in enumerate(schur):
+        pivot = row[0]
+        if pivot < 0:
+            return False
+        if not pivot:
+            if any(row):
+                return False
+            continue
+        for j in range(i + 1, len(schur)):
+            if value := row[j - i]:
+                scale = value / pivot
+                for k in range(j, len(schur)):
+                    schur[j][k - j] -= scale * row[k - i]
+    return True
+
+
+def _components(
+    effects: Sequence[tuple[float, ...]], sampling: Sequence[_Matrix]
+) -> tuple[_ExactTriangle, _ExactTriangle]:
+    # Binary floats are exact rationals. Round only after centering, summing
+    # signed terms and subtracting noise so cancellation cannot erase signal.
+    anchor = tuple(map(Fraction, effects[0]))
+    dimension = len(anchor)
+    totals = [Fraction()] * dimension
+    products = [[Fraction()] * (dimension - i) for i in range(dimension)]
+    noise = [[Fraction()] * (dimension - i) for i in range(dimension)]
+    for point, within in zip(effects, sampling, strict=True):
+        centered = tuple(Fraction(x) - base for x, base in zip(point, anchor, strict=True))
+        for i, x in enumerate(centered):
+            totals[i] += x
+            for j in range(i, dimension):
+                products[i][j - i] += x * centered[j]
+                noise[i][j - i] += Fraction(within[i][j])
+    n = len(effects)
+    denominator = n * (n - 1)
+    observed = tuple(
+        tuple(
+            (n * value - totals[i] * totals[j]) / denominator
+            for j, value in enumerate(row, start=i)
+        )
+        for i, row in enumerate(products)
+    )
+    return observed, tuple(tuple(value / n for value in row) for row in noise)
+
+
+def _trial_moments(
+    effects: Sequence[tuple[float, ...]], sampling: Sequence[_Matrix]
+) -> _TrialMoments:
     observed, noise = _components(effects, sampling)
-    a, b, c = observed
-    aa, bb, cc = noise
-    corrected = (a - aa, b - bb, c - cc)
-    corrected_r = _correlation(corrected)
+    corrected = tuple(
+        tuple(value - error for value, error in zip(values, errors, strict=True))
+        for values, errors in zip(observed, noise, strict=True)
+    )
+    corrected_r = _correlations(corrected) if _is_positive_semidefinite(corrected) else None
     return _TrialMoments(
         _in_effect_units(observed),
         _in_effect_units(noise),
         _in_effect_units(corrected) if corrected_r is not None else None,
-        _correlation(observed),
+        _correlations(observed),
         corrected_r,
     )

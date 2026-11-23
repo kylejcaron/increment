@@ -28,12 +28,12 @@ separate file of paired summaries.
 
 ### Paired outcome records
 
-`JointCapture.to_payload()` returns a version 1 record. The control comes
-first, then alternatives sorted by label. Outcomes follow the order in
-`JointProtocol`.
-Each arm contains its count, rounded mean, rounding correction, and centered
-cross-products, not rows of raw outcomes. The checksum for these summaries
-is included when computing the run's own checksum.
+`JointCapture.to_payload()` writes version 1 for two metrics and version 2
+for more. Both put the control first, then alternatives sorted by label.
+Outcomes follow protocol order. For each arm, cross-products are packed
+by row in the upper triangle, starting with the diagonal. The file stores
+counts, means, their rounding corrections, and centered cross-products,
+not per-unit rows. The run's checksum binds the paired summary.
 
 `JointCapture.replay()` checks the exported summaries against the checksum
 in the original v4 run. Open that run using IDs from a trusted record, not
@@ -45,10 +45,10 @@ protect them with the same access controls as the source outcomes.
 
 ## Cross-experiment evidence
 
-`EvidenceCorpus.to_json()` writes version 1. It orders experiments by ID,
-cells by their identity hash, and paired coordinates by alternative and then
-by metric in the captured order. Duplicate experiment IDs and duplicate
-cells are invalid.
+`EvidenceCorpus.to_json()` writes version 1 unless a trial has more than two
+paired metrics, in which case it writes version 2. It orders experiments
+by ID, cells by identity hash, and paired coordinates by alternative, then
+by captured metric order. Duplicate experiment IDs and cells are invalid.
 
 `EvidenceCorpus.from_json()` checks the version, cell identities, and
 covariance consistency. It does not verify that the records came from your

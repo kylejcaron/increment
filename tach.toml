@@ -69,6 +69,7 @@ path = "increment.portfolio"
 layer = "program"
 depends_on = [
   "increment", "increment.errors", "increment.estimation.pareto", "increment.result_envelope",
+  "increment.estimation.pareto_nd",
   "increment.portfolio._frontier_calibration", "increment.portfolio.joint",
   "increment.portfolio.corpus",
   "increment.portfolio.relationships",
@@ -99,6 +100,7 @@ path = "increment.portfolio.joint"
 layer = "program"
 depends_on = [
   "increment", "increment._run", "increment.errors", "increment.estimation.portfolio_joint",
+  "increment.estimation.portfolio_joint_nd",
   "increment.kernel.contracts", "increment.portfolio._joint_capture", "increment.store",
 ]
 
@@ -114,7 +116,7 @@ depends_on = [
 [[modules]]
 path = "increment.portfolio._frontier_calibration"
 layer = "program"
-depends_on = ["increment.estimation.pareto"]
+depends_on = ["increment.estimation.pareto", "increment.estimation.pareto_nd"]
 
 [[modules]]
 path = "increment._multiplicity"
@@ -1210,6 +1212,7 @@ depends_on = [
   "increment._frame_sequential", "increment._frame_validation", "increment._metric_specs", "increment._window",
   "increment.decision", "increment.errors", "increment.semantics",
   "increment.estimation.portfolio_joint",
+  "increment.estimation.portfolio_joint_nd",
   "increment.sequential_source", "increment.sequential_state",
   "increment.sources", "increment.switchback",
 ]
@@ -1239,14 +1242,27 @@ layer = "core"
 depends_on = ["increment.errors"]
 
 [[modules]]
+path = "increment.estimation.portfolio_joint_nd"
+layer = "core"
+depends_on = ["increment.errors", "increment.estimation.portfolio_joint"]
+
+[[modules]]
 path = "increment.estimation.pareto"
 layer = "core"
 depends_on = ["increment.errors"]
 
 [[modules]]
+path = "increment.estimation.pareto_nd"
+layer = "core"
+depends_on = ["increment.errors", "increment.estimation.pareto"]
+
+[[modules]]
 path = "increment.query.portfolio_joint"
 layer = "core"
-depends_on = ["increment.errors", "increment.estimation.portfolio_joint", "increment.query._nonfinite"]
+depends_on = [
+  "increment.errors", "increment.estimation.portfolio_joint",
+  "increment.estimation.portfolio_joint_nd", "increment.query._nonfinite",
+]
 
 [[modules]]
 path = "increment.query._nonfinite"

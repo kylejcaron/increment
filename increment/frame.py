@@ -22,6 +22,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager, nullcontext
 from copy import copy
 from dataclasses import dataclass, replace
+from itertools import zip_longest
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Literal, cast
@@ -141,6 +142,7 @@ from increment.errors import (
     refuse,
 )
 from increment.estimation.portfolio_joint import _PAIRING, _PairedArm, paired_arm_from_observations
+from increment.estimation.portfolio_joint_nd import _PairedArmND, paired_arm_from_observations_nd
 from increment.semantics.design import Encouragement, Observational, Randomized
 from increment.semantics.models import (
     AnalysisPlan,
@@ -779,23 +781,55 @@ class FrameTotalsSource(SequentialSourceMixin):
                 out = out.drop("y_raw")
         return out.to_native()
 
-    def joint_moments(self, request: JointMomentsRequest) -> dict[str, _PairedArm]:
+    def joint_moments(self, request: JointMomentsRequest) -> dict[str, _PairedArm | _PairedArmND]:
+        width = len(request.metrics)
+        if width < 2:
+            refuse(_PAIRING, reason="expected at least two measured outcomes")
         counts = self.unit_counts()
-        rows = {arm: [] for arm in counts}
+        rows: dict[str, list[tuple[float, ...]]] = {arm: [] for arm in counts}
         seen = set()
-        x, y = (
+        streams = tuple(
             nw.from_native(self.unit_frame(metric, outcome_stage="raw")).iter_rows()
             for metric in request.metrics
         )
-        for left, right in zip(x, y, strict=False):
-            unit, arm, first = left
-            if unit is None or unit in seen or (unit, arm) != right[:2] or arm not in counts:
-                refuse(_PAIRING, reason="the two outcomes do not use the same assigned units")
-            rows[arm].append((first, right[2]))
+        mismatch = (
+            "the two outcomes do not use the same assigned units"
+            if width == 2
+            else "the outcomes do not use the same assigned units"
+        )
+        uneven = False
+        for matched in zip_longest(*streams):
+            if None in matched:
+                uneven = True
+                break
+            paired = cast("tuple[tuple[Any, ...], ...]", matched)
+            unit, arm, _ = paired[0]
+            if unit is None or unit in seen or arm not in counts:
+                refuse(_PAIRING, reason=mismatch)
+            outcomes = []
+            for row in paired:
+                if row[:2] != (unit, arm):
+                    refuse(_PAIRING, reason=mismatch)
+                outcomes.append(row[2])
+            rows[arm].append(tuple(outcomes))
             seen.add(unit)
         if any(len(pairs) != counts[arm] for arm, pairs in rows.items()):
-            refuse(_PAIRING, reason="each assigned unit needs both measured outcomes")
-        return {arm: paired_arm_from_observations(pairs) for arm, pairs in rows.items()}
+            refuse(
+                _PAIRING,
+                reason=(
+                    "each assigned unit needs both measured outcomes"
+                    if width == 2
+                    else "each assigned unit needs all measured outcomes"
+                ),
+            )
+        if uneven:
+            refuse(_PAIRING, reason=mismatch)
+        if width == 2:
+            return {
+                arm: paired_arm_from_observations(cast("list[tuple[float, float]]", pairs))
+                for arm, pairs in rows.items()
+            }
+        return {arm: paired_arm_from_observations_nd(pairs) for arm, pairs in rows.items()}
 
     def _per_group(self, expr: nw.Expr) -> dict[str, int]:
         """*expr* aggregated over the retained frame, keyed by group label."""

@@ -164,7 +164,7 @@ values.
   [measuring program impact](guides/program-impact.md) for the difference
   between a bundle holdout and a randomized comparison of two decision policies.
 - `increment.portfolio.observed_frontier` compares the observed effects of
-  assigned alternatives on two metrics without inferring joint probabilities.
+  assigned alternatives on two or more metrics without inferring joint probabilities.
   See [comparing measured trade-offs](guides/portfolio-tradeoffs.md#compare-measured-trade-offs).
 - `increment.portfolio.capture_joint` captures the run and paired summaries
   together. Use `paired.save(store)` to write the run and `paired.to_payload()`
@@ -173,8 +173,8 @@ values.
   See [requesting joint probabilities](guides/portfolio-tradeoffs.md#request-joint-probabilities).
 - `increment.portfolio.EvidenceCorpus` keeps original experiment results and
   missing entries together. `increment.portfolio.estimate_trial_relationship`
-  uses paired evidence to separate within-experiment sampling noise from the
-  observed association across experiments. See
+  uses jointly captured metrics to separate within-experiment sampling noise
+  from the observed association across experiments. See
   [comparing effects across experiments](guides/portfolio-tradeoffs.md#compare-effects-across-experiments).
 - Additive effects for unadjusted mean outcomes preserve small differences at
   large common offsets by subtracting centered arm summaries before rounding.

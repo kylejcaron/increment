@@ -16376,7 +16376,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/frame.py#L239).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/frame.py#L241).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -16408,7 +16408,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/frame.py#L231).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/frame.py#L233).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -19284,7 +19284,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-<p>Supply at most one FrontierGuardrail, on one of the two objective metrics.</p>
+<p>Supply at most one FrontierGuardrail, on an objective metric.</p>
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -19308,7 +19308,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `reason`
 
-**Registering modules:** `increment.estimation.pareto`
+**Registering modules:** `increment.estimation.pareto`, `increment.estimation.pareto_nd`
 
 <span id="portfolio.frontier.objectives_invalid"></span>
 
@@ -19316,7 +19316,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-<p>Supply two FrontierObjective objects for different metric names.</p>
+<p>Supply at least two FrontierObjective objects for different metric names.</p>
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -19548,7 +19548,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `reason`
 
-**Registering modules:** `increment.estimation.portfolio_joint`, `increment.frame`, `increment.query.portfolio_joint`
+**Registering modules:** `increment.estimation.portfolio_joint`, `increment.estimation.portfolio_joint_nd`, `increment.frame`, `increment.query.portfolio_joint`
 
 <span id="portfolio.joint.payload_sensitive"></span>
 
@@ -19572,7 +19572,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-<p>Choose two different mean outcomes and list any planned arm counts once.</p>
+<p>Choose two or more different mean outcomes, one planning standard error per outcome when provided, and list any planned arm counts once.</p>
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 

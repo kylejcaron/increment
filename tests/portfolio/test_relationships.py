@@ -20,6 +20,7 @@ from increment.portfolio import (
 from tests._unit_boundary import backend_fixture
 from tests.capability_consumers_auxiliary import assert_refusal, assert_support
 from tests.portfolio.test_corpus import _experiment, _registration, _trial_frame
+from tests.portfolio.test_corpus import four_metric_corpus as four_metric_corpus
 
 _EFFECTS = ((-4, -4), (0, -2), (2, -1), (2, 7))
 _METRICS = ("quality", "spend")
@@ -102,6 +103,84 @@ def test_restored_trial_relationship_corrects_both_variances_and_shared_errors(r
     np.testing.assert_allclose(result.true_effect_covariance, [[7, 53 / 6], [53 / 6, 64 / 3]])
     assert result.observed_correlation == pytest.approx(0.6831300510639733)
     assert result.true_effect_correlation == pytest.approx(0.7228467614067249)
+    assert result.observed_correlation_matrix is not None
+    assert result.true_effect_correlation_matrix is not None
+    assert result.observed_correlation_matrix[0][1] == result.observed_correlation
+    assert result.true_effect_correlation_matrix[0][1] == result.true_effect_correlation
+
+
+def test_four_metric_native_round_trip_preserves_reordered_relationships(four_metric_corpus):
+    corpus = EvidenceCorpus.from_json(four_metric_corpus.to_json())
+    metrics = ("traffic", "spend", "quality", "latency")
+    observed = np.array([[32, 0, 0, 12], [0, 8, 2, -6], [0, 2, 2, 0], [12, -6, 0, 18]])
+    # Both B and C contribute one copy of the same within-arm sample scatter.
+    sampling = (2 / 7) * np.array([[2, 0, 0, 1], [0, 2, 1, -1], [0, 1, 1, 0], [1, -1, 0, 2]])
+    for axes in ((0, 1, 2, 3), (3, 0, 1)):
+        coordinates = np.ix_(axes, axes)
+        requested = [metrics[i] for i in axes]
+        result = estimate_trial_relationship(corpus, metrics=requested)
+        assert_support("estimate_trial_relationship", "four_metric_summary", result)
+
+        assert result.metrics == tuple(requested)
+        assert result.experiment_ids == tuple(f"four-axis-{i}" for i in range(5))
+        assert result.unavailable_reason is None
+        np.testing.assert_allclose(result.observed_covariance, observed[coordinates], atol=1e-12)
+        np.testing.assert_allclose(result.sampling_covariance, sampling[coordinates], atol=1e-12)
+        corrected = (observed - sampling)[coordinates]
+        assert result.true_effect_covariance is not None
+        np.testing.assert_allclose(result.true_effect_covariance, corrected, atol=1e-12)
+        for covariance, correlation in (
+            (observed[coordinates], result.observed_correlation_matrix),
+            (corrected, result.true_effect_correlation_matrix),
+        ):
+            assert correlation is not None
+            standard_deviations = np.sqrt(np.diag(covariance))
+            np.testing.assert_allclose(
+                correlation,
+                covariance / np.outer(standard_deviations, standard_deviations),
+                atol=1e-12,
+            )
+        assert result.observed_correlation is None
+        assert result.true_effect_correlation is None
+
+
+@pytest.mark.parametrize("coupling", [0.0, 0.125], ids=["singular", "indefinite"])
+def test_correction_requires_more_than_pairwise_admissibility(four_metric_corpus, coupling):
+    metrics = ("quality", "traffic", "spend")
+    # All pairs of the corrected matrix are PSD. The first two axes are
+    # perfectly correlated, so their covariances with the third must agree.
+    corrected = np.array([[0.25, 0.25, 0], [0.25, 0.25, coupling], [0, coupling, 0.25]])
+    noise = np.eye(3) - corrected
+    points = ([1, 1, 1], [1, -1, -1], [-1, 1, -1], [-1, -1, 1], [0, 0, 0])
+    payload = json.loads(four_metric_corpus.to_json())
+    for trial, point in zip(payload["trials"], points, strict=True):
+        order = trial["paired_metrics"]
+        dims = [len(order) + order.index(metric) for metric in metrics]  # arm B
+        matrix = np.diag(np.diag(trial["covariance"]))
+        matrix[np.ix_(dims, dims)] = noise
+        trial["covariance"] = matrix.tolist()
+        for effect in trial["effects"]:
+            key = effect["identity"]["key"]
+            if key["group_id"] == "B" and key["metric"] in metrics:
+                i = metrics.index(key["metric"])
+                effect["estimate"] = point[i]
+                effect["standard_error"] = float(np.sqrt(noise[i, i]))
+    corpus = EvidenceCorpus.from_json(json.dumps(payload))
+
+    pair = estimate_trial_relationship(corpus, metrics=metrics[:2])
+    assert pair.true_effect_correlation == 1.0
+    result = estimate_trial_relationship(corpus, metrics=metrics)
+    np.testing.assert_array_equal(result.observed_covariance, np.eye(3))
+    np.testing.assert_array_equal(result.observed_correlation_matrix, np.eye(3))
+    np.testing.assert_array_equal(result.sampling_covariance, noise)
+    if coupling:
+        assert result.true_effect_covariance is None
+        assert result.true_effect_correlation_matrix is None
+        assert result.unavailable_reason == "unresolved_true_effect_covariance"
+    else:
+        np.testing.assert_array_equal(result.true_effect_covariance, corrected)
+        np.testing.assert_array_equal(result.true_effect_correlation_matrix, 4 * corrected)
+        assert result.unavailable_reason is None
 
 
 def test_trial_relationship_never_turns_an_unknown_covariance_into_zero(restored_corpus):

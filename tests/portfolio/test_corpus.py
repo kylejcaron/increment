@@ -1,5 +1,6 @@
 """Portable evidence from actual native experiment results."""
 
+import json
 from dataclasses import replace
 from math import sqrt
 
@@ -64,8 +65,69 @@ def _registration(eid, manifest, *, version="catalog-v1", treatment="B", group=N
     )
 
 
-def test_corpus_round_trip_preserves_native_effects_and_an_unrun_trial():
+_FOUR_METRICS = ("quality", "spend", "latency", "traffic")
+_CAPTURE_ORDER = ("latency", "quality", "traffic", "spend")
+
+
+def _mixed_effects(u, v, w, t):
+    return u, u + v, w - v, w + t
+
+
+@pytest.fixture(scope="module")
+def four_metric_corpus():
     from increment.portfolio import EvidenceCorpus, TrialEvidence
+
+    # Centered orthogonal columns with sample variances 2, 6, 12, and 20
+    # after multiplying by 2. Mixing them gives nonzero cross-covariances.
+    trial_shifts = 2 * np.array(
+        [[1, 1, 1, 1], [-1, 1, 1, 1], [0, -2, 1, 1], [0, 0, -3, 1], [0, 0, 0, -4]]
+    )
+    u = np.tile([1, -1], 4)
+    v = np.tile([1, 1, -1, -1], 2)
+    w = np.repeat([1, -1], 4)
+    # The eight unit residuals also have centered orthogonal basis columns.
+    residuals = np.array(_mixed_effects(u, v, w, u * v)).T
+    trials = []
+    for i, shift in enumerate(trial_shifts):
+        eid = f"four-axis-{i}"
+        rows = [
+            (f"{arm}-{unit}", arm, *point)
+            for arm, outcomes in (
+                ("C", residuals),
+                ("A", 2 * residuals),
+                ("B", residuals + _mixed_effects(*shift)),
+            )
+            for unit, point in enumerate(outcomes)
+        ]
+        experiment, reader = from_frame(
+            pd.DataFrame(rows, columns=["unit", "arm", *_FOUR_METRICS]),
+            shape="summary",
+            unit="unit",
+            group="arm",
+            design=Randomized(
+                control_group="C",
+                allocation=dict.fromkeys(("C", "A", "B"), 1),
+                allocation_scheme="independent",
+            ),
+            metrics=dict.fromkeys(_FOUR_METRICS, "mean"),
+            plan=AnalysisPlan(secondaries=list(_FOUR_METRICS)),
+            experiment_id=eid,
+        )
+        order = _CAPTURE_ORDER if i % 2 == 0 else _CAPTURE_ORDER[::-1]
+        with reader:
+            paired = capture_joint(experiment, reader, protocol=JointProtocol(metrics=order))
+        trials.append(
+            TrialEvidence.capture(
+                _registration(eid, paired.run.manifest_hash), paired.run, joint=paired
+            )
+        )
+    return EvidenceCorpus(trials=tuple(trials), selection="outcome_independent")
+
+
+@pytest.mark.integration
+def test_corpus_round_trip_preserves_historical_catalog_link_and_unrun_trial(tmp_path):
+    from increment.portfolio import EvidenceCorpus, JointCapture, TrialEvidence
+    from increment.store import ParquetResultsStore
 
     experiment, reader = _experiment("observed", {"C": (0, 0), "A": (0, -2), "B": (-3, 0)})
     try:
@@ -74,20 +136,45 @@ def test_corpus_round_trip_preserves_native_effects_and_an_unrun_trial():
         )
     finally:
         reader.close()
+    store = ParquetResultsStore(tmp_path / "original-results")
+    original = paired.save(store).run
+    current_catalog = {"observed": "catalog-v1"}
+    archived_version = current_catalog["observed"]
+    archived_locator = (original.experiment_id, original.analysis_spec_hash, original.run_id)
+    archived_manifest = original.manifest_hash
+    current_catalog["observed"] = "catalog-v2"
+
+    handle = store.open_run(*archived_locator)
+    joint = JointCapture.replay(paired.to_payload(), run=handle)
     observed = TrialEvidence.capture(
-        _registration("observed", paired.run.manifest_hash), paired.run, joint=paired
+        _registration("observed", archived_manifest, version=archived_version),
+        handle.run,
+        joint=joint,
     )
     missing = TrialEvidence(
         registration=_registration("missing", None, version=None),
         unavailable_reason="cancelled before readout",
     )
-    replayed = EvidenceCorpus.from_json(
-        EvidenceCorpus(trials=(observed, missing), selection="outcome_independent").to_json()
-    )
+    encoded = EvidenceCorpus(trials=(observed, missing), selection="outcome_independent").to_json()
+    payload = json.loads(encoded)
+    assert payload["version"] == 1
+    replayed = EvidenceCorpus.from_json(encoded)
+    assert replayed.to_json() == encoded
+    payload["version"] = 2
+    with pytest.raises(CodedError) as refused:
+        EvidenceCorpus.from_json(json.dumps(payload))
+    assert refused.value.code == "portfolio.corpus.invalid_evidence"
     assert replayed.trials[0].unavailable_reason == "cancelled before readout"
+    assert replayed.trials[0].registration.definition_version is None
     assert replayed.trials[0].registration.expected_manifest is None
     kept = replayed.trials[1]
     assert kept.registration.definition_version == "catalog-v1"
+    assert kept.registration.expected_manifest == archived_manifest
+    assert (
+        kept.registration.experiment_id,
+        kept.analysis_spec_hash,
+        kept.run_id,
+    ) == archived_locator
     effects = {(e.identity.key.group_id, e.identity.key.metric): e.estimate for e in kept.effects}
     assert effects == pytest.approx(
         {("A", "quality"): 0, ("A", "spend"): -2, ("B", "quality"): -3, ("B", "spend"): 0}
@@ -100,6 +187,54 @@ def test_corpus_round_trip_preserves_native_effects_and_an_unrun_trial():
         kept.covariance,
         [[2, 0.5, 1, 0.25], [0.5, 1, 0.25, 0.5], [1, 0.25, 2, 0.5], [0.25, 0.5, 0.5, 1]],
     )
+
+
+def test_four_metric_corpus_auto_versions_and_refuses_a_v1_header(four_metric_corpus):
+    from increment.portfolio import EvidenceCorpus, TrialEvidence
+
+    unrun = TrialEvidence(
+        registration=_registration("unrun", None),
+        unavailable_reason="cancelled before readout",
+    )
+    corpus = EvidenceCorpus(
+        trials=(*four_metric_corpus.trials, unrun), selection="outcome_independent"
+    )
+    assert corpus.version == 2
+    encoded = corpus.to_json()
+    payload = json.loads(encoded)
+    assert payload["version"] == 2
+    assert EvidenceCorpus.from_json(encoded).to_json() == encoded
+    payload["version"] = 1
+    with pytest.raises(CodedError) as refused:
+        EvidenceCorpus.from_json(json.dumps(payload))
+    assert refused.value.code == "portfolio.corpus.invalid_evidence"
+
+
+@pytest.mark.parametrize("damage", ["missing_coordinate", "mixed_labels", "indefinite"])
+def test_four_metric_archive_checks_the_entire_captured_covariance(four_metric_corpus, damage):
+    from increment.portfolio import EvidenceCorpus
+
+    payload = json.loads(four_metric_corpus.to_json())
+    first = payload["trials"][0]
+    matrix = np.array(first["covariance"])
+    if damage == "missing_coordinate":
+        first["covariance"] = matrix[:-1, :-1].tolist()
+    elif damage == "mixed_labels":
+        first["paired_metrics"][-1] = "unmatched_metric"
+    else:
+        # Damage unselected arm A only. All its pairwise correlations are
+        # admissible; three axes with correlation -3/4 have eigenvalue -1/2.
+        diagonal = np.diag(matrix)
+        matrix = np.diag(diagonal)
+        indices = (0, 2, 3)
+        for i in indices:
+            for j in indices:
+                if i != j:
+                    matrix[i, j] = -0.75 * sqrt(diagonal[i] * diagonal[j])
+        first["covariance"] = matrix.tolist()
+    with pytest.raises(CodedError) as refused:
+        EvidenceCorpus.from_json(json.dumps(payload))
+    assert refused.value.code == "portfolio.corpus.invalid_evidence"
 
 
 def test_corpus_binds_the_archived_run_not_just_the_experiment_name():

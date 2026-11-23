@@ -487,9 +487,9 @@ type UnitRows = IntoDataFrame
 
 @dataclass(frozen=True, slots=True)
 class JointMomentsRequest:
-    """Select two complete, matched assigned outcomes in one whole-window capture."""
+    """Select complete, matched assigned outcomes in one whole-window capture."""
 
-    metrics: tuple[MeanMetric, MeanMetric]
+    metrics: tuple[MeanMetric, ...]
 
 
 @dataclass(frozen=True, slots=True)

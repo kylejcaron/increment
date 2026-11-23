@@ -1,39 +1,39 @@
 # Compare experiment trade-offs
 
-Compare how one or two alternatives changed two metrics relative to the control. Start with the measured differences. Add probabilities only if you recorded both outcomes for the same units and your design matches the combinations below.
+Compare how one or two alternatives changed two or more metrics relative to the control. Start with measured differences. Probabilities need a joint capture and a design that has passed a calibration check.
 
 ## Compare measured trade-offs
 
 Use `observed_frontier` with a completed run. Compare unadjusted mean differences over the same period for all assigned units, without winsorization (capping extreme values). Use a fixed-time analysis of individually randomized units, not clusters or a switchback experiment. Runs from definitions, unit-day artifacts, unit summaries, unit panels, and saved moments can supply this comparison.
 
-Choose which direction is better for each metric before looking at the results. You can set one limit, called a guardrail, on the change in either metric. For example, a latency limit of −3 ms accepts changes of −3 ms or lower. Among options that meet the limit, an option is unbeaten if no other option is at least as good on both metrics and better on one.
+Choose which direction is better for each metric before looking at the results. You can set one limit, called a guardrail, on the change in one objective. For example, a latency limit of −3 ms accepts changes of −3 ms or lower. Among options that meet the limit, an option is unbeaten if no other option is at least as good on every objective and better on at least one.
 
 If an estimate covers only units with recorded outcomes, the report shows it but won't use it to judge all assigned units unless the counts match in both arms. If a missing value prevents a comparison, the affected status is `None`, not `False`. See the point's `reason` or `population` for details.
 
 ## Request joint probabilities
 
 Use `capture_joint` with `from_definitions` or `from_frame(shape="summary")`.
-Declare independent assignment. Both outcomes must be recorded for every
-assigned unit over the same period. If your registration names other decision
-metrics, declare a separate analysis for these two rather than dropping those
-decisions. Saved moments may contain both means, but don't show how the two
-outcomes varied together on the same units.
+Declare independent assignment. Every requested outcome must be recorded for
+every assigned unit over the same period. If your registration names other
+decision metrics, declare a separate analysis rather than dropping those
+decisions. Separate means and standard errors don't show how the outcomes
+varied together on the same units.
 
 Record `planned_counts` by arm, with at least 200 planned units in each arm.
 Set `approximately_normal=True` only if a joint normal model with similar
 outcome variability across arms is reasonable. The planned and observed
 control-to-alternative size ratios must match.
 
-Each alternative must have exactly **200 or 1,000 observed units**. The
-control must have the same number or four times as many.
+For **two objectives**, each alternative must have exactly **200 or 1,000
+observed units**. The control must have the same number or four times as many.
 
 - **No limit:** one or two alternatives. With 800 units in control and 200
   per alternative, the experiment must have only one alternative.
 - **Zero limit (no worsening):** the experiment must have one alternative.
 - **Any other limit:** the report doesn't give probabilities.
 
-Choose the limit before reading the effects. The forecast accounts for both
-outcomes coming from the same units and for alternatives sharing one control.
+Choose the limit before reading the effects. The forecast accounts for
+outcomes measured together and for alternatives sharing one control.
 
 ### Run a forecast
 
@@ -154,15 +154,20 @@ version and manifest for each run. Use the same `independence_group` for
 experiments whose estimates may share sampling error. The estimator refuses
 to count them as independent.
 
-`estimate_trial_relationship` compares two additive mean effects across
-independent experiments with matching metric definitions, interventions,
-populations, and observation windows. It subtracts the average sampling
-covariance from the covariance of the observed estimates. That matters
-because two estimates from the same units can move together even when their
-true effects don't. This is a descriptive estimate, not evidence that changing
-one metric causes or predicts a change in the other.
-It requires at least three comparable experiments, but more may be needed
-for a precise estimate.
+`estimate_trial_relationship` compares two or more additive mean effects
+across independent experiments with matching metric definitions, interventions,
+populations, and observation windows. It subtracts average sampling
+covariance from the covariance of observed estimates. This matters because
+estimates from the same units can move together even when their true effects
+don't. The result describes association; it doesn't show that changing one
+metric causes or predicts a change in another.
+
+The rows and columns of each matrix follow `relationship.metrics`. You can
+request a subset of jointly captured metrics in a new order, but can't
+combine separate pairwise captures. Supply at least three comparable
+experiments. If there is sampling noise in every direction, the correction
+needs more experiments than metrics to yield a usable matrix. A precise
+estimate may require more.
 
 This example captures four independently assigned experiments on synthetic
 data. The experiment roster and the comparison with `express` are fixed
@@ -181,9 +186,9 @@ from increment.portfolio import (
     estimate_trial_relationship,
 )
 
-metrics = ("spend", "latency")
+metrics = ("spend", "latency", "sessions")
 trials = []
-for i, (spend, latency) in enumerate([(-4, 4), (0, 2), (2, 1), (2, -7)]):
+for i, (spend, latency, sessions) in enumerate([(-4, 4, 2), (0, 2, -2), (2, 1, 2), (2, -7, -2)]):
     trial_id = f"checkout-{i}"
     units = pd.DataFrame(
         {
@@ -191,6 +196,7 @@ for i, (spend, latency) in enumerate([(-4, 4), (0, 2), (2, 1), (2, -7)]):
             "arm": ["current"] * 4 + ["express"] * 4,
             "spend": [-1, -1, 1, 1] + [spend - 1, spend - 1, spend + 1, spend + 1],
             "latency": [-1, 1, -1, 1] + [latency - 1, latency + 1, latency - 1, latency + 1],
+            "sessions": [-1, 1, 1, -1] + [sessions - 1, sessions + 1, sessions + 1, sessions - 1],
         }
     )
     experiment, reader = from_frame(
@@ -224,9 +230,9 @@ for i, (spend, latency) in enumerate([(-4, 4), (0, 2), (2, 1), (2, -7)]):
 archive = EvidenceCorpus(trials=tuple(trials), selection="outcome_independent")
 restored = EvidenceCorpus.from_json(archive.to_json())
 relationship = estimate_trial_relationship(restored, metrics=metrics)
-assert relationship.observed_correlation < 0
-assert relationship.true_effect_correlation is not None
-assert relationship.true_effect_correlation < 0
+assert relationship.metrics == metrics
+assert relationship.true_effect_correlation_matrix is not None
+assert relationship.true_effect_correlation_matrix[0][1] < 0
 ```
 
 For an experiment that never ran, keep the registration in a `TrialEvidence`
@@ -236,8 +242,13 @@ instead of dropping trials. Separate standard errors can't recover the
 sampling covariance. Pairing must come from the original `capture_joint`
 run on a summary frame or warehouse definitions. If the correction leaves
 no variation in one metric or produces an invalid covariance, the result
-keeps the observed estimates and returns `None` for the corrected correlation.
+keeps the observed estimates and returns `None` for the corrected matrix.
 
-In production, use the manifest and definition version from your trusted
-archive, not from a new run. `from_json` checks the record's structure, not
-who produced it. Protect the file like the original outcomes.
+Use your organization's historical catalog or archive to find the original
+experiment ID, definition version, analysis spec hash, run ID, and expected
+manifest. Open that saved run and pass its archived definition version and
+expected manifest to `TrialRegistration`. `TrialEvidence.capture` checks the run's
+manifest; it relies on your archive to supply the matching definition
+version. Don't use today's catalog row to fill a missing historical link.
+`from_json` checks a corpus's structure, not who produced it. Protect the
+file like the original outcomes.
