@@ -44,6 +44,7 @@ _END = datetime(2025, 2, 15, tzinfo=UTC)
 _CUTOFF = datetime(2025, 5, 2, tzinfo=UTC)
 _CONFIG = DashboardConfig(expected_allocation={"control": 0.5, "treatment": 0.5})
 _GENERATION = "storefront-2025-05-02"
+_PAIR_FEEDS = ("roster", "decisions", "deliveries", "outcomes")
 _ASSIGNMENT_LEDGER = """
     assignment_ledger:
       sql: SELECT * FROM analytics.assignments
@@ -647,7 +648,6 @@ def _archive_joint_pairs(con):
 
 
 def _read_joint_pairs(con, catalog, capture):
-    from increment._overlap_evidence import FEED_ROLES
     from increment.overlap import (
         OverlapCapture,
         OverlapClaim,
@@ -672,7 +672,7 @@ def _read_joint_pairs(con, catalog, capture):
         arm_draw_id="storefront",
         layer=None,
     )
-    tables = {role: con.table(role, database=(catalog, "analytics")) for role in FEED_ROLES}
+    tables = {role: con.table(role, database=(catalog, "analytics")) for role in _PAIR_FEEDS}
     evidence = {}
     for candidate in capture.plan.candidates:
         name = candidate.entry.identity.experiment_id
@@ -725,7 +725,7 @@ def _read_joint_pairs(con, catalog, capture):
                     covered_from=_START if role == "outcomes" else _ENTRY,
                     complete_through=_END,
                 )
-                for role in FEED_ROLES
+                for role in _PAIR_FEEDS
             ),
         )
         bound = bind_overlap_warehouse(plan, capture=declaration, **tables)
