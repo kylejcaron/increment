@@ -99,6 +99,7 @@ program = [
   "increment.portfolio.corpus",
   "increment.portfolio.joint",
   "increment.portfolio.online_testing",
+  "increment.portfolio.program_report",
   "increment.portfolio.relationships",
   "increment.store*",
 ]

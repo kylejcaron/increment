@@ -1,0 +1,317 @@
+"""Program reports retain the original ledger and saved sampling evidence."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from math import sqrt
+from typing import TYPE_CHECKING, Literal
+
+import pyarrow as pa
+import pytest
+
+from increment import AnalysisPlan, Randomized, from_frame, run
+from increment.errors import CodedError
+from increment.portfolio import (
+    DeploymentEvent,
+    EvidenceCorpus,
+    ExperimentStop,
+    PortfolioExperiment,
+    ProgramReport,
+    ReplicationComparison,
+    TerminalDecision,
+    TrialAvailability,
+    TrialEvidence,
+    TrialRegistration,
+    summarize_program,
+)
+from increment.store import ParquetResultsStore, Run
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+_DAY = timedelta(days=1)
+_REGISTERED = datetime(2025, 1, 1, tzinfo=UTC)
+_T_975_DF_2 = 4.302652729749464
+
+
+def _saved(store: ParquetResultsStore, eid: str, effect: float, se: float) -> Run:
+    # Two units per arm, equal arm variances; Welch has exactly two degrees of freedom.
+    spread = se / sqrt(2)
+    frame = pa.table(
+        {
+            "unit": ["c0", "c1", "t0", "t1"],
+            "arm": ["control", "control", "treatment", "treatment"],
+            "orders": [10 - spread, 10 + spread, 10 + effect - spread, 10 + effect + spread],
+        }
+    )
+    experiment, reader = from_frame(
+        frame,
+        shape="summary",
+        unit="unit",
+        group="arm",
+        design=Randomized(
+            control_group="control",
+            allocation={"control": 0.5, "treatment": 0.5},
+            allocation_scheme="independent",
+        ),
+        metrics={"orders": "mean"},
+        plan=AnalysisPlan(primary="orders"),
+        experiment_id=eid,
+    )
+    with reader:
+        saved = run(experiment, reader, run_id="terminal", results_store=store).run
+    assert isinstance(saved, Run)
+    return store.open_run(eid, saved.analysis_spec_hash, "terminal").run
+
+
+def _trial(eid: str, saved: Run | None = None, *, group: str | None = None) -> TrialEvidence:
+    registration = TrialRegistration(
+        experiment_id=eid,
+        expected_manifest=saved.manifest_hash if saved is not None else None,
+        definition_version="v1",
+        intervention_class="checkout",
+        population="customers",
+        observation_window="seven days",
+        independence_group=group or eid,
+        control="control",
+        treatment="treatment",
+    )
+    if saved is None:
+        return TrialEvidence(registration=registration, unavailable_reason="assignment cancelled")
+    return TrialEvidence.capture(registration, saved)
+
+
+def _experiment(
+    eid: str, *, outcome: Literal["win", "loss"] | None = None, stopped: bool = False
+) -> PortfolioExperiment:
+    registered = _REGISTERED + (_DAY if outcome == "loss" else timedelta())
+    observed = registered + _DAY * 2
+    return PortfolioExperiment(
+        experiment_id=eid,
+        intervention_class="checkout",
+        registered_at=registered,
+        registration_available_at=registered,
+        rule_id="checkout-rule",
+        rule_version="1",
+        decisions=()
+        if outcome is None
+        else (
+            TerminalDecision(
+                outcome=outcome,
+                occurred_at=observed,
+                available_at=observed,
+                rule_id="checkout-rule",
+                rule_version="1",
+            ),
+        ),
+        stops=()
+        if not stopped
+        else (ExperimentStop(occurred_at=observed, available_at=observed, reason="cancelled"),),
+        deployments=()
+        if outcome != "win"
+        else (DeploymentEvent(occurred_at=observed, available_at=observed, launched=True),),
+    )
+
+
+def _archive(saved: Run) -> TrialAvailability:
+    return TrialAvailability(
+        experiment_id=saved.experiment_id,
+        run=saved,
+        manifest_hash=saved.manifest_hash,
+        pinned_at=saved.committed_at,
+        available_at=saved.committed_at + _DAY,
+    )
+
+
+@pytest.mark.integration
+def test_saved_welch_sidecar_keeps_point_sign_but_not_established_direction(tmp_path: Path) -> None:
+    store = ParquetResultsStore(tmp_path)
+    saved = _saved(store, "checkout", 3, 1.4)
+    trial = _trial("checkout", saved)
+    opened = store.open_run("checkout", saved.analysis_spec_hash, "terminal").run
+
+    report = summarize_program(
+        [_experiment("checkout", outcome="win")],
+        EvidenceCorpus(trials=(trial,), selection="outcome_independent"),
+        cutoff=opened.committed_at + 2 * _DAY,
+        archives=[_archive(opened)],
+        metric="orders",
+    )
+    (row,) = report.rows
+    assert row.status == "observed"
+    assert (row.estimate, row.standard_error) == pytest.approx((3, 1.4))
+    assert 3 - 1.96 * 1.4 > 0
+    assert (row.lower, row.upper) == pytest.approx((3 - _T_975_DF_2 * 1.4, 3 + _T_975_DF_2 * 1.4))
+    assert row.interval_width == pytest.approx(2 * _T_975_DF_2 * 1.4)
+    assert row.confidence_level == pytest.approx(0.95)
+    assert (row.reference, row.degrees_of_freedom) == ("t", pytest.approx(2))
+    assert row.family is not None and row.family.complete
+    assert (report.n_qualified_inference, report.n_with_covariance) == (1, 0)
+    assert row.point_sign == "positive"
+    assert row.direction == "inconclusive"
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(("width", "shared"), [(0.2, False), (3.0, True)])
+def test_identical_decisions_do_not_imply_equal_precision_or_independent_reversal(
+    tmp_path: Path, width: float, shared: bool
+) -> None:
+    store = ParquetResultsStore(tmp_path)
+    ids = ("win", "loss", "stopped", "missing")
+    roster = (
+        _experiment(ids[0], outcome="win"),
+        _experiment(ids[1], outcome="loss"),
+        _experiment(ids[2], stopped=True),
+        _experiment(ids[3]),
+    )
+    saved = [
+        _saved(store, eid, effect, width / _T_975_DF_2)
+        for eid, effect in zip(ids[:2], (2, -1), strict=True)
+    ]
+    trials = tuple(_trial(r.experiment_id, r, group="reused" if shared else None) for r in saved)
+    corpus = EvidenceCorpus(trials=(*trials, _trial(ids[2])), selection="outcome_independent")
+    archives = tuple(_archive(r) for r in saved)
+    cutoff = max(a.available_at for a in archives) + _DAY
+
+    def summarize(
+        *replications: ReplicationComparison, source: EvidenceCorpus = corpus
+    ) -> ProgramReport:
+        return summarize_program(
+            roster,
+            source,
+            cutoff=cutoff,
+            archives=archives,
+            metric="orders",
+            replications=replications,
+        )
+
+    report = summarize()
+    decisions = report.decisions
+    assert (
+        decisions.n_eligible,
+        decisions.n_win,
+        decisions.n_loss,
+        decisions.n_stopped,
+        decisions.n_missing,
+    ) == (4, 1, 1, 1, 1)
+    assert decisions.n_launched == 1
+    assert (report.n_observed, report.n_missing_evidence, report.n_invalid_evidence) == (2, 2, 0)
+    rows = {r.experiment_id: r for r in report.rows}
+    original, replication = rows[ids[0]], rows[ids[1]]
+    assert [original.interval_width, replication.interval_width] == pytest.approx([2 * width] * 2)
+    assert (original.direction, replication.direction) == (
+        ("inconclusive", "inconclusive") if shared else ("positive", "negative")
+    )
+    assert report.has_independent_opposite_directions is not shared
+    assert report.shared_independence_groups == (("reused",) if shared else ())
+    assert rows[ids[2]].reason == "assignment cancelled"
+    assert rows[ids[3]].estimate is None and rows[ids[3]].status == "missing"
+    assert report.replication_status == "no_prior_declaration"
+    assert original.identity is not None and replication.identity is not None
+    comparison = ReplicationComparison(
+        original_experiment_id=original.experiment_id,
+        original_cell_hash=original.identity.hash(),
+        replication_experiment_id=replication.experiment_id,
+        replication_cell_hash=replication.identity.hash(),
+        expected_sign="positive",
+        available_at=_REGISTERED,
+    )
+    (declared,) = summarize(comparison).replications
+    assert declared.status == ("shared_group" if shared else "reversed")
+    assert (declared.original.interval_width, declared.replication.interval_width) == pytest.approx(
+        (2 * width, 2 * width)
+    )
+    if shared:
+        independent = _trial(saved[1].experiment_id, saved[1])
+        source = EvidenceCorpus(
+            trials=(trials[0], independent, _trial(ids[2])), selection="outcome_independent"
+        )
+        (sign_change,) = summarize(comparison, source=source).replications
+        assert sign_change.status == "sign_change_only"
+    else:
+        late = replace(comparison, available_at=roster[1].registered_at)
+        assert summarize(late).replication_status == "no_prior_declaration"
+        (wrong_sign,) = summarize(replace(comparison, expected_sign="negative")).replications
+        assert wrong_sign.status == "original_not_in_expected_direction"
+        wrong_pin = replace(comparison, original_cell_hash=replication.identity.hash())
+        (wrong_cell,) = summarize(wrong_pin).replications
+        assert wrong_cell.status == "source_mismatch"
+        changed_window = trials[1].registration.model_copy(
+            update={"observation_window": "two days"}
+        )
+        source = EvidenceCorpus(
+            trials=(trials[0], trials[1].model_copy(update={"registration": changed_window})),
+            selection="outcome_independent",
+        )
+        not_comparable = summarize(comparison, source=source)
+        assert not not_comparable.has_independent_opposite_directions
+        assert not_comparable.replications[0].status == "not_comparable"
+
+
+@pytest.mark.integration
+def test_archive_pin_and_first_availability_are_both_needed_at_cutoff(tmp_path: Path) -> None:
+    opened = _saved(ParquetResultsStore(tmp_path), "later", 2, 0.1)
+    roster = [_experiment("later", outcome="win")]
+    corpus = EvidenceCorpus(trials=(_trial("later", opened),), selection="outcome_independent")
+    archive = _archive(opened)
+    cutoff = archive.available_at + _DAY
+    missing = TrialAvailability(
+        experiment_id="later",
+        available_at=archive.available_at,
+        unavailable_reason="awaiting export",
+    )
+
+    def summarize(*archives: TrialAvailability, as_of: datetime = cutoff) -> ProgramReport:
+        return summarize_program(roster, corpus, cutoff=as_of, archives=archives, metric="orders")
+
+    before = summarize(missing)
+    assert before.rows[0].reason == "awaiting export"
+    for late in (
+        replace(archive, pinned_at=cutoff),
+        replace(archive, available_at=cutoff + _DAY),
+    ):
+        assert summarize(missing, late) == before
+        assert summarize(late, as_of=cutoff + 2 * _DAY).rows[0].direction == "positive"
+
+
+@pytest.mark.integration
+def test_duplicate_visible_archives_and_substituted_manifests_refuse(tmp_path: Path) -> None:
+    opened = _saved(ParquetResultsStore(tmp_path), "duplicate", 2, 0.1)
+    archive = _archive(opened)
+    roster = [_experiment("duplicate", outcome="win")]
+    trial = _trial("duplicate", opened)
+
+    def summarize(*archives: TrialAvailability, evidence: TrialEvidence = trial) -> ProgramReport:
+        return summarize_program(
+            roster,
+            EvidenceCorpus(trials=(evidence,), selection="outcome_independent"),
+            cutoff=archive.available_at + _DAY,
+            archives=archives,
+            metric="orders",
+        )
+
+    with pytest.raises(CodedError) as duplicate:
+        summarize(archive, archive)
+    assert duplicate.value.code == "portfolio.program.duplicate_archive"
+    with pytest.raises(CodedError) as stale:
+        summarize(replace(archive, manifest_hash="sha256:" + "0" * 64))
+    assert stale.value.code == "portfolio.corpus.run_mismatch"
+    assert stale.value.context["experiment_id"] == "duplicate"
+
+    (original,) = trial.effects
+    other_identity = original.identity.model_copy(update={"method_config_hash": "other"})
+    other = original.model_copy(update={"identity": other_identity})
+    ambiguous = TrialEvidence.model_validate(
+        {
+            **trial.model_dump(),
+            "effects": (original, other),
+            "cell_scope_hashes": (
+                *trial.cell_scope_hashes,
+                (other.identity.hash(), trial.analysis_spec_hash),
+            ),
+        }
+    )
+    with pytest.raises(CodedError) as cell:
+        summarize(archive, evidence=ambiguous)
+    assert cell.value.code == "portfolio.program.ambiguous_cell"

@@ -10,6 +10,7 @@ append: Value appended to a sequential checkpoint.
 ard: Target value used by conditional-effect analysis.
 arm: Label identifying an assignment arm.
 arm_order: Ordered assignment arms associated with a fitted adjustment.
+archives: Independently pinned results and their availability records.
 audience: Amount of detail to include when rendering result qualifications.
 as_of: Look or time at which to evaluate results.
 assigned_at: Column containing when each unit was assigned.
@@ -32,6 +33,8 @@ completion_policy: Whether to apply the as-of completion rule.
 con: Warehouse backend connection.
 context: Structured context associated with a request or refusal.
 contrast_references: Per-metric switchback contrast reference values.
+corpus: Original experiment evidence and registered trial roster.
+cutoff: Date and time at which to reconstruct the program record.
 control: Label identifying the control arm.
 cost_per_treated: Cost assigned to each treated unit.
 counts: Observed counts by arm.
@@ -58,6 +61,7 @@ fit: Fitted adjustment evidence used to improve treatment-effect precision.
 encouragement_uptake: Uptake declaration for an encouragement study.
 envelope: Declared design envelope for planning.
 estimands: Requested causal estimands.
+experiments: Registered experiments for the program report.
 estimate: One estimate row to evaluate.
 estimates: Previously computed estimate rows.
 expected: Expected counts or values used for comparison.
@@ -116,6 +120,7 @@ records: Sequential observation records.
 ref: Artifact reference.
 reference: Reference policy or reference values.
 refresh_of: Generation that a refreshed artifact replaces.
+replications: Comparisons that were declared before the replication experiment.
 registration: Sequential model and data contract registered before outcomes are read.
 relative_lift: Relative effect used for sample-size planning.
 request: Portable request describing desired evidence.

@@ -166,6 +166,9 @@ values.
 - [Replay online discoveries](guides/replay-online-decisions.md) for a fixed
   registered program using original, independently retained e-values. This
   audits the recorded decisions; it does not generate evidence or launch tests.
+- [Compare original experiment results with program decisions](guides/learn-across-experiments.md)
+  using `increment.portfolio.summarize_program`. Compare original intervals
+  and retain missing results without turning win counts into causal impact.
 
 - `increment.portfolio.summarize_decisions` counts declared winners among all
   eligible and among completed experiments at a chosen cutoff. It reports

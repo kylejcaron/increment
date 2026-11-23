@@ -318,13 +318,18 @@ OnlineTestingReplay: Read the discoveries recorded by a reporting time.
 OnlineTestingRow: Read the threshold and outcome recorded for one test.
 OnlineTestingSlot: Register a comparison, evidence procedure and analysis date.
 PortfolioExperiment: Declare one experiment in the eligible roster.
+ProgramEvidenceRow: Read the original sampling interval or why it is unavailable for one trial.
+ProgramReport: Compare decision history and original estimates at one date without pooling effects.
 RegisteredLaunch: Record when one preregistered test launched in the append log.
 ReplayReport: Read recommendation changes and unavailable comparisons for the full roster.
 ReplayRow: Read one experiment's recommendation under both cutoffs.
+ReplicationComparison: Pin an original finding and a planned replication before the next trial.
+ReplicationResult: Read whether the original direction reversed in the planned replication.
 ShipEvidence: Record the original score, guardrail results, and recommendation.
 ShipRule: Declare the score cutoff for recommending shipment.
 TerminalDecision: Record the experiment's final declaration under its registered rule.
 TerminalEValue: Record the one fixed-cut e-value and when it entered the log.
+TrialAvailability: Record when an original saved run and separate manifest pin became available.
 TrialEffect: Read a native additive estimate, sampling error, or missing reason.
 TrialEvidence: Bind one saved run and its optional paired results to a registration.
 TrialRegistration: Register a trial comparison and the version archived with its run.
@@ -337,6 +342,7 @@ measure_impact: Measure a fixed-horizon difference between assigned groups.
 observed_frontier: Compare measured trade-offs across two or more metrics from one run.
 replay_online_discoveries: Verify discoveries against the original launch and fixed-cut evidence records.
 summarize_decisions: Count declared winners and actual launches by a date.
+summarize_program: Relate experiment decisions to comparable original sampling evidence at a cutoff.
 
 [increment.power]
 SwitchbackBaseline: Supply switchback planning variance and correlation assumptions.

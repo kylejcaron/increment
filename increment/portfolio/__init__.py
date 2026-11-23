@@ -47,6 +47,14 @@ from increment.portfolio.program_impact import (
     ImpactReport,
     measure_impact,
 )
+from increment.portfolio.program_report import (
+    ProgramEvidenceRow,
+    ProgramReport,
+    ReplicationComparison,
+    ReplicationResult,
+    TrialAvailability,
+    summarize_program,
+)
 from increment.portfolio.relationships import TrialRelationship, estimate_trial_relationship
 
 __all__ = [
@@ -75,13 +83,18 @@ __all__ = [
     "OnlineTestingRow",
     "OnlineTestingSlot",
     "PortfolioExperiment",
+    "ProgramEvidenceRow",
+    "ProgramReport",
     "RegisteredLaunch",
     "ReplayReport",
     "ReplayRow",
+    "ReplicationComparison",
+    "ReplicationResult",
     "ShipEvidence",
     "ShipRule",
     "TerminalDecision",
     "TerminalEValue",
+    "TrialAvailability",
     "TrialEffect",
     "TrialEvidence",
     "TrialRegistration",
@@ -94,4 +107,5 @@ __all__ = [
     "observed_frontier",
     "replay_online_discoveries",
     "summarize_decisions",
+    "summarize_program",
 ]
