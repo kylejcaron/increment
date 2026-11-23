@@ -85,9 +85,11 @@ def interaction_tables(
     metric_key: str,
     theme: DashboardTheme = MIDNIGHT,
     relative: bool = False,
+    neutral: bool = False,
 ) -> InteractionTables:
     """Render the selected metric without refitting or changing the scan family."""
     metric = {item.name: item for item in scan.plan.metrics}[metric_key]
+    better = None if neutral else metric.better
     rows = (
         _relative_interaction_rows(scan, metric_key)
         if relative
@@ -142,7 +144,7 @@ def interaction_tables(
                 pair_id,
                 _pair_button(entry, pair_id, repeated=names[entry.display_name] > 1),
                 status,
-                _effect_tone(direct, metric.better),
+                _effect_tone(direct, better),
                 suffix=change_suffix,
             )
         )
@@ -153,8 +155,8 @@ def interaction_tables(
                 label=f'<span data-inc-contrast="{row.key.contrast}">{label}</span>',
                 status=status
                 if row is direct
-                else _status(row, detail, (*row.reasons, *detail.reasons), better=metric.better),
-                tone=_effect_tone(row, metric.better),
+                else _status(row, detail, (*row.reasons, *detail.reasons), better=better),
+                tone=_effect_tone(row, better),
                 suffix=change_suffix if row is direct else effect_suffix,
             )
             for row, label in zip(group, labels, strict=True)
@@ -258,17 +260,17 @@ def _reason_text(reason: ScanReason, detail: PairDetail, *, locate: bool = False
     return message
 
 
-def _effect_tone(row: ScanRow, better: str) -> InteractionTone:
+def _effect_tone(row: ScanRow, better: str | None) -> InteractionTone:
     if row.decision != "detected":
         return "neutral"
-    if row.key.contrast == "interaction":
+    if row.key.contrast == "interaction" or better is None:
         return "detected"
     rises = row.lower is not None and row.lower > 0
     return "favorable" if rises == (better == "higher") else "unfavorable"
 
 
 def _status(
-    row: ScanRow, detail: PairDetail, reasons: tuple[ScanReason, ...], *, better: str = ""
+    row: ScanRow, detail: PairDetail, reasons: tuple[ScanReason, ...], *, better: str | None = None
 ) -> str:
     if row.availability in ("unavailable", "fitted_small"):
         label = (
@@ -290,6 +292,8 @@ def _status(
                 if row.lower is not None and row.lower > 0
                 else "Lower with other on"
             )
+        if better is None:
+            return "Increase detected" if row.lower > 0 else "Decrease detected"
         return "Favorable" if _effect_tone(row, better) == "favorable" else "Unfavorable"
     if row.decision == "none_detected":
         return "None detected"

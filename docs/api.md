@@ -79,6 +79,12 @@ scan for the focal experiment's dashboard:
    the window, cutoff, and family error budget. Set each metric's
    `definition_sha256` with `interaction_metric_sha256` on its metric
    declaration from `increment.load_definitions`.
+   If the saved metric says higher or lower is better, use the corresponding
+   `OverlapMetric.better`. For a neutral metric the dashboard shows direction
+   without judging it. Save the plan ID before inspecting outcomes.
+   Changing the metric list creates a different family; it does not rerun
+   the same test. To show fewer metrics, filter what the dashboard displays
+   without rebuilding the scan.
 3. At the fixed cutoff, call `capture_interaction_scan` with the frozen plan,
    the independent `ObservedInventory` from the same source (or `None` when
    not captured), and `evidence_by_study`, a mapping from study ID to original
@@ -86,13 +92,22 @@ scan for the focal experiment's dashboard:
    tables, or restore the evidence with
    `OverlapEvidence.from_json(payload, expected_sha256=...)`. Missing pair
    inputs remain visible as unavailable.
+   Current pair evidence requires the original registered pair plan, including
+   its primary claim. Do not write a claim after the fact to make an archive
+   usable. Leave a pair unavailable if that original record is missing.
 4. Publish the original inputs in one immutable DuckDB file. Before
    checkpointing, add one native row to `main.increment_interaction_generation`
    with `version = 1` and a `generation_id` unique to that publication.
    Publish a separate `SourceGenerationManifest` from the archive owner's
    input mapping: the inventory source ID, generation ID, file SHA-256,
-   cutoff, frozen `plan.plan_id` and focal `experiment.hash()`. Use
-   `interaction_duckdb_fact` on each qualified focal table for
+   cutoff, frozen `plan.plan_id` and focal `experiment.hash()`.
+   Record the archive owner's `observed_inventory.roster_sha256` as
+   `observed_inventory_sha256`. This includes the entries and their coverage,
+   not their display names. The hash checks what was published; it does not
+   prove the source recorded every experiment. For an older manifest, publish
+   that hash from the original archive or pass `observed_inventory=None`
+   and report coverage as unknown.
+   Use `interaction_duckdb_fact` on each qualified focal table for
    `focal_assignments`, `focal_exposures` if exposures use a separate table,
    and the `(metric name, SourceFact)` entries in `focal_outcomes`. Record each
    original pair input as a `StudyFeedFact`:
@@ -109,8 +124,9 @@ scan for the focal experiment's dashboard:
    to save the prepared dashboard without an open connection.
 
 Use `analyze_interaction_scan(capture)` for standalone exploratory inference
-without dashboard binding. It does not return the verified attachment
-required by `prepare_dashboard`. See the
+without dashboard binding. It assumes the family was fixed before inspecting
+outcomes and cannot independently verify inventory completeness. It does not
+return the verified attachment required by `prepare_dashboard`. See the
 [offline example](guides/dashboard.md#check-for-interactions-with-other-experiments).
 
 #### Register comparisons of three to five experiments

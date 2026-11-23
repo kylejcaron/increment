@@ -317,12 +317,12 @@ def _interaction_payload(
         "partial": "The experiment list is incomplete or changed. No adjusted intervals or detections are reported.",
         "not_captured": "The experiment list was not verified. No adjusted intervals or detections are reported.",
     }[scan.coverage]
-    selected = [
-        metric.name
+    selected = {
+        metric.name: metric
         for metric in all_metrics(snapshot)
         if dashboard_interaction_scan(snapshot, metric=metric.name, population=population)
         is not None
-    ]
+    }
     family = scan.plan.family_size
     explanation = (
         f"Bonferroni shares the error budget across all {family} planned comparisons, including "
@@ -372,10 +372,13 @@ def _interaction_payload(
     )
     alert = None
     metric_packets = {}
-    for metric in selected:
-        fragments = interaction_tables(scan, metric_key=metric, theme=snapshot.config.theme)
+    for metric, definition in selected.items():
+        neutral = definition.declared_preferred_direction == "neutral"
+        fragments = interaction_tables(
+            scan, metric_key=metric, theme=snapshot.config.theme, neutral=neutral
+        )
         relative = interaction_tables(
-            scan, metric_key=metric, theme=snapshot.config.theme, relative=True
+            scan, metric_key=metric, theme=snapshot.config.theme, relative=True, neutral=neutral
         )
         if alert_row is not None and alert_row.key.metric == metric:
             pair_id = alert_row.key.pair.pair_id

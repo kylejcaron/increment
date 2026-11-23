@@ -6,7 +6,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from hashlib import file_digest, sha256
-from math import isfinite
+from math import isfinite, ulp
 from pathlib import Path
 from string import ascii_lowercase, ascii_uppercase
 from typing import TYPE_CHECKING, Any, NoReturn, cast
@@ -493,10 +493,58 @@ def interaction_focal_facts(source: Any, plan: InteractionScanPlan) -> FocalSour
     )
 
 
+def _verified_joint_assignments(
+    roster: ir.Table, decisions: ir.Table, plan: OverlapPlan
+) -> ir.Table:
+    """Restrict already verified pair tables to their analysis population."""
+    spine = _with_gates(_decisions_spine(roster, decisions, plan), plan)
+    return _joint_assignments(spine)
+
+
+def _native_focal_assignments(source: Any, plan: OverlapPlan) -> ir.Table:
+    ledger = source._experiment.assignment_ledger
+    if ledger is None:
+        exposure = source._build_exposure_events_table()
+        native = exposure.select(unit_id="unit_id", focal_arm="group_id", recorded_at="ts")
+    else:
+        ledger_rows = source._session.source_sql(ledger.sql)
+        roles = ledger.roles
+        names = tuple(roles.get(role) for role in ("experiment", "unit", "arm", "allocated_at"))
+        if any(name is None or name not in ledger_rows.columns for name in names):
+            refuse(SCAN_INVALID, field="source", reason="focal_assignments_not_comparable")
+        scoped = ledger_rows.filter(ledger_rows[roles["experiment"]] == source._experiment.name)
+        native = scoped.select(
+            unit_id=roles["unit"], focal_arm=roles["arm"], recorded_at=roles["allocated_at"]
+        )
+    native = native.mutate(
+        unit_id=native.unit_id.cast("string"), focal_arm=native.focal_arm.cast("string")
+    )
+    return native.filter(native.recorded_at >= plan.entry_open, native.recorded_at < plan.end)
+
+
+def _check_focal_pair_assignments(
+    source: Any, roster: ir.Table, decisions: ir.Table, plan: OverlapPlan, focal: ExperimentIdentity
+) -> None:
+    prefix = "a" if (plan.a.target, plan.a.experiment, plan.a.revision) == focal.sort_key else "b"
+    target = _verified_joint_assignments(roster, decisions, plan)
+    archived = target.select("unit_id", arm=f"{prefix}_arm", decided_at=f"{prefix}_decided_at")
+    native = _native_focal_assignments(source, plan)
+    # A report can include accounts outside this pair, and a pair's participants
+    # may never be exposed. Contradictory records, not absent records, are evidence.
+    matches = archived.inner_join(native, "unit_id")
+    contrary = matches.filter(
+        matches.recorded_at >= matches.decided_at, matches.arm != matches.focal_arm
+    )
+    backend = source._session.con
+    if _query(backend.con, backend, contrary.select(found=ibis.literal(True)).limit(1)):
+        refuse(SCAN_INVALID, field="pair_sources", reason="focal_pair_assignment_mismatch")
+
+
 def interaction_pair_facts(
     source: Any,
     evidence: OverlapEvidence,
     tables: Mapping[str, tuple[str, str, str]],
+    focal: ExperimentIdentity,
 ) -> tuple[StudyFeedFact, ...]:
     """Check bounded warehouse evidence against the original native relations."""
     backend = source._session.con
@@ -520,6 +568,14 @@ def interaction_pair_facts(
     )
     if verified.evidence_sha256 != evidence.evidence_sha256:
         refuse(SCAN_INVALID, field="pair_sources", reason="pair_evidence_mismatch")
+    plan = evidence.plan
+    _check_focal_pair_assignments(
+        source,
+        roster.filter(roster.study_id == plan.study_id),
+        decisions.filter(decisions.study_id == plan.study_id),
+        plan,
+        focal,
+    )
     return tuple(
         StudyFeedFact(
             study_id=evidence.plan.study_id,
@@ -644,6 +700,7 @@ def _checked_keys(
     tables["deliveries"] = deliveries.filter(
         deliveries.experiment.isnull()
         | deliveries.experiment.isin(("", a.experiment, b.experiment))
+        | deliveries.target.isin((a.target, b.target))
     )
     tables["outcomes"] = outcomes.filter(
         outcomes.metric.isnull() | outcomes.metric.isin(["", *[m.name for m in plan.metrics]])
@@ -828,12 +885,16 @@ def _tallies(spine: ir.Table) -> ir.Table:
     return spine.aggregate([count.name(name) for name, count in (eligibility | gates).items()])
 
 
-def _joint_spine(spine: ir.Table, plan: OverlapPlan) -> ir.Table:
-    target = spine.filter(
+def _joint_assignments(spine: ir.Table) -> ir.Table:
+    return spine.filter(
         spine.eligible_a & spine.eligible_b,
         spine.a_disposition == "assigned",
         spine.b_disposition == "assigned",
     )
+
+
+def _joint_spine(spine: ir.Table, plan: OverlapPlan) -> ir.Table:
+    target = _joint_assignments(spine)
     cell = (target.a_arm == plan.a.on).ifelse("1", "0") + (target.b_arm == plan.b.on).ifelse(
         "1", "0"
     )
@@ -844,18 +905,26 @@ def _delivery_counts(
     deliveries: ir.Table, spine: ir.Table, target: ir.Table, plan: OverlapPlan
 ) -> ir.Table:
     events = deliveries.inner_join(spine, list(_KEYS)).select(
-        deliveries, spine.a_disposition, spine.b_disposition, spine.a_arm, spine.b_arm
+        deliveries,
+        *(
+            spine[f"{prefix}_{field}"]
+            for prefix in ("a", "b")
+            for field in ("status", "selected_experiment", "arm")
+        ),
     )
 
     def agrees(prefix: str, factor: OverlapFactor) -> ir.BooleanValue:
         return (
             (events.target == factor.target)
             & (events.revision == factor.revision)
-            & (events[f"{prefix}_disposition"] == "assigned")
+            & (events[f"{prefix}_status"] == "assigned")
+            & (events.experiment == events[f"{prefix}_selected_experiment"])
             & (events.delivered_arm == events[f"{prefix}_arm"])
         ).fill_null(False)
 
-    a_event = events.experiment == plan.a.experiment
+    a_event = (events.target == plan.a.target) | (
+        (events.target != plan.b.target) & (events.experiment == plan.a.experiment)
+    )
     events = events.mutate(
         factor=a_event.ifelse("A", "B"),
         matches=a_event.ifelse(agrees("a", plan.a), agrees("b", plan.b)),
@@ -932,13 +1001,30 @@ def _cell_moments(observations: ir.Table) -> ir.Table:
         maximum=observations.mean_value.max(),
     )
     complete = counts.filter(counts.n_assigned == counts.n_observed, counts.anchor.notnull())
-    anchors = complete.select(*keys, complete.anchor, spread=complete.maximum - complete.anchor)
+    anchors = complete.select(
+        *keys,
+        complete.anchor,
+        spread=complete.maximum - complete.anchor,
+        signed=(complete.anchor < 0) & (complete.maximum > 0),
+    )
     residuals = observations.inner_join(anchors, keys).select(
         *[observations[key] for key in keys],
         anchors.spread,
+        signed_value=anchors.signed.ifelse(observations.mean_value, ibis.null("float64")),
         offset=observations.mean_value - anchors.anchor,
     )
-    centers = residuals.group_by(*keys).aggregate(mean_delta=_compensated_mean(residuals.offset))
+    # Equal sort keys contribute identical values to the compensated window.
+    window = ibis.window(group_by=keys, order_by=residuals.offset, rows=(None, None))
+    direct_window = ibis.window(
+        group_by=keys,
+        order_by=(residuals.signed_value.abs().desc(), residuals.signed_value),
+        rows=(None, None),
+    )
+    centers = residuals.select(
+        *keys,
+        mean_delta=_compensated_mean(residuals.offset).over(window),
+        signed_mean=_compensated_mean(residuals.signed_value).over(direct_window),
+    ).distinct()
     deviations = residuals.inner_join(centers, keys).select(
         *[residuals[key] for key in keys],
         residuals.spread,
@@ -947,16 +1033,18 @@ def _cell_moments(observations: ir.Table) -> ir.Table:
             0.0, (residuals.offset - centers.mean_delta) / residuals.spread
         ),
     )
-    norm = deviations.group_by(*keys).aggregate(
-        qsum=_compensated_sum(deviations.scaled * deviations.scaled),
-        spread=deviations.spread.max(),
-    )
+    squares = deviations.mutate(square=deviations.scaled * deviations.scaled)
+    window = ibis.window(group_by=keys, order_by=squares.square, rows=(None, None))
+    norm = squares.select(
+        *keys, squares.spread, qsum=_compensated_sum(squares.square).over(window)
+    ).distinct()
     ss = norm.select(*keys, norm.spread, m2=(norm.qsum * norm.spread) * norm.spread)
     stats = centers.inner_join(ss, keys).select(centers, ss.spread, ss.m2)
     return counts.left_join(stats, keys).select(
         *[counts[name] for name in counts.columns if name not in ("anchor", "maximum")],
         stats.spread,
         stats.mean_delta,
+        stats.signed_mean,
         stats.m2,
         anchor=(counts.n_observed == counts.n_assigned).ifelse(counts.anchor, ibis.null("float64")),
     )
@@ -1038,6 +1126,12 @@ def _cell_values(metric: OverlapMetric, row: Mapping[str, Any]) -> dict[str, Any
             if not isfinite(spread):
                 refuse(NUMERIC_RANGE, metric=metric.name, quantity="centered_range")
             if not isfinite(anchor + delta) or (spread > 0 and delta == 0):
+                refuse(NUMERIC_RANGE, metric=metric.name, quantity="mean_delta")
+            signed_mean = row["signed_mean"]
+            if signed_mean is not None and (
+                not isfinite(signed_mean)
+                or abs(anchor + delta - signed_mean) > 4 * ulp(signed_mean)
+            ):
                 refuse(NUMERIC_RANGE, metric=metric.name, quantity="mean_delta")
             if not isfinite(m2) or (spread > 0 and m2 == 0):
                 refuse(NUMERIC_RANGE, metric=metric.name, quantity="m2")

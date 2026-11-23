@@ -437,7 +437,7 @@ class Example:
 
     source: InteractionDuckDBSource
     plan: InteractionScanPlan
-    observed_inventory: ObservedInventory
+    observed_inventory: ObservedInventory | None
     evidence_by_study: dict[str, OverlapEvidence]
 
     def prepare(

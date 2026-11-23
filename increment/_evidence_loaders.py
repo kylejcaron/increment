@@ -289,9 +289,10 @@ def load_interaction_pair_facts(
     source: EvidenceSource,
     evidence: OverlapEvidence,
     tables: Mapping[str, tuple[str, str, str]],
+    focal: ExperimentIdentity,
 ) -> tuple[StudyFeedFact, ...]:
     """Verify original warehouse evidence against its qualified physical feeds."""
-    return cast(Any, source).interaction_pair_facts(evidence, tables)
+    return cast(Any, source).interaction_pair_facts(evidence, tables, focal)
 
 
 def load_interaction_combination_cells(

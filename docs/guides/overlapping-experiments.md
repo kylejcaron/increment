@@ -10,7 +10,7 @@ From the repository root, run the synthetic checkout-and-promotion example:
 uv run python examples/overlap.py tests/fixtures/overlap/sdk_config.json
 ```
 
-Launching both clears the preset criteria, with an estimated gain of **2 orders per account** versus launching neither. Adding B after A is already on estimates a **loss of 2 orders per account**, but that result is inconclusive. A second example with three accounts reports `insufficient_evidence`. Neither example uses customer data.
+Launching both clears the preset criteria and gains about **2 orders per account** versus launching neither. Adding B when A is already on does not meet the benefit criterion: the estimated effect is **−2 orders per account** and the adjusted interval lies below zero. A second example with three accounts reports `insufficient_evidence`. Both examples use synthetic data.
 
 The result labels `00`, `10`, `01`, and `11` mean neither treatment, A only, B only, and both.
 
@@ -52,6 +52,11 @@ Register the metric and comparison pairs that can drive decisions before looking
 - `insufficient_evidence`: A required result was unavailable or had too little data, or delivery disagreed with assignment. If delivery disagreed, estimates still describe what happened under the original assignments, not what a rollout as planned would do.
 - `not_requested`: No primary claim was registered for launching both.
 
+Check `delivery_counts` separately. If there were no delivery events in a covered
+window, the result still estimates the effect of assignment. It does not show
+that treatment was delivered as planned. An input with unverified delivery
+coverage cannot stand in for that covered, empty log.
+
 A benefit passes when the whole interval favors treatment. For a guardrail where lower is better, the upper bound must be below the allowed increase. Where higher is better, the lower bound must be above the negative of the allowed decrease. A bound exactly on the threshold is inconclusive.
 
 Secondary results cannot make up for a failed or unavailable criterion. A required group needs at least 30 assigned units; for a binary outcome it also needs at least 10 successes and 10 failures. An interval may be shown below those limits, but cannot support a decision. Missing, pending, or empty groups yield no estimate for comparisons that need them. A group with one outcome or identical outcomes yields no interval for those comparisons.
@@ -73,5 +78,9 @@ A and B independently treat 20% and 10% of jointly enrolled accounts, so only 2%
 If you need to know whether B works differently with A before choosing a rollout sequence, plan for more joint enrollment before starting or don't rely on this design to settle the choice. A run that doesn't detect an interaction doesn't show that B works the same with and without A.
 
 The 95% Monte Carlo intervals describe uncertainty from the finite number of simulated runs, not whether the assumed outcomes or effect reflect real traffic. Power here means the chance of detecting the assumed nonzero interaction. If you instead assume exactly zero interaction, detections estimate the false-detection rate. This example does not request joint launch criteria; if you register them, check the chance of meeting them separately from the chance of detecting an interaction.
+
+Read the joint launch rate only when `joint_criteria_requested` is true. A zero
+rate then means none of the draws met the criteria. Without a primary joint
+launch claim, the simulation did not assess that question.
 
 This is planning for one specified pair, not for discovery across a larger set of pairs. Correcting for multiple comparisons limits false detections; it cannot make up for small groups. The pair simulation does not estimate power for a discovery scan.

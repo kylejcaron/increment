@@ -84,6 +84,8 @@ def _check_focal_definition(
         or (definition.allocation and set(definition.allocation) != set(focal.arms))
     ):
         refuse(SCAN_INVALID, field="focal", reason="definition_identity_mismatch")
+    if definition.allocation_scheme not in (None, "independent"):
+        refuse(SCAN_INVALID, field="focal", reason="incompatible_focal_allocation")
     horizon = definition.observation_horizon
     if (
         definition.cluster is not None
@@ -116,6 +118,11 @@ def _check_focal_definition(
             or interaction_metric_sha256(metric) != planned.definition_sha256
         ):
             refuse(SCAN_INVALID, field="metrics", reason="focal_recipe_mismatch")
+        direction = metric.declared_preferred_direction
+        if direction in ("increase", "decrease") and planned.better != (
+            "higher" if direction == "increase" else "lower"
+        ):
+            refuse(SCAN_INVALID, field="metrics", reason="focal_direction_mismatch")
         matching.append(metric)
         recipes.append((planned.name, planned.definition_sha256))
     return tuple(matching), sha256(canonical_json_bytes(recipes)).hexdigest()
@@ -158,6 +165,9 @@ def bind_scan(
         source.experiment.hash(),
     ):
         refuse(SCAN_INVALID, field="manifest", reason="focal_definition_mismatch")
+    observed = capture.observed_inventory
+    if observed is not None and observed.roster_sha256 != manifest.observed_inventory_sha256:
+        refuse(SCAN_INVALID, field="manifest", reason="observed_inventory_not_verified")
     published = {}
     for feed in manifest.pair_feeds:
         published.setdefault(feed.study_id, {})[feed.role] = feed.fact
@@ -179,7 +189,7 @@ def bind_scan(
         for item in retained:
             declared = published[item.plan.study_id]
             tables = {role: fact.coordinate for role, fact in declared.items()}
-            proven = load_interaction_pair_facts(pinned, item, tables)
+            proven = load_interaction_pair_facts(pinned, item, tables, focal.identity)
             if declared != {feed.role: feed.fact for feed in proven}:
                 refuse(SCAN_INVALID, field="manifest", reason="pair_evidence_mismatch")
         catalog = facts.assignments.coordinate[0]
