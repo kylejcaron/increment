@@ -84,9 +84,14 @@ def _trial(eid: str, saved: Run | None = None, *, group: str | None = None) -> T
 
 
 def _experiment(
-    eid: str, *, outcome: Literal["win", "loss"] | None = None, stopped: bool = False
+    eid: str,
+    *,
+    outcome: Literal["win", "loss"] | None = None,
+    stopped: bool = False,
+    registered: datetime | None = None,
 ) -> PortfolioExperiment:
-    registered = _REGISTERED + (_DAY if outcome == "loss" else timedelta())
+    if registered is None:
+        registered = _REGISTERED + (_DAY if outcome == "loss" else timedelta())
     observed = registered + _DAY * 2
     return PortfolioExperiment(
         experiment_id=eid,
@@ -160,12 +165,6 @@ def test_identical_decisions_do_not_imply_equal_precision_or_independent_reversa
 ) -> None:
     store = ParquetResultsStore(tmp_path)
     ids = ("win", "loss", "stopped", "missing")
-    roster = (
-        _experiment(ids[0], outcome="win"),
-        _experiment(ids[1], outcome="loss"),
-        _experiment(ids[2], stopped=True),
-        _experiment(ids[3]),
-    )
     original_run = _saved(store, ids[0], 2, width / _T_975_DF_2)
     (original_effect,) = _trial(ids[0], original_run).effects
     comparison = ReplicationComparison(
@@ -176,13 +175,19 @@ def test_identical_decisions_do_not_imply_equal_precision_or_independent_reversa
         replication_control="control",
         replication_treatment="treatment",
         expected_sign="positive",
-        available_at=_REGISTERED,
+        available_at=_archive(original_run).available_at,
+    )
+    roster = (
+        _experiment(ids[0], outcome="win"),
+        _experiment(ids[1], outcome="loss", registered=comparison.available_at + _DAY),
+        _experiment(ids[2], stopped=True),
+        _experiment(ids[3]),
     )
     saved = [original_run, _saved(store, ids[1], -1, width / _T_975_DF_2)]
     trials = tuple(_trial(r.experiment_id, r, group="reused" if shared else None) for r in saved)
     corpus = EvidenceCorpus(trials=(*trials, _trial(ids[2])), selection="outcome_independent")
     archives = tuple(_archive(r) for r in saved)
-    cutoff = max(a.available_at for a in archives) + _DAY
+    cutoff = max(archives[1].available_at, roster[1].registered_at + 2 * _DAY) + _DAY
 
     def summarize(
         *replications: ReplicationComparison, source: EvidenceCorpus = corpus
@@ -235,6 +240,11 @@ def test_identical_decisions_do_not_imply_equal_precision_or_independent_reversa
     else:
         late = replace(comparison, available_at=roster[1].registered_at)
         assert summarize(late).replication_status == "no_prior_declaration"
+        for premature_at in (original_run.captured_at - _DAY, archives[0].pinned_at):
+            assert premature_at is not None
+            premature = replace(comparison, available_at=premature_at)
+            (rejected,) = summarize(premature).replications
+            assert rejected.status == "original_not_available_at_declaration"
         (wrong_sign,) = summarize(replace(comparison, expected_sign="negative")).replications
         assert wrong_sign.status == "original_not_in_expected_direction"
         wrong_pin = replace(comparison, original_cell_hash=replication.identity.hash())

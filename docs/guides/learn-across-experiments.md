@@ -60,6 +60,10 @@ The report keeps declared wins, losses, inconclusive decisions, stops, and missi
 
 Opposite directions among comparable experiments are descriptive, even when the groups are independent. To ask about a specific replication, pass a `ReplicationComparison` available **before** the replication was registered. Record the original experiment and result cell hash, the replication's experiment ID, planned metric, control and treatment, and the original expected sign (`"positive"` or `"negative"`). Set `replication_alternative` if it isn't `"two-sided"`. The report verifies the later result against those plans and its separately pinned archive. Do not derive the declaration from the observed signs.
 
+The original result must already have been available and its archive pinned
+when you declared the comparison. If not, the report shows
+`original_not_available_at_declaration`, not a reversal.
+
 A reversal requires the original interval to support the declared sign and the replication interval to support the opposite sign, for the same metric definition, population, and measurement window in distinct independence groups. If only the points change sign, the report says `sign_change_only`. If the comparison was not declared in time, it says `no_prior_declaration`. A missing result or shared independence group is not evidence of no reversal. Each reported comparison keeps both original rows so you can inspect the intervals.
 
 The report preserves any within-experiment adjustment for groups of assigned units. It does not calculate uncertainty across experiments, pool effects, correct for testing across experiments, or predict the next result. The declared-win fraction isn't a probability of future success. Two 10% gains on overlapping users need not add up to 20%: both changes could affect the same checkout behavior. To estimate the impact of deploying them together, use [a randomized comparison of the combined change](program-impact.md).

@@ -170,6 +170,7 @@ class ReplicationResult:
         "sign_change_only",
         "no_sign_change",
         "original_not_in_expected_direction",
+        "original_not_available_at_declaration",
         "unavailable",
         "source_mismatch",
         "not_comparable",
@@ -512,12 +513,14 @@ def _compare_replication(
     declaration: ReplicationComparison,
     original: ProgramEvidenceRow,
     replication: ProgramEvidenceRow,
+    declared_at: datetime,
 ) -> ReplicationResult:
     status: Literal[
         "reversed",
         "sign_change_only",
         "no_sign_change",
         "original_not_in_expected_direction",
+        "original_not_available_at_declaration",
         "unavailable",
         "source_mismatch",
         "not_comparable",
@@ -532,6 +535,11 @@ def _compare_replication(
         or replication.registration is None
     ):
         status = "unavailable"
+    elif any(
+        time is None or time.astimezone(UTC) > declared_at
+        for time in (original.captured_at, original.pinned_at, original.available_at)
+    ):
+        status = "original_not_available_at_declaration"
     elif not _matches_replication(
         declaration, original.identity, replication.identity, replication.registration
     ):
@@ -618,12 +626,14 @@ def _replication_results(
                 original=original,
                 replication=replication,
             )
-        results[key] = _compare_replication(declaration, by_id[original], by_id[replication])
+        results[key] = _compare_replication(
+            declaration, by_id[original], by_id[replication], available
+        )
     return tuple(
         sorted(
             results.values(),
             key=lambda result: (
-                result.declaration.available_at,
+                result.declaration.available_at.astimezone(UTC),
                 result.original.experiment_id,
                 result.replication.experiment_id,
             ),
