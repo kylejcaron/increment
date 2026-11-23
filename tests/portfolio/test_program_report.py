@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta, tzinfo
+from datetime import UTC, datetime, timedelta
 from math import sqrt
 from typing import TYPE_CHECKING, Literal
-from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 import pyarrow as pa
@@ -75,14 +74,19 @@ def _saved(
         experiment_id=eid,
     )
 
-    class Clock(datetime):
-        @classmethod
-        def now(cls, tz: tzinfo | None = None) -> datetime:
-            return captured_at.astimezone(tz)
-
-    with reader, patch("increment._run.datetime", new=Clock):
-        saved = run(experiment, reader, run_id="terminal", results_store=store).run
-    assert isinstance(saved, Run)
+    with reader:
+        terminal = run(experiment, reader, run_id="terminal").run
+    assert isinstance(terminal, Run)
+    saved = replace(
+        terminal,
+        captured_at=captured_at,
+        committed_at=captured_at,
+        cells=tuple(
+            replace(cell, provenance=replace(cell.provenance, created_at=captured_at))
+            for cell in terminal.cells
+        ),
+    )
+    store.put(saved)
     return store.open_run(eid, saved.analysis_spec_hash, "terminal").run
 
 
