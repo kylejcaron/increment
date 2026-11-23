@@ -16,9 +16,12 @@ from increment import (
     from_switchback_frame,
     from_unit_day_artifact,
 )
+from increment._binding import ExperimentReader
 from increment.artifacts import SourceSnapshotEvidence
 from increment.estimators import MixturePrior, Normal, RelativeLiftPrior, StudentTPrior
 from increment.frame import IntoDataFrame
+from increment.kernel.experiment import Experiment
+from increment.overlap import InteractionHistory, InteractionTable, prepare_interactions
 from increment.query.artifact_contract import ArtifactStore
 from increment.semantics.artifact import ArtifactContext, UnitDayArtifactRef
 from increment.semantics.unit_cycle import UnitCycleReference
@@ -170,3 +173,28 @@ def relative_prior_calls(frame: IntoDataFrame) -> None:
             control="control",
             metrics=[MetricSpec(name="value", prior=RelativeLiftPrior(distribution=distribution))],
         )
+
+
+def interaction_calls(
+    experiment: Experiment, reader: ExperimentReader, cutoff: dt.datetime
+) -> None:
+    records = InteractionTable(("experiments", "main", "records"), cutoff)
+    history = InteractionHistory(
+        source_id="shared-assignments",
+        unit_namespace="account",
+        eligibility=records,
+        decisions=records,
+        deliveries=records,
+        archives=records,
+    )
+    prepare_interactions(
+        experiment, reader, history=history, cutoff=cutoff, combinations=(("A", "B", "C", "D"),)
+    )
+    prepare_interactions(experiment, reader, history="records", cutoff=cutoff)  # ty: ignore[invalid-argument-type]
+    prepare_interactions(
+        experiment,
+        reader,
+        history=history,
+        cutoff=cutoff,
+        combinations=("A", "B", "C"),  # ty: ignore[invalid-argument-type]
+    )

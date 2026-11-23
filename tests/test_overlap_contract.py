@@ -530,6 +530,16 @@ def _joint_assignment_payload(contract):
     return {
         "study": study,
         "capture": raw["capture"],
+        "metric_complete_through": (
+            (
+                study["metrics"][0]["name"],
+                next(
+                    feed["complete_through"]
+                    for feed in raw["capture"]["feeds"]
+                    if feed["role"] == "outcomes"
+                ),
+            ),
+        ),
         "eligibility_counts": raw["eligibility_counts"],
         "gate_counts": raw["gate_counts"],
         "delivery_counts": raw["delivery_counts"],
@@ -753,3 +763,60 @@ def test_exact_m2_handles_raw_square_overflow_and_refuses_lost_variation():
     for values in ([0.0, 2**-1074], [-float_info.max, float_info.max]):
         with pytest.raises(ArithmeticError):
             rounded_centered_ss(centered_from_values(values))
+
+
+def _mixed_metric_assignment_payload(contract):
+    raw = copy.deepcopy(_joint_assignment_payload(contract))
+    first = raw["study"]["metrics"][0]
+    later = {**first, "name": "later_metric", "definition_sha256": "f" * 64}
+    raw["study"]["metrics"].append(later)
+    raw["metric_complete_through"] = (
+        (first["name"], raw["study"]["end"]),
+        (later["name"], raw["study"]["start"]),
+    )
+    for feed in raw["capture"]["feeds"]:
+        if feed["role"] == "outcomes":
+            feed["complete_through"] = raw["study"]["start"]
+    raw["cells"].extend(
+        {
+            **cell,
+            "metric": later["name"],
+            "n_observed": 0,
+            "n_missing": 0,
+            "n_pending": cell["n_assigned"],
+            "n_success": 0 if later["kind"] == "binary_mean" else None,
+            "anchor": None,
+            "residual_sum": None,
+            "m2": None,
+        }
+        for cell in tuple(raw["cells"])
+    )
+    return raw
+
+
+def test_complete_metric_remains_observed_when_another_metric_is_pending(contract):
+    evidence = JointAssignmentEvidence.model_validate(_mixed_metric_assignment_payload(contract))
+    replay = JointAssignmentEvidence.from_json(
+        evidence.to_json(), expected_sha256=evidence.evidence_sha256
+    )
+    assert not replay.capture.outcomes_cover(replay.study)
+    assert sum(cell.n_observed for cell in replay.cells[:4]) == 3
+    assert sum(cell.n_pending for cell in replay.cells[:4]) == 0
+    assert sum(cell.n_observed for cell in replay.cells[4:]) == 0
+    assert sum(cell.n_pending for cell in replay.cells[4:]) == 3
+
+
+def test_outcome_coverage_for_an_unrelated_metric_cannot_certify_the_cells(contract):
+    raw = _mixed_metric_assignment_payload(contract)
+    raw["metric_complete_through"] = (
+        ("unrelated_metric", raw["study"]["end"]),
+        raw["metric_complete_through"][1],
+    )
+    with pytest.raises(CodedError) as caught:
+        JointAssignmentEvidence.model_validate(raw)
+    assert caught.value.code == "overlap.evidence.invalid"
+    assert caught.value.context == {
+        "role": "outcomes",
+        "reason": "metric_coverage_order",
+        "count": 1,
+    }

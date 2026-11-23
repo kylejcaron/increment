@@ -216,10 +216,9 @@ class InteractionHistoryCapture:
         descriptors = tuple(
             item for item in family.set_studies if item.request.focal.name == focal.name
         )
-        requested = {frozenset(names[1:]) for names in self.request.combinations}
+        requested = {tuple(names[1:]) for names in self.request.combinations}
         declared = {
-            frozenset(candidate.name for candidate in item.request.candidates)
-            for item in descriptors
+            tuple(candidate.name for candidate in item.request.candidates) for item in descriptors
         }
         if requested != declared:
             _invalid("combinations", "request_mismatch")

@@ -6,6 +6,7 @@ certify a producer's independence, preregistration, or snapshot promises.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from fractions import Fraction
 from math import isfinite
 from typing import Annotated, Literal, NoReturn, Self
@@ -414,7 +415,10 @@ class OverlapCapture(OverlapModel):
 
 
 def _check_assignment_evidence(
-    evidence: OverlapEvidence | JointAssignmentEvidence, study: OverlapPlan | OverlapStudy
+    evidence: OverlapEvidence | JointAssignmentEvidence,
+    study: OverlapPlan | OverlapStudy,
+    *,
+    complete_by_metric: Mapping[str, bool] | None = None,
 ) -> None:
     evidence.capture.validate_for(study)
     both = evidence.eligibility_counts[3]
@@ -433,7 +437,10 @@ def _check_assignment_evidence(
     for cell in evidence.cells:
         if cell.n_assigned != assigned[cell.cell]:
             evidence._invalid_field("cells", "assigned_count_mismatch")
-        if not complete and cell.n_pending != cell.n_assigned:
+        complete_cell = (
+            complete_by_metric[cell.metric] if complete_by_metric is not None else complete
+        )
+        if not complete_cell and cell.n_pending != cell.n_assigned:
             evidence._invalid_field("cells", "followup_not_complete")
         cell.validate_metric_kind(binary=kinds[cell.metric] == "binary_mean")
     if tuple((row.cell, row.factor) for row in evidence.delivery_counts) != DELIVERY_KEYS:
@@ -526,6 +533,7 @@ class JointAssignmentEvidence(OverlapModel):
     format: Annotated[StrictInt, Field(ge=2, le=2)] = 2
     study: OverlapStudy
     capture: OverlapCapture
+    metric_complete_through: Ordered[tuple[tuple[Identity, Instant | None], ...]]
     eligibility_counts: Ordered[tuple[Count, Count, Count, Count]]
     gate_counts: Ordered[tuple[Count, ...]]
     delivery_counts: Ordered[tuple[OverlapDeliveryCount, ...]]
@@ -543,7 +551,25 @@ class JointAssignmentEvidence(OverlapModel):
         return self.gate_counts[0]
 
     def _validate_overlap(self) -> Self:
-        _check_assignment_evidence(self, self.study)
+        expected = tuple(metric.name for metric in self.study.metrics)
+        if tuple(name for name, _ in self.metric_complete_through) != expected:
+            self._invalid_field("outcomes", "metric_coverage_order")
+        marks = tuple(mark for _, mark in self.metric_complete_through if mark is not None)
+        if any(mark > self.capture.cutoff for mark in marks):
+            self._invalid_field("outcomes", "coverage_after_cutoff")
+        common = min(marks) if len(marks) == len(expected) else None
+        outcome_feed = self.capture.feed("outcomes")
+        if common is not None and common < outcome_feed.covered_from:
+            common = None
+        if outcome_feed.complete_through != common:
+            self._invalid_field("outcomes", "metric_coverage_mismatch")
+        complete = {
+            name: self.capture.cutoff >= self.study.end
+            and mark is not None
+            and mark >= self.study.end
+            for name, mark in self.metric_complete_through
+        }
+        _check_assignment_evidence(self, self.study, complete_by_metric=complete)
         return self
 
     @property

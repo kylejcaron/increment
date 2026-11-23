@@ -3,12 +3,15 @@
 import json
 import math
 import sys
+from decimal import Decimal, localcontext
 from fractions import Fraction
+from itertools import combinations
 from pathlib import Path
 
 import pytest
 from scipy.stats import t
 
+from increment._interaction_types import CapturedCombinationCells, _combination_capture_sha256
 from increment._overlap_evidence import (
     OverlapMomentCell,
     OverlapResidualSum,
@@ -19,11 +22,17 @@ from increment.estimation import interaction_scan as scan_estimation
 from increment.estimation.interaction_scan import evaluate_interaction_scan
 from increment.estimation.overlap import analyze_overlap
 from increment.semantics.interaction_scan import (
+    AssignmentEvidenceRef,
+    CapturedAssignmentPair,
     CapturedPair,
+    CombinationCell,
+    CombinationReason,
+    ConfiguredSetKey,
     ExperimentIdentity,
     FactorId,
     FocalStudy,
     InteractionInventory,
+    InteractionScan,
     InventoryEntry,
     MetricIssue,
     ObservedInventory,
@@ -38,10 +47,13 @@ from increment.semantics.interaction_scan import (
 )
 from increment.semantics.overlap import (
     CellId,
+    JointAssignmentEvidence,
     OverlapClaim,
     OverlapEvidence,
     OverlapFactor,
 )
+from tests.test_interaction_history_contract import _definitions, _family
+from tests.test_interaction_scan_contract import _assignment_evidence, observed_inventory
 
 _CELL_IDS: tuple[CellId, ...] = ("00", "10", "01", "11")
 _RATES = (0.31, 0.34, 0.30, 0.28)
@@ -755,3 +767,721 @@ def test_joint_combinations_keep_the_registered_family_when_an_arm_is_empty(save
             plan, cells_by_set, coverage="complete", observed=observed
         )
     assert malformed.value.context["reason"] == "missing_success_count"
+
+
+_MEAN_COUNTS = (40, 60, 80, 100)
+_MEANS = (10, 14, 13, 12)
+
+
+def _dyadic(value: Fraction) -> OverlapResidualSum:
+    numerator = value.numerator
+    shift = (numerator & -numerator).bit_length() - 1 if numerator else 0
+    return OverlapResidualSum(
+        coefficient=str(numerator >> shift),
+        exponent=shift - (value.denominator.bit_length() - 1),
+    )
+
+
+def _moment_fields(values):
+    exact = tuple(Fraction(value) for value in values)
+    n = len(exact)
+    if not n:
+        return {
+            "n_assigned": 0,
+            "n_observed": 0,
+            "n_missing": 0,
+            "n_pending": 0,
+            "anchor": None,
+            "residual_sum": None,
+            "m2": None,
+        }
+    anchor = min(exact)
+    mean = sum(exact) / n
+    return {
+        "n_assigned": n,
+        "n_observed": n,
+        "n_missing": 0,
+        "n_pending": 0,
+        "anchor": float(anchor),
+        "residual_sum": _dyadic(sum((value - anchor for value in exact), Fraction())),
+        "m2": float(sum((value - mean) ** 2 for value in exact)),
+    }
+
+
+def _configured_capture(family, name="A", *, signed_values=None, counts=_MEAN_COUNTS):
+    plan = family.plan_for(name)
+    observed = observed_inventory(plan.inventory, cutoff=plan.scope.cutoff)
+    pairs = []
+    for candidate in plan.candidates:
+        study = (
+            family.study_for(plan.scope.focal.entry.identity, candidate.entry.identity)
+            if isinstance(candidate, ScanCandidate)
+            else None
+        )
+        if study is None or candidate.reasons:
+            pairs.append(
+                PairInput(
+                    candidate=candidate,
+                    value=UnavailablePair(reasons=candidate.reasons),
+                )
+            )
+            continue
+        cells = []
+        for metric in study.metrics:
+            for index, (bits, n, mean) in enumerate(zip(_CELL_IDS, counts, _MEANS, strict=True)):
+                if metric.kind == "binary_mean":
+                    values = (0.0, 1.0) * (n // 2)
+                    successes = n // 2
+                else:
+                    values = (
+                        signed_values[index]
+                        if signed_values is not None
+                        else (float(mean - 1), float(mean + 1)) * (n // 2)
+                    )
+                    successes = None
+                cells.append(
+                    OverlapMomentCell(
+                        metric=metric.name,
+                        cell=bits,
+                        n_success=successes,
+                        **_moment_fields(values),
+                    )
+                )
+        assigned_counts = {cell.cell: cell.n_assigned for cell in cells}
+        target = sum(assigned_counts.values())
+        base = _assignment_evidence(study, plan.scope.cutoff)
+        evidence = JointAssignmentEvidence.model_validate(
+            base.model_copy(
+                update={
+                    "eligibility_counts": (0, 0, 0, target),
+                    "gate_counts": (target, *(0,) * 24),
+                    "delivery_counts": tuple(
+                        delivery.model_copy(
+                            update={
+                                "n_matching": assigned_counts.get(delivery.cell, 0),
+                                "n_without_delivery": 0,
+                                "n_inconsistent": 0,
+                            }
+                        )
+                        for delivery in base.delivery_counts
+                    ),
+                    "cells": tuple(cells),
+                }
+            )
+        )
+        pairs.append(
+            PairInput(
+                candidate=candidate,
+                value=CapturedAssignmentPair(
+                    evidence=evidence, focal_side="A" if study.a.experiment == name else "B"
+                ),
+            )
+        )
+    return ScanCapture(
+        plan=plan,
+        observed_inventory=observed,
+        coverage="complete" if plan.matches_observed_roster(observed) else "partial",
+        pairs=tuple(pairs),
+    )
+
+
+def _mean_interval(means, counts, m2, weights, *, alpha, members):
+    point = float(sum(Fraction(mean) * weight for mean, weight in zip(means, weights, strict=True)))
+    terms = [
+        (Fraction(ss) * weight**2 / (n * (n - 1)), n - 1)
+        for n, ss, weight in zip(counts, m2, weights, strict=True)
+        if weight
+    ]
+    variance = sum(value for value, _ in terms)
+    df = float(variance**2 / sum(value**2 / dof for value, dof in terms))
+    se = math.sqrt(variance)
+    radius = t.isf(alpha / (2 * members), df) * se
+    return point, se, df, point - radius, point + radius
+
+
+def _fieller_interval(control, treated, nc, nt, m2c, m2t, *, alpha, members):
+    critical = Fraction(float(t.isf(alpha / (2 * members), min(nc, nt) - 1)))
+    baseline, effect = Fraction(control), Fraction(treated) - Fraction(control)
+    vc = critical**2 * Fraction(m2c) / (nc * (nc - 1))
+    vt = critical**2 * Fraction(m2t) / (nt * (nt - 1))
+    a, b, c = baseline**2 - vc, -2 * (effect * baseline + vc), effect**2 - vc - vt
+    with localcontext() as context:
+        context.prec = 80
+
+        def decimal(value):
+            return Decimal(value.numerator) / Decimal(value.denominator)
+
+        root = decimal(b * b - 4 * a * c).sqrt()
+        return (
+            float((-decimal(b) - root) / (2 * decimal(a))),
+            float((-decimal(b) + root) / (2 * decimal(a))),
+        )
+
+
+def _assert_configured_intervals(scan, *, protected):
+    metric = "spend"
+    for detail in scan.details:
+        if detail.evidence is None:
+            continue
+        raw = tuple(
+            row
+            for row in scan.rows
+            if row.key.pair == detail.candidate.key and row.key.metric == metric
+        )
+        relative = tuple(
+            row
+            for row in scan.relative_rows
+            if row.key.pair == detail.candidate.key and row.key.metric == metric
+        )
+        indices = ((0, 1), (2, 3)) if detail.focal_side == "A" else ((0, 2), (1, 3))
+        intervals = []
+        for row, relative_row, (control, treated) in zip(
+            raw[:2], relative[:2], indices, strict=True
+        ):
+            weights = tuple(int(i == treated) - int(i == control) for i in range(4))
+            expected = _mean_interval(
+                _MEANS,
+                _MEAN_COUNTS,
+                _MEAN_COUNTS,
+                weights,
+                alpha=0.025,
+                members=protected,
+            )
+            assert (row.estimate, row.se, row.df, row.lower, row.upper) == pytest.approx(
+                expected, rel=2e-12, abs=2e-14
+            )
+            interval = _fieller_interval(
+                _MEANS[control],
+                _MEANS[treated],
+                _MEAN_COUNTS[control],
+                _MEAN_COUNTS[treated],
+                _MEAN_COUNTS[control],
+                _MEAN_COUNTS[treated],
+                alpha=0.025,
+                members=protected,
+            )
+            assert (relative_row.lower, relative_row.upper) == pytest.approx(
+                interval, rel=2e-12, abs=2e-14
+            )
+            assert relative_row.estimate == pytest.approx(
+                float(Fraction(_MEANS[treated], _MEANS[control]) - 1)
+            )
+            intervals.append(interval)
+            wrong = _mean_interval(
+                _MEANS,
+                _MEAN_COUNTS,
+                _MEAN_COUNTS,
+                weights,
+                alpha=0.025,
+                members=scan.plan.family_size,
+            )
+            assert row.lower < wrong[-2] and row.upper > wrong[-1]
+            wrong_relative = _fieller_interval(
+                _MEANS[control],
+                _MEANS[treated],
+                _MEAN_COUNTS[control],
+                _MEAN_COUNTS[treated],
+                _MEAN_COUNTS[control],
+                _MEAN_COUNTS[treated],
+                alpha=0.025,
+                members=scan.plan.family_size,
+            )
+            assert relative_row.lower < wrong_relative[0] and relative_row.upper > wrong_relative[1]
+        expected = _mean_interval(
+            _MEANS,
+            _MEAN_COUNTS,
+            _MEAN_COUNTS,
+            (1, -1, -1, 1),
+            alpha=0.025,
+            members=protected,
+        )
+        assert (
+            raw[-1].estimate,
+            raw[-1].se,
+            raw[-1].df,
+            raw[-1].lower,
+            raw[-1].upper,
+        ) == pytest.approx(expected, rel=2e-12, abs=2e-14)
+        assert (relative[-1].lower, relative[-1].upper) == pytest.approx(
+            (intervals[1][0] - intervals[0][1], intervals[1][1] - intervals[0][0]),
+            rel=2e-12,
+            abs=2e-14,
+        )
+        (off_control, off_treated), (on_control, on_treated) = indices
+        expected_lift = Fraction(_MEANS[on_treated], _MEANS[on_control]) - Fraction(
+            _MEANS[off_treated], _MEANS[off_control]
+        )
+        assert relative[-1].estimate == pytest.approx(float(expected_lift), rel=2e-12)
+
+
+@pytest.mark.parametrize("unavailable", [False, True])
+def test_configured_raw_and_relative_intervals_use_72_slots_after_replay(unavailable):
+    rows = None
+    if unavailable:
+        from tests.test_interaction_history_contract import _external_row
+
+        rows = tuple(
+            _external_row(name, admission="joint_gate_impossible")
+            if name == "D"
+            else _external_row(name)
+            for name in "ABCD"
+        )
+    family = _family(rows=rows)
+    capture = _configured_capture(family)
+    restored = ScanCapture.model_validate_json(capture.model_dump_json())
+    for value in (capture, restored):
+        scan = evaluate_interaction_scan(value)
+        assert (scan.plan.family_size, scan.plan.adjustment_size) == (18, 72)
+        assert scan.plan.scope.alpha == 0.025
+        _assert_configured_intervals(scan, protected=72)
+        retained = InteractionScan.model_validate_json(scan.model_dump_json())
+        assert retained == scan
+        assert scan_estimation.retain_relative_rows(retained) is retained
+        assert all(
+            isinstance(detail.evidence, AssignmentEvidenceRef)
+            for detail in scan.details
+            if detail.evidence is not None
+        )
+        if unavailable:
+            assert all(
+                row.estimate is None
+                for row in scan.rows
+                if isinstance(row.key.pair.candidate, ExperimentIdentity)
+                and row.key.pair.candidate.experiment_id == "D"
+            )
+
+
+def test_asymmetric_configured_focal_views_use_63_not_local_times_four():
+    family = _family(_definitions(one_metric=("A",)))
+    scans = tuple(evaluate_interaction_scan(_configured_capture(family, name)) for name in "ABCD")
+    assert tuple(scan.plan.family_size for scan in scans) == (9, 18, 18, 18)
+    assert {scan.plan.adjustment_family_id for scan in scans} == {family.adjustment_family_id}
+    for scan in scans:
+        assert scan.plan.configured_family is not None
+        assert scan.plan.configured_family.family_members == family.family_members
+        _assert_configured_intervals(scan, protected=63)
+        row = next(row for row in scan.rows if row.key.metric == "spend")
+        detail = next(detail for detail in scan.details if detail.candidate.key == row.key.pair)
+        control, treated = (0, 1) if detail.focal_side == "A" else (0, 2)
+        weights = tuple(int(i == treated) - int(i == control) for i in range(4))
+        wrong = _mean_interval(
+            _MEANS,
+            _MEAN_COUNTS,
+            _MEAN_COUNTS,
+            weights,
+            alpha=0.025,
+            members=scan.plan.family_size * 4,
+        )
+        assert abs(row.lower - wrong[-2]) > 1e-4
+        wrong_relative = _fieller_interval(
+            _MEANS[control],
+            _MEANS[treated],
+            _MEAN_COUNTS[control],
+            _MEAN_COUNTS[treated],
+            _MEAN_COUNTS[control],
+            _MEAN_COUNTS[treated],
+            alpha=0.025,
+            members=scan.plan.family_size * 4,
+        )
+        relative = next(value for value in scan.relative_rows if value.key == row.key)
+        assert abs(relative.lower - wrong_relative[0]) > 1e-5
+
+
+@pytest.mark.parametrize("baseline", [0.0, -1.0, 0.01])
+def test_configured_relative_baseline_refusals_do_not_erase_the_other_effect(baseline):
+    family = _family()
+    values = tuple(
+        (float(mean - 1), float(mean + 1)) * (n // 2)
+        for mean, n in zip((baseline, 2.0, 13.0, 12.0), _MEAN_COUNTS, strict=True)
+    )
+    scan = evaluate_interaction_scan(_configured_capture(family, signed_values=values))
+    rows = tuple(row for row in scan.relative_rows if row.key.metric == "spend")[:3]
+    expected = "relative_baseline_nonpositive" if baseline <= 0 else "relative_baseline_uncertain"
+    assert rows[0].reasons[-1] == ScanReason(code=expected, cell="00")
+    assert rows[0].estimate is rows[2].estimate is None
+    assert rows[1].lower is not None
+
+
+def test_claim_free_signed_moments_keep_exact_cancellation_and_assignment_identity():
+    family = _family()
+    values = tuple(
+        tuple(value + offset for value in (-1e16, 1e16, 1.0, 0.0)) * (n // 4)
+        for offset, n in zip((0.0, 2.0, 3.0, 4.0), _MEAN_COUNTS, strict=True)
+    )
+    exact_means = tuple(sum(map(Fraction, group)) / len(group) for group in values)
+    assert exact_means == (Fraction(1, 4), Fraction(9, 4), Fraction(15, 4), Fraction(17, 4))
+    capture = _configured_capture(family, signed_values=values)
+    scan = evaluate_interaction_scan(ScanCapture.model_validate_json(capture.model_dump_json()))
+    rows = tuple(row for row in scan.rows if row.key.metric == "spend")[:3]
+    assert tuple(row.estimate for row in rows) == (2.0, 0.5, -1.5)
+    reference = next(detail.evidence for detail in scan.details if detail.evidence is not None)
+    assert isinstance(reference, AssignmentEvidenceRef)
+    assert reference.evidence_sha256 == capture.pairs[0].value.evidence.evidence_sha256
+    assert not {"plan_sha256", "family_sha256"} & reference.model_dump().keys()
+
+
+def _joint_receipts(family, *, empty_all_on=False, lower_order=False):
+    receipts = []
+    for descriptor in family.set_studies:
+        declaration, study = descriptor.declaration, descriptor.study
+        reasons = tuple(
+            CombinationReason(reason.code, reason.cell) for reason in descriptor.reasons
+        )
+        cells = []
+        if study is not None:
+            for metric in study.metrics:
+                for bits in declaration.assignments:
+                    a, b, c, d, e = map(int, bits.ljust(5, "0"))
+                    change = (
+                        4 * a + 8 * a * b * d
+                        if lower_order
+                        else 4 * a
+                        + 2 * b
+                        + c
+                        + 2 * d
+                        + e
+                        + a * b * (1 - 6 * c)
+                        + a * b * c * d
+                        + a * b * c * d * e
+                    )
+                    empty = empty_all_on and len(bits) == 5 and bits == "11111"
+                    n = 0 if empty else 100
+                    if metric.kind == "binary_mean":
+                        successes = 0 if empty else 30 + change
+                        values = (0.0,) * (n - successes) + (1.0,) * successes
+                    else:
+                        successes = None
+                        values = (float(9 + change), float(11 + change)) * (n // 2)
+                    cells.append(
+                        CombinationCell(
+                            metric=metric.name,
+                            cell=bits,
+                            n_success=successes,
+                            **_moment_fields(values),
+                        )
+                    )
+        cells = tuple(cells)
+        study_sha256 = study.study_sha256 if study is not None else None
+        receipts.append(
+            CapturedCombinationCells(
+                declaration,
+                cells,
+                _combination_capture_sha256(declaration, study_sha256, cells, reasons),
+                reasons,
+                study_sha256,
+            )
+        )
+    return tuple(receipts)
+
+
+def test_configured_combinations_keep_210_slots_and_only_empty_cell_dependents_refuse():
+    requested = tuple(
+        ("A", *others) for width in (2, 3, 4) for others in combinations("BCDE", width)
+    )
+    family = _family(_definitions(names=tuple("ABCDE")), combinations=requested)
+    capture = _configured_capture(family)
+    plan = capture.plan
+    receipts = _joint_receipts(family, empty_all_on=True)
+    results = scan_estimation._evaluate_configured_combinations(
+        plan,
+        receipts,
+        coverage=capture.coverage,
+        observed=capture.observed_inventory,
+    )
+    assert plan.adjustment_size == 120 and plan.combination_family_size == 210
+    assert len(results) == 22 and sum(len(result.rows) for result in results) == 210
+    assert all(result.family_size == 210 for result in results)
+    fourth = next(
+        result
+        for result in results
+        if result.metric.name == "spend" and len(result.declaration.candidates) == 3
+    )
+    assert len(fourth.cells) == 16
+    assert tuple(row.estimate for row in fourth.rows[-3:]) == (-6.0, -5.0, 1.0)
+    expected = _mean_interval(
+        (1,) * 16,
+        (100,) * 16,
+        (100,) * 16,
+        (1,) * 16,
+        alpha=0.025,
+        members=210,
+    )
+    radius = expected[-1] - expected[0]
+    change = fourth.rows[-1]
+    assert (change.lower, change.upper) == pytest.approx((1 - radius, 1 + radius), rel=2e-12)
+    for wrong_members in (120, 22):
+        wrong = _mean_interval(
+            (1,) * 16,
+            (100,) * 16,
+            (100,) * 16,
+            (1,) * 16,
+            alpha=0.025,
+            members=wrong_members,
+        )
+        assert change.lower < 1 - (wrong[-1] - wrong[0])
+    fifth = next(
+        result
+        for result in results
+        if result.metric.name == "spend" and len(result.declaration.candidates) == 4
+    )
+    assert fifth.rows[-3].estimate == 1.0
+    for row in (fifth.rows[-4], fifth.rows[-2], fifth.rows[-1]):
+        assert row.estimate is row.lower is row.upper is row.decision is None
+        assert row.reasons == (CombinationReason("empty_cell", "11111"),)
+    missing = scan_estimation._evaluate_configured_combinations(
+        plan,
+        receipts[:-1],
+        coverage="complete",
+        observed=capture.observed_inventory,
+    )
+    assert missing[:-2] == results[:-2]
+    assert all(result.family_size == 210 and not result.cells for result in missing[-2:])
+    assert all(
+        row.reasons == (CombinationReason("joint_feed_missing"),)
+        for result in missing[-2:]
+        for row in result.rows
+    )
+    scan = evaluate_interaction_scan(capture).model_copy(update={"combinations": results})
+    assert InteractionScan.model_validate_json(scan.model_dump_json()) == scan
+
+
+def test_configured_four_way_zero_does_not_erase_lower_order_changes():
+    family = _family(combinations=(("A", "B", "C", "D"),))
+    capture = _configured_capture(family)
+    results = scan_estimation._evaluate_configured_combinations(
+        capture.plan,
+        _joint_receipts(family, lower_order=True),
+        coverage="complete",
+        observed=capture.observed_inventory,
+    )
+    result = next(result for result in results if result.metric.name == "spend")
+    effects = {row.assignment: row.estimate for row in result.rows if row.kind == "effect"}
+    assert effects == {
+        "000": 4,
+        "001": 4,
+        "010": 4,
+        "011": 4,
+        "100": 4,
+        "101": 12,
+        "110": 4,
+        "111": 12,
+    }
+    assert tuple(row.estimate for row in result.rows[-3:]) == (0.0, 0.0, 0.0)
+    binary = next(result for result in results if result.metric.name == "purchase")
+    binary_effects = {row.assignment: row.estimate for row in binary.rows if row.kind == "effect"}
+    for c in "01":
+        for d, expected in (("0", 0.0), ("1", 0.08)):
+            off, on = binary_effects[f"0{c}{d}"], binary_effects[f"1{c}{d}"]
+            assert off is not None and on is not None
+            assert on - off == pytest.approx(expected)
+    assert tuple(row.estimate for row in binary.rows[-3:]) == (0.0, 0.0, 0.0)
+
+
+def test_unresolved_configured_sets_keep_requested_rows_reasons_and_full_budget():
+    from increment.overlap import analyze_interaction_scan
+    from tests.test_interaction_history_contract import _external_row
+
+    requested = tuple(
+        ("A", *others) for width in (2, 3, 4) for others in combinations("BCDE", width)
+    )
+    family = _family(
+        _definitions(names=tuple("ABCDE")),
+        rows=tuple(_external_row(name) for name in "ABCD"),
+        combinations=requested,
+    )
+    capture = _configured_capture(family)
+    results = scan_estimation._evaluate_configured_combinations(
+        capture.plan,
+        _joint_receipts(family),
+        coverage=capture.coverage,
+        observed=capture.observed_inventory,
+    )
+    unresolved = tuple(
+        result for result in results if isinstance(result.declaration, ConfiguredSetKey)
+    )
+    assert len(unresolved) == 14
+    assert all(result.family_size == 210 for result in results)
+    assert sum(len(result.rows) for result in results) == 210
+    for result in unresolved:
+        assert not result.cells
+        assert len(result.rows) == len(result.declaration.contrasts)
+        assert all(
+            row.estimate is None and CombinationReason("archive_missing") in row.reasons
+            for row in result.rows
+        )
+    retained = analyze_interaction_scan(capture)
+    assert len(retained.combinations) == 22
+    assert tuple(result.declaration for result in retained.combinations) == tuple(
+        result.declaration for result in results
+    )
+    assert InteractionScan.model_validate_json(retained.model_dump_json()) == retained
+
+
+def test_configured_combination_coverage_suppresses_intervals_without_registration_claims():
+    family = _family(combinations=(("A", "B", "C"),))
+    capture = _configured_capture(family)
+    receipts = _joint_receipts(family)
+    complete = scan_estimation._evaluate_configured_combinations(
+        capture.plan,
+        receipts,
+        coverage="complete",
+        observed=capture.observed_inventory,
+    )
+    assert all(row.lower is not None for result in complete for row in result.rows)
+    for observed in (None, capture.observed_inventory.model_copy(update={"coverage": "partial"})):
+        incomplete = scan_estimation._evaluate_configured_combinations(
+            capture.plan,
+            receipts,
+            coverage="complete",
+            observed=observed,
+        )
+        assert all(
+            row.estimate is not None and row.lower is row.upper is row.decision is None
+            for result in incomplete
+            for row in result.rows
+        )
+        assert all(
+            row.reasons == (CombinationReason("incomplete_inventory"),)
+            for result in incomplete
+            for row in result.rows
+        )
+    assert capture.plan.combination_registration is None
+
+
+@pytest.mark.parametrize("defect", ["duplicate", "study", "unknown"])
+def test_configured_combination_receipts_cannot_be_rebound_to_another_study(defect):
+    family = _family(combinations=(("A", "B", "C"),))
+    capture = _configured_capture(family)
+    receipts = _joint_receipts(family)
+    expected = "duplicate_combination"
+    if defect == "duplicate":
+        supplied = (*receipts, receipts[0])
+    else:
+        item = receipts[0]
+        declaration = item.declaration
+        study_sha256 = "0" * 64
+        if defect == "unknown":
+            other = _family(combinations=(("A", "B", "D"),))
+            declaration = other.set_studies[0].declaration
+            expected = "unknown_combination"
+        else:
+            expected = "study_mismatch"
+        supplied = (
+            CapturedCombinationCells(
+                declaration,
+                item.cells,
+                _combination_capture_sha256(declaration, study_sha256, item.cells, item.reasons),
+                item.reasons,
+                study_sha256,
+            ),
+        )
+    with pytest.raises(CodedError) as caught:
+        scan_estimation._evaluate_configured_combinations(
+            capture.plan,
+            supplied,
+            coverage="complete",
+            observed=capture.observed_inventory,
+        )
+    assert caught.value.context == {"field": "combination_cells", "reason": expected}
+
+
+def test_claim_free_and_legacy_cells_share_estimates_counts_and_original_provenance(saved_pair):
+    family = _family()
+    automatic = evaluate_interaction_scan(_configured_capture(family, counts=(40,) * 4))
+    manual_evidence = _evidence(
+        saved_pair,
+        _mean_cells((9.0, 13.0, 12.0, 11.0), (1.0,) * 4, (40.0,) * 4),
+        alpha=0.025,
+    )
+    manual = evaluate_interaction_scan(_capture(manual_evidence, candidates=3, other_metric=True))
+    automatic_rows = tuple(row for row in automatic.rows if row.key.metric == "spend")[:3]
+    manual_rows = _captured_rows(manual)
+    assert tuple(row.estimate for row in automatic_rows) == (4.0, -1.0, -5.0)
+    for actual, legacy in zip(automatic_rows, manual_rows, strict=True):
+        assert (actual.estimate, actual.se, actual.df, actual.cells, actual.availability) == (
+            legacy.estimate,
+            legacy.se,
+            legacy.df,
+            legacy.cells,
+            legacy.availability,
+        )
+        assert actual.lower < legacy.lower and actual.upper > legacy.upper
+    assert manual.plan.family_size == manual.plan.adjustment_size == 18
+    (legacy_reference,) = tuple(
+        detail.evidence for detail in manual.details if detail.evidence is not None
+    )
+    assert isinstance(legacy_reference, PairEvidenceRef)
+    assert legacy_reference.plan_sha256 == manual_evidence.plan.plan_sha256
+    assert legacy_reference.family_sha256 == manual_evidence.plan.family_sha256
+    assert legacy_reference.evidence_sha256 == manual_evidence.evidence_sha256
+    assert all(isinstance(detail.evidence, AssignmentEvidenceRef) for detail in automatic.details)
+
+
+def test_configured_joint_source_refusal_keeps_its_reason_on_every_requested_row():
+    family = _family(combinations=(("A", "B", "C"),))
+    capture = _configured_capture(family)
+    original = _joint_receipts(family)[0]
+    reasons = (CombinationReason("enrollment_timing_unavailable"),)
+    receipt = CapturedCombinationCells(
+        original.declaration,
+        (),
+        _combination_capture_sha256(
+            original.declaration,
+            original.study_sha256,
+            (),
+            reasons,
+        ),
+        reasons,
+        original.study_sha256,
+    )
+    results = scan_estimation._evaluate_configured_combinations(
+        capture.plan,
+        (receipt,),
+        coverage="complete",
+        observed=capture.observed_inventory,
+    )
+    assert len(results) == 2 and sum(len(result.rows) for result in results) == 14
+    assert all(result.family_size == 14 and result.cells == () for result in results)
+    assert all(
+        row.reasons == reasons and row.estimate is row.lower is row.upper is row.decision is None
+        for result in results
+        for row in result.rows
+    )
+
+
+def test_delivery_conflicts_preserve_as_assigned_combination_estimates():
+    family = _family(combinations=(("A", "B", "C"),))
+    capture = _configured_capture(family)
+    original = _joint_receipts(family)[0]
+    reasons = (CombinationReason("delivery_conflicts"),)
+    diagnostic = CapturedCombinationCells(
+        original.declaration,
+        original.cells,
+        _combination_capture_sha256(
+            original.declaration,
+            original.study_sha256,
+            original.cells,
+            reasons,
+        ),
+        reasons,
+        original.study_sha256,
+    )
+
+    def evaluate(receipt):
+        return scan_estimation._evaluate_configured_combinations(
+            capture.plan,
+            (receipt,),
+            coverage="complete",
+            observed=capture.observed_inventory,
+        )
+
+    expected = tuple(row for result in evaluate(original) for row in result.rows)
+    actual = tuple(row for result in evaluate(diagnostic) for row in result.rows)
+    assert sum(row.estimate is not None for row in actual) == 14
+    for observed, reference in zip(actual, expected, strict=True):
+        assert (observed.estimate, observed.lower, observed.upper) == pytest.approx(
+            (reference.estimate, reference.lower, reference.upper)
+        )
+        assert observed.availability == reference.availability
+        assert observed.decision == reference.decision
+        assert observed.reasons == (*reference.reasons, *reasons)

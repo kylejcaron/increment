@@ -71,10 +71,13 @@ in the snapshot, including arms, windows, breakouts, and policy. A matching
 experiment name alone is insufficient. Sequential decisions keep each displayed
 metric's checkpoint, including an earlier checkpoint for a stopped secondary.
 
-Pass `interactions=attachment` to add an optional [interaction scan](../api.md#interaction-discovery).
-Preparation independently checks that the attachment and the focal dashboard
-use the same definition, fixed window, cutoff, and sealed DuckDB data. A
-matching experiment name, timestamp, or row count is not enough.
+Pass `interactions=attachment` from `prepare_interactions` to add an optional
+[interaction report](../api.md#interaction-discovery). Preparation checks that
+the attachment and focal dashboard use the same definition, fixed window,
+cutoff, history mapping, and actual native DuckDB inputs. A matching experiment
+name, timestamp, or row count is not enough. This automatic route needs no
+caller-published generation marker or manifest. Existing manually bound scans
+still use their published archive receipts.
 
 ### Statistical cautions
 
@@ -407,11 +410,17 @@ scale within the selected metric.
 |---|---|
 | Not checked | No scan was supplied or the inventory was not captured. |
 | Partial | Known pairs can show descriptive estimates, but no scan-wide intervals or conclusions. |
-| Complete | The source confirms which experiments were in scope, including if there were none. |
+| Complete | The source covers the configured experiment inventory, including an empty candidate list. |
 
-Complete coverage requires both the inventory frozen before entry and the
-record at the cutoff to cover entry through the end of the outcome window
-and agree on the assignment revisions in scope.
+Automatic preparation derives the inventory from the saved definitions and
+original allocator archives. Complete coverage is limited to those configured
+experiments; it does not certify that other organizational experiments did not
+exist. Missing or contradictory original history remains visible. A blank
+candidate list without verified coverage does not establish absence.
+
+For a manually archived scan, complete coverage still requires both the
+inventory frozen before entry and the record at the cutoff to cover entry
+through the outcome window and agree on the assignment revisions.
 
 Complete inventory coverage does not make all pair data complete. A
 comparison that needs a missing, pending, or empty group has no estimate;
@@ -421,6 +430,12 @@ to justify a conclusion. **Higher with other on** or **Lower with other on**
 means the supported interval for the difference excludes zero. **None detected**
 means it contains or touches zero. Neither outcome is a rollout decision.
 
+Health identifies missing outcomes in a feed certified complete by pair and
+metric. Only comparisons needing the affected groups become unavailable; the
+main experiment result is not automatically invalidated. Pending feeds,
+empty or small groups, and inconclusive intervals belong in comparison
+details, not missing-data Health warnings.
+
 #### Interaction family and intervals
 
 Absolute intervals use the two-sided Welch approximation. Relative intervals
@@ -429,17 +444,32 @@ A zero, negative, or imprecisely measured baseline can prevent a relative
 result even when the absolute result is available. The interval for the
 difference in relative lift subtracts the two adjusted lift intervals,
 using the lowest and highest possible differences of their endpoints.
+Preparation retains relative rows, including available points without usable
+intervals and their reasons; display choices do not recalculate them.
 
-Bonferroni adjusts each scale separately; coverage is not guaranteed jointly
-across both scales. This adjustment is separate from Explore Overview's BH
-correction and the registered pair workflow. The family counts three
-comparisons per frozen candidate and metric: the two effects and their difference.
-For three candidates and two metrics, the divisor is 18, even if a row is
-unavailable or a metric is hidden. Changing the metric, selecting a pair
-by name, or opening it from Readout does not change the family, level, or
-bounds. See **Scope and interval adjustment** for the family size, level,
-and fixed look. The adjustment does not require independent pairs; the
-within-pair independent assignment and outcome requirements still apply.
+For automatic reports, choose the configured family without inspecting the
+analyzed outcomes. Its error budget is `min(AnalysisPlan.alpha)` across the
+saved experiments, not the discovery `q`. The Bonferroni divisor counts three
+comparisons—the two conditional effects and their difference—for each
+concurrent **directional** focal–candidate pair and supported focal metric
+across all configured focal views. Four experiments with two metrics each
+protect 72 comparisons; one focal dashboard shows 18. With metric counts
+1/2/2/2, the shared count is 63, not four times one dashboard's local count.
+Unavailable candidates still occupy their planned slots.
+
+Absolute and relative scales are protected separately, not jointly across
+both scales. Explicit combinations have another separate family. These
+adjustments are distinct from Explore Overview's BH correction and registered
+launch claims. A manually frozen scan instead counts its own three
+comparisons per candidate and metric.
+
+Hidden metrics and unavailable rows still count. Changing the display metric,
+selecting a pair, or opening it from Readout does not change the family,
+level, or bounds. **Scope and interval adjustment** shows the shared count,
+local count, level, and fixed look. The adjustment does not require independent
+pairs; independent assignment within each study and independent analysis
+units remain assumptions. These approximate, fixed-date intervals do not
+authorize repeated stopping decisions or an outcome-selected search.
 
 The **Possible interaction** badge uses the adjusted absolute pair interval.
 It opens the detected pair in **% lift vs. control** if that scale also detects
@@ -447,17 +477,31 @@ the change. The primary result is unchanged.
 
 #### Compare a combination
 
-With a registered joint study, this Explore section shows effects by exact
-assignment and the change in interaction with the last experiment. Both views
-use the metric’s own units (percentage points for rates, not relative lift).
-Only comparisons that need a missing group are unavailable.
+With an explicitly requested joint study, this section shows the focal
+experiment's effect at every setting of the others. Joint cells are derived
+from the same original shared assignments and metric facts, not from pair
+effect estimates. Both views use the metric's own units (percentage points
+for rates, not relative lift). Only comparisons needing a missing group
+are unavailable.
+
+**Change in interaction** compares an interaction with the last listed
+experiment off versus on: a two-way interaction for three experiments,
+a three-way interaction for four, or a four-way interaction for five.
+It is not a summary of whether every lower-order interaction changed.
 
 The approximate fixed-cutoff intervals use a separate Bonferroni family:
-all settings and all three interaction comparisons per set and metric,
-including unavailable rows and hidden metrics. The dashboard does not
-adjust again when you switch views. The result requires independent binary
-assignments on jointly eligible units. It is not a launch recommendation and
-does not change the headline, pair badge, or Health.
+`2**(k - 1)` conditional effects and three interaction comparisons per
+requested `k`-experiment set and metric, including unavailable rows and hidden
+metrics. For example, five configured experiments with two metrics protect
+120 pair comparisons. Explicitly requesting every focal-containing set of
+three, four, and five experiments adds 210 separately protected combination
+comparisons. Increment does not select these sets by searching outcomes.
+
+Switching views never adjusts again. Independent binary assignments on
+jointly eligible units are required. A combination finding is not a launch
+recommendation and changes neither the primary result nor the absolute-pair
+badge. Favorability colors require a declared preferred direction; a detected
+change in interaction is neutral. No extra summary card is added to Readout.
 
 ### Time series and dates
 

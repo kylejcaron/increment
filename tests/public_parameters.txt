@@ -12,6 +12,7 @@ arm: Label identifying an assignment arm.
 arm_order: Ordered assignment arms associated with a fitted adjustment.
 audience: Amount of detail to include when rendering result qualifications.
 as_of: Look or time at which to evaluate results.
+archives: Original saved assignment configurations and their validity periods.
 assignment: Declared assignment schedule.
 assignment_counts: Counts by arm used to check allocation.
 backend: Warehouse SQL dialect or selected execution backend.
@@ -28,6 +29,7 @@ cluster_weight: Weighting choice for cluster-level analysis.
 coherence: Whether a readout requests one pinned source snapshot.
 columns: Column names or mappings requested from a source.
 combination_registration: Joint experiment comparisons and outcomes registered before entry.
+combinations: Explicit experiment-name sets to compare, with the experiment of interest first.
 completed_windows_only: Whether to include only completed windows.
 completion_policy: Whether to apply the as-of completion rule.
 con: Warehouse backend connection.
@@ -36,6 +38,7 @@ contrast_references: Per-metric switchback contrast reference values.
 control: Label identifying the control arm.
 cost_per_treated: Cost assigned to each treated unit.
 counts: Observed counts by arm.
+covered_from: Earliest timestamp covered by these records.
 covariate: Pre-exposure covariate column or covariate definition.
 covariate_missing: Policy for missing covariate values.
 credible_level: Posterior probability level for allocation bands.
@@ -59,6 +62,7 @@ encouragement_uptake: Uptake declaration for an encouragement study.
 envelope: Declared design envelope for planning.
 estimands: Requested causal estimands.
 estimate: One estimate row to evaluate.
+eligibility: Records of who qualified and when, before assignment.
 estimates: Previously computed estimate rows.
 expected: Expected counts or values used for comparison.
 expected_allocation: Expected assignment share for each arm.
@@ -77,6 +81,7 @@ freeze: Metrics to stop monitoring at the current checkpoint.
 grain: Unit at which observations or counts are represented; View derives it from its view when omitted.
 group: Column containing arm labels.
 horizon_metrics: Metrics defined at the analysis horizon.
+history: Shared assignment records used for overlap comparisons.
 identification: Randomized design used for switchback identification.
 include_evaluation_population: Whether to report the evaluation population.
 inference: Inference procedure or declared inference assumptions.
@@ -103,6 +108,7 @@ pooling: How factor-adjusted observations are pooled.
 population: Population to which the analysis applies.
 posterior_queries: Immutable recorded posterior query values and query-specific refusal contexts.
 previous: Prior sequential checkpoint.
+roles: Map standard record fields to warehouse column names.
 run_id: Immutable identifier for one execution of an analysis.
 primary_key: Columns uniquely identifying relation rows.
 prior: Prior distribution or prior parameter values.

@@ -26,7 +26,9 @@ from increment.overlap import (
     ExperimentIdentity,
     FocalStudy,
     InteractionDuckDBSource,
+    InteractionHistory,
     InteractionInventory,
+    InteractionTable,
     InventoryEntry,
     ObservedInventory,
     OverlapMetric,
@@ -36,9 +38,11 @@ from increment.overlap import (
     freeze_interaction_scan,
     interaction_duckdb_fact,
     interaction_metric_sha256,
+    prepare_interactions,
 )
 from increment.query.session import SourceSnapshotEvidence
 from increment.semantics.interaction_scan import ScanCandidate
+from tests.capability_consumers_auxiliary import assert_expected, assert_refusal
 from tests.test_dashboard_capture import (
     EXPERIMENTS,
     FACT_SOURCES,
@@ -323,7 +327,7 @@ def test_binding_reconciles_comparable_focal_arms_in_a_sealed_generation(
                 WHERE event = 'assignment';
             """
     monkeypatch.setattr(demo, "_WAREHOUSE", demo._WAREHOUSE + archive + mutation)
-    with demo.open_example(tmp_path) as example:
+    with demo.open_registered_example(tmp_path) as example:
         manifest = example.source.manifest
         capture = capture_interaction_scan(
             example.plan,
@@ -427,6 +431,7 @@ def test_binding_refuses_an_exact_generation_opened_for_writing(tmp_path):
         _reader(path, definitions, read_only=False) as (experiment, reader, _),
         pytest.raises(CodedError) as error,
     ):
+        assert experiment.hash() == manifest.definition_sha256
         bind_interaction_scan(capture, source=InteractionDuckDBSource(experiment, reader, manifest))
     assert error.value.code == "overlap.scan.invalid"
     assert error.value.context["reason"] == "focal_facts_not_verified"
@@ -1252,7 +1257,7 @@ def test_missing_complete_pair_outcomes_stay_scoped_after_source_closes(tmp_path
         );
         """,
     )
-    with demo.open_example(tmp_path) as example:
+    with demo.open_registered_example(tmp_path) as example:
         experiment = example.source.experiment
         snapshot = example.prepare()
         baseline = prepare_dashboard(experiment, example.source.reader, config=snapshot.config)
@@ -1289,3 +1294,171 @@ def test_missing_complete_pair_outcomes_stay_scoped_after_source_closes(tmp_path
     assert [(issue["pair"], issue["metric"]) for issue in issues] == [
         (candidate.key.pair_id, "save_rate")
     ]
+
+
+@pytest.fixture
+def automatic_source(tmp_path):
+    from tests.query.test_interaction_history import (
+        _COVERED as covered,
+    )
+    from tests.query.test_interaction_history import (
+        _CUTOFF as cutoff,
+    )
+    from tests.query.test_interaction_history import (
+        _write_shared_history,
+    )
+
+    path, definitions, _ = _write_shared_history(tmp_path / "automatic")
+    history = InteractionHistory(
+        "shared-assignments",
+        "account",
+        **{
+            role: InteractionTable((path.stem, "main", role), covered)
+            for role in ("eligibility", "decisions", "deliveries", "archives")
+        },
+    )
+    marks = {
+        f"interaction:shared-assignments:{role}": cutoff
+        for role in ("eligibility", "decisions", "deliveries", "archives")
+    }
+    marks.update(spend_feed=cutoff, purchase_feed=cutoff)
+
+    @contextmanager
+    def open_reader(focal="A", *, as_of=cutoff):
+        backend = ibis.duckdb.connect(path, read_only=True)
+        try:
+            experiment, reader = from_definitions(
+                definitions,
+                backend,
+                experiment_name=focal,
+                store="none",
+                source_snapshot_evidence=SourceSnapshotEvidence(as_of, marks),
+            )
+            try:
+                yield experiment, reader, backend
+            finally:
+                reader.close()
+        finally:
+            backend.disconnect()
+
+    return open_reader, path, history, cutoff
+
+
+@pytest.mark.slow
+def test_prepare_interactions_uses_one_configured_family_for_all_focal_dashboards(automatic_source):
+    open_reader, _, history, cutoff = automatic_source
+    family_ids = set()
+    config = DashboardConfig(expected_allocation={"off": 0.5, "on": 0.5})
+    for focal in "ABCD":
+        with open_reader(focal) as (experiment, reader, backend):
+            attachment = prepare_interactions(
+                experiment,
+                reader,
+                history=history,
+                cutoff=cutoff,
+                combinations=((focal, *(name for name in "ABCD" if name != focal)),),
+            )
+            snapshot = prepare_dashboard(experiment, reader, config=config, interactions=attachment)
+            scan = snapshot.interactions
+            assert scan is not None
+            family_ids.add(scan.plan.adjustment_family_id)
+            assert scan.plan.adjustment_size == 72
+            assert scan.plan.family_size == len(scan.rows) == 18
+            assert scan.plan.scope.alpha == 0.025
+            assert scan.coverage == "complete"
+            assert len(scan.combinations) == 2
+            assert all(result.family_size == 22 for result in scan.combinations)
+            assert "increment_interaction_generation" not in backend.list_tables()
+            if focal == "A":
+                pair = next(
+                    detail.candidate.key
+                    for detail in scan.details
+                    if isinstance(detail.candidate.key.candidate, ExperimentIdentity)
+                    and detail.candidate.key.candidate.experiment_id == "B"
+                )
+                assert tuple(
+                    row.estimate
+                    for row in scan.rows
+                    if row.key.pair == pair and row.key.metric == "spend"
+                ) == pytest.approx((4.0, -1.0, -5.0))
+                joint = next(
+                    result for result in scan.combinations if result.metric.name == "spend"
+                )
+                assert tuple(row.estimate for row in joint.rows if row.kind == "effect") == (
+                    4.0,
+                    4.0,
+                    4.0,
+                    4.0,
+                    -1.0,
+                    -1.0,
+                    -1.0,
+                    -1.0,
+                )
+        page = _page_payload(dashboard_html(experiment, snapshot=snapshot))
+        assert len(page["interactions"]["metrics"]["spend"]["combinations"]) == 1
+    assert len(family_ids) == 1
+    assert_expected(
+        "automatic-interaction-preparation", "definitions", kind="supported", stage="prepare"
+    )
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        ("focal", "different_focal_experiment"),
+        ("cutoff", "cutoff_mismatch"),
+        ("source", "different_source_generation"),
+    ],
+)
+def test_automatic_attachment_cannot_cross_its_source_binding(automatic_source, change, reason):
+    open_reader, path, history, cutoff = automatic_source
+    with open_reader() as (experiment, reader, _):
+        attachment = prepare_interactions(experiment, reader, history=history, cutoff=cutoff)
+    if change == "source":
+        writer = ibis.duckdb.connect(path)
+        try:
+            writer.con.execute("UPDATE main.events SET amount=amount+1 WHERE amount IS NOT NULL")
+            writer.raw_sql("CHECKPOINT")
+        finally:
+            writer.disconnect()
+    with open_reader(
+        "B" if change == "focal" else "A",
+        as_of=cutoff + timedelta(days=1) if change == "cutoff" else cutoff,
+    ) as (experiment, reader, _):
+        with pytest.raises(CodedError) as caught:
+            prepare_dashboard(
+                experiment,
+                reader,
+                config=DashboardConfig(expected_allocation={"off": 0.5, "on": 0.5}),
+                interactions=attachment,
+            )
+        assert caught.value.code == "overlap.scan.invalid"
+        assert caught.value.context["reason"] == reason
+
+
+@pytest.mark.parametrize("ingress", ["summary", "panel", "switchback", "moments", "artifact"])
+def test_prepare_interactions_refuses_sources_without_original_history(tmp_path, ingress):
+    from tests.source_conformance import unit_day_artifact_analysis
+    from tests.test_triggered_auxiliary_ingress_contracts import _analysis_for
+
+    experiment, reader = (
+        unit_day_artifact_analysis(tmp_path)
+        if ingress == "artifact"
+        else _analysis_for(ingress, tmp_path)
+    )
+    try:
+        history = InteractionHistory(
+            "unavailable-history",
+            "unit",
+            **{
+                role: InteractionTable(("nonexistent", "main", role), _ENTRY)
+                for role in ("eligibility", "decisions", "deliveries", "archives")
+            },
+        )
+        with pytest.raises(CodedError) as caught:
+            prepare_interactions(experiment, reader, history=history, cutoff=_CUTOFF)
+        assert caught.value.code == "evidence.operation_unavailable"
+        assert caught.value.context["requested"] == "interaction_history"
+        assert_refusal("automatic-interaction-preparation", ingress, caught.value, stage="prepare")
+    finally:
+        reader.close()

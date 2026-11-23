@@ -749,7 +749,7 @@ def _law_issues(experiments: tuple[ConfiguredExperiment, ...]) -> tuple[ScanReas
     reasons = _reasons(*(item.reasons for item in experiments))
     laws = tuple(None if item.assignment is None else item.assignment.law for item in experiments)
     if any(law is None for law in laws):
-        return _reasons(reasons, _reason("assignment_law_unavailable"))
+        return reasons or _reason("assignment_law_unavailable")
     available = tuple(law for law in laws if law is not None)
     if len({law.origin for law in available}) != 1:
         reasons = _reasons(reasons, _reason("mixed_archive_origins"))

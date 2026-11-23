@@ -1,0 +1,1143 @@
+"""Shared raw records determine cohorts and ordinary metric values, not launch claims."""
+
+from __future__ import annotations
+
+import copy
+import json
+from collections import defaultdict
+from contextlib import contextmanager
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from fractions import Fraction
+from hashlib import file_digest, sha256
+
+import ibis
+import pytest
+
+from increment import from_definitions, load_definitions
+from increment._canonical import canonical_json_bytes
+from increment._evidence_loaders import (
+    load_interaction_history,
+    load_interaction_history_focal_facts,
+)
+from increment._interaction_types import InteractionHistoryRequest
+from increment.assignment import compile_allocation
+from increment.errors import CodedError
+from increment.query.builders import unit_day_spine_stats, unit_totals
+from increment.query.overlap import _cell_moment_bins
+from increment.query.session import SourceSnapshotEvidence
+from increment.semantics.interaction_history import (
+    InteractionHistory,
+    InteractionTable,
+    interaction_definition_sha256,
+)
+from increment.semantics.interaction_scan import CapturedAssignmentPair, UnavailablePair
+from tests.analysis_factory import held_source
+
+pytestmark = pytest.mark.integration
+
+_COVERED = datetime(2025, 10, 1, tzinfo=UTC)
+_START = datetime(2026, 1, 15, tzinfo=UTC)
+_END = datetime(2026, 1, 22, tzinfo=UTC)
+_CUTOFF = datetime(2026, 1, 23, tzinfo=UTC)
+_SCHEMA = {
+    "eligibility": {
+        "unit_id": "string",
+        "experiment_id": "string",
+        "revision": "string",
+        "eligible": "boolean",
+        "eligibility_at": "timestamp('UTC')",
+        "entry_at": "timestamp('UTC')",
+        "gate": "boolean",
+        "gate_at": "timestamp('UTC')",
+    },
+    "decisions": {
+        "event_id": "string",
+        "unit_id": "string",
+        "target": "string",
+        "experiment_id": "string",
+        "revision": "string",
+        "archive_sha256": "string",
+        "status": "string",
+        "selected_experiment": "string",
+        "arm": "string",
+        "assigned_weight": "int64",
+        "decided_at": "timestamp('UTC')",
+    },
+    "deliveries": {
+        "event_id": "string",
+        "unit_id": "string",
+        "target": "string",
+        "experiment_id": "string",
+        "revision": "string",
+        "delivered_arm": "string",
+        "delivered_at": "timestamp('UTC')",
+    },
+    "archives": {
+        "target": "string",
+        "experiment_id": "string",
+        "revision": "string",
+        "active_from": "timestamp('UTC')",
+        "active_until": "timestamp('UTC')",
+        "origin": "string",
+        "archive_sha256": "string",
+        "archive_payload": "binary",
+    },
+    "assignments": {
+        "unit_id": "string",
+        "experiment_id": "string",
+        "group_id": "string",
+        "ts": "timestamp('UTC')",
+    },
+    "events": {
+        "account": "string",
+        "ts": "timestamp('UTC')",
+        "event": "string",
+        "amount": "float64",
+        "channel": "string",
+    },
+}
+
+
+def _archive(name, opening, *, admission="both_guaranteed"):
+    payload = canonical_json_bytes(
+        {
+            "format": 1,
+            "scheme": "independent_unit_bernoulli",
+            "target": f"target-{name}",
+            "experiment_id": name,
+            "revision": "r1",
+            "unit_namespace": "account",
+            "off": "off",
+            "on": "on",
+            "off_weight": 1,
+            "on_weight": 1,
+            "arm_draw_id": f"draw-{name}",
+            "layer": None,
+            "gate_basis": "preassigned_roster",
+            "admission": admission,
+            "rule_source_id": "publisher-policy",
+            "rule_version": "1",
+            "independence_ref": "independent-original-draws",
+        }
+    )
+    return {
+        "target": f"target-{name}",
+        "experiment_id": name,
+        "revision": "r1",
+        "active_from": datetime(2026, 1, opening, tzinfo=UTC),
+        "active_until": datetime(2026, 2, 1, tzinfo=UTC),
+        "origin": "external",
+        "archive_sha256": sha256(payload).hexdigest(),
+        "archive_payload": payload,
+    }
+
+
+def _history_archives(*, staggered, sdk):
+    archives = [
+        _archive(name, 1 + 2 * index if staggered else 1) for index, name in enumerate("ABCD")
+    ]
+    if not sdk:
+        return archives, None
+    raw = canonical_json_bytes(
+        {
+            "protocol": 1,
+            "revision": "sdk-r1",
+            "experiments": [
+                {
+                    "key": name,
+                    "enrollment_bps": 8000 if name == "B" else 10000,
+                    "arms": [
+                        {"key": "off", "weight_bps": 3500},
+                        {"key": "on", "weight_bps": 6500},
+                    ],
+                }
+                for name in "ABCD"
+            ],
+            "layers": [],
+            "holdouts": [{"key": "safety", "held_out_bps": 1000, "targets": ["A", "B"]}],
+        }
+    )
+    return [
+        {
+            **row,
+            "target": row["experiment_id"],
+            "revision": "sdk-r1",
+            "origin": "sdk_v1",
+            "archive_payload": raw,
+            "archive_sha256": sha256(raw).hexdigest(),
+        }
+        for row in archives
+    ], compile_allocation(json.loads(raw))
+
+
+def _original_unit_history(rows, unit, index, entry, available, evaluator, *, sdk):
+    arms = {}
+    for position, name in enumerate("ABCD"):
+        archive = rows["archives"][position]
+        eligible = position < available
+        decision = evaluator.decide(name, unit) if evaluator is not None and eligible else None
+        assigned = eligible and (decision is None or decision["status"] == "assigned")
+        arm = (
+            decision["arm"]
+            if decision is not None
+            else ("on" if (index >> position) & 1 else "off")
+        )
+        rows["eligibility"].append(
+            {
+                "unit_id": unit,
+                "experiment_id": name,
+                "revision": archive["revision"],
+                "eligible": eligible,
+                "entry_at": entry,
+                "eligibility_at": entry + timedelta(seconds=position + 1),
+                "gate": assigned if not sdk else None,
+                "gate_at": entry + timedelta(seconds=10 + position) if not sdk else None,
+            }
+        )
+        if not eligible:
+            continue
+        rows["decisions"].append(
+            {
+                "event_id": f"{unit}:{name}",
+                "unit_id": unit,
+                "target": archive["target"],
+                "experiment_id": name,
+                "revision": archive["revision"],
+                "archive_sha256": archive["archive_sha256"],
+                "status": decision["status"] if decision is not None else "assigned",
+                "selected_experiment": decision["experiment"] if decision is not None else name,
+                "arm": arm if assigned else None,
+                "assigned_weight": decision["arm_bps"] if decision is not None else 1,
+                "decided_at": entry + timedelta(seconds=20 + position),
+            }
+        )
+        if assigned:
+            arms[name] = arm
+            rows["assignments"].append(
+                {
+                    "unit_id": unit,
+                    "experiment_id": name,
+                    "group_id": arm,
+                    "ts": _START + timedelta(hours=9),
+                }
+            )
+            rows["deliveries"].append(
+                {
+                    "event_id": f"delivery:{unit}:{name}",
+                    "unit_id": unit,
+                    "target": archive["target"],
+                    "experiment_id": name,
+                    "revision": archive["revision"],
+                    "delivered_arm": arm,
+                    "delivered_at": _START + timedelta(hours=9, minutes=1),
+                }
+            )
+    return arms
+
+
+def _metric_events(rows, unit, serial, arms):
+    a, b = arms.get("A") == "on", arms.get("B") == "on"
+    value = float(10 + 4 * a + 3 * b - 5 * a * b)
+    for day_offset, amount in ((0, 2.0), (1, value - 2.0)):
+        rows["events"].append(
+            {
+                "account": unit,
+                "ts": _START + timedelta(days=day_offset, hours=10),
+                "event": "spend",
+                "amount": amount,
+                "channel": "keep",
+            }
+        )
+    rows["events"].append(
+        {
+            "account": unit,
+            "ts": _START + timedelta(hours=10),
+            "event": "spend",
+            "amount": 999.0,
+            "channel": "omit",
+        }
+    )
+    if serial % 3 == 0:
+        rows["events"].append(
+            {
+                "account": unit,
+                "ts": _START + timedelta(hours=11),
+                "event": "purchase",
+                "amount": None,
+                "channel": "keep",
+            }
+        )
+
+
+def _records(*, staggered=False, sdk=False):
+    rows = {name: [] for name in _SCHEMA}
+    rows["archives"], evaluator = _history_archives(staggered=staggered, sdk=sdk)
+    groups = ((40, 4, 2), (40, 6, 3), (80, 8, 4)) if staggered else ((32, 8, 4),)
+    serial = 0
+    for n, day, available in groups:
+        for index in range(n):
+            unit = (
+                "β:猫"
+                if serial == 0
+                else "rejection:363575"
+                if serial == 1
+                else f"account:{serial}"
+            )
+            entry = datetime(2026, 1, day, tzinfo=UTC)
+            arms = _original_unit_history(rows, unit, index, entry, available, evaluator, sdk=sdk)
+            _metric_events(rows, unit, serial, arms)
+            serial += 1
+    return rows
+
+
+def _definitions(*, missing="skip"):
+    return {
+        "dialect": "duckdb",
+        "fact_sources": [
+            {
+                "name": "spend_feed",
+                "sql": "SELECT * FROM main.events",
+                "timestamp_column": "ts",
+                "entities": ["account"],
+                "facts": [{"name": "spend", "column": "amount", "missing": missing}],
+                "properties": [
+                    {"name": "channel", "column": "channel", "dtype": "string", "as_of": "static"}
+                ],
+            },
+            {
+                "name": "purchase_feed",
+                "sql": "SELECT * FROM main.events",
+                "timestamp_column": "ts",
+                "entities": ["account"],
+                "facts": [{"name": "purchase"}],
+            },
+        ],
+        "exposures": [{"name": "assignment", "sql": "SELECT * FROM main.assignments"}],
+        "metrics": [
+            {
+                "name": "spend",
+                "type": "mean",
+                "entity": "account",
+                "fact": "spend",
+                "aggregation": "sum",
+                "window_days": 2,
+                "filters": [{"property": "channel", "op": "equals", "values": ["keep"]}],
+            },
+            {
+                "name": "purchase",
+                "type": "conversion",
+                "entity": "account",
+                "fact": "purchase",
+                "window_days": 2,
+            },
+        ],
+        "experiments": [
+            {
+                "name": name,
+                "exposure": "assignment",
+                "unit": "account",
+                "start": _START.isoformat(),
+                "end": (_END - timedelta(days=1)).isoformat(),
+                "control_group": "off",
+                "allocation": {"off": 0.5, "on": 0.5},
+                "plan": {
+                    "alpha": 0.025 if name == "B" else 0.05,
+                    "primary": "spend",
+                    "secondaries": ["purchase"],
+                },
+            }
+            for name in "ABCD"
+        ],
+    }
+
+
+def _write_shared_history(directory, *, rows=None, definitions=None):
+    directory.mkdir()
+    path = directory / "shared_history.duckdb"
+    writer = ibis.duckdb.connect(path)
+    rows = _records() if rows is None else rows
+    try:
+        for name, schema in _SCHEMA.items():
+            writer.create_table(
+                name,
+                ibis.memtable(rows[name], schema=ibis.schema(schema)) if rows[name] else None,
+                schema=schema,
+            )
+        writer.raw_sql("CHECKPOINT")
+    finally:
+        writer.disconnect()
+    definitions_path = directory / "definitions.yaml"
+    definitions_path.write_text(json.dumps(_definitions() if definitions is None else definitions))
+    return path, definitions_path, rows
+
+
+@pytest.fixture
+def shared_source(tmp_path):
+    opened = []
+
+    @contextmanager
+    def open_source(
+        rows=None, *, focal="A", definitions=None, watermarks=None, combinations=(), read_only=True
+    ):
+        index = len(opened)
+        opened.append(index)
+        path, definitions_path, rows = _write_shared_history(
+            tmp_path / f"source_{index}", rows=rows, definitions=definitions
+        )
+        backend = ibis.duckdb.connect(path, read_only=read_only)
+        history = InteractionHistory(
+            "shared-assignments",
+            "account",
+            **{
+                role: InteractionTable((path.stem, "main", role), _COVERED)
+                for role in ("eligibility", "decisions", "deliveries", "archives")
+            },
+        )
+        marks = {
+            f"interaction:shared-assignments:{role}": _CUTOFF
+            for role in ("eligibility", "decisions", "deliveries", "archives")
+        }
+        marks.update(spend_feed=_CUTOFF, purchase_feed=_CUTOFF)
+        marks.update(watermarks or {})
+        _, reader = from_definitions(
+            definitions_path,
+            backend,
+            experiment_name=focal,
+            store="none",
+            source_snapshot_evidence=SourceSnapshotEvidence(_CUTOFF, marks),
+        )
+        source = held_source(reader)
+        saved = next(
+            item for item in load_definitions(definitions_path).experiments if item.name == focal
+        )
+        request = InteractionHistoryRequest(
+            focal, interaction_definition_sha256(saved), history, _CUTOFF, combinations
+        )
+        try:
+            yield source, request, backend, rows, path
+        finally:
+            reader.close()
+            backend.disconnect()
+
+    return open_source
+
+
+def _pair(capture, other):
+    return next(
+        pair
+        for pair in capture.capture.pairs
+        if pair.candidate.key.candidate.experiment_id == other
+    )
+
+
+def _oracle(rows, names, focal):
+    opening = max(row["active_from"] for row in rows["archives"] if row["experiment_id"] in names)
+    eligibility = {(row["unit_id"], row["experiment_id"]): row for row in rows["eligibility"]}
+    decisions = {}
+    for row in rows["decisions"]:
+        key = row["unit_id"], row["experiment_id"]
+        if key not in decisions or row["decided_at"] < decisions[key]["decided_at"]:
+            decisions[key] = row
+    anchors = {(row["unit_id"], row["experiment_id"]): row["ts"] for row in rows["assignments"]}
+    values = defaultdict(list)
+    for unit in {row["unit_id"] for row in rows["eligibility"]}:
+        entries = [eligibility[unit, name] for name in names]
+        entry = min(row["entry_at"] for row in entries)
+        if not opening <= entry < _START or not all(row["eligible"] for row in entries):
+            continue
+        attempts = [decisions[unit, name] for name in names]
+        if not all(
+            row["status"] == "assigned" and row["selected_experiment"] == name
+            for name, row in zip(names, attempts, strict=True)
+        ):
+            continue
+        cell = "".join("1" if row["arm"] == "on" else "0" for row in attempts)
+        anchor = anchors[unit, focal]
+        admitted = [
+            row
+            for row in rows["events"]
+            if row["account"] == unit
+            and anchor < row["ts"] < _END
+            and row["ts"].date() < anchor.date() + timedelta(days=2)
+        ]
+        spend = sum(
+            (
+                Fraction(row["amount"])
+                for row in admitted
+                if row["event"] == "spend"
+                and row["channel"] == "keep"
+                and row["amount"] is not None
+            ),
+            Fraction(),
+        )
+        values["spend", cell].append(spend)
+        values["purchase", cell].append(
+            Fraction(any(row["event"] == "purchase" for row in admitted))
+        )
+    return values
+
+
+def _assert_cells(cells, oracle):
+    for cell in cells:
+        values = oracle.get((cell.metric, cell.cell), [])
+        assert cell.n_assigned == cell.n_observed == len(values)
+        assert cell.n_missing == cell.n_pending == 0
+        if values:
+            mean = sum(values) / len(values)
+            assert cell.mean_fraction() == mean
+            assert cell.m2 == pytest.approx(
+                float(sum((value - mean) ** 2 for value in values)), rel=1e-14, abs=0
+            )
+        else:
+            assert cell.anchor is cell.residual_sum is cell.m2 is None
+
+
+def test_shared_raw_records_reconstruct_all_pairs_and_explicit_four_way(shared_source):
+    with shared_source(combinations=(("A", "B", "C", "D"),)) as (
+        source,
+        request,
+        backend,
+        rows,
+        path,
+    ):
+        with path.open("rb") as file:
+            before = file_digest(file, "sha256").hexdigest()
+        capture = load_interaction_history(source, request)
+        assert capture.capture.coverage == "complete"
+        assert capture.capture.plan.adjustment_size == 72
+        assert "interaction_history" not in source.evidence.operations
+        for other in "BCD":
+            pair = _pair(capture, other)
+            assert isinstance(pair.value, CapturedAssignmentPair)
+            _assert_cells(pair.value.evidence.cells, _oracle(rows, ("A", other), "A"))
+            assert pair.value.evidence.target_count == 32
+            assert sum(row.n_matching for row in pair.value.evidence.delivery_counts) == 64
+            assert all(
+                row.n_inconsistent == row.n_without_delivery == 0
+                for row in pair.value.evidence.delivery_counts
+            )
+        (joint,) = capture.combinations
+        assert len(joint.cells) == 32
+        _assert_cells(joint.cells, _oracle(rows, ("A", "B", "C", "D"), "A"))
+        assert load_interaction_history_focal_facts(source, request) == capture.facts
+        assert "increment_interaction_generation" not in backend.list_tables()
+        assert backend.con.execute("SELECT count(*) FROM main.assignments").fetchone()[0] == 128
+        with path.open("rb") as file:
+            assert file_digest(file, "sha256").hexdigest() == before
+
+
+@pytest.mark.slow
+def test_original_pair_admission_keeps_160_120_80_and_joint_80_across_focals(shared_source):
+    rows = _records(staggered=True)
+    expected = {"AB": 160, "AC": 120, "AD": 80, "BC": 120, "BD": 80, "CD": 80}
+    family_ids = set()
+    for focal in "ABCD":
+        others = tuple(name for name in "ABCD" if name != focal)
+        with shared_source(rows, focal=focal, combinations=((focal, *others),)) as (
+            source,
+            request,
+            _,
+            raw,
+            _,
+        ):
+            capture = load_interaction_history(source, request)
+            family_ids.add(capture.capture.plan.adjustment_family_id)
+            for other in others:
+                evidence = _pair(capture, other).value.evidence
+                assert evidence.target_count == expected["".join(sorted((focal, other)))]
+                _assert_cells(evidence.cells, _oracle(raw, tuple(sorted((focal, other))), focal))
+            assert (
+                sum(
+                    cell.n_assigned
+                    for cell in capture.combinations[0].cells
+                    if cell.metric == "spend"
+                )
+                == 80
+            )
+    assert len(family_ids) == 1
+
+
+@pytest.mark.parametrize(
+    "defect",
+    ["gate_at_first", "gate_after_first", "eligibility_after_first", "gate_before_eligibility"],
+)
+def test_every_gate_and_eligibility_precedes_every_original_attempt(shared_source, defect):
+    rows = _records()
+    record = next(row for row in rows["eligibility"] if row["experiment_id"] == "C")
+    first = next(
+        row
+        for row in rows["decisions"]
+        if row["unit_id"] == record["unit_id"] and row["experiment_id"] == "A"
+    )["decided_at"]
+    if defect == "eligibility_after_first":
+        record["eligibility_at"] = first + timedelta(microseconds=1)
+    elif defect == "gate_before_eligibility":
+        record["gate_at"] = record["eligibility_at"] - timedelta(microseconds=1)
+    else:
+        record["gate_at"] = first + timedelta(microseconds=defect == "gate_after_first")
+    with shared_source(rows) as (source, request, _, _, _):
+        capture = load_interaction_history(source, request)
+        assert capture.capture.coverage == "complete"
+        assert isinstance(_pair(capture, "B").value, CapturedAssignmentPair)
+        assert isinstance(_pair(capture, "D").value, CapturedAssignmentPair)
+        assert {reason.code for reason in _pair(capture, "C").value.reasons} == {
+            "enrollment_timing_unavailable"
+        }
+
+
+def test_negative_decisions_and_identical_retries_never_become_controls(shared_source):
+    rows = _records()
+    rows["archives"] = [_archive(name, 1, admission="joint_gate_required") for name in "ABCD"]
+    for row in rows["decisions"]:
+        row["archive_sha256"] = next(
+            archive["archive_sha256"]
+            for archive in rows["archives"]
+            if archive["experiment_id"] == row["experiment_id"]
+        )
+    unit = rows["decisions"][0]["unit_id"]
+    declined = next(
+        row for row in rows["decisions"] if row["unit_id"] == unit and row["experiment_id"] == "B"
+    )
+    declined.update(status="not_enrolled", arm=None, assigned_weight=None)
+    next(
+        row for row in rows["eligibility"] if row["unit_id"] == unit and row["experiment_id"] == "B"
+    )["gate"] = False
+    rows["assignments"] = [
+        row
+        for row in rows["assignments"]
+        if not (row["unit_id"] == unit and row["experiment_id"] == "B")
+    ]
+    for name, status in (("C", "held_out"), ("D", "unallocated")):
+        negative = next(
+            row
+            for row in rows["decisions"]
+            if row["unit_id"] == unit and row["experiment_id"] == name
+        )
+        negative.update(status=status, selected_experiment=None, arm=None, assigned_weight=None)
+        next(
+            row
+            for row in rows["eligibility"]
+            if row["unit_id"] == unit and row["experiment_id"] == name
+        )["gate"] = False
+    other_unit = rows["decisions"][4]["unit_id"]
+    other = next(
+        row
+        for row in rows["decisions"]
+        if row["unit_id"] == other_unit and row["experiment_id"] == "B"
+    )
+    other["selected_experiment"] = "another-selected-experiment"
+    next(
+        row
+        for row in rows["eligibility"]
+        if row["unit_id"] == other_unit and row["experiment_id"] == "B"
+    )["gate"] = False
+    rows["assignments"] = [
+        row
+        for row in rows["assignments"]
+        if not (
+            (row["unit_id"] == unit and row["experiment_id"] in "CD")
+            or (row["unit_id"] == other_unit and row["experiment_id"] == "B")
+        )
+    ]
+    rows["decisions"] += [copy.deepcopy(row) for row in rows["decisions"]]
+    rows["decisions"] += [
+        {
+            **row,
+            "event_id": row["event_id"] + ":retry",
+            "decided_at": row["decided_at"] + timedelta(seconds=5),
+        }
+        for row in rows["decisions"][:8]
+    ]
+    with shared_source(rows) as (source, request, _, raw, _):
+        capture = load_interaction_history(source, request)
+        evidence = _pair(capture, "B").value.evidence
+        assert evidence.target_count == 30
+        assert _pair(capture, "C").value.evidence.target_count == 31
+        assert _pair(capture, "D").value.evidence.target_count == 31
+        assert sum(evidence.gate_counts) == 32
+        _assert_cells(evidence.cells, _oracle(raw, ("A", "B"), "A"))
+        assert sum(row.n_inconsistent for row in evidence.delivery_counts) == 2
+
+
+@pytest.mark.parametrize("delay", [0, 5])
+def test_contradictory_tied_or_later_assignment_is_local_not_last_write(shared_source, delay):
+    rows = _records()
+    original = next(row for row in rows["decisions"] if row["experiment_id"] == "C")
+    rows["decisions"].append(
+        {
+            **original,
+            "event_id": "contradictory",
+            "arm": "on" if original["arm"] == "off" else "off",
+            "decided_at": original["decided_at"] + timedelta(seconds=delay),
+        }
+    )
+    with shared_source(rows) as (source, request, _, _, _):
+        capture = load_interaction_history(source, request)
+        assert isinstance(_pair(capture, "B").value, CapturedAssignmentPair)
+        assert "assignment_history_conflict" in {
+            reason.code for reason in _pair(capture, "C").value.reasons
+        }
+
+
+def test_conflicting_event_id_refuses_instead_of_fanning_out(shared_source):
+    rows = _records()
+    rows["decisions"].append({**rows["decisions"][0], "arm": "on"})
+    with shared_source(rows) as (source, request, _, _, _):
+        with pytest.raises(CodedError) as caught:
+            load_interaction_history(source, request)
+        assert caught.value.code == "overlap.evidence.invalid"
+        assert dict(caught.value.context) == {
+            "role": "decisions",
+            "reason": "conflicting_event_id",
+            "count": 1,
+        }
+
+
+def test_zero_null_filter_original_anchor_and_pending_match_ordinary_metric_query(shared_source):
+    rows = _records()
+    units = [row["unit_id"] for row in rows["assignments"] if row["experiment_id"] == "A"]
+    zero, skipped, missing, pending = units[:4]
+    rows["events"] = [row for row in rows["events"] if row["account"] != zero]
+    for row in rows["events"]:
+        if row["account"] == skipped and row["event"] == "spend":
+            row["amount"] = None
+    rows["assignments"] = [
+        row
+        for row in rows["assignments"]
+        if not (row["unit_id"] == missing and row["experiment_id"] == "A")
+    ]
+    for row in rows["assignments"]:
+        if row["unit_id"] == pending and row["experiment_id"] == "A":
+            row["ts"] = _END - timedelta(hours=1)
+    with shared_source(rows) as (source, request, backend, _, _):
+        capture = load_interaction_history(source, request)
+        evidence = _pair(capture, "B").value.evidence
+        assert sum(cell.n_missing for cell in evidence.cells if cell.metric == "spend") == 1
+        assert sum(cell.n_pending for cell in evidence.cells if cell.metric == "spend") == 1
+        metric = next(item for item in source._defs.metrics if item.name == "spend")
+        cohort = (
+            backend.table("assignments", database=(request.history.decisions.table[0], "main"))
+            .filter(lambda table: table.experiment_id == "A")
+            .select("unit_id")
+            .distinct()
+        )
+        reconstructed = source._interaction_outcome_relation(
+            metric, cohort, start=_START, end=_END, cutoff=_CUTOFF
+        )
+        values = {row["unit_id"]: row for row in backend.to_pyarrow(reconstructed).to_pylist()}
+        assert values[zero]["value"] == values[skipped]["value"] == 0.0
+        assert values[pending]["value"] is None and values[pending]["finalized_at"] is None
+        anchors = source._get_exposures()
+        events = source._metric_primary_events(metric)
+        spine, stats = unit_day_spine_stats(
+            anchors,
+            events,
+            source._experiment,
+            metric.name,
+            end_date=ibis.literal((_END - timedelta(days=1)).date()),
+        )
+        ordinary = unit_totals(
+            spine,
+            stats,
+            metric,
+            source._experiment,
+            data_as_of=(_END - timedelta(days=1)).date(),
+            warn_on_censoring=False,
+        )
+        for row in backend.to_pyarrow(ordinary.select("unit_id", "y")).to_pylist():
+            assert values[row["unit_id"]]["value"] == row["y"]
+
+
+def test_one_pending_metric_does_not_erase_a_certified_sibling(shared_source):
+    with shared_source(watermarks={"spend_feed": _START + timedelta(days=1)}) as (
+        source,
+        request,
+        _,
+        _,
+        _,
+    ):
+        evidence = _pair(load_interaction_history(source, request), "B").value.evidence
+        assert sum(cell.n_pending for cell in evidence.cells if cell.metric == "spend") == 32
+        assert sum(cell.n_observed for cell in evidence.cells if cell.metric == "purchase") == 32
+
+
+def test_explicit_error_null_policy_retains_ordinary_refusal(shared_source):
+    rows = _records()
+    rows["events"][0]["amount"] = None
+    with shared_source(rows, definitions=_definitions(missing="error")) as (
+        source,
+        request,
+        _,
+        _,
+        _,
+    ):
+        with pytest.raises(CodedError) as caught:
+            load_interaction_history(source, request)
+        assert caught.value.code == "source.native.fact_null_values"
+        assert caught.value.context["null_rows"] == 1
+
+
+def test_sdk_original_replay_uses_multibyte_and_rejection_sampling_draws(shared_source):
+    rows = _records(sdk=True)
+    definitions = _definitions()
+    for experiment in definitions["experiments"]:
+        experiment["allocation"] = {"off": 0.35, "on": 0.65}
+    with shared_source(rows, definitions=definitions, combinations=(("A", "B", "C", "D"),)) as (
+        source,
+        request,
+        backend,
+        raw,
+        path,
+    ):
+        temporary = set(backend.list_tables(database=("temp", "main")))
+        with path.open("rb") as file:
+            dataset = file_digest(file, "sha256").hexdigest()
+        capture = load_interaction_history(source, request)
+        assert capture.capture.coverage == "complete"
+        for other in "BCD":
+            evidence = _pair(capture, other).value.evidence
+            assert evidence.study.law.origin == "sdk_v1"
+            assert evidence.study.law.rule_source_id == "increment.assignment.protocol-v1"
+            _assert_cells(evidence.cells, _oracle(raw, ("A", other), "A"))
+        assert set(backend.list_tables(database=("temp", "main"))) == temporary
+        assert backend.con.execute("SELECT 1").fetchone() == (1,)
+        with path.open("rb") as file:
+            assert file_digest(file, "sha256").hexdigest() == dataset
+    changed = copy.deepcopy(rows)
+    record = next(
+        row
+        for row in changed["decisions"]
+        if row["unit_id"] == "rejection:363575" and row["experiment_id"] == "A"
+    )
+    assert record["status"] == "assigned" and record["arm"] == "on"
+    record["arm"] = "off"
+    with shared_source(changed, definitions=definitions) as (source, request, _, _, _):
+        assert "assignment_replay_mismatch" in {
+            reason.code
+            for reason in _pair(load_interaction_history(source, request), "B").value.reasons
+        }
+
+
+def test_unknown_identity_changes_coverage_without_shrinking_the_family(shared_source):
+    rows = _records()
+    rows["decisions"].append(
+        {
+            **rows["decisions"][0],
+            "event_id": "outside-registry",
+            "target": "unknown",
+            "experiment_id": "unknown",
+        }
+    )
+    with shared_source(rows) as (source, request, _, _, _):
+        capture = load_interaction_history(source, request)
+        assert capture.capture.coverage == "partial"
+        assert capture.capture.plan.adjustment_size == 72
+        assert isinstance(_pair(capture, "B").value, CapturedAssignmentPair)
+
+
+def test_missing_archive_preserves_exact_gap_and_explicit_joint_request(shared_source):
+    rows = _records()
+    rows["archives"] = rows["archives"][:3]
+    with shared_source(rows, combinations=(("A", "B", "C", "D"),)) as (source, request, _, _, _):
+        capture = load_interaction_history(source, request)
+        assert capture.capture.coverage == "partial"
+        assert capture.capture.plan.adjustment_size == 72
+        unavailable = next(
+            pair for pair in capture.capture.pairs if isinstance(pair.value, UnavailablePair)
+        )
+        assert isinstance(unavailable.value, UnavailablePair)
+        assert {reason.code for reason in unavailable.value.reasons} == {"archive_missing"}
+        (joint,) = capture.combinations
+        assert not joint.cells and joint.study_sha256 is None
+        assert {reason.code for reason in joint.reasons} == {"archive_missing"}
+
+
+def test_reverification_recomputes_file_mapping_definitions_and_cutoff(shared_source):
+    with shared_source() as (source, request, backend, _, _):
+        capture = load_interaction_history(source, request)
+        assert load_interaction_history_focal_facts(source, request) == capture.facts
+        changed = replace(request, cutoff=_CUTOFF - timedelta(seconds=1))
+        with pytest.raises(CodedError) as caught:
+            load_interaction_history_focal_facts(source, changed)
+        assert caught.value.context["reason"] == "cutoff_mismatch"
+        bad_definition = replace(request, focal_definition_sha256="0" * 64)
+        with pytest.raises(CodedError) as caught:
+            load_interaction_history_focal_facts(source, bad_definition)
+        assert caught.value.context["reason"] == "definition_mismatch"
+        changed_map = replace(
+            request.history,
+            eligibility=InteractionTable(
+                request.history.eligibility.table,
+                _COVERED,
+                {"unit_id": "experiment_id", "experiment_id": "unit_id"},
+            ),
+        )
+        changed = load_interaction_history_focal_facts(
+            source, replace(request, history=changed_map)
+        )
+        assert changed is None or changed.generation_id != capture.facts.generation_id
+        assert backend.con.execute("SELECT 1").fetchone() == (1,)
+        with source.readout_snapshot(
+            metrics=source._metrics, population="assigned", interaction_facts=True
+        ) as pinned:
+            assert load_interaction_history_focal_facts(pinned, request) == capture.facts
+            query = source._defs.fact_sources[0].sql
+            original = pinned._session._source_tables[query]
+            pinned._session._source_tables[query] = original.filter(original.amount != 2.0)
+            try:
+                with pytest.raises(CodedError) as caught:
+                    load_interaction_history_focal_facts(pinned, request)
+                assert caught.value.context["reason"] == "focal_projection_unverified"
+            finally:
+                pinned._session._source_tables[query] = original
+    rows = _records()
+    rows["events"][0]["amount"] += 1
+    with shared_source(rows) as (source, request, _, _, _):
+        changed_facts = load_interaction_history_focal_facts(source, request)
+        assert changed_facts is not None
+        assert changed_facts.dataset_sha256 != capture.facts.dataset_sha256
+
+
+def test_exact_transport_sections_are_bounded_aggregates_not_unit_records(shared_source):
+    with shared_source() as (source, request, backend, _, _):
+        cohort = (
+            backend.table("assignments", database=(request.history.decisions.table[0], "main"))
+            .filter(lambda table: table.experiment_id == "A")
+            .select("unit_id")
+            .distinct()
+            .mutate(cell=ibis.literal("00"))
+        )
+        metric = next(item for item in source._defs.metrics if item.name == "spend")
+        outcome = source._interaction_outcome_relation(
+            metric, cohort, start=_START, end=_END, cutoff=_CUTOFF
+        )
+        observations = outcome.select(
+            "metric",
+            "cell",
+            pending=outcome.finalized_at.isnull(),
+            observed=outcome.value.notnull(),
+            success=ibis.literal(False),
+            mean_value=outcome.value,
+        )
+        counts, bins = _cell_moment_bins(observations)
+        assert set(counts.columns) == {
+            "metric",
+            "cell",
+            "n_assigned",
+            "n_observed",
+            "n_pending",
+            "n_success",
+            "anchor",
+        }
+        assert set(bins.columns) == {
+            "metric",
+            "cell",
+            "exponent",
+            "signed_sum",
+            "square_low",
+            "square_cross",
+            "square_high",
+        }
+        transported = backend.to_pyarrow(bins).to_pylist()
+        assert len(transported) <= 2046
+        assert all(isinstance(row["signed_sum"], str) for row in transported)
+
+
+def test_empty_all_on_cell_and_future_revision_keep_the_requested_joint_keys(shared_source):
+    rows = _records()
+    by_unit = defaultdict(dict)
+    for row in rows["decisions"]:
+        by_unit[row["unit_id"]][row["experiment_id"]] = row
+    all_on = {
+        unit
+        for unit, decisions in by_unit.items()
+        if all(decisions[name]["arm"] == "on" for name in "ABCD")
+    }
+    for role, arm_column in (
+        ("decisions", "arm"),
+        ("assignments", "group_id"),
+        ("deliveries", "delivered_arm"),
+    ):
+        for row in rows[role]:
+            if row["unit_id"] in all_on and row["experiment_id"] == "D":
+                row[arm_column] = "off"
+    later = copy.deepcopy(rows["archives"][-1])
+    payload = json.loads(later["archive_payload"])
+    payload["revision"] = "r2"
+    raw = canonical_json_bytes(payload)
+    later.update(
+        revision="r2",
+        archive_payload=raw,
+        archive_sha256=sha256(raw).hexdigest(),
+        active_from=datetime(2026, 2, 1, tzinfo=UTC),
+        active_until=datetime(2026, 3, 1, tzinfo=UTC),
+    )
+    rows["archives"].append(later)
+    with shared_source(rows, combinations=(("A", "B", "C", "D"),)) as (source, request, _, _, _):
+        capture = load_interaction_history(source, request)
+        assert capture.capture.coverage == "complete"
+        assert isinstance(_pair(capture, "D").value, CapturedAssignmentPair)
+        (joint,) = capture.combinations
+        assert len(joint.cells) == 32 and not joint.reasons
+        all_on_cells = [cell for cell in joint.cells if cell.cell == "1111"]
+        assert len(all_on_cells) == 2
+        assert all(cell.n_assigned == 0 for cell in all_on_cells)
+
+
+def test_pair_deliveries_ignore_unrelated_factors_but_retain_related_conflicts(shared_source):
+    rows = _records()
+    a, b, c = rows["deliveries"][:3]
+    rows["deliveries"].extend(
+        (
+            {**a, "event_id": "wrong-a-revision", "revision": "other-revision"},
+            {**b, "event_id": "wrong-b-target", "target": "another-target"},
+            {**a, "event_id": "cross-target", "target": b["target"]},
+            {**c, "event_id": "c-only-unit", "unit_id": "outside-ab"},
+        )
+    )
+    with shared_source(rows) as (source, request, _, _, _):
+        capture = load_interaction_history(source, request)
+        pair = _pair(capture, "B").value
+        assert isinstance(pair, CapturedAssignmentPair)
+        assert pair.evidence.target_count == 32
+        for factor, expected in (("A", 1), ("B", 2)):
+            deliveries = [row for row in pair.evidence.delivery_counts if row.factor == factor]
+            assert sum(row.n_matching for row in deliveries) == 32
+            assert sum(row.n_inconsistent for row in deliveries) == expected
+            assert sum(row.n_without_delivery for row in deliveries) == 0
+        assert isinstance(_pair(capture, "D").value, CapturedAssignmentPair)
+        assert {reason.code for reason in _pair(capture, "C").value.reasons} == {
+            "eligibility_history_unavailable"
+        }
+
+
+def test_case_distinct_units_use_binary_identity_and_restore_caller_settings(shared_source):
+    rows = _records()
+    identities = {
+        rows["decisions"][0]["unit_id"]: "User",
+        rows["decisions"][4]["unit_id"]: "user",
+    }
+    for role in ("eligibility", "decisions", "deliveries", "assignments"):
+        for row in rows[role]:
+            row["unit_id"] = identities.get(row["unit_id"], row["unit_id"])
+    for row in rows["events"]:
+        row["account"] = identities.get(row["account"], row["account"])
+    with shared_source(rows) as (source, request, backend, raw, _):
+        backend.con.execute("SET default_collation = 'nocase'")
+        backend.con.execute("SET TimeZone = 'America/New_York'")
+        settings = ("America/New_York", "nocase")
+
+        def current_settings():
+            return backend.con.execute(
+                "SELECT current_setting('TimeZone'), current_setting('default_collation')"
+            ).fetchone()
+
+        capture = load_interaction_history(source, request)
+        assert current_settings() == settings
+        for name in "BCD":
+            pair = _pair(capture, name).value
+            assert isinstance(pair, CapturedAssignmentPair)
+            assert pair.evidence.target_count == 32
+            assert all(row.n_inconsistent == 0 for row in pair.evidence.delivery_counts)
+            _assert_cells(pair.evidence.cells, _oracle(raw, ("A", name), "A"))
+        assert load_interaction_history_focal_facts(source, request) == capture.facts
+        assert current_settings() == settings
+        with pytest.raises(CodedError) as caught:
+            load_interaction_history(source, replace(request, focal_definition_sha256="0" * 64))
+        assert caught.value.context["reason"] == "definition_mismatch"
+        assert current_settings() == settings
+        assert backend.con.execute("SELECT 1").fetchone() == (1,)
+
+
+def _remove_original_history(rows, unit, visibility):
+    if visibility in ("focal_assignment", "related_delivery"):
+        for role in ("eligibility", "decisions"):
+            rows[role] = [row for row in rows[role] if row["unit_id"] != unit]
+        hidden = "deliveries" if visibility == "focal_assignment" else "assignments"
+        rows[hidden] = [row for row in rows[hidden] if row["unit_id"] != unit]
+    elif visibility == "logged_ineligible":
+        next(
+            row
+            for row in rows["eligibility"]
+            if row["unit_id"] == unit and row["experiment_id"] == "B"
+        )["eligible"] = False
+        rows["decisions"] = [
+            row
+            for row in rows["decisions"]
+            if not (row["unit_id"] == unit and row["experiment_id"] == "B")
+        ]
+    else:
+        rows["archives"][1] = _archive("B", 3)
+        for role in ("eligibility", "decisions"):
+            for row in rows[role]:
+                if row["unit_id"] == unit:
+                    for name in ("entry_at", "eligibility_at", "gate_at", "decided_at"):
+                        if name in row:
+                            row[name] -= timedelta(days=6)
+
+
+@pytest.mark.parametrize(
+    "visibility",
+    ("focal_assignment", "related_delivery", "logged_ineligible", "outside_admission"),
+)
+def test_source_visible_units_need_original_history_unless_exclusion_is_known(
+    shared_source, visibility
+):
+    rows = _records()
+    unit = rows["decisions"][-1]["unit_id"]
+    missing = visibility in ("focal_assignment", "related_delivery")
+    _remove_original_history(rows, unit, visibility)
+    with shared_source(rows, combinations=(("A", "B", "C", "D"),)) as (
+        source,
+        request,
+        backend,
+        _,
+        _,
+    ):
+        capture = load_interaction_history(source, request)
+        pair = _pair(capture, "B").value
+        assert capture.capture.coverage == "complete"
+        assert capture.capture.plan.adjustment_size == 72
+        assert backend.con.execute(
+            "SELECT count(*) FROM main.assignments WHERE experiment_id = 'A'"
+        ).fetchone()[0] == (31 if visibility == "related_delivery" else 32)
+        (joint,) = capture.combinations
+        if missing:
+            assert isinstance(pair, UnavailablePair)
+            assert {reason.code for reason in pair.reasons} == {"eligibility_history_unavailable"}
+            assert not joint.cells
+            assert {reason.code for reason in joint.reasons} == {"eligibility_history_unavailable"}
+        else:
+            assert isinstance(pair, CapturedAssignmentPair)
+            assert pair.evidence.target_count == 31
+            assert sum(cell.n_assigned for cell in joint.cells if cell.metric == "spend") == 31
+
+
+@pytest.mark.parametrize("role", ["decisions", "eligibility"])
+def test_future_archive_does_not_certify_an_unexpected_observed_revision(shared_source, role):
+    rows = _records()
+    future = copy.deepcopy(rows["archives"][-1])
+    payload = json.loads(future["archive_payload"])
+    payload["revision"] = "r2"
+    raw = canonical_json_bytes(payload)
+    future.update(
+        revision="r2",
+        archive_payload=raw,
+        archive_sha256=sha256(raw).hexdigest(),
+        active_from=datetime(2026, 2, 1, tzinfo=UTC),
+        active_until=datetime(2026, 3, 1, tzinfo=UTC),
+    )
+    rows["archives"].append(future)
+    observed = copy.deepcopy(next(row for row in rows[role] if row["experiment_id"] == "D"))
+    observed["revision"] = "r2"
+    if role == "decisions":
+        observed.update(event_id="unexpected-revision", archive_sha256=future["archive_sha256"])
+    rows[role].append(observed)
+    with shared_source(rows) as (source, request, _, _, _):
+        capture = load_interaction_history(source, request)
+        assert capture.capture.coverage == "partial"
+        assert capture.capture.plan.adjustment_size == 72
+        pair = _pair(capture, "D").value
+        assert isinstance(pair, CapturedAssignmentPair)
+        assert pair.evidence.target_count == 32

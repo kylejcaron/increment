@@ -1,17 +1,22 @@
-"""Capture, analyze, and plan two independent overlapping experiments."""
+"""Prepare recorded overlap comparisons and plan two-experiment launches."""
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from increment._frame_overlap import capture_overlap_frame
 from increment._interaction_binding import (
     InteractionDuckDBSource,
+    bind_history,
     bind_scan,
 )
 from increment._interaction_capture import capture_interaction_scan
 from increment._overlap_sdk import OverlapSdkArchive, sdk_overlap_decision, sdk_overlap_plan
-from increment.estimation.interaction_scan import evaluate_combinations, evaluate_interaction_scan
+from increment.estimation.interaction_scan import (
+    _evaluate_configured_combinations,
+    evaluate_combinations,
+    evaluate_interaction_scan,
+)
 from increment.estimation.overlap import (
     OverlapResult,
     _overlap_joint_decision,
@@ -23,7 +28,11 @@ from increment.power.overlap import (
     evaluate_overlap_scenario,
     prepare_overlap_scenario,
 )
-from increment.semantics.interaction_history import interaction_metric_sha256
+from increment.semantics.interaction_history import (
+    InteractionHistory,
+    InteractionTable,
+    interaction_metric_sha256,
+)
 from increment.semantics.interaction_scan import (
     CombinationFeed,
     CombinationRegistration,
@@ -52,14 +61,19 @@ from increment.semantics.overlap import (
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
+    from datetime import datetime
 
     from ibis.expr.types import Table
     from narwhals.typing import IntoDataFrame
 
+    from increment._binding import ExperimentReader
     from increment._interaction_binding import VerifiedInteractionAttachment
+    from increment._interaction_types import InteractionHistoryCapture
     from increment.estimation.overlap import OverlapRow
+    from increment.kernel.experiment import Experiment
     from increment.power.overlap import JointDecision, OverlapDraw
-    from increment.semantics.interaction_scan import InteractionScan, ScanCapture
+    from increment.semantics.interaction_history import ConfiguredSetKey
+    from increment.semantics.interaction_scan import CombinationCell, InteractionScan, ScanCapture
     from increment.semantics.overlap import CellId
 
 __all__ = [
@@ -69,8 +83,10 @@ __all__ = [
     "FocalStudy",
     "InteractionCombination",
     "InteractionDuckDBSource",
+    "InteractionHistory",
     "InteractionInventory",
     "InteractionScanPlan",
+    "InteractionTable",
     "InventoryEntry",
     "ObservedInventory",
     "OverlapCapture",
@@ -96,6 +112,7 @@ __all__ = [
     "freeze_interaction_scan",
     "interaction_duckdb_fact",
     "interaction_metric_sha256",
+    "prepare_interactions",
     "sdk_overlap_decision",
     "sdk_overlap_plan",
     "simulate_overlap",
@@ -116,6 +133,48 @@ def analyze_interaction_scan(capture: ScanCapture) -> InteractionScan:
     return result
 
 
+def _analyze_history(captured: InteractionHistoryCapture) -> InteractionScan:
+    capture = captured.capture
+    scan = evaluate_interaction_scan(capture)
+    capture_id = captured.capture_id
+    combinations = _evaluate_configured_combinations(
+        capture.plan,
+        captured.combinations,
+        coverage=capture.coverage,
+        observed=capture.observed_inventory,
+    )
+    return scan.model_copy(
+        update={
+            "capture_id": capture_id,
+            "combinations": combinations,
+            "combination_evidence_sha256": capture_id if captured.combinations else None,
+        }
+    )
+
+
+def prepare_interactions(
+    experiment: Experiment,
+    reader: ExperimentReader,
+    *,
+    history: InteractionHistory,
+    cutoff: datetime,
+    combinations: tuple[tuple[str, ...], ...] = (),
+) -> VerifiedInteractionAttachment:
+    """Prepare adjusted comparisons from shared assignment records on the reader.
+
+    Supports independent on/off experiments at a fixed date and explicitly
+    requested three-to-five-experiment combinations. The reader stays open.
+    """
+    return bind_history(
+        experiment,
+        reader,
+        history=history,
+        cutoff=cutoff,
+        combinations=combinations,
+        evaluate=_analyze_history,
+    )
+
+
 def bind_interaction_scan(
     capture: ScanCapture, *, source: InteractionDuckDBSource
 ) -> VerifiedInteractionAttachment:
@@ -126,7 +185,10 @@ def bind_interaction_scan(
         evaluate_interaction_scan,
         lambda scan, cells, verified: evaluate_combinations(
             scan.plan,
-            cells,
+            cast(
+                "Mapping[InteractionCombination | ConfiguredSetKey, tuple[CombinationCell, ...]]",
+                cells,
+            ),
             coverage=scan.coverage,
             observed=scan.observed_inventory if verified else None,
         ),

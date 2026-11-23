@@ -1,6 +1,8 @@
-"""Find concurrent experiments that changed the effect of a synthetic search layout.
+"""Discover interactions from original SDK decisions and ordinary search events.
 
 Run ``uv run --extra demo --extra dashboard python -m examples.interaction_discovery interaction.html``.
+Add ``--demonstrate-recovery`` to export missing and restored original history at
+the same cutoff. ``--registered`` selects the separate registered-pair example.
 """
 
 from __future__ import annotations
@@ -13,6 +15,7 @@ from datetime import UTC, datetime, timedelta
 from hashlib import file_digest, sha256
 from itertools import product
 from pathlib import Path
+from random import Random
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Literal, TypedDict
 
@@ -21,6 +24,7 @@ import ibis
 
 from increment import from_definitions, load_definitions
 from increment.artifacts import SourceSnapshotEvidence
+from increment.assignment import compile_allocation
 from increment.dashboard import DashboardConfig, dashboard_html, prepare_dashboard
 from increment.overlap import (
     CombinationFeed,
@@ -29,7 +33,9 @@ from increment.overlap import (
     FocalStudy,
     InteractionCombination,
     InteractionDuckDBSource,
+    InteractionHistory,
     InteractionInventory,
+    InteractionTable,
     InventoryEntry,
     ObservedInventory,
     OverlapCapture,
@@ -49,6 +55,7 @@ from increment.overlap import (
     freeze_interaction_scan,
     interaction_duckdb_fact,
     interaction_metric_sha256,
+    prepare_interactions,
 )
 from increment.query.overlap import bind_overlap_warehouse
 
@@ -57,6 +64,7 @@ if TYPE_CHECKING:
 
     from ibis.backends.duckdb import Backend
 
+    from increment import Experiment, ExperimentReader
     from increment.dashboard import DashboardSnapshot
     from increment.overlap import InteractionScanPlan
 
@@ -436,8 +444,8 @@ def _pair_plan(
 
 
 @dataclass(frozen=True, slots=True)
-class Example:
-    """The definitions reader and pair receipts from one synthetic archive."""
+class RegisteredExample:
+    """The definitions reader and registered pair receipts from one archive."""
 
     source: InteractionDuckDBSource
     plan: InteractionScanPlan
@@ -474,10 +482,10 @@ class Example:
 
 
 @contextmanager
-def open_example(
+def open_registered_example(
     directory: Path, *, triggered: bool = False, combinations: bool = False
-) -> Iterator[Example]:
-    """Build one synthetic archive in an empty directory and open it read-only."""
+) -> Iterator[RegisteredExample]:
+    """Open the explicitly registered pair and combination demonstration read-only."""
     definitions = directory / "search.yaml"
     _definitions(definitions, triggered=triggered)
     metrics = tuple(
@@ -616,7 +624,351 @@ def open_example(
                 ),
             )
             source = InteractionDuckDBSource(experiment, reader, manifest)
-            yield Example(source, plan, observed, receipts)
+            yield RegisteredExample(source, plan, observed, receipts)
+        finally:
+            reader.close()
+    finally:
+        con.disconnect()
+
+
+EXPERIMENTS = (_FOCAL, "product_cards", "quick_filters", "search_tips")
+_VALUE = "search_value"
+_HISTORY_SOURCE = "synthetic-original-search-records"
+_HISTORY_ROLES = ("eligibility", "decisions", "deliveries", "archives")
+_SDK_REVISION = "search-v1"
+_HISTORY_SCHEMA = {
+    "eligibility": {
+        "account_id": "string",
+        "experiment_id": "string",
+        "revision": "string",
+        "eligible": "boolean",
+        "eligibility_at": "timestamp('UTC')",
+        "entry_at": "timestamp('UTC')",
+    },
+    "decisions": {
+        "event_id": "string",
+        "account_id": "string",
+        "target": "string",
+        "experiment_id": "string",
+        "revision": "string",
+        "archive_sha256": "string",
+        "status": "string",
+        "selected_experiment": "string",
+        "arm": "string",
+        "assigned_weight": "int64",
+        "decided_at": "timestamp('UTC')",
+    },
+    "deliveries": {
+        "event_id": "string",
+        "account_id": "string",
+        "target": "string",
+        "experiment_id": "string",
+        "revision": "string",
+        "delivered_arm": "string",
+        "delivered_at": "timestamp('UTC')",
+    },
+    "archives": {
+        "target": "string",
+        "experiment_id": "string",
+        "revision": "string",
+        "active_from": "timestamp('UTC')",
+        "active_until": "timestamp('UTC')",
+        "origin": "string",
+        "archive_sha256": "string",
+        "archive_payload": "binary",
+    },
+    "assignments": {
+        "unit_id": "string",
+        "experiment_id": "string",
+        "group_id": "string",
+        "ts": "timestamp('UTC')",
+    },
+    "event_log": {
+        "account_id": "string",
+        "event_at": "timestamp('UTC')",
+        "event": "string",
+        "amount": "float64",
+    },
+}
+
+
+def _automatic_definitions(path: Path) -> None:
+    path.write_text(
+        json.dumps(
+            {
+                "dialect": "duckdb",
+                "fact_sources": [
+                    {
+                        "name": "event_log",
+                        "sql": "SELECT * FROM analytics.event_log",
+                        "timestamp_column": "event_at",
+                        "entities": [_UNIT],
+                        "facts": [
+                            {"name": "saved"},
+                            {"name": _VALUE, "column": "amount"},
+                        ],
+                    }
+                ],
+                "exposures": [
+                    {
+                        "name": "assigned",
+                        "sql": "SELECT * FROM analytics.assignments",
+                    }
+                ],
+                "metrics": [
+                    {
+                        "name": _SAVE,
+                        "type": "conversion",
+                        "entity": _UNIT,
+                        "fact": "saved",
+                        "window_days": 2,
+                        "preferred_direction": "increase",
+                    },
+                    {
+                        "name": _VALUE,
+                        "type": "mean",
+                        "entity": _UNIT,
+                        "fact": _VALUE,
+                        "aggregation": "sum",
+                        "window_days": 2,
+                        "preferred_direction": "increase",
+                    },
+                ],
+                "experiments": [
+                    {
+                        "name": name,
+                        "exposure": "assigned",
+                        "unit": _UNIT,
+                        "start": _START.isoformat(),
+                        "end": _START.isoformat(),
+                        "observation_end": (_END - timedelta(days=1)).isoformat(),
+                        "control_group": "off",
+                        "allocation": _ALLOCATION,
+                        "allocation_scheme": "independent",
+                        "plan": {"primary": _SAVE, "secondaries": [_VALUE]},
+                    }
+                    for name in EXPERIMENTS
+                ],
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+
+def _original_records(
+    *, missing_archive: str | None, n_accounts: int = 16_384
+) -> dict[str, list[dict[str, object]]]:
+    config = {
+        "protocol": 1,
+        "revision": _SDK_REVISION,
+        "experiments": [
+            {
+                "key": name,
+                "enrollment_bps": 10_000,
+                "arms": [
+                    {"key": "off", "weight_bps": 5_000},
+                    {"key": "on", "weight_bps": 5_000},
+                ],
+            }
+            for name in EXPERIMENTS
+        ],
+        "layers": [],
+        "holdouts": [],
+    }
+    original = json.dumps(config, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    archive_sha256 = sha256(original).hexdigest()
+    allocator = compile_allocation(config)
+    rows: dict[str, list[dict[str, object]]] = {name: [] for name in _HISTORY_SCHEMA}
+    rows["archives"] = [
+        {
+            "target": name,
+            "experiment_id": name,
+            "revision": _SDK_REVISION,
+            "active_from": _ENTRY,
+            "active_until": _END,
+            "origin": "sdk_v1",
+            "archive_sha256": archive_sha256,
+            "archive_payload": original,
+        }
+        for name in EXPERIMENTS
+        if name != missing_archive
+    ]
+    random = Random(20260104)
+    entry = _ENTRY + timedelta(hours=6)
+    exposed = _START + timedelta(hours=9)
+    observed = _START + timedelta(days=1, hours=10)
+    for index in range(n_accounts):
+        unit = f"account:{index}"
+        arms = {}
+        for position, name in enumerate(EXPERIMENTS):
+            decision = allocator.decide(name, unit)
+            assert decision["status"] == "assigned"
+            arm = decision["arm"]
+            arms[name] = arm == "on"
+            rows["eligibility"].append(
+                {
+                    "account_id": unit,
+                    "experiment_id": name,
+                    "revision": _SDK_REVISION,
+                    "eligible": True,
+                    "eligibility_at": entry + timedelta(seconds=position + 1),
+                    "entry_at": entry,
+                }
+            )
+            rows["decisions"].append(
+                {
+                    "event_id": f"decision:{unit}:{name}",
+                    "account_id": unit,
+                    "target": decision["target"],
+                    "experiment_id": name,
+                    "revision": decision["revision"],
+                    "archive_sha256": archive_sha256,
+                    "status": decision["status"],
+                    "selected_experiment": decision["experiment"],
+                    "arm": arm,
+                    "assigned_weight": decision["arm_bps"],
+                    "decided_at": entry + timedelta(seconds=20 + position),
+                }
+            )
+            rows["assignments"].append(
+                {
+                    "unit_id": unit,
+                    "experiment_id": name,
+                    "group_id": arm,
+                    "ts": exposed,
+                }
+            )
+            rows["deliveries"].append(
+                {
+                    "event_id": f"delivery:{unit}:{name}",
+                    "account_id": unit,
+                    "target": decision["target"],
+                    "experiment_id": name,
+                    "revision": decision["revision"],
+                    "delivered_arm": arm,
+                    "delivered_at": exposed + timedelta(minutes=1),
+                }
+            )
+        a, b, c, d = (arms[name] for name in EXPERIMENTS)
+        # Product cards reverse the search effect; the other changes are additive.
+        probability = 0.32 + 0.08 * a + 0.02 * b + 0.01 * c + 0.01 * d - 0.20 * a * b
+        value = 10 + 2 * a + 0.5 * b + 0.2 * c + 0.2 * d - 5 * a * b + random.gauss(0, 2)
+        rows["event_log"].append(
+            {"account_id": unit, "event_at": observed, "event": _VALUE, "amount": value}
+        )
+        if random.random() < probability:
+            rows["event_log"].append(
+                {"account_id": unit, "event_at": observed, "event": "saved", "amount": None}
+            )
+    return rows
+
+
+def _write_original_warehouse(path: Path, *, missing_archive: str | None) -> None:
+    rows = _original_records(missing_archive=missing_archive)
+    writer = ibis.duckdb.connect(path)
+    try:
+        writer.raw_sql("CREATE SCHEMA analytics")
+        for name, schema in _HISTORY_SCHEMA.items():
+            writer.create_table(
+                name, ibis.memtable(rows[name], schema=schema), database="analytics"
+            )
+        writer.raw_sql("CHECKPOINT")
+    finally:
+        writer.disconnect()
+
+
+@dataclass(frozen=True, slots=True)
+class Example:
+    """One reader of original records; prepared snapshots outlive its connection."""
+
+    experiment: Experiment
+    reader: ExperimentReader
+    history: InteractionHistory
+    cutoff: datetime
+    combinations: tuple[tuple[str, ...], ...]
+    focal: str
+
+    @property
+    def config(self) -> DashboardConfig:
+        """Use the same declared allocation for every focal view."""
+        return DashboardConfig(
+            title=self.focal.replace("_", " ").capitalize(),
+            source_label="Synthetic original account records",
+            expected_allocation=_ALLOCATION,
+        )
+
+    def prepare(self) -> DashboardSnapshot:
+        """Reconstruct comparisons and retain the ordinary dashboard readout."""
+        interactions = prepare_interactions(
+            self.experiment,
+            self.reader,
+            history=self.history,
+            cutoff=self.cutoff,
+            combinations=self.combinations,
+        )
+        return prepare_dashboard(
+            self.experiment, self.reader, config=self.config, interactions=interactions
+        )
+
+
+@contextmanager
+def open_example(
+    directory: Path,
+    *,
+    focal: str = _FOCAL,
+    combinations: bool = True,
+    missing_archive: bool = False,
+) -> Iterator[Example]:
+    """Seal original SDK decisions and ordinary events, then open them read-only.
+
+    Use separate directories with and without ``missing_archive`` to restore a
+    non-focal experiment's original archive at the same cutoff, without altering an open file.
+    """
+    directory.mkdir(parents=True, exist_ok=True)
+    definitions = directory / "search.yaml"
+    database = directory / "search.duckdb"
+    _automatic_definitions(definitions)
+    omitted = next(name for name in EXPERIMENTS if name != focal) if missing_archive else None
+    _write_original_warehouse(database, missing_archive=omitted)
+    con = ibis.duckdb.connect(database, read_only=True)
+    try:
+        [(catalog,)] = con.con.execute("SELECT current_database()").fetchall()
+        history = InteractionHistory(
+            source_id=_HISTORY_SOURCE,
+            unit_namespace=_UNIT,
+            eligibility=InteractionTable(
+                (catalog, "analytics", "eligibility"), _ENTRY, roles={"unit_id": _UNIT}
+            ),
+            decisions=InteractionTable(
+                (catalog, "analytics", "decisions"), _ENTRY, roles={"unit_id": _UNIT}
+            ),
+            deliveries=InteractionTable(
+                (catalog, "analytics", "deliveries"), _ENTRY, roles={"unit_id": _UNIT}
+            ),
+            archives=InteractionTable((catalog, "analytics", "archives"), _ENTRY),
+        )
+        watermarks = {f"interaction:{history.source_id}:{role}": _CUTOFF for role in _HISTORY_ROLES}
+        watermarks["event_log"] = _CUTOFF
+        experiment, reader = from_definitions(
+            definitions,
+            con,
+            experiment_name=focal,
+            store="none",
+            source_snapshot_evidence=SourceSnapshotEvidence(_CUTOFF, watermarks),
+        )
+        try:
+            yield Example(
+                experiment,
+                reader,
+                history,
+                _CUTOFF,
+                ((focal, *(name for name in EXPERIMENTS if name != focal)),)
+                if combinations
+                else (),
+                focal,
+            )
         finally:
             reader.close()
     finally:
@@ -627,22 +979,81 @@ def main() -> None:
     """Export the prepared dashboard without keeping its data source open."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path, help="output HTML path")
+    parser.add_argument("--focal", choices=EXPERIMENTS, default=_FOCAL)
     parser.add_argument(
-        "--show-second-metric", action="store_true", help="show the offered share rate"
+        "--combinations",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="include explicit joint comparisons (on by default for automatic discovery)",
     )
     parser.add_argument(
-        "--replay-pairs", action="store_true", help="restore the archived pair JSON"
+        "--missing-original-archive",
+        action="store_true",
+        help="omit the original product-cards archive from the sealed input",
     )
-    parser.add_argument("--combinations", action="store_true", help="include the joint experiments")
+    parser.add_argument(
+        "--demonstrate-recovery",
+        action="store_true",
+        help="also export a .missing-history.html sibling before restoring the original archive",
+    )
+    parser.add_argument(
+        "--registered", action="store_true", help="use the separate registered-pair workflow"
+    )
+    parser.add_argument(
+        "--show-second-metric",
+        action="store_true",
+        help="show the offered share rate in the registered-pair workflow",
+    )
+    parser.add_argument(
+        "--replay-pairs",
+        action="store_true",
+        help="select the registered-pair workflow and restore its archived pair JSON",
+    )
     args = parser.parse_args()
-    with (
-        TemporaryDirectory() as directory,
-        open_example(Path(directory), combinations=args.combinations) as example,
-    ):
-        experiment = example.source.experiment
-        snapshot = example.prepare(
-            show_second_metric=args.show_second_metric, replay_pairs=args.replay_pairs
-        )
+    registered = args.registered or args.replay_pairs
+    if registered:
+        if args.focal != _FOCAL or args.missing_original_archive or args.demonstrate_recovery:
+            parser.error("focal selection and original-history recovery use the automatic workflow")
+        with (
+            TemporaryDirectory() as directory,
+            open_registered_example(
+                Path(directory), combinations=bool(args.combinations)
+            ) as example,
+        ):
+            experiment = example.source.experiment
+            snapshot = example.prepare(
+                show_second_metric=args.show_second_metric, replay_pairs=args.replay_pairs
+            )
+    else:
+        if args.show_second_metric:
+            parser.error("the automatic workflow already includes conversion and mean metrics")
+        if args.demonstrate_recovery and args.missing_original_archive:
+            parser.error("choose either missing original history or the recovery demonstration")
+        combinations = args.combinations is not False
+        with TemporaryDirectory() as directory:
+            if args.demonstrate_recovery:
+                missing_output = args.output.with_name(
+                    f"{args.output.stem}.missing-history{args.output.suffix}"
+                )
+                with open_example(
+                    Path(directory) / "missing",
+                    focal=args.focal,
+                    combinations=combinations,
+                    missing_archive=True,
+                ) as missing:
+                    missing_experiment = missing.experiment
+                    missing_snapshot = missing.prepare()
+                missing_output.write_text(
+                    dashboard_html(missing_experiment, snapshot=missing_snapshot), encoding="utf-8"
+                )
+            with open_example(
+                Path(directory) / "restored",
+                focal=args.focal,
+                combinations=combinations,
+                missing_archive=args.missing_original_archive,
+            ) as automatic:
+                experiment = automatic.experiment
+                snapshot = automatic.prepare()
     args.output.write_text(dashboard_html(experiment, snapshot=snapshot), encoding="utf-8")
 
 

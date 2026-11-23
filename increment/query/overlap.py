@@ -79,11 +79,12 @@ if TYPE_CHECKING:
 
     from increment._overlap_evidence import CellId, FactorId, FeedRole
     from increment.semantics.interaction_scan import (
+        ConfiguredJointStudy,
         ExperimentIdentity,
         InteractionScanPlan,
         _PairAssignmentSource,
     )
-    from increment.semantics.overlap import OverlapFactor, OverlapMetric
+    from increment.semantics.overlap import OverlapFactor, OverlapMetric, OverlapStudy
 
 
 __all__ = ["bind_overlap_warehouse", "capture_overlap_warehouse"]
@@ -299,22 +300,31 @@ def _versions(row: Mapping[str, Any]) -> dict[FeedRole, str]:
     return {role: f"duckdb-rows-v1:{row[f'version_{role}']}" for role in FEED_ROLES}
 
 
-def _query(cursor: DuckDBPyConnection, backend: Backend, expr: ir.Table) -> list[dict[str, Any]]:
+def _execute_sql(
+    cursor: DuckDBPyConnection, backend: Backend, query: exp.Expr
+) -> DuckDBPyConnection:
     slots: dict[str, str] = {}
 
     def bind_text(node: exp.Expr) -> exp.Expr:
         if not isinstance(node, exp.Literal) or not node.is_string:
+            return node
+        # Charset literals select SQL grammar; data values remain parameterized.
+        if node.arg_key == "charset" and isinstance(node.parent, (exp.Encode, exp.Decode)):
             return node
         value = cast("str", node.this)
         name = slots.setdefault(value, f"v{len(slots)}")
         return exp.Cast(this=exp.Placeholder(this=name), to=exp.DataType.build("VARCHAR"))
 
     # Ibis reuses AST nodes, so transform the copy to replace every occurrence.
-    query = backend.compiler.to_sqlglot(expr).transform(bind_text)
-    result = cursor.execute(
+    query = query.transform(bind_text)
+    return cursor.execute(
         query.sql(dialect=backend.dialect, copy=False, unsupported_level=sqlglot.ErrorLevel.RAISE),
         {name: value for value, name in slots.items()},
     )
+
+
+def _query(cursor: DuckDBPyConnection, backend: Backend, expr: ir.Table) -> list[dict[str, Any]]:
+    result = _execute_sql(cursor, backend, backend.compiler.to_sqlglot(expr))
     names = [column[0] for column in result.description]
     return [dict(zip(names, row, strict=True)) for row in result.fetchall()]
 
@@ -348,7 +358,29 @@ def _interaction_coordinate(table: ir.Table) -> tuple[str, str, str] | None:
     return None
 
 
-def _native_interaction_fact(backend: Backend, table: ir.Table) -> SourceFact | None:
+@contextmanager
+def _interaction_settings(backend: Backend) -> Iterator[None]:
+    settings = backend.con.execute(
+        "SELECT current_setting('TimeZone'), current_setting('default_collation')"
+    ).fetchone()
+    assert settings is not None
+    timezone, collation = settings
+    backend.con.execute("SET TimeZone = 'UTC'")
+    backend.con.execute("SET default_collation = ''")
+    try:
+        yield
+    finally:
+        backend.con.execute("SET TimeZone = ?", [timezone])
+        backend.con.execute("SET default_collation = ?", [collation])
+
+
+def _native_interaction_fact(
+    backend: Backend,
+    table: ir.Table,
+    *,
+    projection: ir.Table | None = None,
+    cache: dict[object, SourceFact] | None = None,
+) -> SourceFact | None:
     coordinate = _interaction_coordinate(table)
     op = table.op()
     if coordinate is None or not isinstance(op, ops.DatabaseTable) or op.source is not backend:
@@ -360,18 +392,24 @@ def _native_interaction_fact(backend: Backend, table: ir.Table) -> SourceFact | 
     if not rows or any(row[7] for row in rows) or not _uncollated_table(rows[0][4]):
         return None
     _, catalog, schema, name, *_ = rows[0]
-    ordered = table.select(*sorted(table.columns))
+    ordered = (table if projection is None else projection).select(
+        *sorted((table if projection is None else projection).columns)
+    )
     layout = tuple((key, str(dtype)) for key, dtype in ordered.schema().items())
-    with backend.con.cursor() as cursor:
-        cursor.execute("SET TimeZone = 'UTC'")
-        cursor.execute("SET default_collation = ''")
-        (digest,) = _query(cursor, backend, _feed_digest(ordered, "roster"))
-    return SourceFact(
+    key = (coordinate, ordered.op())
+    if cache is not None and key in cache:
+        return cache[key]
+    with _interaction_settings(backend):
+        (digest,) = _query(backend.con, backend, _feed_digest(ordered, "roster"))
+    fact = SourceFact(
         coordinate=(catalog, schema, name),
         content_sha256=_identity(
             "increment.interaction.fact.v1", (layout, digest["version_roster"])
         ),
     )
+    if cache is not None:
+        cache[key] = fact
+    return fact
 
 
 def interaction_duckdb_fact(table: ir.Table) -> SourceFact:
@@ -402,7 +440,13 @@ def _published_generation_id(backend: Backend, catalog: str) -> str | None:
 
 
 def _sealed_focal_fact(
-    backend: Backend, catalog: str, query: str, pinned: ir.Table, original: ir.Table
+    backend: Backend,
+    catalog: str,
+    query: str,
+    pinned: ir.Table,
+    original: ir.Table,
+    *,
+    fact_cache: dict[object, SourceFact] | None = None,
 ) -> SourceFact | None:
     """Check the actual pinned projection against its source-owned native input."""
     try:
@@ -435,7 +479,7 @@ def _sealed_focal_fact(
         (digests,) = _query(backend.con, backend, expected.cross_join(observed))
         if digests["version_roster"] != digests["version_outcomes"]:
             return None
-        return _native_interaction_fact(backend, physical)
+        return _native_interaction_fact(backend, physical, cache=fact_cache)
     except (DuckDBError, IbisError, OSError, SqlglotError, KeyError):
         return None
 
@@ -463,6 +507,29 @@ def interaction_focal_facts(source: Any, plan: InteractionScanPlan) -> FocalSour
     identifier = _published_generation_id(backend, catalog)
     if identifier is None:
         return None
+    return _focal_projection_facts(
+        source, plan, catalog, dataset, identifier, require_complete=True
+    )
+
+
+def _focal_projection_facts(
+    source: Any,
+    plan: InteractionScanPlan,
+    catalog: str,
+    dataset: str,
+    identifier: str,
+    *,
+    require_complete: bool = False,
+    fact_cache: dict[object, SourceFact] | None = None,
+) -> FocalSourceFacts | None:
+    """Qualify the reader's actual input projections, independently of publication."""
+    session = source._session
+    backend = session.con
+    projections = session._source_tables
+    originals = session._snapshot_inputs
+    snapshot = session.source_snapshot_evidence
+    if projections is None or originals is None or snapshot is None:
+        return None
     plan.scope.require_cutoff(snapshot.observation_cutoff_ts)
     definition = source._experiment
     ledger = definition.assignment_ledger
@@ -475,7 +542,9 @@ def interaction_focal_facts(source: Any, plan: InteractionScanPlan) -> FocalSour
         if query is None or query not in projections or query not in originals:
             return None
         if query not in by_query:
-            fact = _sealed_focal_fact(backend, catalog, query, projections[query], originals[query])
+            fact = _sealed_focal_fact(
+                backend, catalog, query, projections[query], originals[query], fact_cache=fact_cache
+            )
             if fact is None:
                 return None
             by_query[query] = fact
@@ -494,7 +563,7 @@ def interaction_focal_facts(source: Any, plan: InteractionScanPlan) -> FocalSour
         if fact is None:
             return None
         edge, certified = source._metric_snapshot_edges(metric, snapshot)
-        if edge < plan.scope.end.date() - timedelta(days=1):
+        if require_complete and edge < plan.scope.end.date() - timedelta(days=1):
             refuse(SCAN_INVALID, field="source", reason="focal_outcome_window_incomplete")
         watermark = snapshot.complete_through_by_feed.get(feed_names[metric.fact])
         outcomes.append((planned.name, fact))
@@ -517,9 +586,16 @@ def _verified_joint_assignments(
     return _joint_assignments(spine)
 
 
-def _native_focal_assignments(source: Any, plan: OverlapPlan) -> ir.Table:
+def _native_focal_assignments(
+    source: Any,
+    plan: OverlapPlan | OverlapStudy | ConfiguredJointStudy,
+    *,
+    cutoff: datetime | None = None,
+) -> ir.Table:
     def in_window(raw: ir.Table) -> ir.Table:
         scope = raw.filter(raw.recorded_at >= plan.entry_open, raw.recorded_at < plan.end)
+        if cutoff is not None:
+            scope = scope.filter(scope.recorded_at <= cutoff)
         return scope.select(
             unit_id=scope.unit_id.cast("string"), focal_arm=scope.focal_arm.cast("string")
         )
@@ -913,7 +989,7 @@ def _joint_assignments(spine: ir.Table) -> ir.Table:
     )
 
 
-def _assignment_cells(target: ir.Table, plan: OverlapPlan) -> ir.Table:
+def _assignment_cells(target: ir.Table, plan: OverlapPlan | OverlapStudy) -> ir.Table:
     cell = (target.a_arm == plan.a.on).ifelse("1", "0") + (target.b_arm == plan.b.on).ifelse(
         "1", "0"
     )
@@ -921,7 +997,7 @@ def _assignment_cells(target: ir.Table, plan: OverlapPlan) -> ir.Table:
 
 
 def _delivery_counts(
-    deliveries: ir.Table, spine: ir.Table, target: ir.Table, plan: OverlapPlan
+    deliveries: ir.Table, spine: ir.Table, target: ir.Table, plan: OverlapPlan | OverlapStudy
 ) -> ir.Table:
     events = deliveries.inner_join(spine, list(_KEYS)).select(
         deliveries,

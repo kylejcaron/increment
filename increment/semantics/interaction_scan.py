@@ -1136,6 +1136,14 @@ class ConfiguredInteractionFamily(_ScanModel):
             configured_family=self,
         )
 
+    def pair_descriptor(self, key: PairKey | ConfiguredPairKey) -> ConfiguredPairStudy | None:
+        """Resolve a displayed pair's actual or unresolved metadata."""
+        if (key.source_id, key.universe_id) != (self.source_id, self.universe_id):
+            return None
+        if isinstance(key, ConfiguredPairKey):
+            return self._declared_pairs.get(key)
+        return self._pairs.get((key.focal, key.candidate))
+
     def study_for(
         self, focal: ExperimentIdentity, candidate: ExperimentIdentity
     ) -> OverlapStudy | None:

@@ -334,6 +334,8 @@ class InteractionCombinationRegistrationOperation(Protocol):
 
 @runtime_checkable
 class InteractionHistoryOperation(Protocol):
+    def _interaction_require_route(self) -> None: ...
+
     def interaction_history(
         self, request: InteractionHistoryRequest
     ) -> InteractionHistoryCapture: ...

@@ -45,6 +45,7 @@ core = [
   "increment.estimation.overlap",
   "increment.power.overlap",
   "increment.query.overlap",
+  "increment.query.interaction_history",
   "increment.evidence*",
   "increment.query*",
   "increment.query._summary_sql",

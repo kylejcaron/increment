@@ -1,6 +1,49 @@
-# Analyze two overlapping experiments
+# Check experiments that ran together
 
-If two experiments ran on the same accounts, “Should we launch both?” and “Should we add B when A is already on?” can have different answers. Use `increment.overlap` when each experiment independently assigns accounts to off or on and you will analyze the results once, after a fixed measurement window.
+To explore whether another experiment changed your experiment's effect, connect
+your saved definitions and original shared history once. Then use
+`prepare_interactions` with each ordinary definitions reader and pass the
+attachment to `prepare_dashboard`. You do not write a launch claim or assemble
+pair-specific outcomes for this route.
+
+## Prepare interaction reports from shared history
+
+Keep the four original history tables: eligibility, assignment decisions,
+deliveries, and allocator configuration archives. Keep off assignments,
+declined gates, and eligibility decisions made before assignment—not just
+successful exposures or clicks. Increment derives outcomes from the existing
+metric definitions and raw fact tables. Absence from an exposure log cannot
+identify a control or reconstruct an eligibility decision.
+
+Follow the [complete DuckDB setup and preparation example](../reference/overlap-warehouse.md#prepare-reports-from-shared-history).
+It reuses one history mapping for four experiment dashboards and requests an
+explicit four-experiment comparison from those same records. The automatic
+route supports local, file-backed, read-only DuckDB, independent binary
+experiments, a fixed analysis date, and compatible mean or conversion metrics.
+It does not automatically search arbitrary subsets or support every warehouse.
+
+These reports are exploratory. Choose the configured experiments, metrics,
+and any three-to-five-experiment sets without looking at their analyzed
+outcomes. The correction protects comparisons across all configured focal
+views, not only the dashboard currently open. Coverage describes the
+configured experiments; it does not certify that you found every experiment
+elsewhere in your organization. See
+[family sizes and intervals](../reference/dashboard-output.md#interaction-family-and-intervals).
+
+Missing original history remains explicit. To recover at the same cutoff,
+restore the original records, preserve their timestamps and archived bytes,
+and prepare again with the same definitions, mapping, cutoff, and requested
+sets. Update completeness declarations only when the producer can certify
+them. Never invent controls or replace original decisions with later outcomes.
+A new cutoff is a new look, not a refresh of the same analysis.
+
+## Analyze a registered two-experiment launch
+
+Use the manual `increment.overlap` tools below when you registered launch
+criteria or need to replay an existing archive. “Should we launch both?” and
+“Should we add B when A is already on?” can have different answers. These
+tools remain separate from automatic exploratory preparation and accept
+supported frame or warehouse captures.
 
 ## See why the launch decisions differ
 

@@ -1186,6 +1186,7 @@ demo = [
     { name = "ibis-framework", extra = ["duckdb"] },
     { name = "metric-definitions" },
     { name = "pandas" },
+    { name = "pytz" },
     { name = "sqlglot" },
 ]
 metric-definitions = [
@@ -1199,6 +1200,7 @@ tables = [
 warehouse = [
     { name = "ibis-framework" },
     { name = "pandas" },
+    { name = "pytz" },
     { name = "sqlglot" },
 ]
 
@@ -1277,6 +1279,8 @@ requires-dist = [
     { name = "pyarrow", marker = "python_full_version == '3.13.*'", specifier = "!=25.0.0,>=26.0.0" },
     { name = "pyarrow", marker = "python_full_version >= '3.14'", specifier = "!=25.0.0,>=26.0.0" },
     { name = "pydantic", specifier = ">=2.14.2" },
+    { name = "pytz", marker = "extra == 'demo'" },
+    { name = "pytz", marker = "extra == 'warehouse'" },
     { name = "pyyaml", marker = "python_full_version < '3.13'", specifier = ">=6.0.1" },
     { name = "pyyaml", marker = "python_full_version == '3.13.*'", specifier = ">=6.0.2" },
     { name = "pyyaml", marker = "python_full_version >= '3.14'", specifier = ">=6.0.3" },

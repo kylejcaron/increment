@@ -821,6 +821,7 @@ def _unavailable_pairs(plan: InteractionScanPlan) -> tuple[PairInput, ...]:
 def _assignment_evidence(study: OverlapStudy, cutoff: datetime) -> JointAssignmentEvidence:
     return JointAssignmentEvidence(
         study=study,
+        metric_complete_through=tuple((metric.name, study.end) for metric in study.metrics),
         capture=OverlapCapture(
             generation_id="bounded-source-generation",
             origin=study.law.origin,

@@ -328,14 +328,28 @@ def _interaction_payload(
         if dashboard_interaction_scan(snapshot, metric=metric.name, population=population)
         is not None
     }
-    family = scan.plan.family_size
+    family = scan.plan.adjustment_size
+    configured = scan.plan.configured_family is not None
+    comparisons = (
+        "comparisons across this setup’s experiment reports"
+        if configured
+        else "planned comparisons"
+    )
+    setup_scope = (
+        f"This experiment contributes {scan.plan.family_size} comparisons. "
+        "This coverage assumes the experiments, metrics, eligible accounts, window and analysis "
+        "date were not chosen based on the outcomes in this report. "
+        if configured
+        else ""
+    )
     explanation = (
-        f"Bonferroni shares the error budget across all {family} planned comparisons, including "
+        f"Bonferroni adjusts for all {family} {comparisons}, including "
         f"hidden metrics and comparisons we couldn't estimate. On each scale, the intervals have "
         f"approximately {(1.0 - scope.alpha):.1%} coverage together at the fixed cutoff "
         f"{scope.cutoff:%Y-%m-%d %H:%M:%S UTC}. The scales are adjusted separately, not jointly. "
         "The interval for the change in relative lift uses the two adjusted lift intervals. "
         "Opening a pair does not change the adjustment. "
+        f"{setup_scope}"
         "None detected does not establish that the effects are equal."
         if family and scan.coverage == "complete"
         else ""
@@ -410,7 +424,9 @@ def _interaction_payload(
     alert = None
     metric_packets = {}
     for metric, definition in selected.items():
-        neutral = definition.declared_preferred_direction == "neutral"
+        neutral = definition.declared_preferred_direction == "neutral" or (
+            configured and definition.declared_preferred_direction is None
+        )
         fragments = interaction_tables(
             scan, metric_key=metric, theme=snapshot.config.theme, neutral=neutral
         )

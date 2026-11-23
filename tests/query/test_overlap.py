@@ -107,6 +107,19 @@ def warehouse(tmp_path):
     backend.disconnect()
 
 
+def test_native_encoding_preserves_unicode_and_embedded_nulls(warehouse):
+    backend, *_ = warehouse
+    value = "雪\x00'; DROP TABLE decisions; --"
+    query = exp.select(
+        exp.Encode(
+            this=exp.Literal.string(value),
+            charset=exp.Literal.string("utf-8"),
+        )
+    )
+    actual = overlap_query._execute_sql(backend.con, backend, query).fetchone()
+    assert actual == (value.encode("utf-8"),)
+
+
 def test_mixed_ascii_case_uses_the_same_source_identity(warehouse):
     backend, _, plan, template, bindings, _ = warehouse
     capture = bind_overlap_warehouse(plan, capture=template, **bindings)

@@ -328,6 +328,24 @@ def load_interaction_combination_registration(
     ).interaction_combination_registered(catalog, registration)
 
 
+def require_interaction_history_operation(source: EvidenceSource) -> InteractionHistoryOperation:
+    """Admit only the qualified built-in history operation before acquiring data."""
+    declaration = declared_evidence(source)
+    if (
+        not is_builtin_source(source)
+        or declaration.kind != "definitions"
+        or not isinstance(source, InteractionHistoryOperation)
+    ):
+        refuse_operation(
+            source,
+            "interaction_history",
+            tuple(sorted(declaration.operations)),
+            route="use from_definitions with a read-only DuckDB source and shared interaction history",
+        )
+    source._interaction_require_route()
+    return source
+
+
 def load_interaction_history(
     operation: InteractionHistoryOperation, request: InteractionHistoryRequest
 ) -> InteractionHistoryCapture:
@@ -342,16 +360,9 @@ def load_interaction_history_focal_facts(
     if not is_builtin_source(source):
         return None
     declaration = declared_evidence(source)
-    if declaration.kind != "definitions" or "interaction_history" not in declaration.operations:
+    if declaration.kind != "definitions":
         return None
-    if not isinstance(source, InteractionHistoryOperation):
-        refuse_operation(
-            source,
-            "interaction_history",
-            tuple(sorted(declaration.operations)),
-            route="use from_definitions with a read-only DuckDB source and shared interaction history",
-        )
-    return source.interaction_history_focal_facts(request)
+    return require_interaction_history_operation(source).interaction_history_focal_facts(request)
 
 
 def build_triggered_srm_provider(

@@ -58,17 +58,49 @@ and the [exact configuration and record fields](reference/assignment-protocol-v1
 
 ## Overlapping experiments
 
-Use [`increment.overlap`](guides/overlapping-experiments.md) to register, analyze,
-or rehearse two independently randomized binary experiments on the same units.
-Capture through `capture_overlap_frame` or `capture_overlap_warehouse`, then
-pass the result to `analyze_overlap`. These calls do not use `run` or any of its
-single-experiment builders. For warehouse capture, bind the original four tables
-with [`increment.query.overlap`](reference/overlap-warehouse.md).
+Use [`increment.overlap`](guides/overlapping-experiments.md) to explore effects
+across configured experiments, or to analyze a separately registered launch
+question. Automatic reports derive outcomes from existing definitions and raw
+facts; manual captures retain their original plans and archives.
 
 ### Interaction discovery
 
-Use these public names from `increment.overlap` to prepare one exploratory
-scan for the focal experiment's dashboard:
+For a configured experiment and its ordinary definitions reader:
+
+- `InteractionTable(table, covered_from, roles={})` identifies one native
+  `(catalog, schema, table)`, its earliest coverage, and optional column renames.
+- `InteractionHistory(source_id, unit_namespace, eligibility, decisions,
+  deliveries, archives)` maps the four original history tables once.
+- `prepare_interactions(experiment, reader, *, history, cutoff,
+  combinations=())` prepares a dashboard attachment. Pass it as `interactions=`
+  to `increment.dashboard.prepare_dashboard`.
+
+Build the reader with
+`from_definitions(..., source_snapshot_evidence=SourceSnapshotEvidence(cutoff, watermarks))`;
+import `SourceSnapshotEvidence` from `increment.artifacts`. Coverage keys and a
+[complete runnable example](reference/overlap-warehouse.md#prepare-reports-from-shared-history)
+show how to reuse one mapping for four focal dashboards. `combinations` is a
+tuple of explicitly chosen, ordered tuples of three to five configured
+experiment names, with the focal experiment first. It is not an all-subset
+search. No caller-built pair claims, launch plans, outcomes, or publication
+manifests are needed.
+
+This route supports native, local, file-backed DuckDB opened read-only,
+independent binary assignment, a fixed date, and compatible ordinary mean
+or conversion recipes. It leaves the reader open. Choose the configured
+family without inspecting analyzed outcomes; see
+[adjustment and limitations](reference/dashboard-output.md#interaction-family-and-intervals).
+
+::: increment.overlap.InteractionTable
+
+::: increment.overlap.InteractionHistory
+
+::: increment.overlap.prepare_interactions
+
+### Replay a manually archived scan
+
+Use the following calls when you already have registered pair plans and
+published archive receipts. They remain a separate manual route:
 
 1. Identify each archived assignment revision with `ExperimentIdentity`.
    Describe its active dates, unit, arms, and assignment archive in an
@@ -126,14 +158,15 @@ scan for the focal experiment's dashboard:
 Use `analyze_interaction_scan(capture)` for standalone exploratory inference
 without dashboard binding. It assumes the family was fixed before inspecting
 outcomes and cannot independently verify inventory completeness. It does not
-return the verified attachment required by `prepare_dashboard`. See the
-[offline example](guides/dashboard.md#check-for-interactions-with-other-experiments).
+return the verified attachment required by `prepare_dashboard`. For new
+configured reports, use `prepare_interactions` above instead.
 
 #### Register comparisons of three to five experiments
 
-Use `InteractionCombination` to list two to four other binary experiments in
-the order you want to show them. The dashboard experiment is implicit and
-comes first; the last experiment is the one varied in **Change in interaction**.
+For the manual archive route, use `InteractionCombination` to list two to four
+other binary experiments in the order you want to show them. The dashboard
+experiment is implicit and comes first; the last experiment is the one varied
+in **Change in interaction**.
 Publish a `CombinationRegistration` before entry with these sets, the scan's
 `scope` and `metrics`, and `registered_at`. Pass it as
 `combination_registration=` to `freeze_interaction_scan`.
@@ -166,8 +199,9 @@ complete.
 The bound scan's `combination_evidence_sha256` identifies the selected joint
 inputs and registration status, including when no joint feeds were supplied.
 It is separate from the focal receipt. `analyze_interaction_scan` without a
-sealed source shows the registered joint rows as unavailable. See the
-[worked example](guides/dashboard.md#compare-a-combination).
+sealed source shows the registered joint rows as unavailable. Automatic
+preparation instead derives explicit joint cells from the shared original
+history; see the [worked setup](reference/overlap-warehouse.md#complete-synthetic-example).
 
 ## Compatibility policy
 
@@ -278,9 +312,9 @@ values.
 
 ### Current changes
 
-- The dashboard can compare registered sets of three to five concurrent
-  experiments from a sealed joint roster and outcomes. Pair scans and the
-  **Possible interaction** badge are unchanged.
+- Configured interaction reports can be prepared from shared original history
+  with `prepare_interactions`; registered archive and launch tools remain
+  separate. See the [combined repair notes](reference/release-history.md#interaction-preparation-and-related-corrections).
 - Interaction tables use the selected dashboard palette in Explore and Report,
   including readable row backgrounds and text in dark mode.
 

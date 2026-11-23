@@ -1,7 +1,6 @@
 # Release history
 
-This archive preserves earlier prerelease API change notes from the API reference.
-It is a historical record, not a second ongoing changelog. See
+This page records prerelease API changes and numerical corrections. See
 [GitHub releases](https://github.com/kylejcaron/increment/releases) for release
 notes, or the API reference for [current changes](../api.md#current-changes),
 [compatibility policy](../api.md#compatibility-policy) and
@@ -10,6 +9,49 @@ notes, or the API reference for [current changes](../api.md#current-changes),
 The notes describe behavior at the time each change was made. Later changes may
 supersede them; old names and call forms below are historical, not runnable
 instructions for the current API.
+
+## Interaction preparation and related corrections
+
+- `prepare_interactions` prepares exploratory reports from configured
+  experiments, existing metric facts, and four shared original history tables.
+  One `InteractionHistory` mapping serves every focal dashboard; explicit
+  three-to-five-experiment sets use those same records. The automatic route is
+  limited to native, file-backed, read-only DuckDB and compatible independent
+  binary, fixed-date experiments. Registered launch and archive tools remain
+  available separately. Start with the [complete setup](overlap-warehouse.md#prepare-reports-from-shared-history).
+- Pair correction now protects the directional comparisons across configured
+  focal views using the smallest saved `AnalysisPlan.alpha`, not discovery
+  `q`. Unknown and unavailable comparisons still count. Relative scales and
+  explicit combinations have separate protection; display filters do not
+  change it. Complete configured coverage does not certify experiments
+  elsewhere in the organization.
+- Exact format-2 moments preserve small signed effects and adjacent means
+  across frame capture, DuckDB capture, and prospective planning. Existing
+  format-1 JSON, SHA-256 identities, and read precision are preserved without
+  silent rewriting. Recapture original records at the original plan and
+  cutoff for corrected precision. Automatic joint-assignment evidence records
+  required, ordered per-metric completeness in `metric_complete_through`;
+  legacy `OverlapEvidence` formats 1 and 2 are unchanged. See
+  [saved formats](saved-formats.md#overlap-evidence-and-results).
+- Interaction Health warnings identify the affected pair and metric when
+  outcomes are missing from a certified-complete feed. Pending feeds, small or
+  empty groups, and inconclusive results stay in comparison details rather
+  than invalidating the main result. Prepared relative rows keep their
+  estimates, intervals, and exact unavailable reasons. The high-order view
+  now names the interaction changed by the last experiment; it does not
+  claim to summarize every lower-order interaction.
+- Original holdout membership now retains a later contradictory claim about
+  an already included identity, even when it refers to another entry.
+  The first assignment and denominators remain fixed; new late entrants
+  remain excluded and unresolved originals retain
+  `holdout.original_assignment_unresolved`. The existing private readout
+  respects this qualification too. This correction does not release a
+  standalone public holdout analysis.
+- The research-only harm input adapter accepts correctly rounded complete
+  allocation ratios, including 100 treated units out of 300 declared as
+  `1/3`. Mismatched counts or a neighboring probability still fail the design
+  check. This changes neither the harm construction nor its research-only
+  status, and does not establish operational usefulness or owner clearance.
 
 ## Earlier release notes
 

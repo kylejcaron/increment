@@ -258,7 +258,7 @@ No segment selector is expected when no breakouts were declared; this is a
 Use **Explore → Interactions** to ask whether any concurrent experiment changed
 the effect of the experiment you opened (the *focal* experiment). If you named
 the pair and registered comparisons to guide a rollout, use the
-[registered overlap workflow](overlapping-experiments.md) instead. To estimate
+[registered overlap workflow](overlapping-experiments.md#analyze-a-registered-two-experiment-launch) instead. To estimate
 detection chances for that specified pair before launch, see
 [interaction power planning](overlapping-experiments.md#plan-for-detecting-an-interaction-before-launch).
 
@@ -295,50 +295,57 @@ example closes the database.
    verified missing or invalid inputs, such as a missing feed or broken
    assignment.
 
-To prepare your own dashboard, start with a named assignment inventory, not
-successful pair results or a single-experiment reader. Before entry, freeze
-the candidate universe, eligibility rules, metrics, fixed window, and cutoff.
-At the cutoff, obtain an independent record of inventory coverage and the
-original roster, first assignments, deliveries, and outcomes for each measured
-pair. Bind them from the same sealed DuckDB data as the focal dashboard; the
-[public API](../api.md#interaction-discovery) lists the calls in order.
-Incomplete coverage cannot establish that no other experiments were in scope
-or support scan-wide inference. With only the focal reader, prepare as usual:
-overlap is reported as not checked.
+To prepare your own dashboard, map the original eligibility, decision,
+delivery, and allocator archive tables once with `InteractionHistory`.
+Build each focal reader with the saved definitions and
+`SourceSnapshotEvidence`; call `prepare_interactions(experiment, reader,
+history=history, cutoff=cutoff)` and pass its return value as `interactions=`
+to `prepare_dashboard`. The [complete setup](../reference/overlap-warehouse.md#prepare-reports-from-shared-history)
+includes imports, exact coverage keys, source creation, and all four focal
+views. Outcomes come from your existing metric recipes and raw facts, not
+caller-built pair tables. Automatic preparation requires native, file-backed,
+read-only DuckDB and compatible independent binary, fixed-date experiments.
 
-For the same look, recover missing records from the original archive. Reload
-the [original `OverlapEvidence` JSON](../reference/saved-formats.md#overlap-evidence-and-results)
-using its separately saved digest. Reprepare with the same frozen plan,
-inventory records, and sealed data. If you cannot verify the original
-records, keep the affected result unavailable.
-A new cutoff is a new look, not a refresh of the old one; don't use later
-outcomes or an outcome-picked pair list to fill gaps in a frozen scan. The
-[output reference](../reference/dashboard-output.md#interaction-family-and-intervals)
-explains what counts in the adjustment, even when it isn't displayed.
+Choose the configured family without analyzed outcomes. Its coverage does not
+certify experiments outside those definitions. Missing original history stays
+unavailable; restore it from the original archive and reprepare at the same
+cutoff, without inventing control assignments. Do not substitute later
+outcomes or choose pairs because of their results. A new cutoff is a new look.
+With only the focal reader and no interaction attachment, overlap remains
+not checked.
+
+The [output reference](../reference/dashboard-output.md#interaction-family-and-intervals)
+explains the shared correction, including hidden and unavailable comparisons.
+Existing registered pair captures and their saved JSON remain usable through
+the [manual archive route](../api.md#replay-a-manually-archived-scan).
 
 #### Compare a combination
 
-Open **Explore → Interactions → Compare a combination** if the publisher
-supplied a joint study. Choose a set of three to five experiments.
+Open **Explore → Interactions → Compare a combination** for an explicitly
+requested joint study. Choose a set of three to five experiments.
 **Effect by combination** shows what happens when you add the dashboard
 experiment to each setting. Filled dots mean on; hollow dots mean off.
 Focus or hover over an estimate to read its exact interval.
 
-**Change in interaction** compares one specific interaction with the last
-experiment off versus on. With three experiments, it compares the interaction
-between the first two. With four or five, it compares the three-way or
-four-way interaction among the others. The heading names the comparison.
-An interval that includes zero leaves that change uncertain; other
-interactions may still change, including interactions between pairs.
+**Change in interaction** asks how one interaction changes when the last
+listed experiment turns on. With three experiments, it compares the
+interaction between the first two. With four or five, it compares the
+three-way or four-way interaction among the others—not all pair interactions.
+The heading names the question. An interval that includes zero leaves this
+particular change uncertain; it does not establish that all interactions
+are absent.
 
 ```bash
 uv run --extra demo --extra dashboard python examples/interaction_discovery.py interaction_combinations.html --combinations
 ```
 
-Open the exported HTML and try the five-experiment set. The all-on group is
-missing, so its effect has no point. **Assignment groups** shows what was
-measured. To supply your own data, see
-[the joint input contract](../api.md#register-comparisons-of-three-to-five-experiments).
+Inspect **Assignment groups** to see which joint settings were measured.
+Missing groups leave the comparisons that need them unavailable. Pass
+`combinations=` to `prepare_interactions` for automatic preparation; each
+ordered tuple starts with its focal experiment. These joint results use the
+same original history, not an extrapolation from pair analyses. See the
+[four-factor example](../reference/overlap-warehouse.md#complete-synthetic-example)
+or the distinct [manual joint-input contract](../api.md#register-comparisons-of-three-to-five-experiments).
 
 ## 5. Export the captured result
 

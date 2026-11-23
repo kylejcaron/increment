@@ -7,6 +7,7 @@ from fractions import Fraction
 from itertools import batched
 
 from increment._interaction_capture import PairInferenceInput, _pair_inference_input
+from increment._interaction_types import CapturedCombinationCells
 from increment._overlap_evidence import OverlapCellValue
 from increment._overlap_refusals import NUMERIC_RANGE, SCAN_INVALID
 from increment.errors import CodedError, refuse
@@ -34,6 +35,7 @@ from increment.semantics.interaction_scan import (
     CombinationReason,
     CombinationResult,
     CombinationRow,
+    ConfiguredSetKey,
     InteractionCombination,
     InteractionScan,
     InteractionScanPlan,
@@ -266,7 +268,7 @@ def _relative_difference(
 def _relative_interaction_rows(scan: InteractionScan, metric: str) -> tuple[ScanRow, ...]:
     """Project adjusted simple lifts to their difference, separately from the absolute view."""
     rows = (row for row in scan.rows if row.key.metric == metric)
-    members = scan.plan.family_size
+    members = scan.plan.adjustment_size
     tail = (
         _member_tail(scan.plan.scope.alpha, members)
         if scan.coverage == "complete" and members
@@ -385,7 +387,7 @@ def evaluate_interaction_scan(capture: ScanCapture) -> InteractionScan:
     if not isinstance(capture, ScanCapture):
         refuse(SCAN_INVALID, field="capture", reason="typed_capture_required")
     plan = capture.plan
-    members = plan.family_size
+    members = plan.adjustment_size
     tail = (
         _member_tail(plan.scope.alpha, members)
         if capture.coverage == "complete" and members
@@ -428,14 +430,30 @@ def _combination_fit(
     target_count: int,
     tail: float | None,
     unverified_reason: str | None,
+    unavailable_reasons: tuple[CombinationReason, ...] = (),
 ) -> CombinationRow:
     if not cells:
-        return CombinationRow(kind, assignment, reasons=(CombinationReason("joint_feed_missing"),))
+        return CombinationRow(
+            kind,
+            assignment,
+            reasons=unavailable_reasons or (CombinationReason("joint_feed_missing"),),
+        )
     support = _combination_support(cells, kind, assignment)
+    relevant = tuple(
+        reason
+        for reason in unavailable_reasons
+        if reason.cell is None or any(cell.cell == reason.cell for cell in support)
+    )
     raw = _reasons(support, target_count=target_count, claimed=tail is not None)
     availability = _availability(raw, claimed=tail is not None)
-    reasons = tuple(CombinationReason(code, key) for key, code in raw)
-    if availability == "unavailable":
+    reasons = tuple(
+        dict.fromkeys((*relevant, *(CombinationReason(code, key) for key, code in raw)))
+    )
+    # Delivery noncompliance does not invalidate the randomized as-assigned contrast.
+    if (
+        any(reason.code != "delivery_conflicts" for reason in relevant)
+        or availability == "unavailable"
+    ):
         return CombinationRow(kind, assignment, reasons=reasons)
     if unverified_reason is not None:
         reasons += (CombinationReason(unverified_reason),)
@@ -471,32 +489,18 @@ def _combination_fit(
     return CombinationRow(kind, assignment, estimate, lower, upper, availability, reasons, decision)
 
 
-def evaluate_combinations(
+def _combination_results(
     plan: InteractionScanPlan,
-    captured: Mapping[InteractionCombination, tuple[CombinationCell, ...]],
+    captured: Mapping[InteractionCombination | ConfiguredSetKey, tuple[CombinationCell, ...]],
     *,
-    coverage: ScanCoverage,
-    observed: ObservedInventory | None,
+    issues: Mapping[InteractionCombination | ConfiguredSetKey, tuple[CombinationReason, ...]],
+    reason: str | None,
 ) -> tuple[CombinationResult, ...]:
-    """Estimate the full registered family, keeping unavailable comparisons in the divisor."""
-    registration = plan.combination_registration
+    """Fit one fixed family from bounded cells, independent of its declaration basis."""
     if captured.keys() - set(plan.combinations):
         refuse(SCAN_INVALID, field="combination_feeds", reason="unknown_combination")
-    if registration is None:
+    if not plan.combinations:
         return ()
-    if observed is not None:
-        plan.scope.require_cutoff(observed.cutoff)
-    reason = None
-    if coverage != "complete" or plan.roster_coverage != "complete":
-        reason = "incomplete_inventory"
-    elif (
-        observed is None or observed.combination_registration_sha256 != registration.registration_id
-    ):
-        reason = "joint_registration_unverified"
-    elif observed.coverage_for(plan.scope) != "complete" or not plan.matches_observed_roster(
-        observed
-    ):
-        reason = "incomplete_inventory"
     family_size = plan.combination_family_size
     tail = _member_tail(plan.scope.alpha, family_size) if reason is None else None
     if tail == 0.0:
@@ -526,8 +530,131 @@ def evaluate_combinations(
                     target_count=target_count,
                     tail=tail,
                     unverified_reason=reason,
+                    unavailable_reasons=issues.get(declared, ()),
                 )
                 for kind, assignment in declared.contrasts
             )
             results.append(CombinationResult(declared, metric, rows, group, family_size))
     return tuple(results)
+
+
+def _configured_combination_issues(
+    plan: InteractionScanPlan,
+) -> dict[InteractionCombination | ConfiguredSetKey, tuple[CombinationReason, ...]]:
+    family = plan.configured_family
+    if family is None:
+        refuse(SCAN_INVALID, field="configured_family", reason="configured_family_required")
+    declarations = set(plan.combinations)
+    return {
+        item.declaration: tuple(
+            CombinationReason(reason.code, reason.cell) for reason in item.reasons
+        )
+        for item in family.set_studies
+        if item.declaration in declarations
+    }
+
+
+def _configured_combination_coverage(
+    plan: InteractionScanPlan,
+    coverage: ScanCoverage,
+    observed: ObservedInventory | None,
+) -> str | None:
+    if observed is not None:
+        plan.scope.require_cutoff(observed.cutoff)
+    if (
+        coverage != "complete"
+        or plan.roster_coverage != "complete"
+        or observed is None
+        or observed.coverage_for(plan.scope) != "complete"
+        or not plan.matches_observed_roster(observed)
+    ):
+        return "incomplete_inventory"
+    return None
+
+
+def _evaluate_configured_combinations(
+    plan: InteractionScanPlan,
+    captured: tuple[CapturedCombinationCells, ...],
+    *,
+    coverage: ScanCoverage,
+    observed: ObservedInventory | None,
+) -> tuple[CombinationResult, ...]:
+    """Evaluate explicit configured sets without a prospective launch registration.
+
+    Each setting is a difference of its two focal means. Higher-order rows
+    use the signed inclusion–exclusion contrast of the required cell means.
+    Independent-unit variances and Welch degrees of freedom use those same
+    supports; every requested row reserves its separate combination tail.
+    The approximation and assignment assumptions are those of the pair fit.
+    """
+    issues = _configured_combination_issues(plan)
+    family = plan.configured_family
+    assert family is not None
+    descriptors = {
+        item.declaration: item for item in family.set_studies if item.declaration in issues
+    }
+    cells = {}
+    seen: set[InteractionCombination | ConfiguredSetKey] = set()
+    for item in captured:
+        if not isinstance(item, CapturedCombinationCells):
+            refuse(SCAN_INVALID, field="combination_cells", reason="typed_capture_required")
+        declaration = item.declaration
+        descriptor = descriptors.get(declaration)
+        if descriptor is None:
+            refuse(SCAN_INVALID, field="combination_cells", reason="unknown_combination")
+        if declaration in seen:
+            refuse(SCAN_INVALID, field="combination_cells", reason="duplicate_combination")
+        seen.add(declaration)
+        study = descriptor.study
+        if study is None:
+            if item.study_sha256 is not None or item.cells or not item.reasons:
+                refuse(SCAN_INVALID, field="combination_cells", reason="unavailable_study_mismatch")
+        elif item.study_sha256 != study.study_sha256:
+            refuse(SCAN_INVALID, field="combination_cells", reason="study_mismatch")
+        elif not item.cells and not item.reasons:
+            refuse(SCAN_INVALID, field="combination_cells", reason="missing_cell")
+        if item.cells:
+            cells[declaration] = item.cells
+        issues[declaration] = tuple(dict.fromkeys((*issues[declaration], *item.reasons)))
+    return _combination_results(
+        plan,
+        cells,
+        issues=issues,
+        reason=_configured_combination_coverage(plan, coverage, observed),
+    )
+
+
+def evaluate_combinations(
+    plan: InteractionScanPlan,
+    captured: Mapping[InteractionCombination | ConfiguredSetKey, tuple[CombinationCell, ...]],
+    *,
+    coverage: ScanCoverage,
+    observed: ObservedInventory | None,
+) -> tuple[CombinationResult, ...]:
+    """Estimate every declared row, keeping unavailable comparisons in its family."""
+    if plan.configured_family is not None:
+        return _combination_results(
+            plan,
+            captured,
+            issues=_configured_combination_issues(plan),
+            reason=_configured_combination_coverage(plan, coverage, observed),
+        )
+    registration = plan.combination_registration
+    if captured.keys() - set(plan.combinations):
+        refuse(SCAN_INVALID, field="combination_feeds", reason="unknown_combination")
+    if registration is None:
+        return ()
+    if observed is not None:
+        plan.scope.require_cutoff(observed.cutoff)
+    reason = None
+    if coverage != "complete" or plan.roster_coverage != "complete":
+        reason = "incomplete_inventory"
+    elif (
+        observed is None or observed.combination_registration_sha256 != registration.registration_id
+    ):
+        reason = "joint_registration_unverified"
+    elif observed.coverage_for(plan.scope) != "complete" or not plan.matches_observed_roster(
+        observed
+    ):
+        reason = "incomplete_inventory"
+    return _combination_results(plan, captured, issues={}, reason=reason)

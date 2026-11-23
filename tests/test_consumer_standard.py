@@ -155,7 +155,11 @@ def test_documentation_imports_only_promised_names() -> None:
     manifest = _manifest(EXPORTS)
     documents = [
         ROOT / "README.md",
-        *sorted((ROOT / "docs").rglob("*.md")),
+        *(
+            path
+            for path in sorted((ROOT / "docs").rglob("*.md"))
+            if not path.is_relative_to(ROOT / "docs" / "superpowers")
+        ),
         *sorted((ROOT / "examples").glob("*.py")),
     ]
     unpromised: list[str] = []

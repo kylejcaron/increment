@@ -290,8 +290,10 @@ ExperimentIdentity: Identify one archived assignment regime.
 FocalStudy: Describe the experiment whose effect you want to compare.
 InteractionCombination: Select the other independently assigned experiments and their order.
 InteractionDuckDBSource: Point the interaction scan to a published DuckDB generation.
+InteractionHistory: Connect the shared eligibility, assignment, delivery and configuration records.
 InteractionInventory: Supply the published list of experiments before outcomes.
 InteractionScanPlan: Read which comparisons belong to the frozen scan.
+InteractionTable: Identify one native table, its record fields and earliest coverage.
 InventoryEntry: Describe one experiment in the published list.
 ObservedInventory: Declare which experiments the source covered at the analysis cutoff.
 OverlapCapture: Describe the source versions and dates covered by all four inputs.
@@ -317,6 +319,7 @@ capture_overlap_warehouse: Reduce four bound warehouse tables without transferri
 freeze_interaction_scan: Fix the experiments, outcomes and cutoff before looking at results.
 interaction_duckdb_fact: Fingerprint a native DuckDB table for a source manifest.
 interaction_metric_sha256: Identify a saved metric definition before collecting pair outcomes.
+prepare_interactions: Prepare adjusted overlap reports from the configured experiments and shared records.
 sdk_overlap_decision: Convert one persisted allocator decision under its original configuration.
 sdk_overlap_plan: Register an overlap plan using the archived allocator rules.
 simulate_overlap: Rehearse decisions with prespecified per-cell outcome distributions.

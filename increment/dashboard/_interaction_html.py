@@ -30,11 +30,11 @@ if TYPE_CHECKING:
         CombinationResult,
         CombinationRow,
         InteractionScan,
+        InteractionScanPlan,
         InventoryEntry,
         PairDetail,
         ScanReason,
         ScanRow,
-        ScanScope,
         UnresolvedScanCandidate,
     )
     from increment.semantics.overlap import CellId, OverlapMetric
@@ -51,6 +51,10 @@ _REASONS = {
     "allocation_switch": "an assignment changed during the study",
     "archive_missing": "the assignment record was not captured",
     "incompatible_window": "the experiments did not overlap for the full study window",
+    "history_coverage_starts_late": "original history starts too late; restore earlier records",
+    "history_coverage_incomplete": "original history is not certified complete through the required date",
+    "eligibility_history_unavailable": "original eligibility records are missing",
+    "assignment_law_unavailable": "the original assignment rules are unavailable",
     "missing_outcomes": "outcomes are missing",
     "no_target": "nobody qualified for this comparison",
     "pair_evidence_missing": "pair evidence was not captured",
@@ -178,7 +182,7 @@ def interaction_tables(
             axis_number=axis_number,
             theme=theme,
         )
-        details[pair_id] = _pair_detail(scan.plan.scope, metric, detail, pair_id, group, contrasts)
+        details[pair_id] = _pair_detail(scan.plan, metric, detail, pair_id, group, contrasts)
 
     if summary:
         overview = interaction_native(
@@ -331,13 +335,27 @@ def _experiment(entry: InventoryEntry) -> str:
 
 
 def _pair_detail(
-    scope: ScanScope,
+    plan: InteractionScanPlan,
     metric: OverlapMetric,
     detail: PairDetail,
     pair_id: str,
     rows: tuple[ScanRow, ...],
     contrasts: str,
 ) -> str:
+    scope = plan.scope
+    entry_open = scope.entry_open.isoformat(sep=" ")
+    population: str | None = scope.focal.population_id
+    target_kind: str | None = scope.focal.target
+    if plan.configured_family is not None:
+        descriptor = plan.configured_family.pair_descriptor(detail.candidate.key)
+        study = descriptor.study if descriptor is not None else None
+        entry_open = (
+            descriptor.entry_open.isoformat(sep=" ")
+            if descriptor is not None and descriptor.entry_open is not None
+            else "Unavailable"
+        )
+        population = study.population_id if study is not None else None
+        target_kind = study.target if study is not None else None
     reasons = tuple(
         dict.fromkeys(
             (
@@ -349,8 +367,11 @@ def _pair_detail(
         )
     )
     target = "Eligible for both experiments"
-    if scope.focal.target == "jointly_eligible_and_enrolled":
+    if target_kind is None:
+        target = "Not established from the assignment records"
+    elif target_kind == "jointly_eligible_and_enrolled":
         target += " and enrolled in both"
+    population_label = f" <small>({escape(population)})</small>" if population is not None else ""
     other = (
         _experiment(detail.candidate.entry)
         if isinstance(detail.candidate, ScanCandidate)
@@ -360,11 +381,11 @@ def _pair_detail(
         f"<dt>Focal experiment</dt><dd>{_experiment(scope.focal.entry)}</dd>"
         f"<dt>Other experiment</dt><dd>{other}</dd>"
         f"<dt>Metric</dt><dd>{escape(metric.name)} ({escape(metric.unit)})</dd>"
-        f"<dt>Entry opened</dt><dd>{scope.entry_open.isoformat(sep=' ')}</dd>"
+        f"<dt>Entry opened</dt><dd>{entry_open}</dd>"
         f"<dt>Outcome window</dt><dd>{scope.start.isoformat(sep=' ')} to "
         f"{scope.end.isoformat(sep=' ')} (end excluded)</dd>"
         f"<dt>Data cutoff</dt><dd>{scope.cutoff.isoformat(sep=' ')}</dd>"
-        f"<dt>Target</dt><dd>{target} <small>({escape(scope.focal.population_id)})</small></dd>"
+        f"<dt>Target</dt><dd>{target}{population_label}</dd>"
     )
     general = _reason_list(tuple(reason for reason in reasons if reason.cell is None), detail)
     assignments = _assignment_table(metric, detail, rows, reasons)
@@ -597,8 +618,9 @@ def combination_packet(
         if diff.decision == "none_detected"
         else "The interval for this change excludes zero."
     )
+    basis = "requested" if family is not None else "registered"
     method = (
-        f"{result.family_size} comparisons were registered across sets and metrics, including "
+        f"{result.family_size} comparisons were {basis} across sets and metrics, including "
         "unavailable comparisons. The adjusted intervals are approximate and apply at the fixed cutoff."
     )
     return {

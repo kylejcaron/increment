@@ -1621,13 +1621,13 @@ def test_document_embeds_untrusted_payload_text_as_inert_json(storefront_payload
 def test_interaction_report_uses_the_frozen_family_after_pair_evidence_replay(tmp_path):
     from dataclasses import replace
 
-    from examples.interaction_discovery import open_example
+    from examples.interaction_discovery import open_registered_example
     from increment.dashboard import dashboard_html
     from increment.errors import CodedError
     from increment.overlap import bind_interaction_scan, capture_interaction_scan
     from tests.test_dashboard_capture import _page_payload
 
-    with open_example(tmp_path, triggered=True) as example:
+    with open_registered_example(tmp_path, triggered=True) as example:
         experiment = example.source.experiment
         hidden = example.prepare()
         replayed = example.prepare(show_second_metric=True, replay_pairs=True)
@@ -1705,14 +1705,19 @@ def test_interaction_report_uses_the_frozen_family_after_pair_evidence_replay(tm
 
 @pytest.mark.slow
 def test_interaction_binding_rejects_rewritten_summary_with_authentic_feed_receipts(tmp_path):
-    from examples.interaction_discovery import open_example
+    from examples.interaction_discovery import open_registered_example
     from increment.errors import CodedError
     from increment.overlap import bind_interaction_scan, capture_interaction_scan
 
-    with open_example(tmp_path) as example:
+    with open_registered_example(tmp_path) as example:
         authentic = example.evidence_by_study["product_cards"]
         altered = authentic.model_dump()
-        altered["cells"][0].update(n_success=0, anchor=0.0, mean_delta=0.0, m2=0.0)
+        altered["cells"][0].update(
+            n_success=0,
+            anchor=0.0,
+            residual_sum={"coefficient": "0", "exponent": 0},
+            m2=0.0,
+        )
         forged = type(authentic).model_validate(altered)
         candidate = capture_interaction_scan(
             example.plan,

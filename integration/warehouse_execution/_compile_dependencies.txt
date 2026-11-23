@@ -1,4 +1,4 @@
-# Traced on commit: a5662900213c0fc7e82c4f5cb5af78b93bb664f2
+# Traced on commit: 4c2235ed444285a0253284aeb26264a7d62e2616
 increment
 increment._analysis_config
 increment._artifact_identity
@@ -25,6 +25,7 @@ increment._frame_validation
 increment._health
 increment._identity
 increment._immutable
+increment._interaction_types
 increment._interpretation
 increment._labels
 increment._lift_options
@@ -33,6 +34,10 @@ increment._metric_specs
 increment._moment_plan
 increment._multiplicity
 increment._optional
+increment._overlap_evidence
+increment._overlap_moments
+increment._overlap_refusals
+increment._overlap_sdk
 increment._plan_compatibility
 increment._planning_baseline
 increment._policy_alpha
@@ -57,6 +62,12 @@ increment._winsor_errors
 increment._winsor_rank
 increment.artifacts
 increment.artifacts._query
+increment.assignment
+increment.assignment._archive
+increment.assignment._config
+increment.assignment._evaluate
+increment.assignment._hash
+increment.assignment._types
 increment.breakout
 increment.breakout.estimates
 increment.builders
@@ -168,8 +179,10 @@ increment.query.cuped
 increment.query.dims
 increment.query.fact_resolution
 increment.query.integrity
+increment.query.interaction_history
 increment.query.native_contract
 increment.query.native_source
+increment.query.overlap
 increment.query.schemas
 increment.query.sequential_capture
 increment.query.session
@@ -202,8 +215,11 @@ increment.semantics
 increment.semantics.artifact
 increment.semantics.assignment
 increment.semantics.design
+increment.semantics.interaction_history
+increment.semantics.interaction_scan
 increment.semantics.loader
 increment.semantics.models
+increment.semantics.overlap
 increment.semantics.rational
 increment.semantics.sequential
 increment.semantics.shared

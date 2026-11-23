@@ -12,7 +12,7 @@ pytest.importorskip("coeftable")
 pytest.importorskip("marimo")
 
 from increment._overlap_evidence import OverlapResidualSum, _LegacyOverlapCell
-from increment.dashboard._interaction_html import combination_packet
+from increment.dashboard._interaction_html import combination_packet, interaction_tables
 from increment.dashboard._theme import MIDNIGHT
 from increment.estimation.interaction_scan import evaluate_combinations, evaluate_interaction_scan
 from increment.semantics.interaction_scan import (
@@ -25,6 +25,7 @@ from increment.semantics.interaction_scan import (
     InteractionScan,
     PairDetail,
     PairInput,
+    ScanCandidate,
     ScanCapture,
     ScanReason,
     ScanRow,
@@ -220,7 +221,9 @@ def _assignment_rows(markup: str) -> list[tuple[str, ...]]:
     ]
 
 
-def _interaction_packets(scan: InteractionScan, *, neutral: bool = False, saved: bool = False):
+def _interaction_packets(
+    scan: InteractionScan, *, neutral: bool = False, saved: bool = False, undeclared: bool = False
+):
     from dataclasses import replace
 
     from increment.dashboard import dashboard_html
@@ -231,9 +234,24 @@ def _interaction_packets(scan: InteractionScan, *, neutral: bool = False, saved:
 
     base = make_snapshot()
     names = {base.metrics[0].name: "save", base.metrics[1].name: "revenue"}
+    if scan.plan.configured_family is not None:
+        configured = {metric.kind: metric.name for metric in scan.plan.metrics}
+        names = {
+            base.metrics[0].name: configured["binary_mean"],
+            base.metrics[1].name: configured["mean"],
+        }
     snapshot = make_snapshot(
         metrics=tuple(
-            model.model_copy(
+            type(model).model_validate(
+                {
+                    **model.model_dump(
+                        exclude={"name", "preferred_direction"}, exclude_computed_fields=True
+                    ),
+                    "name": names[model.name],
+                }
+            )
+            if undeclared
+            else model.model_copy(
                 update={"name": names[model.name]}
                 | ({"preferred_direction": "neutral"} if neutral else {})
             )
@@ -244,7 +262,7 @@ def _interaction_packets(scan: InteractionScan, *, neutral: bool = False, saved:
             for group in base.group_data
             if group.metric in names
         ),
-        primary_metric="save",
+        primary_metric=names[base.metrics[0].name],
         interactions=scan if saved else retain_relative_rows(scan),
     )
     page = dashboard_html(experiment_for(snapshot), snapshot=snapshot)
@@ -446,18 +464,8 @@ def test_four_way_nondetection_does_not_claim_pairwise_interactions_stay_the_sam
     assert "other interactions may still change" in explanation
 
 
-def _sets_with_nonconcurrent_members():
-    definitions = _history_definitions(names=("A", "B", "C", "D", "E"))
-    rows = tuple(_external_row(name) for name in "ABCDE")
-    for row in rows[3:]:
-        row["active_until"] = definitions.experiments[0].start
-    family = _history_family(
-        definitions,
-        rows=rows,
-        combinations=(("A", "B", "C", "D"), ("A", "B", "C", "E")),
-    )
-    plan = family.plan_for("A")
-    scan = evaluate_interaction_scan(
+def _configured_scan(plan):
+    return evaluate_interaction_scan(
         ScanCapture(
             plan=plan,
             observed_inventory=observed_inventory(plan.inventory, cutoff=plan.scope.cutoff),
@@ -471,6 +479,20 @@ def _sets_with_nonconcurrent_members():
             ),
         )
     )
+
+
+def _sets_with_nonconcurrent_members():
+    definitions = _history_definitions(names=("A", "B", "C", "D", "E"))
+    rows = tuple(_external_row(name) for name in "ABCDE")
+    for row in rows[3:]:
+        row["active_until"] = definitions.experiments[0].start
+    family = _history_family(
+        definitions,
+        rows=rows,
+        combinations=(("A", "B", "C", "D"), ("A", "B", "C", "E")),
+    )
+    plan = family.plan_for("A")
+    scan = _configured_scan(plan)
     metric = next(item for item in plan.metrics if item.name == "spend")
     results = tuple(
         CombinationResult(
@@ -496,6 +518,7 @@ def test_requested_set_names_a_retained_nonconcurrent_member():
     scan, results = _sets_with_nonconcurrent_members()
     packet = combination_packet(results[0], scan, MIDNIGHT, neutral=True)
     assert packet["label"] == "B + C + D"
+    assert "registered" not in packet["method"]
 
 
 def test_distinct_requested_sets_do_not_share_a_selection_id():
@@ -524,3 +547,79 @@ def test_configured_names_retain_assignment_entries_without_redundant_archive_en
     packet = combination_packet(results[0], scan, MIDNIGHT, neutral=True)
     assert packet["label"] == "B + C + D"
     assert "A" in _text(packet["effects"]).split()
+
+
+def test_configured_pair_details_show_the_pairs_own_admission_population_and_target():
+    family = _history_family(
+        rows=tuple(
+            _external_row(
+                name,
+                day=day,
+                admission="joint_gate_required" if name == "D" else "both_guaranteed",
+            )
+            for name, day in zip("ABCD", (1, 3, 5, 7), strict=True)
+        )
+    )
+    plan = family.plan_for("A")
+    tables = interaction_tables(_configured_scan(plan), metric_key="spend", neutral=True)
+    by_name = {
+        candidate.entry.identity.experiment_id: candidate
+        for candidate in plan.candidates
+        if isinstance(candidate, ScanCandidate)
+    }
+    for name in ("C", "D", "B"):
+        candidate = by_name[name]
+        study = family.study_for(plan.scope.focal.entry.identity, candidate.entry.identity)
+        assert study is not None
+        text = _text(tables.details[candidate.key.pair_id])
+        assert study.entry_open.isoformat(sep=" ") in text
+        assert study.population_id in text
+        assert plan.scope.focal.population_id not in text
+        if name == "D":
+            assert "enrolled in both" in text
+
+
+def test_unknown_pair_scope_does_not_borrow_the_focals_population_or_admission():
+    family = _history_family(rows=tuple(_external_row(name) for name in "ABC"))
+    plan = family.plan_for("A")
+    tables = interaction_tables(_configured_scan(plan), metric_key="spend", neutral=True)
+    unknown = plan.candidates[-1]
+    text = _text(tables.details[unknown.key.pair_id])
+    assert plan.scope.focal.population_id not in text
+    assert plan.scope.entry_open.isoformat(sep=" ") not in text
+
+
+def test_configured_adjustment_disclosure_uses_the_protected_count_not_the_local_view():
+    plan = _history_family().plan_for("A")
+    packets = _interaction_packets(_configured_scan(plan), neutral=True)
+    assert set(packets["metrics"]) == {"purchase", "spend"}
+    for packet in packets["metrics"].values():
+        explanation = _text(packet["explanation"])
+        assert re.search(r"\b72\b", explanation)
+        assert re.search(r"\b18\b", explanation)
+        assert "chosen" in explanation and "outcomes in this report" in explanation
+
+
+def test_automatic_undeclared_direction_does_not_judge_an_effect():
+    from tests.estimation.test_interaction_scan import _configured_capture
+
+    scan = evaluate_interaction_scan(_configured_capture(_history_family()))
+    packet = _interaction_packets(scan, undeclared=True)["metrics"]["spend"]
+    for comparison in packet["details"].values():
+        text = _accessible_numbers(comparison)
+        assert "Favorable" not in text and "Unfavorable" not in text
+
+
+def test_distinct_history_coverage_failures_remain_distinguishable_in_the_table():
+    from dataclasses import replace
+
+    scan, results = _sets_with_nonconcurrent_members()
+    visible = []
+    for code in ("history_coverage_starts_late", "history_coverage_incomplete"):
+        result = replace(
+            results[0],
+            rows=tuple(replace(row, reasons=(CombinationReason(code),)) for row in results[0].rows),
+        )
+        markup = combination_packet(result, scan, MIDNIGHT)["effects"]
+        visible.append({_text(cell) for cell in re.findall(r"<td\b[^>]*>(.*?)</td>", markup, re.S)})
+    assert visible[0] != visible[1]

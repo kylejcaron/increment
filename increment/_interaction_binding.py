@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, time, timedelta
 from hashlib import sha256
 from typing import TYPE_CHECKING, cast
@@ -15,12 +15,25 @@ from increment._evidence_loaders import (
     load_interaction_combination_cells,
     load_interaction_combination_registration,
     load_interaction_focal_facts,
+    load_interaction_history,
+    load_interaction_history_focal_facts,
     load_interaction_pair_facts,
+    require_interaction_history_operation,
+)
+from increment._interaction_types import (
+    InteractionHistoryRequest,
+    PinnedHistoryProof,
+    PublishedManifestProof,
 )
 from increment._overlap_refusals import SCAN_INVALID
 from increment.errors import refuse
-from increment.semantics.interaction_history import interaction_metric_sha256
+from increment.semantics.interaction_history import (
+    _saved_metrics,
+    interaction_definition_sha256,
+    interaction_metric_sha256,
+)
 from increment.semantics.interaction_scan import (
+    CapturedAssignmentPair,
     CapturedPair,
     FocalBindingReceipt,
     InteractionAttachment,
@@ -34,7 +47,9 @@ from increment.semantics.models import ConversionMetric, MeanMetric
 
 if TYPE_CHECKING:
     from increment._binding import ExperimentReader, SourceBinding
+    from increment._interaction_types import InteractionHistoryCapture
     from increment.kernel.experiment import Experiment
+    from increment.semantics.interaction_history import InteractionHistory
     from increment.semantics.interaction_scan import (
         CombinationCell,
         CombinationResult,
@@ -43,6 +58,7 @@ if TYPE_CHECKING:
         InteractionScanPlan,
         ScanCapture,
     )
+    from increment.semantics.models import Experiment as SemanticExperiment
     from increment.semantics.models import Metric
 
 
@@ -61,10 +77,44 @@ class VerifiedInteractionAttachment:
 
     value: InteractionAttachment
     facts: FocalSourceFacts
+    proof: PublishedManifestProof | PinnedHistoryProof = field(repr=False)
+    request: InteractionHistoryRequest | None = field(repr=False)
 
 
 def _fixed_utc(timestamp: datetime) -> datetime:
     return timestamp.replace(tzinfo=UTC) if timestamp.tzinfo is None else timestamp.astimezone(UTC)
+
+
+def _issue_attachment(
+    value: InteractionAttachment,
+    facts: FocalSourceFacts,
+    proof: PublishedManifestProof | PinnedHistoryProof,
+    request: InteractionHistoryRequest | None = None,
+) -> VerifiedInteractionAttachment:
+    attachment = object.__new__(VerifiedInteractionAttachment)
+    object.__setattr__(attachment, "value", value)
+    object.__setattr__(attachment, "facts", facts)
+    object.__setattr__(attachment, "proof", proof)
+    object.__setattr__(attachment, "request", request)
+    return attachment
+
+
+def _focal_window(definition: SemanticExperiment) -> tuple[datetime, datetime]:
+    if definition.allocation_scheme not in (None, "independent"):
+        refuse(SCAN_INVALID, field="focal", reason="incompatible_focal_allocation")
+    horizon = definition.observation_horizon
+    if (
+        definition.cluster is not None
+        or definition.design is not None
+        or definition.day_boundary != "UTC"
+        or definition.plan.inference is not None
+        or horizon is None
+    ):
+        refuse(SCAN_INVALID, field="focal", reason="incompatible_fixed_window")
+    return (
+        datetime.combine(definition.start_day, time.min, UTC),
+        datetime.combine(_fixed_utc(horizon).date() + timedelta(days=1), time.min, UTC),
+    )
 
 
 def _check_focal_definition(
@@ -82,19 +132,7 @@ def _check_focal_definition(
         or (definition.allocation and set(definition.allocation) != set(focal.arms))
     ):
         refuse(SCAN_INVALID, field="focal", reason="definition_identity_mismatch")
-    if definition.allocation_scheme not in (None, "independent"):
-        refuse(SCAN_INVALID, field="focal", reason="incompatible_focal_allocation")
-    horizon = definition.observation_horizon
-    if (
-        definition.cluster is not None
-        or definition.design is not None
-        or definition.day_boundary != "UTC"
-        or definition.plan.inference is not None
-        or datetime.combine(definition.start_day, time.min, UTC) != scope.start
-        or horizon is None
-        or datetime.combine(_fixed_utc(horizon).date() + timedelta(days=1), time.min, UTC)
-        != scope.end
-    ):
+    if _focal_window(definition) != (scope.start, scope.end):
         refuse(SCAN_INVALID, field="focal", reason="incompatible_fixed_window")
     by_name = {metric.name: metric for metric in binding.definitions.metrics}
     matching = []
@@ -274,12 +312,90 @@ def bind_scan(
                 "combination_evidence_sha256": evidence_sha256,
             }
         )
-    attachment = object.__new__(VerifiedInteractionAttachment)
-    object.__setattr__(
-        attachment, "value", InteractionAttachment(scan=evaluated, focal_receipt=receipt)
+    return _issue_attachment(
+        InteractionAttachment(scan=evaluated, focal_receipt=receipt),
+        facts,
+        PublishedManifestProof(manifest),
     )
-    object.__setattr__(attachment, "facts", facts)
-    return attachment
+
+
+def bind_history(
+    experiment: Experiment,
+    reader: ExperimentReader,
+    *,
+    history: InteractionHistory,
+    cutoff: datetime,
+    combinations: tuple[tuple[str, ...], ...],
+    evaluate: Callable[[InteractionHistoryCapture], InteractionScan],
+) -> VerifiedInteractionAttachment:
+    """Acquire a configured result within the reader's existing dashboard pin."""
+    binding = binding_for(experiment, reader)
+    require_interaction_history_operation(binding.source)
+    definitions = binding.definitions
+    if definitions is None:
+        refuse(SCAN_INVALID, field="source", reason="sealed_duckdb_required")
+    definition = binding.experiment
+    _focal_window(definition)
+    request = InteractionHistoryRequest(
+        focal_name=definition.name,
+        focal_definition_sha256=interaction_definition_sha256(definition),
+        history=history,
+        cutoff=cutoff,
+        combinations=combinations,
+    )
+    if history.unit_namespace != definition.unit:
+        refuse(SCAN_INVALID, field="focal", reason="definition_identity_mismatch")
+    planned, _, _ = _saved_metrics(definitions, definition)
+    if not planned:
+        refuse(SCAN_INVALID, field="metrics", reason="unsupported_metrics")
+    by_name = {metric.name: metric for metric in definitions.metrics}
+    metrics = tuple(by_name[metric.name] for metric in planned)
+
+    def acquire(pin: DashboardCapture) -> VerifiedInteractionAttachment:
+        operation = require_interaction_history_operation(pin.binding.source)
+        captured = load_interaction_history(operation, request)
+        if captured.request != request:
+            refuse(SCAN_INVALID, field="history_capture", reason="scope_mismatch")
+        plan = captured.capture.plan
+        _, recipes = _check_focal_definition(experiment, pin.binding, plan)
+        evaluated = evaluate(captured)
+        if evaluated.plan.plan_id != plan.plan_id or evaluated.capture_id != captured.capture_id:
+            refuse(SCAN_INVALID, field="history_capture", reason="scope_mismatch")
+        facts = captured.facts
+        scope, focal = plan.scope, plan.scope.focal.entry
+        receipt = FocalBindingReceipt(
+            scan_plan_id=plan.plan_id,
+            capture_id=evaluated.capture_id,
+            definition_sha256=experiment.hash(),
+            metrics_sha256=recipes,
+            identity=focal.identity,
+            arms=(focal.arms[0], focal.arms[1]),
+            unit_namespace=focal.unit_namespace,
+            population="assigned",
+            window=ScanWindow(
+                entry_open=scope.entry_open, start=scope.start, end=scope.end, cutoff=scope.cutoff
+            ),
+            source_id=captured.proof.source_id,
+            generation_id=facts.generation_id,
+            dataset_sha256=facts.dataset_sha256,
+            focal_assignment_sha256=facts.assignments.content_sha256,
+            focal_outcome_sha256=sha256(
+                canonical_json_bytes([(name, fact.content_sha256) for name, fact in facts.outcomes])
+            ).hexdigest(),
+            pair_evidence_sha256=tuple(
+                pair.value.evidence.evidence_sha256
+                for pair in captured.capture.pairs
+                if isinstance(pair.value, (CapturedPair, CapturedAssignmentPair))
+            ),
+        )
+        return _issue_attachment(
+            InteractionAttachment(scan=evaluated, focal_receipt=receipt),
+            facts,
+            captured.proof,
+            request,
+        )
+
+    return capture_dashboard(binding, acquire, metrics=metrics, interaction_facts=True)
 
 
 def interaction_pin_metrics(
@@ -307,7 +423,13 @@ def verify_dashboard_interaction(
     pinned: SourceBinding, attachment: VerifiedInteractionAttachment
 ) -> InteractionScan | None:
     """Independently compare the headline's pinned input with the issued attachment."""
-    facts = load_interaction_focal_facts(pinned.source, attachment.value.scan.plan)
+    if isinstance(attachment.proof, PinnedHistoryProof):
+        request = attachment.request
+        if request is None:
+            refuse(SCAN_INVALID, field="interactions", reason="history_request_required")
+        facts = load_interaction_history_focal_facts(pinned.source, request)
+    else:
+        facts = load_interaction_focal_facts(pinned.source, attachment.value.scan.plan)
     if facts is None:
         return None
     if facts.horizons != attachment.facts.horizons:
