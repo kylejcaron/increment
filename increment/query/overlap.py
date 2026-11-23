@@ -506,24 +506,28 @@ def _verified_joint_assignments(
 
 
 def _native_focal_assignments(source: Any, plan: OverlapPlan) -> ir.Table:
+    def in_window(raw: ir.Table) -> ir.Table:
+        scope = raw.filter(raw.recorded_at >= plan.entry_open, raw.recorded_at < plan.end)
+        return scope.select(
+            unit_id=scope.unit_id.cast("string"), focal_arm=scope.focal_arm.cast("string")
+        )
+
+    exposure = source._build_exposure_events_table()
+    native = in_window(exposure.select(unit_id="unit_id", focal_arm="group_id", recorded_at="ts"))
     ledger = source._experiment.assignment_ledger
     if ledger is None:
-        exposure = source._build_exposure_events_table()
-        native = exposure.select(unit_id="unit_id", focal_arm="group_id", recorded_at="ts")
-    else:
-        ledger_rows = source._session.source_sql(ledger.sql)
-        roles = ledger.roles
-        names = tuple(roles.get(role) for role in ("experiment", "unit", "arm", "allocated_at"))
-        if any(name is None or name not in ledger_rows.columns for name in names):
-            refuse(SCAN_INVALID, field="source", reason="focal_assignments_not_comparable")
-        scoped = ledger_rows.filter(ledger_rows[roles["experiment"]] == source._experiment.name)
-        native = scoped.select(
-            unit_id=roles["unit"], focal_arm=roles["arm"], recorded_at=roles["allocated_at"]
-        )
-    native = native.mutate(
-        unit_id=native.unit_id.cast("string"), focal_arm=native.focal_arm.cast("string")
+        return native
+    ledger_rows = source._session.source_sql(ledger.sql)
+    roles = ledger.roles
+    names = tuple(roles.get(role) for role in ("experiment", "unit", "arm", "allocated_at"))
+    if any(name is None or name not in ledger_rows.columns for name in names):
+        refuse(SCAN_INVALID, field="source", reason="focal_assignments_not_comparable")
+    scoped = ledger_rows.filter(ledger_rows[roles["experiment"]] == source._experiment.name)
+    # The headline still groups by exposures even when a ledger is configured.
+    ledger_arms = scoped.select(
+        unit_id=roles["unit"], focal_arm=roles["arm"], recorded_at=roles["allocated_at"]
     )
-    return native.filter(native.recorded_at >= plan.entry_open, native.recorded_at < plan.end)
+    return native.union(in_window(ledger_arms))
 
 
 def _check_focal_pair_assignments(
@@ -531,14 +535,12 @@ def _check_focal_pair_assignments(
 ) -> None:
     prefix = "a" if (plan.a.target, plan.a.experiment, plan.a.revision) == focal.sort_key else "b"
     target = _verified_joint_assignments(roster, decisions, plan)
-    archived = target.select("unit_id", arm=f"{prefix}_arm", decided_at=f"{prefix}_decided_at")
+    archived = target.select("unit_id", arm=f"{prefix}_arm")
     native = _native_focal_assignments(source, plan)
     # A report can include accounts outside this pair, and a pair's participants
     # may never be exposed. Contradictory records, not absent records, are evidence.
     matches = archived.inner_join(native, "unit_id")
-    contrary = matches.filter(
-        matches.recorded_at >= matches.decided_at, matches.arm != matches.focal_arm
-    )
+    contrary = matches.filter(matches.arm != matches.focal_arm)
     backend = source._session.con
     if _query(backend.con, backend, contrary.select(found=ibis.literal(True)).limit(1)):
         refuse(SCAN_INVALID, field="pair_sources", reason="focal_pair_assignment_mismatch")
