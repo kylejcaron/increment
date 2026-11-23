@@ -1679,8 +1679,22 @@ button.metric-select { cursor: pointer; }
     const health = $('interaction-health');
     health.hidden = issues.length === 0;
     health.replaceChildren();
-    if (!health.hidden) health.append(el('h3', { text: 'Overlap data checks' }),
-      el('ul', {}, ...issues.map((text) => el('li', { text }))));
+    if (!health.hidden) {
+      const items = issues.map((issue) => {
+        const item = el('li', { text: issue.text + ' ' });
+        if (issue.metric && issue.pair &&
+            data.interactions.metrics?.[issue.metric]?.details?.[issue.pair]) {
+          const link = el('button', { type: 'button', text: 'View comparison' });
+          link.addEventListener('click', () => {
+            openInteractions(issue.metric, issue.pair);
+            if (interactionPair) $('interaction-detail-heading').focus();
+          });
+          item.append(link);
+        }
+        return item;
+      });
+      health.append(el('h3', { text: 'Overlap data checks' }), el('ul', {}, ...items));
+    }
   }
 
   /* The Report is one compact summary. Its payload (data.report) is separate from the detailed

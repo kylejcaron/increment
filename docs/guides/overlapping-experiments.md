@@ -26,7 +26,7 @@ The interaction describes how B's effect changes with A. It does not say whether
 
 The experiments must share one enrollment period. Analyze only units that met both eligibility rules **before either assignment** and were randomized in both experiments. That may be fewer units than were eligible for both: a gate decline or missing decision is not a control assignment. Experiments in the same mutually exclusive assignment layer cannot enroll a unit in both and do not qualify.
 
-This method compares absolute means or binary rates on independent units. Assignment probabilities can differ between experiments or arms, but must stay fixed. Do not use it for more than two experiments, multi-arm or dependent assignments, clusters or blocks, relative lift or ratios, covariate adjustment, winsorization, or subgroup comparisons. Do not use these intervals to decide when to stop early.
+`analyze_overlap` compares absolute means or binary rates on independent units. Assignment probabilities can differ between experiments or arms, but must stay fixed. Do not use it for more than two experiments, multi-arm or dependent assignments, clusters or blocks, relative lift or ratios, covariate adjustment, winsorization, or subgroup comparisons. Do not use these intervals to decide when to stop early.
 
 ## Prepare the plan and inputs
 
@@ -60,6 +60,16 @@ coverage cannot stand in for that covered, empty log.
 A benefit passes when the whole interval favors treatment. For a guardrail where lower is better, the upper bound must be below the allowed increase. Where higher is better, the lower bound must be above the negative of the allowed decrease. A bound exactly on the threshold is inconclusive.
 
 Secondary results cannot make up for a failed or unavailable criterion. A required group needs at least 30 assigned units; for a binary outcome it also needs at least 10 successes and 10 failures. An interval may be shown below those limits, but cannot support a decision. Missing, pending, or empty groups yield no estimate for comparisons that need them. A group with one outcome or identical outcomes yields no interval for those comparisons.
+
+## Check missing data in dashboard interaction reports
+
+Health links missing outcomes in a completed feed to the affected experiment pair
+and metric. Only comparisons that need that missing group become unavailable.
+The warning does not by itself invalidate the main experiment result.
+
+Pending outcomes, empty or small groups, and inconclusive intervals belong in the
+comparison details, not in Health. Look in Explore for interaction estimates,
+even when Health has no data warnings.
 
 ## Plan for detecting an interaction before launch
 

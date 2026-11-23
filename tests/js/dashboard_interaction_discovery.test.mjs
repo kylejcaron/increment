@@ -221,3 +221,25 @@ test("live refresh clears a missing pair without clearing its still-eligible met
   assert.equal(get("interaction-detail").hidden, true);
   assert.notEqual(dashboard.document.activeElement?.id, "interaction-detail-heading");
 });
+
+test("Health links open only the affected visible comparison", () => {
+  const dashboard = page((payload) => {
+    payload.interactions.health = [
+      { code: "missing_outcomes", text: "Missing Save rate outcomes for Search tips.",
+        metric: "save", pair: "tips-v2" },
+      { code: "missing_outcomes", text: "Missing outcomes on a metric not shown.",
+        metric: "hidden", pair: "tips-v2" },
+    ];
+  });
+  const get = (id) => dashboard.document.getElementById(id);
+  dashboard.tabs.health.dispatch("click");
+  const links = get("interaction-health").querySelectorAll("button");
+  assert.equal(links.length, 1);
+  links[0].dispatch("click");
+  assert.equal(dashboard.tabs.explore.getAttribute("aria-selected"), "true");
+  assert.equal(get("interaction-metric").value, "save");
+  assert.equal(get("interaction-pair").value, "tips-v2");
+  assert.equal(get("interaction-detail-body").innerHTML, unavailableDetail);
+  assert.equal(dashboard.document.activeElement?.id, "interaction-detail-heading");
+  assert.equal(dashboard.heroEffect.textContent, "+0.5 pp");
+});

@@ -43,7 +43,7 @@ from increment.semantics.interaction_scan import (
 )
 from increment.semantics.overlap import CONTRAST_IDS
 
-__all__ = ["evaluate_interaction_scan"]
+__all__ = ["evaluate_interaction_scan", "retain_relative_rows"]
 
 _FOCAL_INDICES = {
     "A": tuple(CONTRAST_IDS.index(key) for key in ("a_given_b_off", "a_given_b_on", "interaction")),
@@ -276,6 +276,18 @@ def _relative_interaction_rows(scan: InteractionScan, metric: str) -> tuple[Scan
     return tuple(result)
 
 
+def retain_relative_rows(scan: InteractionScan) -> InteractionScan:
+    """Compute relative comparisons once, preserving the absolute rows' order."""
+    if scan.relative_rows or not scan.rows:
+        return scan
+    projected = {
+        row.key: row
+        for metric in scan.plan.metrics
+        for row in _relative_interaction_rows(scan, metric.name)
+    }
+    return scan.model_copy(update={"relative_rows": tuple(projected[row.key] for row in scan.rows)})
+
+
 def _detail(pair: PairInput) -> PairDetail:
     value = pair.value
     if isinstance(value, UnavailablePair):
@@ -380,7 +392,7 @@ def evaluate_interaction_scan(capture: ScanCapture) -> InteractionScan:
         detail = _detail(pair)
         details.append(detail)
         rows.extend(_pair_rows(pair, plan, detail, tail=tail))
-    return InteractionScan(
+    scan = InteractionScan(
         plan=plan,
         capture_id=capture.capture_id,
         observed_inventory=capture.observed_inventory,
@@ -388,3 +400,4 @@ def evaluate_interaction_scan(capture: ScanCapture) -> InteractionScan:
         rows=tuple(rows),
         details=tuple(details),
     )
+    return retain_relative_rows(scan)

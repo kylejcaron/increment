@@ -10,7 +10,7 @@ import pyarrow as pa
 import pytest
 
 from increment import from_definitions, load_definitions
-from increment.dashboard import DashboardConfig, prepare_dashboard, readout_csv
+from increment.dashboard import DashboardConfig, dashboard_html, prepare_dashboard, readout_csv
 from increment.errors import CodedError
 from increment.overlap import (
     ExperimentIdentity,
@@ -28,7 +28,13 @@ from increment.overlap import (
     interaction_metric_sha256,
 )
 from increment.query.session import SourceSnapshotEvidence
-from tests.test_dashboard_capture import EXPERIMENTS, FACT_SOURCES, _event_rows, _write_definitions
+from tests.test_dashboard_capture import (
+    EXPERIMENTS,
+    FACT_SOURCES,
+    _event_rows,
+    _page_payload,
+    _write_definitions,
+)
 
 pytestmark = pytest.mark.integration
 
@@ -568,3 +574,71 @@ def test_manifest_fingerprint_survives_reader_timezone_change(tmp_path):
         assert con.con.execute("SELECT current_setting('TimeZone')").fetchone() == (
             "America/Los_Angeles",
         )
+
+
+@pytest.mark.slow
+def test_missing_complete_pair_outcomes_stay_scoped_after_source_closes(tmp_path, monkeypatch):
+    from examples import interaction_discovery as demo
+
+    monkeypatch.setattr(
+        demo,
+        "_CANDIDATES",
+        tuple(
+            (
+                name,
+                label,
+                weight,
+                tuple((n // 100, k // 100) if n >= 10_000 else (n, k) for n, k in counts),
+            )
+            for name, label, weight, counts in demo._CANDIDATES
+        ),
+    )
+    monkeypatch.setattr(
+        demo,
+        "_WAREHOUSE",
+        demo._WAREHOUSE
+        + """
+        DELETE FROM analytics.outcomes
+        WHERE unit_id = (
+            SELECT unit_id FROM analytics.outcomes
+            WHERE study_id = 'quick_filters' AND starts_with(unit_id, 'quick_filters:3:')
+            ORDER BY unit_id LIMIT 1
+        );
+        """,
+    )
+    with demo.open_example(tmp_path) as example:
+        experiment = example.source.experiment
+        snapshot = example.prepare()
+        baseline = prepare_dashboard(experiment, example.source.reader, config=snapshot.config)
+        for actual, expected in zip(snapshot.readout_rows, baseline.readout_rows, strict=True):
+            assert actual.keys() == expected.keys()
+            for field, value in expected.items():
+                if isinstance(value, float):
+                    assert actual[field] == pytest.approx(value, rel=1e-12, abs=1e-14)
+                else:
+                    assert actual[field] == value
+        scan = snapshot.interactions
+        assert scan is not None
+        (candidate,) = (
+            item
+            for item in scan.plan.candidates
+            if item.entry.identity.experiment_id == "quick_filters"
+        )
+        off, _, _ = (
+            row
+            for row in scan.rows
+            if row.key.pair == candidate.key and row.key.metric == "save_rate"
+        )
+        assert off.estimate == pytest.approx(0.01)
+        assert off.lower is not None and off.upper is not None
+
+    retained = type(scan).model_validate_json(scan.model_dump_json())
+    page = dashboard_html(experiment, snapshot=replace(snapshot, interactions=retained))
+    issues = [
+        issue
+        for issue in _page_payload(page)["interactions"]["health"]
+        if issue["code"] == "missing_outcomes"
+    ]
+    assert [(issue["pair"], issue["metric"]) for issue in issues] == [
+        (candidate.key.pair_id, "save_rate")
+    ]
