@@ -131,6 +131,13 @@ cover arithmetic, confounding bounds, binomial sets, cluster covariance, CUPED,
 meta-analysis and targeting. Their finite grids and regression bands are not
 universal coverage guarantees.
 
+The [factorial interaction](guides/factorial-interactions.md) uses a separate
+mean and variance for each assigned cell. An independent four-cell
+calculation gives interaction 4, standard error $\sqrt{7}$ and Welch degrees
+of freedom $49/19$ when the fourth cell has four times the variance of each
+other cell. The assigned-unit entry point reproduces this reference; it does
+not certify nominal coverage for small or nonnormal cells.
+
 ## Methods without an independent reference
 
 Use the [method evidence index](reference/validation-evidence.md#methods-without-an-independent-reference)

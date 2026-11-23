@@ -10594,6 +10594,102 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Registering modules:** `increment.declarations`
 
+<span id="estimation.factorial.duplicate_unit"></span>
+
+### `estimation.factorial.duplicate_unit`
+
+**Cause and message:**
+
+<p>Unit {unit_id!r} is listed more than once. Use one outcome per assigned unit.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `unit_id`
+
+**Registering modules:** `increment.estimation.factorial`
+
+<span id="estimation.factorial.invalid_alpha"></span>
+
+### `estimation.factorial.invalid_alpha`
+
+**Cause and message:**
+
+<p>Choose an error probability strictly between zero and one, with a representable half.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** —
+
+**Registering modules:** `increment.estimation.factorial`
+
+<span id="estimation.factorial.invalid_design"></span>
+
+### `estimation.factorial.invalid_design`
+
+**Cause and message:**
+
+<p>Name two distinct factors and two levels per factor. Supply four positive joint assignment probabilities summing to one in order 00, 10, 01, 11.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** —
+
+**Registering modules:** `increment.estimation.factorial`
+
+<span id="estimation.factorial.invalid_unit"></span>
+
+### `estimation.factorial.invalid_unit`
+
+**Cause and message:**
+
+<p>Unit {unit_id!r} must have a nonempty ID, two declared levels and a finite outcome.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `unit_id`
+
+**Registering modules:** `increment.estimation.factorial`
+
+<span id="estimation.factorial.missing_cell"></span>
+
+### `estimation.factorial.missing_cell`
+
+**Cause and message:**
+
+<p>Factor levels {levels} have {count} observations; include at least two independently assigned units per combination.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `count`, `levels`
+
+**Registering modules:** `increment.estimation.factorial`
+
+<span id="estimation.factorial.numeric_range"></span>
+
+### `estimation.factorial.numeric_range`
+
+**Cause and message:**
+
+<p>The interaction or its sampling variance is outside the supported numeric range.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** —
+
+**Registering modules:** `increment.estimation.factorial`
+
 <span id="estimation.family.bh_select_q_finite"></span>
 
 ### `estimation.family.bh_select_q_finite`

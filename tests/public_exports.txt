@@ -150,6 +150,11 @@ WireFormatError: Catch serialized data with an invalid wire format.
 unwrap_coded: Recover a coded refusal from a pydantic validation error.
 
 [increment.estimators]
+FactorialCell: Read a cell mean and sample size from a two-factor experiment.
+FactorialDesign: Declare two factors and the joint probability of each combination.
+FactorialInteraction: Read how the effect of one factor changes with the other factor's level.
+FactorialUnit: Record one unit's assigned factor levels and outcome.
+estimate_factorial_interaction: Estimate the additive interaction in a randomized two-factor experiment.
 impute: Choose an explicit missing-value repair for a dataframe metric or covariate.
 moments_from_summaries: Build moment rows from hand-authored per-arm summaries.
 MetricTrends: Evaluate governed metrics over calendar time without an experiment.

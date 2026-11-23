@@ -6,6 +6,14 @@ import importlib
 from typing import TYPE_CHECKING, Any
 
 _EXPORTS = {
+    "FactorialCell": ("increment.estimation.factorial", "FactorialCell"),
+    "FactorialDesign": ("increment.estimation.factorial", "FactorialDesign"),
+    "FactorialInteraction": ("increment.estimation.factorial", "FactorialInteraction"),
+    "FactorialUnit": ("increment.estimation.factorial", "FactorialUnit"),
+    "estimate_factorial_interaction": (
+        "increment.estimation.factorial",
+        "estimate_factorial_interaction",
+    ),
     "impute": ("increment.impute", None),
     "moments_from_summaries": ("increment.summaries", "moments_from_summaries"),
     "MetricTrends": ("increment.reporting", "MetricTrends"),
@@ -216,6 +224,21 @@ if TYPE_CHECKING:
     from increment.estimation.exploratory_family import (
         select_exploratory_family as select_exploratory_family,
     )
+    from increment.estimation.factorial import (
+        FactorialCell as FactorialCell,
+    )
+    from increment.estimation.factorial import (
+        FactorialDesign as FactorialDesign,
+    )
+    from increment.estimation.factorial import (
+        FactorialInteraction as FactorialInteraction,
+    )
+    from increment.estimation.factorial import (
+        FactorialUnit as FactorialUnit,
+    )
+    from increment.estimation.factorial import (
+        estimate_factorial_interaction as estimate_factorial_interaction,
+    )
     from increment.estimation.priors import MixturePrior as MixturePrior
     from increment.estimation.priors import Normal as Normal
     from increment.estimation.priors import RelativeLiftPrior as RelativeLiftPrior
@@ -364,6 +387,11 @@ def __dir__() -> list[str]:
 
 
 __all__ = [
+    "FactorialCell",
+    "FactorialDesign",
+    "FactorialInteraction",
+    "FactorialUnit",
+    "estimate_factorial_interaction",
     "impute",
     "moments_from_summaries",
     "MetricTrends",

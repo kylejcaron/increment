@@ -8,6 +8,7 @@ core = [
   "increment._posterior_projection",
   "increment.semantics*",
   "increment.estimation*",
+  "increment.estimation.factorial",
   "increment.estimation.portfolio_joint",
   "increment.estimation.portfolio_joint_nd",
   "increment.estimation.pareto",

@@ -152,6 +152,10 @@ values.
 
 ### Current changes
 
+- Analyze an additive interaction in a [randomized 2×2 experiment](guides/factorial-interactions.md)
+  from assigned-unit outcomes. `increment.estimators.estimate_factorial_interaction`
+  reports the difference of differences and an approximate Welch interval.
+
 - `increment.portfolio.summarize_decisions` counts declared winners among all
   eligible and among completed experiments at a chosen cutoff. It reports
   observed launches separately and retains stopped, missing and inconclusive

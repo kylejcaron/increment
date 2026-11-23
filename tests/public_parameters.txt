@@ -151,6 +151,7 @@ trace: Logged policy decisions and outcomes.
 transformations: Declared transformations applied to the source.
 triggered: Whether the sequential analysis has triggered.
 unit: Column identifying experimental units.
+units: Unit-level assignments and outcomes to analyze.
 unit_counts: Counts of units by arm.
 units_per_week: Weekly unit volume used for planning.
 uptake: Column recording encouragement uptake.
