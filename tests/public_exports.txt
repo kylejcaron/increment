@@ -161,12 +161,30 @@ estimate_ranking_credit: Verify a mixed display and count clicks credited to eit
 FrozenPrediction: Bind one score to a unit, model bundle and recorded feature times.
 PredictionProvenance: Identify the original model bundle and its separate training units.
 admit_predictions: Check and attach external predictions to the assigned outcome rows.
+AdjustedArmQuantile: Read one arm's point quantile or interval and why it might be unavailable.
+AdjustedQuantileEffect: Read the treatment-minus-control quantile with its confidence bracket.
+ArmCDFPrediction: Supply the probability of meeting each outcome threshold under each assignment.
+QuantileAdjustmentPlan: Register the thresholds, quantile and randomization probabilities.
+QuantileUnit: Supply one complete randomized outcome and its frozen arm predictions.
+estimate_adjusted_quantile: Estimate a difference in quantiles using external predictions and trial outcomes.
 SourceUnit: Record one trial unit's stratum, assignment and complete outcome.
 TargetUnit: Record the pre-treatment stratum of one independently sampled target unit.
 TransportDesign: Name a target sample and the trial assignment probabilities for its strata.
 TransportStratum: Inspect how one group's trial effect contributes to the target estimate.
 TransportedEffect: Read a target effect and two separate sources of uncertainty.
 transport_effect: Estimate an additive trial effect for a named target population.
+DelayedOutcomeArm: Read expected time without the event and the follow-up available in one arm.
+DelayedOutcomeEffect: Read the treatment-minus-control difference in expected time without the event.
+EventTimeUnit: Record when an assigned unit had the event or stopped being observed.
+estimate_delayed_outcome: Compare expected time without an event up to a fixed horizon.
+ConstrainedPolicyPlan: Register the comparison rule, candidate order, cohorts and limits.
+ConstrainedPolicyResult: Read which rule was selected and whether it cleared all its limits.
+PolicyAssessment: Read the held-out evidence for one selected rule.
+PolicyBound: Check whether a one-sided bound clears a prespecified limit.
+PolicyCohort: Identify the recorded units used for selection or assessment.
+PolicyHarmMargin: Set the harmful direction and the maximum acceptable change for an outcome.
+PolicyRow: Record one unit's assignment, proposed actions, outcomes and cost.
+evaluate_constrained_policy: Choose a feasible rule and assess it on separate units.
 impute: Choose an explicit missing-value repair for a dataframe metric or covariate.
 moments_from_summaries: Build moment rows from hand-authored per-arm summaries.
 MetricTrends: Evaluate governed metrics over calendar time without an experiment.
@@ -479,6 +497,11 @@ readout_table: Render a readout table.
 trend_table: Render calendar metric trends as a table.
 
 [increment.workflows]
+RetentionCohort: Seal the dates, follow-up cutoff and assigned units of a historical cohort.
+RetentionReplayPlan: Register a dated retention comparison, allocation and simulation budget.
+RetentionReplayReport: Read the historical decision, native power and simulated rejection rates.
+RetentionUnit: Record a historical assignment and its observed return days or missing outcome.
+replay_retention_plan: Compare a retention forecast from an earlier cohort with later observed and simulated decisions.
 allocation_history: Read daily and cumulative enrollment for a population.
 assignment_diagnostic: Check a switchback experiment's assignment integrity.
 available_metrics: List saved metrics an experiment could add.

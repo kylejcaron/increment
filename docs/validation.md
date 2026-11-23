@@ -80,6 +80,27 @@ evidence, not the guarantee.
     refusal or through signature/schema validation (`TypeError` or Pydantic
     `ValidationError` without a refusal code).
 
+## Delayed-outcome intervals
+
+We simulated 4,096 independent trials per profile with
+`python -m calibration.delayed_outcomes` (seed `91052`). Event times were exponential;
+potential follow-up was independently uniform between 1 and 5 time units.
+The estimator compared expected event-free time through time 4. The
+qualification rule required simultaneous lower bounds of at least 92% on
+both interval availability and coverage among issued intervals.
+
+| Profile | Units per arm | Intervals issued | Intervals covering the known difference |
+|---|---:|---:|---:|
+| Event rates .12 and .22 | 400 | 4,096 / 4,096 | 3,902 / 4,096 (95.26%) |
+| Event rates .02 and .05 | 64 | 1 / 4,096 | 1 / 1 |
+
+Only the first profile qualified: the simultaneous lower bounds were 99.88%
+for availability and 94.37% for coverage. The sparse profile failed both
+criteria; one issued interval tells us little about coverage. A separate
+512-trial check made early loss of follow-up depend on the underlying event
+time. The true difference was −0.517 time units and the mean estimate was
+−0.322. The estimator does not correct for this dependence.
+
 ## Ordinary-user journey contracts and current evidence
 
 The [journey records](reference/validation-evidence.md#ordinary-user-journey-contracts-and-current-evidence)

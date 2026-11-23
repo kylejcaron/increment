@@ -82,6 +82,7 @@ grain: Unit at which observations or counts are represented; View derives it fro
 group: Column containing arm labels.
 guardrails: Bounds on acceptable measured effects in their original units.
 horizon_metrics: Metrics defined at the analysis horizon.
+horizon: Prespecified time through which to compare outcomes.
 identification: Randomized design used for switchback identification.
 include_evaluation_population: Whether to report the evaluation population.
 inference: Inference procedure or declared inference assumptions.
@@ -190,3 +191,8 @@ execution_context: Open shared evidence capture that a run reuses instead of rea
 experiment: Experiment declaration to execute.
 config: Dashboard display configuration supplied with an experiment.
 view: Dashboard Explore view to load from a prepared snapshot.
+discovery: Units used to compare and select a treatment rule.
+assessment: Separate units used to assess the selected treatment rule.
+treatment: Label of the arm assigned to treatment.
+pilot: Earlier dated cohort used to forecast retention.
+evaluation: Later dated cohort used to compare the forecast with the observed decision.

@@ -91,10 +91,14 @@ nav:
       - Portfolio Decisions: guides/portfolio-decisions.md
       - Replay Online Discoveries: guides/replay-online-decisions.md
       - Learn Across Experiments: guides/learn-across-experiments.md
+      - Compare Rules Against Limits: guides/constrained-policies.md
+      - Analyze Delayed Outcomes: guides/delayed-outcomes.md
+      - Replay a Retention Forecast: guides/replay-retention-planning.md
       - Compare Experiment Trade-offs: guides/portfolio-tradeoffs.md
       - Program Impact: guides/program-impact.md
       - Multiplicity: guides/multiplicity.md
       - Quantile Metrics: guides/quantile-metrics.md
+      - Adjust a Quantile: guides/adjust-a-quantile.md
       - Heterogeneity and Rollout: guides/heterogeneity-and-rollout.md
       - SRM Diagnostics: guides/srm-diagnostics.md
   - Trust:

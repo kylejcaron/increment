@@ -23,12 +23,48 @@ _EXPORTS = {
     "FrozenPrediction": ("increment._prediction_provenance", "FrozenPrediction"),
     "PredictionProvenance": ("increment._prediction_provenance", "PredictionProvenance"),
     "admit_predictions": ("increment.predictive_adjustment", "admit_predictions"),
+    "AdjustedArmQuantile": ("increment.estimation.quantile_adjustment", "AdjustedArmQuantile"),
+    "AdjustedQuantileEffect": (
+        "increment.estimation.quantile_adjustment",
+        "AdjustedQuantileEffect",
+    ),
+    "ArmCDFPrediction": ("increment.estimation.quantile_adjustment", "ArmCDFPrediction"),
+    "QuantileAdjustmentPlan": (
+        "increment.estimation.quantile_adjustment",
+        "QuantileAdjustmentPlan",
+    ),
+    "QuantileUnit": ("increment.estimation.quantile_adjustment", "QuantileUnit"),
+    "estimate_adjusted_quantile": (
+        "increment.estimation.quantile_adjustment",
+        "estimate_adjusted_quantile",
+    ),
     "SourceUnit": ("increment.estimation.transport", "SourceUnit"),
     "TargetUnit": ("increment.estimation.transport", "TargetUnit"),
     "TransportDesign": ("increment.estimation.transport", "TransportDesign"),
     "TransportStratum": ("increment.estimation.transport", "TransportStratum"),
     "TransportedEffect": ("increment.estimation.transport", "TransportedEffect"),
     "transport_effect": ("increment.estimation.transport", "transport_effect"),
+    "DelayedOutcomeArm": ("increment.estimation.delayed_outcomes", "DelayedOutcomeArm"),
+    "DelayedOutcomeEffect": ("increment.estimation.delayed_outcomes", "DelayedOutcomeEffect"),
+    "EventTimeUnit": ("increment.estimation.delayed_outcomes", "EventTimeUnit"),
+    "estimate_delayed_outcome": (
+        "increment.estimation.delayed_outcomes",
+        "estimate_delayed_outcome",
+    ),
+    "ConstrainedPolicyPlan": ("increment.estimation.constrained_policy", "ConstrainedPolicyPlan"),
+    "ConstrainedPolicyResult": (
+        "increment.estimation.constrained_policy",
+        "ConstrainedPolicyResult",
+    ),
+    "PolicyAssessment": ("increment.estimation.constrained_policy", "PolicyAssessment"),
+    "PolicyBound": ("increment.estimation.constrained_policy", "PolicyBound"),
+    "PolicyCohort": ("increment.estimation.constrained_policy", "PolicyCohort"),
+    "PolicyHarmMargin": ("increment.estimation.constrained_policy", "PolicyHarmMargin"),
+    "PolicyRow": ("increment.estimation.constrained_policy", "PolicyRow"),
+    "evaluate_constrained_policy": (
+        "increment.estimation.constrained_policy",
+        "evaluate_constrained_policy",
+    ),
     "impute": ("increment.impute", None),
     "moments_from_summaries": ("increment.summaries", "moments_from_summaries"),
     "MetricTrends": ("increment.reporting", "MetricTrends"),
@@ -229,10 +265,30 @@ if TYPE_CHECKING:
     from increment.estimation.armstats import SummaryStats as SummaryStats
     from increment.estimation.cate import Covariate as Covariate
     from increment.estimation.confounding import confounding_sensitivity as confounding_sensitivity
+    from increment.estimation.constrained_policy import (
+        ConstrainedPolicyPlan as ConstrainedPolicyPlan,
+    )
+    from increment.estimation.constrained_policy import (
+        ConstrainedPolicyResult as ConstrainedPolicyResult,
+    )
+    from increment.estimation.constrained_policy import PolicyAssessment as PolicyAssessment
+    from increment.estimation.constrained_policy import PolicyBound as PolicyBound
+    from increment.estimation.constrained_policy import PolicyCohort as PolicyCohort
+    from increment.estimation.constrained_policy import PolicyHarmMargin as PolicyHarmMargin
+    from increment.estimation.constrained_policy import PolicyRow as PolicyRow
+    from increment.estimation.constrained_policy import (
+        evaluate_constrained_policy as evaluate_constrained_policy,
+    )
     from increment.estimation.decision_types import (
         AsymptoticSequentialEvidence as AsymptoticSequentialEvidence,
     )
     from increment.estimation.decision_types import FixedInference as FixedInference
+    from increment.estimation.delayed_outcomes import DelayedOutcomeArm as DelayedOutcomeArm
+    from increment.estimation.delayed_outcomes import DelayedOutcomeEffect as DelayedOutcomeEffect
+    from increment.estimation.delayed_outcomes import EventTimeUnit as EventTimeUnit
+    from increment.estimation.delayed_outcomes import (
+        estimate_delayed_outcome as estimate_delayed_outcome,
+    )
     from increment.estimation.diagnostics import (
         allocation_posterior_bands as allocation_posterior_bands,
     )
@@ -264,6 +320,18 @@ if TYPE_CHECKING:
     from increment.estimation.priors import Normal as Normal
     from increment.estimation.priors import RelativeLiftPrior as RelativeLiftPrior
     from increment.estimation.priors import StudentTPrior as StudentTPrior
+    from increment.estimation.quantile_adjustment import AdjustedArmQuantile as AdjustedArmQuantile
+    from increment.estimation.quantile_adjustment import (
+        AdjustedQuantileEffect as AdjustedQuantileEffect,
+    )
+    from increment.estimation.quantile_adjustment import ArmCDFPrediction as ArmCDFPrediction
+    from increment.estimation.quantile_adjustment import (
+        QuantileAdjustmentPlan as QuantileAdjustmentPlan,
+    )
+    from increment.estimation.quantile_adjustment import QuantileUnit as QuantileUnit
+    from increment.estimation.quantile_adjustment import (
+        estimate_adjusted_quantile as estimate_adjusted_quantile,
+    )
     from increment.estimation.ranking_interleaving import (
         InterleavedQuery as InterleavedQuery,
     )
@@ -435,12 +503,30 @@ __all__ = [
     "FrozenPrediction",
     "PredictionProvenance",
     "admit_predictions",
+    "AdjustedArmQuantile",
+    "AdjustedQuantileEffect",
+    "ArmCDFPrediction",
+    "QuantileAdjustmentPlan",
+    "QuantileUnit",
+    "estimate_adjusted_quantile",
     "SourceUnit",
     "TargetUnit",
     "TransportDesign",
     "TransportStratum",
     "TransportedEffect",
     "transport_effect",
+    "DelayedOutcomeArm",
+    "DelayedOutcomeEffect",
+    "EventTimeUnit",
+    "estimate_delayed_outcome",
+    "ConstrainedPolicyPlan",
+    "ConstrainedPolicyResult",
+    "PolicyAssessment",
+    "PolicyBound",
+    "PolicyCohort",
+    "PolicyHarmMargin",
+    "PolicyRow",
+    "evaluate_constrained_policy",
     "impute",
     "moments_from_summaries",
     "MetricTrends",

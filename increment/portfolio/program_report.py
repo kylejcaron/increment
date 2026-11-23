@@ -45,7 +45,8 @@ _REFUSALS = refusals(
         "portfolio.program.invalid_metric": "Choose a nonempty metric name for the program report.",
         "portfolio.program.invalid_replication": (
             "The replication from {original!r} to {replication!r} must link distinct"
-            " experiments, name both result cells, and declare a positive or negative sign."
+            " experiments, name the original result and planned comparison,"
+            " and declare a positive or negative sign."
         ),
         "portfolio.program.duplicate_replication": (
             "More than one prior declaration links {original!r} to {replication!r}."
@@ -73,14 +74,17 @@ class TrialAvailability:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ReplicationComparison:
-    """Link two exact result cells and the original expected direction before replication."""
+    """Pin an original result and register a later comparison before it runs."""
 
     original_experiment_id: str
     original_cell_hash: str
     replication_experiment_id: str
-    replication_cell_hash: str
+    replication_metric: str
+    replication_control: str
+    replication_treatment: str
     expected_sign: _Sign
     available_at: datetime
+    replication_alternative: Literal["two-sided", "greater", "less"] = "two-sided"
 
 
 @dataclass(frozen=True, slots=True)
@@ -528,9 +532,8 @@ def _compare_replication(
         or replication.registration is None
     ):
         status = "unavailable"
-    elif (original.identity.hash(), replication.identity.hash()) != (
-        declaration.original_cell_hash,
-        declaration.replication_cell_hash,
+    elif not _matches_replication(
+        declaration, original.identity, replication.identity, replication.registration
     ):
         status = "source_mismatch"
     elif _cohort(original) != _cohort(replication):
@@ -558,6 +561,26 @@ def _compare_replication(
     return ReplicationResult(declaration, original, replication, status)
 
 
+def _matches_replication(
+    declaration: ReplicationComparison,
+    original: CellIdentity,
+    replication: CellIdentity,
+    registration: TrialRegistration,
+) -> bool:
+    key = replication.key
+    return original.hash() == declaration.original_cell_hash and (
+        key.metric,
+        registration.control,
+        registration.treatment,
+        key.alternative,
+    ) == (
+        declaration.replication_metric,
+        declaration.replication_control,
+        declaration.replication_treatment,
+        declaration.replication_alternative,
+    )
+
+
 def _replication_results(
     declarations: Sequence[ReplicationComparison],
     roster: dict[str, DecisionRow],
@@ -578,7 +601,11 @@ def _replication_results(
         if (
             original == replication
             or not declaration.original_cell_hash
-            or not declaration.replication_cell_hash
+            or not declaration.replication_metric.strip()
+            or not declaration.replication_control.strip()
+            or not declaration.replication_treatment.strip()
+            or declaration.replication_control == declaration.replication_treatment
+            or declaration.replication_alternative not in ("two-sided", "greater", "less")
             or declaration.expected_sign not in ("positive", "negative")
         ):
             _raise(

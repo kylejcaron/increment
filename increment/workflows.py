@@ -1,4 +1,4 @@
-"""Public source-bound operations."""
+"""Public workflows for experiment evidence and historical planning."""
 
 from increment._source_diagnostics import (
     allocation_history,
@@ -20,8 +20,19 @@ from increment._source_workflows import (
     materialize,
     metrics,
 )
+from increment.retention_replay import (
+    RetentionCohort,
+    RetentionReplayPlan,
+    RetentionReplayReport,
+    RetentionUnit,
+    replay_retention_plan,
+)
 
 __all__ = [
+    "RetentionCohort",
+    "RetentionReplayPlan",
+    "RetentionReplayReport",
+    "RetentionUnit",
     "allocation_history",
     "assignment_diagnostic",
     "available_metrics",
@@ -35,6 +46,7 @@ __all__ = [
     "materialize",
     "metrics",
     "planning_baseline",
+    "replay_retention_plan",
     "sequential_snapshot",
     "srm",
     "trigger_rates",

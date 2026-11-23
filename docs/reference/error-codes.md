@@ -8,7 +8,7 @@ Context keys include template fields, explicitly declared keys and named rendere
 
 ## Registered refusal codes
 
-[`absorption.*`](#family-absorption) · [`adjust.*`](#family-adjust) · [`adjustment.*`](#family-adjustment) · [`allocation.*`](#family-allocation) · [`analysis.*`](#family-analysis) · [`arm.*`](#family-arm) · [`arm_planning.*`](#family-arm_planning) · [`artifact.*`](#family-artifact) · [`artifact_contract.*`](#family-artifact_contract) · [`breakout.*`](#family-breakout) · [`cate.*`](#family-cate) · [`compatibility.*`](#family-compatibility) · [`contrast.*`](#family-contrast) · [`conversion_inference.*`](#family-conversion_inference) · [`dashboard.*`](#family-dashboard) · [`decision.*`](#family-decision) · [`definition.*`](#family-definition) · [`design.*`](#family-design) · [`estimation.*`](#family-estimation) · [`evidence.*`](#family-evidence) · [`facade.*`](#family-facade) · [`family.*`](#family-family) · [`frame.*`](#family-frame) · [`identification.*`](#family-identification) · [`impute.*`](#family-impute) · [`install.*`](#family-install) · [`integrity.*`](#family-integrity) · [`kernel.*`](#family-kernel) · [`logged_policy.*`](#family-logged_policy) · [`model.*`](#family-model) · [`moments.*`](#family-moments) · [`package.*`](#family-package) · [`plan.*`](#family-plan) · [`portfolio.*`](#family-portfolio) · [`power.*`](#family-power) · [`query.*`](#family-query) · [`readout.*`](#family-readout) · [`report.*`](#family-report) · [`reporting.*`](#family-reporting) · [`results.*`](#family-results) · [`sensitivity.*`](#family-sensitivity) · [`sequential.*`](#family-sequential) · [`simulate.*`](#family-simulate) · [`source.*`](#family-source) · [`store.*`](#family-store) · [`tables.*`](#family-tables) · [`unit_cycle.*`](#family-unit_cycle) · [`wire.*`](#family-wire)
+[`absorption.*`](#family-absorption) · [`adjust.*`](#family-adjust) · [`adjustment.*`](#family-adjustment) · [`allocation.*`](#family-allocation) · [`analysis.*`](#family-analysis) · [`arm.*`](#family-arm) · [`arm_planning.*`](#family-arm_planning) · [`artifact.*`](#family-artifact) · [`artifact_contract.*`](#family-artifact_contract) · [`breakout.*`](#family-breakout) · [`cate.*`](#family-cate) · [`compatibility.*`](#family-compatibility) · [`contrast.*`](#family-contrast) · [`conversion_inference.*`](#family-conversion_inference) · [`dashboard.*`](#family-dashboard) · [`decision.*`](#family-decision) · [`definition.*`](#family-definition) · [`design.*`](#family-design) · [`estimation.*`](#family-estimation) · [`evidence.*`](#family-evidence) · [`facade.*`](#family-facade) · [`family.*`](#family-family) · [`frame.*`](#family-frame) · [`identification.*`](#family-identification) · [`impute.*`](#family-impute) · [`install.*`](#family-install) · [`integrity.*`](#family-integrity) · [`kernel.*`](#family-kernel) · [`logged_policy.*`](#family-logged_policy) · [`model.*`](#family-model) · [`moments.*`](#family-moments) · [`package.*`](#family-package) · [`plan.*`](#family-plan) · [`portfolio.*`](#family-portfolio) · [`power.*`](#family-power) · [`query.*`](#family-query) · [`readout.*`](#family-readout) · [`report.*`](#family-report) · [`reporting.*`](#family-reporting) · [`results.*`](#family-results) · [`retention_replay.*`](#family-retention_replay) · [`sensitivity.*`](#family-sensitivity) · [`sequential.*`](#family-sequential) · [`simulate.*`](#family-simulate) · [`source.*`](#family-source) · [`store.*`](#family-store) · [`tables.*`](#family-tables) · [`unit_cycle.*`](#family-unit_cycle) · [`wire.*`](#family-wire)
 
 <span id="family-absorption"></span>
 
@@ -6534,6 +6534,102 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Registering modules:** `increment.estimation._adjust.overlap`
 
+<span id="estimation.adjusted_quantile.invalid_outcome"></span>
+
+### `estimation.adjusted_quantile.invalid_outcome`
+
+**Cause and message:**
+
+<p>Unit {unit_id!r} needs a treatment indicator and a complete finite outcome.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `unit_id`
+
+**Registering modules:** `increment.estimation.quantile_adjustment`
+
+<span id="estimation.adjusted_quantile.invalid_plan"></span>
+
+### `estimation.adjusted_quantile.invalid_plan`
+
+**Cause and message:**
+
+<p>Supply a finite, strictly increasing threshold grid, error probability and quantile, and a positive randomization probability for both arms.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** —
+
+**Registering modules:** `increment.estimation.quantile_adjustment`
+
+<span id="estimation.adjusted_quantile.invalid_prediction"></span>
+
+### `estimation.adjusted_quantile.invalid_prediction`
+
+**Cause and message:**
+
+<p>Unit {unit_id!r} needs one valid, nondecreasing cumulative probability for each threshold in each arm.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `unit_id`
+
+**Registering modules:** `increment.estimation.quantile_adjustment`
+
+<span id="estimation.adjusted_quantile.invalid_probability"></span>
+
+### `estimation.adjusted_quantile.invalid_probability`
+
+**Cause and message:**
+
+<p>Unit {unit_id!r} needs a treatment assignment probability consistent with the plan.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `unit_id`
+
+**Registering modules:** `increment.estimation.quantile_adjustment`
+
+<span id="estimation.adjusted_quantile.numeric_range"></span>
+
+### `estimation.adjusted_quantile.numeric_range`
+
+**Cause and message:**
+
+<p>The randomization probabilities or quantile contrast exceed the supported numeric range.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** —
+
+**Registering modules:** `increment.estimation.quantile_adjustment`
+
+<span id="estimation.adjusted_quantile.outcome_outside_support"></span>
+
+### `estimation.adjusted_quantile.outcome_outside_support`
+
+**Cause and message:**
+
+<p>The outcome for unit {unit_id!r} is outside the declared complete support. Correct the support or use the threshold grid without declaring complete support.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `unit_id`
+
+**Registering modules:** `increment.estimation.quantile_adjustment`
+
 <span id="estimation.armstats.arm_stats.cden3_complete_denominator"></span>
 
 ### `estimation.armstats.arm_stats.cden3_complete_denominator`
@@ -8502,6 +8598,134 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Registering modules:** `increment.estimation._certified`
 
+<span id="estimation.constrained_policy.cohort_mismatch"></span>
+
+### `estimation.constrained_policy.cohort_mismatch`
+
+**Cause and message:**
+
+<p>Supply a nonempty {role} cohort matching its registered ID, baseline, candidate order, and harm order.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `role`
+
+**Registering modules:** `increment.estimation.constrained_policy`
+
+<span id="estimation.constrained_policy.discovery_support"></span>
+
+### `estimation.constrained_policy.discovery_support`
+
+**Cause and message:**
+
+<p>Discovery is missing a randomized assignment where policy {policy_id!r} differs from baseline. Do not select from an incompletely assessed list.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `policy_id`
+
+**Registering modules:** `increment.estimation.constrained_policy`
+
+<span id="estimation.constrained_policy.duplicate_unit"></span>
+
+### `estimation.constrained_policy.duplicate_unit`
+
+**Cause and message:**
+
+<p>Unit {unit_id!r} occurs twice in cohort {cohort_id!r}. Supply one row per trial unit.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `cohort_id`, `unit_id`
+
+**Registering modules:** `increment.estimation.constrained_policy`
+
+<span id="estimation.constrained_policy.invalid_plan"></span>
+
+### `estimation.constrained_policy.invalid_plan`
+
+**Cause and message:**
+
+<p>Name distinct cohorts and policies, register distinct harms with nonnegative margins, and supply finite limits, a treated fraction in [0, 1], and alpha in (0, 0.5).</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** —
+
+**Registering modules:** `increment.estimation.constrained_policy`
+
+<span id="estimation.constrained_policy.invalid_propensity"></span>
+
+### `estimation.constrained_policy.invalid_propensity`
+
+**Cause and message:**
+
+<p>Unit {unit_id!r} needs a known treatment probability strictly between zero and one.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `unit_id`
+
+**Registering modules:** `increment.estimation.constrained_policy`
+
+<span id="estimation.constrained_policy.invalid_row"></span>
+
+### `estimation.constrained_policy.invalid_row`
+
+**Cause and message:**
+
+<p>Unit {unit_id!r} in cohort {cohort_id!r} needs an ID, one action per candidate, complete finite outcomes, and the registered cost format.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `cohort_id`, `unit_id`
+
+**Registering modules:** `increment.estimation.constrained_policy`
+
+<span id="estimation.constrained_policy.numeric_range"></span>
+
+### `estimation.constrained_policy.numeric_range`
+
+**Cause and message:**
+
+<p>A row score for policy {policy_id!r} in cohort {cohort_id!r} exceeds the supported numeric range. Check the assignment probabilities and outcome scales.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `cohort_id`, `policy_id`
+
+**Registering modules:** `increment.estimation.constrained_policy`
+
+<span id="estimation.constrained_policy.shared_unit"></span>
+
+### `estimation.constrained_policy.shared_unit`
+
+**Cause and message:**
+
+<p>Unit {unit_id!r} appears in both discovery and assessment. Supply disjoint cohorts.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `unit_id`
+
+**Registering modules:** `increment.estimation.constrained_policy`
+
 <span id="estimation.contrast.assignment_metadata"></span>
 
 ### `estimation.contrast.assignment_metadata`
@@ -9701,6 +9925,150 @@ The cause depends on the supplied context; read the raised message. [Message rul
 **Context keys:** `region`, `violations`
 
 **Registering modules:** `increment.estimation.cuped._numeric`
+
+<span id="estimation.delayed_outcomes.duplicate_unit"></span>
+
+### `estimation.delayed_outcomes.duplicate_unit`
+
+**Cause and message:**
+
+<p>Assigned unit {unit_id!r} occurs more than once. Supply one row per assigned unit.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `unit_id`
+
+**Registering modules:** `increment.estimation.delayed_outcomes`
+
+<span id="estimation.delayed_outcomes.empty_arm"></span>
+
+### `estimation.delayed_outcomes.empty_arm`
+
+**Cause and message:**
+
+<p>No assigned units were supplied for {arm!r}.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `arm`
+
+**Registering modules:** `increment.estimation.delayed_outcomes`
+
+<span id="estimation.delayed_outcomes.insufficient_followup"></span>
+
+### `estimation.delayed_outcomes.insufficient_followup`
+
+**Cause and message:**
+
+<p>Arm {arm!r} lost all observed follow-up at {last_duration}, before horizon {horizon}, with positive estimated survival.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `arm`, `horizon`, `last_duration`
+
+**Registering modules:** `increment.estimation.delayed_outcomes`
+
+<span id="estimation.delayed_outcomes.invalid_alpha"></span>
+
+### `estimation.delayed_outcomes.invalid_alpha`
+
+**Cause and message:**
+
+<p>Supply alpha strictly between 0 and 1.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** —
+
+**Registering modules:** `increment.estimation.delayed_outcomes`
+
+<span id="estimation.delayed_outcomes.invalid_arms"></span>
+
+### `estimation.delayed_outcomes.invalid_arms`
+
+**Cause and message:**
+
+<p>Name two distinct, nonempty assigned arms.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** —
+
+**Registering modules:** `increment.estimation.delayed_outcomes`
+
+<span id="estimation.delayed_outcomes.invalid_horizon"></span>
+
+### `estimation.delayed_outcomes.invalid_horizon`
+
+**Cause and message:**
+
+<p>Supply a finite, positive elapsed-time horizon.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** —
+
+**Registering modules:** `increment.estimation.delayed_outcomes`
+
+<span id="estimation.delayed_outcomes.invalid_unit"></span>
+
+### `estimation.delayed_outcomes.invalid_unit`
+
+**Cause and message:**
+
+<p>Row {index} needs an assigned unit ID and a finite, nonnegative elapsed duration.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `index`
+
+**Registering modules:** `increment.estimation.delayed_outcomes`
+
+<span id="estimation.delayed_outcomes.numeric_range"></span>
+
+### `estimation.delayed_outcomes.numeric_range`
+
+**Cause and message:**
+
+<p>Arm {arm!r} has a restricted mean or variance outside the numeric range at horizon {horizon}. Rescale elapsed time and horizon in the same units.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `arm`, `horizon`
+
+**Registering modules:** `increment.estimation.delayed_outcomes`
+
+<span id="estimation.delayed_outcomes.unknown_arm"></span>
+
+### `estimation.delayed_outcomes.unknown_arm`
+
+**Cause and message:**
+
+<p>Assigned unit {unit_id!r} belongs to {arm!r}, not to the declared arms.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `arm`, `unit_id`
+
+**Registering modules:** `increment.estimation.delayed_outcomes`
 
 <span id="estimation.diagnostics.allocation_band_ds"></span>
 
@@ -14870,6 +15238,166 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Registering modules:** `increment.estimation.targeting`
 
+<span id="estimation.transport.duplicate_unit"></span>
+
+### `estimation.transport.duplicate_unit`
+
+**Cause and message:**
+
+<p>Unit {unit_id!r} occurs twice in the {sample} sample.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `sample`, `unit_id`
+
+**Registering modules:** `increment.estimation.transport`
+
+<span id="estimation.transport.invalid_design"></span>
+
+### `estimation.transport.invalid_design`
+
+**Cause and message:**
+
+<p>Supply a named target snapshot and distinct strata with fixed treatment probabilities.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** —
+
+**Registering modules:** `increment.estimation.transport`
+
+<span id="estimation.transport.invalid_sample"></span>
+
+### `estimation.transport.invalid_sample`
+
+**Cause and message:**
+
+<p>Supply at least two target units and an error probability strictly between zero and one.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** —
+
+**Registering modules:** `increment.estimation.transport`
+
+<span id="estimation.transport.invalid_unit"></span>
+
+### `estimation.transport.invalid_unit`
+
+**Cause and message:**
+
+<p>Unit {unit_id!r} needs a nonempty ID and a stratum in the declared partition. Source units also need a treatment indicator and a finite outcome.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `unit_id`
+
+**Registering modules:** `increment.estimation.transport`
+
+<span id="estimation.transport.no_assignment_support"></span>
+
+### `estimation.transport.no_assignment_support`
+
+**Cause and message:**
+
+<p>Stratum {stratum!r} did not allow both trial assignments. Use a comparison with both.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `stratum`
+
+**Registering modules:** `increment.estimation.transport`
+
+<span id="estimation.transport.no_source_overlap"></span>
+
+### `estimation.transport.no_source_overlap`
+
+**Cause and message:**
+
+<p>Target stratum {stratum!r} has no trial units. Do not extrapolate to this stratum.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `stratum`
+
+**Registering modules:** `increment.estimation.transport`
+
+<span id="estimation.transport.numeric_range"></span>
+
+### `estimation.transport.numeric_range`
+
+**Cause and message:**
+
+<p>A stratum effect or its sampling variance exceeds the supported numeric range.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** —
+
+**Registering modules:** `increment.estimation.transport`
+
+<span id="estimation.transport.propensity_mismatch"></span>
+
+### `estimation.transport.propensity_mismatch`
+
+**Cause and message:**
+
+<p>Unit {unit_id!r} in stratum {stratum!r} has a different treatment probability from the registered value. Use a partition with constant assignment within each stratum.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `stratum`, `unit_id`
+
+**Registering modules:** `increment.estimation.transport`
+
+<span id="estimation.transport.shared_unit"></span>
+
+### `estimation.transport.shared_unit`
+
+**Cause and message:**
+
+<p>Unit {unit_id!r} appears in both samples. Supply an independent target sample.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `unit_id`
+
+**Registering modules:** `increment.estimation.transport`
+
+<span id="estimation.transport.too_few_units"></span>
+
+### `estimation.transport.too_few_units`
+
+**Cause and message:**
+
+<p>Target stratum {stratum!r} has {control} controls and {treatment} treated trial units. Supply at least two of each.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `control`, `stratum`, `treatment`
+
+**Registering modules:** `increment.estimation.transport`
+
 <span id="estimation.variance.cluster_outcome_moments_least_two_units"></span>
 
 ### `estimation.variance.cluster_outcome_moments_least_two_units`
@@ -19552,7 +20080,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `experiment_id`, `reason`
 
-**Registering modules:** `increment.portfolio.corpus`
+**Registering modules:** `increment.portfolio.corpus`, `increment.portfolio.program_report`
 
 <span id="portfolio.decision.conflicting_terminal"></span>
 
@@ -19568,7 +20096,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `experiment_id`
 
-**Registering modules:** `increment.portfolio.ledger`
+**Registering modules:** `increment.portfolio.ledger`, `increment.portfolio.program_report`
 
 <span id="portfolio.decision.evidence_experiment_mismatch"></span>
 
@@ -19584,7 +20112,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `evidence_experiment_id`, `experiment_id`
 
-**Registering modules:** `increment.portfolio.ledger`
+**Registering modules:** `increment.portfolio.ledger`, `increment.portfolio.program_report`
 
 <span id="portfolio.decision.evidence_unavailable_at_decision"></span>
 
@@ -19600,7 +20128,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `digest`, `experiment_id`
 
-**Registering modules:** `increment.portfolio.ledger`
+**Registering modules:** `increment.portfolio.ledger`, `increment.portfolio.program_report`
 
 <span id="portfolio.decision.rule_mismatch"></span>
 
@@ -19616,7 +20144,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `actual_rule`, `experiment_id`, `registered_rule`
 
-**Registering modules:** `increment.portfolio.ledger`
+**Registering modules:** `increment.portfolio.ledger`, `increment.portfolio.program_report`
 
 <span id="portfolio.deployment.conflicting_history"></span>
 
@@ -19632,7 +20160,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `experiment_id`
 
-**Registering modules:** `increment.portfolio.ledger`
+**Registering modules:** `increment.portfolio.ledger`, `increment.portfolio.program_report`
 
 <span id="portfolio.event.invalid_chronology"></span>
 
@@ -19648,7 +20176,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `event`, `experiment_id`, `occurred_at`
 
-**Registering modules:** `increment.portfolio.ledger`
+**Registering modules:** `increment.portfolio.ledger`, `increment.portfolio.program_report`
 
 <span id="portfolio.frontier.cells_unmatched"></span>
 
@@ -20018,6 +20546,294 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Registering modules:** `increment.portfolio._joint_capture`, `increment.portfolio.joint`
 
+<span id="portfolio.online_testing.conflicting_append"></span>
+
+### `portfolio.online_testing.conflicting_append`
+
+**Cause and message:**
+
+<p>Append position {sequence} contains different records. Use the original archive.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `sequence`
+
+**Registering modules:** `increment.portfolio.online_testing`
+
+<span id="portfolio.online_testing.conflicting_launch"></span>
+
+### `portfolio.online_testing.conflicting_launch`
+
+**Cause and message:**
+
+<p>Slot {slot} repeats or precedes an earlier launch. Keep the original slot order.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `slot`
+
+**Registering modules:** `increment.portfolio.online_testing`
+
+<span id="portfolio.online_testing.conflicting_terminal"></span>
+
+### `portfolio.online_testing.conflicting_terminal`
+
+**Cause and message:**
+
+<p>Slot {slot} has more than one terminal record. Use the original fixed-cut record.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `slot`
+
+**Registering modules:** `increment.portfolio.online_testing`
+
+<span id="portfolio.online_testing.family_mismatch"></span>
+
+### `portfolio.online_testing.family_mismatch`
+
+**Cause and message:**
+
+<p>The record for slot {slot} does not match the original family registration.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `slot`
+
+**Registering modules:** `increment.portfolio.online_testing`
+
+<span id="portfolio.online_testing.invalid_chronology"></span>
+
+### `portfolio.online_testing.invalid_chronology`
+
+**Cause and message:**
+
+<p>Check {field}: timestamps must include a time zone and respect the archive order.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `field`
+
+**Registering modules:** `increment.portfolio.online_testing`
+
+<span id="portfolio.online_testing.invalid_declaration"></span>
+
+### `portfolio.online_testing.invalid_declaration`
+
+**Cause and message:**
+
+<p>Supply a valid {field} from the original registration or archive.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `field`
+
+**Registering modules:** `increment.portfolio.online_testing`
+
+<span id="portfolio.online_testing.invalid_e_value"></span>
+
+### `portfolio.online_testing.invalid_e_value`
+
+**Cause and message:**
+
+<p>Supply the original nonnegative e-value for slot {slot} as an integer or Fraction.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `slot`
+
+**Registering modules:** `increment.portfolio.online_testing`
+
+<span id="portfolio.online_testing.invalid_rate"></span>
+
+### `portfolio.online_testing.invalid_rate`
+
+**Cause and message:**
+
+<p>Supply an exact target rate strictly between 0 and 1.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** —
+
+**Registering modules:** `increment.portfolio.online_testing`
+
+<span id="portfolio.online_testing.invalid_weights"></span>
+
+### `portfolio.online_testing.invalid_weights`
+
+**Cause and message:**
+
+<p>Supply one exact, nonnegative weight per registered slot, totaling at most 1.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** —
+
+**Registering modules:** `increment.portfolio.online_testing`
+
+<span id="portfolio.online_testing.receipt_mismatch"></span>
+
+### `portfolio.online_testing.receipt_mismatch`
+
+**Cause and message:**
+
+<p>The terminal record for slot {slot} does not match one independently retained receipt.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `slot`
+
+**Registering modules:** `increment.portfolio.online_testing`
+
+<span id="portfolio.online_testing.unregistered_slot"></span>
+
+### `portfolio.online_testing.unregistered_slot`
+
+**Cause and message:**
+
+<p>Slot {slot} has no matching registered launch before append position {sequence}.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `sequence`, `slot`
+
+**Registering modules:** `increment.portfolio.online_testing`
+
+<span id="portfolio.online_testing.wrong_cut"></span>
+
+### `portfolio.online_testing.wrong_cut`
+
+**Cause and message:**
+
+<p>Slot {slot} was scheduled for {expected_cut}, not {actual_cut}. Use its planned cut.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `actual_cut`, `expected_cut`, `slot`
+
+**Registering modules:** `increment.portfolio.online_testing`
+
+<span id="portfolio.program.ambiguous_cell"></span>
+
+### `portfolio.program.ambiguous_cell`
+
+**Cause and message:**
+
+<p>Experiment {experiment_id!r} has multiple assigned results for {metric!r}. Use the original run with one registered result for that comparison.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `experiment_id`, `metric`
+
+**Registering modules:** `increment.portfolio.program_report`
+
+<span id="portfolio.program.duplicate_archive"></span>
+
+### `portfolio.program.duplicate_archive`
+
+**Cause and message:**
+
+<p>More than one archive entry for {experiment_id!r} is visible at the cutoff. Supply the designated historical entry.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `experiment_id`
+
+**Registering modules:** `increment.portfolio.program_report`
+
+<span id="portfolio.program.duplicate_replication"></span>
+
+### `portfolio.program.duplicate_replication`
+
+**Cause and message:**
+
+<p>More than one prior declaration links {original!r} to {replication!r}. Supply the designated declaration.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `original`, `replication`
+
+**Registering modules:** `increment.portfolio.program_report`
+
+<span id="portfolio.program.invalid_archive"></span>
+
+### `portfolio.program.invalid_archive`
+
+**Cause and message:**
+
+<p>The archive entry for {experiment_id!r} needs a saved run, expected manifest, and pin time, or a reason the run is missing.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `experiment_id`
+
+**Registering modules:** `increment.portfolio.program_report`
+
+<span id="portfolio.program.invalid_metric"></span>
+
+### `portfolio.program.invalid_metric`
+
+**Cause and message:**
+
+<p>Choose a nonempty metric name for the program report.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** —
+
+**Registering modules:** `increment.portfolio.program_report`
+
+<span id="portfolio.program.invalid_replication"></span>
+
+### `portfolio.program.invalid_replication`
+
+**Cause and message:**
+
+<p>The replication from {original!r} to {replication!r} must link distinct experiments, name the original result and planned comparison, and declare a positive or negative sign.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `original`, `replication`
+
+**Registering modules:** `increment.portfolio.program_report`
+
 <span id="portfolio.relationship.covariance_missing"></span>
 
 ### `portfolio.relationship.covariance_missing`
@@ -20176,7 +20992,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `experiment_id`
 
-**Registering modules:** `increment.portfolio.ledger`
+**Registering modules:** `increment.portfolio.ledger`, `increment.portfolio.program_report`
 
 <span id="family-power"></span>
 
@@ -24521,6 +25337,234 @@ The cause depends on the supplied context; read the raised message. [Message rul
 **Context keys:** `run_id`, `scope_hash`
 
 **Registering modules:** `increment._run`
+
+<span id="family-retention_replay"></span>
+
+## `retention_replay.*`
+
+<span id="retention_replay.band"></span>
+
+### `retention_replay.band`
+
+**Cause and message:**
+
+<p>Use a finite day band with 0 &lt;= start &lt; end; got {band!r}.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `band`
+
+**Registering modules:** `increment.retention_replay`
+
+<span id="retention_replay.cohort_metadata"></span>
+
+### `retention_replay.cohort_metadata`
+
+**Cause and message:**
+
+<p>Cohort {cohort!r} needs a nonempty ID, roster and metric revisions, and an ordered exposure date range ending no later than its last complete day.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `cohort`
+
+**Registering modules:** `increment.retention_replay`
+
+<span id="retention_replay.counts_do_not_match_plan"></span>
+
+### `retention_replay.counts_do_not_match_plan`
+
+**Cause and message:**
+
+<p>Evaluation arm sizes must match the prespecified control and treatment counts.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** —
+
+**Registering modules:** `increment.retention_replay`
+
+<span id="retention_replay.cutoff"></span>
+
+### `retention_replay.cutoff`
+
+**Cause and message:**
+
+<p>Supply either a last complete date or a timezone-aware exclusive timestamp, got {watermark!r}.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `watermark`
+
+**Registering modules:** `increment.retention_replay`
+
+<span id="retention_replay.duplicate_unit"></span>
+
+### `retention_replay.duplicate_unit`
+
+**Cause and message:**
+
+<p>Cohort {cohort!r} contains {duplicates} duplicate assigned rows.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `cohort`, `duplicates`
+
+**Registering modules:** `increment.retention_replay`
+
+<span id="retention_replay.immature_units"></span>
+
+### `retention_replay.immature_units`
+
+**Cause and message:**
+
+<p>Some assigned units have not reached the last day of the band.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** —
+
+**Registering modules:** `increment.retention_replay`
+
+<span id="retention_replay.invalid_unit"></span>
+
+### `retention_replay.invalid_unit`
+
+**Cause and message:**
+
+<p>Cohort {cohort!r} needs dated rows with nonempty IDs and control or treatment arms, selected inside its exposure date range.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `cohort`
+
+**Registering modules:** `increment.retention_replay`
+
+<span id="retention_replay.period_overlap"></span>
+
+### `retention_replay.period_overlap`
+
+**Cause and message:**
+
+<p>Evaluation exposure starts on {evaluation_start}, not after the pilot&#x27;s last complete day ({pilot_cutoff}). Use a subsequent period.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `evaluation_start`, `pilot_cutoff`
+
+**Registering modules:** `increment.retention_replay`
+
+<span id="retention_replay.post_cut_return"></span>
+
+### `retention_replay.post_cut_return`
+
+**Cause and message:**
+
+<p>Cohort {cohort!r} contains {units} units with returns after {last_complete_day}. Use the extract available at the original cutoff.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `cohort`, `last_complete_day`, `units`
+
+**Registering modules:** `increment.retention_replay`
+
+<span id="retention_replay.reused_cohort"></span>
+
+### `retention_replay.reused_cohort`
+
+**Cause and message:**
+
+<p>Use distinct cohort IDs and seals for pilot and evaluation.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** —
+
+**Registering modules:** `increment.retention_replay`
+
+<span id="retention_replay.reused_units"></span>
+
+### `retention_replay.reused_units`
+
+**Cause and message:**
+
+<p>The pilot and evaluation share {overlap} assigned units. Use disjoint rosters.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `overlap`
+
+**Registering modules:** `increment.retention_replay`
+
+<span id="retention_replay.revision_mismatch"></span>
+
+### `retention_replay.revision_mismatch`
+
+**Cause and message:**
+
+<p>Pilot and evaluation must share the same roster revision, metric revision and day boundary; mismatched fields: {fields!r}.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `fields`
+
+**Registering modules:** `increment.retention_replay`
+
+<span id="retention_replay.seal_mismatch"></span>
+
+### `retention_replay.seal_mismatch`
+
+**Cause and message:**
+
+<p>Cohort {cohort!r} does not match its original extract hash {expected!r}. Restore the sealed extract before replaying.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `cohort`, `expected`
+
+**Registering modules:** `increment.retention_replay`
+
+<span id="retention_replay.unknown_outcomes"></span>
+
+### `retention_replay.unknown_outcomes`
+
+**Cause and message:**
+
+<p>Some mature assigned units have unknown outcomes.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** —
+
+**Registering modules:** `increment.retention_replay`
 
 <span id="family-sensitivity"></span>
 

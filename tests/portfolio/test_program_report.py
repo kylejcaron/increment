@@ -165,10 +165,19 @@ def test_identical_decisions_do_not_imply_equal_precision_or_independent_reversa
         _experiment(ids[2], stopped=True),
         _experiment(ids[3]),
     )
-    saved = [
-        _saved(store, eid, effect, width / _T_975_DF_2)
-        for eid, effect in zip(ids[:2], (2, -1), strict=True)
-    ]
+    original_run = _saved(store, ids[0], 2, width / _T_975_DF_2)
+    (original_effect,) = _trial(ids[0], original_run).effects
+    comparison = ReplicationComparison(
+        original_experiment_id=ids[0],
+        original_cell_hash=original_effect.identity.hash(),
+        replication_experiment_id=ids[1],
+        replication_metric="orders",
+        replication_control="control",
+        replication_treatment="treatment",
+        expected_sign="positive",
+        available_at=_REGISTERED,
+    )
+    saved = [original_run, _saved(store, ids[1], -1, width / _T_975_DF_2)]
     trials = tuple(_trial(r.experiment_id, r, group="reused" if shared else None) for r in saved)
     corpus = EvidenceCorpus(trials=(*trials, _trial(ids[2])), selection="outcome_independent")
     archives = tuple(_archive(r) for r in saved)
@@ -209,14 +218,7 @@ def test_identical_decisions_do_not_imply_equal_precision_or_independent_reversa
     assert rows[ids[3]].estimate is None and rows[ids[3]].status == "missing"
     assert report.replication_status == "no_prior_declaration"
     assert original.identity is not None and replication.identity is not None
-    comparison = ReplicationComparison(
-        original_experiment_id=original.experiment_id,
-        original_cell_hash=original.identity.hash(),
-        replication_experiment_id=replication.experiment_id,
-        replication_cell_hash=replication.identity.hash(),
-        expected_sign="positive",
-        available_at=_REGISTERED,
-    )
+    assert comparison.original_cell_hash == original.identity.hash()
     (declared,) = summarize(comparison).replications
     assert declared.status == ("shared_group" if shared else "reversed")
     assert (declared.original.interval_width, declared.replication.interval_width) == pytest.approx(
@@ -237,6 +239,9 @@ def test_identical_decisions_do_not_imply_equal_precision_or_independent_reversa
         wrong_pin = replace(comparison, original_cell_hash=replication.identity.hash())
         (wrong_cell,) = summarize(wrong_pin).replications
         assert wrong_cell.status == "source_mismatch"
+        wrong_arm = replace(comparison, replication_treatment="another treatment")
+        (wrong_comparison,) = summarize(wrong_arm).replications
+        assert wrong_comparison.status == "source_mismatch"
         changed_window = trials[1].registration.model_copy(
             update={"observation_window": "two days"}
         )

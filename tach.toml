@@ -72,6 +72,7 @@ depends_on = [
   "increment.estimation.pareto_nd",
   "increment.portfolio._frontier_calibration", "increment.portfolio.joint",
   "increment.portfolio.corpus",
+  "increment.portfolio.ledger",
   "increment.portfolio.online_testing",
   "increment.portfolio.program_report",
   "increment.portfolio.relationships",
@@ -91,9 +92,14 @@ layer = "program"
 depends_on = ["increment._canonical", "increment.errors"]
 
 [[modules]]
+path = "increment.portfolio.ledger"
+layer = "program"
+depends_on = ["increment.errors"]
+
+[[modules]]
 path = "increment.portfolio.program_report"
 layer = "program"
-depends_on = ["increment.errors", "increment.portfolio.corpus", "increment.store"]
+depends_on = ["increment.errors", "increment.portfolio.corpus", "increment.portfolio.ledger", "increment.store"]
 
 [[modules]]
 path = "increment.portfolio.relationships"
@@ -1176,6 +1182,21 @@ depends_on = [
 ]
 
 [[modules]]
+path = "increment.estimation.delayed_outcomes"
+layer = "core"
+depends_on = ["increment.errors"]
+
+[[modules]]
+path = "increment.estimation.constrained_policy"
+layer = "core"
+depends_on = ["increment.errors"]
+
+[[modules]]
+path = "increment.estimation.quantile_adjustment"
+layer = "core"
+depends_on = ["increment._prediction_provenance", "increment.errors"]
+
+[[modules]]
 path = "increment.estimation.variance"
 layer = "core"
 depends_on = [
@@ -1688,7 +1709,10 @@ depends_on = [
 [[modules]]
 path = "increment.workflows"
 layer = "core"
-depends_on = ["increment._source_diagnostics", "increment._source_sequential", "increment._source_workflows"]
+depends_on = [
+  "increment._source_diagnostics", "increment._source_sequential",
+  "increment._source_workflows", "increment.retention_replay",
+]
 
 [[modules]]
 path = "increment._predeclared_adjustment"
@@ -1704,6 +1728,14 @@ depends_on = ["increment.errors"]
 path = "increment.predictive_adjustment"
 layer = "core"
 depends_on = ["increment._prediction_provenance", "increment.errors"]
+
+[[modules]]
+path = "increment.retention_replay"
+layer = "core"
+depends_on = [
+  "increment.errors", "increment.estimation.arm_contract", "increment.estimation.armstats",
+  "increment.estimation.binomial_rr", "increment.power", "increment.semantics",
+]
 
 [[modules]]
 path = "increment._sequential_readouts"

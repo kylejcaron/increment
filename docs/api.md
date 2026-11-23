@@ -169,6 +169,18 @@ values.
 - [Compare original experiment results with program decisions](guides/learn-across-experiments.md)
   using `increment.portfolio.summarize_program`. Compare original intervals
   and retain missing results without turning win counts into causal impact.
+- [Compare treatment rules against benefit, harm, cost, and capacity limits](guides/constrained-policies.md).
+  `increment.estimators.evaluate_constrained_policy` selects on one sample and tests
+  the selected rule on another.
+- [Analyze delayed outcomes](guides/delayed-outcomes.md) with
+  `increment.estimators.estimate_delayed_outcome`. Compare expected time without
+  an event through a fixed horizon, accounting for incomplete observation.
+- [Replay a historical retention forecast](guides/replay-retention-planning.md)
+  with `increment.workflows.replay_retention_plan`. Compare the original
+  decision with native power and separate simulations.
+- [Adjust a quantile with frozen predictions](guides/adjust-a-quantile.md) with
+  `increment.estimators.estimate_adjusted_quantile`. Compare treatment and
+  control quantiles without claiming a point that the thresholds cannot identify.
 
 - `increment.portfolio.summarize_decisions` counts declared winners among all
   eligible and among completed experiments at a chosen cutoff. It reports
