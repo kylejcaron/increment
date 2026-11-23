@@ -112,3 +112,27 @@ def test_target_variance_does_not_underflow_before_combining_strata():
     result = transport_effect(source, target, design=_DESIGN)
     assert result.target_variance > 0.0
     assert result.standard_error == pytest.approx(5.0251890763e-162, abs=0, rel=1e-10)
+
+
+def test_neighboring_large_contrasts_keep_target_frequency_uncertainty():
+    source = [
+        replace(row, outcome=1e16 if row.treated else float(row.stratum == "a"))
+        for row in _source()
+    ]
+    target = [TargetUnit("x", "a"), TargetUnit("y", "b")]
+    result = transport_effect(source, target, design=_DESIGN)
+    assert result.target_variance == pytest.approx(0.25)
+    assert result.standard_error == pytest.approx(0.5)
+    assert result.interval_unavailable_reason == "interval_endpoints_unrepresentable"
+
+
+def test_identical_arm_values_do_not_change_effect_when_reordered():
+    source = [
+        SourceUnit("c1", "a", False, 1.0),
+        SourceUnit("c2", "a", False, 1e16),
+        SourceUnit("t1", "a", True, 1e16),
+        SourceUnit("t2", "a", True, 1.0),
+    ]
+    target = [TargetUnit("x", "a"), TargetUnit("y", "a")]
+    result = transport_effect(source, target, design=_DESIGN)
+    assert result.effect == pytest.approx(0.0, abs=1e-12)

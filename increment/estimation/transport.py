@@ -104,7 +104,9 @@ class TransportedEffect:
     alpha: float
     lower: float | None
     upper: float | None
-    interval_unavailable_reason: Literal["zero_estimated_sampling_variance"] | None
+    interval_unavailable_reason: (
+        Literal["zero_estimated_sampling_variance", "interval_endpoints_unrepresentable"] | None
+    )
 
 
 def _assignments(
@@ -155,24 +157,26 @@ def _target_counts(
 
 def _mean_and_error(values: list[float]) -> tuple[Fraction, float]:
     n = len(values)
-    center = values[0]
-    shift = fsum((value - center) / n for value in values)
-    mean = Fraction(center) + Fraction(shift)
-    scale = max(abs((value - center) - shift) for value in values)
+    mean = sum((Fraction(value) for value in values), Fraction()) / n
+    center = float(mean)
+    correction = float(mean - Fraction(center))
+    # These lists are private to the calculation. Keep residuals instead of copying the rows.
+    for i, value in enumerate(values):
+        values[i] = fsum((value, -center, -correction))
+    scale = max(map(abs, values))
     if scale == 0.0:
         return mean, 0.0
-    ss = fsum((((value - center) - shift) / scale) ** 2 for value in values)
+    ss = fsum((residual / scale) ** 2 for residual in values)
     return mean, scale * sqrt(ss / n) / sqrt(n - 1)
 
 
-def _contrast(control: list[float], treatment: list[float], weight: float) -> tuple[float, float]:
+def _contrast(control: list[float], treatment: list[float]) -> tuple[Fraction, float]:
     try:
         c, error_c = _mean_and_error(control)
         t, error_t = _mean_and_error(treatment)
-        effect = float(t - c)
     except (OverflowError, ValueError):
         _raise("estimation.transport.numeric_range")
-    return effect, hypot(weight * error_c, weight * error_t)
+    return t - c, hypot(error_c, error_t)
 
 
 def _variance(root: float) -> float:
@@ -187,8 +191,9 @@ def _stratum_estimates(
     probabilities: dict[str, float],
     counts: Counter[str],
     n_target: int,
-) -> tuple[tuple[TransportStratum, ...], float]:
+) -> tuple[tuple[TransportStratum, ...], list[tuple[Fraction, int]], float]:
     rows: list[TransportStratum] = []
+    exact_effects: list[tuple[Fraction, int]] = []
     source_errors = []
     for name, (control, treatment) in groups.items():
         n_target_stratum = counts[name]
@@ -201,12 +206,13 @@ def _stratum_estimates(
                 _raise("estimation.transport.no_assignment_support", stratum=name)
             if min(nc, nt) < 2:
                 _raise("estimation.transport.too_few_units", stratum=name, control=nc, treatment=nt)
-            weight = n_target_stratum / n_target
-            estimate, error = _contrast(control, treatment, weight)
-            contribution = weight * estimate
-            source_errors.append(error)
+            exact, error = _contrast(control, treatment)
+            estimate = float(exact)
+            contribution = float(exact * n_target_stratum / n_target)
+            exact_effects.append((exact, n_target_stratum))
+            source_errors.append(error * (n_target_stratum / n_target))
         rows.append(TransportStratum(name, nc, nt, n_target_stratum, estimate, contribution))
-    return tuple(rows), hypot(*source_errors)
+    return tuple(rows), exact_effects, hypot(*source_errors)
 
 
 def transport_effect(
@@ -242,13 +248,13 @@ def transport_effect(
     groups, source_ids = _assignments(source, probabilities)
     counts = _target_counts(target, probabilities, source_ids)
     try:
-        rows, source_error = _stratum_estimates(groups, probabilities, counts, n)
-        estimate = fsum(r.contribution for r in rows if r.contribution is not None)
+        rows, effects, source_error = _stratum_estimates(groups, probabilities, counts, n)
+        exact_point = sum((effect * count for effect, count in effects), Fraction()) / n
+        estimate = float(exact_point)
         target_error = hypot(
             *(
-                (r.effect - estimate) * (sqrt(r.target_count / n) / sqrt(n - 1))
-                for r in rows
-                if r.effect is not None
+                float(effect - exact_point) * (sqrt(count / n) / sqrt(n - 1))
+                for effect, count in effects
             )
         )
         source_var, target_var = _variance(source_error), _variance(target_error)
@@ -256,6 +262,14 @@ def transport_effect(
     except OverflowError:
         _raise("estimation.transport.numeric_range")
     lower, upper = _joint_additive_bounds(estimate, se, alpha, "two-sided", None)
+    reason: Literal["zero_estimated_sampling_variance", "interval_endpoints_unrepresentable"] | None
+    if se == 0.0:
+        reason = "zero_estimated_sampling_variance"
+    elif lower is None or upper is None or not lower < estimate < upper:
+        lower = upper = None
+        reason = "interval_endpoints_unrepresentable"
+    else:
+        reason = None
     return TransportedEffect(
         design,
         rows,
@@ -266,5 +280,5 @@ def transport_effect(
         alpha,
         lower,
         upper,
-        "zero_estimated_sampling_variance" if se == 0.0 else None,
+        reason,
     )
