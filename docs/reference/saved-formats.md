@@ -67,12 +67,23 @@ Applies to `ResultCell` and `AnalysisEnvelope`, including cells in a saved run.
 
 ## Overlap evidence and results
 
-`OverlapEvidence.to_json()` and `OverlapResult.to_json()` write format 1.
-Their `from_json(..., expected_sha256=...)` readers accept only format 1 and
-require a separately saved SHA-256 digest. Invalid versions or mismatched
-digests raise `overlap.format.invalid`. Keep the evidence to rerun the same
-plan without rereading the source. Counts and assignment weights cannot
-exceed `2**53 - 1`.
+`OverlapEvidence` and `OverlapResult` read formats 1 and 2. Their `to_json()`
+methods preserve the object's format. New frame and warehouse captures write
+format 2; prospective draws use the same exact moments.
+The `from_json(..., expected_sha256=...)` readers require a separately saved
+SHA-256 digest. Invalid versions or mismatched digests raise
+`overlap.format.invalid`. Keep the evidence to rerun the same plan without
+rereading the source. Counts and assignment weights cannot exceed `2**53 - 1`.
+
+Format 1 retains a floating-point origin and mean offset. Format 2 retains
+the origin and an exact sum of offsets, avoiding per-cell mean rounding
+before calculating a contrast. Reading or writing format 1 does not upgrade
+its retained precision.
+
+Registered comparisons of three to five experiments use the same exact cell
+moments. Their in-memory results record `format=2`, and their numeric evidence
+digest binds that format and those cells. This is not a standalone saved
+combination format.
 
 For captured inputs and saved results, a matching digest shows that the
 contents match the original record. It cannot prove that the producer

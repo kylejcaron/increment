@@ -11,6 +11,7 @@ import pytest
 pytest.importorskip("coeftable")
 pytest.importorskip("marimo")
 
+from increment._overlap_evidence import OverlapResidualSum, _LegacyOverlapCell
 from increment.estimation.interaction_scan import evaluate_combinations, evaluate_interaction_scan
 from increment.semantics.interaction_scan import (
     CombinationCell,
@@ -24,7 +25,7 @@ from increment.semantics.interaction_scan import (
     ScanRow,
     UnavailablePair,
 )
-from increment.semantics.overlap import CellId, OverlapCell
+from increment.semantics.overlap import CellId
 from tests.test_interaction_scan_contract import (
     SAVE,
     declared_inventory,
@@ -39,8 +40,8 @@ _NAME = "<script>same & name</script>"
 _CELLS: tuple[CellId, ...] = ("00", "10", "01", "11")
 
 
-def _binary_cell(cell: CellId, n: int, k: int | None) -> OverlapCell:
-    return OverlapCell(
+def _binary_cell(cell: CellId, n: int, k: int | None) -> _LegacyOverlapCell:
+    return _LegacyOverlapCell(
         metric="save",
         cell=cell,
         n_assigned=n,
@@ -72,7 +73,7 @@ def _scan() -> InteractionScan:
                 _binary_cell(cell, 10_000, k)
                 for cell, k in zip(_CELLS, (3_100, 3_400, 3_000, 2_800), strict=True)
             ),
-            OverlapCell(
+            _LegacyOverlapCell(
                 metric="revenue",
                 cell="00",
                 n_assigned=2,
@@ -378,7 +379,7 @@ def test_four_way_nondetection_does_not_claim_pairwise_interactions_stay_the_sam
                 n_pending=0,
                 n_success=successes,
                 anchor=0.0,
-                mean_delta=successes / 10_000,
+                residual_sum=OverlapResidualSum(coefficient=str(successes // 8), exponent=3),
                 m2=successes * (10_000 - successes) / 10_000,
             )
         )

@@ -6,12 +6,11 @@ from collections.abc import Iterator, Mapping
 from fractions import Fraction
 from itertools import batched
 
-from increment._overlap_evidence import OverlapCell
+from increment._overlap_evidence import OverlapCellValue
 from increment._overlap_refusals import NUMERIC_RANGE, SCAN_INVALID
 from increment.errors import CodedError, refuse
 from increment.estimation._tails import student_t_isf, two_sided_critical_value
 from increment.estimation.overlap import (
-    _PAIRS,
     _availability,
     _cell_groups,
     _delivery_conflicts,
@@ -85,8 +84,7 @@ def _unavailable_row(
 
 def _contrast(
     key: ScanMemberKey,
-    group: tuple[OverlapCell, ...],
-    index: int,
+    group: tuple[OverlapCellValue, ...],
     exact_weights: _ExactWeights,
     *,
     target_count: int,
@@ -112,7 +110,7 @@ def _contrast(
 
     weights = _float_weights(exact_weights)
     try:
-        estimate = _point(group, weights, exact_weights, _PAIRS[index], metric=key.metric)
+        estimate = _point(group, exact_weights, metric=key.metric)
     except CodedError as exc:
         if exc.code != NUMERIC_RANGE.code:
             raise
@@ -186,19 +184,23 @@ def _relative_result(
 
 
 def _relative_effect(
-    row: ScanRow, control: OverlapCell | None, treated: OverlapCell | None, *, tail: float | None
+    row: ScanRow,
+    control: OverlapCellValue | None,
+    treated: OverlapCellValue | None,
+    *,
+    tail: float | None,
 ) -> tuple[ScanRow, Fraction | None]:
     if row.estimate is None:
         return row, None
-    if control is None or control.anchor is None or control.mean_delta is None:
+    if control is None or control.anchor is None:
         return _relative_unavailable(row, ScanReason(code="relative_moments_unavailable")), None
-    baseline = Fraction(control.anchor) + Fraction(control.mean_delta)
+    baseline = control.mean_fraction()
     if baseline <= 0:
         reason = ScanReason(code="relative_baseline_nonpositive", cell=control.cell)
         return _relative_unavailable(row, reason), None
-    if treated is None or treated.anchor is None or treated.mean_delta is None:
+    if treated is None or treated.anchor is None:
         return _relative_unavailable(row, ScanReason(code="relative_moments_unavailable")), None
-    effect = Fraction(treated.anchor) + Fraction(treated.mean_delta) - baseline
+    effect = treated.mean_fraction() - baseline
     lift = effect / baseline
     try:
         estimate = _rounded(lift, metric=row.key.metric, quantity="relative_lift")
@@ -354,7 +356,6 @@ def _pair_rows(
                 yield _contrast(
                     key,
                     group,
-                    index,
                     weights[index],
                     target_count=evidence.target_count,
                     tail=tail,
@@ -435,10 +436,9 @@ def _combination_fit(
     )
     exact = (*(-sign for sign in signs), *signs)
     weights = tuple(map(float, exact))
-    pairs = tuple((i, half + i) if sign > 0 else (half + i, i) for i, sign in enumerate(signs))
     metric = support[0].metric
     try:
-        estimate = _point(support, weights, exact, pairs, metric=metric)
+        estimate = _point(support, exact, metric=metric)
     except CodedError as exc:
         if exc.code != NUMERIC_RANGE.code:
             raise

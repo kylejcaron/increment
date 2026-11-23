@@ -22,10 +22,35 @@ events in the delivery diagnostics without changing the assigned groups.
 
 ## Work done by the warehouse
 
-Binding and capture both scan the study inputs. DuckDB hashes each projected row, sorts hashes within 4,096 possible buckets, and hashes those bucket summaries in order. Only the four final feed digests leave the database. Capture also checks key uniqueness and joins the roster with each first decision. It counts delivery events per unit before joining assignments and uses two centered passes for complete additive outcomes; binary outcomes use exact counts. Data transfer is bounded by one summary row, ten delivery groups, and four cell rows per declared metric, regardless of how many units were enrolled. On a data validation failure, no delivery groups or cells leave DuckDB.
+Binding and capture both scan the study inputs. DuckDB hashes each projected
+row, sorts hashes within 4,096 possible buckets, and hashes those bucket
+summaries in order. Only the four final feed digests leave the database.
+Capture also checks key uniqueness and joins the roster with each first
+decision. It counts delivery events per unit before joining assignments.
 
-Floating-point summaries now use a stable reduction order. A saved format-1
-receipt still replays at its original precision. For corrected results,
-recapture from the original tables with the same plan and cutoff. If the
-minimum and its rounded offset cannot preserve a signed mean, capture
-refuses with `overlap.numeric.range` rather than reporting a misleading zero.
+For complete additive outcomes, DuckDB groups exact integer first and second
+powers by the value's binary exponent. Binary outcomes use exact event counts.
+No source rows, unit identifiers or lists of outcomes leave the database.
+
+Transfer is bounded by one summary row, ten delivery groups, four count rows
+per metric, and at most 8,184 exponent-bin rows per continuous metric:
+`1 + 10 + 4*M + 8184*M_continuous`. This replaces the earlier four-cell-row
+transfer bound. Actual bin counts depend on occupied exponents, not enrollment
+at fixed outcome support; wider value ranges can require more bins. The saved
+evidence still has only four cells per metric. On a data validation failure,
+only the proof summary leaves DuckDB, with no delivery, count or bin rows.
+
+For a registered comparison of `k` experiments, the joint moment reduction
+transfers at most `1 + 2**k * M + 2046 * 2**k * M_continuous` aggregate rows.
+The retained cell count is `2**k` per metric; the same exact integer bins and
+validation guards apply.
+
+New captures write format 2, retaining an exact first residual sum and
+once-rounded centered variation. This preserves small signed means without
+rounding each cell mean before a contrast. Variation outside the supported
+floating-point range still refuses with `overlap.numeric.range`.
+
+A saved format-1 receipt retains its original precision and digest. Reading
+it does not recalculate its numbers. For corrected results, recapture from
+the original tables with the same plan and cutoff; do not relabel old evidence
+as format 2.

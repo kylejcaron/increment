@@ -24,8 +24,15 @@ from scipy.special import ndtr
 from scipy.stats import beta
 
 from increment import __version__
-from increment._overlap_evidence import MAX_EXACT_INTEGER, overlap_binary_moments
-from increment.errors import CodedError
+from increment._overlap_evidence import (
+    MAX_EXACT_INTEGER,
+    OverlapMomentCell,
+    OverlapResidualSum,
+    exact_overlap_binary_moments,
+)
+from increment._overlap_moments import centered_from_values, rounded_centered_ss
+from increment._overlap_refusals import NUMERIC_RANGE
+from increment.errors import CodedError, refuse
 from increment.power.overlap import (
     JointDecision,
     OverlapDraw,
@@ -35,7 +42,6 @@ from increment.power.overlap import (
 from increment.semantics.overlap import (
     CONTRAST_IDS,
     CellId,
-    OverlapCell,
     OverlapClaim,
     OverlapFactor,
     OverlapLaw,
@@ -278,19 +284,23 @@ def _empirical_law(case: _Case, stream: np.random.SeedSequence) -> NDArray[np.fl
     )
 
 
-def _normal_cell(metric: OverlapMetric, cell: CellId, values: NDArray[np.float64]) -> OverlapCell:
+def _normal_cell(
+    metric: OverlapMetric, cell: CellId, values: NDArray[np.float64]
+) -> OverlapMomentCell:
     n = len(values)
     success = int(values.sum()) if metric.kind == "binary_mean" else None
-    anchor = delta = m2 = None
+    anchor = residual = m2 = None
     if success is not None and n:
-        anchor, delta, m2 = overlap_binary_moments(n, success)
+        anchor, residual, m2 = exact_overlap_binary_moments(n, success)
     elif n:
-        anchor = float(values.min())
-        centered = values - anchor
-        delta = float(centered.mean())
-        residual = centered - delta
-        m2 = float(residual @ residual)
-    return OverlapCell(
+        state = centered_from_values(map(float, values))
+        try:
+            m2 = rounded_centered_ss(state)
+        except ArithmeticError:
+            refuse(NUMERIC_RANGE, metric=metric.name, quantity="m2")
+        anchor = float(Fraction(state.anchor_integer, 2**1074))
+        residual = OverlapResidualSum.from_grid_integer(state.residual_integer)
+    return OverlapMomentCell(
         metric=metric.name,
         cell=cell,
         n_assigned=n,
@@ -299,7 +309,7 @@ def _normal_cell(metric: OverlapMetric, cell: CellId, values: NDArray[np.float64
         n_pending=0,
         n_success=success,
         anchor=anchor,
-        mean_delta=delta,
+        residual_sum=residual,
         m2=m2,
     )
 

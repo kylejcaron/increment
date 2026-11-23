@@ -32,11 +32,33 @@ def _centered(values):
     return anchor, float(delta), float(sum((x - delta) ** 2 for x in offsets))
 
 
+def _exact_residual(values, anchor):
+    if not values:
+        return None
+    residual = sum((Fraction(x) - Fraction(anchor) for x in values), Fraction(0))
+    numerator = residual.numerator
+    exponent = -(residual.denominator.bit_length() - 1)
+    while numerator and numerator % 2 == 0:
+        numerator //= 2
+        exponent += 1
+    return {"coefficient": str(numerator), "exponent": exponent if numerator else 0}
+
+
 def _evidence(
-    template, orders, complaint=None, *, alpha=0.05, all_claims=True, binary=False, margin=0.1
+    template,
+    orders,
+    complaint=None,
+    *,
+    alpha=0.05,
+    all_claims=True,
+    binary=False,
+    margin=0.1,
+    exact=False,
 ):
     data = copy.deepcopy(template)
     del data["evidence_sha256"]
+    if exact:
+        data["format"] = 2
     plan = data["plan"]
     plan["alpha"] = alpha
     plan["a"].update(off_weight=3, on_weight=1)
@@ -89,6 +111,10 @@ def _evidence(
                     "n_success": sum(values) if binary and metric == "complaint" else None,
                 }
             )
+            if exact:
+                cell = data["cells"][-1]
+                del cell["mean_delta"]
+                cell["residual_sum"] = _exact_residual(values, anchor)
     return OverlapEvidence.model_validate(data)
 
 
@@ -362,7 +388,7 @@ def test_result_wire_keeps_unavailable_rows_and_typed_large_float(template):
         (payload + "\n", digest, "noncanonical_encoding"),
         (payload.replace('"format":1', '"format":1,"format":1', 1), digest, "duplicate_key"),
         (payload, "0" * 64, "digest_mismatch"),
-        (payload.replace('"format":1', '"format":2', 1), digest, "unsupported_version"),
+        (payload.replace('"format":1', '"format":3', 1), digest, "unsupported_version"),
         (payload.replace('"estimate":null', '"estimate":NaN', 1), digest, "nonfinite_number"),
         (payload.replace('"estimate":null', '"estimate":1', 1), digest, "null_mismatch"),
         (payload.replace(evidence.evidence_sha256, "0" * 64, 1), digest, "digest_mismatch"),
@@ -371,3 +397,45 @@ def test_result_wire_keeps_unavailable_rows_and_typed_large_float(template):
             OverlapResult.from_json(damaged, expected_sha256=expected)
         assert caught.value.code == "overlap.format.invalid"
         assert caught.value.context["reason"] == reason
+
+
+@pytest.mark.parametrize(
+    "samples",
+    [
+        [[0.0] * 30, [-1.0, 1.0, 0.01] * 10, [0.0] * 30, [0.0] * 30],
+        [[0.0] * 4, [-1e16, 1e16, 1.0, 0.0], [0.0] * 4, [0.0] * 4],
+        [[1e16] * 2, [1e16, math.nextafter(1e16, math.inf)], [1e16] * 2, [1e16] * 2],
+    ],
+    ids=["signed-cancellation", "large-cancellation", "adjacent-rounded-means"],
+)
+def test_v2_signed_means_round_only_after_exact_weighted_contrasts(template, samples):
+    means = [sum(Fraction(x) for x in values) / len(values) for values in samples]
+    evidence = _evidence(template, samples, exact=True)
+    wire = evidence.to_json()
+    evidence = OverlapEvidence.from_json(wire, expected_sha256=evidence.evidence_sha256)
+    result = analyze_overlap(evidence)
+    assert result.format == 2
+    assert _row(result, "a_given_b_off").estimate == float(means[1] - means[0])
+    assert _row(result, "a_marginal").estimate == float(
+        Fraction(1, 4) * (means[1] - means[0]) + Fraction(3, 4) * (means[3] - means[2])
+    )
+    assert _row(result, "interaction").estimate == float(means[3] - means[2] - means[1] + means[0])
+    assert OverlapResult.from_json(result.to_json(), expected_sha256=result.result_sha256) == result
+    assert "mean_delta" not in wire and "mean_delta" not in result.to_json()
+
+
+def test_v2_binary_means_keep_count_projection(template):
+    binary = [[0] * 3, [0, 0, 1], [0, 1, 1], [1] * 3]
+    samples = [[0.0, 1.0, 2.0]] * 4
+    evidence = _evidence(template, samples, binary, binary=True, exact=True)
+    assert [cell.mean_fraction() for cell in evidence.cells[4:]] == [
+        Fraction(0),
+        Fraction(1, 3),
+        Fraction(2, 3),
+        Fraction(1),
+    ]
+    raw = evidence.model_dump(mode="json")
+    raw["cells"][5]["residual_sum"] = {"coefficient": "3", "exponent": -1}
+    with pytest.raises(CodedError) as caught:
+        OverlapEvidence.from_json(json.dumps(raw), expected_sha256="0" * 64)
+    assert caught.value.context["reason"] == "binary_moments_mismatch"

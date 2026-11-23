@@ -239,6 +239,7 @@ layer = "core"
 depends_on = [
   "increment._assignment_refusals",
   "increment._overlap_evidence",
+  "increment._overlap_moments",
   "increment._overlap_refusals",
   "increment.errors",
   "increment.semantics.overlap",
@@ -538,6 +539,11 @@ depends_on = ["increment._immutable", "increment._moment_plan", "increment.error
 path = "increment._overlap_evidence"
 layer = "core"
 depends_on = ["increment._canonical", "increment._overlap_refusals", "increment.errors"]
+
+[[modules]]
+path = "increment._overlap_moments"
+layer = "core"
+depends_on = []
 
 [[modules]]
 path = "increment._overlap_refusals"
@@ -1324,14 +1330,21 @@ depends_on = [
 ]
 
 [[modules]]
+path = "increment.query._artifact_float"
+layer = "core"
+depends_on = []
+
+[[modules]]
 path = "increment.query.overlap"
 layer = "core"
 depends_on = [
   "increment._assignment_refusals",
   "increment._canonical",
   "increment._overlap_evidence",
+  "increment._overlap_moments",
   "increment._overlap_refusals",
   "increment.errors",
+  "increment.query._artifact_float",
   "increment.semantics.interaction_scan",
   "increment.semantics.overlap",
 ]
@@ -1371,6 +1384,7 @@ depends_on = [
   "increment._artifact_identity", "increment._canonical", "increment.errors",
   "increment._optional",
   "increment.query", "increment.query.artifact_ports",
+  "increment.query._artifact_float",
 ]
 
 [[modules]]
@@ -1436,6 +1450,7 @@ layer = "core"
 depends_on = [
   "increment._canonical",
   "increment._overlap_evidence",
+  "increment._overlap_moments",
   "increment._overlap_refusals",
   "increment.errors",
   "increment.semantics.overlap",

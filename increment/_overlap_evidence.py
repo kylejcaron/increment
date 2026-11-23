@@ -6,8 +6,10 @@ import json
 import re
 from collections.abc import Mapping
 from datetime import UTC, datetime
+from fractions import Fraction
 from hashlib import sha256
-from math import isfinite, sqrt, ulp
+from math import inf, isfinite, nextafter, sqrt, ulp
+from sys import float_info
 from types import MappingProxyType
 from typing import (
     Annotated,
@@ -32,7 +34,11 @@ from pydantic import (
     StrictFloat,
     StrictInt,
     StringConstraints,
+    TypeAdapter,
     ValidationError,
+    ValidationInfo,
+    ValidatorFunctionWrapHandler,
+    WrapValidator,
     model_validator,
 )
 from pydantic.config import ExtraValues
@@ -69,7 +75,7 @@ GATE_KEYS = tuple((a, b) for a in GATE_DISPOSITIONS for b in GATE_DISPOSITIONS)
 DELIVERY_KEYS = tuple(
     (cell, factor) for cell in (*CELL_IDS, "outside_target") for factor in FACTOR_IDS
 )
-OVERLAP_FORMAT = 1
+OVERLAP_FORMAT = 2
 MAX_EXACT_INTEGER = 2**53 - 1  # The canonical JSON integer range.
 
 
@@ -319,8 +325,8 @@ class OverlapDeliveryCount(OverlapModel):
         refuse(EVIDENCE_INVALID, role="deliveries", reason=reason, count=1)
 
 
-class _CellMoments[Key: str](OverlapModel):
-    """Shared sufficient statistics for a complete assignment cell."""
+class _LegacyCellMoments[Key: str](OverlapModel):
+    """The original version-1 rounded residual-moment contract."""
 
     metric: Identity
     cell: Key
@@ -365,8 +371,13 @@ class _CellMoments[Key: str](OverlapModel):
             self._invalid_field("m2", "inconsistent_moments")
         return self
 
+    def mean_fraction(self) -> Fraction:
+        """Return the retained mean without adding precision to old evidence."""
+        assert self.anchor is not None and self.mean_delta is not None
+        return Fraction(self.anchor) + Fraction(self.mean_delta)
+
     def validate_metric_kind(self, *, binary: bool) -> None:
-        """Check that success counts and moments agree with the metric recipe."""
+        """Check the retained metric kind without changing its precision."""
         success = self.n_success
         if not binary:
             if success is not None:
@@ -378,12 +389,174 @@ class _CellMoments[Key: str](OverlapModel):
             self.anchor,
             self.mean_delta,
             self.m2,
-        ) != overlap_binary_moments(self.n_observed, success):
+        ) != _legacy_overlap_binary_moments(self.n_observed, success):
             self._invalid_field("n_success", "binary_moments_mismatch")
 
 
-class OverlapCell(_CellMoments[CellId]):
-    """Observations and centered moments for a two-experiment assignment cell."""
+class _LegacyOverlapCell(_LegacyCellMoments[CellId]):
+    """The original version-1 pair cell, without precision promotion."""
+
+
+class OverlapResidualSum(OverlapModel):
+    """Canonical nonnegative dyadic sum of minimum-centered observations."""
+
+    coefficient: Annotated[
+        str,
+        StringConstraints(strict=True, min_length=1, max_length=648, pattern=r"^(0|[1-9][0-9]*)$"),
+    ]
+    exponent: Annotated[StrictInt, Field(ge=-1074, le=1077)]
+
+    @classmethod
+    def _invalid_field(cls, field: str, reason: str) -> NoReturn:
+        refuse(EVIDENCE_INVALID, role="cells", reason=reason, count=1)
+
+    def _validate_overlap(self) -> Self:
+        coefficient = int(self.coefficient)
+        if (
+            (coefficient == 0 and self.exponent != 0)
+            or (coefficient != 0 and coefficient % 2 == 0)
+            or coefficient.bit_length() + self.exponent + 1074 > 2152
+        ):
+            self._invalid_field("residual_sum", "invalid_value")
+        return self
+
+    def as_fraction(self) -> Fraction:
+        """Return the exact sum in outcome units."""
+        return Fraction(int(self.coefficient) << (self.exponent + 1074), 2**1074)
+
+    @classmethod
+    def from_grid_integer(cls, value: int) -> Self:
+        """Encode a residual sum on the binary64 subnormal grid."""
+        if value < 0:
+            cls._invalid_field("residual_sum", "invalid_value")
+        if not value:
+            return cls(coefficient="0", exponent=0)
+        shift = (value & -value).bit_length() - 1
+        return cls(coefficient=str(value >> shift), exponent=shift - 1074)
+
+
+class _CellMoments[Key: str](OverlapModel):
+    """Shared exact first residual sum and rounded centered-SS validation."""
+
+    metric: Identity
+    cell: Key
+    n_assigned: Count
+    n_observed: Count
+    n_missing: Count
+    n_pending: Count
+    n_success: Count | None
+    anchor: StrictFloat | None
+    residual_sum: OverlapResidualSum | None
+    m2: StrictFloat | None
+
+    @classmethod
+    def _invalid_field(cls, field: str, reason: str) -> NoReturn:
+        refuse(EVIDENCE_INVALID, role="cells", reason=reason, count=1)
+
+    def mean_fraction(self) -> Fraction:
+        """Return the exact retained mean of a complete nonempty cell."""
+        assert self.anchor is not None and self.residual_sum is not None
+        return Fraction(self.anchor) + self.residual_sum.as_fraction() / self.n_observed
+
+    def validate_metric_kind(self, *, binary: bool) -> None:
+        """Check exact binary moments or a continuous metric's absent event count."""
+        success = self.n_success
+        if not binary:
+            if success is not None:
+                self._invalid_field("n_success", "unexpected_success_count")
+            return
+        if success is None:
+            self._invalid_field("n_success", "missing_success_count")
+        if self.anchor is not None and (
+            self.anchor,
+            self.residual_sum,
+            self.m2,
+        ) != exact_overlap_binary_moments(self.n_observed, success):
+            self._invalid_field("n_success", "binary_moments_mismatch")
+
+    def _validate_overlap(self) -> Self:
+        n = self.n_observed
+        if n + self.n_missing + self.n_pending != self.n_assigned:
+            self._invalid_field("n_assigned", "count_mismatch")
+        if self.n_success is not None and self.n_success > n:
+            self._invalid_field("n_success", "invalid_success_count")
+        anchor, residual, m2 = self.anchor, self.residual_sum, self.m2
+        if n == 0 or n != self.n_assigned:
+            if anchor is not None or residual is not None or m2 is not None:
+                self._invalid_field("anchor", "unusable_moments")
+            return self
+        if anchor is None or residual is None or m2 is None:
+            self._invalid_field("anchor", "missing_moments")
+        for quantity, value in (("anchor", anchor), ("m2", m2)):
+            if not isfinite(value):
+                refuse(NUMERIC_RANGE, metric="unverified", quantity=quantity)
+        if abs(self.mean_fraction()) > float_info.max:
+            refuse(NUMERIC_RANGE, metric="unverified", quantity="mean")
+        delta = residual.as_fraction() / n
+        if n == 1 and (delta or m2):
+            self._invalid_field("m2", "singleton_moments")
+        if m2 < 0 or ((delta == 0) != (m2 == 0)):
+            self._invalid_field("m2", "inconsistent_moments")
+        if delta and not _exact_feasible_centered_ss(n, delta, m2):
+            self._invalid_field("m2", "inconsistent_moments")
+        return self
+
+
+class OverlapMomentCell(_CellMoments[CellId]):
+    """Exact observations and moments for one binary-assignment cell."""
+
+    cell: CellId
+
+
+def _exact_feasible_centered_ss(n: int, delta: Fraction, m2: float) -> bool:
+    lower = Fraction(n, n - 1) * delta**2
+    upper = n * (n - 1) * delta**2
+    center = Fraction(m2)
+    previous = Fraction(nextafter(m2, 0.0))
+    following = nextafter(m2, inf)
+    successor = Fraction(following) if isfinite(following) else center + Fraction(ulp(m2))
+    rounding_lower = (previous + center) / 2
+    rounding_upper = (center + successor) / 2
+    even = (center / Fraction(ulp(m2))).numerator % 2 == 0
+    return (upper > rounding_lower or (even and upper == rounding_lower)) and (
+        lower < rounding_upper or (even and lower == rounding_upper)
+    )
+
+
+type OverlapCellValue = _LegacyOverlapCell | OverlapMomentCell
+_LEGACY_CELLS = TypeAdapter(Ordered[tuple[_LegacyOverlapCell, ...]])
+_EXACT_CELLS = TypeAdapter(Ordered[tuple[OverlapMomentCell, ...]])
+
+
+def _versioned_cells(
+    value: object, _handler: ValidatorFunctionWrapHandler, info: ValidationInfo
+) -> tuple[OverlapCellValue, ...]:
+    version = info.data.get("format", OVERLAP_FORMAT) if info.data else OVERLAP_FORMAT
+    adapter = _EXACT_CELLS if version == 2 else _LEGACY_CELLS
+    return adapter.validate_python(value)
+
+
+OverlapCells = Annotated[tuple[OverlapCellValue, ...], WrapValidator(_versioned_cells)]
+
+
+class OverlapBinaryMoments(NamedTuple):
+    """Exact minimum-centered binary moments from event counts."""
+
+    anchor: float
+    residual_sum: OverlapResidualSum
+    m2: float
+
+
+def exact_overlap_binary_moments(n_observed: int, n_success: int) -> OverlapBinaryMoments:
+    """Project binary event counts into exact residual moments."""
+    if n_observed <= 0 or not 0 <= n_success <= n_observed:
+        refuse(EVIDENCE_INVALID, role="cells", reason="invalid_success_count", count=1)
+    failure = n_observed - n_success
+    return OverlapBinaryMoments(
+        1.0 if not failure else 0.0,
+        OverlapResidualSum.from_grid_integer((n_success if failure else 0) << 1074),
+        float(Fraction(n_success * failure, n_observed)),
+    )
 
 
 def _feasible_centered_ss(n: int, delta: float, m2: float) -> bool:
@@ -400,7 +573,7 @@ def _feasible_centered_ss(n: int, delta: float, m2: float) -> bool:
     return lower * (1 - slack) <= ratio <= upper * (1 + slack)
 
 
-def overlap_binary_moments(n_observed: int, n_success: int) -> tuple[float, float, float]:
+def _legacy_overlap_binary_moments(n_observed: int, n_success: int) -> tuple[float, float, float]:
     """Return the minimum anchor, mean residual, and M2 for a complete binary cell."""
     if n_observed <= 0 or not 0 <= n_success <= n_observed:
         refuse(EVIDENCE_INVALID, role="cells", reason="invalid_success_count", count=1)
@@ -451,13 +624,13 @@ def _decode_overlap_json(payload: str | bytes | bytearray) -> object:
 
 
 def overlap_wire_payload(payload: str) -> dict[str, object]:
-    """Parse a format-1 overlap object without losing duplicate keys."""
+    """Parse a supported overlap object without losing duplicate keys."""
     if not isinstance(payload, str):
         refuse(FORMAT_INVALID, field="payload", reason="expected_json_text")
     data = _decode_overlap_json(payload)
     if not isinstance(data, dict):
         refuse(FORMAT_INVALID, field="payload", reason="expected_object")
     version = data.get("format")
-    if type(version) is not int or version != OVERLAP_FORMAT:
+    if type(version) is not int or version not in (1, 2):
         refuse(FORMAT_INVALID, field="format", reason="unsupported_version")
     return cast("dict[str, object]", data)

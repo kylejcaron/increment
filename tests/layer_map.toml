@@ -31,6 +31,7 @@ core = [
   "increment._overlap_evidence",
   "increment._interaction_binding",
   "increment._interaction_capture",
+  "increment._overlap_moments",
   "increment._overlap_refusals",
   "increment.semantics.interaction_scan",
   "increment.semantics.overlap",

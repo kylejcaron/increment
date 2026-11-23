@@ -247,10 +247,12 @@ def bind_scan(
     )
     registration = plan.combination_registration
     if registration is not None:
+        combinations = evaluate_joint(capture, joint, verified_registration)
         evidence_sha256 = sha256(
-            b"increment.interaction.combinations.v1\0"
+            b"increment.interaction.combinations.v2\0"
             + canonical_json_bytes(
                 {
+                    "format": 2,
                     "capture_id": evaluated.capture_id,
                     "dataset_sha256": facts.dataset_sha256,
                     "registration_id": registration.registration_id,
@@ -258,12 +260,20 @@ def bind_scan(
                     "feeds": [
                         record.model_dump(mode="json") for record in manifest.combination_feeds
                     ],
+                    "combinations": [
+                        {
+                            "declaration": item.declaration.model_dump(mode="json"),
+                            "metric": item.metric.model_dump(mode="json"),
+                            "cells": [cell.model_dump(mode="json") for cell in item.cells],
+                        }
+                        for item in combinations
+                    ],
                 }
             )
         ).hexdigest()
         evaluated = evaluated.model_copy(
             update={
-                "combinations": evaluate_joint(capture, joint, verified_registration),
+                "combinations": combinations,
                 "combination_evidence_sha256": evidence_sha256,
             }
         )

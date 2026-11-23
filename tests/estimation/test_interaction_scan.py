@@ -3,11 +3,17 @@
 import json
 import math
 import sys
+from fractions import Fraction
 from pathlib import Path
 
 import pytest
 from scipy.stats import t
 
+from increment._overlap_evidence import (
+    OverlapMomentCell,
+    OverlapResidualSum,
+    _LegacyOverlapCell,
+)
 from increment.errors import CodedError
 from increment.estimation import interaction_scan as scan_estimation
 from increment.estimation.interaction_scan import evaluate_interaction_scan
@@ -29,7 +35,6 @@ from increment.semantics.interaction_scan import (
 )
 from increment.semantics.overlap import (
     CellId,
-    OverlapCell,
     OverlapClaim,
     OverlapEvidence,
     OverlapFactor,
@@ -61,7 +66,7 @@ def _bernoulli_moments(n: int, successes: int) -> tuple[float | None, float | No
 
 def _binary_cells(counts, successes):
     return tuple(
-        OverlapCell(
+        _LegacyOverlapCell(
             metric="orders",
             cell=cell,
             n_assigned=n,
@@ -80,7 +85,7 @@ def _binary_cells(counts, successes):
 
 def _mean_cells(anchors, deltas, sums_sq):
     return tuple(
-        OverlapCell(
+        _LegacyOverlapCell(
             metric="orders",
             cell=cell,
             n_assigned=40,
@@ -96,7 +101,7 @@ def _mean_cells(anchors, deltas, sums_sq):
     )
 
 
-def _evidence(saved, cells, *, focal_side: FactorId = "A", alpha=0.05, conflict=False):
+def _evidence(saved, cells, *, format=1, focal_side: FactorId = "A", alpha=0.05, conflict=False):
     plan = saved.plan.model_copy(
         update={
             "metrics": (
@@ -126,6 +131,7 @@ def _evidence(saved, cells, *, focal_side: FactorId = "A", alpha=0.05, conflict=
     )
     return saved.model_copy(
         update={
+            "format": format,
             "plan": plan,
             "eligibility_counts": (0, 0, 0, target),
             "gate_counts": (target, *(0,) * 24),
@@ -350,6 +356,38 @@ def test_relative_interaction_retains_the_difference_of_large_lifts(saved_pair):
     scan = evaluate_interaction_scan(_capture(_evidence(saved_pair, cells)))
     _, _, difference = scan_estimation._relative_interaction_rows(scan, "orders")
     assert difference.estimate == pytest.approx(1.0)
+
+
+def test_exact_relative_means_survive_pair_detail_serialization_and_replay(saved_pair):
+    cells = tuple(
+        OverlapMomentCell(
+            metric="orders",
+            cell=cell,
+            n_assigned=40,
+            n_observed=40,
+            n_missing=0,
+            n_pending=0,
+            n_success=None,
+            anchor=anchor,
+            residual_sum=OverlapResidualSum(coefficient="5", exponent=3),
+            m2=40.0,
+        )
+        for cell, anchor in zip(_CELL_IDS, (1e16, 1e16 + 2, 1e16, 1e16 + 6), strict=True)
+    )
+    evidence = _evidence(saved_pair, cells, format=2)
+    baseline = Fraction(10**16 + 1)
+    for receipt in (evidence, _restored(evidence)):
+        scan = evaluate_interaction_scan(_capture(receipt))
+        assert tuple(row.estimate for row in scan.rows) == (2.0, 6.0, 4.0)
+        relative = scan_estimation._relative_interaction_rows(scan, "orders")
+        assert tuple(row.estimate for row in relative) == tuple(
+            float(Fraction(numerator) / baseline) for numerator in (2, 6, 4)
+        )
+        serialized = scan.model_dump(mode="json")["details"][0]["cells"]
+        assert tuple(cell["cell"] for cell in serialized) == _CELL_IDS
+        assert all(
+            cell["residual_sum"] == {"coefficient": "5", "exponent": 3} for cell in serialized
+        )
 
 
 def test_missing_both_on_cell_after_replay_keeps_off_and_full_family(saved_pair):
@@ -611,7 +649,9 @@ def test_joint_combinations_keep_the_registered_family_when_an_arm_is_empty(save
             rates[assignment] = p
             n = 0 if assignment == "11111" else counts_by_size[size]
             successes = round(n * p)
-            anchor, delta, m2 = _bernoulli_moments(n, successes)
+            anchor, _delta, m2 = _bernoulli_moments(n, successes)
+            residual = successes if successes < n else 0
+            shift = (residual & -residual).bit_length() - 1 if residual else 0
             cells.append(
                 contract.CombinationCell(
                     metric=plan.metrics[0].name,
@@ -622,7 +662,11 @@ def test_joint_combinations_keep_the_registered_family_when_an_arm_is_empty(save
                     n_pending=0,
                     n_success=successes,
                     anchor=anchor,
-                    mean_delta=delta,
+                    residual_sum=(
+                        OverlapResidualSum(coefficient=str(residual >> shift), exponent=shift)
+                        if n
+                        else None
+                    ),
                     m2=m2,
                 )
             )

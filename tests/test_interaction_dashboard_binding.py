@@ -3,13 +3,23 @@
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from hashlib import file_digest
+from fractions import Fraction
+from hashlib import file_digest, sha256
+from math import inf, nextafter
 
 import ibis
 import pyarrow as pa
 import pytest
 
 from increment import from_definitions, load_definitions
+from increment._canonical import canonical_json_bytes
+from increment._overlap_evidence import (
+    CELL_IDS,
+    DELIVERY_KEYS,
+    GATE_KEYS,
+    OverlapDeliveryCount,
+    _LegacyOverlapCell,
+)
 from increment.dashboard import DashboardConfig, dashboard_html, prepare_dashboard, readout_csv
 from increment.errors import CodedError
 from increment.overlap import (
@@ -577,10 +587,10 @@ def test_manifest_fingerprint_survives_reader_timezone_change(tmp_path):
         )
 
 
-def _joint_capture(definitions):
+def _joint_capture(definitions, names=("checkout_conversion",)):
     from increment.overlap import CombinationRegistration, InteractionCombination
 
-    original = _empty_capture(definitions)
+    original = _empty_capture(definitions, names)
     scope = original.plan.scope
     focal = scope.focal.entry
     others = tuple(
@@ -665,7 +675,7 @@ def _archive_joint_pairs(con):
     )
 
 
-def _read_joint_pairs(con, catalog, capture):
+def _joint_pair_captures(con, catalog, capture):
     from increment.overlap import (
         OverlapCapture,
         OverlapClaim,
@@ -673,7 +683,6 @@ def _read_joint_pairs(con, catalog, capture):
         OverlapFeed,
         OverlapLaw,
         OverlapPlan,
-        capture_overlap_warehouse,
     )
     from increment.query.overlap import bind_overlap_warehouse
 
@@ -691,7 +700,7 @@ def _read_joint_pairs(con, catalog, capture):
         layer=None,
     )
     tables = {role: con.table(role, database=(catalog, "analytics")) for role in _PAIR_FEEDS}
-    evidence = {}
+    captures = {}
     for candidate in capture.plan.candidates:
         name = candidate.entry.identity.experiment_id
         b = a.model_copy(update={"target": name, "experiment": name, "arm_draw_id": name})
@@ -747,8 +756,52 @@ def _read_joint_pairs(con, catalog, capture):
             ),
         )
         bound = bind_overlap_warehouse(plan, capture=declaration, **tables)
-        evidence[name] = capture_overlap_warehouse(plan, capture=bound, **tables)
-    return evidence
+        captures[name] = (plan, bound)
+    return captures
+
+
+def _read_joint_pairs(con, catalog, capture):
+    from increment.overlap import capture_overlap_warehouse
+
+    tables = {role: con.table(role, database=(catalog, "analytics")) for role in _PAIR_FEEDS}
+    return {
+        name: capture_overlap_warehouse(plan, capture=bound, **tables)
+        for name, (plan, bound) in _joint_pair_captures(con, catalog, capture).items()
+    }
+
+
+def _archive_continuous_joint(con, capture, values):
+    con.con.execute(
+        """
+        CREATE TABLE analytics.joint_roster AS
+        SELECT concat(bits, ':', i::VARCHAR) AS unit_id, bits AS assignment
+        FROM (VALUES ('000'),('001'),('010'),('011'),('100'),('101'),('110'),('111')) AS a(bits)
+        CROSS JOIN range(?) AS r(i)
+        """,
+        [len(values["000"])],
+    )
+    con.raw_sql("""
+        CREATE TABLE analytics.joint_outcomes(
+            unit_id VARCHAR, metric VARCHAR, definition_sha256 VARCHAR,
+            value DOUBLE, finalized_at TIMESTAMPTZ)
+        """)
+    con.con.executemany(
+        "INSERT INTO analytics.joint_outcomes VALUES (?, ?, ?, ?, ?)",
+        [
+            (
+                f"{bits}:{i}",
+                metric.name,
+                metric.definition_sha256,
+                float(i % 2) if metric.kind == "binary_mean" else value,
+                _CUTOFF,
+            )
+            for bits, samples in values.items()
+            for i, value in enumerate(samples)
+            for metric in capture.plan.metrics
+        ],
+    )
+    _archive_joint_pairs(con)
+    con.raw_sql("CHECKPOINT")
 
 
 def _joint_manifest(path, con, experiment, capture, evidence):
@@ -803,6 +856,195 @@ def test_standalone_scan_preserves_registered_joint_rows_without_source_data(tmp
     assert all(
         row.estimate is None and row.reasons[0].code == "joint_feed_missing"
         for row in combined.rows
+    )
+    assert combined.format == 2
+    assert result.model_dump(mode="json")["combinations"][0]["format"] == 2
+
+
+@pytest.mark.parametrize("irreproducible", [False, True], ids=["original", "changed-moment"])
+def test_restored_v1_pairs_bind_the_original_numeric_receipts(tmp_path, irreproducible):
+    from increment.overlap import OverlapEvidence
+
+    definitions = _write_definitions(tmp_path / "definitions")
+    path = tmp_path / "facts.duckdb"
+    _publish(path)
+    capture = _joint_capture(definitions, ("checkout_conversion", "session_seconds"))
+    values = dict.fromkeys(capture.plan.combinations[0].assignments, (0.0, 1.0, 1e16, 2.0))
+    con = ibis.duckdb.connect(path)
+    archived = {}
+    try:
+        _archive_continuous_joint(con, capture, values)
+        [(catalog,)] = con.con.execute("SELECT current_database()").fetchall()
+        for name, (plan, declaration) in _joint_pair_captures(con, catalog, capture).items():
+            legacy = OverlapEvidence(
+                format=1,
+                plan=plan,
+                capture=declaration,
+                ingress="warehouse",
+                eligibility_counts=(0, 0, 0, 32),
+                gate_counts=(32, *((0,) * (len(GATE_KEYS) - 1))),
+                delivery_counts=tuple(
+                    OverlapDeliveryCount(
+                        cell=cell,
+                        factor=factor,
+                        n_without_delivery=0 if cell == "outside_target" else 8,
+                        n_matching=0,
+                        n_inconsistent=0,
+                    )
+                    for cell, factor in DELIVERY_KEYS
+                ),
+                cells=tuple(
+                    _LegacyOverlapCell(
+                        metric=metric.name,
+                        cell=bits,
+                        n_assigned=8,
+                        n_observed=8,
+                        n_missing=0,
+                        n_pending=0,
+                        n_success=4 if metric.kind == "binary_mean" else None,
+                        anchor=0.0,
+                        mean_delta=(0.5 if metric.kind == "binary_mean" else 2500000000000001.0),
+                        m2=2.0 if metric.kind == "binary_mean" else 1.4999999999999998e32,
+                    )
+                    for metric in plan.metrics
+                    for bits in CELL_IDS
+                ),
+            )
+            archived[name] = (legacy.to_json(), legacy.evidence_sha256)
+    finally:
+        con.disconnect()
+    evidence = {
+        name: OverlapEvidence.from_json(wire, expected_sha256=digest)
+        for name, (wire, digest) in archived.items()
+    }
+    for name, item in evidence.items():
+        assert item.to_json() == archived[name][0]
+        cell = next(cell for cell in item.cells if cell.metric == "session_seconds")
+        assert cell.mean_fraction() == Fraction(2500000000000001)
+    if irreproducible:
+        item = evidence["Cards"]
+        cells = list(item.cells)
+        position = next(i for i, cell in enumerate(cells) if cell.metric == "session_seconds")
+        m2 = cells[position].m2
+        assert m2 is not None
+        cells[position] = cells[position].model_copy(update={"m2": nextafter(m2, inf)})
+        damaged = item.model_copy(update={"cells": tuple(cells)})
+        evidence["Cards"] = OverlapEvidence.from_json(
+            damaged.to_json(), expected_sha256=damaged.evidence_sha256
+        )
+    restored = capture_interaction_scan(
+        capture.plan, observed_inventory=capture.observed_inventory, evidence_by_study=evidence
+    )
+    with _reader(path, definitions) as (experiment, reader, con):
+        manifest = _joint_manifest(path, con, experiment, restored, evidence)
+        source = InteractionDuckDBSource(experiment, reader, manifest)
+        if irreproducible:
+            with pytest.raises(CodedError) as error:
+                bind_interaction_scan(restored, source=source)
+            assert error.value.code == "overlap.scan.invalid"
+            assert error.value.context["field"] == "pair_sources"
+            assert error.value.context["reason"] == "pair_evidence_mismatch"
+            return
+        attachment = bind_interaction_scan(restored, source=source)
+        snapshot = prepare_dashboard(experiment, reader, config=_CONFIG, interactions=attachment)
+        assert snapshot.interactions is not None
+        for detail in snapshot.interactions.details:
+            assert detail.evidence is not None
+            assert detail.evidence.evidence_sha256 in {digest for _, digest in archived.values()}
+            cell = next(cell for cell in detail.cells if cell.metric == "session_seconds")
+            assert cell.mean_fraction() == Fraction(2500000000000001)
+
+
+@pytest.mark.parametrize(
+    ("samples", "last"),
+    [
+        ((-1e16, 1e16, 1.0, 0.0), (-1e16, 1e16, 2.0, 0.0)),
+        ((1e16, 1e16), (1e16, 1e16 + 2)),
+    ],
+    ids=["signed-cancellation", "rounded-equal-means"],
+)
+def test_joint_native_moments_keep_exact_contrasts_and_bounded_egress(
+    tmp_path, monkeypatch, samples, last
+):
+    from increment.query import overlap as warehouse
+
+    definitions = _write_definitions(tmp_path / "definitions")
+    path = tmp_path / "facts.duckdb"
+    _publish(path)
+    capture = _joint_capture(definitions, ("checkout_conversion", "session_seconds"))
+    assignments = capture.plan.combinations[0].assignments
+    values = dict.fromkeys(assignments, samples)
+    values["111"] = last
+    con = ibis.duckdb.connect(path)
+    try:
+        _archive_continuous_joint(con, capture, values)
+    finally:
+        con.disconnect()
+    aggregate_rows = []
+    query = warehouse._query
+
+    def record(cursor, backend, expr):
+        rows = query(cursor, backend, expr)
+        if any(row.get("cell") in assignments for row in rows):
+            aggregate_rows.extend(rows)
+        return rows
+
+    monkeypatch.setattr(warehouse, "_query", record)
+    with _reader(path, definitions) as (experiment, reader, con):
+        capture, manifest = _with_joint_pairs(path, con, experiment, capture)
+        bound = bind_interaction_scan(
+            capture, source=InteractionDuckDBSource(experiment, reader, manifest)
+        )
+        snapshot = prepare_dashboard(experiment, reader, config=_CONFIG, interactions=bound)
+        assert snapshot.interactions is not None
+        results = snapshot.interactions.combinations
+        result = next(result for result in results if result.metric.name == "session_seconds")
+        means = {}
+        for cell in result.cells:
+            observed = tuple(Fraction(value) for value in values[cell.cell])
+            mean = sum(observed) / len(observed)
+            means[cell.cell] = mean
+            assert cell.mean_fraction() == mean
+            assert cell.m2 == float(sum((value - mean) ** 2 for value in observed))
+        oracle = sum(
+            weight * means[bits]
+            for bits, weight in zip(assignments, (-1, 1, 1, -1, 1, -1, -1, 1), strict=True)
+        )
+        assert result.rows[-1].estimate == float(oracle)
+        assert result.format == 2
+        registration = capture.plan.combination_registration
+        assert registration is not None
+        payload = {
+            "format": 2,
+            "capture_id": snapshot.interactions.capture_id,
+            "dataset_sha256": manifest.dataset_sha256,
+            "registration_id": registration.registration_id,
+            "registration_verified": False,
+            "feeds": [feed.model_dump(mode="json") for feed in manifest.combination_feeds],
+            "combinations": [
+                {
+                    "declaration": item.declaration.model_dump(mode="json"),
+                    "metric": item.metric.model_dump(mode="json"),
+                    "cells": [cell.model_dump(mode="json") for cell in item.cells],
+                }
+                for item in results
+            ],
+        }
+        assert (
+            snapshot.interactions.combination_evidence_sha256
+            == sha256(
+                b"increment.interaction.combinations.v2\0" + canonical_json_bytes(payload)
+            ).hexdigest()
+        )
+    assert aggregate_rows
+    assert len(aggregate_rows) <= 1 + 8 * 2 + 2046 * 8
+    assert all("unit_id" not in row and "event_id" not in row for row in aggregate_rows)
+    bins = [row for row in aggregate_rows if row.get("signed_sum") is not None]
+    assert bins
+    assert all(
+        isinstance(row[name], str)
+        for row in bins
+        for name in ("signed_sum", "square_low", "square_cross", "square_high")
     )
 
 

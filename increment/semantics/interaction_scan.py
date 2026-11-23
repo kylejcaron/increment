@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Annotated, Literal, NoReturn, Self
 
-from pydantic import Field, StrictFloat
+from pydantic import Field, StrictFloat, computed_field
 
 from increment._overlap_evidence import (
     FEED_ROLES,
@@ -17,7 +17,7 @@ from increment._overlap_evidence import (
     Identity,
     Instant,
     Ordered,
-    OverlapCell,
+    OverlapCellValue,
     OverlapDeliveryCount,
     OverlapModel,
     Sha256,
@@ -133,6 +133,12 @@ class CombinationResult:
     rows: tuple[CombinationRow, ...]
     cells: tuple[CombinationCell, ...]
     family_size: int
+
+    @computed_field
+    @property
+    def format(self) -> Literal[2]:
+        """Version of the exact retained combination moments."""
+        return 2
 
 
 class InventoryEntry(_ScanModel):
@@ -863,7 +869,7 @@ class PairDetail(_ScanModel):
     eligibility_counts: Ordered[tuple[Count, Count, Count, Count]] | None
     gate_counts: Ordered[tuple[Count, ...]] | None
     delivery_counts: Ordered[tuple[OverlapDeliveryCount, ...]]
-    cells: Ordered[tuple[OverlapCell, ...]]
+    cells: Ordered[tuple[OverlapCellValue, ...]]
 
 
 class InteractionScan(_ScanModel):
