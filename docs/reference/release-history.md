@@ -21,13 +21,16 @@ instructions for the current API.
   available separately. Start with the [complete setup](overlap-warehouse.md#prepare-reports-from-shared-history).
   Other warehouse readers keep their existing optional dependencies. Original
   eligibility, including a decision that someone was not eligible, must be
-  recorded before either assignment.
+  recorded before the first assignment attempt or treatment. Earlier treatment
+  makes the affected comparisons unavailable rather than shrinking their groups.
 - Pair correction now protects the directional comparisons across configured
   focal views using the smallest saved `AnalysisPlan.alpha`, not discovery
   `q`. Unknown and unavailable comparisons still count. Relative scales and
   explicit combinations have separate protection; display filters do not
   change it. Complete configured coverage does not certify experiments
   elsewhere in the organization.
+  Warehouse SDK replay now lowers a typed program from the assignment module;
+  it no longer maintains a second set of assignment rules.
 - Exact format-2 moments preserve small signed effects and adjacent means
   across frame capture, DuckDB capture, and prospective planning. Existing
   format-1 JSON, SHA-256 identities, and read precision are preserved without

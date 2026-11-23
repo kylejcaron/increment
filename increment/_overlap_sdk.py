@@ -14,7 +14,9 @@ from increment._overlap_refusals import EVIDENCE_INVALID, LAW_UNSUPPORTED, PLAN_
 from increment.assignment import AllocationEvaluator, Decision, compile_allocation
 from increment.assignment._archive import (
     ArchivedFactor,
+    ArchivedReplayProgram,
     describe_archived_factor,
+    describe_archived_program,
     has_archived_target,
 )
 from increment.errors import CodedError, refuse
@@ -73,6 +75,12 @@ class OverlapSdkArchive:
             object.__setattr__(archive, "_evaluator", evaluator)
             return archive
         refuse(PLAN_INVALID, field="config", reason="invalid_json")
+
+    def _replay_program(self, target: str) -> ArchivedReplayProgram:
+        program = describe_archived_program(self._evaluator, target)
+        if isinstance(program, str):
+            refuse(LAW_UNSUPPORTED, field="target", reason=program)
+        return program
 
 
 def _archive(config: bytes | OverlapSdkArchive) -> OverlapSdkArchive:

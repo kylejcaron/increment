@@ -1172,3 +1172,68 @@ def test_future_archive_does_not_certify_an_unexpected_observed_revision(shared_
         pair = _pair(capture, "D").value
         assert isinstance(pair, CapturedAssignmentPair)
         assert pair.evidence.target_count == 32
+
+
+@pytest.mark.parametrize(
+    "timing",
+    [
+        "on_before_eligibility",
+        "on_at_eligibility",
+        "on_before_assignment",
+        "on_at_assignment",
+        "off_before_eligibility",
+    ],
+)
+def test_treatment_delivery_cannot_precede_the_original_population_or_assignment(
+    shared_source, timing
+):
+    rows = _records()
+    decision = next(
+        row for row in rows["decisions"] if row["experiment_id"] == "B" and row["arm"] == "on"
+    )
+    eligibility = next(
+        row
+        for row in rows["eligibility"]
+        if row["unit_id"] == decision["unit_id"] and row["experiment_id"] == "B"
+    )
+    delivery = dict(
+        next(
+            row
+            for row in rows["deliveries"]
+            if row["unit_id"] == decision["unit_id"] and row["experiment_id"] == "B"
+        )
+    )
+    delivery["event_id"] = "early-treatment"
+    if timing.endswith("eligibility"):
+        delivery["delivered_at"] = eligibility["eligibility_at"] - timedelta(
+            microseconds=timing != "on_at_eligibility"
+        )
+    else:
+        delivery["delivered_at"] = decision["decided_at"] - timedelta(
+            microseconds=timing == "on_before_assignment"
+        )
+    if timing == "off_before_eligibility":
+        delivery["delivered_arm"] = "off"
+    rows["deliveries"].append(delivery)
+    invalid = timing not in ("on_at_assignment", "off_before_eligibility")
+    with shared_source(rows, combinations=(("A", "B", "C", "D"),)) as (
+        source,
+        request,
+        _,
+        _,
+        _,
+    ):
+        capture = load_interaction_history(source, request)
+        pair = _pair(capture, "B").value
+        (joint,) = capture.combinations
+        assert isinstance(_pair(capture, "C").value, CapturedAssignmentPair)
+        assert isinstance(_pair(capture, "D").value, CapturedAssignmentPair)
+        if invalid:
+            assert isinstance(pair, UnavailablePair)
+            assert {reason.code for reason in pair.reasons} == {"enrollment_timing_unavailable"}
+            assert not joint.cells
+            assert {reason.code for reason in joint.reasons} == {"enrollment_timing_unavailable"}
+        else:
+            assert isinstance(pair, CapturedAssignmentPair)
+            assert pair.evidence.target_count == 32
+            assert sum(cell.n_assigned for cell in joint.cells if cell.metric == "spend") == 32

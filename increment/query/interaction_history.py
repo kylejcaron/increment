@@ -33,7 +33,6 @@ from increment._overlap_evidence import (
 )
 from increment._overlap_refusals import EVIDENCE_INVALID, SCAN_INVALID
 from increment._overlap_sdk import OverlapSdkArchive
-from increment.assignment._config import _Layer
 from increment.assignment._hash import _CUTOFF, _FULL, _MAX_WORD
 from increment.errors import refuse
 from increment.query.overlap import (
@@ -663,27 +662,7 @@ def _sdk_expected(history: _History, factor: OverlapFactor, archive_sha: str) ->
     if key in history.replay:
         return history.replay[key]
     archive = next(item for item in history.archives if item.archive_sha256 == archive_sha)
-    allocation = OverlapSdkArchive.from_bytes(archive.archive_payload)._evaluator._allocation
-    target = allocation.targets[factor.target]
-    experiments = (
-        tuple(interval.experiment for interval in target.ranges)
-        if isinstance(target, _Layer)
-        else (target,)
-    )
-    holdout = allocation.covered.get(factor.target)
-    prefixes = tuple(
-        dict.fromkeys(
-            (
-                *((holdout.prefix,) if holdout is not None else ()),
-                *((target.prefix,) if isinstance(target, _Layer) else ()),
-                *(
-                    prefix
-                    for experiment in experiments
-                    for prefix in (experiment.enroll_prefix, experiment.arm_prefix)
-                ),
-            )
-        )
-    )
+    program = OverlapSdkArchive.from_bytes(archive.archive_payload)._replay_program(factor.target)
     units = (
         history.decisions.filter(
             history.decisions.target == factor.target,
@@ -692,85 +671,38 @@ def _sdk_expected(history: _History, factor: OverlapFactor, archive_sha: str) ->
         .select("unit_id")
         .distinct()
     )
-    draws = _sdk_draws(history, units, prefixes)
-
-    def bucket(prefix: bytes) -> ir.IntegerColumn:
-        return cast("ir.IntegerColumn", draws[f"draw_{prefixes.index(prefix)}"])
-
-    held = cast(
-        "ir.BooleanValue",
-        bucket(holdout.prefix) < holdout.held_out_bps
-        if holdout is not None
-        else ibis.literal(False),
+    draws = _sdk_draws(history, units, program.prefixes) if program.prefixes else units
+    conditions = tuple(
+        ibis.and_(
+            *[
+                (draws[f"draw_{rule.draw}"] >= rule.start)
+                & (draws[f"draw_{rule.draw}"] < rule.stop)
+                for rule in branch.ranges
+            ]
+        )
+        for branch in program.cases
     )
-    if isinstance(target, _Layer):
-        draw = bucket(target.prefix)
-        selection = cast(
-            "ir.StringColumn",
+
+    def outcome_field(name: str, dtype: str) -> ir.Value:
+        default = ibis.literal(getattr(program.default, name), type=dtype)
+        return (
             ibis.cases(
                 *[
-                    ((draw >= interval.start) & (draw < interval.end), interval.experiment.key)
-                    for interval in target.ranges
+                    (condition, ibis.literal(getattr(branch.disposition, name), type=dtype))
+                    for condition, branch in zip(conditions, program.cases, strict=True)
                 ],
-                else_=ibis.null("string"),
-            ),
+                else_=default,
+            )
+            if conditions
+            else default
         )
-    else:
-        selection = cast("ir.StringScalar", ibis.literal(target.key))
-    enrolled = cast(
-        "ir.BooleanValue",
-        ibis.cases(
-            *[
-                (
-                    selection == experiment.key,
-                    bucket(experiment.enroll_prefix) < experiment.enrollment_bps,
-                )
-                for experiment in experiments
-            ],
-            else_=False,
-        ),
-    )
-    arm = ibis.cases(
-        *[
-            (
-                (selection == experiment.key)
-                & (bucket(experiment.arm_prefix) >= arm.start)
-                & (bucket(experiment.arm_prefix) < arm.start + arm.weight_bps),
-                arm.key,
-            )
-            for experiment in experiments
-            for arm in experiment.arms
-        ],
-        else_=ibis.null("string"),
-    )
-    weight = ibis.cases(
-        *[
-            (
-                (selection == experiment.key)
-                & (bucket(experiment.arm_prefix) >= arm.start)
-                & (bucket(experiment.arm_prefix) < arm.start + arm.weight_bps),
-                arm.weight_bps,
-            )
-            for experiment in experiments
-            for arm in experiment.arms
-        ],
-        else_=ibis.null("int64"),
-    )
-    status = cast(
-        "ir.StringColumn",
-        ibis.cases(
-            (held, "held_out"),
-            (selection.isnull(), "unallocated"),
-            (~enrolled, "not_enrolled"),
-            else_="assigned",
-        ),
-    )
+
     result = draws.select(
         "unit_id",
-        expected_status=status,
-        expected_selection=held.ifelse(ibis.null("string"), selection),
-        expected_arm=(status == "assigned").ifelse(arm, ibis.null("string")),
-        expected_weight=(status == "assigned").ifelse(weight, ibis.null("int64")),
+        expected_status=outcome_field("status", "string"),
+        expected_selection=outcome_field("experiment", "string"),
+        expected_arm=outcome_field("arm", "string"),
+        expected_weight=outcome_field("arm_bps", "int64"),
     )
     result = history.scratch.materialize_table(
         history.scratch.temp_name("interaction_replay", str(len(history.replay))),
@@ -830,6 +762,27 @@ def _study_deliveries(
     )
 
 
+def _first_treatments(
+    history: _History,
+    study: OverlapStudy | ConfiguredJointStudy,
+    factors: Sequence[OverlapFactor],
+    prefixes: Sequence[str],
+) -> ir.Table:
+    events = history.deliveries.filter(history.deliveries.delivered_at < ibis.literal(study.end))
+    return events.group_by("unit_id").aggregate(
+        **{
+            f"{prefix}_first_treatment_at": events.delivered_at.min(
+                where=(
+                    (events.target == factor.target) | (events.experiment_id == factor.experiment)
+                )
+                & (events.revision == factor.revision)
+                & (events.delivered_arm == factor.on)
+            )
+            for factor, prefix in zip(factors, prefixes, strict=True)
+        }
+    )
+
+
 def _spine(
     history: _History, study: OverlapStudy | ConfiguredJointStudy
 ) -> tuple[ir.Table, tuple[str, ...]]:
@@ -886,6 +839,11 @@ def _spine(
             & (spine.entry_at < ibis.literal(study.start))
         )
     )
+    treatments = _first_treatments(history, study, factors, prefixes)
+    original = spine
+    spine = spine.left_join(treatments, "unit_id").select(
+        original, *[treatments[name] for name in treatments.columns if name != "unit_id"]
+    )
     focal_key = history.plan.scope.focal.entry.identity.sort_key
     focal_index = next(
         index
@@ -905,6 +863,7 @@ def _spine(
         spine, mismatch = _sdk_replay(history, spine, factors, prefixes, study.law.archive_sha256)
     both = ibis.and_(*[spine[f"eligible_{prefix}"].fill_null(False) for prefix in prefixes])
     first = ibis.least(*[spine[f"{prefix}_decided_at"] for prefix in prefixes])
+    first_treatment = ibis.least(*[spine[f"{prefix}_first_treatment_at"] for prefix in prefixes])
     latest_eligibility = ibis.greatest(*[spine[f"eligibility_at_{prefix}"] for prefix in prefixes])
     issues = {
         "eligibility_history_unavailable": ibis.or_(
@@ -912,6 +871,7 @@ def _spine(
         ),
         "enrollment_timing_unavailable": (
             (latest_eligibility >= first)
+            | (latest_eligibility >= first_treatment)
             | ibis.or_(
                 *[
                     (spine[f"eligibility_at_{prefix}"] < spine.entry_at)
@@ -956,8 +916,10 @@ def _spine(
             | spine[f"{prefix}_eligibility_conflict"].fill_null(False),
             "assignment_archive_mismatch": present & (spine[f"{prefix}_archive_sha256"] != archive),
             "assignment_history_invalid": present & (~status.isin(DECISION_STATUSES) | bad),
-            "enrollment_timing_unavailable": eligible
-            & (spine[f"{prefix}_decided_at"] >= ibis.literal(study.start)),
+            "enrollment_timing_unavailable": (
+                eligible & (spine[f"{prefix}_decided_at"] >= ibis.literal(study.start))
+            )
+            | (present & (spine[f"{prefix}_first_treatment_at"] < spine[f"{prefix}_decided_at"])),
         }
         if study.law.gate_basis == "preassigned_roster":
             latest_gate = ibis.greatest(*[spine[f"gate_at_{key}"] for key in prefixes])
@@ -966,6 +928,7 @@ def _spine(
                 | spine[f"gate_at_{prefix}"].isnull()
                 | (spine[f"gate_at_{prefix}"] < spine[f"eligibility_at_{prefix}"])
                 | (latest_gate >= first)
+                | (latest_gate >= first_treatment)
             )
             checks["enrollment_gate_mismatch"] = both & (
                 spine[f"gate_{prefix}"] != (actual == "assigned")

@@ -65,3 +65,93 @@ def describe_archived_factor(
         holdout_domain=None if holdout is None else holdout.prefix,
         held_out_bps=held_out_bps,
     )
+
+
+@dataclass(frozen=True, slots=True)
+class ArchivedDrawRange:
+    """A half-open condition on one protocol draw."""
+
+    draw: int
+    start: int
+    stop: int
+
+
+@dataclass(frozen=True, slots=True)
+class ArchivedDisposition:
+    """Persisted SDK decision fields at a terminal branch."""
+
+    status: Literal["held_out", "unallocated", "not_enrolled", "assigned"]
+    experiment: str | None = None
+    arm: str | None = None
+    arm_bps: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ArchivedReplayCase:
+    """One ordered alternative in the compiled replay."""
+
+    ranges: tuple[ArchivedDrawRange, ...]
+    disposition: ArchivedDisposition
+
+
+@dataclass(frozen=True, slots=True)
+class ArchivedReplayProgram:
+    """Ordered protocol-v1 draw conditions and their persisted decision fields."""
+
+    prefixes: tuple[bytes, ...]
+    cases: tuple[ArchivedReplayCase, ...]
+    default: ArchivedDisposition
+
+
+def describe_archived_program(
+    evaluator: AllocationEvaluator, target: str
+) -> ArchivedReplayProgram | Literal["unknown_target"]:
+    """Compile replay decisions without exposing allocator implementation records."""
+    allocation = evaluator._allocation
+    selected = allocation.targets.get(target) if _is_scalar(target) else None
+    if selected is None:
+        return "unknown_target"
+    prefixes: dict[bytes, int] = {}
+    cases = []
+
+    def condition(prefix: bytes, start: int, stop: int) -> ArchivedDrawRange:
+        return ArchivedDrawRange(prefixes.setdefault(prefix, len(prefixes)), start, stop)
+
+    holdout = allocation.covered.get(target)
+    if holdout is not None:
+        cases.append(
+            ArchivedReplayCase(
+                (condition(holdout.prefix, 0, holdout.held_out_bps),),
+                ArchivedDisposition("held_out"),
+            )
+        )
+    selections = (
+        tuple(
+            (
+                interval.experiment,
+                (condition(selected.prefix, interval.start, interval.end),),
+            )
+            for interval in selected.ranges
+        )
+        if isinstance(selected, _Layer)
+        else ((selected, ()),)
+    )
+    for experiment, selection in selections:
+        cases.append(
+            ArchivedReplayCase(
+                (*selection, condition(experiment.enroll_prefix, experiment.enrollment_bps, _FULL)),
+                ArchivedDisposition("not_enrolled", experiment.key),
+            )
+        )
+        for arm in experiment.arms:
+            cases.append(
+                ArchivedReplayCase(
+                    (
+                        *selection,
+                        condition(experiment.enroll_prefix, 0, experiment.enrollment_bps),
+                        condition(experiment.arm_prefix, arm.start, arm.start + arm.weight_bps),
+                    ),
+                    ArchivedDisposition("assigned", experiment.key, arm.key, arm.weight_bps),
+                )
+            )
+    return ArchivedReplayProgram(tuple(prefixes), tuple(cases), ArchivedDisposition("unallocated"))

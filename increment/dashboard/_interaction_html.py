@@ -54,6 +54,7 @@ _REASONS = {
     "history_coverage_starts_late": "original history starts too late; restore earlier records",
     "history_coverage_incomplete": "original history is not certified complete through the required date",
     "eligibility_history_unavailable": "original eligibility records are missing",
+    "enrollment_timing_unavailable": "eligibility, assignment or treatment timing could not be verified",
     "assignment_law_unavailable": "the original assignment rules are unavailable",
     "missing_outcomes": "outcomes are missing",
     "no_target": "nobody qualified for this comparison",
