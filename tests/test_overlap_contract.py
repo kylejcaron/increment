@@ -12,6 +12,7 @@ from sys import float_info
 import pytest
 from pydantic import ValidationError
 
+from increment._overlap_evidence import _LegacyOverlapCell
 from increment._overlap_moments import (
     ExactPowerBin,
     centered_from_power_bins,
@@ -22,7 +23,6 @@ from increment.errors import CodedError
 from increment.estimation.overlap import OverlapResult, analyze_overlap
 from increment.semantics.overlap import (
     OverlapCapture,
-    OverlapCell,
     OverlapEvidence,
     OverlapFactor,
     OverlapPlan,
@@ -281,7 +281,7 @@ def test_minimum_anchored_center_refuses_impossible_centered_ss(contract, m2):
         contract["evidence"]["cells"][1], n_assigned=30, n_observed=30, mean_delta=1.0, m2=m2
     )
     with pytest.raises(CodedError) as caught:
-        OverlapCell.model_validate(raw)
+        _LegacyOverlapCell.model_validate(raw)
     assert caught.value.context == {"role": "cells", "reason": "inconsistent_moments", "count": 1}
 
 
@@ -305,7 +305,7 @@ def test_minimum_anchored_center_accepts_valid_endpoints(
         mean_delta=float(delta),
         m2=float(m2),
     )
-    cell = OverlapCell.model_validate(raw)
+    cell = _LegacyOverlapCell.model_validate(raw)
     assert cell.m2 == float(m2) > 0
 
 
@@ -525,6 +525,9 @@ def test_v2_wire_checks_shape_and_complete_cell_constraints(contract):
 
 
 def test_v2_m2_feasibility_uses_exact_rounding_cells(contract):
+    defaulted = _v2_evidence(contract, [0.0, 1.0])
+    del defaulted["format"]
+    assert OverlapEvidence.model_validate(defaulted).format == 2
     for values in ([0.0, 1.0], [0.0, 1.25 * 2**-537], [0.0, 1e154]):
         raw = _v2_evidence(contract, values)
         evidence = OverlapEvidence.model_validate(raw)

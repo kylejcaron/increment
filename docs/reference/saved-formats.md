@@ -68,7 +68,8 @@ Applies to `ResultCell` and `AnalysisEnvelope`, including cells in a saved run.
 ## Overlap evidence and results
 
 `OverlapEvidence` and `OverlapResult` read formats 1 and 2. Their `to_json()`
-methods preserve the object's format; capture still defaults to format 1.
+methods preserve the object's format. New frame and warehouse captures write
+format 2; prospective draws use the same exact moments.
 The `from_json(..., expected_sha256=...)` readers require a separately saved
 SHA-256 digest. Invalid versions or mismatched digests raise
 `overlap.format.invalid`. Keep the evidence to rerun the same plan without

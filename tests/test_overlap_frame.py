@@ -13,7 +13,7 @@ import polars as pl
 import pyarrow as pa
 import pytest
 
-from increment._overlap_evidence import OverlapCell
+from increment._overlap_evidence import OverlapMomentCell
 from increment.assignment import Decision, compile_allocation
 from increment.errors import CodedError
 from increment.overlap import (
@@ -541,30 +541,43 @@ def test_centered_offset_matches_exact_rationals_under_order_and_backend(externa
     deltas = [Fraction(x) - Fraction(base) for x in values]
     center = sum(deltas) / len(deltas)
     cell = arrow.cells[1]
-    assert isinstance(cell, OverlapCell)
-    assert (cell.n_assigned, cell.anchor, cell.mean_delta, cell.m2) == (
+    assert isinstance(cell, OverlapMomentCell)
+    assert (cell.n_assigned, cell.anchor, cell.mean_fraction(), cell.m2) == (
         4,
         base,
-        float(center),
+        Fraction(base) + center,
         float(sum((d - center) ** 2 for d in deltas)),
     )
     binary = arrow.cells[5]
-    assert isinstance(binary, OverlapCell)
-    assert (binary.n_success, binary.anchor, binary.mean_delta, binary.m2) == (2, 0, 0.5, 1)
+    assert isinstance(binary, OverlapMomentCell)
+    assert (binary.n_success, binary.anchor, binary.mean_fraction(), binary.m2) == (
+        2,
+        0,
+        Fraction(1, 2),
+        1,
+    )
 
 
-def test_frame_refuses_a_signed_mean_lost_by_minimum_anchor_rounding(external):
+@pytest.mark.parametrize("values", [[-1.0, 1.0, 0.01] * 10, [-1e16, 1e16, 1.0, 0.0]])
+def test_signed_capture_retains_exact_represented_mean_and_m2(external, values):
     plan, capture, logs, _ = external
-    logs["outcomes"][0]["value"] = -1e16
-    for i, value in enumerate((1e16, 1.0, 0.0)):
+    logs["outcomes"][0]["value"] = values[0]
+    for i, value in enumerate(values[1:]):
         unit = f"cancellation-{i}"
         logs["roster"].append({**logs["roster"][0], "unit_id": unit})
         logs["decisions"].extend({**row, "unit_id": unit} for row in logs["decisions"][:2])
         logs["outcomes"].append({**logs["outcomes"][0], "unit_id": unit, "value": value})
-    with pytest.raises(CodedError) as error:
-        _capture(plan, capture, logs)
-    assert error.value.code == "overlap.numeric.range"
-    assert error.value.context["quantity"] == "mean_delta"
+    exact = [Fraction(x) for x in values]
+    mean = sum(exact) / len(exact)
+    evidence = _capture(plan, capture, logs)
+    cell = evidence.cells[1]
+    assert cell.mean_fraction() == mean
+    assert cell.m2 == float(sum((x - mean) ** 2 for x in exact))
+    assert evidence.format == 2
+    assert (
+        OverlapEvidence.from_json(evidence.to_json(), expected_sha256=evidence.evidence_sha256)
+        == evidence
+    )
 
 
 def test_nanosecond_frame_cannot_round_ambiguous_chronology(external):

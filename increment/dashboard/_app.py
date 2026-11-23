@@ -411,20 +411,39 @@ def _interaction_payload(
         fragments = interaction_tables(
             scan, metric_key=metric, theme=snapshot.config.theme, neutral=neutral
         )
-        relative = interaction_tables(
-            scan, metric_key=metric, theme=snapshot.config.theme, relative=True, neutral=neutral
+        relative = (
+            interaction_tables(
+                scan, metric_key=metric, theme=snapshot.config.theme, relative=True, neutral=neutral
+            )
+            if scan.relative_rows
+            else None
         )
         if alert_row is not None and alert_row.key.metric == metric:
             pair_id = alert_row.key.pair.pair_id
-            scale = "relative" if pair_id in relative.detected_pairs else "absolute"
+            scale = (
+                "relative"
+                if relative is not None and pair_id in relative.detected_pairs
+                else "absolute"
+            )
             alert = {"metric": metric, "pair": pair_id, "scale": scale}
         metric_packets[metric] = {
             "status": metric_status,
-            "explanation": explanation,
+            "explanation": explanation
+            + (
+                " Only absolute effects were saved. Prepare a new dashboard to include relative lift."
+                if relative is None
+                else ""
+            ),
             "overview": fragments.overview,
             "details": dict(fragments.details),
-            "relative": {"overview": relative.overview, "details": dict(relative.details)},
-            "defaultScale": "relative" if relative.has_interaction else "absolute",
+            "relative": (
+                {"overview": relative.overview, "details": dict(relative.details)}
+                if relative is not None
+                else None
+            ),
+            "defaultScale": "relative"
+            if relative is not None and relative.has_interaction
+            else "absolute",
             "absoluteLabel": f"{_label(metric)} in {fragments.absolute_unit}",
             "pairs": pairs,
         }

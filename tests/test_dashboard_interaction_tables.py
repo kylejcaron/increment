@@ -10,13 +10,14 @@ import pytest
 pytest.importorskip("coeftable")
 pytest.importorskip("marimo")
 
+from increment._overlap_evidence import _LegacyOverlapCell
 from increment.semantics.interaction_scan import (
     InteractionScan,
     PairDetail,
     ScanReason,
     ScanRow,
 )
-from increment.semantics.overlap import CellId, OverlapCell
+from increment.semantics.overlap import CellId
 from tests.test_interaction_scan_contract import (
     SAVE,
     declared_inventory,
@@ -31,8 +32,8 @@ _NAME = "<script>same & name</script>"
 _CELLS: tuple[CellId, ...] = ("00", "10", "01", "11")
 
 
-def _binary_cell(cell: CellId, n: int, k: int | None) -> OverlapCell:
-    return OverlapCell(
+def _binary_cell(cell: CellId, n: int, k: int | None) -> _LegacyOverlapCell:
+    return _LegacyOverlapCell(
         metric="save",
         cell=cell,
         n_assigned=n,
@@ -64,7 +65,7 @@ def _scan() -> InteractionScan:
                 _binary_cell(cell, 10_000, k)
                 for cell, k in zip(_CELLS, (3_100, 3_400, 3_000, 2_800), strict=True)
             ),
-            OverlapCell(
+            _LegacyOverlapCell(
                 metric="revenue",
                 cell="00",
                 n_assigned=2,
@@ -197,7 +198,7 @@ def _assignment_rows(markup: str) -> list[tuple[str, ...]]:
     ]
 
 
-def _interaction_packets(scan: InteractionScan, *, neutral: bool = False):
+def _interaction_packets(scan: InteractionScan, *, neutral: bool = False, saved: bool = False):
     from dataclasses import replace
 
     from increment.dashboard import dashboard_html
@@ -222,7 +223,7 @@ def _interaction_packets(scan: InteractionScan, *, neutral: bool = False):
             if group.metric in names
         ),
         primary_metric="save",
-        interactions=retain_relative_rows(scan),
+        interactions=scan if saved else retain_relative_rows(scan),
     )
     page = dashboard_html(experiment_for(snapshot), snapshot=snapshot)
     return _page_payload(page)["interactions"]
@@ -287,6 +288,15 @@ def test_stored_rate_numbers_and_absence_are_visible_in_both_levels(_scan):
     )
     assert re.search(r">0 pp</span>", point_only)
     assert "<svg " in point_only and "<polygon" not in point_only
+
+
+def test_legacy_saved_scan_keeps_absolute_estimates_without_saved_relative_rows(_scan):
+    legacy = InteractionScan.model_validate_json(_scan.model_dump_json(exclude={"relative_rows"}))
+    packet = _interaction_packets(legacy, saved=True)["metrics"]["save"]
+    pair = legacy.details[0].candidate.key.pair_id
+    comparison = _accessible_numbers(packet["details"][pair])
+    assert "−5 pp of save" in comparison
+    assert "−7.56 pp of save" in comparison and "−2.44 pp of save" in comparison
 
 
 def test_relative_pair_shows_its_own_lifts_and_supported_metric_direction(_scan):

@@ -1265,7 +1265,7 @@ button.metric-select { cursor: pointer; }
   }
 
   function interactionView(packet) {
-    return (interactionScale || packet?.defaultScale) === 'relative' ? packet?.relative : packet;
+    return packet?.relative && (interactionScale || packet.defaultScale) === 'relative' ? packet.relative : packet;
   }
 
   function renderInteractionDetail(packet, moveFocus = false) {
@@ -1294,6 +1294,8 @@ button.metric-select { cursor: pointer; }
       interactionFocusPair = null;
     }
     const packet = own(scan?.metrics, interactionMetric);
+    const relativeAvailable = Boolean(packet?.relative);
+    if (!relativeAvailable && interactionScale === 'relative') interactionScale = 'absolute';
     const view = interactionView(packet);
     const controls = $('interaction-controls');
     const metric = $('interaction-metric');
@@ -1305,11 +1307,15 @@ button.metric-select { cursor: pointer; }
       ...(packet?.pairs || []).map((option) => el('option', { value: option.id, text: option.label })));
     pair.disabled = !packet?.pairs?.length;
     const scale = $('interaction-scale');
+    const relativeOption = el('option', {
+      value: 'relative', text: relativeAvailable ? '% lift vs. control' : '% lift vs. control (not saved)',
+    });
+    relativeOption.disabled = !relativeAvailable;
     scale.replaceChildren(...(packet ? [
-      el('option', { value: 'relative', text: '% lift vs. control' }),
+      relativeOption,
       el('option', { value: 'absolute', text: packet.absoluteLabel }),
     ] : []));
-    scale.value = interactionScale || packet?.defaultScale || 'absolute';
+    scale.value = relativeAvailable ? interactionScale || packet.defaultScale || 'absolute' : 'absolute';
     $('interaction-status').textContent = packet?.status || scan?.status || 'Overlapping experiments were not checked for this snapshot.';
     $('interaction-overview').hidden = !view?.overview;
     mountNative($('interaction-overview'), view?.overview || '');

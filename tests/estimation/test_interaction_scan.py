@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 from scipy.stats import t
 
+from increment._overlap_evidence import _LegacyOverlapCell
 from increment.estimation.interaction_scan import evaluate_interaction_scan
 from increment.estimation.overlap import analyze_overlap
 from increment.semantics.interaction_scan import (
@@ -28,7 +29,6 @@ from increment.semantics.interaction_scan import (
 )
 from increment.semantics.overlap import (
     CellId,
-    OverlapCell,
     OverlapClaim,
     OverlapEvidence,
     OverlapFactor,
@@ -60,7 +60,7 @@ def _bernoulli_moments(n: int, successes: int) -> tuple[float | None, float | No
 
 def _binary_cells(counts, successes):
     return tuple(
-        OverlapCell(
+        _LegacyOverlapCell(
             metric="orders",
             cell=cell,
             n_assigned=n,
@@ -79,7 +79,7 @@ def _binary_cells(counts, successes):
 
 def _mean_cells(anchors, deltas, sums_sq):
     return tuple(
-        OverlapCell(
+        _LegacyOverlapCell(
             metric="orders",
             cell=cell,
             n_assigned=40,

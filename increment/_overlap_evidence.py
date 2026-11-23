@@ -75,7 +75,7 @@ GATE_KEYS = tuple((a, b) for a in GATE_DISPOSITIONS for b in GATE_DISPOSITIONS)
 DELIVERY_KEYS = tuple(
     (cell, factor) for cell in (*CELL_IDS, "outside_target") for factor in FACTOR_IDS
 )
-OVERLAP_FORMAT = 1
+OVERLAP_FORMAT = 2
 MAX_EXACT_INTEGER = 2**53 - 1  # The canonical JSON integer range.
 
 
@@ -377,9 +377,6 @@ class _LegacyOverlapCell(OverlapModel):
         return Fraction(self.anchor) + Fraction(self.mean_delta)
 
 
-OverlapCell = _LegacyOverlapCell
-
-
 class OverlapResidualSum(OverlapModel):
     """Canonical nonnegative dyadic sum of minimum-centered observations."""
 
@@ -418,11 +415,10 @@ class OverlapResidualSum(OverlapModel):
         return cls(coefficient=str(value >> shift), exponent=shift - 1074)
 
 
-class OverlapMomentCell(OverlapModel):
-    """Observations with an exact first residual sum and rounded centered SS."""
+class _CellMoments(OverlapModel):
+    """Shared exact first residual sum and rounded centered-SS validation."""
 
     metric: Identity
-    cell: CellId
     n_assigned: Count
     n_observed: Count
     n_missing: Count
@@ -467,6 +463,12 @@ class OverlapMomentCell(OverlapModel):
         if delta and not _exact_feasible_centered_ss(n, delta, m2):
             self._invalid_field("m2", "inconsistent_moments")
         return self
+
+
+class OverlapMomentCell(_CellMoments):
+    """Exact observations and moments for one binary-assignment cell."""
+
+    cell: CellId
 
 
 def _exact_feasible_centered_ss(n: int, delta: Fraction, m2: float) -> bool:
@@ -534,7 +536,7 @@ def _feasible_centered_ss(n: int, delta: float, m2: float) -> bool:
     return lower * (1 - slack) <= ratio <= upper * (1 + slack)
 
 
-def overlap_binary_moments(n_observed: int, n_success: int) -> tuple[float, float, float]:
+def _legacy_overlap_binary_moments(n_observed: int, n_success: int) -> tuple[float, float, float]:
     """Return the minimum anchor, mean residual, and M2 for a complete binary cell."""
     if n_observed <= 0 or not 0 <= n_success <= n_observed:
         refuse(EVIDENCE_INVALID, role="cells", reason="invalid_success_count", count=1)

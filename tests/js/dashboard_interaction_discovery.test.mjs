@@ -113,7 +113,7 @@ test("absolute-only alert opens absolute evidence and clears for the triggered v
 
 const retentionDetail = "Search tips: retention alongside concurrent assignment";
 
-function refreshInteractionPage(changeScan = () => {}) {
+function refreshInteractionPage(changeScan = () => {}, selectedScale = "absolute") {
   const configure = (payload) => {
     payload.metrics.push({ key: "retention", label: "Retention", role: "secondary" });
     payload.exploratory = { available: [{ key: "pace", label: "Pace" }], selected: [] };
@@ -165,7 +165,7 @@ function refreshInteractionPage(changeScan = () => {}) {
     pair.value = "tips-v2";
     pair.dispatch("change");
     const scale = get("interaction-scale");
-    scale.value = "absolute";
+    scale.value = selectedScale;
     scale.dispatch("change");
     const heading = get("interaction-detail-heading");
     heading.focus();
@@ -220,6 +220,21 @@ test("live refresh clears a missing pair without clearing its still-eligible met
   assert.equal(get("interaction-pair").value, "");
   assert.equal(get("interaction-detail").hidden, true);
   assert.notEqual(dashboard.document.activeElement?.id, "interaction-detail-heading");
+});
+
+test("relative selection falls back to saved absolute effects after a legacy refresh", () => {
+  const dashboard = refreshInteractionPage((scan) => {
+    for (const packet of Object.values(scan.metrics)) {
+      delete packet.relative;
+      packet.defaultScale = "absolute";
+    }
+  }, "relative");
+  const get = (id) => dashboard.document.getElementById(id);
+  const scale = get("interaction-scale");
+  assert.equal(scale.value, "absolute");
+  assert.equal([...scale.children].find((option) => option.getAttribute("value") === "relative").disabled, true);
+  assert.equal(get("interaction-pair").value, "tips-v2");
+  assert.equal(get("interaction-detail-body").innerHTML, retentionDetail);
 });
 
 test("Health links open only the affected visible comparison", () => {
