@@ -85,7 +85,9 @@ def _text(value: object) -> TypeGuard[str]:
 
 
 def _aware(value: object) -> TypeGuard[datetime]:
-    return isinstance(value, datetime) and value.utcoffset() is not None
+    return (
+        isinstance(value, datetime) and value.tzinfo is not None and value.utcoffset() is not None
+    )
 
 
 def _validate_model(model: PredictionProvenance) -> datetime:

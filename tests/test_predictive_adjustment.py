@@ -4,6 +4,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
+import pandas as pd
 import polars as pl
 import pytest
 
@@ -150,3 +151,10 @@ def test_repeated_assigned_units_are_not_joined_twice():
     with pytest.raises(CodedError) as exc:
         _attach(frame, _predictions())
     assert exc.value.code == "adjustment.predictions.duplicate_assignment"
+
+
+def test_missing_pandas_assignment_time_has_a_coded_refusal():
+    frame = pd.DataFrame({"uid": [_IDS[0]], "assigned": pd.Series([pd.NaT])})
+    with pytest.raises(CodedError) as exc:
+        _attach(frame, _predictions()[:1])
+    assert exc.value.code == "adjustment.predictions.invalid_assignment"
