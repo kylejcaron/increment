@@ -1167,7 +1167,6 @@ layer = "core"
 depends_on = [
   "increment.errors",
   "increment.estimation._fixed_horizon",
-  "increment.estimation.armstats",
 ]
 
 [[modules]]

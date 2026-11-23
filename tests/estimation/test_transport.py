@@ -89,3 +89,26 @@ def test_mixed_assignment_probabilities_in_one_stratum_are_not_silently_pooled()
         transport_effect(source, _TARGET, design=_DESIGN)
     assert exc.value.code == "estimation.transport.propensity_mismatch"
     assert exc.value.context["stratum"] == "a"
+
+
+def test_a_distant_control_level_does_not_erase_treatment_variation():
+    source = [
+        SourceUnit("c1", "a", False, 1e16),
+        SourceUnit("c2", "a", False, 1e16),
+        SourceUnit("t1", "a", True, 0.0),
+        SourceUnit("t2", "a", True, 1.0),
+    ]
+    result = transport_effect(source, [TargetUnit("x", "a"), TargetUnit("y", "a")], design=_DESIGN)
+    assert result.source_variance == pytest.approx(0.25)
+    assert result.standard_error == pytest.approx(0.5)
+
+
+def test_target_variance_does_not_underflow_before_combining_strata():
+    source = [
+        replace(row, outcome=1e-160 if row.stratum == "a" and row.treated else 0.0)
+        for row in _source()
+    ]
+    target = [replace(row, stratum="a" if i < 50 else "b") for i, row in enumerate(_TARGET)]
+    result = transport_effect(source, target, design=_DESIGN)
+    assert result.target_variance > 0.0
+    assert result.standard_error == pytest.approx(5.0251890763e-162, abs=0, rel=1e-10)

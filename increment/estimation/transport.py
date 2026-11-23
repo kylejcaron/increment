@@ -5,12 +5,12 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
-from math import fsum, isfinite, sqrt
+from fractions import Fraction
+from math import fsum, hypot, isfinite, sqrt
 from typing import Literal
 
 from increment.errors import InvalidRequestError, raiser, refusals
 from increment.estimation._fixed_horizon import _joint_additive_bounds
-from increment.estimation.armstats import IndependentMeanComponent
 
 _REFUSALS = refusals(
     InvalidRequestError,
@@ -153,19 +153,33 @@ def _target_counts(
     return counts
 
 
+def _mean_and_error(values: list[float]) -> tuple[Fraction, float]:
+    n = len(values)
+    center = values[0]
+    shift = fsum((value - center) / n for value in values)
+    mean = Fraction(center) + Fraction(shift)
+    scale = max(abs((value - center) - shift) for value in values)
+    if scale == 0.0:
+        return mean, 0.0
+    ss = fsum((((value - center) - shift) / scale) ** 2 for value in values)
+    return mean, scale * sqrt(ss / n) / sqrt(n - 1)
+
+
 def _contrast(control: list[float], treatment: list[float], weight: float) -> tuple[float, float]:
-    center = control[0]
     try:
-        shifts_c = [value - center for value in control]
-        shifts_t = [value - center for value in treatment]
-        c = IndependentMeanComponent.from_values("control", shifts_c, coefficient=weight)
-        t = IndependentMeanComponent.from_values("treatment", shifts_t, coefficient=weight)
-        effect, variance = t.mean - c.mean, fsum((c.variance, t.variance))
+        c, error_c = _mean_and_error(control)
+        t, error_t = _mean_and_error(treatment)
+        effect = float(t - c)
     except (OverflowError, ValueError):
         _raise("estimation.transport.numeric_range")
-    if not isfinite(effect):
+    return effect, hypot(weight * error_c, weight * error_t)
+
+
+def _variance(root: float) -> float:
+    variance = root * root
+    if not isfinite(variance) or (variance == 0.0 and root != 0.0):
         _raise("estimation.transport.numeric_range")
-    return effect, variance
+    return variance
 
 
 def _stratum_estimates(
@@ -175,7 +189,7 @@ def _stratum_estimates(
     n_target: int,
 ) -> tuple[tuple[TransportStratum, ...], float]:
     rows: list[TransportStratum] = []
-    source_variances = []
+    source_errors = []
     for name, (control, treatment) in groups.items():
         n_target_stratum = counts[name]
         nc, nt = len(control), len(treatment)
@@ -188,11 +202,11 @@ def _stratum_estimates(
             if min(nc, nt) < 2:
                 _raise("estimation.transport.too_few_units", stratum=name, control=nc, treatment=nt)
             weight = n_target_stratum / n_target
-            estimate, variance = _contrast(control, treatment, weight)
+            estimate, error = _contrast(control, treatment, weight)
             contribution = weight * estimate
-            source_variances.append(variance)
+            source_errors.append(error)
         rows.append(TransportStratum(name, nc, nt, n_target_stratum, estimate, contribution))
-    return tuple(rows), fsum(source_variances)
+    return tuple(rows), hypot(*source_errors)
 
 
 def transport_effect(
@@ -228,18 +242,18 @@ def transport_effect(
     groups, source_ids = _assignments(source, probabilities)
     counts = _target_counts(target, probabilities, source_ids)
     try:
-        rows, source_var = _stratum_estimates(groups, probabilities, counts, n)
+        rows, source_error = _stratum_estimates(groups, probabilities, counts, n)
         estimate = fsum(r.contribution for r in rows if r.contribution is not None)
-        denominator = sqrt(n) * sqrt(n - 1)
-        target_var = fsum(
-            ((r.effect - estimate) / denominator) ** 2 * r.target_count
-            for r in rows
-            if r.effect is not None
+        target_error = hypot(
+            *(
+                (r.effect - estimate) * (sqrt(r.target_count / n) / sqrt(n - 1))
+                for r in rows
+                if r.effect is not None
+            )
         )
-        se = sqrt(fsum((source_var, target_var)))
+        source_var, target_var = _variance(source_error), _variance(target_error)
+        se = hypot(source_error, target_error)
     except OverflowError:
-        _raise("estimation.transport.numeric_range")
-    if not isfinite(se):
         _raise("estimation.transport.numeric_range")
     lower, upper = _joint_additive_bounds(estimate, se, alpha, "two-sided", None)
     return TransportedEffect(
