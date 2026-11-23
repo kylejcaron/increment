@@ -7,7 +7,7 @@ from collections import Counter
 from collections.abc import Callable, Iterable
 from datetime import datetime
 from functools import reduce
-from math import isfinite
+from math import isfinite, ulp
 from operator import or_
 from typing import TYPE_CHECKING, Any, NoReturn, cast
 
@@ -139,8 +139,12 @@ def _rows(
         scope = nw.col("target")
         predicate &= scope.is_null() | scope.is_in(("", plan.a.target, plan.b.target))
     elif role == "deliveries":
-        scope = nw.col("experiment")
-        predicate &= scope.is_null() | scope.is_in(("", plan.a.experiment, plan.b.experiment))
+        experiment, target = nw.col("experiment"), nw.col("target")
+        predicate &= (
+            experiment.is_null()
+            | experiment.is_in(("", plan.a.experiment, plan.b.experiment))
+            | target.is_in((plan.a.target, plan.b.target))
+        )
     elif role == "outcomes":
         scope = nw.col("metric")
         predicate &= scope.is_null() | scope.is_in(("", *(metric.name for metric in plan.metrics)))
@@ -366,6 +370,7 @@ def _delivery_counts(
         ),
     )
     factors = {plan.a.experiment: ("A", plan.a), plan.b.experiment: ("B", plan.b)}
+    by_target = {factor.target: (side, factor) for side, factor in factors.values()}
     matching: Counter[tuple[DeliveryCellId, str]] = Counter()
     inconsistent: Counter[tuple[DeliveryCellId, str]] = Counter()
     delivered: Counter[tuple[DeliveryCellId, str]] = Counter()
@@ -374,11 +379,12 @@ def _delivery_counts(
         if event["delivered_at"] >= plan.end:
             continue
         unit = event["unit_id"]
-        side, factor = factors[event["experiment"]]
+        side, factor = by_target.get(event["target"]) or factors[event["experiment"]]
         decision = decisions.get((unit, factor.target))
         matches = (
             decision is not None
-            and _disposition(decision, factor) == "assigned"
+            and decision["status"] == "assigned"
+            and event["experiment"] == decision["selected_experiment"]
             and event["target"] == factor.target
             and event["revision"] == factor.revision
             and event["delivered_arm"] == decision["arm"]
@@ -428,6 +434,10 @@ def _centered(values: list[float], metric: str) -> tuple[float, float, float]:
     delta = total / divisor
     if not delta or not isfinite(anchor + delta):
         _numeric_range(metric, "mean_delta")
+    if anchor < 0 < maximum:
+        direct_mean = (n * base + total) / divisor
+        if abs(anchor + delta - direct_mean) > 4 * ulp(direct_mean):
+            _numeric_range(metric, "mean_delta")
     try:
         m2 = sum((n * residual - total) ** 2 for residual in deltas) / (divisor**2)
     except OverflowError:

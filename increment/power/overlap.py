@@ -106,6 +106,7 @@ class OverlapPowerResult(OverlapModel):
     claims: Ordered[tuple[OverlapPowerClaim, ...]]
     joint_criteria_met_count: Count
     joint_criteria_met_rate: FiniteFloat
+    joint_criteria_requested: bool | None = None
     model: Literal["iid_paired_empirical"] = "iid_paired_empirical"
     assumptions: tuple[str, ...] = (
         "Independent target entrants and the registered assignment probabilities",
@@ -508,9 +509,11 @@ def evaluate_overlap_scenario(
     draws = scenario.draws(replications=replications, seed=seed)
     tallies = _claim_tallies(scenario)
     joint_count = 0
+    joint_requested = False
     for draw in draws:
         rows, joint = evaluate(draw)
         joint_count += joint == "criteria_met"
+        joint_requested |= joint != "not_requested"
         pending = set(tallies)
         for row in rows:
             key = (row.metric, row.contrast)
@@ -534,4 +537,5 @@ def evaluate_overlap_scenario(
         claims=tuple(tally.summarize(replications) for tally in tallies.values()),
         joint_criteria_met_count=joint_count,
         joint_criteria_met_rate=joint_count / replications,
+        joint_criteria_requested=joint_requested,
     )

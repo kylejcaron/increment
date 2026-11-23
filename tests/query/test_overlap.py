@@ -13,7 +13,7 @@ import sqlglot
 from sqlglot import exp
 
 from increment.errors import CodedError
-from increment.query.overlap import bind_overlap_warehouse, capture_overlap_warehouse
+from increment.query.overlap import _cell_moments, bind_overlap_warehouse, capture_overlap_warehouse
 from increment.semantics.overlap import OverlapCapture, OverlapPlan
 from tests._unit_boundary import backend_fixture
 
@@ -191,6 +191,10 @@ def test_common_entry_duckdb_fixture(warehouse):
              'on', TIMESTAMPTZ '2026-01-01 00:00:04+00'),
             ('common-entry-v1', 'a2', '001', 'target-a', 'experiment-a', 'rev-a',
              'on', TIMESTAMPTZ '2026-01-01 00:00:04+00'),
+            ('common-entry-v1', 'a3', '001', 'target-a', 'unregistered', 'rev-a',
+             'off', TIMESTAMPTZ '2026-01-01 00:00:04+00'),
+            ('common-entry-v1', 'z1', '001', 'elsewhere', 'unregistered', 'rev-a',
+             'off', TIMESTAMPTZ '2026-01-01 00:00:04+00'),
             ('common-entry-v1', 'b1', '001', 'target-b', 'experiment-b', 'wrong-revision',
              'off', TIMESTAMPTZ '2026-01-01 00:00:04+00'),
             ('common-entry-v1', 'b2', 'x', 'target-b', 'experiment-b', 'rev-b',
@@ -203,9 +207,29 @@ def test_common_entry_duckdb_fixture(warehouse):
     assert evidence.gate_counts == tuple(expected["gate_counts"])
     assert [cell.model_dump() for cell in evidence.cells] == expected["cells"]
     deliveries = [row.model_dump() for row in evidence.delivery_counts]
-    expected["delivery_counts"][2].update(n_without_delivery=0, n_matching=2)
+    expected["delivery_counts"][2].update(n_without_delivery=0, n_matching=2, n_inconsistent=1)
     expected["delivery_counts"][3].update(n_without_delivery=0, n_inconsistent=1)
     assert deliveries == expected["delivery_counts"]
+
+
+def test_mean_cell_moments_do_not_depend_on_warehouse_row_order(warehouse):
+    backend, *_ = warehouse
+    values = [0.0, 1.0, 1e16, 2.0]
+
+    def moments(rows):
+        relation = ibis.memtable(
+            {
+                "metric": ["amount"] * len(rows),
+                "cell": ["00"] * len(rows),
+                "mean_value": rows,
+                "observed": [True] * len(rows),
+                "pending": [False] * len(rows),
+                "success": [False] * len(rows),
+            }
+        )
+        return backend.to_pyarrow(_cell_moments(relation)).to_pylist()[0]
+
+    assert moments(values) == moments(values[::-1])
 
 
 def test_delivery_at_or_after_window_end_does_not_count(warehouse):
@@ -456,6 +480,7 @@ def test_query_egress_is_aggregate_only(warehouse, monkeypatch):
                 "anchor",
                 "spread",
                 "mean_delta",
+                "signed_mean",
                 "m2",
                 *(f"version_{role}" for role in _SCHEMAS),
                 *(f"violation_{i}" for i in range(35)),

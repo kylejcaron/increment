@@ -15,6 +15,7 @@ import pytest
 
 from calibration.overlap_campaign import QualificationTruth
 from increment.errors import CodedError
+from increment.overlap import simulate_overlap
 from increment.power.overlap import prepare_overlap_scenario
 from increment.semantics.overlap import CellId, OverlapPlan
 from tests.oracles.overlap_design import (
@@ -140,6 +141,23 @@ def test_zero_support_is_in_denominator(plan, outcomes):
     assert all(
         cell.n_observed == 0 and cell.anchor is None for draw in draws for cell in draw.cells
     )
+
+
+def test_joint_launch_simulation_distinguishes_unrequested_from_never_cleared(plan, outcomes):
+    interaction = plan.claims[0].model_copy(
+        update={"contrast": "interaction", "alternative": "difference"}
+    )
+    scan = simulate_overlap(
+        plan.model_copy(update={"claims": (interaction,)}),
+        n_target=0,
+        cell_outcomes=outcomes,
+        replications=1,
+        seed=718,
+    )
+    launch = simulate_overlap(plan, n_target=0, cell_outcomes=outcomes, replications=1, seed=718)
+    assert scan.joint_criteria_requested is False
+    assert launch.joint_criteria_requested is True
+    assert launch.joint_criteria_met_rate == 0.0
 
 
 def test_planned_se_at_matched_counts(plan, outcomes):

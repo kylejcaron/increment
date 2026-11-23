@@ -16,6 +16,16 @@ Use the returned receipt as `capture` and pass the same four qualified tables to
 
 Delivery summaries count only events in the fixed outcome window: at or after its start and strictly before its end. Capture still rejects events before the start or after the declared cutoff.
 
+A delivery on a registered target must agree with the recorded first decision,
+even if the event names a different experiment. Capture keeps contradictory
+events in the delivery diagnostics without changing the assigned groups.
+
 ## Work done by the warehouse
 
 Binding and capture both scan the study inputs. DuckDB hashes each projected row, sorts hashes within 4,096 possible buckets, and hashes those bucket summaries in order. Only the four final feed digests leave the database. Capture also checks key uniqueness and joins the roster with each first decision. It counts delivery events per unit before joining assignments and uses two centered passes for complete additive outcomes; binary outcomes use exact counts. Data transfer is bounded by one summary row, ten delivery groups, and four cell rows per declared metric, regardless of how many units were enrolled. On a data validation failure, no delivery groups or cells leave DuckDB.
+
+Floating-point summaries now use a stable reduction order. A saved format-1
+receipt still replays at its original precision. For corrected results,
+recapture from the original tables with the same plan and cutoff. If the
+minimum and its rounded offset cannot preserve a signed mean, capture
+refuses with `overlap.numeric.range` rather than reporting a misleading zero.
