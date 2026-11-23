@@ -13,6 +13,7 @@ import polars as pl
 import pyarrow as pa
 import pytest
 
+from increment._overlap_evidence import OverlapCell
 from increment.assignment import Decision, compile_allocation
 from increment.errors import CodedError
 from increment.overlap import (
@@ -540,6 +541,7 @@ def test_centered_offset_matches_exact_rationals_under_order_and_backend(externa
     deltas = [Fraction(x) - Fraction(base) for x in values]
     center = sum(deltas) / len(deltas)
     cell = arrow.cells[1]
+    assert isinstance(cell, OverlapCell)
     assert (cell.n_assigned, cell.anchor, cell.mean_delta, cell.m2) == (
         4,
         base,
@@ -547,6 +549,7 @@ def test_centered_offset_matches_exact_rationals_under_order_and_backend(externa
         float(sum((d - center) ** 2 for d in deltas)),
     )
     binary = arrow.cells[5]
+    assert isinstance(binary, OverlapCell)
     assert (binary.n_success, binary.anchor, binary.mean_delta, binary.m2) == (2, 0, 0.5, 1)
 
 

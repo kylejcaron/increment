@@ -26,9 +26,13 @@ from increment._overlap_evidence import (
     Identity,
     Instant,
     Ordered,
+    OverlapCells,
+    OverlapCellValue,
     OverlapIngress,
     OverlapModel,
+    OverlapMomentCell,
     Sha256,
+    exact_overlap_binary_moments,
     overlap_binary_moments,
     overlap_digest,
     overlap_wire_payload,
@@ -370,15 +374,15 @@ class OverlapEvidence(OverlapModel):
     All counters fit the exact canonical JSON integer domain (0 to ``2**53 - 1``).
     """
 
+    format: StrictInt = OVERLAP_FORMAT
     plan: OverlapPlan
     capture: OverlapCapture
     eligibility_counts: Ordered[tuple[Count, Count, Count, Count]]
     gate_counts: Ordered[tuple[Count, ...]]
     delivery_counts: Ordered[tuple[OverlapDeliveryCount, ...]]
-    cells: Ordered[tuple[OverlapCell, ...]]
+    cells: OverlapCells
     ingress: OverlapIngress
     replay_status: Literal["not_certified"] = "not_certified"
-    format: StrictInt = OVERLAP_FORMAT
 
     @classmethod
     def _invalid_field(cls, field: str, reason: str) -> NoReturn:
@@ -403,18 +407,23 @@ class OverlapEvidence(OverlapModel):
                 self._invalid_field("deliveries", "delivery_count_mismatch")
 
     @staticmethod
-    def _check_binary(cell: OverlapCell) -> None:
+    def _check_binary(cell: OverlapCellValue) -> None:
         success = cell.n_success
         if success is None:
             refuse(EVIDENCE_INVALID, role="cells", reason="missing_success_count", count=1)
         if cell.anchor is None:
             return
-        observed = (cell.anchor, cell.mean_delta, cell.m2)
-        if observed != overlap_binary_moments(cell.n_observed, success):
+        if isinstance(cell, OverlapMomentCell):
+            observed = (cell.anchor, cell.residual_sum, cell.m2)
+            expected = exact_overlap_binary_moments(cell.n_observed, success)
+        else:
+            observed = (cell.anchor, cell.mean_delta, cell.m2)
+            expected = overlap_binary_moments(cell.n_observed, success)
+        if observed != expected:
             refuse(EVIDENCE_INVALID, role="cells", reason="binary_moments_mismatch", count=1)
 
     def _validate_overlap(self) -> Self:
-        if self.format != OVERLAP_FORMAT:
+        if self.format not in (1, 2):
             refuse(FORMAT_INVALID, field="format", reason="unsupported_version")
         self.capture.validate_for(self.plan)
         both = self.eligibility_counts[3]
@@ -448,7 +457,7 @@ class OverlapEvidence(OverlapModel):
         return overlap_digest("evidence", self.model_dump(mode="json"))
 
     def to_json(self) -> str:
-        """Return the exact format-1 evidence document, including its digest."""
+        """Return the exact versioned evidence document, including its digest."""
         body = self.model_dump(mode="json")
         digest = overlap_digest("evidence", body)
         return canonical_json_bytes({**body, "evidence_sha256": digest}).decode("utf-8")

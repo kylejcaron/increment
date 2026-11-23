@@ -18,6 +18,7 @@ from increment.estimation.interaction_scan import _relative_interaction_rows
 from increment.semantics.interaction_scan import SCAN_CONTRASTS
 
 if TYPE_CHECKING:
+    from increment._overlap_evidence import OverlapCellValue
     from increment.dashboard._native import InteractionTone
     from increment.dashboard._theme import DashboardTheme
     from increment.semantics.interaction_scan import (
@@ -28,7 +29,7 @@ if TYPE_CHECKING:
         ScanRow,
         ScanScope,
     )
-    from increment.semantics.overlap import CellId, OverlapCell, OverlapMetric
+    from increment.semantics.overlap import CellId, OverlapMetric
 
 _CELLS: tuple[CellId, ...] = ("00", "10", "01", "11")
 _SWAPPED: tuple[CellId, ...] = ("00", "01", "10", "11")
@@ -383,11 +384,10 @@ def _assignment_table(
     )
 
 
-def _observed_value(cell: OverlapCell | None, *, binary: bool) -> str:
+def _observed_value(cell: OverlapCellValue | None, *, binary: bool) -> str:
     if cell is not None:
         if binary and cell.n_success is not None:
             return f"{cell.n_success:,}"
-        if not binary and cell.anchor is not None and cell.mean_delta is not None:
-            # Decode the captured mean from its stored origin and offset.
-            return _number(cell.anchor + cell.mean_delta)
+        if not binary and cell.anchor is not None:
+            return _number(float(cell.mean_fraction()))
     return "—"

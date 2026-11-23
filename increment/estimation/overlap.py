@@ -19,7 +19,7 @@ from increment._overlap_evidence import (
     Count,
     Identity,
     Ordered,
-    OverlapCell,
+    OverlapCells,
     OverlapDeliveryCount,
     OverlapIngress,
     OverlapModel,
@@ -27,6 +27,7 @@ from increment._overlap_evidence import (
     overlap_digest,
     overlap_wire_payload,
 )
+from increment._overlap_evidence import OverlapCellValue as OverlapCell
 from increment._overlap_refusals import EVIDENCE_INVALID, FORMAT_INVALID, NUMERIC_RANGE
 from increment.errors import CodedError, refuse
 from increment.estimation._tails import student_t_isf, two_sided_critical_value, wald_bounds
@@ -69,18 +70,6 @@ type _Weights = tuple[_Finite, _Finite, _Finite, _Finite]
 type _Exact = int | Fraction
 type _ExactWeights = tuple[_Exact, _Exact, _Exact, _Exact]
 
-# In each pair the first cell is subtracted from the second. The interaction
-# takes the difference of the two A simple effects, in the full difference scale.
-_PAIRS = (
-    ((0, 1), (2, 3)),
-    ((0, 2), (1, 3)),
-    ((0, 1),),
-    ((2, 3),),
-    ((0, 2),),
-    ((1, 3),),
-    ((0, 3),),
-    ((1, 0), (2, 3)),
-)
 _NO_POINT = frozenset(("no_target", "pending_outcomes", "missing_outcomes", "empty_cell"))
 _NO_VARIANCE = frozenset(("singleton_cell", "zero_cell_variance"))
 _SPARSE = frozenset(("small_cell", "sparse_binary_events"))
@@ -201,45 +190,13 @@ def _rounded(value: Fraction, *, metric: str, quantity: str) -> float:
     return rounded
 
 
-def _point(
-    cells: tuple[OverlapCell, ...],
-    weights: _Weights,
-    exact_weights: _ExactWeights,
-    pairs: tuple[tuple[int, int], ...],
-    *,
-    metric: str,
-) -> float:
-    # Keep anchors and residuals separate so a rounded cell mean cannot erase
-    # an effect. Exact arithmetic resolves ill-conditioned cancellations and
-    # range edges where a pair difference need not itself be representable.
-    terms: list[float] = []
-    exact_terms: list[tuple[int, float, float]] = []
-    for lo, hi in pairs:
-        x, y = cells[lo], cells[hi]
-        assert x.anchor is not None and y.anchor is not None
-        assert x.mean_delta is not None and y.mean_delta is not None
-        exact_terms.extend(((hi, x.anchor, y.anchor), (hi, x.mean_delta, y.mean_delta)))
-    safe = True
-    for hi, x, y in exact_terms:
-        if x != y:
-            term = weights[hi] * (y - x)
-            if not math.isfinite(term) or abs(term) < sys.float_info.min:
-                safe = False
-                break
-            terms.append(term)
-    if safe:
-        try:
-            total = math.fsum(terms)
-        except OverflowError:
-            pass
-        else:
-            if not terms or (
-                abs(total) >= sys.float_info.min
-                and max(map(abs, terms)) <= 32 * abs(total) < sys.float_info.max
-            ):
-                return total
+def _point(cells: tuple[OverlapCell, ...], exact_weights: _ExactWeights, *, metric: str) -> float:
     exact = sum(
-        (exact_weights[hi] * (Fraction(y) - Fraction(x)) for hi, x, y in exact_terms),
+        (
+            weight * cell.mean_fraction()
+            for weight, cell in zip(exact_weights, cells, strict=True)
+            if weight
+        ),
         Fraction(0),
     )
     return _rounded(exact, metric=metric, quantity="estimate")
@@ -335,7 +292,7 @@ def _row(
     decision: _Decision | None = None
     boundary = _raw_boundary(metric, claim) if claim else None
     if availability != "unavailable":
-        estimate = _point(cells, weights, exact_weights, _PAIRS[index], metric=metric.name)
+        estimate = _point(cells, exact_weights, metric=metric.name)
     if availability in ("descriptive", "fitted_small", "decided"):
         se, df = _welch(weights, cells)
     if claim is not None and se is not None:
@@ -478,7 +435,7 @@ class OverlapResult(OverlapModel):
     eligibility_counts: Ordered[tuple[Count, Count, Count, Count]]
     gate_counts: Ordered[tuple[Count, ...]]
     delivery_counts: Ordered[tuple[OverlapDeliveryCount, ...]]
-    cells: Ordered[tuple[OverlapCell, ...]]
+    cells: OverlapCells
     cell_order: Ordered[tuple[CellId, ...]] = CELL_IDS
     contrast_order: Ordered[tuple[ContrastId, ...]] = CONTRAST_IDS
     family_members: Ordered[tuple[OverlapClaim, ...]]
@@ -499,9 +456,10 @@ class OverlapResult(OverlapModel):
         return self.gate_counts[0]
 
     def _validate_overlap(self) -> Self:
-        if self.format != OVERLAP_FORMAT:
+        if self.format not in (1, 2):
             self._invalid_field("format", "unsupported_version")
         evidence = OverlapEvidence(
+            format=self.format,
             plan=self.plan,
             capture=self.capture,
             ingress=self.ingress,
@@ -645,7 +603,7 @@ class OverlapResult(OverlapModel):
         return overlap_digest("result", self.model_dump(mode="json"))
 
     def to_json(self) -> str:
-        """Return the canonical format-1 result, including its digest."""
+        """Return the canonical versioned result, including its digest."""
         body = self.model_dump(mode="json")
         return canonical_json_bytes(
             {**body, "result_sha256": overlap_digest("result", body)}
@@ -713,6 +671,7 @@ def analyze_overlap(evidence: OverlapEvidence) -> OverlapResult:
     rows = _overlap_rows(plan, evidence.cells, target_count=evidence.target_count)
     conflicts = _delivery_conflicts(evidence.delivery_counts)
     return OverlapResult(
+        format=evidence.format,
         plan=plan,
         plan_sha256=plan.plan_sha256,
         evidence_sha256=evidence.evidence_sha256,
