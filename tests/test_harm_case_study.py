@@ -327,6 +327,10 @@ def test_complete_trial_rejects_a_skewed_roster_even_when_both_arms_are_present(
 
     packet = _read_json(out / "decision.json")
     assert (code, packet["reason"]) == (1, "assignment_design_mismatch")
+    diagnostic = next(
+        item for item in packet["diagnostics"] if item["reason"] == "assignment_design_mismatch"
+    )
+    assert diagnostic["context"] == [["stage", "adapter"], ["coordinate", "arm"]]
     assert packet["bounds"] is packet["owner_decision"] is None
     assert not packet["design_verified"]
     receipt = _read_json(out / "input_manifest.json")
