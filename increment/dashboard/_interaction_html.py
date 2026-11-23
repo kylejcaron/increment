@@ -477,6 +477,13 @@ def combination_packet(
     focal = names_by_id[scan.plan.scope.focal.entry.identity]
     names = tuple(names_by_id[candidate] for candidate in result.declaration.candidates)
     last = names[-1]
+    component_names = (focal, *names[:-1])
+    order = {2: "two", 3: "three", 4: "four"}[len(component_names)]
+    component = (
+        f"interaction between {' and '.join(component_names)}"
+        if len(component_names) == 2
+        else f"{order}-way interaction among {', '.join(component_names)}"
+    )
     rate = result.metric.kind == "binary_mean"
     unit = "pp" if rate else result.metric.unit
     better = None if neutral else result.metric.better
@@ -526,11 +533,11 @@ def combination_packet(
     )
     diff = contrast_rows[-1]
     explanation = (
-        "The full change couldn’t be assessed."
+        "This change couldn’t be assessed."
         if diff.decision is None
-        else "No clear change. That does not rule out interactions among the other experiments."
+        else "No clear change in this interaction; other interactions may still change."
         if diff.decision == "none_detected"
-        else "The interval for the change excludes zero."
+        else "The interval for this change excludes zero."
     )
     method = (
         f"{result.family_size} comparisons were registered across sets and metrics, including "
@@ -551,7 +558,7 @@ def combination_packet(
             f"<div class='table-surface inc-combination-chart' tabindex='0'>{chart}</div>"
         ),
         "change": (
-            f"<h4>Did {escape(last)} change how the other experiments work together?</h4>"
+            f"<h4>Did {escape(last)} change the {escape(component)}?</h4>"
             f"<p>{explanation}</p><div class='table-surface' tabindex='0'>{detail}</div>"
         ),
         "groups": _joint_assignment_table(result, (focal, *names)),

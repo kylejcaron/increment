@@ -324,9 +324,12 @@ supplied a joint study. Choose a set of three to five experiments.
 experiment to each setting. Filled dots mean on; hollow dots mean off.
 Focus or hover over an estimate to read its exact interval.
 
-**Change in interaction** asks whether the last experiment changed how the
-others work together. An interval that includes zero leaves that change
-uncertain; it does not rule out an interaction among the others.
+**Change in interaction** compares one specific interaction with the last
+experiment off versus on. With three experiments, it compares the interaction
+between the first two. With four or five, it compares the three-way or
+four-way interaction among the others. The heading names the comparison.
+An interval that includes zero leaves that change uncertain; other
+interactions may still change, including interactions between pairs.
 
 ```bash
 uv run --extra demo --extra dashboard python examples/interaction_discovery.py interaction_combinations.html --combinations

@@ -4,17 +4,25 @@ from __future__ import annotations
 
 import re
 from html import unescape
+from itertools import product
 
 import pytest
 
 pytest.importorskip("coeftable")
 pytest.importorskip("marimo")
 
+from increment.estimation.interaction_scan import evaluate_combinations, evaluate_interaction_scan
 from increment.semantics.interaction_scan import (
+    CombinationCell,
+    CombinationRegistration,
+    InteractionCombination,
     InteractionScan,
     PairDetail,
+    PairInput,
+    ScanCapture,
     ScanReason,
     ScanRow,
+    UnavailablePair,
 )
 from increment.semantics.overlap import CellId, OverlapCell
 from tests.test_interaction_scan_contract import (
@@ -334,3 +342,75 @@ def test_outlying_stored_bound_shares_an_unclipped_axis_and_small_fit_keeps_inte
         assert "<line " in fragment and "<rect " in fragment
         assert re.search(r"\b(?:nan|inf)\b|<polygon|<linearGradient", fragment, re.I) is None
         assert re.search(r'<svg\b[^>]*\baria-hidden="true"', fragment)
+
+
+def test_four_way_nondetection_does_not_claim_pairwise_interactions_stay_the_same():
+    entries = tuple(
+        inventory_entry(name).model_copy(update={"display_name": name}) for name in ("B", "C", "D")
+    )
+    plan = freeze(declared_inventory(*entries))
+    registered_at = plan.inventory.frozen_at
+    assert registered_at is not None
+    declared = InteractionCombination(
+        candidates=tuple(entry.identity for entry in entries),
+        joint_assignment="independent_unit_bernoulli",
+    )
+    registration = CombinationRegistration(
+        registered_at=registered_at,
+        scope=plan.scope,
+        combinations=(declared,),
+        metrics=plan.metrics,
+    )
+    plan = plan.model_copy(update={"combination_registration": registration})
+    observed = observed_inventory(plan.inventory).model_copy(
+        update={"combination_registration_sha256": registration.registration_id}
+    )
+    cells = []
+    for a, b, c, d in product((0, 1), repeat=4):
+        successes = 3000 + 400 * a + 800 * a * b * d
+        cells.append(
+            CombinationCell(
+                metric="save",
+                cell=f"{a}{b}{c}{d}",
+                n_assigned=10_000,
+                n_observed=10_000,
+                n_missing=0,
+                n_pending=0,
+                n_success=successes,
+                anchor=0.0,
+                mean_delta=successes / 10_000,
+                m2=successes * (10_000 - successes) / 10_000,
+            )
+        )
+    (result,) = evaluate_combinations(
+        plan, {declared: tuple(cells)}, coverage="complete", observed=observed
+    )
+    effects = {
+        row.assignment: row.estimate
+        for row in result.rows
+        if row.kind == "effect" and row.estimate is not None
+    }
+    for c in ("0", "1"):
+        assert effects[f"1{c}1"] - effects[f"0{c}1"] == pytest.approx(0.08)
+        assert effects[f"1{c}0"] - effects[f"0{c}0"] == pytest.approx(0.0, abs=1e-15)
+    assert [row.estimate for row in result.rows[-3:]] == pytest.approx([0.0, 0.0, 0.0], abs=1e-15)
+    assert result.rows[-1].decision == "none_detected"
+    scan = evaluate_interaction_scan(
+        ScanCapture(
+            plan=plan,
+            observed_inventory=observed,
+            coverage="complete",
+            pairs=tuple(
+                PairInput(
+                    candidate=candidate,
+                    value=UnavailablePair(reasons=(ScanReason(code="pair_evidence_missing"),)),
+                )
+                for candidate in plan.candidates
+            ),
+        )
+    ).model_copy(update={"combinations": (result,)})
+    (packet,) = _interaction_packets(scan)["save"]["combinations"]
+    explanation = _text(packet["change"])
+    assert "three-way interaction" in explanation
+    assert all(name in explanation for name in ("Same name", "B", "C", "D"))
+    assert "other interactions may still change" in explanation
