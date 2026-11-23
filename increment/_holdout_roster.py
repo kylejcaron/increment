@@ -27,6 +27,7 @@ from increment._holdout_records import (
     RosterMember,
     SDKMembership,
     check_config_binding,
+    check_snapshot_binding,
     index_configs,
 )
 from increment.assignment import AllocationEvaluator
@@ -249,16 +250,7 @@ def _original_membership(
         ):
             return None
         first = claim
-    if first is None or not replay.matches(first):
-        return None
-    for claim in claims:
-        if (
-            claim.assigned_at > entry.entered_at
-            and claim.assigned_at <= claim.available_at
-            and (claim.payload.group != first.payload.group or claim.law_id != first.law_id)
-        ):
-            return None
-    return first
+    return first if first is not None and replay.matches(first) else None
 
 
 def _window_measurements(
@@ -339,6 +331,7 @@ def resolve_roster(
     study: HoldoutStudy, window: HoldoutWindow, snapshot: HoldoutSnapshot
 ) -> RosterEvidence:
     """Bind visible first entries to their original assignment and certified outcome."""
+    check_snapshot_binding(study, window, snapshot)
     freeze = window.terms.freeze_at
     entries = _events_as_of(
         study, snapshot.entries, snapshot.as_of, "entries", lambda row: row.entry_id
@@ -379,6 +372,12 @@ def resolve_roster(
         if original is None:
             unresolved = True
             continue
+        # A later contradiction blocks a clean readout, not the known first arm.
+        unresolved |= any(
+            original.assigned_at < claim.assigned_at <= claim.available_at
+            and (claim.payload.group != original.payload.group or claim.law_id != original.law_id)
+            for claim in candidates
+        )
         invalid_window |= original.assigned_at < study.registered_at
         members.append(
             RosterMember(

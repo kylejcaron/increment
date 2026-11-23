@@ -166,6 +166,39 @@ def test_claimed_membership_cannot_replace_the_first_assignment(
     assert "acct:4" not in dict(roster.values)
 
 
+@pytest.mark.parametrize("field", ["study_id", "window_id"])
+def test_foreign_snapshot_cannot_supply_roster_evidence(comparison: Comparison, field: str) -> None:
+    study, window, snapshot = comparison
+    with pytest.raises(InvalidRequestError) as exc:
+        resolve_roster(study, window, _snapshot(snapshot, **{field: "another-registration"}))
+    assert exc.value.code == "holdout.registration_mismatch"
+    assert exc.value.context["field"] == field
+
+
+def test_later_claim_preserves_the_replayed_original_arm(comparison: Comparison) -> None:
+    study, window, snapshot = comparison
+    first = next(row for row in snapshot.memberships if row.unit_id == "acct:4")
+    later = {
+        **dict(first),
+        "event_id": "sdk/later-claim",
+        "assigned_at": _at("2025-03-24T00:00:00Z"),
+        "available_at": _at("2025-03-24T00:00:00Z"),
+        "payload": {**dict(first.payload), "group": "held_out", "group_bps": 1000},
+    }
+    snapshot = _snapshot(snapshot, memberships=(*snapshot.memberships, later))
+
+    roster = resolve_roster(study, window, snapshot)
+
+    assert next(member.group for member in roster.members if member.original_id == "acct:4") == (
+        "eligible"
+    )
+    assert roster.n_unclassified == 0
+    assert [reason.code for reason in roster.reasons] == ["holdout.original_assignment_unresolved"]
+    panel = observed_outcomes(window, snapshot, roster)
+    assert panel is not None
+    assert panel.held_out == panel.eligible == (3, 3, None)
+
+
 def test_retries_and_input_order_do_not_change_evidence(comparison: Comparison) -> None:
     study, window, snapshot = comparison
     reordered = _snapshot(
