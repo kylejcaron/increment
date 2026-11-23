@@ -78,6 +78,7 @@ nav:
       - Check CUPAC Predictions: guides/check-cupac-predictions.md
       - Switchback Contrasts: guides/switchback.md
       - Observational Comparisons: guides/observational.md
+      - Transport Experiment Effects: guides/transport-experiment-effects.md
       - Factorial Interactions: guides/factorial-interactions.md
       - Ranking Interleaving: guides/ranking-interleaving.md
       - Encouragement Designs: guides/encouragement.md

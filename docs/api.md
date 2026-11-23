@@ -160,6 +160,9 @@ values.
 - [Check external predictions before CUPED](guides/check-cupac-predictions.md)
   with `increment.estimators.admit_predictions`. The checked scores are attached
   to the original assigned-unit frame for native mean and ratio analysis.
+- [Estimate an experiment effect for a new population](guides/transport-experiment-effects.md)
+  with `increment.estimators.transport_effect`. Its interval accounts for the
+  target sample's mix as well as the trial effects.
 
 - `increment.portfolio.summarize_decisions` counts declared winners among all
   eligible and among completed experiments at a chosen cutoff. It reports

@@ -138,6 +138,12 @@ of freedom $49/19$ when the fourth cell has four times the variance of each
 other cell. The assigned-unit entry point reproduces this reference; it does
 not certify nominal coverage for small or nonnormal cells.
 
+[Transport to a target population](guides/transport-experiment-effects.md)
+has a hand-calculated reference using 25 of 100 target units in the group
+with a trial effect of 4, and the other 75 in a group with effect zero. It
+gives effect 1, source variance $1/8$ and target variance $1/33$. This checks
+the assigned-unit formula, not population comparability or normal coverage.
+
 ## Methods without an independent reference
 
 Use the [method evidence index](reference/validation-evidence.md#methods-without-an-independent-reference)

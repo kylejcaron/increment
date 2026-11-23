@@ -23,6 +23,12 @@ _EXPORTS = {
     "FrozenPrediction": ("increment._prediction_provenance", "FrozenPrediction"),
     "PredictionProvenance": ("increment._prediction_provenance", "PredictionProvenance"),
     "admit_predictions": ("increment.predictive_adjustment", "admit_predictions"),
+    "SourceUnit": ("increment.estimation.transport", "SourceUnit"),
+    "TargetUnit": ("increment.estimation.transport", "TargetUnit"),
+    "TransportDesign": ("increment.estimation.transport", "TransportDesign"),
+    "TransportStratum": ("increment.estimation.transport", "TransportStratum"),
+    "TransportedEffect": ("increment.estimation.transport", "TransportedEffect"),
+    "transport_effect": ("increment.estimation.transport", "transport_effect"),
     "impute": ("increment.impute", None),
     "moments_from_summaries": ("increment.summaries", "moments_from_summaries"),
     "MetricTrends": ("increment.reporting", "MetricTrends"),
@@ -278,6 +284,12 @@ if TYPE_CHECKING:
     )
     from increment.estimation.sequential_runtime import estimate_sequential as estimate_sequential
     from increment.estimation.targeting import ClusterBootstrap as ClusterBootstrap
+    from increment.estimation.transport import SourceUnit as SourceUnit
+    from increment.estimation.transport import TargetUnit as TargetUnit
+    from increment.estimation.transport import TransportDesign as TransportDesign
+    from increment.estimation.transport import TransportedEffect as TransportedEffect
+    from increment.estimation.transport import TransportStratum as TransportStratum
+    from increment.estimation.transport import transport_effect as transport_effect
     from increment.frame import synthesise_metric as synthesise_metric
     from increment.logged_policy import (
         LoggedTrace as LoggedTrace,
@@ -423,6 +435,12 @@ __all__ = [
     "FrozenPrediction",
     "PredictionProvenance",
     "admit_predictions",
+    "SourceUnit",
+    "TargetUnit",
+    "TransportDesign",
+    "TransportStratum",
+    "TransportedEffect",
+    "transport_effect",
     "impute",
     "moments_from_summaries",
     "MetricTrends",

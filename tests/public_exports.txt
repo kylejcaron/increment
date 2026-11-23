@@ -161,6 +161,12 @@ estimate_ranking_credit: Verify a mixed display and count clicks credited to eit
 FrozenPrediction: Bind one score to a unit, model bundle and recorded feature times.
 PredictionProvenance: Identify the original model bundle and its separate training units.
 admit_predictions: Check and attach external predictions to the assigned outcome rows.
+SourceUnit: Record one trial unit's stratum, assignment and complete outcome.
+TargetUnit: Record the pre-treatment stratum of one independently sampled target unit.
+TransportDesign: Name a target sample and the trial assignment probabilities for its strata.
+TransportStratum: Inspect how one group's trial effect contributes to the target estimate.
+TransportedEffect: Read a target effect and two separate sources of uncertainty.
+transport_effect: Estimate an additive trial effect for a named target population.
 impute: Choose an explicit missing-value repair for a dataframe metric or covariate.
 moments_from_summaries: Build moment rows from hand-authored per-arm summaries.
 MetricTrends: Evaluate governed metrics over calendar time without an experiment.

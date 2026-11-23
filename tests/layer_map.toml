@@ -10,6 +10,7 @@ core = [
   "increment.estimation*",
   "increment.estimation.factorial",
   "increment.estimation.ranking_interleaving",
+  "increment.estimation.transport",
   "increment.estimation.portfolio_joint",
   "increment.estimation.portfolio_joint_nd",
   "increment.estimation.pareto",
