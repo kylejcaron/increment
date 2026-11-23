@@ -110,13 +110,37 @@ def test_archive_reactivation_uses_original_clock_and_freeze_is_exclusive(
         "available_at": "2025-03-23T00:01:00Z",
     }
     snapshot = _snapshot(
+        snapshot,
+        entries=(
+            *snapshot.entries,
+            {
+                **dict(snapshot.entries[0]),
+                "entry_id": "entry-new-late",
+                "unit_id": "acct:new-late",
+                "entered_at": "2025-03-24T00:00:00Z",
+                "available_at": "2025-03-24T00:01:00Z",
+            },
+        ),
+        memberships=(
+            *snapshot.memberships,
+            {
+                **check,
+                "event_id": "sdk/new-late",
+                "entry_id": "entry-new-late",
+                "unit_id": "acct:new-late",
+                "assigned_at": "2025-03-24T00:00:00Z",
+                "available_at": "2025-03-24T00:01:00Z",
+            },
+        ),
+    )
+    snapshot = _snapshot(
         snapshot, configs=(current, march, january), memberships=(*snapshot.memberships, check)
     )
 
     roster = resolve_roster(study, window, snapshot)
 
     assert not roster.reasons
-    assert roster.n_after_freeze == 1
+    assert roster.n_after_freeze == 2
     assert tuple(
         (m.original_id, m.entered_at, m.assigned_at, m.assignment_revision) for m in roster.members
     ) == (
@@ -175,28 +199,74 @@ def test_foreign_snapshot_cannot_supply_roster_evidence(comparison: Comparison, 
     assert exc.value.context["field"] == field
 
 
-def test_later_claim_preserves_the_replayed_original_arm(comparison: Comparison) -> None:
+@pytest.mark.parametrize(
+    "claim", ["original_entry", "later_entry", "changed_law", "same_group", "unavailable"]
+)
+def test_later_claim_preserves_the_replayed_original_arm(
+    comparison: Comparison, shopping: dict[str, Any], claim: str
+) -> None:
     study, window, snapshot = comparison
-    first = next(row for row in snapshot.memberships if row.unit_id == "acct:4")
-    later = {
-        **dict(first),
-        "event_id": "sdk/later-claim",
-        "assigned_at": _at("2025-03-24T00:00:00Z"),
-        "available_at": _at("2025-03-24T00:00:00Z"),
-        "payload": {**dict(first.payload), "group": "held_out", "group_bps": 1000},
+    sample = shopping["external_assignment"]
+    memberships = tuple(
+        {
+            **dict(row),
+            "payload": {
+                **sample["memberships"][0]["payload"],
+                "group": row.payload.group,
+                "assignment_ref": f"ext/r1/{row.entry_id}",
+            },
+        }
+        for row in snapshot.memberships
+    )
+    first = next(row for row in memberships if row["unit_id"] == "acct:4")
+    entry = next(row for row in snapshot.entries if row.unit_id == "acct:4")
+    later_entry = {
+        **dict(entry),
+        "entry_id": "entry-4-later",
+        "entered_at": "2025-03-24T00:00:00Z",
+        "available_at": "2025-03-24T00:01:00Z",
     }
-    snapshot = _snapshot(snapshot, memberships=(*snapshot.memberships, later))
+    later = {
+        **first,
+        "event_id": "ext/later-claim",
+        "entry_id": entry.entry_id if claim == "original_entry" else later_entry["entry_id"],
+        "assigned_at": "2025-03-24T00:00:00Z",
+        "available_at": "2025-04-12T00:00:01Z"
+        if claim == "unavailable"
+        else "2025-03-24T00:01:00Z",
+        "law_id": "shopping-independent/v2" if claim == "changed_law" else first["law_id"],
+        "payload": {
+            **first["payload"],
+            "group": "eligible" if claim in {"same_group", "changed_law"} else "held_out",
+            "assignment_ref": "ext/r1/entry-4-later",
+        },
+    }
+    snapshot = _snapshot(
+        snapshot,
+        membership_source="external",
+        configs=sample["configs"],
+        entries=(*snapshot.entries, later_entry),
+        memberships=(*memberships, later),
+    )
 
     roster = resolve_roster(study, window, snapshot)
 
     assert next(member.group for member in roster.members if member.original_id == "acct:4") == (
         "eligible"
     )
-    assert roster.n_unclassified == 0
-    assert [reason.code for reason in roster.reasons] == ["holdout.original_assignment_unresolved"]
+    assert roster.held_out == roster.eligible == ArmCounts(assigned=3, measured=3)
+    assert (roster.n_eligible_entries, roster.n_unclassified, roster.n_after_freeze) == (6, 0, 1)
+    codes = [reason.code for reason in roster.reasons]
     panel = observed_outcomes(window, snapshot, roster)
     assert panel is not None
-    assert panel.held_out == panel.eligible == (3, 3, None)
+    if claim in {"same_group", "unavailable"}:
+        assert not codes
+        assert panel.held_out == (3, 3, 10.0)
+        assert panel.eligible == (3, 3, 12.0)
+    else:
+        assert codes == ["holdout.original_assignment_unresolved"]
+        assert roster.reasons[0].context == {"study_id": study.study_id}
+        assert panel.held_out == panel.eligible == (3, 3, None)
 
 
 def test_retries_and_input_order_do_not_change_evidence(comparison: Comparison) -> None:
@@ -599,8 +669,11 @@ def test_successor_id_used_before_rename_is_unmatched_not_a_competing_assignment
     assert member.group == "held_out"
 
 
+@pytest.mark.parametrize(
+    "defect", ["identity", "late_identity", "late_time", "late_entry_clock", "late_unknown"]
+)
 def test_known_transaction_cannot_cover_an_invalid_asof_membership_identity(
-    comparison: Comparison,
+    comparison: Comparison, defect: str
 ) -> None:
     study, window, snapshot = comparison
     original = next(row for row in snapshot.memberships if row.unit_id == "acct:4")
@@ -611,7 +684,32 @@ def test_known_transaction_cannot_cover_an_invalid_asof_membership_identity(
         "assigned_at": "2025-03-04T00:00:00Z",
         "available_at": "2025-03-04T00:01:00Z",
     }
-    snapshot = _snapshot(snapshot, memberships=(*snapshot.memberships, mismatched))
+    if defect != "identity":
+        entry = next(row for row in snapshot.entries if row.unit_id == "acct:4")
+        later_entry = {
+            **dict(entry),
+            "entry_id": "entry-later",
+            "unit_id": "acct:1" if defect == "late_identity" else "acct:4",
+            "entered_at": "2025-03-24T00:00:00Z",
+            "available_at": "2025-03-23T00:00:00Z"
+            if defect == "late_entry_clock"
+            else "2025-03-24T00:01:00Z",
+        }
+        mismatched = {
+            **mismatched,
+            "entry_id": "entry-unknown" if defect == "late_unknown" else later_entry["entry_id"],
+            "assigned_at": "2025-03-24T00:00:01Z"
+            if defect == "late_time"
+            else "2025-03-24T00:00:00Z",
+            "available_at": "2025-03-24T00:01:00Z",
+        }
+        snapshot = _snapshot(
+            snapshot,
+            entries=(*snapshot.entries, later_entry),
+            memberships=(*snapshot.memberships, mismatched),
+        )
+    else:
+        snapshot = _snapshot(snapshot, memberships=(*snapshot.memberships, mismatched))
 
     roster = resolve_roster(study, window, snapshot)
 

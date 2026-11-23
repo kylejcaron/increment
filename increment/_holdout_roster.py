@@ -184,10 +184,24 @@ def _membership_claims(
             if by_unit in included:
                 claims[by_unit].append(event)
             continue
-        if event.assigned_at >= freeze:
-            continue
         transaction = entries.get(event.entry_id)
-        by_entry = transaction.unit_id if transaction is not None else None
+        by_entry = (
+            _original_at(identity, transaction.unit_id, transaction.entered_at)
+            if transaction is not None
+            else None
+        )
+        if (
+            by_unit is not None
+            and by_unit in included
+            and transaction is not None
+            and by_entry == by_unit
+            and transaction.entered_at == event.assigned_at <= event.available_at
+            and transaction.entered_at <= transaction.available_at
+        ):
+            claims[by_unit].append(event)
+            continue
+        if event.assigned_at >= freeze and by_unit not in included and by_entry not in included:
+            continue
         # A later first entry contradicts this clock; it does not resolve the ID.
         if any(
             unit is not None and unit in first and first[unit].entered_at >= freeze
@@ -240,7 +254,7 @@ def _original_membership(
 ) -> MembershipEvent | None:
     first: MembershipEvent | None = None
     for claim in claims:
-        if claim.assigned_at != entry.entered_at:
+        if claim.entry_id != entry.entry_id or claim.assigned_at != entry.entered_at:
             continue
         if (
             claim.unit_id != entry.unit_id
