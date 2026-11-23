@@ -79,8 +79,9 @@ scan for the focal experiment's dashboard:
    the window, cutoff, and family error budget. Set each metric's
    `definition_sha256` with `interaction_metric_sha256` on its metric
    declaration from `increment.load_definitions`.
-   If the saved metric declares a direction, use the same direction for
-   `OverlapMetric.better`. Save the plan ID before inspecting outcomes.
+   If the saved metric says higher or lower is better, use the corresponding
+   `OverlapMetric.better`. For a neutral metric the dashboard shows direction
+   without judging it. Save the plan ID before inspecting outcomes.
    Changing the metric list creates a different family; it does not rerun
    the same test. To show fewer metrics, filter what the dashboard displays
    without rebuilding the scan.

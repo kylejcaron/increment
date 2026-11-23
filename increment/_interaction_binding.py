@@ -111,7 +111,7 @@ def _check_focal_definition(
         ):
             refuse(SCAN_INVALID, field="metrics", reason="focal_recipe_mismatch")
         direction = metric.declared_preferred_direction
-        if direction is not None and planned.better != (
+        if direction in ("increase", "decrease") and planned.better != (
             "higher" if direction == "increase" else "lower"
         ):
             refuse(SCAN_INVALID, field="metrics", reason="focal_direction_mismatch")

@@ -197,7 +197,7 @@ def _assignment_rows(markup: str) -> list[tuple[str, ...]]:
     ]
 
 
-def _interaction_packets(scan: InteractionScan):
+def _interaction_packets(scan: InteractionScan, *, neutral: bool = False):
     from dataclasses import replace
 
     from increment.dashboard import dashboard_html
@@ -209,7 +209,11 @@ def _interaction_packets(scan: InteractionScan):
     names = {base.metrics[0].name: "save", base.metrics[1].name: "revenue"}
     snapshot = make_snapshot(
         metrics=tuple(
-            model.model_copy(update={"name": names[model.name]}) for model in base.metrics[:2]
+            model.model_copy(
+                update={"name": names[model.name]}
+                | ({"preferred_direction": "neutral"} if neutral else {})
+            )
+            for model in base.metrics[:2]
         ),
         group_data=tuple(
             replace(group, metric=names[group.metric])
@@ -298,6 +302,15 @@ def test_relative_pair_shows_its_own_lifts_and_supported_metric_direction(_scan)
     assert "Favorable" in comparison and "Unfavorable" in comparison
     assert "Lower with other on" in comparison
     assert "baseline is zero or negative" in _accessible_numbers(details[second])
+
+
+def test_neutral_metrics_show_detected_sign_without_judging_it(_scan):
+    packet = _interaction_packets(_scan, neutral=True)["save"]
+    pair = _scan.details[0].candidate.key.pair_id
+    for markup in (packet["details"][pair], packet["relative"]["details"][pair]):
+        comparison = _accessible_numbers(markup)
+        assert "Increase detected" in comparison and "Decrease detected" in comparison
+        assert "Favorable" not in comparison and "Unfavorable" not in comparison
 
 
 def test_outlying_stored_bound_shares_an_unclipped_axis_and_small_fit_keeps_interval(_scan):
