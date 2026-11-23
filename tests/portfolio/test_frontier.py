@@ -2,8 +2,15 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
 from dataclasses import replace
-from math import sqrt
+from math import erf, sqrt
+from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 import numpy as np
@@ -463,18 +470,19 @@ def _native_frontier_binding(
 
 def test_fourth_objective_changes_measured_dominance_without_inheriting_a_receipt() -> None:
     axes = _ND_OBJECTIVES
+    capture_order = tuple(axis.metric for axis in reversed(axes))
     experiment, reader = _native_frontier_binding(
         axes, ((0.0, 0.0, 0.0, 0.0), (3.0, -3.0, -3.0, -1.0), (1.0, -1.0, -1.0, 1.0))
     )
     try:
-        effects = run(experiment, reader)
+        effects = run(experiment, reader, metrics=capture_order)
         projected = observed_frontier(effects, objectives=axes[:3])
         measured = observed_frontier(effects, objectives=axes)
         joint = capture_joint(
             experiment,
             reader,
             protocol=JointProtocol(
-                metrics=tuple(axis.metric for axis in reversed(axes)),
+                metrics=capture_order,
                 planned_counts=(("current", 200), ("express", 200), ("economy", 200)),
                 approximately_normal=True,
             ),
@@ -549,19 +557,116 @@ def test_incomplete_third_metric_cannot_resolve_assigned_dominance() -> None:
     assert economy.points[2].reason is not None
 
 
-def test_outside_three_axis_covariance_profile_keeps_matched_effects() -> None:
+def _three_objective_forecast():
     axes = _ND_OBJECTIVES[:3]
+    # Each arm has unit population variance on its centered sign grid.
+    shift = sqrt(2 / 999) / 2
     experiment, reader = _native_frontier_binding(
-        axes, ((0.0, 0.0, 0.0), (1.0, -2.0, -3.0)), size=1000, correlation=0.4
+        axes, ((0.0, 0.0, 0.0), (shift, 0.0, 0.0)), size=1000
     )
-    try:
-        effects = run(experiment, reader)
-        measured = observed_frontier(effects, objectives=axes)
+    with reader:
         joint = capture_joint(
             experiment,
             reader,
             protocol=JointProtocol(
                 metrics=tuple(axis.metric for axis in reversed(axes)),
+                planned_counts=(("current", 1000), ("express", 1000)),
+                approximately_normal=True,
+            ),
+        )
+    return frontier(joint, objectives=axes)
+
+
+def test_eligible_three_objective_forecast_reports_failed_calibration() -> None:
+    report = _three_objective_forecast()
+    assert report.probability_reason_code == "calibration_profile_not_qualified"
+    assert report.calibration_receipt_sha256 is not None
+    assert {option.arm: option.nondominated for option in report.options} == {
+        "current": False,
+        "express": True,
+    }
+    assert all(option.probability_feasible is None for option in report.options)
+    assert all(option.probability_feasible_and_nondominated is None for option in report.options)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("variant", ("missing", "stale", "eligible_test_receipt"))
+def test_three_objective_forecast_uses_only_current_qualified_receipts(tmp_path, variant):
+    root = Path(__file__).resolve().parents[2]
+    package = tmp_path / "increment"
+    shutil.copytree(root / "increment", package, ignore=shutil.ignore_patterns("__pycache__"))
+    receipt = package / "portfolio" / "_frontier_calibration_nd.json"
+    if variant == "missing":
+        receipt.unlink(missing_ok=True)
+    else:
+        contents = json.loads(receipt.read_text(encoding="utf-8"))
+        if variant == "stale":
+            contents["runtime"]["draws"] += 1
+        else:
+            # Exercise the accepted branch in isolation without promoting the shipped receipt.
+            contents["qualified"] = True
+        del contents["receipt_sha256"]
+        canonical = json.dumps(contents, sort_keys=True, separators=(",", ":")).encode()
+        contents["receipt_sha256"] = hashlib.sha256(canonical).hexdigest()
+        receipt.write_text(json.dumps(contents), encoding="utf-8")
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            """\
+import json
+from tests.portfolio.test_frontier import _three_objective_forecast
+
+report = _three_objective_forecast()
+print(json.dumps({
+    "reason": report.probability_reason_code,
+    "receipt": report.calibration_receipt_sha256,
+    "draws": report.probability_draws,
+    "feasible": {option.arm: option.probability_feasible for option in report.options},
+    "nondominated": {option.arm: option.nondominated for option in report.options},
+    "forecast": {option.arm: option.probability_feasible_and_nondominated for option in report.options},
+}))
+""",
+        ],
+        cwd=tmp_path,
+        env={**os.environ, "PYTHONPATH": str(root)},
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    report = json.loads(result.stdout)
+    assert report["nondominated"] == {"current": False, "express": True}
+    if variant != "eligible_test_receipt":
+        assert report["reason"] == "calibration_receipt_unavailable"
+        assert report["receipt"] is None
+        assert report["feasible"] == report["forecast"] == {"current": None, "express": None}
+        return
+    assert report["reason"] is None
+    assert report["receipt"] == "sha256:" + contents["receipt_sha256"]
+    assert report["draws"] == 100_000
+    assert report["feasible"] == {"current": 1.0, "express": 1.0}
+    # The two centered metrics each have either sign with probability 1/2.
+    positive = (1 + erf(0.5 / sqrt(2))) / 2
+    assert report["forecast"] == pytest.approx(
+        {"current": 1 - positive / 4, "express": 1 - (1 - positive) / 4}, abs=0.005
+    )
+
+
+def test_outside_three_axis_covariance_profile_keeps_matched_effects() -> None:
+    axes = _ND_OBJECTIVES[:3]
+    capture_order = tuple(axis.metric for axis in reversed(axes))
+    experiment, reader = _native_frontier_binding(
+        axes, ((0.0, 0.0, 0.0), (1.0, -2.0, -3.0)), size=1000, correlation=0.4
+    )
+    try:
+        effects = run(experiment, reader, metrics=capture_order)
+        measured = observed_frontier(effects, objectives=axes)
+        joint = capture_joint(
+            experiment,
+            reader,
+            protocol=JointProtocol(
+                metrics=capture_order,
                 planned_counts=(("current", 1000), ("express", 1000)),
                 approximately_normal=True,
             ),

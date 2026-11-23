@@ -1,0 +1,113 @@
+{
+  "alpha": 0.05,
+  "equivalence_margin": 0.05,
+  "family": 12,
+  "implementation": {
+    "runtime": {
+      "draws": 100000,
+      "method": "joint_normal_nd_v1",
+      "profile": "three_objectives_balanced_1000_no_bound",
+      "seed": 20261120,
+      "sources": {
+        "estimation/pareto.py": "6bff2e8a8a2b992dc102610392e4f0ff455b9f4519719dedb4d12c9f19cb3bc7",
+        "estimation/pareto_nd.py": "535a693f27f728fcbb4d2dcd0d5906d5af46fd5cd124c00ba9244fcf45561463",
+        "estimation/portfolio_joint_nd.py": "b613f58e6399e8753fa96259f17000fadee949a5ecac1f040d1c96eb5c2abeca",
+        "portfolio/_frontier_calibration.py": "ce0ba62a1e3be8c90dffd1d1f82381c7c6720807ef787047cdaf14bba96719ab",
+        "portfolio/frontier.py": "3b36c1c1652bc8a67835736d5085b5b47288dd5d6415a604208e9471a61f6423"
+      }
+    },
+    "sources": {
+      "calibration/portfolio_frontier.py": "117c61d993728edf1eb4bf09cc45ddf282b99fc92239e81e2d95955189c884ed",
+      "calibration/portfolio_frontier_nd.py": "54bc76dbe3d0f6d4a10cb0d1f846c3cf97bbed009a9a141b88d89a6ba0ea318a",
+      "calibration/portfolio_frontier_receipt.py": "641a022d50022bcc82ff2e18f6878db97c7902ed0befe576cc31ebbdd8a41aca",
+      "calibration/protocols/portfolio_frontier_nd.md": "f757234b481a964f15bb9a51a15006f14bc0c1d2a4045436b16029f62ebedde7"
+    }
+  },
+  "pilot_count": 1536,
+  "pilot_seed": 2026112201,
+  "plans": [
+    {
+      "anchor": "independent",
+      "bins": [
+        null,
+        null,
+        {
+          "boundaries": [
+            0.99656
+          ],
+          "pilot_counts": [
+            308,
+            1228
+          ]
+        },
+        {
+          "boundaries": [
+            0.99648
+          ],
+          "pilot_counts": [
+            308,
+            1228
+          ]
+        }
+      ],
+      "matched": 1536,
+      "trials": 48657
+    },
+    {
+      "anchor": "positive",
+      "bins": [
+        null,
+        null,
+        {
+          "boundaries": [
+            0.98073
+          ],
+          "pilot_counts": [
+            308,
+            1228
+          ]
+        },
+        {
+          "boundaries": [
+            0.98969
+          ],
+          "pilot_counts": [
+            308,
+            1228
+          ]
+        }
+      ],
+      "matched": 1536,
+      "trials": 48657
+    },
+    {
+      "anchor": "mixed",
+      "bins": [
+        null,
+        null,
+        {
+          "boundaries": [
+            0.9985
+          ],
+          "pilot_counts": [
+            308,
+            1228
+          ]
+        },
+        {
+          "boundaries": [
+            0.98484
+          ],
+          "pilot_counts": [
+            308,
+            1228
+          ]
+        }
+      ],
+      "matched": 1536,
+      "trials": 48657
+    }
+  ],
+  "sha256": "dec1578950eec70429acecf99e09b55071cc032a998ca2aa4edded58b72d7f38",
+  "validation_seed": 2026112202
+}

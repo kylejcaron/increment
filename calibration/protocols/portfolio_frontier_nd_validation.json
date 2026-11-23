@@ -1,0 +1,194 @@
+{
+  "family": 12,
+  "implementation": {
+    "runtime": {
+      "draws": 100000,
+      "method": "joint_normal_nd_v1",
+      "profile": "three_objectives_balanced_1000_no_bound",
+      "seed": 20261120,
+      "sources": {
+        "estimation/pareto.py": "6bff2e8a8a2b992dc102610392e4f0ff455b9f4519719dedb4d12c9f19cb3bc7",
+        "estimation/pareto_nd.py": "535a693f27f728fcbb4d2dcd0d5906d5af46fd5cd124c00ba9244fcf45561463",
+        "estimation/portfolio_joint_nd.py": "b613f58e6399e8753fa96259f17000fadee949a5ecac1f040d1c96eb5c2abeca",
+        "portfolio/_frontier_calibration.py": "ce0ba62a1e3be8c90dffd1d1f82381c7c6720807ef787047cdaf14bba96719ab",
+        "portfolio/frontier.py": "3b36c1c1652bc8a67835736d5085b5b47288dd5d6415a604208e9471a61f6423"
+      }
+    },
+    "sources": {
+      "calibration/portfolio_frontier.py": "117c61d993728edf1eb4bf09cc45ddf282b99fc92239e81e2d95955189c884ed",
+      "calibration/portfolio_frontier_nd.py": "54bc76dbe3d0f6d4a10cb0d1f846c3cf97bbed009a9a141b88d89a6ba0ea318a",
+      "calibration/portfolio_frontier_receipt.py": "641a022d50022bcc82ff2e18f6878db97c7902ed0befe576cc31ebbdd8a41aca",
+      "calibration/protocols/portfolio_frontier_nd.md": "f757234b481a964f15bb9a51a15006f14bc0c1d2a4045436b16029f62ebedde7"
+    }
+  },
+  "pilot_sha256": "dec1578950eec70429acecf99e09b55071cc032a998ca2aa4edded58b72d7f38",
+  "results": [
+    {
+      "anchor": "independent",
+      "events": [
+        {
+          "expected": 1.0,
+          "mismatches": 0,
+          "qualified": true
+        },
+        {
+          "expected": 1.0,
+          "mismatches": 0,
+          "qualified": true
+        },
+        {
+          "bins": [
+            {
+              "count": 10520,
+              "lower": -0.033589792232004326,
+              "qualified": true,
+              "residual": 0.0006698574144486672,
+              "upper": 0.03492950706090166
+            },
+            {
+              "count": 38135,
+              "lower": -0.018046917251229384,
+              "qualified": true,
+              "residual": -5.286770683099548e-05,
+              "upper": 0.017941181837567394
+            }
+          ],
+          "qualified": true
+        },
+        {
+          "bins": [
+            {
+              "count": 10335,
+              "lower": -0.03363048481778475,
+              "qualified": true,
+              "residual": 0.0009344344460570852,
+              "upper": 0.03549935370989892
+            },
+            {
+              "count": 38320,
+              "lower": -0.017949102693142573,
+              "qualified": true,
+              "residual": 1.4587682672228708e-06,
+              "upper": 0.01795202022967702
+            }
+          ],
+          "qualified": true
+        }
+      ],
+      "matched": 48655,
+      "trials": 48657
+    },
+    {
+      "anchor": "positive",
+      "events": [
+        {
+          "expected": 1.0,
+          "mismatches": 0,
+          "qualified": true
+        },
+        {
+          "expected": 1.0,
+          "mismatches": 0,
+          "qualified": true
+        },
+        {
+          "bins": [
+            {
+              "count": 9683,
+              "lower": -0.01878077788962659,
+              "qualified": false,
+              "residual": 0.01692889083961582,
+              "upper": 0.052638559568858226
+            },
+            {
+              "count": 38974,
+              "lower": -0.017733076549400546,
+              "qualified": true,
+              "residual": 6.623877456765996e-05,
+              "upper": 0.017865554098535866
+            }
+          ],
+          "qualified": false
+        },
+        {
+          "bins": [
+            {
+              "count": 9861,
+              "lower": -0.02129161542723999,
+              "qualified": true,
+              "residual": 0.014094289625798607,
+              "upper": 0.0494801946788372
+            },
+            {
+              "count": 38796,
+              "lower": -0.01785019779052326,
+              "qualified": true,
+              "residual": -1.009665944942838e-05,
+              "upper": 0.017830004471624406
+            }
+          ],
+          "qualified": true
+        }
+      ],
+      "matched": 48657,
+      "trials": 48657
+    },
+    {
+      "anchor": "mixed",
+      "events": [
+        {
+          "expected": 1.0,
+          "mismatches": 0,
+          "qualified": true
+        },
+        {
+          "expected": 1.0,
+          "mismatches": 0,
+          "qualified": true
+        },
+        {
+          "bins": [
+            {
+              "count": 10616,
+              "lower": -0.03776904133923903,
+              "qualified": true,
+              "residual": -0.003664647701582517,
+              "upper": 0.030439745936073997
+            },
+            {
+              "count": 38041,
+              "lower": -0.018022378413921215,
+              "qualified": true,
+              "residual": -6.1107752162144525e-06,
+              "upper": 0.018010156863488787
+            }
+          ],
+          "qualified": true
+        },
+        {
+          "bins": [
+            {
+              "count": 9424,
+              "lower": -0.035284930636802,
+              "qualified": true,
+              "residual": 0.0009121169354838703,
+              "upper": 0.037109164507769736
+            },
+            {
+              "count": 39233,
+              "lower": -0.01770482731322179,
+              "qualified": true,
+              "residual": 3.563887543649419e-05,
+              "upper": 0.017776105064094782
+            }
+          ],
+          "qualified": true
+        }
+      ],
+      "matched": 48657,
+      "trials": 48657
+    }
+  ],
+  "sha256": "b93f1cd1a04976bb3a18c927802302af706a942fb6e035dd7c8d5c4c66218754",
+  "validation_seed": 2026112202
+}

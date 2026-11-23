@@ -1,0 +1,20 @@
+{
+  "pilot_sha256": "dec1578950eec70429acecf99e09b55071cc032a998ca2aa4edded58b72d7f38",
+  "qualified": false,
+  "receipt_sha256": "a2781adbe49963eec065e156b340de9ff3e1ee50b2d42b271695cdec6053c13f",
+  "runtime": {
+    "draws": 100000,
+    "method": "joint_normal_nd_v1",
+    "profile": "three_objectives_balanced_1000_no_bound",
+    "seed": 20261120,
+    "sources": {
+      "estimation/pareto.py": "6bff2e8a8a2b992dc102610392e4f0ff455b9f4519719dedb4d12c9f19cb3bc7",
+      "estimation/pareto_nd.py": "535a693f27f728fcbb4d2dcd0d5906d5af46fd5cd124c00ba9244fcf45561463",
+      "estimation/portfolio_joint_nd.py": "b613f58e6399e8753fa96259f17000fadee949a5ecac1f040d1c96eb5c2abeca",
+      "portfolio/_frontier_calibration.py": "ce0ba62a1e3be8c90dffd1d1f82381c7c6720807ef787047cdaf14bba96719ab",
+      "portfolio/frontier.py": "3b36c1c1652bc8a67835736d5085b5b47288dd5d6415a604208e9471a61f6423"
+    }
+  },
+  "validation_sha256": "b93f1cd1a04976bb3a18c927802302af706a942fb6e035dd7c8d5c4c66218754",
+  "version": 1
+}

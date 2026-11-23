@@ -32,6 +32,10 @@ observed units**. The control must have the same number or four times as many.
 - **Zero limit (no worsening):** the experiment must have one alternative.
 - **Any other limit:** the report doesn't give probabilities.
 
+For **three or more objectives**, the report shows measured trade-offs
+without probabilities. With strongly correlated outcomes, the calibration
+check did not establish that the three-objective forecast was accurate enough.
+
 Choose the limit before reading the effects. The forecast accounts for
 outcomes measured together and for alternatives sharing one control.
 
