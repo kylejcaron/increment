@@ -343,3 +343,40 @@ def test_reordered_equal_arm_outcomes_keep_zero_effect_on_replay(backend, width)
     np.testing.assert_allclose(
         restored.covariance, np.full((width, width), (1e16 - 1.0) ** 2 / 6), rtol=1e-12
     )
+
+
+@pytest.mark.parametrize("width", (2, 3))
+def test_paired_covariance_retains_canceling_products_in_either_row_order(width):
+    base = float(2**54)
+    metrics = ("x", "y", "z")[:width]
+    covariances = []
+    for order in [(0, 1, 2, 3, 4), (0, 1, 3, 4, 2)]:
+        x = (base, 1.0, -base, -1.0, 0.0)
+        y = (1.0, -1.0, 1.0, -1.0, 0.0)
+        outcomes = (x, y, y)[:width]
+        frame = pa.table(
+            {
+                "unit_id": [*order, *range(5, 10)],
+                "group_id": ["C"] * 5 + ["A"] * 5,
+                **{
+                    metric: [column[i] for i in order] + [0.0] * 5
+                    for metric, column in zip(metrics, outcomes, strict=True)
+                },
+            }
+        )
+        experiment, reader = from_frame(
+            frame,
+            shape="summary",
+            unit="unit_id",
+            group="group_id",
+            design=Randomized(
+                control_group="C",
+                allocation={"C": 1, "A": 1},
+                allocation_scheme="independent",
+            ),
+            metrics=dict.fromkeys(metrics, "mean"),
+        )
+        with reader:
+            result = capture_joint(experiment, reader, protocol=JointProtocol(metrics=metrics))
+        covariances.append(result.covariance[0][1])
+    assert covariances == [0.0, 0.0]

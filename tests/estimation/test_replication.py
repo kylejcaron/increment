@@ -49,6 +49,18 @@ def test_common_omission_preserves_small_effect_between_canceling_studies():
     assert points[3] == pytest.approx(1 / 6)
 
 
+def test_common_fit_keeps_effect_sign_with_unequal_precisions_exactly_canceling():
+    from increment.estimation.replication import fit_mean, leave_one_out
+
+    base = 2.0**53
+    effects = (-base, 0.5, 9 * base)
+    for errors in ((1.0, 1.0, 3.0), (3.0, 3.0, 9.0)):
+        fit = fit_mean(effects, errors, model="common")
+        assert fit.estimate == pytest.approx(9 / 38)
+        assert leave_one_out(effects, errors, model="common")[1] == 0.0
+    assert fit_mean((-9 * base, 16 * base), (3.0, 4.0), model="common").estimate == 0.0
+
+
 def test_common_fit_remains_finite_when_study_variances_overflow_or_underflow():
     from increment.estimation.replication import fit_mean
 

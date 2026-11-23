@@ -147,6 +147,27 @@ def _valid_display_bounds(interval: _Mean | _Prediction) -> bool:
     return lower is not None and upper is not None and lower <= upper
 
 
+def _has_aggregate_values(result: SynthesisResult) -> bool:
+    mean, prediction, spread = result.mean, result.prediction, result.heterogeneity
+    return any(
+        value is not None
+        for value in (
+            mean.point,
+            mean.se,
+            mean.interval_scale,
+            mean.display_point,
+            prediction.center,
+            spread.q,
+            spread.q_p_value,
+            spread.df,
+            spread.tau2,
+            spread.tau,
+        )
+    ) or any(
+        study.weight is not None or study.omission_point is not None for study in result.studies
+    )
+
+
 def _validate_intervals(result: SynthesisResult) -> None:
     mean, prediction = result.mean, result.prediction
     have_mean, have_prediction = mean.lower is not None, prediction.lower is not None
@@ -165,7 +186,7 @@ def _validate_intervals(result: SynthesisResult) -> None:
     ):
         refuse(_WIRE, record="synthesis result", reason="inconsistent intervals")
     blocked = _aggregate_reason(result.records)
-    if blocked is not None and (mean.point is not None or prediction.center is not None):
+    if blocked is not None and _has_aggregate_values(result):
         refuse(_WIRE, record="synthesis result", reason=blocked.code)
     if not approximate:
         return

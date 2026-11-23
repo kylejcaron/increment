@@ -253,17 +253,18 @@ def test_lower_is_better_and_one_strict_improvement_dominates_at_inclusive_bound
 
 
 @pytest.mark.parametrize(
-    "counts,scheme,status",
+    "allocation,scheme,status",
     [
-        ((96, 8), "independent", "failed"),
-        ((96, 8), None, "not_checked_missing_declaration"),
-        ((52, 52), "independent", "not_rejected"),
+        ({"current": 0.5, "express": 0.5}, "independent", "failed"),
+        ({"current": 0.5, "express": 0.5}, None, "not_checked_missing_declaration"),
+        ({"current": 96 / 104, "express": 8 / 104}, "independent", "not_rejected"),
     ],
 )
 def test_observed_frontier_discloses_balance_without_changing_tradeoffs(
-    counts: tuple[int, int], scheme: Literal["independent"] | None, status: str
+    allocation: dict[str, float], scheme: Literal["independent"] | None, status: str
 ) -> None:
     arms = ("current", "express")
+    counts = (96, 8)
     experiment, reader = from_frame(
         pa.table(
             {
@@ -284,9 +285,7 @@ def test_observed_frontier_discloses_balance_without_changing_tradeoffs(
         shape="summary",
         unit="unit",
         group="arm",
-        design=Randomized(
-            control_group="current", allocation=dict.fromkeys(arms, 0.5), allocation_scheme=scheme
-        ),
+        design=Randomized(control_group="current", allocation=allocation, allocation_scheme=scheme),
         metrics=[
             MetricSpec(name=axis.metric, preferred_direction=axis.direction) for axis in _OBJECTIVES
         ],

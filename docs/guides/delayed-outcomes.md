@@ -31,9 +31,9 @@ print(result.effect, result.interval_unavailable_reason)  # 1.5 no_estimated_var
 
 The estimate integrates the Kaplan–Meier survival curve, the estimated fraction still event-free at each time. The control curve reaches zero at day 3, so it does not need another unit under observation at day 4. If the last control row were censored on day 3 instead, the estimator would raise `estimation.delayed_outcomes.insufficient_followup` and identify the arm and last observed duration. It does not extend an unsupported positive curve.
 
-When both arms have a long event-free period, that shared time cancels from
-`effect`. Use the reported effect rather than subtracting the separately
-rounded arm means.
+When no unit drops out before the horizon, the effect is the difference in
+average observed event-free time, capped at the horizon. Use `effect` rather
+than subtracting the separately rounded arm means.
 
 When available, `interval` is a two-sided approximate normal interval using the arms' separate Greenwood variance estimates. The point estimate can be available with no interval: the estimator needs positive estimated variability and at least ten informative pre-horizon events in each arm. An event is informative for this check if it contributes to Greenwood variance; a final event that brings survival to zero contributes none. Passing these checks does not establish coverage, even among trials that produce intervals.
 

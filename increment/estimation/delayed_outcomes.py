@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Sequence
+from fractions import Fraction
 from itertools import groupby
-from math import fsum, hypot, isfinite, log, sqrt
+from math import hypot, isfinite, log, sqrt
 from operator import attrgetter
 from sys import float_info
-from typing import Literal, NamedTuple
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 from scipy.special import ndtri_exp
@@ -87,14 +88,6 @@ class DelayedOutcomeEffect(BaseModel):
     interval_unavailable_reason: _IntervalReason | None
 
 
-class _EventStep(NamedTuple):
-    """Survival immediately after an event group and its Greenwood weight."""
-
-    duration: float
-    survival: float
-    weight: float
-
-
 def _by_arm(
     units: Sequence[EventTimeUnit], control: str, treatment: str, horizon: float
 ) -> tuple[dict[str, list[EventTimeUnit]], float]:
@@ -124,35 +117,34 @@ def _by_arm(
 
 
 def _restricted_moments(
-    steps: list[_EventStep], horizon: float, origin: float
+    steps: list[tuple[float, float]], terminal_area: float
 ) -> tuple[float, float]:
-    end = horizon
-    tail = correction = 0.0
+    tail = terminal_area
+    correction = 0.0
     contributions = []
-    for duration, survival, weight in reversed(steps):
-        term = (end - duration) * survival - correction
-        updated = tail + term
-        correction = (updated - tail) - term
-        tail = updated
+    for preceding_area, weight in reversed(steps):
         # Greenwood uses the area after each event, without subtracting large totals.
         if weight:
             contributions.append(tail * weight)
-        end = duration
+        term = preceding_area - correction
+        updated = tail + term
+        correction = (updated - tail) - term
+        tail = updated
     # Scale each area before squaring; the areas squared need not be representable.
     sd = hypot(*contributions)
-    return tail + ((end - origin) - correction), sd * sd
+    return tail, sd * sd
 
 
 def _estimate_arm(
     rows: list[EventTimeUnit], arm: str, horizon: float, origin: float
-) -> tuple[DelayedOutcomeArm, list[_EventStep]]:
+) -> tuple[DelayedOutcomeArm, float]:
     duration_key = attrgetter("duration")
     rows.sort(key=duration_key)
     at_risk = len(rows)
-    survival = survival_at_censor = 1.0
-    risk_at_censor = at_risk
+    survival = 1.0
+    previous_event = origin
     informative_events = 0
-    steps: list[_EventStep] = []
+    steps: list[tuple[float, float]] = []
     for duration, ties in groupby(rows, key=duration_key):
         if duration >= horizon:
             break
@@ -161,14 +153,16 @@ def _estimate_arm(
             removed += 1
             events += unit.event_observed
         if events:
+            area = (duration - previous_event) * survival
+            previous_event = duration
             # Resolve events using the full risk set, then remove tied censors.
             survivors = at_risk - events
             if survivors == 0:
-                steps.append(_EventStep(duration, 0.0, 0.0))
+                steps.append((area, 0.0))
+                survival = 0.0
                 break
-            # Between censors, successive risk-set ratios telescope.
-            survival = survival_at_censor * (survivors / risk_at_censor)
-            steps.append(_EventStep(duration, survival, sqrt((events / at_risk) / survivors)))
+            steps.append((area, sqrt((events / at_risk) / survivors)))
+            survival *= survivors / at_risk
             informative_events += events
         at_risk -= removed
         if at_risk == 0:
@@ -178,10 +172,7 @@ def _estimate_arm(
                 last_duration=duration,
                 horizon=horizon,
             )
-        if removed > events:
-            survival_at_censor = survival
-            risk_at_censor = at_risk
-    centered_mean, variance = _restricted_moments(steps, horizon, origin)
+    centered_mean, variance = _restricted_moments(steps, (horizon - previous_event) * survival)
     mean = origin + centered_mean
     if not isfinite(mean) or not isfinite(variance) or (informative_events and variance == 0):
         _raise("estimation.delayed_outcomes.numeric_range", arm=arm, horizon=horizon)
@@ -193,32 +184,14 @@ def _estimate_arm(
             greenwood_variance=variance,
             informative_events=informative_events,
         ),
-        steps,
+        centered_mean,
     )
 
 
-def _contrast_areas(
-    control: list[_EventStep], treatment: list[_EventStep], horizon: float
-) -> Iterator[float]:
-    """Integrate the survival difference over the combined event times."""
-    end = _EventStep(horizon, 0.0, 0.0)
-    control_steps, treatment_steps = iter(control), iter(treatment)
-    c, t = next(control_steps, end), next(treatment_steps, end)
-    control_survival = treatment_survival = 1.0
-    start = 0.0
-    while True:
-        stop = min(c.duration, t.duration)
-        if treatment_survival != control_survival:
-            yield (stop - start) * (treatment_survival - control_survival)
-        if stop == horizon:
-            return
-        if c.duration == stop:
-            control_survival = c.survival
-            c = next(control_steps, end)
-        if t.duration == stop:
-            treatment_survival = t.survival
-            t = next(treatment_steps, end)
-        start = stop
+def _complete_mean(rows: list[EventTimeUnit], horizon: float) -> Fraction:
+    # Complete follow-up makes restricted time directly observable. Avoid
+    # rounding either average before computing the difference.
+    return sum((Fraction(min(row.duration, horizon)) for row in rows), Fraction(0)) / len(rows)
 
 
 def _normal_interval(
@@ -284,10 +257,14 @@ def estimate_delayed_outcome(
         _raise("estimation.delayed_outcomes.invalid_arms")
     horizon = float(horizon)
     arms, origin = _by_arm(units, control, treatment, horizon)
-    c, c_steps = _estimate_arm(arms[control], control, horizon, origin)
-    t, t_steps = _estimate_arm(arms[treatment], treatment, horizon, origin)
-    # Cancel shared survival before forming areas, not after rounding the arm means.
-    effect = fsum(_contrast_areas(c_steps, t_steps, horizon))
+    c_rows, t_rows = arms[control], arms[treatment]
+    c, c_centered = _estimate_arm(c_rows, control, horizon, origin)
+    t, t_centered = _estimate_arm(t_rows, treatment, horizon, origin)
+    if any(not unit.event_observed and unit.duration < horizon for unit in units):
+        # Both survival curves start at one; the area before the first event cancels.
+        effect = t_centered - c_centered
+    else:
+        effect = float(_complete_mean(t_rows, horizon) - _complete_mean(c_rows, horizon))
     interval, reason = _normal_interval(c, t, effect, alpha)
     return DelayedOutcomeEffect(
         horizon=horizon,

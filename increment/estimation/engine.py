@@ -2896,15 +2896,21 @@ def _centered_mean_difference(treatment: ArmStats, control: ArmStats) -> float:
     t_offset = treatment.cy1 / treatment.n
     c_offset = control.cy1 / control.n
     try:
-        return math.fsum((treatment.ref_y, -control.ref_y, t_offset, -c_offset))
+        gap = math.fsum((treatment.ref_y, -control.ref_y, t_offset, -c_offset))
     except OverflowError:
-        # A large intermediate sum can overflow even if cancellation leaves a finite delta.
-        exact = Fraction(treatment.ref_y) - Fraction(control.ref_y)
-        exact += Fraction(treatment.cy1) / treatment.n - Fraction(control.cy1) / control.n
-        try:
-            return float(exact)
-        except OverflowError:
-            _refuse("estimation.engine.mean.contrast_out_of_range", metric=treatment.metric)
+        pass
+    else:
+        offset_roundoff = max(math.ulp(t_offset), math.ulp(c_offset))
+        if abs(gap) > 4096 * offset_roundoff or not (treatment.cy1 or control.cy1):
+            return gap
+    # Round only after combining the two arm fractions when division error
+    # can dominate the contrast, or the floating-point sum overflowed.
+    exact = Fraction(treatment.ref_y) - Fraction(control.ref_y)
+    exact += Fraction(treatment.cy1) / treatment.n - Fraction(control.cy1) / control.n
+    try:
+        return float(exact)
+    except OverflowError:
+        _refuse("estimation.engine.mean.contrast_out_of_range", metric=treatment.metric)
 
 
 def _compute_lift_arm_moments(

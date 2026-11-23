@@ -63,13 +63,14 @@ def admit_predictions[FrameT: "IntoDataFrame"](
         or score in data.columns
     ):
         _raise("adjustment.predictions.frame_columns")
-    dtype = data[assigned_at].dtype if data.implementation.is_polars() else None
+    native = data.implementation
+    dtype = data[assigned_at].dtype if native.is_polars() or native.is_pyarrow() else None
     assignment_in_epoch_ns = (
         isinstance(dtype, nw.Datetime) and dtype.time_unit == "ns" and dtype.time_zone is not None
     )
     assignment = nw.col(assigned_at)
     if assignment_in_epoch_ns:
-        # Polars row iteration drops sub-microseconds from Python datetime values.
+        # Native row conversion can truncate nanoseconds or require pandas.
         assignment = assignment.dt.timestamp("ns")
     values = _admitted_values(
         data.select(unit, assignment).iter_rows(),

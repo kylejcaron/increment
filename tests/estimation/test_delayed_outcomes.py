@@ -82,6 +82,24 @@ def test_a_shared_partial_survival_period_does_not_erase_the_effect():
     assert result.effect == pytest.approx(0.25)
 
 
+@pytest.mark.parametrize(
+    ("control_times", "treatment_times", "expected"),
+    [
+        ((0.0, 2.0**53, 2.0**53), (2.0**52, 2.0**52, 2.0**53), 0.0),
+        ((2.0**52, 2.0**52), (0.25, 2.0**53), 0.125),
+    ],
+)
+def test_complete_followup_preserves_exact_contrast_after_cancellation(
+    control_times, treatment_times, expected
+):
+    control = _arm("C", *((time, True) for time in control_times))
+    treatment = _arm("T", *((time, True) for time in treatment_times))
+    result = estimate_delayed_outcome(
+        control + treatment, horizon=2.0**53 + 10, control="C", treatment="T"
+    )
+    assert result.effect == expected
+
+
 def test_nine_informative_events_are_not_enough_even_with_ten_observed_failures():
     control = _arm("C", *((1, True),) * 9, (3, True))
     treatment = _arm("T", *((1, True),) * 10, *((4, False),) * 10)

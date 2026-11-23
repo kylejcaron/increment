@@ -84,7 +84,8 @@ def test_program_impact_discloses_failed_balance_without_changing_interval() -> 
             ),
         }
     )
-    report = portfolio.measure_impact(protocol, _outcomes(*((9, 11) * 48 + (13, 15) * 4)))
+    outcomes = _outcomes(*((9, 11) * 48 + (13, 15) * 4))
+    report = portfolio.measure_impact(protocol, outcomes)
     v_control, v_intervention = 1 / 95, 1 / 7
     variance = v_control + v_intervention
     dof = variance**2 / (v_control**2 / 95 + v_intervention**2 / 7)
@@ -101,6 +102,16 @@ def test_program_impact_discloses_failed_balance_without_changing_interval() -> 
     assert check.observed == {"control": 96, "intervention": 8}
     assert check.expected == {"control": 0.5, "intervention": 0.5}
     assert portfolio.ImpactReport.model_validate_json(report.model_dump_json()) == report
+    matched = portfolio.measure_impact(
+        protocol.model_copy(update={"intervention_probability": 8 / 104}), outcomes
+    )
+    assert matched.assignment_integrity is not None
+    assert matched.assignment_integrity.status == "not_rejected"
+    assert (matched.effect, matched.lower, matched.upper) == (
+        report.effect,
+        report.lower,
+        report.upper,
+    )
 
 
 @pytest.mark.parametrize("sign", [1.0, -1.0])

@@ -321,15 +321,20 @@ def test_a_mean_metric_reads_its_moments_as_stored():
     """Nothing declares a mean metric's arms 0/1, so the counts they happen to reconstruct do
     not replace the moments the producer stored."""
     from increment.estimation.inference import infer_lift
-    from increment.estimation.variance import se_log_mean, stable_log_ratio
+    from increment.estimation.variance import se_log_mean
 
     control, treatment = _arms("warehouse_producer")
     c, t = control.to_summary(), treatment.to_summary()
+    c_exact = Fraction(control.ref_y) + Fraction(control.cy1) / control.n
+    t_exact = Fraction(treatment.ref_y) + Fraction(treatment.cy1) / treatment.n
+    ratio = t_exact / c_exact
+    precision = Context(prec=80)
+    log_ratio = float(precision.ln(precision.divide(ratio.numerator, ratio.denominator)))
     stored = infer_lift(
         metric="conv",
         group_id="treatment",
         method="unadjusted",
-        log_rr=stable_log_ratio(c.mean, t.mean),
+        log_rr=log_ratio,
         se_t=se_log_mean(t.var, t.mean, t.n),
         se_c=se_log_mean(c.var, c.mean, c.n),
         alpha=_alpha(_DRIFT_TAIL, "two-sided"),
@@ -344,7 +349,9 @@ def test_a_mean_metric_reads_its_moments_as_stored():
         metric=MeanMetric(name="conv", entity="user", fact="conv"),
     )
     assert stored.lift is not None and row.lift is not None
-    assert (row.lift.lb, row.lift.ub) == (stored.lift.lb, stored.lift.ub)
+    assert (row.lift.lb, row.lift.ub) == pytest.approx(
+        (stored.lift.lb, stored.lift.ub), rel=0, abs=4 * math.ulp(log_ratio)
+    )
     assert (row.lift.lb, row.lift.ub) != delta_interval(
         *_DRIFT_COUNTS, tail=_DRIFT_TAIL, alternative="two-sided"
     )

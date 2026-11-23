@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from fractions import Fraction
 from functools import lru_cache
 from math import frexp, fsum, hypot, inf, isfinite, ldexp, nextafter, sqrt, ulp
 from struct import Struct
@@ -93,15 +94,27 @@ def _common_point(y: Sequence[float], errors: Sequence[float]) -> float:
     # Keep effects in subnormal units and reciprocal SEs on a shared binary
     # grid. Integer products and sums preserve small effects through
     # cancellation without overflowing effects or underflowing weights.
-    top_exponent = frexp(max(errors))[1]
-    numerator = total_weight = 0
+    largest = max(errors)
+    top_exponent = frexp(largest)[1]
+    numerator = total_weight = magnitude = 0
     for value, error in zip(y, errors, strict=True):
         mantissa, exponent = frexp(error)
         reciprocal = int(ldexp(1.0 / mantissa, float_info.mant_dig - 1))
         weight = reciprocal**2 << (2 * (top_exponent - exponent))
         effect, divisor = float(value).as_integer_ratio()
-        numerator += (weight * effect) << (_SUBNORMAL_SHIFT + 1 - divisor.bit_length())
+        contribution = (weight * effect) << (_SUBNORMAL_SHIFT + 1 - divisor.bit_length())
+        magnitude += abs(contribution)
+        numerator += contribution
         total_weight += weight
+    if abs(numerator) << 14 <= magnitude and min(errors) != largest:
+        # The integer grid preserves the effects, not the rounded reciprocal
+        # weights. Near cancellation, form weights from the exact input SEs.
+        weighted_sum = precision = Fraction(0)
+        for value, error in zip(y, errors, strict=True):
+            weight_exact = 1 / Fraction(error) ** 2
+            precision += weight_exact
+            weighted_sum += weight_exact * Fraction(value)
+        return float(weighted_sum / precision)
     return numerator / (total_weight << _SUBNORMAL_SHIFT)
 
 

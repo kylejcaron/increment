@@ -79,6 +79,26 @@ def test_missing_member_blocks_aggregate_without_dropping_its_reason():
     assert SynthesisResult.from_json(result.to_json()) == result
 
 
+@pytest.mark.parametrize(
+    ("section", "field"),
+    [("mean", "display_point"), ("heterogeneity", "q"), ("studies", "omission_point")],
+)
+def test_saved_blocked_synthesis_rejects_aggregate_numbers_on_the_display(section, field):
+    from increment.errors import WireFormatError
+    from increment.synthesis import Replication, SynthesisResult, capture, synthesize
+
+    a, b = _member("checkout-a"), _member("checkout-b")
+    observed = capture(a, _terminal(a.experiment_id), scale="difference")
+    missing = Replication.missing(b, scale="difference", reason="report.not_archived")
+    result = synthesize(_roster(a, b), (observed, missing))
+    payload = json.loads(result.to_json())
+    target = payload[section][0] if section == "studies" else payload[section]
+    target[field] = 42.0
+    with pytest.raises(WireFormatError) as error:
+        SynthesisResult.from_json(json.dumps(payload))
+    assert error.value.code == "synthesis.invalid_wire"
+
+
 def test_failed_assigned_integrity_blocks_aggregate_but_unchecked_does_not():
     from increment.synthesis import SynthesisResult, capture, synthesize
 

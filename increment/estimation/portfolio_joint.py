@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from itertools import chain, repeat
-from math import copysign, fsum, isfinite, sqrt
+from math import copysign, fsum, isfinite, sqrt, sumprod
 from sys import float_info
 
 import numpy as np
@@ -85,6 +85,14 @@ def _center_paired(data: _Array) -> tuple[_Array, _Array]:
     return reference, offset
 
 
+def _paired_scatter(data: _Array) -> tuple[float, ...]:
+    """Return centered cross-products in upper-triangular order."""
+    columns = tuple(map(memoryview, data.T))
+    return tuple(
+        sumprod(left, columns[j]) for i, left in enumerate(columns) for j in range(i, len(columns))
+    )
+
+
 def paired_arm_from_observations(values: Sequence[tuple[float, float]]) -> _PairedArm:
     """Reduce aligned finite paired observations around a representable reference."""
     if len(values) < 2:
@@ -94,12 +102,12 @@ def paired_arm_from_observations(values: Sequence[tuple[float, float]]) -> _Pair
         refuse(_PAIRING, reason="each assigned unit needs two finite outcomes")
     with np.errstate(over="ignore", invalid="ignore"):
         reference, offset = _center_paired(data)
-        scatter = data.T @ data
+        xx, xy, yy = _paired_scatter(data)
     return _PairedArm(
         len(values),
         (float(reference[0]), float(reference[1])),
         (float(offset[0]), float(offset[1])),
-        (float(scatter[0, 0]), float(scatter[0, 1]), float(scatter[1, 1])),
+        (xx, xy, yy),
     )
 
 

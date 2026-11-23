@@ -1,7 +1,7 @@
 {
-  "pilot_sha256": "e0b6e17b397fcdd22324e9380dce65b2d810a6426d4585c486a3832a0fdbdc5b",
+  "pilot_sha256": "1d3857a2455e8683b88657760944e42519101fc46fda3da41ec688b4852809a1",
   "qualified": false,
-  "receipt_sha256": "1e359e6a872c24c46f4f79536749406e377e6ecc82a428d2164c94530c0c24b6",
+  "receipt_sha256": "0757850dbd7ee6032480e841f5af28d37dbd73788a4e9b262a70c21499faa66e",
   "runtime": {
     "draws": 100000,
     "method": "joint_normal_nd_v1",
@@ -10,11 +10,12 @@
     "sources": {
       "estimation/pareto.py": "6bff2e8a8a2b992dc102610392e4f0ff455b9f4519719dedb4d12c9f19cb3bc7",
       "estimation/pareto_nd.py": "535a693f27f728fcbb4d2dcd0d5906d5af46fd5cd124c00ba9244fcf45561463",
-      "estimation/portfolio_joint_nd.py": "5d92cd6a4a6e50fa3febf433eb34388244b7b0475b6edcd4858ecf6fb58b9c2f",
-      "portfolio/_frontier_calibration.py": "ce0ba62a1e3be8c90dffd1d1f82381c7c6720807ef787047cdaf14bba96719ab",
+      "estimation/portfolio_joint.py": "05a5a70627513c10bc61c097b85c114096d7935e6196f9077151f98eb6342488",
+      "estimation/portfolio_joint_nd.py": "47c52da8e88a300d53a0597c1b8599083657e6d94a1a7f005646d79b3186f15c",
+      "portfolio/_frontier_calibration.py": "ee37321b9466b48cd97b3bff0b869c8332c681913a8eca8d6cfdd218eaf899f0",
       "portfolio/frontier.py": "ffaf79558a03f1a37677c2a511766a343cd16ba1d57cf5f01fee3e464c3b71ac"
     }
   },
-  "validation_sha256": "7b1967b504034a0a507c1720ba6db92b3059c3765913da4de6c735dfd930ea06",
+  "validation_sha256": "f3438b1930bfc305cbd34fde3163ddc47a379a3d5ba61e4faf11b54579743504",
   "version": 1
 }

@@ -27,6 +27,7 @@ _ND_ANCHORS = (
 _ND_RUNTIME_SOURCES = (
     "estimation/pareto.py",
     "estimation/pareto_nd.py",
+    "estimation/portfolio_joint.py",
     "estimation/portfolio_joint_nd.py",
     "portfolio/_frontier_calibration.py",
     "portfolio/frontier.py",

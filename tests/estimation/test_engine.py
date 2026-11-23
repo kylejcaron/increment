@@ -2488,6 +2488,32 @@ class TestLargeOffsetLogRatio:
         assert isinstance(row, LiftEstimate)
         assert row.require_lift().log_mean == pytest.approx(expected, rel=1e-14, abs=0)
 
+    def test_unadjusted_log_lift_preserves_residuals_divided_by_unequal_arm_sizes(self):
+        from decimal import Decimal, localcontext
+
+        step = math.ulp(1.0)
+        counts = (2**28 - 1, 2**28 + 1)
+        moments = [
+            ArmStats(
+                study_id="exp1",
+                metric="rev",
+                group_id=arm,
+                n=n,
+                ref_y=1.0,
+                cy1=(n // 2) * step,
+                cy2=(n // 2) * step**2,
+            )
+            for arm, n in zip(("control", "treatment"), counts, strict=True)
+        ]
+        with localcontext() as context:
+            context.prec = 80
+            control, treatment = (1 + Decimal(n // 2) * Decimal(step) / n for n in counts)
+            expected = float((treatment / control).ln())
+        (row,) = estimate_lift(
+            metrics=[_mean_metric()], summary=_summary_df(moments), control_group="control"
+        ).results
+        assert row.require_lift().log_mean == pytest.approx(expected, rel=1e-14, abs=0)
+
     @pytest.mark.parametrize("offset", [1e6, 1e12, 1e15])
     def test_per_arm_log_scale_se_is_the_delta_method_se(self, offset: float):
         """Only the joint point estimate changes representation: each arm's
