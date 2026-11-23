@@ -87,7 +87,7 @@ def _exact(value: object) -> bool:
 
 
 def _utc(value: datetime, field_name: str, **context: object) -> datetime:
-    if isinstance(value, datetime) and value.utcoffset() is not None:
+    if isinstance(value, datetime) and value.tzinfo is not None and value.utcoffset() is not None:
         try:
             return value.astimezone(UTC)
         except OverflowError:

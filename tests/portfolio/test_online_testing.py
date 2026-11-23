@@ -5,7 +5,9 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta, timezone
 from fractions import Fraction
+from typing import cast
 
+import pandas as pd
 import pytest
 
 from increment.errors import InvalidRequestError
@@ -264,5 +266,12 @@ def test_rejects_invalid_weight_schedules(weights: tuple[int | Fraction, ...]) -
 def test_rejects_naive_report_time() -> None:
     with pytest.raises(InvalidRequestError) as error:
         replay_online_discoveries((), family=_family(), as_of=_day(1).replace(tzinfo=None))
+    assert error.value.code == "portfolio.online_testing.invalid_chronology"
+    assert error.value.context["field"] == "as_of"
+
+
+def test_missing_pandas_report_time_has_a_coded_refusal() -> None:
+    with pytest.raises(InvalidRequestError) as error:
+        replay_online_discoveries((), family=_family(), as_of=cast("datetime", pd.NaT))
     assert error.value.code == "portfolio.online_testing.invalid_chronology"
     assert error.value.context["field"] == "as_of"
