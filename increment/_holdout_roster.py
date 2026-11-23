@@ -200,7 +200,14 @@ def _membership_claims(
         ):
             claims[by_unit].append(event)
             continue
-        if event.assigned_at >= freeze and by_unit not in included and by_entry not in included:
+        # Chain membership can flag an invalid date, never validate an assignment.
+        span = identity.get(event.unit_id)
+        known_original = span.original_id if span is not None else None
+        if (
+            event.assigned_at >= freeze
+            and known_original not in included
+            and by_entry not in included
+        ):
             continue
         # A later first entry contradicts this clock; it does not resolve the ID.
         if event.assigned_at < freeze and any(
@@ -211,7 +218,7 @@ def _membership_claims(
         else:
             unmatched = True
         # Preserve evidence of a bad claim without competing with a verified one.
-        for unit in (by_unit, by_entry):
+        for unit in (known_original, by_entry):
             if unit is not None and unit in included:
                 claims.setdefault(unit, [])
     return claims, unmatched, crosses_freeze

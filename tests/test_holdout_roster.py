@@ -649,6 +649,8 @@ def test_successor_id_used_before_rename_is_unmatched_not_a_competing_assignment
         "event_id": "sdk/unmatched",
         "entry_id": "entry-unknown",
         "unit_id": "acct:successor",
+        "assigned_at": "2025-03-17T00:00:00Z",
+        "available_at": "2025-03-17T00:01:00Z",
     }
     snapshot = _snapshot(
         snapshot,
@@ -663,10 +665,16 @@ def test_successor_id_used_before_rename_is_unmatched_not_a_competing_assignment
     roster = resolve_roster(study, window, snapshot)
 
     assert [reason.code for reason in roster.reasons] == ["holdout.original_assignment_unresolved"]
+    assert roster.reasons[0].context == {"study_id": study.study_id}
+    assert roster.held_out == roster.eligible == ArmCounts(assigned=3, measured=3)
+    assert (roster.n_eligible_entries, roster.n_after_freeze) == (6, 1)
     assert roster.n_unclassified == 0
     member = next(member for member in roster.members if member.original_id == "acct:2")
     assert member.assigned_at == _at("2025-01-02T00:00:00Z")
     assert member.group == "held_out"
+    panel = observed_outcomes(window, snapshot, roster)
+    assert panel is not None
+    assert panel.held_out == panel.eligible == (3, 3, None)
 
 
 @pytest.mark.parametrize(
