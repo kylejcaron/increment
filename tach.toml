@@ -109,7 +109,9 @@ path = "increment.semantics.interaction_history"
 layer = "core"
 depends_on = [
   "increment._canonical", "increment._overlap_evidence", "increment._overlap_refusals",
-  "increment.errors",
+  "increment._overlap_sdk", "increment.assignment", "increment.errors",
+  "increment.semantics", "increment.semantics.overlap",
+  "increment.semantics.interaction_scan",
 ]
 
 [[modules]]
@@ -577,6 +579,7 @@ depends_on = []
 path = "increment.estimation.interaction_scan"
 layer = "core"
 depends_on = [
+  "increment._interaction_capture",
   "increment._overlap_evidence",
   "increment._overlap_refusals",
   "increment.errors",
@@ -1906,6 +1909,7 @@ depends_on = ["increment.errors"]
 path = "increment.dashboard._interaction_html"
 layer = "core"
 depends_on = [
+  "increment._overlap_evidence",
   "increment.dashboard._native",
   "increment.dashboard._theme",
   "increment.semantics.interaction_scan",

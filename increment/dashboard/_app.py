@@ -82,7 +82,12 @@ from increment.dashboard._html import (
     temporal_refusal_table,
     unavailable_point_note,
 )
-from increment.dashboard._interaction_html import combination_packet, interaction_tables
+from increment.dashboard._interaction_html import (
+    _candidate_name,
+    _candidate_reference,
+    combination_packet,
+    interaction_tables,
+)
 from increment.dashboard._references import (
     ReferenceCatalog,
     build_reference_catalog,
@@ -344,13 +349,11 @@ def _interaction_payload(
                 "text": "The source did not establish a complete list of overlapping experiments.",
             }
         )
-    names = Counter(detail.candidate.entry.display_name for detail in scan.details)
+    names = Counter(_candidate_name(detail.candidate) for detail in scan.details)
     for detail in scan.details:
-        entry = detail.candidate.entry
-        label = entry.display_name
+        label = _candidate_name(detail.candidate)
         if names[label] > 1:
-            identity = entry.identity
-            label += f" ({identity.target} / {identity.experiment_id} / {identity.revision})"
+            label += f" ({_candidate_reference(detail.candidate)})"
         pairs.append({"id": detail.candidate.key.pair_id, "label": label})
         reasons = {reason.code for reason in (*detail.candidate.reasons, *detail.reasons)}
         if "archive_missing" in reasons:

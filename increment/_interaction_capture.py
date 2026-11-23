@@ -1,26 +1,49 @@
 """Assemble bounded joint evidence at the interaction scan's fixed look."""
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import NoReturn
 
-from increment._overlap_evidence import FactorId
+from increment._overlap_evidence import Count, FactorId, OverlapCellValue, OverlapDeliveryCount
 from increment._overlap_refusals import SCAN_INVALID
 from increment.errors import refuse
 from increment.semantics.interaction_scan import (
+    AssignmentEvidenceRef,
+    CapturedAssignmentPair,
     CapturedPair,
+    ConfiguredExperimentRef,
     ExperimentIdentity,
     InteractionScanPlan,
+    MetricIssue,
     ObservedInventory,
+    PairEvidenceRef,
     PairInput,
     ScanCandidate,
     ScanCapture,
     ScanCoverage,
     ScanReason,
     UnavailablePair,
+    UnresolvedScanCandidate,
     _metric_issues,
     _pair_scope_issue,
 )
 from increment.semantics.overlap import OverlapEvidence, OverlapFactor
+
+
+@dataclass(frozen=True, slots=True)
+class PairInferenceInput:
+    """Validated assignment and outcome values with their original provenance."""
+
+    a: OverlapFactor
+    b: OverlapFactor
+    focal_side: FactorId
+    reference: PairEvidenceRef | AssignmentEvidenceRef
+    target_count: Count
+    eligibility_counts: tuple[Count, Count, Count, Count]
+    gate_counts: tuple[Count, ...]
+    delivery_counts: tuple[OverlapDeliveryCount, ...]
+    cells: tuple[OverlapCellValue, ...]
+    metric_issues: tuple[MetricIssue, ...]
 
 
 def _identity(factor: OverlapFactor) -> ExperimentIdentity:
@@ -41,7 +64,13 @@ def _match_pair(
     focal_side: FactorId,
 ) -> CapturedPair | UnavailablePair:
     pair = evidence.plan
-    issue = _pair_scope_issue(scan.scope, candidate, pair_plan=pair, focal_side=focal_side)
+    issue = _pair_scope_issue(
+        scan.scope,
+        candidate,
+        pair_plan=pair,
+        focal_side=focal_side,
+        configured_family=scan.configured_family,
+    )
     if issue is not None and issue != "incompatible_window":
         _invalid_evidence(issue)
     reasons = candidate.reasons
@@ -58,11 +87,13 @@ def _match_pair(
 
 def _received_pairs(
     plan: InteractionScanPlan,
-    candidates: Mapping[ExperimentIdentity, ScanCandidate],
+    candidates: Mapping[
+        ExperimentIdentity | ConfiguredExperimentRef, ScanCandidate | UnresolvedScanCandidate
+    ],
     evidence_by_study: Mapping[str, OverlapEvidence],
-) -> dict[ExperimentIdentity, CapturedPair | UnavailablePair]:
+) -> dict[ExperimentIdentity | ConfiguredExperimentRef, CapturedPair | UnavailablePair]:
     focal = plan.scope.focal.entry.identity
-    matched = {}
+    matched: dict[ExperimentIdentity | ConfiguredExperimentRef, CapturedPair | UnavailablePair] = {}
     for study_id, supplied in evidence_by_study.items():
         # Keep the pair's existing law, feed and cell validation on every input path.
         if not isinstance(supplied, OverlapEvidence):
@@ -82,7 +113,7 @@ def _received_pairs(
         else:
             _invalid_evidence("focal_identity_mismatch")
         candidate = candidates.get(identity)
-        if candidate is None:
+        if not isinstance(candidate, ScanCandidate):
             _invalid_evidence("unknown_candidate")
         if identity in matched:
             _invalid_evidence("duplicate_pair")
@@ -108,7 +139,9 @@ def capture_interaction_scan(
     """
     coverage: ScanCoverage = "not_captured"
     candidates = {candidate.key.candidate: candidate for candidate in plan.candidates}
-    observed_exclusions: dict[ExperimentIdentity, tuple[ScanReason, ...]] = {}
+    observed_exclusions: dict[
+        ExperimentIdentity | ConfiguredExperimentRef, tuple[ScanReason, ...]
+    ] = {}
     if observed_inventory is not None:
         observed_coverage = observed_inventory.coverage_for(plan.scope)
         if (observed_inventory.universe_id, observed_inventory.source_id) != (
@@ -142,4 +175,42 @@ def capture_interaction_scan(
         pairs.append(PairInput(candidate=candidate, value=value))
     return ScanCapture(
         plan=plan, observed_inventory=observed_inventory, coverage=coverage, pairs=tuple(pairs)
+    )
+
+
+def _pair_inference_input(pair: PairInput) -> PairInferenceInput | None:
+    value = pair.value
+    if isinstance(value, UnavailablePair):
+        return None
+    reference: PairEvidenceRef | AssignmentEvidenceRef
+    if isinstance(value, CapturedAssignmentPair):
+        evidence = value.evidence
+        study = evidence.study
+        reference = AssignmentEvidenceRef(
+            study_id=study.study_id,
+            generation_id=evidence.capture.generation_id,
+            study_sha256=study.study_sha256,
+            evidence_sha256=evidence.evidence_sha256,
+        )
+    else:
+        evidence = value.evidence
+        study = evidence.plan
+        reference = PairEvidenceRef(
+            study_id=study.study_id,
+            generation_id=evidence.capture.generation_id,
+            plan_sha256=study.plan_sha256,
+            family_sha256=study.family_sha256,
+            evidence_sha256=evidence.evidence_sha256,
+        )
+    return PairInferenceInput(
+        a=study.a,
+        b=study.b,
+        focal_side=value.focal_side,
+        reference=reference,
+        target_count=evidence.target_count,
+        eligibility_counts=evidence.eligibility_counts,
+        gate_counts=evidence.gate_counts,
+        delivery_counts=evidence.delivery_counts,
+        cells=evidence.cells,
+        metric_issues=value.metric_issues,
     )

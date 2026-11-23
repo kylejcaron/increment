@@ -27,7 +27,9 @@ from increment.semantics.interaction_scan import (
     InventoryEntry,
     MetricIssue,
     ObservedInventory,
+    PairEvidenceRef,
     PairInput,
+    ScanCandidate,
     ScanCapture,
     ScanReason,
     ScanRow,
@@ -225,7 +227,7 @@ def _capture(
                 candidate=candidate,
                 value=(
                     CapturedPair(evidence=evidence, focal_side=focal_side, metric_issues=issues)
-                    if candidate.entry == other
+                    if isinstance(candidate, ScanCandidate) and candidate.entry == other
                     else UnavailablePair(reasons=(ScanReason(code="pair_evidence_missing"),))
                 ),
             )
@@ -540,7 +542,7 @@ def test_numeric_range_is_row_local_and_delivery_is_a_pair_diagnostic(saved_pair
     assert on.estimate == 6.0 and on.decision == "detected"
     assert detail.delivery_counts == evidence.delivery_counts
     assert detail.reasons == (ScanReason(code="delivery_conflicts"),)
-    assert detail.evidence is not None
+    assert isinstance(detail.evidence, PairEvidenceRef)
     assert detail.evidence.family_sha256 == evidence.plan.family_sha256
     assert detail.evidence.evidence_sha256 == evidence.evidence_sha256
     assert scan.capture_id == _capture(evidence).capture_id
@@ -586,6 +588,29 @@ def test_excluded_candidate_retains_evidence_but_never_fits(saved_pair):
     (detail,) = scan.details
     assert detail.evidence is not None
     assert detail.evidence.evidence_sha256 == evidence.evidence_sha256
+
+
+def test_unavailable_pair_keeps_its_metadata_exclusion_on_every_result_row(saved_pair):
+    original = _capture(saved_pair, candidate_reasons=("allocation_switch",))
+    (pair,) = original.pairs
+    capture = ScanCapture(
+        plan=original.plan,
+        observed_inventory=original.observed_inventory,
+        coverage=original.coverage,
+        pairs=(
+            PairInput(
+                candidate=pair.candidate,
+                value=UnavailablePair(reasons=(ScanReason(code="pair_evidence_missing"),)),
+            ),
+        ),
+    )
+    scan = evaluate_interaction_scan(capture)
+    for row in scan.rows:
+        assert row.estimate is None
+        assert {reason.code for reason in row.reasons} == {
+            "allocation_switch",
+            "pair_evidence_missing",
+        }
 
 
 def _registered_joint_family(saved_pair):

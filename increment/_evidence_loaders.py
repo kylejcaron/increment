@@ -28,6 +28,7 @@ from increment._source_operations import (
     InteractionCombinationCellsOperation,
     InteractionCombinationRegistrationOperation,
     InteractionFocalFactsOperation,
+    InteractionHistoryOperation,
     InteractionPairFactsOperation,
     NativeCoreSource,
 )
@@ -44,6 +45,7 @@ from increment.decision import ContrastContext
 from increment.errors import CapabilityError, _ArtifactContractErrorMarker
 
 if TYPE_CHECKING:
+    from increment._interaction_types import InteractionHistoryCapture, InteractionHistoryRequest
     from increment.kernel.context import EvidenceExecutionContext
     from increment.semantics.interaction_scan import (
         CombinationCell,
@@ -324,6 +326,32 @@ def load_interaction_combination_registration(
     return cast(
         InteractionCombinationRegistrationOperation, source
     ).interaction_combination_registered(catalog, registration)
+
+
+def load_interaction_history(
+    operation: InteractionHistoryOperation, request: InteractionHistoryRequest
+) -> InteractionHistoryCapture:
+    """Acquire the configured family inside its existing source pin."""
+    return operation.interaction_history(request)
+
+
+def load_interaction_history_focal_facts(
+    source: EvidenceSource, request: InteractionHistoryRequest
+) -> FocalSourceFacts | None:
+    """Recheck an automatic attachment against the dashboard's pinned source."""
+    if not is_builtin_source(source):
+        return None
+    declaration = declared_evidence(source)
+    if declaration.kind != "definitions" or "interaction_history" not in declaration.operations:
+        return None
+    if not isinstance(source, InteractionHistoryOperation):
+        refuse_operation(
+            source,
+            "interaction_history",
+            tuple(sorted(declaration.operations)),
+            route="use from_definitions with a read-only DuckDB source and shared interaction history",
+        )
+    return source.interaction_history_focal_facts(request)
 
 
 def build_triggered_srm_provider(

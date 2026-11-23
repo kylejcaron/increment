@@ -38,6 +38,7 @@ from increment.overlap import (
     interaction_metric_sha256,
 )
 from increment.query.session import SourceSnapshotEvidence
+from increment.semantics.interaction_scan import ScanCandidate
 from tests.test_dashboard_capture import (
     EXPERIMENTS,
     FACT_SOURCES,
@@ -241,21 +242,27 @@ def test_binding_rejects_an_observed_experiment_removed_from_the_published_roste
 
 
 @pytest.mark.parametrize(
-    ("scheme", "reverse_direction", "reason"),
+    ("scheme", "reverse_direction", "sequential", "reason"),
     [
-        ("adaptive", False, "incompatible_focal_allocation"),
-        ("independent", True, "focal_direction_mismatch"),
+        ("adaptive", False, False, "incompatible_focal_allocation"),
+        ("independent", True, False, "focal_direction_mismatch"),
+        ("independent", False, True, "incompatible_fixed_window"),
     ],
 )
 def test_binding_refuses_a_scan_inconsistent_with_the_saved_definition(
-    tmp_path, scheme, reverse_direction, reason
+    tmp_path, scheme, reverse_direction, sequential, reason
 ):
-    definitions = _write_definitions(
-        tmp_path / "definitions",
-        experiments=EXPERIMENTS.replace(
-            "allocation_scheme: independent", f"allocation_scheme: {scheme}", 1
-        ),
+    experiments = EXPERIMENTS.replace(
+        "allocation_scheme: independent", f"allocation_scheme: {scheme}", 1
     )
+    if sequential:
+        experiments = experiments.replace(
+            "    plan:\n",
+            "    allocation:\n      control: 0.5\n      treatment: 0.5\n"
+            "    plan:\n      inference:\n        kind: asymptotic_mean\n",
+            1,
+        )
+    definitions = _write_definitions(tmp_path / "definitions", experiments=experiments)
     path = tmp_path / "facts.duckdb"
     _publish(path)
     capture = _empty_capture(
@@ -1261,7 +1268,8 @@ def test_missing_complete_pair_outcomes_stay_scoped_after_source_closes(tmp_path
         (candidate,) = (
             item
             for item in scan.plan.candidates
-            if item.entry.identity.experiment_id == "quick_filters"
+            if isinstance(item, ScanCandidate)
+            and item.entry.identity.experiment_id == "quick_filters"
         )
         off, _, _ = (
             row

@@ -6,6 +6,7 @@ from collections.abc import Iterator, Mapping
 from fractions import Fraction
 from itertools import batched
 
+from increment._interaction_capture import PairInferenceInput, _pair_inference_input
 from increment._overlap_evidence import OverlapCellValue
 from increment._overlap_refusals import NUMERIC_RANGE, SCAN_INVALID
 from increment.errors import CodedError, refuse
@@ -14,8 +15,8 @@ from increment.estimation.overlap import (
     _availability,
     _cell_groups,
     _delivery_conflicts,
-    _exact_weights,
     _ExactWeights,
+    _factor_weights,
     _float_weights,
     _member_tail,
     _point,
@@ -38,7 +39,6 @@ from increment.semantics.interaction_scan import (
     InteractionScanPlan,
     ObservedInventory,
     PairDetail,
-    PairEvidenceRef,
     PairInput,
     ScanCapture,
     ScanCellCounts,
@@ -296,7 +296,7 @@ def retain_relative_rows(scan: InteractionScan) -> InteractionScan:
     return scan.model_copy(update={"relative_rows": tuple(projected[row.key] for row in scan.rows)})
 
 
-def _detail(pair: PairInput) -> PairDetail:
+def _detail(pair: PairInput, data: PairInferenceInput | None) -> PairDetail:
     value = pair.value
     if isinstance(value, UnavailablePair):
         return PairDetail(
@@ -311,50 +311,47 @@ def _detail(pair: PairInput) -> PairDetail:
             cells=(),
         )
 
-    evidence = value.evidence
-    plan = evidence.plan
+    assert data is not None
     return PairDetail(
         candidate=pair.candidate,
         status="captured",
         reasons=(ScanReason(code="delivery_conflicts"),)
-        if _delivery_conflicts(evidence.delivery_counts)
+        if _delivery_conflicts(data.delivery_counts)
         else (),
-        focal_side=value.focal_side,
-        evidence=PairEvidenceRef(
-            study_id=plan.study_id,
-            generation_id=evidence.capture.generation_id,
-            plan_sha256=plan.plan_sha256,
-            family_sha256=plan.family_sha256,
-            evidence_sha256=evidence.evidence_sha256,
-        ),
-        eligibility_counts=evidence.eligibility_counts,
-        gate_counts=evidence.gate_counts,
-        delivery_counts=evidence.delivery_counts,
-        cells=evidence.cells,
+        focal_side=data.focal_side,
+        evidence=data.reference,
+        eligibility_counts=data.eligibility_counts,
+        gate_counts=data.gate_counts,
+        delivery_counts=data.delivery_counts,
+        cells=data.cells,
     )
 
 
 def _pair_rows(
-    pair: PairInput, plan: InteractionScanPlan, detail: PairDetail, *, tail: float | None
+    pair: PairInput,
+    plan: InteractionScanPlan,
+    detail: PairDetail,
+    data: PairInferenceInput | None,
+    *,
+    tail: float | None,
 ) -> Iterator[ScanRow]:
     value = pair.value
     digest = detail.evidence.evidence_sha256 if detail.evidence is not None else None
     if isinstance(value, UnavailablePair) or pair.candidate.reasons:
-        pair_reasons = (
-            value.reasons if isinstance(value, UnavailablePair) else pair.candidate.reasons
-        )
+        acquisition_reasons = value.reasons if isinstance(value, UnavailablePair) else ()
+        pair_reasons = tuple(dict.fromkeys((*pair.candidate.reasons, *acquisition_reasons)))
         for metric in plan.metrics:
             for contrast in SCAN_CONTRASTS:
                 key = ScanMemberKey(pair=pair.candidate.key, metric=metric.name, contrast=contrast)
                 yield _unavailable_row(key, pair_reasons, evidence_sha256=digest)
         return
 
-    evidence = value.evidence
+    assert data is not None
     assert digest is not None
-    groups = {group[0].metric: group for group in _cell_groups(evidence.cells)}
-    issues = {issue.metric: issue.reasons for issue in value.metric_issues}
-    weights = _exact_weights(evidence.plan)
-    indices = _FOCAL_INDICES[value.focal_side]
+    groups = {group[0].metric: group for group in _cell_groups(data.cells)}
+    issues = {issue.metric: issue.reasons for issue in data.metric_issues}
+    weights = _factor_weights(data.a, data.b)
+    indices = _FOCAL_INDICES[data.focal_side]
     for metric in plan.metrics:
         group = groups.get(metric.name)
         reasons = issues.get(metric.name, ())
@@ -369,7 +366,7 @@ def _pair_rows(
                     key,
                     group,
                     weights[index],
-                    target_count=evidence.target_count,
+                    target_count=data.target_count,
                     tail=tail,
                     evidence_sha256=digest,
                 )
@@ -397,9 +394,10 @@ def evaluate_interaction_scan(capture: ScanCapture) -> InteractionScan:
     details = []
     rows = []
     for pair in capture.pairs:
-        detail = _detail(pair)
+        data = _pair_inference_input(pair)
+        detail = _detail(pair, data)
         details.append(detail)
-        rows.extend(_pair_rows(pair, plan, detail, tail=tail))
+        rows.extend(_pair_rows(pair, plan, detail, data, tail=tail))
     scan = InteractionScan(
         plan=plan,
         capture_id=capture.capture_id,

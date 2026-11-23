@@ -35,6 +35,7 @@ from increment.dashboard import (
 from increment.dashboard._app import _render_entry, build_payload, document
 from increment.dashboard._data import enriched_rows
 from increment.dashboard._html import temporal_figure
+from increment.semantics.interaction_scan import PairKey
 from tests.dashboard_snapshots import (
     binomial_region,
     experiment_for,
@@ -1657,6 +1658,7 @@ def test_interaction_report_uses_the_frozen_family_after_pair_evidence_replay(tm
             for row in scan.rows
             if row.key.metric == "save_rate"
             and row.key.contrast == "interaction"
+            and isinstance(row.key.pair, PairKey)
             and row.key.pair.candidate.experiment_id == "product_cards"
         )
         assert (direct.lower, direct.upper) == pytest.approx(expected, abs=1e-7)

@@ -6,7 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta
 from hashlib import sha256
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from increment._binding import binding_for
 from increment._canonical import canonical_json_bytes
@@ -24,6 +24,8 @@ from increment.semantics.interaction_scan import (
     CapturedPair,
     FocalBindingReceipt,
     InteractionAttachment,
+    InteractionCombination,
+    ScanCandidate,
     ScanWindow,
     SourceGenerationManifest,
     _PairAssignmentSource,
@@ -37,7 +39,6 @@ if TYPE_CHECKING:
         CombinationCell,
         CombinationResult,
         FocalSourceFacts,
-        InteractionCombination,
         InteractionScan,
         InteractionScanPlan,
         ScanCapture,
@@ -88,10 +89,7 @@ def _check_focal_definition(
         definition.cluster is not None
         or definition.design is not None
         or definition.day_boundary != "UTC"
-        or (
-            definition.plan.inference is not None
-            and definition.plan.inference.sequential is not None
-        )
+        or definition.plan.inference is not None
         or datetime.combine(definition.start_day, time.min, UTC) != scope.start
         or horizon is None
         or datetime.combine(_fixed_utc(horizon).date() + timedelta(days=1), time.min, UTC)
@@ -147,6 +145,8 @@ def bind_scan(
     ],
 ) -> VerifiedInteractionAttachment:
     """Issue a result from one verified capture and the source that supplied it."""
+    if capture.plan.configured_family is not None:
+        refuse(SCAN_INVALID, field="capture", reason="automatic_history_required")
     binding = binding_for(source.experiment, source.reader)
     plan = capture.plan
     metrics, recipes = _check_focal_definition(source.experiment, binding, plan)
@@ -154,7 +154,7 @@ def bind_scan(
     retained = tuple(
         (pair.candidate.entry.identity, pair.value)
         for pair in capture.pairs
-        if isinstance(pair.value, CapturedPair)
+        if isinstance(pair.candidate, ScanCandidate) and isinstance(pair.value, CapturedPair)
     )
     manifest = source.manifest
     scope.require_cutoff(manifest.cutoff)
@@ -173,7 +173,8 @@ def bind_scan(
     if any(pair.evidence.plan.study_id not in published for _, pair in retained):
         refuse(SCAN_INVALID, field="manifest", reason="study_inventory_mismatch")
 
-    declarations = {item.candidates: item for item in plan.combinations}
+    manual_combinations = cast(tuple[InteractionCombination, ...], plan.combinations)
+    declarations = {item.candidates: item for item in manual_combinations}
     if any(feed.candidates not in declarations for feed in manifest.combination_feeds):
         refuse(SCAN_INVALID, field="combination_feeds", reason="unknown_combination")
 

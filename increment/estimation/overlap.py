@@ -39,6 +39,7 @@ from increment.semantics.overlap import (
     OverlapCapture,
     OverlapClaim,
     OverlapEvidence,
+    OverlapFactor,
     OverlapMetric,
     OverlapPlan,
 )
@@ -118,9 +119,9 @@ class OverlapCovariance(OverlapModel):
         refuse(FORMAT_INVALID, field=field, reason=reason)
 
 
-def _exact_weights(plan: OverlapPlan) -> tuple[_ExactWeights, ...]:
-    a0, a = plan.a.arm_probabilities
-    b0, b = plan.b.arm_probabilities
+def _factor_weights(a_factor: OverlapFactor, b_factor: OverlapFactor) -> tuple[_ExactWeights, ...]:
+    a0, a = a_factor.arm_probabilities
+    b0, b = b_factor.arm_probabilities
     return (
         (-b0, b0, -b, b),
         (-a0, -a, a0, a),
@@ -352,7 +353,7 @@ def _overlap_rows(
     """Estimate and decide from trusted metric-major cells, without a source receipt."""
     alpha = _member_alpha(plan)
     tail = _member_tail(plan.alpha, len(plan.claims))
-    weights = _exact_weights(plan)
+    weights = _factor_weights(plan.a, plan.b)
     claims = {(claim.metric, claim.contrast): claim for claim in plan.claims}
     return tuple(
         _row(
@@ -399,7 +400,7 @@ def _covariance(
     # Under independent units the cell mean covariance is diagonal. Use exact
     # ratios for the signed products: unlike df, no small term can be dropped
     # from an off-diagonal before cancellation, or rounded before rescaling.
-    weights = _exact_weights(plan)
+    weights = _factor_weights(plan.a, plan.b)
     size = len(CONTRAST_IDS)
     blocks = []
     for i, (metric, group) in enumerate(zip(plan.metrics, _cell_groups(cells), strict=True)):
@@ -515,7 +516,7 @@ class OverlapResult(OverlapModel):
             self.plan.alpha, len(self.plan.claims)
         ):
             self._invalid_field("rows", "unresolvable_tail")
-        weights = _exact_weights(self.plan)
+        weights = _factor_weights(self.plan.a, self.plan.b)
         size = len(CONTRAST_IDS)
         for i, (metric, group) in enumerate(
             zip(self.plan.metrics, _cell_groups(self.cells), strict=True)

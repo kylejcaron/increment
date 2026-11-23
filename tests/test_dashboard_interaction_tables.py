@@ -12,10 +12,15 @@ pytest.importorskip("coeftable")
 pytest.importorskip("marimo")
 
 from increment._overlap_evidence import OverlapResidualSum, _LegacyOverlapCell
+from increment.dashboard._interaction_html import combination_packet
+from increment.dashboard._theme import MIDNIGHT
 from increment.estimation.interaction_scan import evaluate_combinations, evaluate_interaction_scan
 from increment.semantics.interaction_scan import (
     CombinationCell,
+    CombinationReason,
     CombinationRegistration,
+    CombinationResult,
+    CombinationRow,
     InteractionCombination,
     InteractionScan,
     PairDetail,
@@ -26,6 +31,15 @@ from increment.semantics.interaction_scan import (
     UnavailablePair,
 )
 from increment.semantics.overlap import CellId
+from tests.test_interaction_history_contract import (
+    _definitions as _history_definitions,
+)
+from tests.test_interaction_history_contract import (
+    _external_row,
+)
+from tests.test_interaction_history_contract import (
+    _family as _history_family,
+)
 from tests.test_interaction_scan_contract import (
     SAVE,
     declared_inventory,
@@ -430,3 +444,83 @@ def test_four_way_nondetection_does_not_claim_pairwise_interactions_stay_the_sam
     assert "three-way interaction" in explanation
     assert all(name in explanation for name in ("Same name", "B", "C", "D"))
     assert "other interactions may still change" in explanation
+
+
+def _sets_with_nonconcurrent_members():
+    definitions = _history_definitions(names=("A", "B", "C", "D", "E"))
+    rows = tuple(_external_row(name) for name in "ABCDE")
+    for row in rows[3:]:
+        row["active_until"] = definitions.experiments[0].start
+    family = _history_family(
+        definitions,
+        rows=rows,
+        combinations=(("A", "B", "C", "D"), ("A", "B", "C", "E")),
+    )
+    plan = family.plan_for("A")
+    scan = evaluate_interaction_scan(
+        ScanCapture(
+            plan=plan,
+            observed_inventory=observed_inventory(plan.inventory, cutoff=plan.scope.cutoff),
+            coverage=plan.roster_coverage,
+            pairs=tuple(
+                PairInput(
+                    candidate=candidate,
+                    value=UnavailablePair(reasons=(ScanReason(code="pair_evidence_missing"),)),
+                )
+                for candidate in plan.candidates
+            ),
+        )
+    )
+    metric = next(item for item in plan.metrics if item.name == "spend")
+    results = tuple(
+        CombinationResult(
+            declaration=declaration,
+            metric=metric,
+            rows=tuple(
+                CombinationRow(
+                    kind=kind,
+                    assignment=assignment,
+                    reasons=(CombinationReason(code="incompatible_window"),),
+                )
+                for kind, assignment in declaration.contrasts
+            ),
+            cells=(),
+            family_size=plan.combination_family_size,
+        )
+        for declaration in plan.combinations
+    )
+    return scan, results
+
+
+def test_requested_set_names_a_retained_nonconcurrent_member():
+    scan, results = _sets_with_nonconcurrent_members()
+    packet = combination_packet(results[0], scan, MIDNIGHT, neutral=True)
+    assert packet["label"] == "B + C + D"
+
+
+def test_distinct_requested_sets_do_not_share_a_selection_id():
+    scan, results = _sets_with_nonconcurrent_members()
+    first, second = (combination_packet(result, scan, MIDNIGHT, neutral=True) for result in results)
+    assert first["id"] != second["id"]
+
+
+def test_configured_names_retain_assignment_entries_without_redundant_archive_entries():
+    scan, results = _sets_with_nonconcurrent_members()
+    family = scan.plan.configured_family
+    assert family is not None
+    family = family.model_copy(
+        update={
+            "experiments": tuple(
+                item.model_copy(update={"archive_entry": None})
+                if item.assignment is not None
+                else item
+                for item in family.experiments
+            )
+        }
+    )
+    scan = scan.model_copy(
+        update={"plan": scan.plan.model_copy(update={"configured_family": family})}
+    )
+    packet = combination_packet(results[0], scan, MIDNIGHT, neutral=True)
+    assert packet["label"] == "B + C + D"
+    assert "A" in _text(packet["effects"]).split()

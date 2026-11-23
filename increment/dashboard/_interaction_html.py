@@ -12,9 +12,15 @@ from math import isfinite
 from types import MappingProxyType
 from typing import TYPE_CHECKING
 
+from increment._overlap_evidence import overlap_digest
 from increment.dashboard._native import InteractionNativeRow, interaction_native
 from increment.dashboard._theme import MIDNIGHT
-from increment.semantics.interaction_scan import SCAN_CONTRASTS
+from increment.semantics.interaction_scan import (
+    SCAN_CONTRASTS,
+    ConfiguredSetKey,
+    ScanCandidate,
+    _configured_entry,
+)
 
 if TYPE_CHECKING:
     from increment._overlap_evidence import OverlapCellValue
@@ -29,6 +35,7 @@ if TYPE_CHECKING:
         ScanReason,
         ScanRow,
         ScanScope,
+        UnresolvedScanCandidate,
     )
     from increment.semantics.overlap import CellId, OverlapMetric
 
@@ -122,15 +129,16 @@ def interaction_tables(
     def axis_number(value: float) -> str:
         return _number(value, percent=relative or binary, signed=True)
 
-    names = Counter(detail.candidate.entry.display_name for detail in scan.details)
+    names = Counter(_candidate_name(detail.candidate) for detail in scan.details)
     summary = []
     details = {}
     groups = batched(rows, len(SCAN_CONTRASTS))
     for detail, group in zip(scan.details, groups, strict=True):
         pair_id = detail.candidate.key.pair_id
         direct = group[-1]
-        entry = detail.candidate.entry
-        other = escape(entry.display_name)
+        candidate = detail.candidate
+        name = _candidate_name(candidate)
+        other = escape(name)
         labels = (
             f"{focal}’s {basis} with {other} off",
             f"{focal}’s {basis} with {other} on",
@@ -142,7 +150,7 @@ def interaction_tables(
             _native_row(
                 direct,
                 pair_id,
-                _pair_button(entry, pair_id, repeated=names[entry.display_name] > 1),
+                _pair_button(candidate, pair_id, repeated=names[name] > 1),
                 status,
                 _effect_tone(direct, better),
                 suffix=change_suffix,
@@ -227,10 +235,24 @@ def _native_row(
     )
 
 
-def _pair_button(entry: InventoryEntry, pair_id: str, *, repeated: bool) -> str:
-    identity = entry.identity
-    reference = f"{identity.target} / {identity.experiment_id} / {identity.revision}"
-    name = escape(entry.display_name)
+def _candidate_name(candidate: ScanCandidate | UnresolvedScanCandidate) -> str:
+    if isinstance(candidate, ScanCandidate):
+        return candidate.entry.display_name
+    return candidate.key.candidate.name
+
+
+def _candidate_reference(candidate: ScanCandidate | UnresolvedScanCandidate) -> str:
+    if isinstance(candidate, ScanCandidate):
+        identity = candidate.entry.identity
+        return f"{identity.target} / {identity.experiment_id} / {identity.revision}"
+    return "assignment record unavailable"
+
+
+def _pair_button(
+    candidate: ScanCandidate | UnresolvedScanCandidate, pair_id: str, *, repeated: bool
+) -> str:
+    reference = _candidate_reference(candidate)
+    name = escape(_candidate_name(candidate))
     qualification = (
         f' <small class="inc-interaction-pair-reference">{escape(reference)}</small>'
         if repeated
@@ -329,9 +351,14 @@ def _pair_detail(
     target = "Eligible for both experiments"
     if scope.focal.target == "jointly_eligible_and_enrolled":
         target += " and enrolled in both"
+    other = (
+        _experiment(detail.candidate.entry)
+        if isinstance(detail.candidate, ScanCandidate)
+        else f"{escape(_candidate_name(detail.candidate))} <small>(assignment record unavailable)</small>"
+    )
     context = (
         f"<dt>Focal experiment</dt><dd>{_experiment(scope.focal.entry)}</dd>"
-        f"<dt>Other experiment</dt><dd>{_experiment(detail.candidate.entry)}</dd>"
+        f"<dt>Other experiment</dt><dd>{other}</dd>"
         f"<dt>Metric</dt><dd>{escape(metric.name)} ({escape(metric.unit)})</dd>"
         f"<dt>Entry opened</dt><dd>{scope.entry_open.isoformat(sep=' ')}</dd>"
         f"<dt>Outcome window</dt><dd>{scope.start.isoformat(sep=' ')} to "
@@ -460,9 +487,20 @@ def combination_packet(
     neutral: bool = False,
 ) -> dict[str, str]:
     """Render both questions from saved contrasts, without additional estimation."""
+    family = scan.plan.configured_family
     entries = (
-        scan.plan.scope.focal.entry,
-        *(candidate.entry for candidate in scan.plan.candidates),
+        tuple(
+            entry for item in family.experiments if (entry := _configured_entry(item)) is not None
+        )
+        if family is not None
+        else (
+            scan.plan.scope.focal.entry,
+            *(
+                candidate.entry
+                for candidate in scan.plan.candidates
+                if isinstance(candidate, ScanCandidate)
+            ),
+        )
     )
     counts = Counter(entry.display_name for entry in entries)
     names_by_id = {
@@ -474,7 +512,28 @@ def combination_packet(
         for entry in entries
     }
     focal = names_by_id[scan.plan.scope.focal.entry.identity]
-    names = tuple(names_by_id[candidate] for candidate in result.declaration.candidates)
+    declaration = result.declaration
+    if isinstance(declaration, ConfiguredSetKey):
+        names = tuple(candidate.name for candidate in declaration.candidates)
+        selected = frozenset(names)
+        pair_ids = (
+            candidate.key.pair_id
+            for candidate in scan.plan.candidates
+            if (
+                candidate.entry.identity.experiment_id
+                if isinstance(candidate, ScanCandidate)
+                else candidate.key.candidate.name
+            )
+            in selected
+        )
+    else:
+        names = tuple(names_by_id[candidate] for candidate in declaration.candidates)
+        pair_ids = (
+            candidate.key.pair_id
+            for candidate in scan.plan.candidates
+            if isinstance(candidate, ScanCandidate)
+            and candidate.entry.identity in declaration.candidates
+        )
     last = names[-1]
     component_names = (focal, *names[:-1])
     order = {2: "two", 3: "three", 4: "four"}[len(component_names)]
@@ -543,10 +602,18 @@ def combination_packet(
         "unavailable comparisons. The adjusted intervals are approximate and apply at the fixed cutoff."
     )
     return {
-        "id": "|".join(
-            candidate.key.pair_id
-            for candidate in scan.plan.candidates
-            if candidate.entry.identity in result.declaration.candidates
+        "id": (
+            overlap_digest(
+                "plan",
+                {
+                    "kind": "configured_interaction_set.v1",
+                    "family_id": family.combination_family_id,
+                    "focal": scan.plan.scope.focal.entry.identity.model_dump(mode="json"),
+                    "declaration": declaration.model_dump(mode="json"),
+                },
+            )
+            if family is not None
+            else "|".join(pair_ids)
         ),
         "label": " + ".join(names),
         "slice": last if len(names) > 2 else "",

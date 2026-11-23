@@ -16,6 +16,7 @@ from increment.semantics.interaction_scan import (
     InventoryEntry,
     MetricIssue,
     ObservedInventory,
+    ScanCandidate,
     ScanReason,
     UnavailablePair,
     freeze_interaction_scan,
@@ -152,7 +153,12 @@ def test_complete_inventory_keeps_unmeasured_candidate_and_native_orientations(p
     )
     assert captured.coverage == "complete"
     assert captured.plan.family_size == 18
-    assert [pair.candidate.key.candidate.experiment_id for pair in captured.pairs] == [
+    assert [
+        pair.candidate.entry.identity.experiment_id
+        if isinstance(pair.candidate, ScanCandidate)
+        else None
+        for pair in captured.pairs
+    ] == [
         "experiment-b",
         "experiment-c",
         "experiment-d",
@@ -196,7 +202,12 @@ def test_inventory_drift_retains_both_rosters_without_moving_the_family(publishe
     assert captured.coverage == "partial"
     assert captured.observed_inventory == observed
     assert captured.plan.family_id == plan.family_id
-    assert [pair.candidate.key.candidate.experiment_id for pair in captured.pairs] == [
+    assert [
+        pair.candidate.entry.identity.experiment_id
+        if isinstance(pair.candidate, ScanCandidate)
+        else None
+        for pair in captured.pairs
+    ] == [
         "experiment-b",
         "experiment-c",
         "experiment-d",
@@ -204,7 +215,9 @@ def test_inventory_drift_retains_both_rosters_without_moving_the_family(publishe
     ]
     assert isinstance(captured.pairs[0].value, CapturedPair)
     assert isinstance(captured.pairs[1].value, CapturedPair)
-    assert captured.pairs[2].candidate.entry.archive_sha256 == "d" * 64
+    candidate = captured.pairs[2].candidate
+    assert isinstance(candidate, ScanCandidate)
+    assert candidate.entry.archive_sha256 == "d" * 64
 
 
 def test_observed_exclusions_apply_to_supplied_and_missing_pairs_without_rewriting_family(
