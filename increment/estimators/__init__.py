@@ -20,6 +20,9 @@ _EXPORTS = {
         "increment.estimation.ranking_interleaving",
         "estimate_ranking_credit",
     ),
+    "FrozenPrediction": ("increment._prediction_provenance", "FrozenPrediction"),
+    "PredictionProvenance": ("increment._prediction_provenance", "PredictionProvenance"),
+    "admit_predictions": ("increment.predictive_adjustment", "admit_predictions"),
     "impute": ("increment.impute", None),
     "moments_from_summaries": ("increment.summaries", "moments_from_summaries"),
     "MetricTrends": ("increment.reporting", "MetricTrends"),
@@ -143,6 +146,12 @@ if TYPE_CHECKING:
     import increment.impute as impute
     from increment._predeclared_adjustment import (
         fit_predeclared_adjustment as fit_predeclared_adjustment,
+    )
+    from increment._prediction_provenance import (
+        FrozenPrediction as FrozenPrediction,
+    )
+    from increment._prediction_provenance import (
+        PredictionProvenance as PredictionProvenance,
     )
     from increment._sitewide import sitewide as sitewide
     from increment._study import (
@@ -315,6 +324,7 @@ if TYPE_CHECKING:
     from increment.power import (
         unit_cycle_power_lower_bound as unit_cycle_power_lower_bound,
     )
+    from increment.predictive_adjustment import admit_predictions as admit_predictions
     from increment.reporting import MetricTrends as MetricTrends
     from increment.semantics.assignment import (
         Assignment as Assignment,
@@ -410,6 +420,9 @@ __all__ = [
     "InterleavedQuery",
     "RankingCredit",
     "estimate_ranking_credit",
+    "FrozenPrediction",
+    "PredictionProvenance",
+    "admit_predictions",
     "impute",
     "moments_from_summaries",
     "MetricTrends",

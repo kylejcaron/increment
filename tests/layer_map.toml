@@ -71,6 +71,8 @@ core = [
   "increment._breakout*",
   "increment._sitewide",
   "increment._predeclared_adjustment",
+  "increment._prediction_provenance",
+  "increment.predictive_adjustment",
   "increment._planning*",
   "increment.experimental",
 ]

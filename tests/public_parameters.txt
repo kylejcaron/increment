@@ -12,6 +12,7 @@ arm: Label identifying an assignment arm.
 arm_order: Ordered assignment arms associated with a fitted adjustment.
 audience: Amount of detail to include when rendering result qualifications.
 as_of: Look or time at which to evaluate results.
+assigned_at: Column containing when each unit was assigned.
 assignment: Declared assignment schedule.
 assignment_counts: Counts by arm used to check allocation.
 backend: Warehouse SQL dialect or selected execution backend.
@@ -85,7 +86,7 @@ intervention_grain: Declared level where intervention is applied.
 kind: Kind or category of the requested value.
 manifest: Artifact manifest describing source contents.
 max_workers: Maximum parallel workers to use.
-model: Model specification for sequential inference.
+model: Declared inference model or the original trained prediction bundle.
 n: Sample size or number of units.
 n_folds: Number of folds for honest validation.
 n_groups: Number of groups to evaluate.
@@ -108,6 +109,7 @@ run_id: Immutable identifier for one execution of an analysis.
 primary_key: Columns uniquely identifying relation rows.
 prior: Prior distribution or prior parameter values.
 procedure: Statistical procedure used for planning.
+predictions: Frozen predictions for the assigned units.
 positions: Maximum number of candidates that the registered ranking displays.
 queries: Recorded displays and first eligible clicks, one per independent query unit.
 records: Sequential observation records.
@@ -124,6 +126,7 @@ row: Single relation row.
 provider: Source supplying typed statistical evidence.
 rows: Collection of rows.
 schema: Field schema describing serialized data.
+score: Name of the new prediction column.
 seed: Random seed for deterministic resampling.
 sensitivity_methods: Alternative analysis methods used for sensitivity checks.
 site_volume_coverage: Coverage declaration for site-volume evidence.

@@ -157,6 +157,9 @@ values.
   reports the difference of differences and an approximate Welch interval.
 - Verify logged displays and count [ranking credit](guides/ranking-interleaving.md)
   for two rankers with `increment.estimators.estimate_ranking_credit`.
+- [Check external predictions before CUPED](guides/check-cupac-predictions.md)
+  with `increment.estimators.admit_predictions`. The checked scores are attached
+  to the original assigned-unit frame for native mean and ratio analysis.
 
 - `increment.portfolio.summarize_decisions` counts declared winners among all
   eligible and among completed experiments at a chosen cutoff. It reports

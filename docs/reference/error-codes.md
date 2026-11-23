@@ -8,7 +8,7 @@ Context keys include template fields, explicitly declared keys and named rendere
 
 ## Registered refusal codes
 
-[`absorption.*`](#family-absorption) · [`adjust.*`](#family-adjust) · [`allocation.*`](#family-allocation) · [`analysis.*`](#family-analysis) · [`arm.*`](#family-arm) · [`arm_planning.*`](#family-arm_planning) · [`artifact.*`](#family-artifact) · [`artifact_contract.*`](#family-artifact_contract) · [`breakout.*`](#family-breakout) · [`cate.*`](#family-cate) · [`compatibility.*`](#family-compatibility) · [`contrast.*`](#family-contrast) · [`conversion_inference.*`](#family-conversion_inference) · [`dashboard.*`](#family-dashboard) · [`decision.*`](#family-decision) · [`definition.*`](#family-definition) · [`design.*`](#family-design) · [`estimation.*`](#family-estimation) · [`evidence.*`](#family-evidence) · [`facade.*`](#family-facade) · [`family.*`](#family-family) · [`frame.*`](#family-frame) · [`identification.*`](#family-identification) · [`impute.*`](#family-impute) · [`install.*`](#family-install) · [`integrity.*`](#family-integrity) · [`kernel.*`](#family-kernel) · [`logged_policy.*`](#family-logged_policy) · [`model.*`](#family-model) · [`moments.*`](#family-moments) · [`package.*`](#family-package) · [`plan.*`](#family-plan) · [`portfolio.*`](#family-portfolio) · [`power.*`](#family-power) · [`query.*`](#family-query) · [`readout.*`](#family-readout) · [`report.*`](#family-report) · [`reporting.*`](#family-reporting) · [`results.*`](#family-results) · [`sensitivity.*`](#family-sensitivity) · [`sequential.*`](#family-sequential) · [`simulate.*`](#family-simulate) · [`source.*`](#family-source) · [`store.*`](#family-store) · [`tables.*`](#family-tables) · [`unit_cycle.*`](#family-unit_cycle) · [`wire.*`](#family-wire)
+[`absorption.*`](#family-absorption) · [`adjust.*`](#family-adjust) · [`adjustment.*`](#family-adjustment) · [`allocation.*`](#family-allocation) · [`analysis.*`](#family-analysis) · [`arm.*`](#family-arm) · [`arm_planning.*`](#family-arm_planning) · [`artifact.*`](#family-artifact) · [`artifact_contract.*`](#family-artifact_contract) · [`breakout.*`](#family-breakout) · [`cate.*`](#family-cate) · [`compatibility.*`](#family-compatibility) · [`contrast.*`](#family-contrast) · [`conversion_inference.*`](#family-conversion_inference) · [`dashboard.*`](#family-dashboard) · [`decision.*`](#family-decision) · [`definition.*`](#family-definition) · [`design.*`](#family-design) · [`estimation.*`](#family-estimation) · [`evidence.*`](#family-evidence) · [`facade.*`](#family-facade) · [`family.*`](#family-family) · [`frame.*`](#family-frame) · [`identification.*`](#family-identification) · [`impute.*`](#family-impute) · [`install.*`](#family-install) · [`integrity.*`](#family-integrity) · [`kernel.*`](#family-kernel) · [`logged_policy.*`](#family-logged_policy) · [`model.*`](#family-model) · [`moments.*`](#family-moments) · [`package.*`](#family-package) · [`plan.*`](#family-plan) · [`portfolio.*`](#family-portfolio) · [`power.*`](#family-power) · [`query.*`](#family-query) · [`readout.*`](#family-readout) · [`report.*`](#family-report) · [`reporting.*`](#family-reporting) · [`results.*`](#family-results) · [`sensitivity.*`](#family-sensitivity) · [`sequential.*`](#family-sequential) · [`simulate.*`](#family-simulate) · [`source.*`](#family-source) · [`store.*`](#family-store) · [`tables.*`](#family-tables) · [`unit_cycle.*`](#family-unit_cycle) · [`wire.*`](#family-wire)
 
 <span id="family-absorption"></span>
 
@@ -129,6 +129,234 @@ Context keys include template fields, explicitly declared keys and named rendere
 **Context keys:** `metric`
 
 **Registering modules:** `increment.estimation.adjust`, `increment.plan`
+
+<span id="family-adjustment"></span>
+
+## `adjustment.*`
+
+<span id="adjustment.predictions.duplicate_assignment"></span>
+
+### `adjustment.predictions.duplicate_assignment`
+
+**Cause and message:**
+
+<p>Unit {unit_id!r} occurs more than once in the assigned roster.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `unit_id`
+
+**Registering modules:** `increment._prediction_provenance`
+
+<span id="adjustment.predictions.duplicate_prediction"></span>
+
+### `adjustment.predictions.duplicate_prediction`
+
+**Cause and message:**
+
+<p>Unit {unit_id!r} has more than one prediction. Supply just the frozen value.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `unit_id`
+
+**Registering modules:** `increment._prediction_provenance`
+
+<span id="adjustment.predictions.feature_after_assignment"></span>
+
+### `adjustment.predictions.feature_after_assignment`
+
+**Cause and message:**
+
+<p>Unit {unit_id!r} has features that were not available before assignment. Use only data known before assignment.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `unit_id`
+
+**Registering modules:** `increment._prediction_provenance`
+
+<span id="adjustment.predictions.frame_columns"></span>
+
+### `adjustment.predictions.frame_columns`
+
+**Cause and message:**
+
+<p>Supply distinct existing unit and assignment-time columns and a new prediction column.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** —
+
+**Registering modules:** `increment.predictive_adjustment`
+
+<span id="adjustment.predictions.invalid_assignment"></span>
+
+### `adjustment.predictions.invalid_assignment`
+
+**Cause and message:**
+
+<p>Each assigned unit needs a nonempty string ID and a timezone-aware assignment time.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** —
+
+**Registering modules:** `increment._prediction_provenance`
+
+<span id="adjustment.predictions.invalid_chronology"></span>
+
+### `adjustment.predictions.invalid_chronology`
+
+**Cause and message:**
+
+<p>Prediction {unit_id!r} needs timezone-aware times. Measure the features, make them available, and freeze the model before computing the prediction.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `unit_id`
+
+**Registering modules:** `increment._prediction_provenance`
+
+<span id="adjustment.predictions.invalid_id"></span>
+
+### `adjustment.predictions.invalid_id`
+
+**Cause and message:**
+
+<p>Each prediction needs a nonempty string unit ID.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** —
+
+**Registering modules:** `increment._prediction_provenance`
+
+<span id="adjustment.predictions.invalid_model"></span>
+
+### `adjustment.predictions.invalid_model`
+
+**Cause and message:**
+
+<p>Supply an identified model bundle, its training snapshot and training unit IDs, and timezone-aware training and freeze times in that order.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** —
+
+**Registering modules:** `increment._prediction_provenance`
+
+<span id="adjustment.predictions.invalid_score"></span>
+
+### `adjustment.predictions.invalid_score`
+
+**Cause and message:**
+
+<p>Supply a finite number for every prediction.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** —
+
+**Registering modules:** `increment.predictive_adjustment`
+
+<span id="adjustment.predictions.late_scoring"></span>
+
+### `adjustment.predictions.late_scoring`
+
+**Cause and message:**
+
+<p>Unit {unit_id!r} was scored after assignment. Use the original frozen model and immutable, historically available features, or supply a pre-assignment score.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `unit_id`
+
+**Registering modules:** `increment._prediction_provenance`
+
+<span id="adjustment.predictions.model_after_assignment"></span>
+
+### `adjustment.predictions.model_after_assignment`
+
+**Cause and message:**
+
+<p>The prediction model was not frozen before unit {unit_id!r} was assigned.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `unit_id`
+
+**Registering modules:** `increment._prediction_provenance`
+
+<span id="adjustment.predictions.model_mismatch"></span>
+
+### `adjustment.predictions.model_mismatch`
+
+**Cause and message:**
+
+<p>The prediction for {unit_id!r} comes from a different bundle. Use the same model, preprocessing and missing-feature handling.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `unit_id`
+
+**Registering modules:** `increment._prediction_provenance`
+
+<span id="adjustment.predictions.roster_mismatch"></span>
+
+### `adjustment.predictions.roster_mismatch`
+
+**Cause and message:**
+
+<p>The predictions must cover exactly the nonempty roster of assigned units.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** —
+
+**Registering modules:** `increment._prediction_provenance`
+
+<span id="adjustment.predictions.training_overlap"></span>
+
+### `adjustment.predictions.training_overlap`
+
+**Cause and message:**
+
+<p>Unit {unit_id!r} was used to train the model. Use independently trained predictions.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `unit_id`
+
+**Registering modules:** `increment._prediction_provenance`
 
 <span id="family-allocation"></span>
 

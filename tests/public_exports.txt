@@ -158,6 +158,9 @@ estimate_factorial_interaction: Estimate the additive interaction in a randomize
 InterleavedQuery: Record one query's two original candidate lists and the actual display and click.
 RankingCredit: Read credit for two rankers across all eligible queries.
 estimate_ranking_credit: Verify a mixed display and count clicks credited to either ranker.
+FrozenPrediction: Bind one score to a unit, model bundle and recorded feature times.
+PredictionProvenance: Identify the original model bundle and its separate training units.
+admit_predictions: Check and attach external predictions to the assigned outcome rows.
 impute: Choose an explicit missing-value repair for a dataframe metric or covariate.
 moments_from_summaries: Build moment rows from hand-authored per-arm summaries.
 MetricTrends: Evaluate governed metrics over calendar time without an experiment.
