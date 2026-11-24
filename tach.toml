@@ -564,7 +564,7 @@ depends_on = ["increment._canonical", "increment._overlap_refusals", "increment.
 [[modules]]
 path = "increment._overlap_moments"
 layer = "core"
-depends_on = []
+depends_on = ["increment._overlap_refusals", "increment.errors"]
 
 [[modules]]
 path = "increment._overlap_refusals"

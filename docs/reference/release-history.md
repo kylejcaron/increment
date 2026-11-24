@@ -44,6 +44,8 @@ instructions for the current API.
   required, ordered per-metric completeness in `metric_complete_through`;
   legacy `OverlapEvidence` formats 1 and 2 are unchanged. See
   [saved formats](saved-formats.md#overlap-evidence-and-results).
+  Invalid exact-moment inputs now use `overlap.numeric.range` with the affected
+  metric and quantity instead of an uncoded `ValueError`.
 - Interaction Health warnings identify the affected pair and metric when
   outcomes are missing from a certified-complete feed. Pending feeds, small or
   empty groups, and inconclusive results stay in comparison details rather

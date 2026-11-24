@@ -10,18 +10,14 @@ from math import nextafter
 from pathlib import Path
 from sys import float_info
 
+import numpy as np
+import pandas as pd
 import pytest
 from pydantic import ValidationError
 
-from increment._overlap_evidence import _LegacyOverlapCell
-from increment._overlap_moments import (
-    ExactPowerBin,
-    centered_from_power_bins,
-    centered_from_values,
-    rounded_centered_ss,
-)
 from increment.errors import CodedError
 from increment.estimation.overlap import OverlapResult, analyze_overlap
+from increment.power.overlap import prepare_overlap_scenario
 from increment.semantics.overlap import (
     JointAssignmentEvidence,
     OverlapCapture,
@@ -329,11 +325,10 @@ def test_count_above_portable_integer_limit_is_refused(contract):
 
 @pytest.mark.parametrize("m2", [0.25, 871.0])
 def test_minimum_anchored_center_refuses_impossible_centered_ss(contract, m2):
-    raw = dict(
-        contract["evidence"]["cells"][1], n_assigned=30, n_observed=30, mean_delta=1.0, m2=m2
-    )
+    raw = _evidence_with_target_count(contract, 31)
+    raw["cells"][1].update(mean_delta=1.0, m2=m2)
     with pytest.raises(CodedError) as caught:
-        _LegacyOverlapCell.model_validate(raw)
+        OverlapEvidence.model_validate(raw)
     assert caught.value.context == {"role": "cells", "reason": "inconsistent_moments", "count": 1}
 
 
@@ -349,15 +344,9 @@ def test_minimum_anchored_center_accepts_valid_endpoints(
     exact = tuple(Fraction(offset) for offset in offsets)
     delta = sum(exact) / n
     m2 = sum((offset - delta) ** 2 for offset in exact)
-    raw = dict(
-        contract["evidence"]["cells"][1],
-        n_assigned=n,
-        n_observed=n,
-        anchor=0,
-        mean_delta=float(delta),
-        m2=float(m2),
-    )
-    cell = _LegacyOverlapCell.model_validate(raw)
+    raw = _evidence_with_target_count(contract, n + 1)
+    raw["cells"][1].update(anchor=0, mean_delta=float(delta), m2=float(m2))
+    cell = OverlapEvidence.model_validate(raw).cells[1]
     assert cell.m2 == float(m2) > 0
 
 
@@ -721,48 +710,123 @@ def test_v2_m2_feasibility_uses_exact_rounding_cells(contract):
     assert OverlapEvidence.model_validate(raw).cells[1].m2 == float_info.max
 
 
-def test_exact_states_merge_and_power_bins_preserve_weighted_signed_inputs():
-    values = [-1.0, 1.0, 0.01]
-    state = centered_from_values(iter(values), frequencies=iter([10, 10, 10]))
-    xs = list(map(Fraction, values * 10))
-    mean = sum(xs) / len(xs)
-    assert (
-        Fraction(state.anchor_integer, 2**1074)
-        + Fraction(state.residual_integer, state.n * 2**1074)
-        == mean
+def _power_scenario(plan, values, *, n_target=128):
+    outcomes = pd.DataFrame({"orders": values * 10, "complaint": [0] * (len(values) * 10)})
+    return prepare_overlap_scenario(
+        plan,
+        n_target=n_target,
+        cell_outcomes=dict.fromkeys(("00", "10", "01", "11"), outcomes),
     )
-    assert rounded_centered_ss(state) == float(sum((x - mean) ** 2 for x in xs))
-    left = centered_from_values(values[:2], frequencies=[10, 10])
-    right = centered_from_values(values[2:], frequencies=[10])
-    assert left.combine(right) == right.combine(left) == state
-    assert centered_from_values([]).combine(state) == state
-    assert centered_from_values(reversed(values), frequencies=[10, 10, 10]) == state
-    bins = []
-    for value in values:
-        numerator, denominator = value.as_integer_ratio()
-        exponent = -(denominator.bit_length() - 1)
-        hi, lo = divmod(abs(numerator), 2**26)
-        bins.append(ExactPowerBin(exponent, 10 * numerator, 10 * lo**2, 20 * hi * lo, 10 * hi**2))
-    assert centered_from_power_bins(n=30, anchor=-1.0, bins=iter(bins)) == state
-    shifted = centered_from_values([x + 8.0 for x in [-1.0, 1.0, 0.5]])
-    original = centered_from_values([-1.0, 1.0, 0.5])
-    assert shifted.residual_integer == original.residual_integer
-    assert rounded_centered_ss(shifted) == rounded_centered_ss(original)
-    limit = 2**53 - 1
-    bounded = centered_from_values([0.0, 2.0, -1.0], frequencies=[limit - 1, 1, 0])
-    assert bounded.n == limit and bounded.anchor_integer == 0
-    assert Fraction(bounded.residual_integer, 2**1074) == 2
 
 
-def test_exact_m2_handles_raw_square_overflow_and_refuses_lost_variation():
-    value = 1e160
-    neighbor = nextafter(value, float("inf"))
-    state = centered_from_values([value, neighbor])
-    assert rounded_centered_ss(state) == float((Fraction(neighbor) - Fraction(value)) ** 2 / 2)
-    assert rounded_centered_ss(centered_from_values([float_info.max] * 2)) == 0.0
-    for values in ([0.0, 2**-1074], [-float_info.max, float_info.max]):
-        with pytest.raises(ArithmeticError):
-            rounded_centered_ss(centered_from_values(values))
+def _empirical_draw_oracle(plan, *, n_target, seed, support):
+    rng = np.random.Generator(np.random.PCG64(seed))
+    probabilities = plan.cell_probabilities
+    order = sorted(range(4), key=lambda index: (probabilities[index], index))
+    counts = [0, 0, 0, 0]
+    remaining = n_target
+    remaining_probability = Fraction(1)
+    for index in order[:-1]:
+        counts[index] = int(
+            rng.binomial(remaining, float(probabilities[index] / remaining_probability))
+        )
+        remaining -= counts[index]
+        remaining_probability -= probabilities[index]
+    counts[order[-1]] = remaining
+
+    cells = []
+    saw_multiplicity = False
+    for n in counts:
+        if not n:
+            cells.append(None)
+            continue
+        frequencies = rng.multinomial(n, np.full(len(support), 1 / len(support)))
+        saw_multiplicity |= bool(np.any(frequencies > 1))
+        observed = [
+            (Fraction(value), int(frequency))
+            for value, frequency in zip(support, frequencies, strict=True)
+            if frequency
+        ]
+        anchor = min(value for value, _ in observed)
+        residual = sum((value - anchor) * frequency for value, frequency in observed)
+        mean = anchor + residual / n
+        m2 = float(sum((value - mean) ** 2 * frequency for value, frequency in observed))
+        cells.append((n, anchor, mean, residual, m2))
+    return tuple(counts), tuple(cells), saw_multiplicity
+
+
+def test_weighted_power_draw_reduces_signed_adjacent_values_exactly(contract):
+    plan = OverlapPlan.model_validate(contract["evidence"]["plan"])
+    magnitude = 1e153
+    support = tuple(
+        sorted(
+            (
+                -magnitude,
+                nextafter(-magnitude, float("inf")),
+                magnitude,
+                nextafter(magnitude, float("inf")),
+            )
+        )
+    )
+    scenario = _power_scenario(plan, list(support))
+    seed, n_target = 718, 128
+    draw = next(scenario.draws(replications=1, seed=seed))
+    expected_counts, expected_cells, saw_multiplicity = _empirical_draw_oracle(
+        plan, n_target=n_target, seed=seed, support=support
+    )
+    assert saw_multiplicity
+    assert draw.counts == expected_counts
+    for cell, expected in zip(draw.cells[:4], expected_cells, strict=True):
+        if expected is None:
+            assert cell.anchor is cell.residual_sum is cell.m2 is None
+            continue
+        n, anchor, mean, residual, m2 = expected
+        assert cell.n_observed == n
+        assert (Fraction(cell.anchor), cell.mean_fraction()) == (anchor, mean)
+        assert cell.residual_sum.as_fraction() == residual
+        assert cell.m2 == m2
+
+    reversed_scenario = _power_scenario(plan, list(reversed(support)))
+    assert reversed_scenario.scenario_id == scenario.scenario_id
+    assert next(reversed_scenario.draws(replications=1, seed=seed)) == draw
+
+
+def test_power_draw_keeps_portable_maximum_count_and_exact_residual(contract):
+    plan = OverlapPlan.model_validate(contract["evidence"]["plan"])
+    limit = contract["numeric_domain"]["max_exact_integer"]
+    support = (0.0, 2**-500)
+    scenario = _power_scenario(plan, list(support), n_target=limit)
+    seed = 118
+    draw = next(scenario.draws(replications=1, seed=seed))
+    expected_counts, expected_cells, saw_multiplicity = _empirical_draw_oracle(
+        plan, n_target=limit, seed=seed, support=support
+    )
+    assert draw.counts == expected_counts
+    assert sum(draw.counts) == limit
+    assert saw_multiplicity
+    for cell, expected in zip(draw.cells[:4], expected_cells, strict=True):
+        if expected is None:
+            assert cell.anchor is cell.residual_sum is cell.m2 is None
+            continue
+        n, anchor, mean, residual, m2 = expected
+        assert cell.n_observed == n
+        assert (Fraction(cell.anchor), cell.mean_fraction()) == (anchor, mean)
+        assert cell.residual_sum.as_fraction() == residual
+        assert cell.m2 == m2
+
+
+@pytest.mark.parametrize(
+    "values",
+    [[0.0, 2**-1074] * 64, [-float_info.max, float_info.max] * 64],
+    ids=["underflow", "overflow"],
+)
+def test_power_draw_refuses_unrepresentable_scatter(contract, values):
+    plan = OverlapPlan.model_validate(contract["evidence"]["plan"])
+    scenario = _power_scenario(plan, values, n_target=256)
+    with pytest.raises(CodedError) as caught:
+        next(scenario.draws(replications=1, seed=718))
+    assert caught.value.code == "overlap.numeric.range"
+    assert caught.value.context == {"metric": "orders", "quantity": "m2"}
 
 
 def _mixed_metric_assignment_payload(contract):
