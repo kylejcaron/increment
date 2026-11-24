@@ -18728,7 +18728,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/sources.py#L306).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/sources.py#L307).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -18900,7 +18900,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `count`, `reason`, `role`
 
-**Registering modules:** `increment._frame_overlap`, `increment._overlap_evidence`, `increment._overlap_refusals`, `increment._overlap_sdk`, `increment.estimation.overlap`, `increment.query.overlap`, `increment.semantics.overlap`
+**Registering modules:** `increment._frame_overlap`, `increment._overlap_evidence`, `increment._overlap_refusals`, `increment._overlap_sdk`, `increment.estimation.overlap`, `increment.query.interaction_history`, `increment.query.overlap`, `increment.semantics.overlap`
 
 <span id="overlap.format.invalid"></span>
 
@@ -18916,7 +18916,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `field`, `reason`
 
-**Registering modules:** `increment._overlap_evidence`, `increment._overlap_refusals`, `increment.estimation.overlap`, `increment.semantics.overlap`
+**Registering modules:** `increment._overlap_evidence`, `increment._overlap_refusals`, `increment.estimation.overlap`, `increment.query.overlap`, `increment.semantics.overlap`
 
 <span id="overlap.law.unsupported"></span>
 
@@ -18948,7 +18948,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `metric`, `quantity`
 
-**Registering modules:** `increment._frame_overlap`, `increment._overlap_evidence`, `increment._overlap_refusals`, `increment.estimation.interaction_scan`, `increment.estimation.overlap`, `increment.power.overlap`, `increment.query.overlap`
+**Registering modules:** `increment._frame_overlap`, `increment._overlap_evidence`, `increment._overlap_moments`, `increment._overlap_refusals`, `increment.estimation.interaction_scan`, `increment.estimation.overlap`, `increment.power.overlap`, `increment.query.overlap`
 
 <span id="overlap.plan.invalid"></span>
 
@@ -18996,7 +18996,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `field`, `reason`
 
-**Registering modules:** `increment._interaction_binding`, `increment._interaction_capture`, `increment._overlap_refusals`, `increment.estimation.interaction_scan`, `increment.query.overlap`, `increment.semantics.interaction_scan`
+**Registering modules:** `increment._interaction_binding`, `increment._interaction_capture`, `increment._overlap_refusals`, `increment.estimation.interaction_scan`, `increment.query.interaction_history`, `increment.query.overlap`, `increment.semantics.interaction_history`, `increment.semantics.interaction_scan`
 
 <span id="family-package"></span>
 
@@ -23024,7 +23024,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/sources.py#L377).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/sources.py#L378).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
