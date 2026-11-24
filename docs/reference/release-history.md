@@ -64,18 +64,6 @@ instructions for the current API.
   no pair of experiments overlaps in the analysis window.
 - Dashboard rendering avoids repeated searches through the same saved results.
   Estimates, intervals and saved-data formats are unchanged.
-- Original holdout membership now retains a later contradictory claim about
-  an already included identity, even when it refers to another entry.
-  The first assignment and denominators remain fixed; new late entrants
-  remain excluded and unresolved originals retain
-  `holdout.original_assignment_unresolved`. The existing private readout
-  respects this qualification too. This correction does not release a
-  standalone public holdout analysis.
-- The research-only harm input adapter accepts correctly rounded complete
-  allocation ratios, including 100 treated units out of 300 declared as
-  `1/3`. Mismatched counts or a neighboring probability still fail the design
-  check. This changes neither the harm construction nor its research-only
-  status, and does not establish operational usefulness or owner clearance.
 
 ## Earlier release notes
 

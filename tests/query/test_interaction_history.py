@@ -1688,7 +1688,17 @@ def test_outcome_scoping_cannot_discard_candidate_assignment_history(shared_sour
             scoped.drop_materialized()
 
 
-@pytest.mark.parametrize("shape", ["missing_entity", "missing_group", "valid", "dimension"])
+@pytest.mark.parametrize(
+    "shape",
+    [
+        "missing_entity",
+        "missing_group",
+        "valid",
+        "dimension",
+        "dimension_duplicate",
+        "dimension_missing_column",
+    ],
+)
 def test_candidate_fact_exposure_schema_failure_does_not_abort_valid_siblings(shared_source, shape):
     rows = _records()
     rows["candidate_exposure"] = [
@@ -1718,10 +1728,14 @@ def test_candidate_fact_exposure_schema_failure_does_not_abort_valid_siblings(sh
     )
     definitions["exposures"].append({"name": "b_admission", "fact": "admit_b"})
     definitions["experiments"][1]["exposure"] = "b_admission"
-    if shape == "dimension":
+    if shape.startswith("dimension"):
         _add_account_dimension(rows, definitions)
         for row in rows["profiles"]:
             row["tier"] = "keep"
+        if shape == "dimension_duplicate":
+            rows["profiles"].append(dict(rows["profiles"][0]))
+        if shape == "dimension_missing_column":
+            definitions["dim_sources"][0]["properties"][0]["column"] = "segment"
         definitions["fact_sources"][-1]["dims"] = ["profiles"]
         definitions["exposures"][-1]["filters"] = [
             {"property": "tier", "op": "equals", "values": ["keep"]}

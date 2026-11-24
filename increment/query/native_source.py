@@ -60,7 +60,7 @@ from increment._source_types import (
     ScalarEvidenceDeclaration,
 )
 from increment._window import NO_DATA_SIGNAL, outcome_band
-from increment.errors import PACKAGE_FRAMES, CodedError, DefinitionError, RefusalSpec
+from increment.errors import PACKAGE_FRAMES, CodedError, RefusalSpec
 from increment.errors import refuse as _refuse
 from increment.errors import warn as _warn_spec
 from increment.estimation._readout_refusals import refuse_observational_quantile
@@ -545,17 +545,37 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
             raw = resolve(exposure_def.sql)
             if not {"unit_id", "group_id", "ts"}.issubset(raw.columns):
                 return None
+        feed = _find_fact_source(self._defs, exposure_def.fact)[0] if exposure_def.fact else None
+        dims = {dim.name: dim for dim in self._defs.dim_sources}
+        for name in feed.dims if feed is not None else ():
+            dim = dims[name]
+            validity = dim.validity
+            required = {
+                dim.entity,
+                *(prop.column for prop in dim.properties),
+                *(
+                    (validity.changed_at, validity.valid_from, validity.valid_to)
+                    if validity is not None
+                    else ()
+                ),
+            } - {None}
+            if not required.issubset(resolve(dim.sql).columns):
+                return None
         try:
             exposure, keyed = self._unscoped_exposure_events(
                 experiment.exposure, dim_joined=False, source_sql=resolve
             )
-        except DefinitionError as error:
-            if exposure_def.fact is None or error.code != "definition.fact_source.missing_columns":
+        except CodedError as error:
+            if feed is None:
                 raise
-            feed, _ = _find_fact_source(self._defs, exposure_def.fact)
-            if error.context["fact_source"] != feed.name:
-                raise
-            return None
+            if error.code == "definition.fact_source.missing_columns":
+                if error.context["fact_source"] != feed.name:
+                    raise
+                return None
+            # A malformed candidate dimension affects only that candidate.
+            if error.code.startswith("query.dims.") and error.context.get("name") in feed.dims:
+                return None
+            raise
         if not {"unit_id", "group_id", "ts"}.issubset(exposure.columns):
             return None
         if keyed:
