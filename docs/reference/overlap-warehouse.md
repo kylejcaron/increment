@@ -19,6 +19,13 @@ For source verification, fact, exposure and assignment-ledger queries must be
 in the table; put supported outcome filters and windows in the metric recipe.
 See the [measured source support](capabilities-by-entry-point.md#capability-triggered-auxiliary-automatic-interaction-preparation-from_definitions).
 
+Each comparison also verifies every included experiment's declared exposure and
+assignment ledger inputs, without trimming history to the outcome dates.
+A missing or unverifiable candidate source makes that comparison unavailable;
+it does not erase the candidate or change the correction.
+Native timestamps without a time zone are interpreted as UTC. The four history
+tables below still require time-zone-aware timestamps.
+
 ### Map original records and coverage
 
 `InteractionTable(table, covered_from, roles={})` takes a
@@ -31,14 +38,17 @@ weights are integers, flags are booleans, and archive payloads are bytes.
 - **eligibility:** `unit_id`, `experiment_id`, `revision`, `eligible`,
   `eligibility_at`, `entry_at`; optional nullable `gate` and `gate_at`.
   Eligibility and any external gate decision must precede every relevant
-  original assignment attempt. SDK gates are replayed from the archive.
+  original assignment attempt, including earlier allocations in the configured
+  assignment ledger. SDK gates are replayed from the archive.
 - **decisions:** `event_id`, `unit_id`, `target`, `experiment_id`, `revision`,
   `archive_sha256`, `status`, nullable `selected_experiment`, `arm`, and
   `assigned_weight`, plus `decided_at`. Keep negative decisions and retries.
   A missing or declined decision is not an off assignment; a later
   contradiction does not overwrite the first assignment.
 - **deliveries:** `event_id`, `unit_id`, `target`, `experiment_id`, `revision`,
-  `delivered_arm`, `delivered_at`. Keep disagreements with assignment.
+  `delivered_arm`, `delivered_at`. Keep disagreements with assignment and earlier
+  revisions: a revision label does not reset treatment history. Eligibility
+  fixed after known on-treatment delivery cannot certify the comparison.
 - **archives:** `target`, `experiment_id`, `revision`, `active_from`,
   `active_until`, `origin`, `archive_sha256`, `archive_payload`. Use original
   allocator bytes and their SHA-256, not a reconstructed configuration.

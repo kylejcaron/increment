@@ -24,8 +24,9 @@ from increment._interaction_types import InteractionHistoryRequest
 from increment.assignment import compile_allocation
 from increment.errors import CodedError
 from increment.query.builders import unit_day_spine_stats, unit_totals
+from increment.query.native_source import DefinitionsMomentSource
 from increment.query.overlap import _cell_moment_bins
-from increment.query.session import SourceSnapshotEvidence
+from increment.query.session import SourceScope, SourceSnapshotEvidence
 from increment.semantics.interaction_history import (
     InteractionHistory,
     InteractionTable,
@@ -352,7 +353,7 @@ def _definitions(*, missing="skip"):
     }
 
 
-def _write_shared_history(directory, *, rows=None, definitions=None):
+def _write_shared_history(directory, *, rows=None, definitions=None, extra_schemas=None):
     directory.mkdir()
     path = directory / "shared_history.duckdb"
     writer = ibis.duckdb.connect(path)
@@ -364,6 +365,14 @@ def _write_shared_history(directory, *, rows=None, definitions=None):
                 ibis.memtable(rows[name], schema=ibis.schema(schema)) if rows[name] else None,
                 schema=schema,
             )
+        for name in sorted(rows.keys() - _SCHEMA.keys()):
+            schema = {
+                column: "string" if column == "experiment_id" else dtype
+                for column, dtype in ibis.memtable(rows[name]).schema().items()
+            }
+            if extra_schemas is not None and name in extra_schemas:
+                schema = extra_schemas[name]
+            writer.create_table(name, ibis.memtable(rows[name], schema=schema))
         writer.raw_sql("CHECKPOINT")
     finally:
         writer.disconnect()
@@ -378,12 +387,22 @@ def shared_source(tmp_path):
 
     @contextmanager
     def open_source(
-        rows=None, *, focal="A", definitions=None, watermarks=None, combinations=(), read_only=True
+        rows=None,
+        *,
+        focal="A",
+        definitions=None,
+        watermarks=None,
+        combinations=(),
+        read_only=True,
+        extra_schemas=None,
     ):
         index = len(opened)
         opened.append(index)
         path, definitions_path, rows = _write_shared_history(
-            tmp_path / f"source_{index}", rows=rows, definitions=definitions
+            tmp_path / f"source_{index}",
+            rows=rows,
+            definitions=definitions,
+            extra_schemas=extra_schemas,
         )
         backend = ibis.duckdb.connect(path, read_only=read_only)
         history = InteractionHistory(
@@ -1237,3 +1256,293 @@ def test_treatment_delivery_cannot_precede_the_original_population_or_assignment
             assert isinstance(pair, CapturedAssignmentPair)
             assert pair.evidence.target_count == 32
             assert sum(cell.n_assigned for cell in joint.cells if cell.metric == "spend") == 32
+
+
+@pytest.mark.parametrize("prior_arm", ["on", "off", "renamed_on"])
+def test_prior_revision_treatment_cannot_precede_current_eligibility(shared_source, prior_arm):
+    rows = _records(sdk=True)
+    definitions = _definitions()
+    for experiment in definitions["experiments"]:
+        experiment["allocation"] = {"off": 0.35, "on": 0.65}
+    decision = next(
+        row for row in rows["decisions"] if row["experiment_id"] == "B" and row["arm"] == "on"
+    )
+    older = dict(rows["archives"][1])
+    config = json.loads(older["archive_payload"])
+    config["revision"] = "sdk-r0"
+    if prior_arm == "renamed_on":
+        config["experiments"][1]["arms"][1]["key"] = "old-on"
+    previous_on = "old-on" if prior_arm == "renamed_on" else "on"
+    assert compile_allocation(config).decide("B", decision["unit_id"])["arm"] == previous_on
+    payload = canonical_json_bytes(config)
+    older.update(
+        revision="sdk-r0",
+        active_from=_COVERED,
+        active_until=older["active_from"],
+        archive_payload=payload,
+        archive_sha256=sha256(payload).hexdigest(),
+    )
+    rows["archives"].append(older)
+    delivery = dict(
+        next(
+            row
+            for row in rows["deliveries"]
+            if row["unit_id"] == decision["unit_id"] and row["experiment_id"] == "B"
+        )
+    )
+    delivery.update(
+        event_id="prior-revision-delivery",
+        revision="sdk-r0",
+        delivered_arm=previous_on if prior_arm == "renamed_on" else prior_arm,
+        delivered_at=older["active_until"] - timedelta(microseconds=1),
+    )
+    rows["deliveries"].append(delivery)
+    assigned = {
+        name: {
+            row["unit_id"]
+            for row in rows["decisions"]
+            if row["experiment_id"] == name and row["status"] == "assigned"
+        }
+        for name in "ABCD"
+    }
+    with shared_source(rows, definitions=definitions, combinations=(("A", "B", "C", "D"),)) as (
+        source,
+        request,
+        _,
+        _,
+        _,
+    ):
+        capture = load_interaction_history(source, request)
+        pair = _pair(capture, "B").value
+        (joint,) = capture.combinations
+        assert isinstance(_pair(capture, "C").value, CapturedAssignmentPair)
+        assert isinstance(_pair(capture, "D").value, CapturedAssignmentPair)
+        if prior_arm != "off":
+            assert isinstance(pair, UnavailablePair)
+            assert {reason.code for reason in pair.reasons} == {"enrollment_timing_unavailable"}
+            assert not joint.cells
+            assert {reason.code for reason in joint.reasons} == {"enrollment_timing_unavailable"}
+        else:
+            assert isinstance(pair, CapturedAssignmentPair)
+            assert pair.evidence.target_count == len(assigned["A"] & assigned["B"])
+            assert sum(cell.n_assigned for cell in joint.cells if cell.metric == "spend") == len(
+                set.intersection(*assigned.values())
+            )
+
+
+@pytest.mark.parametrize(
+    "timing",
+    [
+        "before_admission",
+        "before_eligibility",
+        "at_gate",
+        "after_gate",
+        "naive_early",
+        "naive_valid",
+        "nano_valid",
+    ],
+)
+def test_native_ledger_allocation_must_follow_population_and_gate_decisions(shared_source, timing):
+    rows = _records()
+    decision = next(
+        row for row in rows["decisions"] if row["experiment_id"] == "A" and row["arm"] == "off"
+    )
+    entries = [row for row in rows["eligibility"] if row["unit_id"] == decision["unit_id"]]
+    nano = timing == "nano_valid"
+    naive = timing.startswith("naive_") or nano
+    if naive:
+        timing = "before_eligibility" if timing == "naive_early" else "after_gate"
+    allocated_at = {
+        "before_admission": rows["archives"][0]["active_from"] - timedelta(microseconds=1),
+        "before_eligibility": min(row["eligibility_at"] for row in entries)
+        - timedelta(microseconds=1),
+        "at_gate": max(row["gate_at"] for row in entries),
+        "after_gate": decision["decided_at"] - timedelta(microseconds=1),
+    }[timing]
+    if nano:
+        from pandas import Timedelta, Timestamp
+
+        allocated_at = Timestamp(max(row["gate_at"] for row in entries)).tz_localize(None)
+        allocated_at += Timedelta(1, unit="ns")
+    rows["ledger"] = [
+        *rows["assignments"],
+        {
+            "unit_id": decision["unit_id"],
+            "experiment_id": "A",
+            "group_id": "off",
+            "ts": allocated_at,
+        },
+    ]
+    if naive:
+        rows["ledger"] = [{**row, "ts": row["ts"].replace(tzinfo=None)} for row in rows["ledger"]]
+    definitions = _definitions()
+    definitions["experiments"][0]["assignment_ledger"] = {
+        "sql": "SELECT * FROM main.ledger",
+        "roles": {
+            "experiment": "experiment_id",
+            "unit": "unit_id",
+            "arm": "group_id",
+            "allocated_at": "ts",
+        },
+    }
+    extra_schemas = {"ledger": {**_SCHEMA["assignments"], "ts": "timestamp(9)"}} if nano else None
+    with shared_source(
+        rows,
+        definitions=definitions,
+        combinations=(("A", "B", "C", "D"),),
+        extra_schemas=extra_schemas,
+    ) as (
+        source,
+        request,
+        backend,
+        _,
+        _,
+    ):
+        backend.con.execute("SET TimeZone='Pacific/Auckland'")
+        capture = load_interaction_history(source, request)
+        (joint,) = capture.combinations
+        if timing == "after_gate":
+            assert all(
+                isinstance(pair.value, CapturedAssignmentPair) for pair in capture.capture.pairs
+            )
+            assert sum(cell.n_assigned for cell in joint.cells if cell.metric == "spend") == 32
+        else:
+            assert not joint.cells
+            assert {reason.code for reason in joint.reasons} == {"enrollment_timing_unavailable"}
+            # At D's gate, the earlier pair gates remain valid.
+            invalid = ("D",) if timing == "at_gate" else ("B", "C", "D")
+            for other in invalid:
+                pair = _pair(capture, other).value
+                assert isinstance(pair, UnavailablePair)
+                assert {reason.code for reason in pair.reasons} == {"enrollment_timing_unavailable"}
+            if timing == "at_gate":
+                assert all(
+                    isinstance(_pair(capture, other).value, CapturedAssignmentPair)
+                    for other in ("B", "C")
+                )
+
+
+@pytest.mark.slow
+def test_candidate_ledger_keeps_unsafe_pair_and_joint_unavailable_from_either_focal(shared_source):
+    rows = _records()
+    allocation = next(
+        row
+        for row in rows["assignments"]
+        if row["experiment_id"] == "B" and row["group_id"] == "off"
+    )
+    rows["ledger"] = [
+        *rows["assignments"],
+        {**allocation, "ts": rows["archives"][1]["active_from"] - timedelta(microseconds=1)},
+    ]
+    definitions = _definitions()
+    definitions["experiments"][1]["assignment_ledger"] = {
+        "sql": "SELECT * FROM main.ledger",
+        "roles": {
+            "experiment": "experiment_id",
+            "unit": "unit_id",
+            "arm": "group_id",
+            "allocated_at": "ts",
+        },
+    }
+    for focal, other in (("A", "B"), ("B", "A")):
+        combination = (focal, *(name for name in "ABCD" if name != focal))
+        with shared_source(
+            rows, definitions=definitions, focal=focal, combinations=(combination,)
+        ) as (source, request, _, _, _):
+            capture = load_interaction_history(source, request)
+            pair = _pair(capture, other).value
+            assert isinstance(pair, UnavailablePair)
+            assert {reason.code for reason in pair.reasons} == {"enrollment_timing_unavailable"}
+            (joint,) = capture.combinations
+            assert not joint.cells
+            assert {reason.code for reason in joint.reasons} == {"enrollment_timing_unavailable"}
+            assert capture.capture.plan.adjustment_size == 72
+            if focal == "A":
+                assert all(
+                    isinstance(_pair(capture, name).value, CapturedAssignmentPair)
+                    for name in ("C", "D")
+                )
+
+
+def test_all_null_optional_experiment_keys_do_not_hide_an_earlier_assignment(shared_source):
+    rows = _records()
+    exposures = [
+        {**row, "experiment_id": None} for row in rows["assignments"] if row["experiment_id"] == "A"
+    ]
+    baseline = next(row for row in exposures if row["group_id"] == "off")
+    rows["optional_keys"] = [
+        *exposures,
+        {**baseline, "ts": rows["archives"][0]["active_from"] - timedelta(microseconds=1)},
+    ]
+    definitions = _definitions()
+    definitions["exposures"].append({"name": "optional", "sql": "SELECT * FROM main.optional_keys"})
+    definitions["experiments"][0]["exposure"] = "optional"
+    with shared_source(rows, definitions=definitions) as (source, request, _, _, _):
+        capture = load_interaction_history(source, request)
+        for pair in capture.capture.pairs:
+            assert isinstance(pair.value, UnavailablePair)
+            assert {reason.code for reason in pair.value.reasons} == {
+                "enrollment_timing_unavailable"
+            }
+
+
+def test_outcome_scoping_cannot_discard_candidate_assignment_history(shared_source):
+    rows = _records()
+    assignment = next(
+        row
+        for row in rows["assignments"]
+        if row["experiment_id"] == "B" and row["group_id"] == "off"
+    )
+    rows["events"].append(
+        {
+            "account": assignment["unit_id"],
+            "event": "B",
+            "channel": "off",
+            "amount": None,
+            "ts": rows["archives"][1]["active_from"] - timedelta(microseconds=1),
+        }
+    )
+    definitions = _definitions()
+    definitions["experiments"][1]["assignment_ledger"] = {
+        "sql": "SELECT * FROM main.events",
+        "roles": {"experiment": "event", "unit": "account", "arm": "channel", "allocated_at": "ts"},
+    }
+    with shared_source(rows, definitions=definitions, combinations=(("A", "B", "C", "D"),)) as (
+        source,
+        request,
+        _,
+        _,
+        _,
+    ):
+        queries = ("SELECT * FROM main.assignments", "SELECT * FROM main.events")
+        enrolled = (
+            source._session.source_sql(queries[0]).select("unit_id", "experiment_id").distinct()
+        )
+        scoped = source._session.pin_sources(
+            queries,
+            column_hints=dict.fromkeys(queries, (None, "ts")),
+            scope=SourceScope(enrolled, _START),
+            retain_snapshot_inputs=True,
+        )
+        try:
+            pinned = DefinitionsMomentSource(
+                scoped,
+                source._experiment,
+                source._metrics,
+                store="none",
+                on_mixed_assignment=source._on_mixed_assignment,
+                backend=source._backend,
+                design=source.context.design,
+                plan=source.context.plan,
+            )
+            capture = load_interaction_history(pinned, request)
+            pair = _pair(capture, "B").value
+            assert isinstance(pair, UnavailablePair)
+            assert {reason.code for reason in pair.reasons} == {"enrollment_timing_unavailable"}
+            (joint,) = capture.combinations
+            assert not joint.cells
+            assert {reason.code for reason in joint.reasons} == {"enrollment_timing_unavailable"}
+            assert isinstance(_pair(capture, "C").value, CapturedAssignmentPair)
+            assert isinstance(_pair(capture, "D").value, CapturedAssignmentPair)
+        finally:
+            scoped.drop_materialized()

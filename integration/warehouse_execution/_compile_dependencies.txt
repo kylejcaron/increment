@@ -1,4 +1,4 @@
-# Traced on commit: 83b6706a8a5f94f8654173d8f6e754d083f1ad6e
+# Traced on commit: 93b693090e6dde42b4909adf58be13ae2c45047f
 increment
 increment._analysis_config
 increment._artifact_identity
@@ -156,6 +156,7 @@ increment.query._native_refusals
 increment.query._native_triggered
 increment.query._nonfinite
 increment.query._summary_sql
+increment.query._timestamps
 increment.query._workflows
 increment.query.artifact_contract
 increment.query.artifact_digest

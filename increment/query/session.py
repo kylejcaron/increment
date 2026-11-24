@@ -2271,7 +2271,7 @@ class WarehouseSession:
                     table = table.select(*selected)
             if scope is not None:
                 unit_col, ts_col = column_hints.get(sql, (None, None))
-                from increment.query.builders import _utc_timestamp_literal
+                from increment.query._timestamps import _utc_timestamp_literal
 
                 if ts_col is not None and scope.window_start is not None:
                     table = table.filter(

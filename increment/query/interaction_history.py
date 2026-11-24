@@ -35,6 +35,7 @@ from increment._overlap_refusals import EVIDENCE_INVALID, SCAN_INVALID
 from increment._overlap_sdk import OverlapSdkArchive
 from increment.assignment._hash import _CUTOFF, _FULL, _MAX_WORD
 from increment.errors import refuse
+from increment.query._timestamps import _naive_utc, _utc_timestamp_literal
 from increment.query.overlap import (
     _assignment_cells,
     _cell_moment_bins,
@@ -42,14 +43,16 @@ from increment.query.overlap import (
     _delivery_counts,
     _finite_timestamp,
     _focal_projection_facts,
+    _focal_query,
     _identity,
     _interaction_settings,
     _joint_assignments,
     _make_cell,
-    _native_focal_assignments,
     _native_interaction_fact,
+    _native_query_table,
     _query,
     _sealed_duckdb_generation,
+    _sealed_focal_fact,
     _tallies,
     _union_sections,
 )
@@ -104,6 +107,12 @@ class _HistorySnapshot(Protocol):
 
 class _HistorySession(Protocol):
     @property
+    def _source_tables(self) -> Mapping[str, ir.Table] | None: ...
+
+    @property
+    def _snapshot_inputs(self) -> Mapping[str, ir.Table] | None: ...
+
+    @property
     def source_snapshot_evidence(self) -> _HistorySnapshot | None: ...
 
     def temp_name(self, *parts: str) -> str: ...
@@ -129,7 +138,10 @@ class _HistorySource(Protocol):
     def _interaction_require_route(self) -> None: ...
 
     def _interaction_pin(
-        self, relations: Mapping[HistoryRole, ir.Table]
+        self,
+        relations: Mapping[HistoryRole, ir.Table],
+        *,
+        assignments: Mapping[str, ir.Table],
     ) -> AbstractContextManager[
         tuple[_HistorySource, Mapping[HistoryRole, ir.Table], _HistorySession]
     ]: ...
@@ -141,6 +153,8 @@ class _HistorySource(Protocol):
     def _interaction_null_checks(self, metric: Metric, cohort: ir.Table) -> None: ...
 
     def _interaction_sql_relation(self, query: str, scratch: _HistorySession) -> ir.Table: ...
+
+    def _interaction_assignment_relation(self, experiment: Experiment) -> ir.Table | None: ...
 
     def _interaction_outcome_relation(
         self,
@@ -246,6 +260,37 @@ class _PinnedHistory:
     scratch: _HistorySession
 
 
+def _assignment_key(query: str) -> str:
+    return "interaction:assignment:" + _identity(
+        "increment.interaction.assignment.source.v1", query
+    )
+
+
+def _assignment_queries(source: _HistorySource, experiment: Experiment) -> tuple[str, ...] | None:
+    exposure = next(item for item in source._defs.exposures if item.name == experiment.exposure)
+    query = exposure.sql or _focal_query(source, exposure.fact)
+    if query is None:
+        return None
+    ledger = experiment.assignment_ledger
+    return tuple(dict.fromkeys((query, *((ledger.sql,) if ledger is not None else ()))))
+
+
+def _assignment_inputs(
+    source: _HistorySource, catalog: str, cache: dict[object, SourceFact]
+) -> dict[str, ir.Table]:
+    inputs = {}
+    checked = set()
+    for experiment in source._defs.experiments:
+        for query in _assignment_queries(source, experiment) or ():
+            if query in checked:
+                continue
+            checked.add(query)
+            table = _native_query_table(source._con, catalog, query)
+            if table is not None and _native_interaction_fact(source._con, table, cache=cache):
+                inputs[query] = table
+    return inputs
+
+
 @contextmanager
 def _acquisition(
     source: _HistorySource, request: InteractionHistoryRequest
@@ -299,7 +344,12 @@ def _acquisition(
                 )
             )
             relations[role] = projection
-        with source._interaction_pin(relations) as (pinned, pinned_relations, scratch):
+        assignments = _assignment_inputs(source, generation[0], cache)
+        with source._interaction_pin(relations, assignments=assignments) as (
+            pinned,
+            pinned_relations,
+            scratch,
+        ):
             yield _PinnedHistory(pinned, pinned_relations, tuple(facts), generation, cache, scratch)
             if _sealed_duckdb_generation(source._con) != generation:
                 _invalid("source", "source_generation_changed")
@@ -387,6 +437,12 @@ class _History:
     proof: PinnedHistoryProof
     observed: ObservedInventory
     scratch: _HistorySession
+    fact_cache: dict[object, SourceFact]
+    native_assignments: dict[tuple[str, datetime], ir.Table | None] = field(default_factory=dict)
+    native_verified: dict[str, bool] = field(default_factory=dict)
+    baselines: dict[tuple[str, str, str], tuple[tuple[InteractionArchiveRecord, str], ...]] = field(
+        default_factory=dict
+    )
     outcomes: dict[tuple[str, datetime, datetime], ir.Table] = field(default_factory=dict)
     replay: dict[tuple[str, str], ir.Table] = field(default_factory=dict)
 
@@ -591,6 +647,7 @@ def _prepare(pin: _PinnedHistory, request: InteractionHistoryRequest) -> _Histor
         proof,
         observed,
         pin.scratch,
+        pin.fact_cache,
     )
 
 
@@ -769,32 +826,109 @@ def _first_treatments(
     prefixes: Sequence[str],
 ) -> ir.Table:
     events = history.deliveries.filter(history.deliveries.delivered_at < ibis.literal(study.end))
-    return events.group_by("unit_id").aggregate(
-        **{
-            f"{prefix}_first_treatment_at": events.delivered_at.min(
-                where=(
-                    (events.target == factor.target) | (events.experiment_id == factor.experiment)
-                )
-                & (events.revision == factor.revision)
-                & (events.delivered_arm == factor.on)
+    moments = {}
+    for factor, prefix in zip(factors, prefixes, strict=True):
+        key = factor.target, factor.experiment, factor.off
+        if key not in history.baselines:
+            history.baselines[key] = tuple(
+                (archive, baseline)
+                for archive in history.archives
+                if (archive.target == factor.target or archive.experiment_id == factor.experiment)
+                and (baseline := archive._baseline_arm(factor.off)) is not None
             )
-            for factor, prefix in zip(factors, prefixes, strict=True)
-        }
+        baseline = ibis.or_(
+            *[
+                (events.target == archive.target)
+                & (events.experiment_id == archive.experiment_id)
+                & (events.revision == archive.revision)
+                & (events.delivered_at >= ibis.literal(archive.active_from))
+                & (events.delivered_at < ibis.literal(archive.active_until))
+                & (events.delivered_arm == arm)
+                for archive, arm in history.baselines[key]
+            ],
+            cast("ir.BooleanValue", ibis.literal(False)),
+        )
+        moments[f"{prefix}_first_treatment_at"] = events.delivered_at.min(
+            where=((events.target == factor.target) | (events.experiment_id == factor.experiment))
+            & ~baseline
+        )
+    return events.group_by("unit_id").aggregate(**moments)
+
+
+def _native_assignments(history: _History, factor: OverlapFactor, end: datetime) -> ir.Table | None:
+    key = factor.experiment, end
+    if key in history.native_assignments:
+        return history.native_assignments[key]
+    history.native_assignments[key] = None
+    definition = next(
+        item for item in history.source._defs.experiments if item.name == factor.experiment
     )
+    queries = _assignment_queries(history.source, definition)
+    session = history.source._session
+    projections, originals = session._source_tables, session._snapshot_inputs
+    if queries is None or projections is None or originals is None:
+        return None
+    catalog = history.proof.focal.assignments.coordinate[0]
+    for query in queries:
+        stream = _assignment_key(query)
+        if stream not in projections or stream not in originals:
+            return None
+        if query not in history.native_verified:
+            history.native_verified[query] = (
+                _sealed_focal_fact(
+                    history.source._con,
+                    catalog,
+                    query,
+                    projections[stream],
+                    originals[stream],
+                    fact_cache=history.fact_cache,
+                )
+                is not None
+            )
+        if not history.native_verified[query]:
+            return None
+    records = history.source._interaction_assignment_relation(definition)
+    if records is None:
+        return None
+    records = records.filter(
+        records.recorded_at < _utc_timestamp_literal(records.recorded_at, end),
+        records.recorded_at <= _utc_timestamp_literal(records.recorded_at, history.request.cutoff),
+    )
+    summary = records.group_by("unit_id").aggregate(
+        arm=records.arm.min(),
+        invalid=(records.arm.nunique() > 1) | records.arm.isnull().any(),
+        first_at=records.recorded_at.min(),
+        last_at=records.recorded_at.max(),
+    )
+    captured = history.scratch.materialize_table(
+        history.scratch.temp_name("interaction_native", factor.experiment), summary, required=True
+    )
+    history.native_assignments[key] = captured
+    return captured
 
 
 def _spine(
     history: _History, study: OverlapStudy | ConfiguredJointStudy
-) -> tuple[ir.Table, tuple[str, ...]]:
+) -> tuple[ir.Table | None, tuple[str, ...]]:
     factors = (study.a, study.b) if isinstance(study, OverlapStudy) else study.factors
     prefixes = (
         ("a", "b") if len(factors) == 2 else tuple(f"f{index}" for index in range(len(factors)))
     )
     parts = []
     for factor, prefix in zip(factors, prefixes, strict=True):
+        native = _native_assignments(history, factor, study.end)
+        if native is None:
+            return None, ("assignment_history_unavailable",)
         eligibility = _factor_rows(history.eligibility, factor, decision=False)
         decisions = _factor_rows(history.decisions, factor, decision=True)
-        units = eligibility.select("unit_id").union(decisions.select("unit_id")).distinct()
+        visible = native.filter(
+            native.last_at >= _utc_timestamp_literal(native.last_at, study.entry_open)
+        )
+        units = (
+            eligibility.select("unit_id")
+            .union(decisions.select("unit_id"), visible.select("unit_id"))
+            .distinct()
+        )
         part = units.left_join(eligibility, "unit_id").select(
             units.unit_id,
             **{
@@ -814,6 +948,10 @@ def _spine(
             },
             **{f"{prefix}_decision_conflict": decisions._conflict},
         )
+        part = part.left_join(native, "unit_id").select(
+            part,
+            **{f"{prefix}_native_{name}": native[name] for name in ("arm", "invalid", "first_at")},
+        )
         other = (part[f"{prefix}_selected_experiment"] != factor.experiment).fill_null(False)
         part = part.mutate(
             **{f"{prefix}_disposition": other.ifelse("other_selected", part[f"{prefix}_status"])}
@@ -822,9 +960,8 @@ def _spine(
     units = parts[0].select("unit_id")
     for part in parts[1:]:
         units = units.union(part.select("unit_id"))
-    native = _native_focal_assignments(history.source, study, cutoff=history.request.cutoff)
     deliveries = _study_deliveries(history, study, start=study.entry_open)
-    units = units.union(native.select("unit_id"), deliveries.select("unit_id"))
+    units = units.union(deliveries.select("unit_id"))
     spine = units.distinct()
     for part in parts:
         spine = spine.left_join(part, "unit_id").select(
@@ -844,27 +981,26 @@ def _spine(
     spine = spine.left_join(treatments, "unit_id").select(
         original, *[treatments[name] for name in treatments.columns if name != "unit_id"]
     )
-    focal_key = history.plan.scope.focal.entry.identity.sort_key
-    focal_index = next(
-        index
-        for index, factor in enumerate(factors)
-        if (factor.target, factor.experiment, factor.revision) == focal_key
-    )
-    anchor = native.group_by("unit_id").aggregate(
-        focal_group=native.focal_arm.min(),
-        focal_invalid=(native.focal_arm.nunique() > 1) | native.focal_arm.isnull().any(),
-    )
-    original = spine
-    spine = spine.left_join(anchor, "unit_id").select(
-        original, anchor.focal_group, anchor.focal_invalid
-    )
     mismatch = ibis.literal(False)
     if study.law.origin == "sdk_v1":
         spine, mismatch = _sdk_replay(history, spine, factors, prefixes, study.law.archive_sha256)
     both = ibis.and_(*[spine[f"eligible_{prefix}"].fill_null(False) for prefix in prefixes])
-    first = ibis.least(*[spine[f"{prefix}_decided_at"] for prefix in prefixes])
-    first_treatment = ibis.least(*[spine[f"{prefix}_first_treatment_at"] for prefix in prefixes])
-    latest_eligibility = ibis.greatest(*[spine[f"eligibility_at_{prefix}"] for prefix in prefixes])
+    first = ibis.least(
+        *[_naive_utc(spine[f"{prefix}_decided_at"]) for prefix in prefixes],
+        *[spine[f"{prefix}_native_first_at"] for prefix in prefixes],
+    )
+    first_treatment = _naive_utc(
+        cast(
+            "ir.TimestampValue",
+            ibis.least(*[spine[f"{prefix}_first_treatment_at"] for prefix in prefixes]),
+        )
+    )
+    latest_eligibility = _naive_utc(
+        cast(
+            "ir.TimestampValue",
+            ibis.greatest(*[spine[f"eligibility_at_{prefix}"] for prefix in prefixes]),
+        )
+    )
     issues = {
         "eligibility_history_unavailable": ibis.or_(
             *[spine[f"eligible_{prefix}"].isnull() for prefix in prefixes]
@@ -922,7 +1058,12 @@ def _spine(
             | (present & (spine[f"{prefix}_first_treatment_at"] < spine[f"{prefix}_decided_at"])),
         }
         if study.law.gate_basis == "preassigned_roster":
-            latest_gate = ibis.greatest(*[spine[f"gate_at_{key}"] for key in prefixes])
+            latest_gate = _naive_utc(
+                cast(
+                    "ir.TimestampValue",
+                    ibis.greatest(*[spine[f"gate_at_{key}"] for key in prefixes]),
+                )
+            )
             checks["enrollment_timing_unavailable"] |= both & (
                 spine[f"gate_{prefix}"].isnull()
                 | spine[f"gate_at_{prefix}"].isnull()
@@ -937,12 +1078,15 @@ def _spine(
             checks["admission_count_mismatch"] = both & (actual != "assigned")
         for name, condition in checks.items():
             issues[name] = issues.get(name, ibis.literal(False)) | condition.fill_null(False)
-    issues["focal_assignment_mismatch"] = both & (
-        spine.focal_invalid.fill_null(False)
-        | (
-            spine.focal_group.notnull()
-            & (spine.focal_group != spine[f"{prefixes[focal_index]}_arm"])
-        )
+    issues["focal_assignment_mismatch"] = both & ibis.or_(
+        *[
+            spine[f"{prefix}_native_invalid"].fill_null(False)
+            | (
+                spine[f"{prefix}_native_arm"].notnull()
+                & (spine[f"{prefix}_native_arm"] != spine[f"{prefix}_arm"])
+            )
+            for prefix in prefixes
+        ]
     )
     issues["assignment_replay_mismatch"] = mismatch
     reasons = _violations(history.source, spine, **issues)
@@ -1086,6 +1230,7 @@ def _pair(history: _History, candidate: ScanCandidate | UnresolvedScanCandidate)
         )
     else:
         reasons = (*reasons, *_coverage_reasons(history, study))
+    spine = None
     if not reasons and study is not None:
         spine, reasons = _spine(history, study)
     if reasons or study is None:
@@ -1095,6 +1240,7 @@ def _pair(history: _History, candidate: ScanCandidate | UnresolvedScanCandidate)
                 reasons=tuple(ScanReason(code=code) for code in sorted(set(reasons)))
             ),
         )
+    assert spine is not None
     target = _assignment_cells(_joint_assignments(spine), study)
     counts, bins = _reduced(history, study, target)
     (tallies,) = _execute(history.source, _tallies(spine))
@@ -1182,6 +1328,7 @@ def _combinations(history: _History) -> tuple[CapturedCombinationCells, ...]:
             if not codes:
                 spine, codes = _spine(history, study)
             if not codes:
+                assert spine is not None
                 prefixes = tuple(f"f{index}" for index in range(len(study.factors)))
                 assigned = ibis.and_(
                     *[

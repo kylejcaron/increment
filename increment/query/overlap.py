@@ -439,16 +439,8 @@ def _published_generation_id(backend: Backend, catalog: str) -> str | None:
     return identifier if isinstance(identifier, str) and identifier else None
 
 
-def _sealed_focal_fact(
-    backend: Backend,
-    catalog: str,
-    query: str,
-    pinned: ir.Table,
-    original: ir.Table,
-    *,
-    fact_cache: dict[object, SourceFact] | None = None,
-) -> SourceFact | None:
-    """Check the actual pinned projection against its source-owned native input."""
+def _native_query_table(backend: Backend, catalog: str, query: str) -> ir.Table | None:
+    """Resolve only a qualified native table, before executing a configured query."""
     try:
         select = sqlglot.parse_one(query, dialect="duckdb")
         if (
@@ -473,7 +465,25 @@ def _sealed_focal_fact(
             _ASCII_FOLD
         ):
             return None
-        physical = backend.table(source.name, database=(catalog, source.db))
+        return backend.table(source.name, database=(catalog, source.db))
+    except (DuckDBError, IbisError, OSError, SqlglotError, KeyError):
+        return None
+
+
+def _sealed_focal_fact(
+    backend: Backend,
+    catalog: str,
+    query: str,
+    pinned: ir.Table,
+    original: ir.Table,
+    *,
+    fact_cache: dict[object, SourceFact] | None = None,
+) -> SourceFact | None:
+    """Check the actual pinned projection against its source-owned native input."""
+    physical = _native_query_table(backend, catalog, query)
+    if physical is None:
+        return None
+    try:
         expected = _feed_digest(original, "roster")
         observed = _feed_digest(pinned, "outcomes")
         (digests,) = _query(backend.con, backend, expected.cross_join(observed))

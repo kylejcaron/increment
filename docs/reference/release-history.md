@@ -21,8 +21,11 @@ instructions for the current API.
   available separately. Start with the [complete setup](overlap-warehouse.md#prepare-reports-from-shared-history).
   Other warehouse readers keep their existing optional dependencies. Original
   eligibility, including a decision that someone was not eligible, must be
-  recorded before the first assignment attempt or treatment. Earlier treatment
-  makes the affected comparisons unavailable rather than shrinking their groups.
+  recorded before the first assignment attempt or treatment, including earlier
+  allocations in each experiment's configured ledger and on-treatment deliveries
+  under older revisions, even when treatment labels changed. These make affected
+  comparisons unavailable rather than shrinking
+  their groups.
 - Pair correction now protects the directional comparisons across configured
   focal views using the smallest saved `AnalysisPlan.alpha`, not discovery
   `q`. Unknown and unavailable comparisons still count. Relative scales and

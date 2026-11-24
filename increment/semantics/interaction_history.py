@@ -365,6 +365,15 @@ class InteractionArchiveRecord(_HistoryModel):
                 _invalid("archives", "archive_identity_mismatch")
         return self
 
+    def _baseline_arm(self, control: str) -> str | None:
+        if self.origin == "external":
+            return _external_archive(self.archive_payload).off
+        archive = OverlapSdkArchive.from_bytes(self.archive_payload)
+        descriptor = describe_archived_factor(archive._evaluator, self.target, self.experiment_id)
+        if isinstance(descriptor, str):
+            return None
+        return control if any(arm == control for arm, _ in descriptor.arms) else None
+
 
 def _parse_archive_record(row: Mapping[str, object]) -> InteractionArchiveRecord:
     """Validate one normalized source row without accepting undeclared columns."""

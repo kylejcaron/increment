@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 import ibis
+import ibis.expr.datatypes as ibis_dt
 import ibis.expr.types as ir
 from ibis import Table
 from ibis import to_sql as ibis_to_sql
@@ -89,6 +90,7 @@ from increment.query._native_refusals import (
 )
 from increment.query._native_triggered import TriggeredPopulationSource
 from increment.query._summary_sql import SummarySqlStages
+from increment.query._timestamps import _naive_utc, _naive_utc_ts, _utc_timestamp_literal
 from increment.query.artifact_contract import ArtifactStore
 from increment.query.artifact_ports import artifact_query_ports
 from increment.query.builders import (
@@ -97,11 +99,9 @@ from increment.query.builders import (
     _censor_to_observable_window,
     _dense_unit_days,
     _local_date,
-    _naive_utc_ts,
     _observable_window_flags,
     _scope_exposure_events,
     _uptake_events_in_elapsed_window,
-    _utc_timestamp_literal,
     _windowed_fact_sum,
     breakout_property_table,
     canonical_dimension_value,
@@ -423,46 +423,59 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
 
     @contextmanager
     def _interaction_pin(
-        self, relations: Mapping[HistoryRole, Table]
+        self,
+        relations: Mapping[HistoryRole, Table],
+        *,
+        assignments: Mapping[str, Table],
     ) -> Iterator[tuple[_HistorySource, Mapping[HistoryRole, Table], _HistorySession]]:
+        from increment.query.interaction_history import _assignment_key
+
         snapshot = self._require_source_snapshot_evidence(operation="interaction_history")
         scratch = WarehouseSession(self._con, self._defs, source_snapshot_evidence=snapshot)
         owned = None
-        pinned = self
         try:
-            if self._session._source_tables is None:
-                metrics = {item.name: item for item in self._defs.metrics}
-                queries = []
-                for name in self._experiment.metric_names:
-                    metric = metrics[name]
-                    if not isinstance(metric, RatioMetric):
-                        queries.append(_find_fact_source(self._defs, metric.fact)[0].sql)
-                exposure = self._exp_lookup_exposures[self._experiment.exposure]
-                if exposure.sql is not None:
-                    queries.append(exposure.sql)
-                else:
-                    assert exposure.fact is not None
-                    queries.append(_find_fact_source(self._defs, exposure.fact)[0].sql)
-                if self._experiment.assignment_ledger is not None:
-                    queries.append(self._experiment.assignment_ledger.sql)
-                owned = self._session.pin_sources(
-                    tuple(queries),
-                    extra_relations={
-                        f"interaction:{role}": table for role, table in relations.items()
-                    },
-                    retain_snapshot_inputs=True,
-                )
-                pinned = DefinitionsMomentSource(
-                    owned,
-                    self._experiment,
-                    self._metrics,
-                    store="none",
-                    on_mixed_assignment=self._on_mixed_assignment,
-                    backend=self._backend,
-                    design=self.context.design,
-                    plan=self.context.plan,
-                )
-                relations = {role: owned.source_sql(f"interaction:{role}") for role in relations}
+            metrics = {item.name: item for item in self._defs.metrics}
+            queries = []
+            for name in self._experiment.metric_names:
+                metric = metrics[name]
+                if not isinstance(metric, RatioMetric):
+                    queries.append(_find_fact_source(self._defs, metric.fact)[0].sql)
+            exposure = self._exp_lookup_exposures[self._experiment.exposure]
+            if exposure.sql is not None:
+                queries.append(exposure.sql)
+            else:
+                assert exposure.fact is not None
+                queries.append(_find_fact_source(self._defs, exposure.fact)[0].sql)
+            if self._experiment.assignment_ledger is not None:
+                queries.append(self._experiment.assignment_ledger.sql)
+            assignment_streams = {
+                _assignment_key(query): table for query, table in assignments.items()
+            }
+            owned = self._session.pin_sources(
+                tuple(queries),
+                extra_relations={
+                    **assignment_streams,
+                    **{f"interaction:{role}": table for role, table in relations.items()},
+                },
+                retain_snapshot_inputs=True,
+            )
+            originals = self._session._snapshot_inputs
+            if originals is not None and owned._snapshot_inputs is not None:
+                owned._snapshot_inputs = {
+                    query: originals.get(query, table) if query in queries else table
+                    for query, table in owned._snapshot_inputs.items()
+                }
+            pinned = DefinitionsMomentSource(
+                owned,
+                self._experiment,
+                self._metrics,
+                store="none",
+                on_mixed_assignment=self._on_mixed_assignment,
+                backend=self._backend,
+                design=self.context.design,
+                plan=self.context.plan,
+            )
+            relations = {role: owned.source_sql(f"interaction:{role}") for role in relations}
             yield cast("_HistorySource", pinned), relations, scratch
         finally:
             scratch.drop_materialized()
@@ -513,6 +526,56 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
         statement = parse_one(f"CREATE TEMP TABLE {quoted} AS {query}", dialect="duckdb")
         _execute_sql(backend.con, backend, statement)
         return backend.table(name, database=("temp", "main"))
+
+    def _interaction_assignment_relation(self, experiment: Experiment) -> Table | None:
+        from increment.query.interaction_history import _assignment_key
+
+        def resolve(query: str) -> Table:
+            return self._session.source_sql(_assignment_key(query))
+
+        exposure_def = self._exp_lookup_exposures[experiment.exposure]
+        if exposure_def.sql is not None:
+            raw = resolve(exposure_def.sql)
+            if not {"unit_id", "group_id", "ts"}.issubset(raw.columns):
+                return None
+        exposure, keyed = self._unscoped_exposure_events(
+            experiment.exposure, dim_joined=False, source_sql=resolve
+        )
+        if keyed:
+            exposure = self._scope_to_experiment_key(exposure, experiment.name)
+        for flt in exposure_def.filters:
+            exposure = _apply_filter(exposure, flt)
+        if not exposure.ts.type().is_timestamp():
+            return None
+        records = exposure.select(
+            unit_id=exposure.unit_id.cast("string"),
+            arm=exposure.group_id.cast("string"),
+            recorded_at=_naive_utc(exposure.ts),
+        )
+        ledger = experiment.assignment_ledger
+        if ledger is None:
+            return records
+        table = resolve(ledger.sql)
+        roles = ledger.roles
+        if any(
+            role not in roles or roles[role] not in table.columns
+            for role in ("experiment", "unit", "arm", "allocated_at")
+        ):
+            return None
+        if not table[roles["allocated_at"]].type().is_timestamp():
+            return None
+        table = table.filter(table[roles["experiment"]] == experiment.name)
+        ledger_time = _naive_utc(table[roles["allocated_at"]])
+        exposure_type = cast("ibis_dt.Timestamp", records.recorded_at.type())
+        ledger_type = cast("ibis_dt.Timestamp", ledger_time.type())
+        clock = exposure_type.copy(scale=max(exposure_type.scale or 6, ledger_type.scale or 6))
+        return records.mutate(recorded_at=records.recorded_at.cast(clock)).union(
+            table.select(
+                unit_id=table[roles["unit"]].cast("string"),
+                arm=table[roles["arm"]].cast("string"),
+                recorded_at=ledger_time.cast(clock),
+            )
+        )
 
     def interaction_history(self, request: InteractionHistoryRequest) -> InteractionHistoryCapture:
         """Acquire shared original assignments and bounded metric evidence."""
@@ -2359,7 +2422,7 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
         exposure_def = self._exp_lookup_exposures[exposure_name]
         tbl, keyed = self._unscoped_exposure_events(exposure_name, dim_joined=dim_joined)
         if keyed:
-            tbl = self._scope_to_experiment_key(tbl)
+            tbl = self._scope_to_experiment_key(tbl, self._experiment.name)
         elif exposure_def.sql is not None:
             # The column is documented as optional, and downstream reductions
             # read it unconditionally, so supply it rather than crashing on a
@@ -2372,13 +2435,18 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
         return tbl
 
     def _unscoped_exposure_events(
-        self, exposure_name: str, *, dim_joined: bool
+        self,
+        exposure_name: str,
+        *,
+        dim_joined: bool,
+        source_sql: Callable[[str], Table] | None = None,
     ) -> tuple[Table, bool]:
         """The named exposure's rows before experiment-key scoping, and whether
         the source itself carries an ``experiment_id`` column."""
         exposure_def = self._exp_lookup_exposures[exposure_name]
+        resolve = self._session.source_sql if source_sql is None else source_sql
         if exposure_def.sql is not None:
-            tbl = self._session.source_sql(exposure_def.sql)
+            tbl = resolve(exposure_def.sql)
             # first_exposures() requires unit_id/ts/group_id; a documented
             # (entity_id, first_exposure_ts)-only result would otherwise
             # surface as an opaque AttributeError deep inside first_exposures.
@@ -2410,7 +2478,7 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
         # fact table, _get_fact_table synthesizes an all-NULL one, so a post-rename check
         # would always pass and silently drop every row.
         fs, _fact = _find_fact_source(self._defs, exposure_def.fact)
-        source_table = resolve_fact_source_sql(self._session.source_sql, fs)
+        source_table = resolve_fact_source_sql(resolve, fs)
         validate_fact_source_schema(
             source_table, fs, require_values=self._session._source_tables is None
         )
@@ -2420,6 +2488,7 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
         # `_assemble_publication` rebuilds the joined table from the snapshot.
         # Declared dims still join because `exposure_def.filters` may read them.
         if dim_joined or fs.dims:
+            assert source_sql is None
             tbl = self._get_fact_table(fs)
         else:
             tbl = _rename_to_builder_cols(
@@ -2430,7 +2499,7 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
             )
         return tbl.filter(tbl.event == exposure_def.fact), raw_has_experiment_id
 
-    def _scope_to_experiment_key(self, tbl: Table) -> Table:
+    def _scope_to_experiment_key(self, tbl: Table, experiment_name: str) -> Table:
         """Keep the rows whose ``experiment_id`` is this experiment's name.
 
         A NULL key can mark unrelated rows sharing the relation, such as pre-period
@@ -2439,9 +2508,9 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
         """
         column_unused = ~tbl.experiment_id.notnull().any()
         tbl = tbl.mutate(
-            experiment_id=ibis.ifelse(column_unused, self._experiment.name, tbl.experiment_id)
+            experiment_id=ibis.ifelse(column_unused, experiment_name, tbl.experiment_id)
         )
-        return tbl.filter(tbl.experiment_id == self._experiment.name)
+        return tbl.filter(tbl.experiment_id == experiment_name)
 
     def _refuse_unmatched_experiment_key(self) -> None:
         """Refuse an empty enrollment whose exposure rows carry keys, none of them this one."""
