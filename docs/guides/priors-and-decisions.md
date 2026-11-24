@@ -154,6 +154,8 @@ you expect effects to vary in the same way. The API rejects repeated experiment
 IDs, but it cannot verify comparability, shared data, or how the history was
 selected. See the [model and comparability checklist](../reference/bayesian-results.md#historical-evidence-predict-the-next-true-effect).
 
+See [reuse saved experiments](reuse-experiment-history.md) to build the history from original sampling estimates.
+
 ### Check a frozen prior on later experiments
 
 Use this optional workflow if you want evidence that a learned Normal prior

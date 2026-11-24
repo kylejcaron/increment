@@ -12,6 +12,8 @@ Use `summarize_program` to answer two questions at a historical cutoff: what did
 
 For each archive entry, record when its expected manifest was pinned (`pinned_at`) and when the run first became available (`available_at`). Both times must be before the cutoff; the time the run was computed is not enough. Supply the one archive entry designated by your historical catalog. If the run is missing, supply the recorded `unavailable_reason` instead of a run and pin. Do not substitute a newer catalog row for a historical one whose version is unknown.
 
+See [reuse saved experiments](reuse-experiment-history.md) for a runnable example of building the corpus from an archive.
+
 This example uses your catalog records and a results store you've already opened. Each catalog entry has either an exact saved-run location and manifest pin, or a recorded missing reason.
 
 <!-- skip: next "requires the organization's historical roster, archive catalog, corpus, and saved results" -->
@@ -69,6 +71,8 @@ was known. `has_covariance` requires both covariance in the corpus and a
 paired-evidence pin in the original saved run.
 
 ## Distinguish opposite directions from a reversal
+
+Check [which comparisons use labels and saved metric definitions](reuse-experiment-history.md#what-increment-checks-and-what-you-declare) before interpreting opposite directions.
 
 Opposite directions among comparable experiments are descriptive, even when the groups are independent. To ask about a specific replication, pass a `ReplicationComparison` available **before** the replication was registered. Record the original experiment and result cell hash, the replication's experiment ID, planned metric, control and treatment, and the original expected sign (`"positive"` or `"negative"`). Set `replication_alternative` if it isn't `"two-sided"`. The report verifies the later result against those plans and its separately pinned archive. Do not derive the declaration from the observed signs.
 

@@ -179,6 +179,8 @@ version and manifest for each run. Use the same `independence_group` for
 experiments whose estimates may share sampling error. The estimator refuses
 to count them as independent.
 
+See [reuse saved experiments](reuse-experiment-history.md) to reopen paired summaries alongside their original runs.
+
 `estimate_trial_relationship` compares two or more additive mean effects
 across independent experiments with matching metric definitions, interventions,
 populations, and observation windows. It subtracts average sampling
@@ -186,6 +188,7 @@ covariance from the covariance of observed estimates. This matters because
 estimates from the same units can move together even when their true effects
 don't. The result describes association; it doesn't show that changing one
 metric causes or predicts a change in another.
+Check [which declarations must match](reuse-experiment-history.md#what-increment-checks-and-what-you-declare) before interpreting a relationship.
 
 The rows and columns of each matrix follow `relationship.metrics`. You can
 request a subset of jointly captured metrics in a new order, but can't

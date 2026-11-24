@@ -224,6 +224,8 @@ Before treating historical experiments as exchangeable with this one, check:
 - A historical evidence set fixed independently of the current likelihood.
   Reusing current outcomes in both prior and update double-counts evidence.
 
+See [which comparisons Increment checks](../guides/reuse-experiment-history.md#what-increment-checks-and-what-you-declare) before relying on matching labels or metric definitions.
+
 These checks do not broaden source or estimator eligibility.
 
 ## Existing unwrapped priors: `Normal`, `StudentTPrior`, `MixturePrior`

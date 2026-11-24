@@ -136,7 +136,16 @@ mean interval is about `[−$4.13, +$3.46]`; the wider new-effect interval is
 about `[−$25.18, +$24.51]`. Removing the assumption about the new setting
 withholds prediction without changing the mean.
 
+See [reuse saved experiments](reuse-experiment-history.md) to use the same original runs for other history analyses.
+
 ## Read the reasons before drawing a conclusion
+
+`result.cautions` groups experiments by saved metric hash when the hashes differ.
+It does not change estimates or intervals. An empty tuple means no difference
+was detected among the available hashes. A rename can flag an unchanged
+outcome; switching a frame column from gross to net revenue can go undetected.
+Check the source columns, missing-value policies, filters and windows either way.
+See [what Increment checks and what you declare](reuse-experiment-history.md#what-increment-checks-and-what-you-declare) before pooling the estimates.
 
 - `difference` combines additive effects in the metric's units. `log_ratio`
   combines log ratios of two positive arm means on an ordinary mean metric.
