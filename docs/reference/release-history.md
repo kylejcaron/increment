@@ -55,6 +55,8 @@ instructions for the current API.
   claim to summarize every lower-order interaction.
   Requested combinations keep their unavailable rows and reasons even when
   no pair of experiments overlaps in the analysis window.
+- Dashboard rendering avoids repeated searches through the same saved results.
+  Estimates, intervals and saved-data formats are unchanged.
 - Original holdout membership now retains a later contradictory claim about
   an already included identity, even when it refers to another entry.
   The first assignment and denominators remain fixed; new late entrants

@@ -277,6 +277,7 @@ def interpret_readout(rows, metadata: ReadoutMetadata | None) -> ReadoutInterpre
         if source is not None:
             row_by_key[(source, key)] = row
 
+    record_by_key = {(record.source_snapshot_id, record.cell): record for record in metadata.cells}
     groups: list[InterpretedGroup] = []
     for source_id, source in sorted(metadata.scope.by_source.items()):
         integrity_by_population = {item.analysis_population: item for item in source.integrity}
@@ -306,7 +307,7 @@ def interpret_readout(rows, metadata: ReadoutMetadata | None) -> ReadoutInterpre
                 required_keys = {cell for cell in source.decision_cells if cell in cells}
                 interpreted: list[InterpretedCell] = []
                 for cell in cells:
-                    record = metadata.record(source_id, cell)
+                    record = record_by_key[(source_id, cell)]
                     row = row_by_key.get((source_id, cell))
                     failure_code, failure_context, sampling_available = _failure_and_availability(
                         row, record
