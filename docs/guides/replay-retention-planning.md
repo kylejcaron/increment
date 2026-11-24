@@ -72,6 +72,11 @@ Keep the report, not the protected inputs. The report includes each extract's ha
 ## Read the three results separately
 
 - **`observed`** is the test applied once to the sealed evaluation trial at its actual assigned counts. An unavailable decision is not a non-rejection.
+  Set `n_control` and `n_treatment` from assignment before reading outcomes.
+  With two nonempty arms and complete, mature outcomes, a mismatch in either
+  arm gives `retention_replay.counts_do_not_match_plan`. Immature outcomes
+  take precedence, then unknown outcomes; an empty arm fails the binomial count
+  check. Never drop assigned units to force a match.
 - **`sharp_null`** keeps every mature evaluation outcome fixed and randomly assigns units to the two arms at the declared sizes. This represents no effect on any unit. The original arms do not determine the simulated assignments.
 - **`bernoulli_alternative`** draws outcomes independently at the pilot control rate `p0` and the treatment rate `p0 * (1 + relative_lift)`. A treatment rate above one is refused, not clipped. At a zero pilot control rate the report still shows the observed decision and the reallocation simulation, but no modeled relative power.
 

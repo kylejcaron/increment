@@ -19,16 +19,19 @@ was correct.
 
 Use [CUPED](cuped.md) to reduce variance with pre-experiment information.
 It does not change treatment assignment or the quantity being estimated.
+If an external model supplies a prediction, [check the saved predictions](check-cupac-predictions.md) before adjusting the estimate.
 
 ## I need sample size, power, or MDE before launch
 
 Use [Power analysis](power-analysis.md). Solve for required sample size, achieved power, or minimum detectable effect from control-arm assumptions.
+For retention, [replay the plan on historical cohorts](replay-retention-planning.md).
 
 ## I need a percentile, not a mean
 
 Use [quantile metrics](quantile-metrics.md) through `run()`. They need the
 outcome distribution, not just sums and counts, and use a distribution-free
 order-statistic interval.
+If you have frozen predictions of the outcome distribution, see [adjust a quantile](adjust-a-quantile.md).
 
 ## I will inspect the experiment repeatedly
 
@@ -69,6 +72,31 @@ or one shared order per two-period block for a fixed roster. The
 intervals, optional carryover adjustment, and restrictions. This route does
 not support sequential inference, CUPED, multiplicity adjustment or arm-method
 overrides.
+
+## I want to learn from past experiments
+
+Choose the question first: a launch count, a measured effect and a prediction answer different questions.
+
+- [How many experiments were declared winners or launched by a date?](portfolio-decisions.md)
+- [What did the original experiments measure alongside those decisions?](learn-across-experiments.md)
+- [What effect do independent repeats of one change share?](replication-synthesis.md)
+- [What effect should I expect in the next comparable experiment?](priors-and-decisions.md#historical-evidence-predict-the-next-true-effect)
+- [Do effects on different metrics move together across experiments?](portfolio-tradeoffs.md#compare-effects-across-experiments)
+- [What was the total impact of deploying a bundle of changes or a policy?](program-impact.md)
+- [Would a different ship threshold have changed past recommendations?](portfolio-decisions.md#compare-two-ship-thresholds-on-past-decisions)
+- [Which registered discoveries stand under a program-wide error rate?](replay-online-decisions.md)
+- [How can I reuse the same saved runs for several questions?](reuse-experiment-history.md)
+
+## My experiment needs a specialized analysis
+
+Start with the design or outcome that makes an ordinary A/B comparison insufficient.
+
+- [Two changes tested together in a 2×2 design](factorial-interactions.md)
+- [Two rankers shown in one mixed list](ranking-interleaving.md)
+- [An effect for a population with a different mix](transport-experiment-effects.md)
+- [Time to an event with incomplete follow-up](delayed-outcomes.md)
+- [A treatment rule under benefit, harm, cost and capacity limits](constrained-policies.md)
+- [Trade-offs across metrics within one experiment](portfolio-tradeoffs.md)
 
 ## Choosing decision and sensitivity methods
 Choose one `decision_method` per metric. Optional `sensitivity_methods` show
