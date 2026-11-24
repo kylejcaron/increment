@@ -32,7 +32,12 @@ from increment._overlap_evidence import (
 from increment._overlap_evidence import OverlapCellValue as OverlapCell
 from increment._overlap_refusals import EVIDENCE_INVALID, FORMAT_INVALID, NUMERIC_RANGE
 from increment.errors import CodedError, refuse
-from increment.estimation._tails import student_t_isf, two_sided_critical_value, wald_bounds
+from increment.estimation._tails import (
+    _TAILS_UNRESOLVABLE,
+    student_t_isf,
+    two_sided_critical_value,
+)
+from increment.estimation.results import _fraction_endpoint
 from increment.semantics.overlap import (
     CONTRAST_IDS,
     ContrastId,
@@ -198,13 +203,11 @@ def _rounded(value: Fraction, *, metric: str, quantity: str) -> float:
     return rounded
 
 
-def _point[Key: str](
+def _exact_point[Key: str](
     cells: tuple[_CellMoments[Key] | _LegacyCellMoments[Key], ...],
     exact_weights: tuple[_Exact, ...],
-    *,
-    metric: str,
-) -> float:
-    exact = sum(
+) -> Fraction:
+    return sum(
         (
             weight * cell.mean_fraction()
             for weight, cell in zip(exact_weights, cells, strict=True)
@@ -212,7 +215,6 @@ def _point[Key: str](
         ),
         Fraction(0),
     )
-    return _rounded(exact, metric=metric, quantity="estimate")
 
 
 def _welch[Key: str](
@@ -271,19 +273,31 @@ def _member_tail(alpha: float, members: int) -> float:
 
 
 def _simultaneous_interval(
-    estimate: float, se: float, df: float, *, tail: float, metric: str
+    estimate: Fraction, se: float, df: float, *, tail: float, metric: str
 ) -> tuple[float, float]:
     try:
         # Doubling and the helper's halving recover the certified tail exactly.
         critical = two_sided_critical_value(student_t_isf, 2.0 * tail, df, what=_INTERVAL)
     except ArithmeticError:
         refuse(NUMERIC_RANGE, metric=metric, quantity="critical_value")
-    return wald_bounds(estimate, critical, se, what=_INTERVAL)
+    width = Fraction(critical) * Fraction(se)
+    try:
+        return (
+            _fraction_endpoint(estimate - width, upper=False),
+            _fraction_endpoint(estimate + width, upper=True),
+        )
+    except ArithmeticError:
+        refuse(
+            _TAILS_UNRESOLVABLE,
+            what=_INTERVAL,
+            tail_or_alpha=critical,
+            value="interval bound is not representable in float64",
+        )
 
 
-def _boundary_p(estimate: float, boundary: float, se: float, df: float) -> float | None:
-    gap = estimate - boundary
-    z = abs(gap) / se if math.isfinite(gap) else abs(estimate / se - boundary / se)
+def _boundary_p(estimate: Fraction, boundary: float, se: float, df: float) -> float | None:
+    statistic = abs(estimate - Fraction(boundary)) / Fraction(se)
+    z = float(statistic) if statistic <= sys.float_info.max else math.inf
     probability = 2.0 * float(stdtr(df, -z))
     return probability if 0.0 < probability <= 1.0 else None
 
@@ -305,16 +319,18 @@ def _row(
     reasons = _reasons(support, target_count=target_count, claimed=claim is not None)
     availability = _availability(reasons, claimed=claim is not None)
     estimate = se = df = lower = upper = p = adjusted = None
+    exact_estimate: Fraction | None = None
     decision: _Decision | None = None
     boundary = _raw_boundary(metric, claim) if claim else None
     if availability != "unavailable":
-        estimate = _point(cells, exact_weights, metric=metric.name)
+        exact_estimate = _exact_point(cells, exact_weights)
+        estimate = _rounded(exact_estimate, metric=metric.name, quantity="estimate")
     if availability in ("descriptive", "fitted_small", "decided"):
         se, df = _welch(weights, cells)
     if claim is not None and se is not None:
-        assert df is not None and estimate is not None and boundary is not None
-        lower, upper = _simultaneous_interval(estimate, se, df, tail=tail, metric=metric.name)
-        p = _boundary_p(estimate, boundary, se, df)
+        assert df is not None and exact_estimate is not None and boundary is not None
+        lower, upper = _simultaneous_interval(exact_estimate, se, df, tail=tail, metric=metric.name)
+        p = _boundary_p(exact_estimate, boundary, se, df)
         if p is None:
             reasons = (*reasons, _P_RANGE)
         else:

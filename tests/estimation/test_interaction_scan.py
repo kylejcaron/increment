@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 from pydantic import TypeAdapter
+from scipy.special import betainccinv, betaincinv
 from scipy.stats import t
 
 from increment.errors import CodedError
@@ -656,15 +657,34 @@ def test_numeric_range_is_row_local_and_delivery_is_a_pair_diagnostic(saved_pair
     assert scan.capture_id == _capture(evidence).capture_id
 
 
-def test_interval_touching_zero_in_either_direction_is_not_detected(saved_pair):
+def test_intervals_containing_zero_in_either_direction_are_not_detected(saved_pair):
     # Each conditional has df=78 and SE=1 to working precision. This family
     # level gives an upper-tail t critical value of 1 to working precision.
     cells = _mean_cells((0.0, 1.0, 1.0, 0.0), (1.0,) * 4, (780.0,) * 4)
     evidence = _evidence(saved_pair, cells, alpha=0.961208197662346)
     off, on, _ = evaluate_interaction_scan(_capture(evidence)).rows
 
-    assert (off.lower, off.upper) == (0.0, 2.0)
-    assert (on.lower, on.upper) == (-2.0, 0.0)
+    assert off.estimate is not None and on.estimate is not None
+    assert off.estimate > 0 > on.estimate
+    for row in (off, on):
+        assert row.lower is not None and row.upper is not None
+        assert row.lower <= 0 <= row.upper
+    assert off.decision == on.decision == "none_detected"
+
+
+def test_interval_endpoint_equal_to_zero_is_not_detected_in_either_direction(saved_pair):
+    # M2=n(n-1) gives SE=sqrt(2), df=78. The family tail is exactly 1/64.
+    x = float(betaincinv(39, 0.5, 1 / 32))
+    y = float(betainccinv(0.5, 39, 1 / 32))
+    critical = math.sqrt(78) * math.sqrt(y) / math.sqrt(x)
+    width = Fraction(critical) * Fraction(math.sqrt(2))
+    hi = float(width)
+    lo = float(width - Fraction(hi))
+    cells = _mean_cells((-lo, hi, hi, -lo), (2.0,) * 4, (1560.0,) * 4)
+    evidence = _evidence(saved_pair, cells, alpha=3 / 32)
+    off, on, _ = evaluate_interaction_scan(_capture(evidence)).rows
+
+    assert off.lower == on.upper == 0.0
     assert off.decision == on.decision == "none_detected"
 
 

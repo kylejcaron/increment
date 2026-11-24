@@ -16,11 +16,11 @@ from increment.estimation.overlap import (
     _availability,
     _cell_groups,
     _delivery_conflicts,
+    _exact_point,
     _ExactWeights,
     _factor_weights,
     _float_weights,
     _member_tail,
-    _point,
     _reasons,
     _required_cells,
     _rounded,
@@ -112,7 +112,8 @@ def _contrast(
 
     weights = _float_weights(exact_weights)
     try:
-        estimate = _point(group, exact_weights, metric=key.metric)
+        exact_estimate = _exact_point(group, exact_weights)
+        estimate = _rounded(exact_estimate, metric=key.metric, quantity="estimate")
     except CodedError as exc:
         if exc.code != NUMERIC_RANGE.code:
             raise
@@ -132,7 +133,7 @@ def _contrast(
         else:
             try:
                 lower, upper = _simultaneous_interval(
-                    estimate, se, df, tail=tail, metric=key.metric
+                    exact_estimate, se, df, tail=tail, metric=key.metric
                 )
             except CodedError as exc:
                 if exc.code not in _INTERVAL_REFUSALS:
@@ -467,7 +468,8 @@ def _combination_fit(
     weights = tuple(map(float, exact))
     metric = support[0].metric
     try:
-        estimate = _point(support, exact, metric=metric)
+        exact_estimate = _exact_point(support, exact)
+        estimate = _rounded(exact_estimate, metric=metric, quantity="estimate")
     except CodedError as exc:
         if exc.code != NUMERIC_RANGE.code:
             raise
@@ -477,7 +479,7 @@ def _combination_fit(
     if tail and availability != "point_only":
         try:
             se, df = _welch(weights, support)
-            lower, upper = _simultaneous_interval(estimate, se, df, tail=tail, metric=metric)
+            lower, upper = _simultaneous_interval(exact_estimate, se, df, tail=tail, metric=metric)
         except CodedError as exc:
             if exc.code not in _INTERVAL_REFUSALS:
                 raise

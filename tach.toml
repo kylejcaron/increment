@@ -601,6 +601,7 @@ depends_on = [
   "increment._overlap_refusals",
   "increment.errors",
   "increment.estimation._tails",
+  "increment.estimation.results",
   "increment.semantics.overlap",
 ]
 

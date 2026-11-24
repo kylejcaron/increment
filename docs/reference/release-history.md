@@ -46,6 +46,10 @@ instructions for the current API.
   [saved formats](saved-formats.md#overlap-evidence-and-results).
   Invalid exact-moment inputs now use `overlap.numeric.range` with the affected
   metric and quantity instead of an uncoded `ValueError`.
+  For very large effects, interval bounds now round outward instead of
+  collapsing together. Decision-threshold probabilities use the unrounded
+  effect. Previously saved results and their hashes are unchanged; reanalyze
+  the saved evidence to apply this correction.
 - Interaction Health warnings identify the affected pair and metric when
   outcomes are missing from a certified-complete feed. Pending feeds, small or
   empty groups, and inconclusive results stay in comparison details rather

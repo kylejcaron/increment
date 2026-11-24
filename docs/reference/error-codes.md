@@ -13792,7 +13792,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `tail_or_alpha`, `value`, `what`
 
-**Registering modules:** `increment.estimation._tails`
+**Registering modules:** `increment.estimation._tails`, `increment.estimation.overlap`
 
 <span id="estimation.targeting.adjustment_dtype"></span>
 

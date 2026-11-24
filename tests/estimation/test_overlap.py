@@ -324,6 +324,48 @@ def test_adjacent_float_locations_and_extreme_tails(template):
     assert caught.value.code == "estimation.tails.unresolvable"
 
 
+@pytest.mark.parametrize("sign", [-1.0, 1.0])
+def test_large_contrast_intervals_round_outward_from_exact_effect(template, sign: float):
+    off = [0.0] * 29 + [sign * 0.1]
+    on = [sign * 1e16] * 29 + [sign * (1e16 + 2)]
+    evidence = _evidence(template, [off, on, off, on], exact=True)
+    row = _row(analyze_overlap(evidence), "joint_launch")
+    exact = (
+        sum((Fraction(value) for value in on), Fraction(0))
+        - sum((Fraction(value) for value in off), Fraction(0))
+    ) / 30
+    assert row.se is not None and row.se > 0
+    assert row.lower is not None and row.upper is not None and row.df is not None
+    critical = t.isf(evidence.plan.alpha / (2 * len(evidence.plan.claims)), row.df)
+    width = Fraction(float(critical)) * Fraction(row.se)
+    lower, upper = exact - width, exact + width
+    assert Fraction(row.lower) <= lower <= exact <= upper <= Fraction(row.upper)
+    assert Fraction(math.nextafter(row.lower, math.inf)) > lower
+    assert Fraction(math.nextafter(row.upper, -math.inf)) < upper
+
+
+def test_boundary_probability_subtracts_margin_from_exact_contrast(template):
+    off = [0.0] * 29 + [0.1]
+    on = [1e16] * 29 + [1e16 + 2]
+    evidence = _evidence(
+        template,
+        [[0.0, 2.0] * 15] * 4,
+        complaint=[off, on, off, on],
+        all_claims=False,
+        margin=1e16,
+        exact=True,
+    )
+    row = _row(analyze_overlap(evidence), "joint_launch", "complaint")
+    exact = (
+        sum((Fraction(value) for value in on), Fraction(0))
+        - sum((Fraction(value) for value in off), Fraction(0))
+    ) / 30
+    assert row.se is not None and row.df is not None
+    statistic = float(abs(exact - Fraction(1e16)) / Fraction(row.se))
+    expected = 2 * t.sf(statistic, row.df)
+    assert row.p_boundary == pytest.approx(expected, rel=1e-12)
+
+
 def test_centered_point_at_float_range_and_checked_overflow(template):
     end = sys.float_info.max
     anchor = math.nextafter(end, 0)
