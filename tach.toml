@@ -2108,6 +2108,7 @@ expose = [
   "MomentsRequest", "MomentRows", "UnitRowsRequest", "UnitRows",
   "JointMomentsRequest",
   "CountsRequest", "CountEvidence", "MissingValueAccount", "SequentialCaptureRequest", "SequentialCapture",
+  "LikelihoodCoverage", "UNKNOWN_COVERAGE",
   "SequentialSnapshotRequest",
   "EvidenceScopeResult",
   "AssignmentEvidence", "AssignmentRequest",

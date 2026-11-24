@@ -433,7 +433,9 @@ def _run_plan_and_roster(src, design, configs, population):
     return plan, _preflight_roster(src, design, population)
 
 
-def _load_encouragement_evidence(src, selected, configs, design, by, *, population, scope_active):
+def _load_encouragement_evidence(
+    src, selected, configs, design, by, *, population, scope_active, enrollment_counts
+):
     config_by_metric = {config.metric.name: config for config in configs}
     return {
         metric.name: load_metric_evidence(
@@ -446,6 +448,7 @@ def _load_encouragement_evidence(src, selected, configs, design, by, *, populati
                 population=population,
             ),
             scope_active=scope_active,
+            enrollment_counts=enrollment_counts,
         )
         for metric in selected
     }
@@ -537,6 +540,7 @@ def _run_prepared(  # noqa: PLR0915
                 by,
                 population=population,
                 scope_active=scope_active,
+                enrollment_counts=None if preflight_roster is None else preflight_roster.counts,
             )
             rows_by_metric = {
                 name: list(evidence.rows) for name, evidence in evidence_by_metric.items()
@@ -721,6 +725,7 @@ def _run_prepared(  # noqa: PLR0915
         evidence_by_metric=evidence_by_metric,
         scope_active=scope_active,
         counted_arms=counted_arms,
+        enrollment_counts=None if preflight_roster is None else preflight_roster.counts,
     )
     secondary_out = _estimate_randomized_secondary_family(
         src,

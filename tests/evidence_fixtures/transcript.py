@@ -191,9 +191,14 @@ _TYPED_ANSWER_CLASSES = {
 _TYPED_WIRE_EXTRA_FIELDS = {
     "ComplianceSummary": frozenset({"version"}),
 }
+# Derived by a live run from its roster counts; a replayed answer carries unknown coverage.
+_TYPED_RUN_DERIVED_FIELDS = {
+    "MetricEvidence": frozenset({"coverage"}),
+}
 for _answer_type, _answer_class in _TYPED_ANSWER_CLASSES.items():
     declared_fields = frozenset(field.name for field in fields(_answer_class))
     declared_fields |= _TYPED_WIRE_EXTRA_FIELDS.get(_answer_type, frozenset())
+    declared_fields -= _TYPED_RUN_DERIVED_FIELDS.get(_answer_type, frozenset())
     expected_fields = _ANSWER_FIELDS[_answer_type]
     legacy_breakout_unit_fields = (expected_fields or frozenset()) | {"route"}
     if declared_fields != expected_fields and not (

@@ -584,6 +584,7 @@ def _estimate_randomized_non_secondary(  # noqa: PLR0913
     evidence_by_metric: dict[str, MetricEvidence],
     scope_active: bool = False,
     counted_arms: tuple[str, ...] = (),
+    enrollment_counts: Mapping[str, int] | None = None,
 ) -> tuple[
     list[LiftEstimate],
     list[tuple[Metric, ResolvedMetricConfig, Any, bool, list[Method]]],
@@ -592,7 +593,8 @@ def _estimate_randomized_non_secondary(  # noqa: PLR0913
     """Estimate randomized primary, guardrail, and unassigned cells.
 
     Every arm read along the way is added to *observed_arms* so the caller
-    can refuse a treatment-free readout without a second load.
+    can refuse a treatment-free readout without a second load. *enrollment_counts*,
+    the roster's per-arm counts, let each metric's evidence state its coverage.
     """
     out: list[LiftEstimate] = []
     secondary_entries: list[tuple[Metric, ResolvedMetricConfig, Any, bool, list[Method]]] = []
@@ -614,7 +616,9 @@ def _estimate_randomized_non_secondary(  # noqa: PLR0913
     evidence_by_metric.update(
         zip(
             (metric.name for metric in selected),
-            load_metric_evidence_batch(src, requests, scope_active=scope_active),
+            load_metric_evidence_batch(
+                src, requests, scope_active=scope_active, enrollment_counts=enrollment_counts
+            ),
             strict=True,
         )
     )
