@@ -152,6 +152,9 @@ values.
 
 ### Current changes
 
+- Combined replication results flag differences in saved metric hashes. Matching hashes do not establish that the experiments measured the same outcome.
+- [Reuse saved experiments](guides/reuse-experiment-history.md) for replication estimates, cross-metric relationships and a prior for a new experiment.
+
 - Correct small relative mean effects that rounded to zero, paired effects that
   depended on row order, delayed-outcome differences that lost small gaps, and
   common-effect averages that lost small contributions when effects canceled.

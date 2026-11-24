@@ -101,6 +101,7 @@ nav:
       - Adjust a Quantile: guides/adjust-a-quantile.md
       - Heterogeneity and Rollout: guides/heterogeneity-and-rollout.md
       - Combine Independent Replications: guides/replication-synthesis.md
+      - Reuse Saved Experiments: guides/reuse-experiment-history.md
       - SRM Diagnostics: guides/srm-diagnostics.md
   - Trust:
       - Statistical Limitations: limitations.md
