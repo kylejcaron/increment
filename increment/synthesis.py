@@ -101,6 +101,21 @@ class SynthesisResult(_WireRecord):
     qualification_version: Literal["replication_v1"] = "replication_v1"
     alpha: float = Field(default=0.05, ge=0.05, le=0.05)
 
+    @property
+    def cautions(self) -> tuple[EvidenceReason, ...]:
+        """Group experiments when their saved metric definitions have different hashes."""
+        groups: dict[str, list[str]] = {}
+        for record in self.records:
+            if (
+                record.binding is not None
+                and (key := record.binding.identity.metric_hash) is not None
+            ):
+                groups.setdefault(key, []).append(record.member.experiment_id)
+        if len(groups) < 2:
+            return ()
+        experiment_groups = tuple(tuple(ids) for ids in groups.values())
+        return (_reason("metric_definitions_differ", experiment_groups=experiment_groups),)
+
     @model_validator(mode="after")
     def _validate_alignment(self) -> Self:
         if (

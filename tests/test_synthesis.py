@@ -347,3 +347,57 @@ def _assert_numeric_parity(reference, other):
         assert actual.omission_reason == expected.omission_reason
         assert actual.weight == pytest.approx(expected.weight)
         assert actual.omission_point == pytest.approx(expected.omission_point, abs=1e-12)
+
+
+def test_differing_saved_metric_definitions_are_named_without_changing_the_estimate():
+    from increment.errors import WireFormatError
+    from increment.synthesis import Replication, SynthesisResult, capture, synthesize
+
+    members = tuple(_member(f"checkout-{market}") for market in ("a", "b", "c"))
+    roster = _roster(*members).model_copy(
+        update={
+            "model": "exchangeable",
+            "setting_effects": "approximately_normal",
+            "setting_effects_rationale": "Independent, comparable markets",
+            "new_setting_independent_draw": True,
+        }
+    )
+    records = [
+        capture(
+            member,
+            _terminal(member.experiment_id, n_control=200, n_treat=200, effect=effect),
+            scale="difference",
+        )
+        for member, effect in zip(members, (1.0, 0.0, -2.0), strict=True)
+    ]
+    uniform = synthesize(roster, records)
+    assert uniform.cautions == ()
+    assert uniform.mean.lower is not None and uniform.prediction.lower is not None
+
+    other = json.loads(records[2].to_json())
+    other["binding"]["identity"]["metric_hash"] = "another-definition"
+    result = synthesize(roster, [*records[:2], Replication.from_json(json.dumps(other))])
+    (caution,) = result.cautions
+    assert caution.code == "synthesis.metric_definitions_differ"
+    assert caution.context["experiment_groups"] == (
+        ("checkout-a", "checkout-b"),
+        ("checkout-c",),
+    )
+    for part in ("mean", "heterogeneity", "prediction", "studies", "qualifications", "guarantee"):
+        assert getattr(result, part) == getattr(uniform, part)
+    payload = result.to_json()
+    assert "cautions" not in json.loads(payload)
+    reopened = SynthesisResult.from_json(payload)
+    assert reopened.cautions == result.cautions
+    assert reopened.to_json() == payload
+
+    injected = json.loads(payload)
+    injected["cautions"] = [caution.model_dump(mode="json")]
+    with pytest.raises(WireFormatError) as error:
+        SynthesisResult.from_json(json.dumps(injected))
+    assert error.value.code == "synthesis.invalid_wire"
+
+    missing = Replication.missing(members[1], scale="difference", reason="report.not_archived")
+    blocked = synthesize(roster, [records[0], missing, result.records[2]])
+    assert blocked.mean.point is None
+    assert blocked.cautions[0].context["experiment_groups"] == (("checkout-a",), ("checkout-c",))
