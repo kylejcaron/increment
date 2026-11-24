@@ -1,5 +1,6 @@
 """The dashboard accepts interaction evidence only for its pinned focal generation."""
 
+import json
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -12,15 +13,8 @@ import pyarrow as pa
 import pytest
 
 from increment import from_definitions, load_definitions
-from increment._canonical import canonical_json_bytes
-from increment._overlap_evidence import (
-    CELL_IDS,
-    DELIVERY_KEYS,
-    GATE_KEYS,
-    OverlapDeliveryCount,
-    _LegacyOverlapCell,
-)
 from increment.dashboard import DashboardConfig, dashboard_html, prepare_dashboard, readout_csv
+from increment.digest import canonical_json_bytes
 from increment.errors import CodedError
 from increment.overlap import (
     ExperimentIdentity,
@@ -42,6 +36,8 @@ from increment.overlap import (
 )
 from increment.query.session import SourceSnapshotEvidence
 from increment.semantics.interaction_scan import ScanCandidate
+from increment.semantics.overlap import CELL_IDS, OverlapDeliveryCount, OverlapEvidence
+from tests._unit_boundary import backend_fixture
 from tests.capability_consumers_auxiliary import assert_expected, assert_refusal
 from tests.test_dashboard_capture import (
     EXPERIMENTS,
@@ -50,6 +46,12 @@ from tests.test_dashboard_capture import (
     _page_payload,
     _write_definitions,
 )
+from tests.warehouse_io import expected_bin_rows, fetched_bin_rows, observe_fetched_rows
+
+_DELIVERY_KEYS = tuple(
+    (cell, factor) for cell in (*CELL_IDS, "outside_target") for factor in ("A", "B")
+)
+
 
 pytestmark = pytest.mark.integration
 
@@ -875,7 +877,6 @@ def test_standalone_scan_preserves_registered_joint_rows_without_source_data(tmp
 
 @pytest.mark.parametrize("irreproducible", [False, True], ids=["original", "changed-moment"])
 def test_restored_v1_pairs_bind_the_original_numeric_receipts(tmp_path, irreproducible):
-    from increment.overlap import OverlapEvidence
 
     definitions = _write_definitions(tmp_path / "definitions")
     path = tmp_path / "facts.duckdb"
@@ -894,7 +895,7 @@ def test_restored_v1_pairs_bind_the_original_numeric_receipts(tmp_path, irreprod
                 capture=declaration,
                 ingress="warehouse",
                 eligibility_counts=(0, 0, 0, 32),
-                gate_counts=(32, *((0,) * (len(GATE_KEYS) - 1))),
+                gate_counts=(32, *((0,) * 24)),
                 delivery_counts=tuple(
                     OverlapDeliveryCount(
                         cell=cell,
@@ -903,21 +904,21 @@ def test_restored_v1_pairs_bind_the_original_numeric_receipts(tmp_path, irreprod
                         n_matching=0,
                         n_inconsistent=0,
                     )
-                    for cell, factor in DELIVERY_KEYS
+                    for cell, factor in _DELIVERY_KEYS
                 ),
                 cells=tuple(
-                    _LegacyOverlapCell(
-                        metric=metric.name,
-                        cell=bits,
-                        n_assigned=8,
-                        n_observed=8,
-                        n_missing=0,
-                        n_pending=0,
-                        n_success=4 if metric.kind == "binary_mean" else None,
-                        anchor=0.0,
-                        mean_delta=(0.5 if metric.kind == "binary_mean" else 2500000000000001.0),
-                        m2=2.0 if metric.kind == "binary_mean" else 1.4999999999999998e32,
-                    )
+                    {
+                        "metric": metric.name,
+                        "cell": bits,
+                        "n_assigned": 8,
+                        "n_observed": 8,
+                        "n_missing": 0,
+                        "n_pending": 0,
+                        "n_success": 4 if metric.kind == "binary_mean" else None,
+                        "anchor": 0.0,
+                        "mean_delta": 0.5 if metric.kind == "binary_mean" else 2500000000000001.0,
+                        "m2": 2.0 if metric.kind == "binary_mean" else 1.4999999999999998e32,
+                    }
                     for metric in plan.metrics
                     for bits in CELL_IDS
                 ),
@@ -975,11 +976,7 @@ def test_restored_v1_pairs_bind_the_original_numeric_receipts(tmp_path, irreprod
     ],
     ids=["signed-cancellation", "rounded-equal-means"],
 )
-def test_joint_native_moments_keep_exact_contrasts_and_bounded_egress(
-    tmp_path, monkeypatch, samples, last
-):
-    from increment.query import overlap as warehouse
-
+def test_joint_native_moments_keep_exact_contrasts_and_bounded_egress(tmp_path, samples, last):
     definitions = _write_definitions(tmp_path / "definitions")
     path = tmp_path / "facts.duckdb"
     _publish(path)
@@ -992,22 +989,13 @@ def test_joint_native_moments_keep_exact_contrasts_and_bounded_egress(
         _archive_continuous_joint(con, capture, values)
     finally:
         con.disconnect()
-    aggregate_rows = []
-    query = warehouse._query
-
-    def record(cursor, backend, expr):
-        rows = query(cursor, backend, expr)
-        if any(row.get("cell") in assignments for row in rows):
-            aggregate_rows.extend(rows)
-        return rows
-
-    monkeypatch.setattr(warehouse, "_query", record)
     with _reader(path, definitions) as (experiment, reader, con):
         capture, manifest = _with_joint_pairs(path, con, experiment, capture)
-        bound = bind_interaction_scan(
-            capture, source=InteractionDuckDBSource(experiment, reader, manifest)
-        )
-        snapshot = prepare_dashboard(experiment, reader, config=_CONFIG, interactions=bound)
+        with observe_fetched_rows(con) as fetched:
+            bound = bind_interaction_scan(
+                capture, source=InteractionDuckDBSource(experiment, reader, manifest)
+            )
+            snapshot = prepare_dashboard(experiment, reader, config=_CONFIG, interactions=bound)
         assert snapshot.interactions is not None
         results = snapshot.interactions.combinations
         result = next(result for result in results if result.metric.name == "session_seconds")
@@ -1048,6 +1036,11 @@ def test_joint_native_moments_keep_exact_contrasts_and_bounded_egress(
                 b"increment.interaction.combinations.v2\0" + canonical_json_bytes(payload)
             ).hexdigest()
         )
+    aggregate_rows = []
+    for columns, rows, _ in fetched:
+        records = [dict(zip(columns, row, strict=True)) for row in rows]
+        if any(row.get("cell") in assignments for row in records):
+            aggregate_rows.extend(records)
     assert aggregate_rows
     assert len(aggregate_rows) <= 1 + 8 * 2 + 2046 * 8
     assert all("unit_id" not in row and "event_id" not in row for row in aggregate_rows)
@@ -1058,6 +1051,19 @@ def test_joint_native_moments_keep_exact_contrasts_and_bounded_egress(
         for row in bins
         for name in ("signed_sum", "square_low", "square_cross", "square_high")
     )
+    expected = expected_bin_rows(
+        {("session_seconds", cell): observations for cell, observations in values.items()}
+    )
+    observed = []
+    for columns, rows, _ in fetched:
+        query_bins = tuple(row for row in fetched_bin_rows(columns, rows) if row[1] in assignments)
+        if query_bins:
+            observed.append(query_bins)
+    assert observed and all(rows == expected for rows in observed)
+    assert all(type(row["exponent"]) is int for row in bins)
+    serialized = json.dumps(snapshot.interactions.model_dump(mode="json"))
+    assert "unit_id" not in serialized and "event_id" not in serialized
+    assert sum(len(item["cells"]) for item in payload["combinations"]) == 16
 
 
 def test_joint_roster_keeps_pending_missing_and_zero_outcomes_distinct(tmp_path):
@@ -1296,7 +1302,7 @@ def test_missing_complete_pair_outcomes_stay_scoped_after_source_closes(tmp_path
     ]
 
 
-@pytest.fixture
+@backend_fixture()
 def automatic_source(tmp_path):
     from tests.query.test_interaction_history import (
         _COVERED as covered,

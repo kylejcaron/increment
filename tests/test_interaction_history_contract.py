@@ -3,17 +3,23 @@
 from datetime import UTC, datetime
 from hashlib import sha256
 from itertools import combinations as subsets
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from traceback import format_exception
 
+import duckdb
+import ibis
 import pytest
 
-from increment._canonical import canonical_json_bytes
+from increment import from_definitions
+from increment.artifacts import SourceSnapshotEvidence
+from increment.digest import canonical_json_bytes
 from increment.errors import CodedError
+from increment.overlap import prepare_interactions
 from increment.semantics.interaction_history import (
+    InteractionArchiveRecord,
     InteractionHistory,
     InteractionTable,
-    _configured_family,
-    _parse_archive_record,
     history_feed_key,
     interaction_definition_sha256,
     interaction_metric_sha256,
@@ -29,6 +35,7 @@ from increment.semantics.models import (
     MeanMetric,
     RatioMetric,
 )
+from tests.query.test_interaction_history import _records, _write_shared_history
 
 _COVERED = datetime(2025, 10, 1, tzinfo=UTC)
 
@@ -128,13 +135,13 @@ def _definitions(names=("A", "B", "C", "D"), *, one_metric=(), unsupported=()):
         fact_sources=(
             FactSource(
                 name="events",
-                sql="SELECT account, ts, spend, purchase FROM events",
+                sql="SELECT * FROM main.events",
                 timestamp_column="ts",
                 entities=("account",),
-                facts=(Fact(name="spend", column="spend"), Fact(name="purchase")),
+                facts=(Fact(name="spend", column="amount"), Fact(name="purchase")),
             ),
         ),
-        exposures=(Exposure(name="assignment", sql="SELECT * FROM assignments"),),
+        exposures=(Exposure(name="assignment", sql="SELECT * FROM main.assignments"),),
     )
 
 
@@ -177,23 +184,63 @@ def _family(definitions=None, *, rows=None, combinations=(), watermarks=None, hi
     history = history or _history()
     if rows is None:
         rows = tuple(_external_row(item.name) for item in definitions.experiments)
-    return _configured_family(
-        definitions,
-        tuple(_parse_archive_record(row) for row in rows),
-        history=history,
-        complete_through_by_feed=(
+    records = {role: [] for role in _records()}
+    records["archives"] = list(rows)
+    with TemporaryDirectory() as directory:
+        path, definitions_path, _ = _write_shared_history(
+            Path(directory) / "history",
+            rows=records,
+            definitions=definitions.model_dump(mode="json"),
+        )
+        sealed = path.with_name("facts.duckdb")
+        path.rename(sealed)
+        with duckdb.connect(str(sealed)) as writer:
+            writer.execute("CREATE SCHEMA analytics")
+            for role in ("eligibility", "decisions", "deliveries", "archives"):
+                declaration = getattr(history, role)
+                columns = [item[0] for item in writer.execute(f"DESCRIBE main.{role}").fetchall()]
+                aliases = dict(declaration.roles)
+                projection = ", ".join(
+                    '"'
+                    + column.replace('"', '""')
+                    + '" AS "'
+                    + aliases.get(column, column).replace('"', '""')
+                    + '"'
+                    for column in columns
+                )
+                writer.execute(
+                    f"CREATE TABLE analytics.{role} AS SELECT {projection} FROM main.{role}"
+                )
+        backend = ibis.duckdb.connect(sealed, read_only=True)
+        marks = (
             {
                 history_feed_key(history, role): _CUTOFF
                 for role in ("eligibility", "decisions", "deliveries", "archives")
             }
             if watermarks is None
-            else watermarks
-        ),
-        cutoff=_CUTOFF,
-        combinations=combinations,
-    )
+            else dict(watermarks)
+        )
+        marks["events"] = _CUTOFF
+        experiment, reader = from_definitions(
+            definitions_path,
+            backend,
+            experiment_name="A",
+            store="none",
+            source_snapshot_evidence=SourceSnapshotEvidence(_CUTOFF, marks),
+        )
+        try:
+            attachment = prepare_interactions(
+                experiment, reader, history=history, cutoff=_CUTOFF, combinations=combinations
+            )
+            family = attachment.value.scan.plan.configured_family
+            assert family is not None
+            return family
+        finally:
+            reader.close()
+            backend.disconnect()
 
 
+@pytest.mark.integration
 def test_saved_hidden_recipes_and_minimum_alpha_define_the_global_pair_budget():
     family = _family()
     assert family.adjustment_family_size == 72
@@ -217,6 +264,7 @@ def test_saved_hidden_recipes_and_minimum_alpha_define_the_global_pair_budget():
     assert not {"claims", "registered_at", "alpha", "frozen_at"} & type(study).model_fields.keys()
 
 
+@pytest.mark.integration
 def test_asymmetric_saved_metric_sets_do_not_multiply_one_focals_local_size():
     family = _family(_definitions(one_metric=("A",)))
     assert family.adjustment_family_size == 63
@@ -224,6 +272,7 @@ def test_asymmetric_saved_metric_sets_do_not_multiply_one_focals_local_size():
     assert all(family.plan_for(name).adjustment_size == 63 for name in "ABCD")
 
 
+@pytest.mark.integration
 def test_unsupported_only_candidate_keeps_other_focals_slots_and_named_metadata():
     family = _family(_definitions(unsupported=("D",)))
     assert family.adjustment_family_size == 54
@@ -249,6 +298,7 @@ def test_unsupported_only_candidate_keeps_other_focals_slots_and_named_metadata(
     assert caught.value.code == "overlap.scan.invalid"
 
 
+@pytest.mark.integration
 def test_input_order_and_display_labels_do_not_change_scientific_identity():
     definitions = _definitions()
     family = _family(definitions)
@@ -288,6 +338,7 @@ def test_input_order_and_display_labels_do_not_change_scientific_identity():
     assert family.plan_for("A").plan_id == renamed.plan_for("A").plan_id
 
 
+@pytest.mark.integration
 def test_pair_and_set_admission_bounds_are_original_and_reverse_cohorts_are_identical():
     family = _family(
         rows=tuple(
@@ -323,6 +374,7 @@ def test_pair_and_set_admission_bounds_are_original_and_reverse_cohorts_are_iden
     assert remapped.law.serving_barrier_id != forward.law.serving_barrier_id
 
 
+@pytest.mark.integration
 def test_explicit_combinations_have_a_separate_budget_not_a_pair_denominator():
     names = ("A", "B", "C", "D", "E")
     declarations = tuple(
@@ -337,6 +389,7 @@ def test_explicit_combinations_have_a_separate_budget_not_a_pair_denominator():
     assert family.plan_for("A").plan_id != plain.plan_for("A").plan_id
 
 
+@pytest.mark.integration
 def test_unknown_history_watermark_is_not_self_certified_from_other_feeds():
     history = _history()
     marks: dict[str, datetime | None] = {
@@ -350,6 +403,7 @@ def test_unknown_history_watermark_is_not_self_certified_from_other_feeds():
     assert family.adjustment_family_size == 72
 
 
+@pytest.mark.integration
 def test_sdk_original_weights_protocol_and_admission_are_not_invented():
     payload = canonical_json_bytes(
         {
@@ -443,7 +497,7 @@ def test_external_archive_parser_rejects_noncanonical_or_illtyped_original_bytes
     else:
         raw = raw.replace(b'"off_weight":100', b'"off_weight":true')
     with pytest.raises(CodedError) as caught:
-        _parse_archive_record(
+        InteractionArchiveRecord.model_validate(
             {**row, "archive_payload": raw, "archive_sha256": sha256(raw).hexdigest()}
         )
     assert caught.value.code == "overlap.scan.invalid"
@@ -459,13 +513,16 @@ def test_archive_identity_hash_and_original_admission_conflicts_refuse():
         {"unknown_column": "private-original-value"},
     ):
         with pytest.raises(CodedError) as caught:
-            _parse_archive_record({**_external_row("A"), **changes})
+            InteractionArchiveRecord.model_validate({**_external_row("A"), **changes})
         assert caught.value.code == "overlap.scan.invalid"
     with pytest.raises(CodedError) as caught:
-        _parse_archive_record(_external_row("A", admission_open="2025-12-31T00:00:00.000000Z"))
+        InteractionArchiveRecord.model_validate(
+            _external_row("A", admission_open="2025-12-31T00:00:00.000000Z")
+        )
     assert caught.value.code == "overlap.scan.invalid"
 
 
+@pytest.mark.integration
 def test_incompatible_original_policies_are_unavailable_without_dropping_slots():
     for changes, expected in (
         ({"arm_draw_id": "draw-A"}, "shared_arm_draw"),
@@ -493,6 +550,7 @@ def test_incompatible_original_policies_are_unavailable_without_dropping_slots()
         assert expected in {reason.code for reason in pair.reasons}
 
 
+@pytest.mark.integration
 def test_missing_original_archive_retains_declarations_slots_and_healthy_pairs():
     family = _family(
         rows=tuple(_external_row(name) for name in "ABC"),
@@ -525,6 +583,7 @@ def test_missing_original_archive_retains_declarations_slots_and_healthy_pairs()
         family.scope_for("D")
 
 
+@pytest.mark.integration
 def test_unbounded_other_experiment_is_valid_for_a_bounded_focals_window():
     definitions = _definitions()
     definitions = definitions.model_copy(
@@ -567,15 +626,17 @@ def test_unbounded_other_experiment_is_valid_for_a_bounded_focals_window():
         (("A", "B"),),
         (("A", "B", "C", "unknown-complete-name"),),
         (("A", "B", "B"),),
-        [["A", "B", "C"]],
+        (("A", "B", "C", "D", "E", "F"),),
     ),
 )
+@pytest.mark.integration
 def test_explicit_sets_require_complete_unique_names_and_three_to_five_factors(requested):
     with pytest.raises(CodedError) as caught:
-        _family(combinations=requested)
+        _family(_definitions(("A", "B", "C", "D", "E", "F")), combinations=requested)
     assert caught.value.code == "overlap.scan.invalid"
 
 
+@pytest.mark.integration
 def test_saved_rounded_probabilities_match_exact_original_integer_arm_weights():
     definitions = _definitions()
     definitions = definitions.model_copy(

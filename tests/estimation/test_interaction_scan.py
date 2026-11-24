@@ -3,30 +3,32 @@
 import json
 import math
 import sys
+from dataclasses import replace
 from decimal import Decimal, localcontext
 from fractions import Fraction
 from itertools import combinations
 from pathlib import Path
+from typing import Any
 
 import pytest
+from pydantic import TypeAdapter
 from scipy.stats import t
 
-from increment._interaction_types import CapturedCombinationCells, _combination_capture_sha256
-from increment._overlap_evidence import (
-    OverlapMomentCell,
-    OverlapResidualSum,
-    _LegacyOverlapCell,
-)
 from increment.errors import CodedError
 from increment.estimation import interaction_scan as scan_estimation
 from increment.estimation.interaction_scan import evaluate_interaction_scan
 from increment.estimation.overlap import analyze_overlap
+from increment.semantics.interaction_history import (
+    interaction_definition_sha256,
+    interaction_metric_sha256,
+)
 from increment.semantics.interaction_scan import (
     AssignmentEvidenceRef,
     CapturedAssignmentPair,
     CapturedPair,
     CombinationCell,
     CombinationReason,
+    ConfiguredInteractionFamily,
     ConfiguredSetKey,
     ExperimentIdentity,
     FactorId,
@@ -45,17 +47,111 @@ from increment.semantics.interaction_scan import (
     UnavailablePair,
     freeze_interaction_scan,
 )
+from increment.semantics.models import ConversionMetric, MeanMetric
 from increment.semantics.overlap import (
     CellId,
     JointAssignmentEvidence,
     OverlapClaim,
     OverlapEvidence,
     OverlapFactor,
+    OverlapMetric,
+    OverlapMomentCell,
+    overlap_digest,
 )
-from tests.test_interaction_history_contract import _definitions, _family
-from tests.test_interaction_scan_contract import _assignment_evidence, observed_inventory
+from tests.query.test_interaction_history import capture_history
+from tests.query.test_interaction_history import shared_source as shared_source
+from tests.test_interaction_history_contract import _definitions
+from tests.test_interaction_scan_contract import (
+    _assignment_evidence,
+    _configured_pair,
+    _configured_registry,
+    _configured_set,
+    observed_inventory,
+)
 
 _CELL_IDS: tuple[CellId, ...] = ("00", "10", "01", "11")
+
+
+def _legacy_cell(**payload):
+    annotation = OverlapEvidence.model_fields["cells"].annotation
+    assert annotation is not None
+    return TypeAdapter[Any](annotation).validate_python((payload,))[0]
+
+
+def _residual_value(**payload):
+    annotation = OverlapMomentCell.model_fields["residual_sum"].annotation
+    assert annotation is not None
+    return TypeAdapter[Any](annotation).validate_python(payload)
+
+
+def _family(definitions=None, *, rows=None, combinations=(), unavailable=None):
+    """Independent semantic inputs; production metadata derivation is tested at the public facade."""
+    definitions = definitions or _definitions()
+    names = tuple(item.name for item in definitions.experiments)
+    by_name = {item.name: item for item in definitions.experiments}
+    recipes = {metric.name: metric for metric in definitions.metrics}
+    counts = tuple(
+        sum(isinstance(recipes[name], (MeanMetric, ConversionMetric)) for name in item.metric_names)
+        for item in definitions.experiments
+    )
+    absent = (
+        None
+        if rows is None
+        else next(
+            (name for name in names if name not in {row["experiment_id"] for row in rows}), None
+        )
+    )
+    base = _configured_registry(counts, unavailable=unavailable, missing_archive=absent)
+    experiments = []
+    for original in base.experiments:
+        saved = by_name[original.name]
+        metrics = tuple(
+            OverlapMetric(
+                name=name,
+                definition_sha256=interaction_metric_sha256(recipes[name]),
+                kind="mean" if isinstance(recipes[name], MeanMetric) else "binary_mean",
+                unit="account",
+                role="secondary",
+                better="lower" if recipes[name].preferred_direction == "decrease" else "higher",
+            )
+            for name in sorted(saved.metric_names)
+            if isinstance(recipes[name], (MeanMetric, ConversionMetric))
+        )
+        experiments.append(
+            original.model_copy(
+                update={
+                    "definition_sha256": interaction_definition_sha256(saved),
+                    "alpha": saved.plan.alpha,
+                    "metrics": metrics,
+                    "metric_roles": tuple(sorted(saved.plan.role_names().items())),
+                }
+            )
+        )
+    experiments = tuple(experiments)
+    indexed = {item.name: item for item in experiments}
+    return ConfiguredInteractionFamily(
+        source_id=base.source_id,
+        universe_id=base.universe_id,
+        unit_namespace=base.unit_namespace,
+        definitions_sha256=base.definitions_sha256,
+        mapping_sha256=base.mapping_sha256,
+        cutoff=base.cutoff,
+        covered_from=base.covered_from,
+        complete_through=base.complete_through,
+        experiments=experiments,
+        pair_studies=tuple(
+            _configured_pair(focal, other)
+            for focal in experiments
+            for other in experiments
+            if focal != other
+        ),
+        set_studies=tuple(
+            _configured_set(tuple(indexed[name] for name in requested))
+            for requested in combinations
+        ),
+    )
+
+
 _RATES = (0.31, 0.34, 0.30, 0.28)
 _A = ("a_given_b_off", "a_given_b_on", "interaction")
 _B = ("b_given_a_off", "b_given_a_on", "interaction")
@@ -81,7 +177,7 @@ def _bernoulli_moments(n: int, successes: int) -> tuple[float | None, float | No
 
 def _binary_cells(counts, successes):
     return tuple(
-        _LegacyOverlapCell(
+        _legacy_cell(
             metric="orders",
             cell=cell,
             n_assigned=n,
@@ -100,7 +196,7 @@ def _binary_cells(counts, successes):
 
 def _mean_cells(anchors, deltas, sums_sq):
     return tuple(
-        _LegacyOverlapCell(
+        _legacy_cell(
             metric="orders",
             cell=cell,
             n_assigned=40,
@@ -388,7 +484,7 @@ def test_exact_relative_means_survive_pair_detail_serialization_and_replay(saved
             n_pending=0,
             n_success=None,
             anchor=anchor,
-            residual_sum=OverlapResidualSum(coefficient="5", exponent=3),
+            residual_sum=_residual_value(coefficient="5", exponent=3),
             m2=40.0,
         )
         for cell, anchor in zip(_CELL_IDS, (1e16, 1e16 + 2, 1e16, 1e16 + 6), strict=True)
@@ -705,7 +801,7 @@ def test_joint_combinations_keep_the_registered_family_when_an_arm_is_empty(save
                     n_success=successes,
                     anchor=anchor,
                     residual_sum=(
-                        OverlapResidualSum(coefficient=str(residual >> shift), exponent=shift)
+                        _residual_value(coefficient=str(residual >> shift), exponent=shift)
                         if n
                         else None
                     ),
@@ -773,10 +869,10 @@ _MEAN_COUNTS = (40, 60, 80, 100)
 _MEANS = (10, 14, 13, 12)
 
 
-def _dyadic(value: Fraction) -> OverlapResidualSum:
+def _dyadic(value: Fraction):
     numerator = value.numerator
     shift = (numerator & -numerator).bit_length() - 1 if numerator else 0
-    return OverlapResidualSum(
+    return _residual_value(
         coefficient=str(numerator >> shift),
         exponent=shift - (value.denominator.bit_length() - 1),
     )
@@ -1016,17 +1112,7 @@ def _assert_configured_intervals(scan, *, protected):
 
 @pytest.mark.parametrize("unavailable", [False, True])
 def test_configured_raw_and_relative_intervals_use_72_slots_after_replay(unavailable):
-    rows = None
-    if unavailable:
-        from tests.test_interaction_history_contract import _external_row
-
-        rows = tuple(
-            _external_row(name, admission="joint_gate_impossible")
-            if name == "D"
-            else _external_row(name)
-            for name in "ABCD"
-        )
-    family = _family(rows=rows)
+    family = _family(unavailable="D" if unavailable else None)
     capture = _configured_capture(family)
     restored = ScanCapture.model_validate_json(capture.model_dump_json())
     for value in (capture, restored):
@@ -1120,13 +1206,10 @@ def test_claim_free_signed_moments_keep_exact_cancellation_and_assignment_identi
     assert not {"plan_sha256", "family_sha256"} & reference.model_dump().keys()
 
 
-def _joint_receipts(family, *, empty_all_on=False, lower_order=False):
-    receipts = []
+def _joint_cells(family, *, empty_all_on=False, lower_order=False):
+    cells_by_set = {}
     for descriptor in family.set_studies:
         declaration, study = descriptor.declaration, descriptor.study
-        reasons = tuple(
-            CombinationReason(reason.code, reason.cell) for reason in descriptor.reasons
-        )
         cells = []
         if study is not None:
             for metric in study.metrics:
@@ -1160,18 +1243,9 @@ def _joint_receipts(family, *, empty_all_on=False, lower_order=False):
                             **_moment_fields(values),
                         )
                     )
-        cells = tuple(cells)
-        study_sha256 = study.study_sha256 if study is not None else None
-        receipts.append(
-            CapturedCombinationCells(
-                declaration,
-                cells,
-                _combination_capture_sha256(declaration, study_sha256, cells, reasons),
-                reasons,
-                study_sha256,
-            )
-        )
-    return tuple(receipts)
+        if study is not None:
+            cells_by_set[declaration] = tuple(cells)
+    return cells_by_set
 
 
 def test_configured_combinations_keep_210_slots_and_only_empty_cell_dependents_refuse():
@@ -1181,10 +1255,10 @@ def test_configured_combinations_keep_210_slots_and_only_empty_cell_dependents_r
     family = _family(_definitions(names=tuple("ABCDE")), combinations=requested)
     capture = _configured_capture(family)
     plan = capture.plan
-    receipts = _joint_receipts(family, empty_all_on=True)
-    results = scan_estimation._evaluate_configured_combinations(
+    cells = _joint_cells(family, empty_all_on=True)
+    results = scan_estimation.evaluate_combinations(
         plan,
-        receipts,
+        cells,
         coverage=capture.coverage,
         observed=capture.observed_inventory,
     )
@@ -1228,9 +1302,9 @@ def test_configured_combinations_keep_210_slots_and_only_empty_cell_dependents_r
     for row in (fifth.rows[-4], fifth.rows[-2], fifth.rows[-1]):
         assert row.estimate is row.lower is row.upper is row.decision is None
         assert row.reasons == (CombinationReason("empty_cell", "11111"),)
-    missing = scan_estimation._evaluate_configured_combinations(
+    missing = scan_estimation.evaluate_combinations(
         plan,
-        receipts[:-1],
+        dict(tuple(cells.items())[:-1]),
         coverage="complete",
         observed=capture.observed_inventory,
     )
@@ -1248,9 +1322,9 @@ def test_configured_combinations_keep_210_slots_and_only_empty_cell_dependents_r
 def test_configured_four_way_zero_does_not_erase_lower_order_changes():
     family = _family(combinations=(("A", "B", "C", "D"),))
     capture = _configured_capture(family)
-    results = scan_estimation._evaluate_configured_combinations(
+    results = scan_estimation.evaluate_combinations(
         capture.plan,
-        _joint_receipts(family, lower_order=True),
+        _joint_cells(family, lower_order=True),
         coverage="complete",
         observed=capture.observed_inventory,
     )
@@ -1290,9 +1364,9 @@ def test_unresolved_configured_sets_keep_requested_rows_reasons_and_full_budget(
         combinations=requested,
     )
     capture = _configured_capture(family)
-    results = scan_estimation._evaluate_configured_combinations(
+    results = scan_estimation.evaluate_combinations(
         capture.plan,
-        _joint_receipts(family),
+        _joint_cells(family),
         coverage=capture.coverage,
         observed=capture.observed_inventory,
     )
@@ -1320,18 +1394,18 @@ def test_unresolved_configured_sets_keep_requested_rows_reasons_and_full_budget(
 def test_configured_combination_coverage_suppresses_intervals_without_registration_claims():
     family = _family(combinations=(("A", "B", "C"),))
     capture = _configured_capture(family)
-    receipts = _joint_receipts(family)
-    complete = scan_estimation._evaluate_configured_combinations(
+    cells = _joint_cells(family)
+    complete = scan_estimation.evaluate_combinations(
         capture.plan,
-        receipts,
+        cells,
         coverage="complete",
         observed=capture.observed_inventory,
     )
     assert all(row.lower is not None for result in complete for row in result.rows)
     for observed in (None, capture.observed_inventory.model_copy(update={"coverage": "partial"})):
-        incomplete = scan_estimation._evaluate_configured_combinations(
+        incomplete = scan_estimation.evaluate_combinations(
             capture.plan,
-            receipts,
+            cells,
             coverage="complete",
             observed=observed,
         )
@@ -1349,10 +1423,12 @@ def test_configured_combination_coverage_suppresses_intervals_without_registrati
 
 
 @pytest.mark.parametrize("defect", ["duplicate", "study", "unknown"])
-def test_configured_combination_receipts_cannot_be_rebound_to_another_study(defect):
-    family = _family(combinations=(("A", "B", "C"),))
-    capture = _configured_capture(family)
-    receipts = _joint_receipts(family)
+@pytest.mark.integration
+def test_configured_combination_receipts_cannot_be_rebound_to_another_study(shared_source, defect):
+    with shared_source(combinations=(("A", "B", "C"),)) as (source, request, _, _, _):
+        acquired = capture_history(source, request)
+    capture = acquired.capture
+    receipts = acquired.combinations
     expected = "duplicate_combination"
     if defect == "duplicate":
         supplied = (*receipts, receipts[0])
@@ -1361,19 +1437,19 @@ def test_configured_combination_receipts_cannot_be_rebound_to_another_study(defe
         declaration = item.declaration
         study_sha256 = "0" * 64
         if defect == "unknown":
-            other = _family(combinations=(("A", "B", "D"),))
-            declaration = other.set_studies[0].declaration
+            other = next(
+                pair.candidate.entry.identity
+                for pair in capture.pairs
+                if pair.candidate.entry.identity.experiment_id == "D"
+            )
+            declaration = declaration.model_copy(
+                update={"candidates": (*declaration.candidates[:-1], other)}
+            )
             expected = "unknown_combination"
         else:
             expected = "study_mismatch"
         supplied = (
-            CapturedCombinationCells(
-                declaration,
-                item.cells,
-                _combination_capture_sha256(declaration, study_sha256, item.cells, item.reasons),
-                item.reasons,
-                study_sha256,
-            ),
+            _with_receipt_changes(item, declaration=declaration, study_sha256=study_sha256),
         )
     with pytest.raises(CodedError) as caught:
         scan_estimation._evaluate_configured_combinations(
@@ -1417,23 +1493,32 @@ def test_claim_free_and_legacy_cells_share_estimates_counts_and_original_provena
     assert all(isinstance(detail.evidence, AssignmentEvidenceRef) for detail in automatic.details)
 
 
-def test_configured_joint_source_refusal_keeps_its_reason_on_every_requested_row():
-    family = _family(combinations=(("A", "B", "C"),))
-    capture = _configured_capture(family)
-    original = _joint_receipts(family)[0]
-    reasons = (CombinationReason("enrollment_timing_unavailable"),)
-    receipt = CapturedCombinationCells(
-        original.declaration,
-        (),
-        _combination_capture_sha256(
-            original.declaration,
-            original.study_sha256,
-            (),
-            reasons,
-        ),
-        reasons,
-        original.study_sha256,
+def _with_receipt_changes(original, **changes):
+    declaration = changes.get("declaration", original.declaration)
+    study_sha256 = changes.get("study_sha256", original.study_sha256)
+    cells = changes.get("cells", original.cells)
+    reasons = changes.get("reasons", original.reasons)
+    checksum = overlap_digest(
+        "evidence",
+        {
+            "kind": "interaction_history.combination.v2",
+            "declaration": declaration.model_dump(mode="json"),
+            "study_sha256": study_sha256,
+            "cells": [cell.model_dump(mode="json") for cell in cells],
+            "reasons": [{"code": reason.code, "cell": reason.cell} for reason in reasons],
+        },
     )
+    return replace(original, **changes, evidence_sha256=checksum)
+
+
+@pytest.mark.integration
+def test_configured_joint_source_refusal_keeps_its_reason_on_every_requested_row(shared_source):
+    with shared_source(combinations=(("A", "B", "C"),)) as (source, request, _, _, _):
+        acquired = capture_history(source, request)
+    capture = acquired.capture
+    original = acquired.combinations[0]
+    reasons = (CombinationReason("enrollment_timing_unavailable"),)
+    receipt = _with_receipt_changes(original, cells=(), reasons=reasons)
     results = scan_estimation._evaluate_configured_combinations(
         capture.plan,
         (receipt,),
@@ -1449,23 +1534,14 @@ def test_configured_joint_source_refusal_keeps_its_reason_on_every_requested_row
     )
 
 
-def test_delivery_conflicts_preserve_as_assigned_combination_estimates():
-    family = _family(combinations=(("A", "B", "C"),))
-    capture = _configured_capture(family)
-    original = _joint_receipts(family)[0]
+@pytest.mark.integration
+def test_delivery_conflicts_preserve_as_assigned_combination_estimates(shared_source):
+    with shared_source(combinations=(("A", "B", "C"),)) as (source, request, _, _, _):
+        acquired = capture_history(source, request)
+    capture = acquired.capture
+    original = acquired.combinations[0]
     reasons = (CombinationReason("delivery_conflicts"),)
-    diagnostic = CapturedCombinationCells(
-        original.declaration,
-        original.cells,
-        _combination_capture_sha256(
-            original.declaration,
-            original.study_sha256,
-            original.cells,
-            reasons,
-        ),
-        reasons,
-        original.study_sha256,
-    )
+    diagnostic = _with_receipt_changes(original, reasons=reasons)
 
     def evaluate(receipt):
         return scan_estimation._evaluate_configured_combinations(
@@ -1484,4 +1560,4 @@ def test_delivery_conflicts_preserve_as_assigned_combination_estimates():
         )
         assert observed.availability == reference.availability
         assert observed.decision == reference.decision
-        assert observed.reasons == (*reference.reasons, *reasons)
+        assert observed.reasons == (*reasons, *reference.reasons)

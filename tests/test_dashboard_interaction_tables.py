@@ -2,18 +2,17 @@
 
 from __future__ import annotations
 
+import json
 import re
 from html import unescape
 from itertools import product
+from pathlib import Path
 
 import pytest
 
 pytest.importorskip("coeftable")
 pytest.importorskip("marimo")
 
-from increment._overlap_evidence import OverlapResidualSum, _LegacyOverlapCell
-from increment.dashboard._interaction_html import combination_packet, interaction_tables
-from increment.dashboard._theme import MIDNIGHT
 from increment.estimation.interaction_scan import evaluate_combinations, evaluate_interaction_scan
 from increment.semantics.interaction_scan import (
     CombinationCell,
@@ -31,7 +30,7 @@ from increment.semantics.interaction_scan import (
     ScanRow,
     UnavailablePair,
 )
-from increment.semantics.overlap import CellId
+from increment.semantics.overlap import CellId, OverlapEvidence
 from tests.test_interaction_history_contract import (
     _definitions as _history_definitions,
 )
@@ -55,18 +54,20 @@ _NAME = "<script>same & name</script>"
 _CELLS: tuple[CellId, ...] = ("00", "10", "01", "11")
 
 
-def _binary_cell(cell: CellId, n: int, k: int | None) -> _LegacyOverlapCell:
-    return _LegacyOverlapCell(
-        metric="save",
-        cell=cell,
-        n_assigned=n,
-        n_observed=n,
-        n_missing=0,
-        n_pending=0,
-        n_success=k,
-        anchor=0.0 if n else None,
-        mean_delta=k / n if k is not None and n else None,
-        m2=k * (n - k) / n if k is not None and n else None,
+def _binary_cell(template, cell: CellId, n: int, k: int | None):
+    return template.model_copy(
+        update={
+            "metric": "save",
+            "cell": cell,
+            "n_assigned": n,
+            "n_observed": n,
+            "n_missing": 0,
+            "n_pending": 0,
+            "n_success": k,
+            "anchor": 0.0 if n else None,
+            "mean_delta": k / n if k is not None and n else None,
+            "m2": k * (n - k) / n if k is not None and n else None,
+        }
     )
 
 
@@ -82,38 +83,51 @@ def _scan() -> InteractionScan:
     )
     scale = SAVE.model_copy(update={"name": "revenue", "unit": "USD/account", "kind": "mean"})
     plan = freeze(declared_inventory(first, second), metrics=(SAVE, scale))
+    evidence_path = Path(__file__).parent / "fixtures" / "overlap" / "contract_v1.json"
+    saved = json.loads(evidence_path.read_text(encoding="utf-8"))
+    legacy_cells = OverlapEvidence.from_json(
+        saved["wire"], expected_sha256=saved["evidence"]["evidence_sha256"]
+    ).cells
+    legacy_template = legacy_cells[0]
     cells = (
         (
             *(
-                _binary_cell(cell, 10_000, k)
+                _binary_cell(legacy_template, cell, 10_000, k)
                 for cell, k in zip(_CELLS, (3_100, 3_400, 3_000, 2_800), strict=True)
             ),
-            _LegacyOverlapCell(
-                metric="revenue",
-                cell="00",
-                n_assigned=2,
-                n_observed=2,
-                n_missing=0,
-                n_pending=0,
-                n_success=None,
-                anchor=25.0,
-                mean_delta=2.5,
-                m2=12.5,
+            legacy_template.model_copy(
+                update={
+                    "metric": "revenue",
+                    "cell": "00",
+                    "n_assigned": 2,
+                    "n_observed": 2,
+                    "n_missing": 0,
+                    "n_pending": 0,
+                    "n_success": None,
+                    "anchor": 25.0,
+                    "mean_delta": 2.5,
+                    "m2": 12.5,
+                }
             ),
         ),
         (
-            _binary_cell("00", 50, 0),
-            _binary_cell("10", 127, 1).model_copy(
+            _binary_cell(legacy_template, "00", 50, 0),
+            legacy_template.model_copy(
                 update={
+                    "metric": "save",
+                    "cell": "10",
                     "n_assigned": 131,
+                    "n_observed": 127,
                     "n_missing": 4,
+                    "n_pending": 0,
+                    "n_success": 1,
                     "anchor": None,
                     "mean_delta": None,
                     "m2": None,
                 }
             ),
-            _binary_cell("01", 60, 0),
-            _binary_cell("11", 0, None),
+            _binary_cell(legacy_template, "01", 60, 0),
+            _binary_cell(legacy_template, "11", 0, None),
         ),
     )
     details = tuple(
@@ -184,7 +198,7 @@ def _scan() -> InteractionScan:
                 decision=decision,
             )
         )
-    return InteractionScan(
+    scan = InteractionScan(
         plan=plan,
         capture_id="a" * 64,
         observed_inventory=observed_inventory(plan.inventory),
@@ -192,6 +206,7 @@ def _scan() -> InteractionScan:
         rows=tuple(rows),
         details=details,
     )
+    return InteractionScan.model_validate_json(scan.model_dump_json())
 
 
 def _text(markup: str) -> str:
@@ -425,7 +440,7 @@ def test_four_way_nondetection_does_not_claim_pairwise_interactions_stay_the_sam
                 n_pending=0,
                 n_success=successes,
                 anchor=0.0,
-                residual_sum=OverlapResidualSum(coefficient=str(successes // 8), exponent=3),
+                residual_sum={"coefficient": str(successes // 8), "exponent": 3},
                 m2=successes * (10_000 - successes) / 10_000,
             )
         )
@@ -516,14 +531,18 @@ def _sets_with_nonconcurrent_members():
 
 def test_requested_set_names_a_retained_nonconcurrent_member():
     scan, results = _sets_with_nonconcurrent_members()
-    packet = combination_packet(results[0], scan, MIDNIGHT, neutral=True)
+    scan_with_result = scan.model_copy(update={"combinations": (results[0],)})
+    packet = _interaction_packets(scan_with_result, neutral=True)["metrics"]["spend"][
+        "combinations"
+    ][0]
     assert packet["label"] == "B + C + D"
     assert "registered" not in packet["method"]
 
 
 def test_distinct_requested_sets_do_not_share_a_selection_id():
     scan, results = _sets_with_nonconcurrent_members()
-    first, second = (combination_packet(result, scan, MIDNIGHT, neutral=True) for result in results)
+    packets = _interaction_packets(scan.model_copy(update={"combinations": results}), neutral=True)
+    first, second = packets["metrics"]["spend"]["combinations"]
     assert first["id"] != second["id"]
 
 
@@ -544,7 +563,9 @@ def test_configured_names_retain_assignment_entries_without_redundant_archive_en
     scan = scan.model_copy(
         update={"plan": scan.plan.model_copy(update={"configured_family": family})}
     )
-    packet = combination_packet(results[0], scan, MIDNIGHT, neutral=True)
+    packet = _interaction_packets(
+        scan.model_copy(update={"combinations": (results[0],)}), neutral=True
+    )["metrics"]["spend"]["combinations"][0]
     assert packet["label"] == "B + C + D"
     assert "A" in _text(packet["effects"]).split()
 
@@ -561,7 +582,7 @@ def test_configured_pair_details_show_the_pairs_own_admission_population_and_tar
         )
     )
     plan = family.plan_for("A")
-    tables = interaction_tables(_configured_scan(plan), metric_key="spend", neutral=True)
+    tables = _interaction_packets(_configured_scan(plan), neutral=True)["metrics"]["spend"]
     by_name = {
         candidate.entry.identity.experiment_id: candidate
         for candidate in plan.candidates
@@ -571,7 +592,7 @@ def test_configured_pair_details_show_the_pairs_own_admission_population_and_tar
         candidate = by_name[name]
         study = family.study_for(plan.scope.focal.entry.identity, candidate.entry.identity)
         assert study is not None
-        text = _text(tables.details[candidate.key.pair_id])
+        text = _text(tables["details"][candidate.key.pair_id])
         assert study.entry_open.isoformat(sep=" ") in text
         assert study.population_id in text
         assert plan.scope.focal.population_id not in text
@@ -582,9 +603,9 @@ def test_configured_pair_details_show_the_pairs_own_admission_population_and_tar
 def test_unknown_pair_scope_does_not_borrow_the_focals_population_or_admission():
     family = _history_family(rows=tuple(_external_row(name) for name in "ABC"))
     plan = family.plan_for("A")
-    tables = interaction_tables(_configured_scan(plan), metric_key="spend", neutral=True)
+    tables = _interaction_packets(_configured_scan(plan), neutral=True)["metrics"]["spend"]
     unknown = plan.candidates[-1]
-    text = _text(tables.details[unknown.key.pair_id])
+    text = _text(tables["details"][unknown.key.pair_id])
     assert plan.scope.focal.population_id not in text
     assert plan.scope.entry_open.isoformat(sep=" ") not in text
 
@@ -620,7 +641,10 @@ def test_distinct_history_coverage_failures_remain_distinguishable_in_the_table(
             results[0],
             rows=tuple(replace(row, reasons=(CombinationReason(code),)) for row in results[0].rows),
         )
-        markup = combination_packet(result, scan, MIDNIGHT)["effects"]
+        scan_with_result = scan.model_copy(update={"combinations": (result,)})
+        markup = _interaction_packets(scan_with_result)["metrics"]["spend"]["combinations"][0][
+            "effects"
+        ]
         visible.append({_text(cell) for cell in re.findall(r"<td\b[^>]*>(.*?)</td>", markup, re.S)})
     assert visible[0] != visible[1]
 

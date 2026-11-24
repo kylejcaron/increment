@@ -6,7 +6,7 @@ import copy
 import json
 from collections import defaultdict
 from contextlib import contextmanager
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from fractions import Fraction
 from hashlib import file_digest, sha256
@@ -14,30 +14,61 @@ from hashlib import file_digest, sha256
 import ibis
 import pytest
 
-from increment import from_definitions, load_definitions
-from increment._canonical import canonical_json_bytes
-from increment._evidence_loaders import (
-    load_interaction_history,
-    load_interaction_history_focal_facts,
-)
-from increment._interaction_types import InteractionHistoryRequest
+from increment import ExperimentReader, from_definitions, load_definitions
 from increment.assignment import compile_allocation
+from increment.digest import canonical_json_bytes
 from increment.errors import CodedError
+from increment.kernel.experiment import Experiment
+from increment.overlap import prepare_interactions
 from increment.query.builders import unit_day_spine_stats, unit_totals
 from increment.query.native_source import DefinitionsMomentSource
-from increment.query.overlap import _cell_moment_bins
-from increment.query.session import SourceScope, SourceSnapshotEvidence
-from increment.semantics.interaction_history import (
-    InteractionHistory,
-    InteractionTable,
-    interaction_definition_sha256,
-)
+from increment.query.session import SourceScope, SourceSnapshotEvidence, WarehouseSession
+from increment.semantics.interaction_history import InteractionHistory, InteractionTable
 from increment.semantics.interaction_scan import (
     CapturedAssignmentPair,
     ExperimentIdentity,
     UnavailablePair,
 )
+from increment.semantics.models import Definitions
+from increment.semantics.models import Experiment as SavedExperiment
+from tests._unit_boundary import backend_fixture
 from tests.analysis_factory import held_source
+from tests.warehouse_io import expected_bin_rows, fetched_bin_rows, observe_fetched_rows
+
+
+@dataclass(frozen=True)
+class _HistoryInput:
+    experiment: Experiment
+    reader: ExperimentReader
+    history: InteractionHistory
+    cutoff: datetime
+    combinations: tuple[tuple[str, ...], ...]
+    definitions: Definitions
+    snapshot_evidence: SourceSnapshotEvidence
+    semantic_experiment: SavedExperiment
+
+
+def _prepare_history(source, request):
+    attachment = prepare_interactions(
+        request.experiment,
+        request.reader,
+        history=request.history,
+        cutoff=request.cutoff,
+        combinations=request.combinations,
+    )
+    capture = source.interaction_history(attachment.request)
+    return capture, attachment
+
+
+def capture_history(source, request):
+    capture, _ = _prepare_history(source, request)
+    return capture
+
+
+def _capture_facts(source, request):
+    _, attachment = _prepare_history(source, request)
+    return attachment.facts
+
 
 pytestmark = pytest.mark.integration
 
@@ -385,7 +416,7 @@ def _write_shared_history(directory, *, rows=None, definitions=None, extra_schem
     return path, definitions_path, rows
 
 
-@pytest.fixture
+@backend_fixture()
 def shared_source(tmp_path):
     opened = []
 
@@ -423,19 +454,28 @@ def shared_source(tmp_path):
         }
         marks.update(spend_feed=_CUTOFF, purchase_feed=_CUTOFF)
         marks.update(watermarks or {})
-        _, reader = from_definitions(
+        snapshot_evidence = SourceSnapshotEvidence(_CUTOFF, marks)
+        definitions_model = load_definitions(definitions_path)
+        experiment, reader = from_definitions(
             definitions_path,
             backend,
             experiment_name=focal,
             store="none",
-            source_snapshot_evidence=SourceSnapshotEvidence(_CUTOFF, marks),
+            source_snapshot_evidence=snapshot_evidence,
         )
         source = held_source(reader)
-        saved = next(
-            item for item in load_definitions(definitions_path).experiments if item.name == focal
+        semantic_experiment = next(
+            item for item in definitions_model.experiments if item.name == focal
         )
-        request = InteractionHistoryRequest(
-            focal, interaction_definition_sha256(saved), history, _CUTOFF, combinations
+        request = _HistoryInput(
+            experiment,
+            reader,
+            history,
+            _CUTOFF,
+            combinations,
+            definitions_model,
+            snapshot_evidence,
+            semantic_experiment,
         )
         try:
             yield source, request, backend, rows, path
@@ -526,7 +566,7 @@ def test_shared_raw_records_reconstruct_all_pairs_and_explicit_four_way(shared_s
     ):
         with path.open("rb") as file:
             before = file_digest(file, "sha256").hexdigest()
-        capture = load_interaction_history(source, request)
+        capture = capture_history(source, request)
         assert capture.capture.coverage == "complete"
         assert capture.capture.plan.adjustment_size == 72
         assert "interaction_history" not in source.evidence.operations
@@ -543,7 +583,7 @@ def test_shared_raw_records_reconstruct_all_pairs_and_explicit_four_way(shared_s
         (joint,) = capture.combinations
         assert len(joint.cells) == 32
         _assert_cells(joint.cells, _oracle(rows, ("A", "B", "C", "D"), "A"))
-        assert load_interaction_history_focal_facts(source, request) == capture.facts
+        assert _capture_facts(source, request) == capture.facts
         assert "increment_interaction_generation" not in backend.list_tables()
         assert backend.con.execute("SELECT count(*) FROM main.assignments").fetchone()[0] == 128
         with path.open("rb") as file:
@@ -564,7 +604,7 @@ def test_original_pair_admission_keeps_160_120_80_and_joint_80_across_focals(sha
             raw,
             _,
         ):
-            capture = load_interaction_history(source, request)
+            capture = capture_history(source, request)
             family_ids.add(capture.capture.plan.adjustment_family_id)
             for other in others:
                 evidence = _pair(capture, other).value.evidence
@@ -600,7 +640,7 @@ def test_every_gate_and_eligibility_precedes_every_original_attempt(shared_sourc
     else:
         record["gate_at"] = first + timedelta(microseconds=defect == "gate_after_first")
     with shared_source(rows) as (source, request, _, _, _):
-        capture = load_interaction_history(source, request)
+        capture = capture_history(source, request)
         assert capture.capture.coverage == "complete"
         assert isinstance(_pair(capture, "B").value, CapturedAssignmentPair)
         assert isinstance(_pair(capture, "D").value, CapturedAssignmentPair)
@@ -673,7 +713,7 @@ def test_negative_decisions_and_identical_retries_never_become_controls(shared_s
         for row in rows["decisions"][:8]
     ]
     with shared_source(rows) as (source, request, _, raw, _):
-        capture = load_interaction_history(source, request)
+        capture = capture_history(source, request)
         evidence = _pair(capture, "B").value.evidence
         assert evidence.target_count == 30
         assert _pair(capture, "C").value.evidence.target_count == 31
@@ -696,7 +736,7 @@ def test_contradictory_tied_or_later_assignment_is_local_not_last_write(shared_s
         }
     )
     with shared_source(rows) as (source, request, _, _, _):
-        capture = load_interaction_history(source, request)
+        capture = capture_history(source, request)
         assert isinstance(_pair(capture, "B").value, CapturedAssignmentPair)
         assert "assignment_history_conflict" in {
             reason.code for reason in _pair(capture, "C").value.reasons
@@ -708,7 +748,7 @@ def test_conflicting_event_id_refuses_instead_of_fanning_out(shared_source):
     rows["decisions"].append({**rows["decisions"][0], "arm": "on"})
     with shared_source(rows) as (source, request, _, _, _):
         with pytest.raises(CodedError) as caught:
-            load_interaction_history(source, request)
+            capture_history(source, request)
         assert caught.value.code == "overlap.evidence.invalid"
         assert dict(caught.value.context) == {
             "role": "decisions",
@@ -734,11 +774,11 @@ def test_zero_null_filter_original_anchor_and_pending_match_ordinary_metric_quer
         if row["unit_id"] == pending and row["experiment_id"] == "A":
             row["ts"] = _END - timedelta(hours=1)
     with shared_source(rows) as (source, request, backend, _, _):
-        capture = load_interaction_history(source, request)
+        capture = capture_history(source, request)
         evidence = _pair(capture, "B").value.evidence
         assert sum(cell.n_missing for cell in evidence.cells if cell.metric == "spend") == 1
         assert sum(cell.n_pending for cell in evidence.cells if cell.metric == "spend") == 1
-        metric = next(item for item in source._defs.metrics if item.name == "spend")
+        metric = next(item for item in request.definitions.metrics if item.name == "spend")
         cohort = (
             backend.table("assignments", database=(request.history.decisions.table[0], "main"))
             .filter(lambda table: table.experiment_id == "A")
@@ -756,7 +796,7 @@ def test_zero_null_filter_original_anchor_and_pending_match_ordinary_metric_quer
         spine, stats = unit_day_spine_stats(
             anchors,
             events,
-            source._experiment,
+            request.semantic_experiment,
             metric.name,
             end_date=ibis.literal((_END - timedelta(days=1)).date()),
         )
@@ -764,7 +804,7 @@ def test_zero_null_filter_original_anchor_and_pending_match_ordinary_metric_quer
             spine,
             stats,
             metric,
-            source._experiment,
+            request.semantic_experiment,
             data_as_of=(_END - timedelta(days=1)).date(),
             warn_on_censoring=False,
         )
@@ -780,7 +820,7 @@ def test_one_pending_metric_does_not_erase_a_certified_sibling(shared_source):
         _,
         _,
     ):
-        evidence = _pair(load_interaction_history(source, request), "B").value.evidence
+        evidence = _pair(capture_history(source, request), "B").value.evidence
         assert sum(cell.n_pending for cell in evidence.cells if cell.metric == "spend") == 32
         assert sum(cell.n_observed for cell in evidence.cells if cell.metric == "purchase") == 32
 
@@ -796,7 +836,7 @@ def test_explicit_error_null_policy_retains_ordinary_refusal(shared_source):
         _,
     ):
         with pytest.raises(CodedError) as caught:
-            load_interaction_history(source, request)
+            capture_history(source, request)
         assert caught.value.code == "source.native.fact_null_values"
         assert caught.value.context["null_rows"] == 1
 
@@ -816,7 +856,7 @@ def test_sdk_original_replay_uses_multibyte_and_rejection_sampling_draws(shared_
         temporary = set(backend.list_tables(database=("temp", "main")))
         with path.open("rb") as file:
             dataset = file_digest(file, "sha256").hexdigest()
-        capture = load_interaction_history(source, request)
+        capture = capture_history(source, request)
         assert capture.capture.coverage == "complete"
         for other in "BCD":
             evidence = _pair(capture, other).value.evidence
@@ -837,8 +877,7 @@ def test_sdk_original_replay_uses_multibyte_and_rejection_sampling_draws(shared_
     record["arm"] = "off"
     with shared_source(changed, definitions=definitions) as (source, request, _, _, _):
         assert "assignment_replay_mismatch" in {
-            reason.code
-            for reason in _pair(load_interaction_history(source, request), "B").value.reasons
+            reason.code for reason in _pair(capture_history(source, request), "B").value.reasons
         }
 
 
@@ -853,7 +892,7 @@ def test_unknown_identity_changes_coverage_without_shrinking_the_family(shared_s
         }
     )
     with shared_source(rows) as (source, request, _, _, _):
-        capture = load_interaction_history(source, request)
+        capture = capture_history(source, request)
         assert capture.capture.coverage == "partial"
         assert capture.capture.plan.adjustment_size == 72
         assert isinstance(_pair(capture, "B").value, CapturedAssignmentPair)
@@ -863,7 +902,7 @@ def test_missing_archive_preserves_exact_gap_and_explicit_joint_request(shared_s
     rows = _records()
     rows["archives"] = rows["archives"][:3]
     with shared_source(rows, combinations=(("A", "B", "C", "D"),)) as (source, request, _, _, _):
-        capture = load_interaction_history(source, request)
+        capture = capture_history(source, request)
         assert capture.capture.coverage == "partial"
         assert capture.capture.plan.adjustment_size == 72
         unavailable = next(
@@ -878,15 +917,24 @@ def test_missing_archive_preserves_exact_gap_and_explicit_joint_request(shared_s
 
 def test_reverification_recomputes_file_mapping_definitions_and_cutoff(shared_source):
     with shared_source() as (source, request, backend, _, _):
-        capture = load_interaction_history(source, request)
-        assert load_interaction_history_focal_facts(source, request) == capture.facts
+        capture = capture_history(source, request)
+        attachment = prepare_interactions(
+            request.experiment,
+            request.reader,
+            history=request.history,
+            cutoff=request.cutoff,
+            combinations=request.combinations,
+        )
+        assert attachment.request is not None
+        capture = source.interaction_history(attachment.request)
+        assert source.interaction_history_focal_facts(attachment.request) == capture.facts
         changed = replace(request, cutoff=_CUTOFF - timedelta(seconds=1))
         with pytest.raises(CodedError) as caught:
-            load_interaction_history_focal_facts(source, changed)
+            _capture_facts(source, changed)
         assert caught.value.context["reason"] == "cutoff_mismatch"
-        bad_definition = replace(request, focal_definition_sha256="0" * 64)
+        bad_definition = replace(attachment.request, focal_definition_sha256="0" * 64)
         with pytest.raises(CodedError) as caught:
-            load_interaction_history_focal_facts(source, bad_definition)
+            source.interaction_history_focal_facts(bad_definition)
         assert caught.value.context["reason"] == "definition_mismatch"
         changed_map = replace(
             request.history,
@@ -896,75 +944,99 @@ def test_reverification_recomputes_file_mapping_definitions_and_cutoff(shared_so
                 {"unit_id": "experiment_id", "experiment_id": "unit_id"},
             ),
         )
-        changed = load_interaction_history_focal_facts(
-            source, replace(request, history=changed_map)
+        changed_attachment = prepare_interactions(
+            request.experiment,
+            request.reader,
+            history=changed_map,
+            cutoff=request.cutoff,
+            combinations=request.combinations,
         )
-        assert changed is None or changed.generation_id != capture.facts.generation_id
+        changed_facts = changed_attachment.facts
+        assert changed_facts is None or changed_facts.generation_id != capture.facts.generation_id
         assert backend.con.execute("SELECT 1").fetchone() == (1,)
         with source.readout_snapshot(
-            metrics=source._metrics, population="assigned", interaction_facts=True
+            metrics=request.definitions.metrics, population="assigned", interaction_facts=True
         ) as pinned:
-            assert load_interaction_history_focal_facts(pinned, request) == capture.facts
-            query = source._defs.fact_sources[0].sql
-            original = pinned._session._source_tables[query]
-            pinned._session._source_tables[query] = original.filter(original.amount != 2.0)
+            assert pinned.interaction_history_focal_facts(attachment.request) == capture.facts
+            query = request.definitions.fact_sources[0].sql
+            from tests.source_conformance import _captured_source_session
+
+            session = _captured_source_session(pinned)
+            original = session._source_tables[query]
+            session._source_tables[query] = original.filter(original.amount != 2.0)
             try:
                 with pytest.raises(CodedError) as caught:
-                    load_interaction_history_focal_facts(pinned, request)
+                    pinned.interaction_history_focal_facts(attachment.request)
                 assert caught.value.context["reason"] == "focal_projection_unverified"
             finally:
-                pinned._session._source_tables[query] = original
+                session._source_tables[query] = original
     rows = _records()
     rows["events"][0]["amount"] += 1
     with shared_source(rows) as (source, request, _, _, _):
-        changed_facts = load_interaction_history_focal_facts(source, request)
+        changed_facts = _capture_facts(source, request)
         assert changed_facts is not None
         assert changed_facts.dataset_sha256 != capture.facts.dataset_sha256
 
 
 def test_exact_transport_sections_are_bounded_aggregates_not_unit_records(shared_source):
-    with shared_source() as (source, request, backend, _, _):
-        cohort = (
-            backend.table("assignments", database=(request.history.decisions.table[0], "main"))
-            .filter(lambda table: table.experiment_id == "A")
-            .select("unit_id")
-            .distinct()
-            .mutate(cell=ibis.literal("00"))
+    with shared_source() as (source, request, backend, raw, _):
+        attachment = prepare_interactions(
+            request.experiment,
+            request.reader,
+            history=request.history,
+            cutoff=request.cutoff,
+            combinations=request.combinations,
         )
-        metric = next(item for item in source._defs.metrics if item.name == "spend")
-        outcome = source._interaction_outcome_relation(
-            metric, cohort, start=_START, end=_END, cutoff=_CUTOFF
+        with observe_fetched_rows(backend) as fetched:
+            capture = source.interaction_history(attachment.request)
+        section_queries = [(columns, rows) for columns, rows, _ in fetched if "section" in columns]
+        assert section_queries
+        assert all(
+            "unit_id" not in columns and "event_id" not in columns
+            for columns, rows, _ in fetched
+            if columns
         )
-        observations = outcome.select(
-            "metric",
-            "cell",
-            pending=outcome.finalized_at.isnull(),
-            observed=outcome.value.notnull(),
-            success=ibis.literal(False),
-            mean_value=outcome.value,
-        )
-        counts, bins = _cell_moment_bins(observations)
-        assert set(counts.columns) == {
-            "metric",
-            "cell",
-            "n_assigned",
-            "n_observed",
-            "n_pending",
-            "n_success",
-            "anchor",
+        bins = [
+            dict(zip(columns, row, strict=True))
+            for columns, rows in section_queries
+            for row in rows
+            if "signed_sum" in columns
+            and dict(zip(columns, row, strict=True))["signed_sum"] is not None
+        ]
+        assert bins
+        assert len(bins) <= 2046
+        for row in bins:
+            assert type(row["exponent"]) is int
+            for name in ("signed_sum", "square_low", "square_cross", "square_high"):
+                assert isinstance(row[name], str)
+                assert str(int(row[name])) == row[name]
+        expected = set()
+        for other in "BCD":
+            oracle = _oracle(raw, ("A", other), "A")
+            expected.add(
+                expected_bin_rows(
+                    {key: values for key, values in oracle.items() if key[0] == "spend"}
+                )
+            )
+        observed = {
+            fetched_bin_rows(columns, rows)
+            for columns, rows in section_queries
+            if "signed_sum" in columns
         }
-        assert set(bins.columns) == {
-            "metric",
-            "cell",
-            "exponent",
-            "signed_sum",
-            "square_low",
-            "square_cross",
-            "square_high",
-        }
-        transported = backend.to_pyarrow(bins).to_pylist()
-        assert len(transported) <= 2046
-        assert all(isinstance(row["signed_sum"], str) for row in transported)
+        assert observed == expected
+        wire = capture.capture.model_dump(mode="json")
+        serialized = json.dumps(wire)
+        assert "unit_id" not in serialized
+        assert "event_id" not in serialized
+        assert len(capture.capture.pairs) == 3
+        cells = tuple(
+            cell
+            for pair in capture.capture.pairs
+            if isinstance(pair.value, CapturedAssignmentPair)
+            for cell in pair.value.evidence.cells
+        )
+        assert len(cells) == 24
+        assert all(cell.n_assigned == 8 for cell in cells)
 
 
 def test_empty_all_on_cell_and_future_revision_keep_the_requested_joint_keys(shared_source):
@@ -998,7 +1070,7 @@ def test_empty_all_on_cell_and_future_revision_keep_the_requested_joint_keys(sha
     )
     rows["archives"].append(later)
     with shared_source(rows, combinations=(("A", "B", "C", "D"),)) as (source, request, _, _, _):
-        capture = load_interaction_history(source, request)
+        capture = capture_history(source, request)
         assert capture.capture.coverage == "complete"
         assert isinstance(_pair(capture, "D").value, CapturedAssignmentPair)
         (joint,) = capture.combinations
@@ -1020,7 +1092,7 @@ def test_pair_deliveries_ignore_unrelated_factors_but_retain_related_conflicts(s
         )
     )
     with shared_source(rows) as (source, request, _, _, _):
-        capture = load_interaction_history(source, request)
+        capture = capture_history(source, request)
         pair = _pair(capture, "B").value
         assert isinstance(pair, CapturedAssignmentPair)
         assert pair.evidence.target_count == 32
@@ -1056,7 +1128,7 @@ def test_case_distinct_units_use_binary_identity_and_restore_caller_settings(sha
                 "SELECT current_setting('TimeZone'), current_setting('default_collation')"
             ).fetchone()
 
-        capture = load_interaction_history(source, request)
+        capture = capture_history(source, request)
         assert current_settings() == settings
         for name in "BCD":
             pair = _pair(capture, name).value
@@ -1064,10 +1136,20 @@ def test_case_distinct_units_use_binary_identity_and_restore_caller_settings(sha
             assert pair.evidence.target_count == 32
             assert all(row.n_inconsistent == 0 for row in pair.evidence.delivery_counts)
             _assert_cells(pair.evidence.cells, _oracle(raw, ("A", name), "A"))
-        assert load_interaction_history_focal_facts(source, request) == capture.facts
+        attachment = prepare_interactions(
+            request.experiment,
+            request.reader,
+            history=request.history,
+            cutoff=request.cutoff,
+            combinations=request.combinations,
+        )
+        assert attachment.request is not None
+        assert source.interaction_history_focal_facts(attachment.request) == capture.facts
         assert current_settings() == settings
         with pytest.raises(CodedError) as caught:
-            load_interaction_history(source, replace(request, focal_definition_sha256="0" * 64))
+            source.interaction_history_focal_facts(
+                replace(attachment.request, focal_definition_sha256="0" * 64)
+            )
         assert caught.value.context["reason"] == "definition_mismatch"
         assert current_settings() == settings
         assert backend.con.execute("SELECT 1").fetchone() == (1,)
@@ -1118,7 +1200,7 @@ def test_source_visible_units_need_original_history_unless_exclusion_is_known(
         _,
         _,
     ):
-        capture = load_interaction_history(source, request)
+        capture = capture_history(source, request)
         pair = _pair(capture, "B").value
         assert capture.capture.coverage == "complete"
         assert capture.capture.plan.adjustment_size == 72
@@ -1154,7 +1236,7 @@ def test_negative_eligibility_is_fixed_before_the_first_other_assignment(shared_
         _,
         _,
     ):
-        capture = load_interaction_history(source, request)
+        capture = capture_history(source, request)
         pair = _pair(capture, "B").value
         (joint,) = capture.combinations
         if delay < 0:
@@ -1189,7 +1271,7 @@ def test_future_archive_does_not_certify_an_unexpected_observed_revision(shared_
         observed.update(event_id="unexpected-revision", archive_sha256=future["archive_sha256"])
     rows[role].append(observed)
     with shared_source(rows) as (source, request, _, _, _):
-        capture = load_interaction_history(source, request)
+        capture = capture_history(source, request)
         assert capture.capture.coverage == "partial"
         assert capture.capture.plan.adjustment_size == 72
         pair = _pair(capture, "D").value
@@ -1246,7 +1328,7 @@ def test_treatment_delivery_cannot_precede_the_original_population_or_assignment
         _,
         _,
     ):
-        capture = load_interaction_history(source, request)
+        capture = capture_history(source, request)
         pair = _pair(capture, "B").value
         (joint,) = capture.combinations
         assert isinstance(_pair(capture, "C").value, CapturedAssignmentPair)
@@ -1316,7 +1398,7 @@ def test_prior_revision_treatment_cannot_precede_current_eligibility(shared_sour
         _,
         _,
     ):
-        capture = load_interaction_history(source, request)
+        capture = capture_history(source, request)
         pair = _pair(capture, "B").value
         (joint,) = capture.combinations
         assert isinstance(_pair(capture, "C").value, CapturedAssignmentPair)
@@ -1403,7 +1485,7 @@ def test_native_ledger_allocation_must_follow_population_and_gate_decisions(shar
         _,
     ):
         backend.con.execute("SET TimeZone='Pacific/Auckland'")
-        capture = load_interaction_history(source, request)
+        capture = capture_history(source, request)
         (joint,) = capture.combinations
         if timing == "after_gate":
             assert all(
@@ -1453,7 +1535,7 @@ def test_candidate_ledger_keeps_unsafe_pair_and_joint_unavailable_from_either_fo
         with shared_source(
             rows, definitions=definitions, focal=focal, combinations=(combination,)
         ) as (source, request, _, _, _):
-            capture = load_interaction_history(source, request)
+            capture = capture_history(source, request)
             pair = _pair(capture, other).value
             assert isinstance(pair, UnavailablePair)
             assert {reason.code for reason in pair.reasons} == {"enrollment_timing_unavailable"}
@@ -1482,7 +1564,7 @@ def test_all_null_optional_experiment_keys_do_not_hide_an_earlier_assignment(sha
     definitions["exposures"].append({"name": "optional", "sql": "SELECT * FROM main.optional_keys"})
     definitions["experiments"][0]["exposure"] = "optional"
     with shared_source(rows, definitions=definitions) as (source, request, _, _, _):
-        capture = load_interaction_history(source, request)
+        capture = capture_history(source, request)
         for pair in capture.capture.pairs:
             assert isinstance(pair.value, UnavailablePair)
             assert {reason.code for reason in pair.value.reasons} == {
@@ -1514,15 +1596,18 @@ def test_outcome_scoping_cannot_discard_candidate_assignment_history(shared_sour
     with shared_source(rows, definitions=definitions, combinations=(("A", "B", "C", "D"),)) as (
         source,
         request,
-        _,
+        backend,
         _,
         _,
     ):
         queries = ("SELECT * FROM main.assignments", "SELECT * FROM main.events")
-        enrolled = (
-            source._session.source_sql(queries[0]).select("unit_id", "experiment_id").distinct()
+        session = WarehouseSession(
+            backend,
+            request.definitions,
+            source_snapshot_evidence=request.snapshot_evidence,
         )
-        scoped = source._session.pin_sources(
+        enrolled = session.source_sql(queries[0]).select("unit_id", "experiment_id").distinct()
+        scoped = session.pin_sources(
             queries,
             column_hints=dict.fromkeys(queries, (None, "ts")),
             scope=SourceScope(enrolled, _START),
@@ -1531,15 +1616,15 @@ def test_outcome_scoping_cannot_discard_candidate_assignment_history(shared_sour
         try:
             pinned = DefinitionsMomentSource(
                 scoped,
-                source._experiment,
-                source._metrics,
+                request.semantic_experiment,
+                request.definitions.metrics,
                 store="none",
-                on_mixed_assignment=source._on_mixed_assignment,
-                backend=source._backend,
+                on_mixed_assignment="error",
+                backend="duckdb",
                 design=source.context.design,
                 plan=source.context.plan,
             )
-            capture = load_interaction_history(pinned, request)
+            capture = capture_history(pinned, request)
             pair = _pair(capture, "B").value
             assert isinstance(pair, UnavailablePair)
             assert {reason.code for reason in pair.reasons} == {"enrollment_timing_unavailable"}
@@ -1589,7 +1674,7 @@ def test_candidate_fact_exposure_schema_failure_does_not_abort_valid_siblings(sh
         _,
         _,
     ):
-        capture = load_interaction_history(source, request)
+        capture = capture_history(source, request)
         assert capture.capture.plan.adjustment_size == 72
         assert isinstance(_pair(capture, "C").value, CapturedAssignmentPair)
         assert isinstance(_pair(capture, "D").value, CapturedAssignmentPair)
@@ -1645,7 +1730,7 @@ def test_prior_revision_decision_alone_cannot_precede_current_eligibility(shared
         _,
         _,
     ):
-        capture = load_interaction_history(source, request)
+        capture = capture_history(source, request)
         pair = _pair(capture, "B").value
         assert isinstance(pair, UnavailablePair)
         assert {reason.code for reason in pair.reasons} == {"enrollment_timing_unavailable"}
@@ -1657,7 +1742,6 @@ def test_prior_revision_decision_alone_cannot_precede_current_eligibility(shared
 
 
 def test_unsupported_retention_feed_does_not_block_public_mean_interactions(shared_source):
-    from increment.overlap import prepare_interactions
 
     rows = _records()
     rows["retention_events"] = copy.deepcopy(rows["events"])
@@ -1687,7 +1771,7 @@ def test_unsupported_retention_feed_does_not_block_public_mean_interactions(shar
             backend,
             experiment_name="A",
             store="none",
-            source_snapshot_evidence=source._session.source_snapshot_evidence,
+            source_snapshot_evidence=request.snapshot_evidence,
         )
         try:
             attachment = prepare_interactions(

@@ -14,7 +14,6 @@ import ibis
 import pyarrow as pa
 import pytest
 
-from increment._overlap_evidence import CELL_IDS
 from increment.assignment import compile_allocation
 from increment.errors import CodedError
 from increment.overlap import (
@@ -34,6 +33,7 @@ from increment.overlap import (
 from increment.power.overlap import prepare_overlap_scenario
 from increment.query.overlap import bind_overlap_warehouse
 from increment.semantics.interaction_scan import CapturedPair
+from increment.semantics.overlap import CELL_IDS
 from tests.test_interaction_capture import observed_at_look, scan_for_pair
 
 if TYPE_CHECKING:

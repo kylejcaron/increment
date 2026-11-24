@@ -8,6 +8,7 @@ from os import PathLike
 
 from increment import (
     AnalysisPlan,
+    ExperimentReader,
     MetricSpec,
     Randomized,
     from_definitions,
@@ -16,7 +17,6 @@ from increment import (
     from_switchback_frame,
     from_unit_day_artifact,
 )
-from increment._binding import ExperimentReader
 from increment.artifacts import SourceSnapshotEvidence
 from increment.estimators import MixturePrior, Normal, RelativeLiftPrior, StudentTPrior
 from increment.frame import IntoDataFrame

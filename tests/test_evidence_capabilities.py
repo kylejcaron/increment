@@ -377,7 +377,6 @@ def test_restricted_summary_breakout_declaration_matches_baseline() -> None:
 
 @pytest.mark.integration
 def test_definitions_and_pinned_sources_match_baseline(seeded_con, seeded_defs) -> None:
-    from increment._interaction_types import InteractionHistoryRequest
     from increment.errors import CapabilityError
     from increment.overlap import InteractionHistory, InteractionTable, prepare_interactions
     from tests.capability_consumers_auxiliary import assert_refusal
@@ -442,13 +441,10 @@ def test_definitions_and_pinned_sources_match_baseline(seeded_con, seeded_defs) 
             for role in ("eligibility", "decisions", "deliveries", "archives")
         },
     )
-    request = InteractionHistoryRequest("new_onboarding_v2", "0" * 64, history, cutoff)
-    with pytest.raises(CapabilityError) as unavailable:
-        source.interaction_history(request)
-    assert unavailable.value.code == "evidence.operation_unavailable"
-    assert unavailable.value.context["requested"] == "interaction_history"
     with pytest.raises(CapabilityError) as public_unavailable:
         prepare_interactions(experiment, resolver, history=history, cutoff=cutoff)
+    assert public_unavailable.value.code == "evidence.operation_unavailable"
+    assert public_unavailable.value.context["requested"] == "interaction_history"
     assert_refusal(
         "automatic-interaction-preparation",
         "definitions-other",

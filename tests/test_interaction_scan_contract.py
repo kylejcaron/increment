@@ -8,16 +8,6 @@ from pathlib import Path
 
 import pytest
 
-from increment._overlap_evidence import (
-    CELL_IDS,
-    DELIVERY_KEYS,
-    FEED_ROLES,
-    GATE_KEYS,
-    OverlapDeliveryCount,
-    OverlapMomentCell,
-    OverlapResidualSum,
-    overlap_digest,
-)
 from increment.errors import CodedError
 from increment.semantics.interaction_scan import (
     AssignmentEvidenceRef,
@@ -53,18 +43,24 @@ from increment.semantics.interaction_scan import (
     ScanRow,
     UnavailablePair,
     UnresolvedScanCandidate,
-    _pair_scope_issue,
     freeze_interaction_scan,
 )
 from increment.semantics.overlap import (
+    CELL_IDS,
+    DELIVERY_KEYS,
+    FEED_ROLES,
+    GATE_KEYS,
     JointAssignmentEvidence,
     OverlapCapture,
+    OverlapDeliveryCount,
     OverlapEvidence,
     OverlapFactor,
     OverlapFeed,
     OverlapLaw,
     OverlapMetric,
+    OverlapMomentCell,
     OverlapStudy,
+    overlap_digest,
 )
 
 ENTRY = datetime(2026, 1, 2, tzinfo=UTC)
@@ -853,17 +849,19 @@ def _assignment_evidence(study: OverlapStudy, cutoff: datetime) -> JointAssignme
             for cell, factor in DELIVERY_KEYS
         ),
         cells=tuple(
-            OverlapMomentCell(
-                metric=metric.name,
-                cell=cell,
-                n_assigned=1,
-                n_observed=1,
-                n_missing=0,
-                n_pending=0,
-                n_success=0 if metric.kind == "binary_mean" else None,
-                anchor=0.0 if metric.kind == "binary_mean" else float(index),
-                residual_sum=OverlapResidualSum(coefficient="0", exponent=0),
-                m2=0.0,
+            OverlapMomentCell.model_validate(
+                {
+                    "metric": metric.name,
+                    "cell": cell,
+                    "n_assigned": 1,
+                    "n_observed": 1,
+                    "n_missing": 0,
+                    "n_pending": 0,
+                    "n_success": 0 if metric.kind == "binary_mean" else None,
+                    "anchor": 0.0 if metric.kind == "binary_mean" else float(index),
+                    "residual_sum": {"coefficient": "0", "exponent": 0},
+                    "m2": 0.0,
+                }
             )
             for metric in study.metrics
             for index, cell in enumerate(CELL_IDS)
@@ -987,6 +985,29 @@ def test_explicit_sets_have_a_separate_210_slot_budget_and_bind_the_request():
 
 
 def test_staggered_admission_uses_exact_pair_scope_not_the_outer_population_or_bound():
+    def capture_one(plan, candidate, study):
+        evidence = _assignment_evidence(study, plan.scope.cutoff)
+        pairs = tuple(
+            PairInput(
+                candidate=item,
+                value=CapturedAssignmentPair(
+                    evidence=evidence,
+                    focal_side="A"
+                    if study.a.experiment == plan.scope.focal.entry.identity.experiment_id
+                    else "B",
+                )
+                if item == candidate
+                else UnavailablePair(reasons=(ScanReason(code="pair_evidence_missing"),)),
+            )
+            for item in plan.candidates
+        )
+        return ScanCapture(
+            plan=plan,
+            observed_inventory=observed_inventory(plan.inventory, cutoff=plan.scope.cutoff),
+            coverage="complete",
+            pairs=pairs,
+        )
+
     family = _configured_registry()
     expected_days = {
         ("A", "B"): 3,
@@ -1014,16 +1035,9 @@ def test_staggered_admission_uses_exact_pair_scope_not_the_outer_population_or_b
                 study.entry_open.day
                 == expected_days[(name, candidate.entry.identity.experiment_id)]
             )
-            assert (
-                _pair_scope_issue(
-                    plan.scope,
-                    candidate,
-                    pair_plan=study,
-                    focal_side="A" if study.a.experiment == name else "B",
-                    configured_family=family,
-                )
-                is None
-            )
+            captured = capture_one(plan, candidate, study)
+            retained = next(pair for pair in captured.pairs if pair.candidate == candidate)
+            assert retained.value.evidence.study.entry_open == study.entry_open
     plan = family.plan_for("A")
     candidate = plan.candidates[-1]
     assert isinstance(candidate, ScanCandidate)
@@ -1031,26 +1045,13 @@ def test_staggered_admission_uses_exact_pair_scope_not_the_outer_population_or_b
     assert study is not None and study.entry_open != plan.scope.entry_open
     wrong_population = study.model_copy(update={"population_id": plan.scope.focal.population_id})
     wrong_entry = study.model_copy(update={"entry_open": plan.scope.entry_open})
-    assert (
-        _pair_scope_issue(
-            plan.scope,
-            candidate,
-            pair_plan=wrong_population,
-            focal_side="A",
-            configured_family=family,
-        )
-        == "population_mismatch"
-    )
-    assert (
-        _pair_scope_issue(
-            plan.scope,
-            candidate,
-            pair_plan=wrong_entry,
-            focal_side="A",
-            configured_family=family,
-        )
-        == "incompatible_window"
-    )
+    for invalid, reason in (
+        (wrong_population, "population_mismatch"),
+        (wrong_entry, "incompatible_window"),
+    ):
+        with pytest.raises(CodedError) as caught:
+            capture_one(plan, candidate, invalid)
+        assert caught.value.context == {"field": "pairs", "reason": reason}
 
 
 def test_complete_configured_coverage_needs_the_exact_observed_registry_not_a_historic_freeze():
