@@ -41,9 +41,9 @@ from increment.query.overlap import (
     _cell_moment_bins,
     _cell_values,
     _delivery_counts,
+    _fact_queries,
     _finite_timestamp,
     _focal_projection_facts,
-    _focal_query,
     _identity,
     _interaction_settings,
     _joint_assignments,
@@ -270,11 +270,13 @@ def _assignment_key(query: str) -> str:
 
 def _assignment_queries(source: _HistorySource, experiment: Experiment) -> tuple[str, ...] | None:
     exposure = next(item for item in source._defs.exposures if item.name == experiment.exposure)
-    query = exposure.sql or _focal_query(source, exposure.fact)
-    if query is None:
+    queries = (
+        (exposure.sql,) if exposure.sql is not None else _fact_queries(source._defs, exposure.fact)
+    )
+    if queries is None:
         return None
     ledger = experiment.assignment_ledger
-    return tuple(dict.fromkeys((query, *((ledger.sql,) if ledger is not None else ()))))
+    return tuple(dict.fromkeys((*queries, *((ledger.sql,) if ledger is not None else ()))))
 
 
 def _assignment_inputs(
@@ -477,7 +479,13 @@ def _metadata(
     plan = family.plan_for(request.focal_name)
     catalog, dataset = generation
     focal = _focal_projection_facts(
-        source, plan, catalog, dataset, "duckdb-file:" + dataset, fact_cache=pin.fact_cache
+        source,
+        plan,
+        catalog,
+        dataset,
+        "duckdb-file:" + dataset,
+        fact_cache=pin.fact_cache,
+        include_dimensions=True,
     )
     if focal is None:
         _invalid("source", "focal_projection_unverified")

@@ -28,6 +28,9 @@ instructions for the current API.
   candidate assignment inputs no longer abort unrelated comparisons, and
   unsupported offered metrics no longer block supported mean or conversion
   reports.
+  Automatic preparation also joins declared dimensions for metric and
+  assignment filters, using the same joins as ordinary experiment analysis.
+  Those dimension inputs are captured and verified with the raw fact sources.
 - Pair correction now protects the directional comparisons across configured
   focal views using the smallest saved `AnalysisPlan.alpha`, not discovery
   `q`. Unknown and unavailable comparisons still count. Relative scales and

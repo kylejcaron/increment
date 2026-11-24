@@ -143,6 +143,7 @@ from increment.query.fact_resolution import (
     OutcomeRows,
     PanelRows,
     PrePeriodRows,
+    _dim_joined_fact_table,
     _find_fact_source,
     _rename_to_builder_cols,
     _resolve_breakout_fact_source,
@@ -430,6 +431,7 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
         metrics: Sequence[str],
     ) -> Iterator[tuple[_HistorySource, Mapping[HistoryRole, Table], _HistorySession]]:
         from increment.query.interaction_history import _assignment_key
+        from increment.query.overlap import _fact_queries
 
         snapshot = self._require_source_snapshot_evidence(operation="interaction_history")
         scratch = WarehouseSession(self._con, self._defs, source_snapshot_evidence=snapshot)
@@ -440,13 +442,17 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
             for name in metrics:
                 metric = by_name[name]
                 assert isinstance(metric, (MeanMetric, ConversionMetric))
-                queries.append(_find_fact_source(self._defs, metric.fact)[0].sql)
+                dependencies = _fact_queries(self._defs, metric.fact)
+                assert dependencies is not None
+                queries.extend(dependencies)
             exposure = self._exp_lookup_exposures[self._experiment.exposure]
             if exposure.sql is not None:
                 queries.append(exposure.sql)
             else:
                 assert exposure.fact is not None
-                queries.append(_find_fact_source(self._defs, exposure.fact)[0].sql)
+                dependencies = _fact_queries(self._defs, exposure.fact)
+                assert dependencies is not None
+                queries.extend(dependencies)
             if self._experiment.assignment_ledger is not None:
                 queries.append(self._experiment.assignment_ledger.sql)
             assignment_streams = {
@@ -2499,8 +2505,20 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
         # `_assemble_publication` rebuilds the joined table from the snapshot.
         # Declared dims still join because `exposure_def.filters` may read them.
         if dim_joined or fs.dims:
-            assert source_sql is None
-            tbl = self._get_fact_table(fs)
+            if source_sql is None:
+                tbl = self._get_fact_table(fs)
+            else:
+                # Assignment inputs have their own pin; do not reuse ordinary dim caches.
+                tbl = _dim_joined_fact_table(
+                    self._con,
+                    self._defs,
+                    fs,
+                    self._experiment.unit,
+                    {},
+                    resolve_sql=resolve,
+                    require_values=self._session._source_tables is None,
+                    naive_utc=self._timestamp_kinds_mixed(),
+                )
         else:
             tbl = _rename_to_builder_cols(
                 source_table,

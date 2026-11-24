@@ -14,9 +14,11 @@ Ratios, clusters, sequential decisions, CUPED, winsorization, and breakout
 analyses are not supported by this route. It does not promise automatic
 preparation on arbitrary Ibis backends.
 
-For source verification, fact, exposure and assignment-ledger queries must be
-`SELECT * FROM schema.table` over native tables. Keep canonical exposure columns
-in the table; put supported outcome filters and windows in the metric recipe.
+For source verification, fact, dimension, exposure and assignment-ledger queries
+must be `SELECT * FROM schema.table` over native tables. Declared dimensions
+use the same joins and filters as ordinary experiment analysis. Keep canonical
+exposure columns in the table; put supported outcome filters and windows in
+the metric recipe.
 See the [measured source support](capabilities-by-entry-point.md#capability-triggered-auxiliary-automatic-interaction-preparation-from_definitions).
 
 Each comparison also verifies every included experiment's declared exposure and

@@ -388,6 +388,24 @@ def _definitions(*, missing="skip"):
     }
 
 
+def _add_account_dimension(rows, definitions):
+    units = sorted({row["unit_id"] for row in rows["eligibility"]})
+    rows["profiles"] = [
+        {"account": unit, "tier": "keep" if index % 2 == 0 else "drop"}
+        for index, unit in enumerate(units)
+    ]
+    definitions["dim_sources"] = [
+        {
+            "name": "profiles",
+            "sql": "SELECT * FROM main.profiles",
+            "entity": "account",
+            "properties": [
+                {"name": "tier", "column": "tier", "dtype": "string", "as_of": "static"}
+            ],
+        }
+    ]
+
+
 def _write_shared_history(directory, *, rows=None, definitions=None, extra_schemas=None):
     directory.mkdir()
     path = directory / "shared_history.duckdb"
@@ -588,6 +606,39 @@ def test_shared_raw_records_reconstruct_all_pairs_and_explicit_four_way(shared_s
         assert backend.con.execute("SELECT count(*) FROM main.assignments").fetchone()[0] == 128
         with path.open("rb") as file:
             assert file_digest(file, "sha256").hexdigest() == before
+
+
+@pytest.mark.parametrize("metric", ["spend", "purchase"])
+def test_dimension_metric_filters_reconstruct_pair_and_joint_values(shared_source, metric):
+    rows = _records()
+    definitions = _definitions()
+    _add_account_dimension(rows, definitions)
+    index = 0 if metric == "spend" else 1
+    definitions["fact_sources"][index]["dims"] = ["profiles"]
+    definitions["metrics"][index].setdefault("filters", []).append(
+        {"property": "tier", "op": "equals", "values": ["keep"]}
+    )
+    selected = {row["account"] for row in rows["profiles"] if row["tier"] == "keep"}
+    oracle_rows = {
+        **rows,
+        "events": [
+            row for row in rows["events"] if row["event"] != metric or row["account"] in selected
+        ],
+    }
+    with shared_source(rows, definitions=definitions, combinations=(("A", "B", "C", "D"),)) as (
+        source,
+        request,
+        _,
+        _,
+        _,
+    ):
+        capture = capture_history(source, request)
+        for other in "BCD":
+            pair = _pair(capture, other).value
+            assert isinstance(pair, CapturedAssignmentPair)
+            _assert_cells(pair.evidence.cells, _oracle(oracle_rows, ("A", other), "A"))
+        (joint,) = capture.combinations
+        _assert_cells(joint.cells, _oracle(oracle_rows, ("A", "B", "C", "D"), "A"))
 
 
 @pytest.mark.slow
@@ -1637,7 +1688,7 @@ def test_outcome_scoping_cannot_discard_candidate_assignment_history(shared_sour
             scoped.drop_materialized()
 
 
-@pytest.mark.parametrize("shape", ["missing_entity", "missing_group", "valid"])
+@pytest.mark.parametrize("shape", ["missing_entity", "missing_group", "valid", "dimension"])
 def test_candidate_fact_exposure_schema_failure_does_not_abort_valid_siblings(shared_source, shape):
     rows = _records()
     rows["candidate_exposure"] = [
@@ -1667,6 +1718,14 @@ def test_candidate_fact_exposure_schema_failure_does_not_abort_valid_siblings(sh
     )
     definitions["exposures"].append({"name": "b_admission", "fact": "admit_b"})
     definitions["experiments"][1]["exposure"] = "b_admission"
+    if shape == "dimension":
+        _add_account_dimension(rows, definitions)
+        for row in rows["profiles"]:
+            row["tier"] = "keep"
+        definitions["fact_sources"][-1]["dims"] = ["profiles"]
+        definitions["exposures"][-1]["filters"] = [
+            {"property": "tier", "op": "equals", "values": ["keep"]}
+        ]
     with shared_source(rows, definitions=definitions, combinations=(("A", "B", "C", "D"),)) as (
         source,
         request,
@@ -1680,7 +1739,7 @@ def test_candidate_fact_exposure_schema_failure_does_not_abort_valid_siblings(sh
         assert isinstance(_pair(capture, "D").value, CapturedAssignmentPair)
         pair = _pair(capture, "B").value
         (joint,) = capture.combinations
-        if shape == "valid":
+        if shape in ("valid", "dimension"):
             assert isinstance(pair, CapturedAssignmentPair)
             assert pair.evidence.target_count == 32
             assert sum(cell.n_assigned for cell in joint.cells if cell.metric == "spend") == 32

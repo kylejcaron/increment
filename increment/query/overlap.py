@@ -84,6 +84,7 @@ if TYPE_CHECKING:
         InteractionScanPlan,
         _PairAssignmentSource,
     )
+    from increment.semantics.models import Definitions
     from increment.semantics.overlap import OverlapFactor, OverlapMetric, OverlapStudy
 
 
@@ -501,6 +502,17 @@ def _focal_query(source: Any, fact: str | None) -> str | None:
     return None
 
 
+def _fact_queries(definitions: Definitions, fact: str | None) -> tuple[str, ...] | None:
+    """Raw SQL dependencies for a fact, preserving declared dimension order."""
+    for source in definitions.fact_sources:
+        if any(item.name == fact for item in source.facts):
+            if not source.dims:
+                return (source.sql,)
+            dimensions = {dimension.name: dimension.sql for dimension in definitions.dim_sources}
+            return tuple(dict.fromkeys((source.sql, *(dimensions[name] for name in source.dims))))
+    return None
+
+
 def interaction_focal_facts(source: Any, plan: InteractionScanPlan) -> FocalSourceFacts | None:
     """Read only the declared projections already pinned for the definitions reader."""
     session = source._session
@@ -531,6 +543,7 @@ def _focal_projection_facts(
     *,
     require_complete: bool = False,
     fact_cache: dict[object, SourceFact] | None = None,
+    include_dimensions: bool = False,
 ) -> FocalSourceFacts | None:
     """Qualify the reader's actual input projections, independently of publication."""
     session = source._session
@@ -544,8 +557,6 @@ def _focal_projection_facts(
     definition = source._experiment
     ledger = definition.assignment_ledger
     exposure = source._exp_lookup_exposures[definition.exposure]
-    exposure_sql = exposure.sql or _focal_query(source, exposure.fact)
-    assignment_sql = ledger.sql if ledger is not None else exposure_sql
     by_query: dict[str, SourceFact] = {}
 
     def verify(query: str | None) -> SourceFact | None:
@@ -560,7 +571,17 @@ def _focal_projection_facts(
             by_query[query] = fact
         return by_query[query]
 
-    assignments, exposures = verify(assignment_sql), verify(exposure_sql)
+    def verify_fact(name: str | None) -> SourceFact | None:
+        if not include_dimensions:
+            return verify(_focal_query(source, name))
+        queries = _fact_queries(source._defs, name)
+        if queries is None:
+            return None
+        facts = tuple(verify(sql) for sql in queries)
+        return facts[0] if all(fact is not None for fact in facts) else None
+
+    exposures = verify(exposure.sql) if exposure.sql is not None else verify_fact(exposure.fact)
+    assignments = verify(ledger.sql) if ledger is not None else exposures
     if assignments is None or exposures is None:
         return None
     metrics = {metric.name: metric for metric in source._defs.metrics}
@@ -569,7 +590,7 @@ def _focal_projection_facts(
     horizons = []
     for planned in plan.metrics:
         metric = metrics[planned.name]
-        fact = verify(_focal_query(source, metric.fact))
+        fact = verify_fact(metric.fact)
         if fact is None:
             return None
         edge, certified = source._metric_snapshot_edges(metric, snapshot)
