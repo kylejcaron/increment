@@ -42,9 +42,10 @@ weights are integers, flags are booleans, and archive payloads are bytes.
   assignment ledger. SDK gates are replayed from the archive.
 - **decisions:** `event_id`, `unit_id`, `target`, `experiment_id`, `revision`,
   `archive_sha256`, `status`, nullable `selected_experiment`, `arm`, and
-  `assigned_weight`, plus `decided_at`. Keep negative decisions and retries.
-  A missing or declined decision is not an off assignment; a later
-  contradiction does not overwrite the first assignment.
+  `assigned_weight`, plus `decided_at`. Keep negative decisions, retries, and
+  earlier revisions. The earliest known attempt still constrains eligibility
+  when no treatment was delivered. A missing or declined decision is not an off
+  assignment; a later contradiction does not overwrite the first assignment.
 - **deliveries:** `event_id`, `unit_id`, `target`, `experiment_id`, `revision`,
   `delivered_arm`, `delivered_at`. Keep disagreements with assignment and earlier
   revisions: a revision label does not reset treatment history. Eligibility

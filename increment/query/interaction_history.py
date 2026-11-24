@@ -63,6 +63,7 @@ from increment.semantics.interaction_history import (
     InteractionArchiveRecord,
     _configured_family,
     _parse_archive_record,
+    _saved_metrics,
     history_feed_key,
     interaction_definition_sha256,
 )
@@ -142,6 +143,7 @@ class _HistorySource(Protocol):
         relations: Mapping[HistoryRole, ir.Table],
         *,
         assignments: Mapping[str, ir.Table],
+        metrics: Sequence[str],
     ) -> AbstractContextManager[
         tuple[_HistorySource, Mapping[HistoryRole, ir.Table], _HistorySession]
     ]: ...
@@ -345,7 +347,10 @@ def _acquisition(
             )
             relations[role] = projection
         assignments = _assignment_inputs(source, generation[0], cache)
-        with source._interaction_pin(relations, assignments=assignments) as (
+        planned, _, _ = _saved_metrics(source._defs, source._experiment)
+        with source._interaction_pin(
+            relations, assignments=assignments, metrics=tuple(metric.name for metric in planned)
+        ) as (
             pinned,
             pinned_relations,
             scratch,
@@ -900,6 +905,23 @@ def _native_assignments(history: _History, factor: OverlapFactor, end: datetime)
         first_at=records.recorded_at.min(),
         last_at=records.recorded_at.max(),
     )
+    attempts = history.decisions
+    attempts = attempts.filter(
+        (attempts.target == factor.target) | (attempts.experiment_id == factor.experiment),
+        attempts.decided_at < ibis.literal(end),
+    )
+    first = attempts.group_by("unit_id").aggregate(
+        original_first_at=_naive_utc(attempts.decided_at.min())
+    )
+    native = summary
+    summary = native.outer_join(first, "unit_id").select(
+        unit_id=ibis.coalesce(native.unit_id, first.unit_id),
+        arm=native.arm,
+        invalid=native.invalid,
+        first_at=native.first_at,
+        original_first_at=first.original_first_at,
+        last_at=native.last_at,
+    )
     captured = history.scratch.materialize_table(
         history.scratch.temp_name("interaction_native", factor.experiment), summary, required=True
     )
@@ -951,6 +973,7 @@ def _spine(
         part = part.left_join(native, "unit_id").select(
             part,
             **{f"{prefix}_native_{name}": native[name] for name in ("arm", "invalid", "first_at")},
+            **{f"{prefix}_original_first_at": native.original_first_at},
         )
         other = (part[f"{prefix}_selected_experiment"] != factor.experiment).fill_null(False)
         part = part.mutate(
@@ -986,7 +1009,7 @@ def _spine(
         spine, mismatch = _sdk_replay(history, spine, factors, prefixes, study.law.archive_sha256)
     both = ibis.and_(*[spine[f"eligible_{prefix}"].fill_null(False) for prefix in prefixes])
     first = ibis.least(
-        *[_naive_utc(spine[f"{prefix}_decided_at"]) for prefix in prefixes],
+        *[spine[f"{prefix}_original_first_at"] for prefix in prefixes],
         *[spine[f"{prefix}_native_first_at"] for prefix in prefixes],
     )
     first_treatment = _naive_utc(

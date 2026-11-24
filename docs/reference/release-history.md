@@ -24,8 +24,10 @@ instructions for the current API.
   recorded before the first assignment attempt or treatment, including earlier
   allocations in each experiment's configured ledger and on-treatment deliveries
   under older revisions, even when treatment labels changed. These make affected
-  comparisons unavailable rather than shrinking
-  their groups.
+  comparisons unavailable; their original groups stay intact. Malformed
+  candidate assignment inputs no longer abort unrelated comparisons, and
+  unsupported offered metrics no longer block supported mean or conversion
+  reports.
 - Pair correction now protects the directional comparisons across configured
   focal views using the smallest saved `AnalysisPlan.alpha`, not discovery
   `q`. Unknown and unavailable comparisons still count. Relative scales and

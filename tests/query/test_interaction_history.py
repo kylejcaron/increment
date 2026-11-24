@@ -32,7 +32,11 @@ from increment.semantics.interaction_history import (
     InteractionTable,
     interaction_definition_sha256,
 )
-from increment.semantics.interaction_scan import CapturedAssignmentPair, UnavailablePair
+from increment.semantics.interaction_scan import (
+    CapturedAssignmentPair,
+    ExperimentIdentity,
+    UnavailablePair,
+)
 from tests.analysis_factory import held_source
 
 pytestmark = pytest.mark.integration
@@ -1546,3 +1550,158 @@ def test_outcome_scoping_cannot_discard_candidate_assignment_history(shared_sour
             assert isinstance(_pair(capture, "D").value, CapturedAssignmentPair)
         finally:
             scoped.drop_materialized()
+
+
+@pytest.mark.parametrize("shape", ["missing_entity", "missing_group", "valid"])
+def test_candidate_fact_exposure_schema_failure_does_not_abort_valid_siblings(shared_source, shape):
+    rows = _records()
+    rows["candidate_exposure"] = [
+        {
+            "account": row["unit_id"],
+            "ts": row["ts"],
+            "event": "admit_b",
+            "experiment_id": "B",
+            "group_id": row["group_id"],
+        }
+        for row in rows["assignments"]
+        if row["experiment_id"] == "B"
+    ]
+    missing = {"missing_entity": "account", "missing_group": "group_id"}.get(shape)
+    if missing is not None:
+        for row in rows["candidate_exposure"]:
+            row.pop(missing)
+    definitions = _definitions()
+    definitions["fact_sources"].append(
+        {
+            "name": "candidate_admission",
+            "sql": "SELECT * FROM main.candidate_exposure",
+            "timestamp_column": "ts",
+            "entities": ["account"],
+            "facts": [{"name": "admit_b"}],
+        }
+    )
+    definitions["exposures"].append({"name": "b_admission", "fact": "admit_b"})
+    definitions["experiments"][1]["exposure"] = "b_admission"
+    with shared_source(rows, definitions=definitions, combinations=(("A", "B", "C", "D"),)) as (
+        source,
+        request,
+        _,
+        _,
+        _,
+    ):
+        capture = load_interaction_history(source, request)
+        assert capture.capture.plan.adjustment_size == 72
+        assert isinstance(_pair(capture, "C").value, CapturedAssignmentPair)
+        assert isinstance(_pair(capture, "D").value, CapturedAssignmentPair)
+        pair = _pair(capture, "B").value
+        (joint,) = capture.combinations
+        if shape == "valid":
+            assert isinstance(pair, CapturedAssignmentPair)
+            assert pair.evidence.target_count == 32
+            assert sum(cell.n_assigned for cell in joint.cells if cell.metric == "spend") == 32
+        else:
+            assert isinstance(pair, UnavailablePair)
+            assert {reason.code for reason in pair.reasons} == {"assignment_history_unavailable"}
+            assert not joint.cells
+            assert {reason.code for reason in joint.reasons} == {"assignment_history_unavailable"}
+
+
+@pytest.mark.parametrize("arm", ["on", "off"])
+def test_prior_revision_decision_alone_cannot_precede_current_eligibility(shared_source, arm):
+    rows = _records(sdk=True)
+    definitions = _definitions()
+    for experiment in definitions["experiments"]:
+        experiment["allocation"] = {"off": 0.35, "on": 0.65}
+    original = next(
+        row
+        for row in rows["decisions"]
+        if row["experiment_id"] == "B" and row["status"] == "assigned" and row["arm"] == arm
+    )
+    older = dict(rows["archives"][1])
+    config = json.loads(older["archive_payload"])
+    config["revision"] = "sdk-r0"
+    payload = canonical_json_bytes(config)
+    older.update(
+        revision="sdk-r0",
+        active_from=_COVERED,
+        active_until=older["active_from"],
+        archive_payload=payload,
+        archive_sha256=sha256(payload).hexdigest(),
+    )
+    rows["archives"].append(older)
+    rows["decisions"].append(
+        {
+            **original,
+            "event_id": "earlier-original-decision",
+            "revision": "sdk-r0",
+            "archive_sha256": older["archive_sha256"],
+            "decided_at": older["active_until"] - timedelta(microseconds=1),
+        }
+    )
+    with shared_source(rows, definitions=definitions, combinations=(("A", "B", "C", "D"),)) as (
+        source,
+        request,
+        _,
+        _,
+        _,
+    ):
+        capture = load_interaction_history(source, request)
+        pair = _pair(capture, "B").value
+        assert isinstance(pair, UnavailablePair)
+        assert {reason.code for reason in pair.reasons} == {"enrollment_timing_unavailable"}
+        (joint,) = capture.combinations
+        assert not joint.cells
+        assert {reason.code for reason in joint.reasons} == {"enrollment_timing_unavailable"}
+        assert isinstance(_pair(capture, "C").value, CapturedAssignmentPair)
+        assert isinstance(_pair(capture, "D").value, CapturedAssignmentPair)
+
+
+def test_unsupported_retention_feed_does_not_block_public_mean_interactions(shared_source):
+    from increment.overlap import prepare_interactions
+
+    rows = _records()
+    rows["retention_events"] = copy.deepcopy(rows["events"])
+    definitions = _definitions()
+    definitions["fact_sources"].append(
+        {
+            "name": "retention_feed",
+            "sql": "SELECT * FROM main.retention_events",
+            "timestamp_column": "ts",
+            "entities": ["account"],
+            "facts": [{"name": "return_visit"}],
+        }
+    )
+    definitions["metrics"].append(
+        {
+            "name": "retained",
+            "type": "retention",
+            "entity": "account",
+            "fact": "return_visit",
+            "threshold_days": [1, 3],
+        }
+    )
+    definitions["experiments"][0]["plan"]["secondaries"].append("retained")
+    with shared_source(rows, definitions=definitions) as (source, request, backend, _, path):
+        experiment, reader = from_definitions(
+            path.parent / "definitions.yaml",
+            backend,
+            experiment_name="A",
+            store="none",
+            source_snapshot_evidence=source._session.source_snapshot_evidence,
+        )
+        try:
+            attachment = prepare_interactions(
+                experiment, reader, history=request.history, cutoff=request.cutoff
+            )
+            scan = attachment.value.scan
+            estimates = tuple(
+                row.estimate
+                for row in scan.rows
+                if row.key.metric == "spend"
+                and isinstance(row.key.pair.candidate, ExperimentIdentity)
+                and row.key.pair.candidate.experiment_id == "B"
+            )
+            assert estimates == pytest.approx((4.0, -1.0, -5.0))
+            assert scan.plan.adjustment_size == 72
+        finally:
+            reader.close()

@@ -60,7 +60,7 @@ from increment._source_types import (
     ScalarEvidenceDeclaration,
 )
 from increment._window import NO_DATA_SIGNAL, outcome_band
-from increment.errors import PACKAGE_FRAMES, CodedError, RefusalSpec
+from increment.errors import PACKAGE_FRAMES, CodedError, DefinitionError, RefusalSpec
 from increment.errors import refuse as _refuse
 from increment.errors import warn as _warn_spec
 from increment.estimation._readout_refusals import refuse_observational_quantile
@@ -427,6 +427,7 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
         relations: Mapping[HistoryRole, Table],
         *,
         assignments: Mapping[str, Table],
+        metrics: Sequence[str],
     ) -> Iterator[tuple[_HistorySource, Mapping[HistoryRole, Table], _HistorySession]]:
         from increment.query.interaction_history import _assignment_key
 
@@ -434,12 +435,12 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
         scratch = WarehouseSession(self._con, self._defs, source_snapshot_evidence=snapshot)
         owned = None
         try:
-            metrics = {item.name: item for item in self._defs.metrics}
+            by_name = {item.name: item for item in self._defs.metrics}
             queries = []
-            for name in self._experiment.metric_names:
-                metric = metrics[name]
-                if not isinstance(metric, RatioMetric):
-                    queries.append(_find_fact_source(self._defs, metric.fact)[0].sql)
+            for name in metrics:
+                metric = by_name[name]
+                assert isinstance(metric, (MeanMetric, ConversionMetric))
+                queries.append(_find_fact_source(self._defs, metric.fact)[0].sql)
             exposure = self._exp_lookup_exposures[self._experiment.exposure]
             if exposure.sql is not None:
                 queries.append(exposure.sql)
@@ -538,9 +539,19 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
             raw = resolve(exposure_def.sql)
             if not {"unit_id", "group_id", "ts"}.issubset(raw.columns):
                 return None
-        exposure, keyed = self._unscoped_exposure_events(
-            experiment.exposure, dim_joined=False, source_sql=resolve
-        )
+        try:
+            exposure, keyed = self._unscoped_exposure_events(
+                experiment.exposure, dim_joined=False, source_sql=resolve
+            )
+        except DefinitionError as error:
+            if exposure_def.fact is None or error.code != "definition.fact_source.missing_columns":
+                raise
+            feed, _ = _find_fact_source(self._defs, exposure_def.fact)
+            if error.context["fact_source"] != feed.name:
+                raise
+            return None
+        if not {"unit_id", "group_id", "ts"}.issubset(exposure.columns):
+            return None
         if keyed:
             exposure = self._scope_to_experiment_key(exposure, experiment.name)
         for flt in exposure_def.filters:
