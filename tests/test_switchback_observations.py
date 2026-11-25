@@ -113,7 +113,8 @@ def test_frame_switchback_live_coherence_remains_supported():
     assert live.metadata.coherence == "captured"
 
     assert borrowed_live.metadata is not None
-    assert borrowed_live.metadata.coherence == "captured"
+    assert borrowed_live.metadata.coherence == "live"
+    assert set(borrowed_live.metadata.effective_modes.values()) == {"live"}
 
 
 @pytest.mark.parametrize("discard", ["washout", "carryover"])

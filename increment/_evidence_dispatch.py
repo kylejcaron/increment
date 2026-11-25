@@ -213,7 +213,6 @@ class ContrastEvidenceOperation:
         execution_context: EvidenceExecutionContext | None = None,
     ) -> ContrastResults:
         handler = ContrastHandler()
-        route_coherence = coherence if is_warehouse_switchback_capture(source) else "captured"
         handler.preflight(source, request)
         from increment._evidence_scopes import (
             switchback_scope_provider,
@@ -226,13 +225,9 @@ class ContrastEvidenceOperation:
 
             stats_requests = tuple(ContrastStatsRequest(metric) for metric in request.metrics)
             validate_switchback_requests(source, stats_requests, execution_context)
-            return handler.run(
-                source,
-                request,
-                execution_context=execution_context,
-                coherence=route_coherence,
-            )
+            return handler.run(source, request, execution_context=execution_context)
 
+        route_coherence = coherence if is_warehouse_switchback_capture(source) else "captured"
         from uuid import uuid4
 
         from increment.kernel.context import EvidenceExecutionContext
