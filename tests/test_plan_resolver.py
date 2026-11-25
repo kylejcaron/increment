@@ -1091,3 +1091,16 @@ def test_relative_prior_refuses_absolute_procedure_before_execution(learned):
         )
     assert raised.value.code == "plan.metric_priors_relative"
     assert raised.value.context == {"metric": "rev", "prior": "RelativeLiftPrior"}
+
+
+def test_relative_prior_for_every_metric_refuses_absolute_procedure_before_execution():
+    from increment.estimators import RelativeLiftPrior
+
+    with pytest.raises(UnsupportedRequestError) as raised:
+        compile_decision_plan(
+            None,
+            [_mean("rev", margin_abs=1.0, preferred_direction="increase")],
+            prior=RelativeLiftPrior(distribution=Normal(mu=0.0, sigma=0.1)),
+        )
+    assert raised.value.code == "plan.metric_priors_relative"
+    assert raised.value.context == {"metric": "rev", "prior": "RelativeLiftPrior"}
