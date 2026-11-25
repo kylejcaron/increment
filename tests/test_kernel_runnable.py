@@ -556,11 +556,15 @@ def test_learned_prior_for_another_destination_refuses_before_reads(build, code,
     assert (error.code, dict(error.context)) == (code, context)
 
 
-def test_learned_prior_declared_for_this_experiment_passes_preflight():
+def test_learned_prior_bound_to_this_experiment_refuses_the_report_before_reads():
+    """Binding passes; reports do not compute the learned posterior, so nothing is read."""
     experiment, reader = _checkout()
     with reader:
-        refusals = runnable(experiment, "value")["randomized.unadjusted"].static_refusals
-    assert refusals == ()
+        error = _refused_before_reads(experiment, reader)
+    assert (error.code, dict(error.context)) == (
+        "estimation.priors.historical_report_unavailable",
+        {"metric": "value"},
+    )
 
 
 @pytest.mark.parametrize(
@@ -579,7 +583,7 @@ def test_learned_prior_declared_for_this_experiment_passes_preflight():
 def test_learned_prior_on_a_subgroup_or_day_view_refuses_before_reads(shape, view, scope):
     experiment, reader = _checkout(shape=shape)
     with reader:
-        error = _refused_before_reads(experiment.with_views(view), reader)
+        error = _refused_before_reads(replace(experiment, views=(view,)), reader)
     assert (error.code, dict(error.context)) == (
         "plan.learned_prior.scope",
         {"metric": "value", "scope": scope},
@@ -667,7 +671,9 @@ def test_learned_prior_on_the_triggered_population_refuses_before_reads():
     payload["experiments"][0]["trigger"] = "saw_surface"
     con = ds.duckdb_connection(ds.event_rows(n_per_arm=12))
     experiment, reader = make_binding(con, Definitions.model_validate(payload), experiment="exp")
-    triggered = experiment.with_views(View(view="run", grain="total", population="triggered"))
+    triggered = replace(
+        experiment, views=(View(view="run", grain="total", population="triggered"),)
+    )
     with reader:
         preflight = runnable(triggered, "revenue")["randomized.unadjusted"].static_refusals
         with _reads_fail(), pytest.raises(CodedError) as executed:
