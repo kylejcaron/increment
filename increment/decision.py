@@ -142,7 +142,11 @@ from increment.semantics.models import (
     resolve_null_and_alternative,
 )
 from increment.semantics.sequential import SequentialCompliancePolicy
-from increment.semantics.unit_cycle import UnitCycleReference, _copy_references
+from increment.semantics.unit_cycle import (
+    UnitCycleReference,
+    UnitCycleTApproximation,
+    _copy_references,
+)
 
 if TYPE_CHECKING:
     from ibis.backends.sql import SQLBackend
@@ -602,6 +606,12 @@ AnalysisState = ArmAnalysisState | ContrastAnalysisState
 
 
 HypothesisKey = ArmHypothesisKey | SegmentHypothesisKey | ContrastHypothesisKey
+
+
+def _independent_unit_cycle_references(
+    metrics: Sequence[Metric],
+) -> Mapping[str, UnitCycleReference]:
+    return {metric.name: UnitCycleTApproximation() for metric in metrics if metric.type != "ratio"}
 
 
 def compile_contrast_procedures(
