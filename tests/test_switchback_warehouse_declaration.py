@@ -2690,3 +2690,20 @@ def test_warehouse_switchback_refuses_off_schedule_observations(bad_observation,
     finally:
         warehouse_reader.close()
         con.disconnect()
+
+
+def test_direct_warehouse_contrast_refusal_points_to_supported_run_route(tmp_path):
+    ibis = pytest.importorskip("ibis")
+    con = ibis.duckdb.connect()
+    _, reader = _bind(tmp_path, con, _switchback())
+    try:
+        metric = reader._source.context.metrics[0]
+        with pytest.raises(CodedError) as raised:
+            reader._source.contrast_stats(metric)
+        assert raised.value.context["route"] == (
+            "run the from_definitions experiment with its configured reader; "
+            "warehouse switchback contrasts are supported"
+        )
+    finally:
+        reader.close()
+        con.disconnect()

@@ -933,7 +933,10 @@ class SwitchbackWarehouseSource:
             constructor=type(self).__name__,
             requested="switchback contrast statistics",
             offered=(),
-            route="use from_switchback_frame with a consistent extract until warehouse contrast support is available",
+            route=(
+                "run the from_definitions experiment with its configured reader; "
+                "warehouse switchback contrasts are supported"
+            ),
             request=metric.name,
         )
 
