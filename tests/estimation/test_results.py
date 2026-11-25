@@ -2423,3 +2423,30 @@ def test_learned_row_reuses_its_report_posterior_and_never_saves_or_compares_it(
         assert _learned_answers(restored) == answers
         assert builds[0] == 1
         assert pickle.dumps(restored) == unbuilt
+
+
+def test_a_repeated_question_on_a_learned_row_is_not_integrated_again():
+    """The second identical query returns the first answer without asking the posterior."""
+    from tests._learned_prior import frame_report, learned_prior, outcome_frame, value_metrics
+
+    row = frame_report(outcome_frame(), value_metrics(learned_prior()))["value"]
+    from increment.estimation.priors import LiftPosterior
+    from increment.estimation.results import HistoricalRelativePosterior
+
+    posterior = row._posterior()
+    assert isinstance(posterior, HistoricalRelativePosterior)
+    first = posterior.quantile(0.3)
+    built = posterior._built
+    assert built is not None
+    asked = [0]
+
+    class Counting:
+        def quantile(self, probability: float) -> float:
+            asked[0] += 1
+            return built.quantile(probability)
+
+    posterior._built = cast("LiftPosterior", Counting())
+    assert posterior.quantile(0.3) == first
+    assert asked[0] == 0
+    posterior.quantile(0.31)
+    assert asked[0] == 1

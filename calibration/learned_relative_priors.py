@@ -1229,9 +1229,11 @@ _TARGETS = (("timing-narrow", 0.07, 0.025), ("timing-second", -0.12, 0.035))
 _ARM_UNITS = 200
 _LEVEL = 0.90
 _WARM_CEILINGS = {3: 2.0, 30: 3.0, 150: 5.0}
-# Queries the live batch asks of a row's posterior; the median and interval are the
-# row's own reported answers.
+# The protocol's live batch, every query asked of the row's posterior.
 _LIVE_QUERIES = (
+    lambda posterior: posterior.quantile(0.5),
+    lambda posterior: posterior.quantile((1 - _LEVEL) / 2),
+    lambda posterior: posterior.isf((1 - _LEVEL) / 2),
     lambda posterior: posterior.cdf(0.0),
     lambda posterior: posterior.survival(0.0),
     lambda posterior: posterior.quantile(0.01),
@@ -1303,8 +1305,8 @@ def _likelihood(row) -> tuple[float, float]:
 
 
 def _live_queries(row) -> tuple[float, ...]:
-    posterior = (row.posterior_estimate, row.posterior_lb, row.posterior_ub)
-    return posterior + tuple(query(row._posterior()) for query in _LIVE_QUERIES)
+    posterior = row._posterior()
+    return tuple(query(posterior) for query in _LIVE_QUERIES)
 
 
 def _timed_live(declarations: Sequence[dict]) -> dict:

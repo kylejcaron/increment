@@ -977,19 +977,27 @@ class HistoricalRelativePosterior:
     """Learned-prior posterior of a fractional lift, built from its declaration and
     measurement on the first query and kept for later queries on this object.
 
-    An arithmetic failure in the numerical kernels is reported as the coded numerical
-    refusal, like every other unresolved query.
+    Answers are kept per query (at most ``_ANSWERS`` of them), so repeating a question on
+    the same row does not integrate again. An arithmetic failure in the numerical kernels
+    is reported as the coded numerical refusal, like every other unresolved query.
     """
 
-    __slots__ = ("_built", "_declaration", "_point", "_se")
+    __slots__ = ("_answers", "_built", "_declaration", "_point", "_se")
+    _ANSWERS = 256
 
     def __init__(self, declaration: RelativeHistoricalSpec, point: float, se: float) -> None:
         self._declaration = declaration
         self._point = point
         self._se = se
         self._built: LiftPosterior | None = None
+        self._answers: dict[tuple[object, ...], float] = {}
 
-    def _call[T](self, operation: str, query: Callable[[LiftPosterior], T]) -> T:
+    def _call(
+        self, operation: str, key: tuple[object, ...], query: Callable[[LiftPosterior], float]
+    ) -> float:
+        cached = self._answers.get((operation, *key))
+        if cached is not None:
+            return cached
         try:
             if self._built is None:
                 history = self._declaration.history
@@ -1001,7 +1009,7 @@ class HistoricalRelativePosterior:
                     point=self._point,
                     se=self._se,
                 )
-            return query(self._built)
+            answer = query(self._built)
         except ArithmeticError:
             _unavailable(
                 operation,
@@ -1011,33 +1019,45 @@ class HistoricalRelativePosterior:
                 likelihood_point=self._point,
                 likelihood_se=self._se,
             )
+        if len(self._answers) >= self._ANSWERS:
+            del self._answers[next(iter(self._answers))]
+        self._answers[(operation, *key)] = answer
+        return answer
 
     def cdf(self, value: float) -> float:
-        return self._call("cdf", lambda posterior: posterior.cdf(value))
+        return self._call("cdf", (value,), lambda posterior: posterior.cdf(value))
 
     def survival(self, value: float) -> float:
-        return self._call("survival", lambda posterior: posterior.survival(value))
+        return self._call("survival", (value,), lambda posterior: posterior.survival(value))
 
     def quantile(self, probability: float) -> float:
-        return self._call("quantile", lambda posterior: posterior.quantile(probability))
+        return self._call(
+            "quantile", (probability,), lambda posterior: posterior.quantile(probability)
+        )
 
     def isf(self, tail_probability: float) -> float:
-        return self._call("isf", lambda posterior: posterior.isf(tail_probability))
+        return self._call(
+            "isf", (tail_probability,), lambda posterior: posterior.isf(tail_probability)
+        )
 
     def probability_between(self, lower: float, upper: float) -> float:
         return self._call(
-            "probability_between", lambda posterior: posterior.probability_between(lower, upper)
+            "probability_between",
+            (lower, upper),
+            lambda posterior: posterior.probability_between(lower, upper),
         )
 
     def expected_negative_part(self, *, scale: Literal["linear", "log"]) -> float:
         return self._call(
             "expected_negative_part",
+            (scale,),
             lambda posterior: posterior.expected_negative_part(scale=scale),
         )
 
     def expected_positive_part(self, *, scale: Literal["linear", "log"]) -> float:
         return self._call(
             "expected_positive_part",
+            (scale,),
             lambda posterior: posterior.expected_positive_part(scale=scale),
         )
 
