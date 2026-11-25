@@ -1032,6 +1032,63 @@ def default_unit_cycle_references(
     }
 
 
+def reduce_switchback_period_summaries(
+    specs: Sequence[MetricSpec],
+    sequence: Any,
+    assignment: SwitchbackAssignment,
+    summaries: _RetainedPeriodSummaries,
+    keys: tuple[str, str, str],
+    metadata: dict[str, Any],
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Dispatch retained period summaries through the shared switchback reducers."""
+    if not specs:
+        return {}, {}
+    if all(spec.type == "ratio" for spec in specs):
+        treated = (np.asarray(summaries.arms) == summaries.treatment_group).reshape(
+            len(summaries.units), len(summaries.cycles), summaries.periods_per_cycle
+        )
+        columns = dict.fromkeys(
+            column
+            for spec in specs
+            for column in (spec.y_column, spec.denominator)
+            if column is not None
+        )
+        stats = reduce_joint_metrics(
+            specs,
+            assignment=assignment,
+            totals={column: np.asarray(summaries.values[column]) for column in columns},
+            treated=treated,
+            forecast_columns={},
+            forecast_frame=None,
+            keys=keys,
+            units=summaries.units,
+            cycles=summaries.cycles,
+            metadata=metadata,
+            reject=_reject_metric,
+        )
+        return stats, {}
+    if isinstance(sequence, FixedCountOrder):
+        return _fixed_count_stats(assignment, specs, summaries), {}
+    if sequence.independence_unit == "shared_block":
+        return _build_shared_stats(
+            summaries,
+            specs=specs,
+            probability_ct=sequence.probability_ct,
+            randomization_law=sequence.scheme,
+            independence_grain=sequence.independence_unit,
+            reject_numeric=_reject_numeric,
+        )
+    return _build_stats(
+        summaries,
+        specs=specs,
+        probability_ct=sequence.probability_ct,
+        randomization_law=sequence.scheme,
+        independence_grain=sequence.independence_unit,
+        reject_numeric=_reject_numeric,
+        reject_units=_reject_units,
+    )
+
+
 def _finite_period_total(
     summaries: _RetainedPeriodSummaries,
     metric: str,
@@ -1909,34 +1966,19 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
         if summaries is not None
         else ({}, None)
     )
-    if not ordinary:
-        scalar_stats: dict[str, ContrastStats] = {}
-        planning: dict[str, _PlanningMoments | None] = {}
-    elif sequence.scheme == "fixed_count":
+    if ordinary:
         assert summaries is not None
-        scalar_stats = _fixed_count_stats(assignment, ordinary, summaries)
-        planning = {}
-    elif sequence.scheme == "shared_schedule":
-        assert summaries is not None
-        scalar_stats, planning = _build_shared_stats(
+        scalar_stats, planning = reduce_switchback_period_summaries(
+            ordinary,
+            sequence,
+            assignment,
             summaries,
-            specs=ordinary,
-            probability_ct=sequence.probability_ct,
-            randomization_law=sequence.scheme,
-            independence_grain=sequence.independence_unit,
-            reject_numeric=_reject_numeric,
+            (unit, cycle, period),
+            {},
         )
     else:
-        assert summaries is not None
-        scalar_stats, planning = _build_stats(
-            summaries,
-            specs=ordinary,
-            probability_ct=sequence.probability_ct,
-            randomization_law=sequence.scheme,
-            independence_grain=sequence.independence_unit,
-            reject_numeric=_reject_numeric,
-            reject_units=_reject_units,
-        )
+        scalar_stats: dict[str, ContrastStats] = {}
+        planning: dict[str, _PlanningMoments | None] = {}
 
     scheduled_periods = len(units) * len(cycles) * assignment.periods_per_cycle
     diagnostics = SwitchbackAssignmentDiagnostic(

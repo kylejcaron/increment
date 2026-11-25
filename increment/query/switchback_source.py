@@ -33,16 +33,10 @@ from increment.switchback import (
     SwitchbackAssignmentDiagnostic,
     _admit_fixed_count,
     _admit_paired_schedule,
-    _build_shared_stats,
-    _build_stats,
-    _fixed_count_stats,
     _reduce_switchback_assignment_schedule,
-    _reject_metric,
-    _reject_numeric,
-    _reject_units,
     _RetainedPeriodSummaries,
     _validate_period_summary_schedule,
-    reduce_joint_metrics,
+    reduce_switchback_period_summaries,
 )
 
 
@@ -318,9 +312,10 @@ class SwitchbackWarehouseSource:
         summaries, spec = self._transfer_period_summaries(
             metric, expected_keys, observed, measure_columns, ratio_columns, schedule_values
         )
-        return self._reduce_period_summaries(
-            metric, sequence, assignment, summaries, spec, (unit, cycle, period), design_metadata
+        stats, _ = reduce_switchback_period_summaries(
+            (spec,), sequence, assignment, summaries, (unit, cycle, period), design_metadata
         )
+        return stats[metric.name]
 
     def _validate_observations(
         self,
@@ -575,61 +570,6 @@ class SwitchbackWarehouseSource:
             value_column=None if ratio else measure_columns[0],
         )
         return summaries, spec
-
-    def _reduce_period_summaries(
-        self,
-        metric: Metric,
-        sequence: Any,
-        assignment: Any,
-        summaries: _RetainedPeriodSummaries,
-        spec: MetricSpec,
-        keys: tuple[str, str, str],
-        metadata: dict[str, Any],
-    ) -> Any:
-        if spec.type == "ratio":
-            assert spec.denominator is not None
-            treated = (np.asarray(summaries.arms) == summaries.treatment_group).reshape(
-                len(summaries.units), len(summaries.cycles), summaries.periods_per_cycle
-            )
-            stats = reduce_joint_metrics(
-                (spec,),
-                assignment=assignment,
-                totals={
-                    spec.y_column: np.asarray(summaries.values[spec.y_column]),
-                    spec.denominator: np.asarray(summaries.values[spec.denominator]),
-                },
-                treated=treated,
-                forecast_columns={},
-                forecast_frame=None,
-                keys=keys,
-                units=summaries.units,
-                cycles=summaries.cycles,
-                metadata=metadata,
-                reject=_reject_metric,
-            )
-            return stats[metric.name]
-        if isinstance(sequence, FixedCountOrder):
-            return _fixed_count_stats(assignment, (spec,), summaries)[metric.name]
-        if sequence.independence_unit == "shared_block":
-            stats, _ = _build_shared_stats(
-                summaries,
-                specs=(spec,),
-                probability_ct=sequence.probability_ct,
-                randomization_law=sequence.scheme,
-                independence_grain=sequence.independence_unit,
-                reject_numeric=_reject_numeric,
-            )
-        else:
-            stats, _ = _build_stats(
-                summaries,
-                specs=(spec,),
-                probability_ct=sequence.probability_ct,
-                randomization_law=sequence.scheme,
-                independence_grain=sequence.independence_unit,
-                reject_numeric=_reject_numeric,
-                reject_units=_reject_units,
-            )
-        return stats[metric.name]
 
     def _validate_schedule(
         self, roster: Any, schedule: Any, unit: str, cycle: str, period: str, group: str
