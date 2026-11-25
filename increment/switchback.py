@@ -110,6 +110,7 @@ if TYPE_CHECKING:
     from increment._metric_specs import MetricsArg, MetricSpec
     from increment._source_types import EvidenceCapabilities
     from increment.power.switchback import SwitchbackBaseline
+    from increment.semantics.assignment import AssignmentSequence
     from increment.semantics.models import AnalysisPlan, Metric
 
 
@@ -1026,7 +1027,7 @@ def _validated_unit_cycle_references(
 
 
 def default_unit_cycle_references(
-    metrics: Sequence[Any], sequence: Any
+    metrics: Sequence[Metric | MetricSpec], sequence: AssignmentSequence
 ) -> Mapping[str, UnitCycleReference]:
     """Return the default t-approximation for eligible unit-cycle metrics."""
     if sequence.independence_unit != "unit_cycle":
