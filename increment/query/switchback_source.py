@@ -123,24 +123,9 @@ class SwitchbackWarehouseSource:
     def prepare_schedule_for_relations(self, relations: tuple[Any, Any, Any]) -> tuple[Any, ...]:
         """Validate assignment evidence once for a pinned relation scope."""
         roster, schedule, _observations = relations
-        columns = self._declaration.columns
-        unit = "unit" if columns is None else columns.unit
-        cycle = "cycle" if columns is None else columns.cycle
-        period = "period" if columns is None else columns.period
-        group = "group" if columns is None else columns.group
-        for relation, required, field in (
-            (roster, (unit,), "roster"),
-            (schedule, (unit, cycle, period, group), "schedule"),
-        ):
-            missing = tuple(name for name in required if name not in relation.columns)
-            if missing:
-                refuse(
-                    SWITCHBACK_COLUMNS,
-                    message=f"switchback {field} relation is missing columns {missing!r}",
-                    field=field,
-                    missing=missing,
-                    reason="missing_columns",
-                )
+        unit, cycle, period, _step, group = self._role_columns()
+        self._require_relation_columns(roster, (unit,), "roster")
+        self._require_relation_columns(schedule, (unit, cycle, period, group), "schedule")
         return self._validate_schedule(
             roster.select(unit),
             schedule.select(unit, cycle, period, group),
@@ -159,6 +144,18 @@ class SwitchbackWarehouseSource:
             "step" if columns is None else columns.step,
             "group" if columns is None else columns.group,
         )
+
+    @staticmethod
+    def _require_relation_columns(relation: Any, required: tuple[str, ...], field: str) -> None:
+        missing = tuple(name for name in required if name not in relation.columns)
+        if missing:
+            refuse(
+                SWITCHBACK_COLUMNS,
+                message=f"switchback {field} relation is missing columns {missing!r}",
+                field=field,
+                missing=missing,
+                reason="missing_columns",
+            )
 
     def contrast_stats_for_relations(
         self,
@@ -181,15 +178,7 @@ class SwitchbackWarehouseSource:
             (schedule, (unit, cycle, period, group), "schedule"),
             (observations, (unit, cycle, period, step, *measure_columns), "observations"),
         ):
-            missing = tuple(name for name in required if name not in relation.columns)
-            if missing:
-                refuse(
-                    SWITCHBACK_COLUMNS,
-                    message=f"switchback {field} relation is missing columns {missing!r}",
-                    field=field,
-                    missing=missing,
-                    reason="missing_columns",
-                )
+            self._require_relation_columns(relation, required, field)
         for fact in measure_columns:
             fact_type = observations[fact].type()
             if fact_type.is_floating():
@@ -860,48 +849,27 @@ class SwitchbackWarehouseSource:
     def pin_sources(self, metrics: tuple[Metric, ...] = ()) -> tuple[Any, tuple[Any, Any, Any]]:
         """Capture only the roles and outcome columns needed by this run."""
         relations = self.resolve_relations()
-        columns = self._declaration.columns
-        unit = "unit" if columns is None else columns.unit
-        cycle = "cycle" if columns is None else columns.cycle
-        period = "period" if columns is None else columns.period
-        step = "step" if columns is None else columns.step
-        group = "group" if columns is None else columns.group
-        if not metrics:
-            pinned = self._session.pin_sources(
-                (),
-                extra_relations=dict(zip(self._RELATION_KEYS, relations, strict=True)),
-            )
-            try:
-                return pinned, tuple(pinned.source_sql(key) for key in self._RELATION_KEYS)
-            except BaseException:
-                pinned.drop_materialized()
-                raise
-        role_columns = ((unit,), (unit, cycle, period, group), (unit, cycle, period, step))
-        fact_columns = tuple(
-            dict.fromkeys(
-                fact
-                for metric in metrics
-                for fact in (
-                    (metric.numerator.fact, metric.denominator.fact)
-                    if metric.type == "ratio"
-                    else (metric.fact,)
+        unit, cycle, period, step, group = self._role_columns()
+        projected = list(relations)
+        if metrics:
+            role_columns = ((unit,), (unit, cycle, period, group), (unit, cycle, period, step))
+            fact_columns = tuple(
+                dict.fromkeys(
+                    fact
+                    for metric in metrics
+                    for fact in (
+                        (metric.numerator.fact, metric.denominator.fact)
+                        if metric.type == "ratio"
+                        else (metric.fact,)
+                    )
                 )
             )
-        )
-        projected: list[Any] = []
-        relation_names = ("roster", "schedule", "observations")
-        for index, (relation, roles) in enumerate(zip(relations, role_columns, strict=True)):
-            required = roles + (fact_columns if index == 2 else ())
-            missing = tuple(name for name in required if name not in relation.columns)
-            if missing:
-                refuse(
-                    SWITCHBACK_COLUMNS,
-                    message=f"switchback {relation_names[index]} relation is missing columns {missing!r}",
-                    field=relation_names[index],
-                    missing=missing,
-                    reason="missing_columns",
-                )
-            projected.append(relation.select(*required))
+            projected = []
+            for index, (relation, roles) in enumerate(zip(relations, role_columns, strict=True)):
+                required = roles + (fact_columns if index == 2 else ())
+                field = ("roster", "schedule", "observations")[index]
+                self._require_relation_columns(relation, required, field)
+                projected.append(relation.select(*required))
         pinned = self._session.pin_sources(
             (),
             extra_relations=dict(zip(self._RELATION_KEYS, projected, strict=True)),
