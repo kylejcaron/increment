@@ -19,7 +19,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, fields, replace
 from functools import cache
 from html import escape as escape_html
-from typing import TYPE_CHECKING, Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple, cast
 
 from increment._display import (
     _readout_interval,
@@ -607,6 +607,49 @@ def estimates_to_readout(
 # Tables - coeftable readout table
 
 
+class _TrendIdentity(NamedTuple):
+    """The full identity a trend row must match on a headline row."""
+
+    metric: object
+    arm: object
+    method: object
+    estimand: object
+    value_scale: object
+    population: object
+    source: object
+    dimension: object
+    segment: object
+
+
+def _identity_keys(frame: Any, *, method_default: object = None) -> list[_TrendIdentity]:
+    """Each row's full identity, with segment values as ``_literal_segments`` leaves them.
+
+    A missing value is ``None``. An absent optional column takes its readout
+    default; an absent ``method`` takes the only headline method when there is one.
+    """
+
+    def values(name: str, *, absent: object = None, default: object = None) -> list[object]:
+        if name not in frame.columns:
+            return [absent] * len(frame)
+        return [default if _is_missing(value) else value for value in frame[name].to_list()]
+
+    return [
+        _TrendIdentity(*row)
+        for row in zip(
+            values("metric"),
+            values("group_id"),
+            values("method", absent=method_default),
+            values("estimand", absent="itt", default="itt"),
+            values("value_scale", absent="relative", default="relative"),
+            values("analysis_population", absent="assigned", default="assigned"),
+            values("source"),
+            values("dimension"),
+            values("segment"),
+            strict=True,
+        )
+    ]
+
+
 def _resolve_trend_frame(
     trend: Any,
     *,
@@ -614,11 +657,12 @@ def _resolve_trend_frame(
     nest_column: str,
     split_column: str,
     split_columns: str | None,
-    identity_labels: dict[tuple[object, ...], str],
+    identity_labels: dict[_TrendIdentity, str],
 ) -> Any:
-    """Align trend metric/nest/split keys with the resolved headline identities.
+    """Keep trend rows whose full identity matches a headline row, labelled with it.
     Reject missing keys, all-null dates, mixed date bases and repeated
-    identities at one date; layout requirements match ``readout_table``.
+    identities at one date, checked over every trend row; layout requirements
+    match ``readout_table``.
     """
     import narwhals as nw
 
@@ -677,49 +721,16 @@ def _resolve_trend_frame(
         )
     if nest_column == "segment":
         frame = _literal_segments(frame)
+    methods = {key.method for key in identity_labels if key.method is not None}
+    method_default = next(iter(methods)) if len(methods) == 1 else None
+    identity = _identity_keys(frame, method_default=method_default)
 
-    metrics = frame["metric"].to_list()
-    estimands = (
-        frame["estimand"].to_list() if "estimand" in frame.columns else ["itt"] * len(metrics)
-    )
-    relabeled = [
-        f"{metric} ({estimand})" if isinstance(estimand, str) and estimand != "itt" else metric
-        for metric, estimand in zip(metrics, estimands, strict=True)
+    base_labels = [
+        f"{key.metric} ({key.estimand})" if key.estimand != "itt" else str(key.metric)
+        for key in identity
     ]
-    scales = (
-        frame["value_scale"].to_list()
-        if "value_scale" in frame.columns
-        else ["relative"] * len(metrics)
-    )
-    nests = frame[nest_column].to_list()
-    splits = frame[split_column].to_list() if split_columns is not None else [None] * len(metrics)
-    populations = (
-        frame["analysis_population"].to_list()
-        if "analysis_population" in frame.columns
-        else ["assigned"] * len(metrics)
-    )
     labels = [
-        identity_labels.get(
-            (
-                metric,
-                estimand,
-                "relative" if _is_missing(scale) else scale,
-                nest,
-                split,
-                "assigned" if _is_missing(population) else population,
-            ),
-            base_label,
-        )
-        for metric, estimand, scale, nest, split, population, base_label in zip(
-            metrics,
-            estimands,
-            scales,
-            nests,
-            splits,
-            populations,
-            relabeled,
-            strict=True,
-        )
+        identity_labels.get(key, base) for key, base in zip(identity, base_labels, strict=True)
     ]
     frame = frame.with_columns(
         nw.new_series("metric", labels, backend=nw.get_native_namespace(frame))
@@ -745,7 +756,13 @@ def _resolve_trend_frame(
             key_columns=key_columns,
         )
 
-    return frame
+    matched = nw.new_series(
+        "matched",
+        [key in identity_labels for key in identity],
+        dtype=nw.Boolean,
+        backend=nw.get_native_namespace(frame),
+    )
+    return frame.filter(matched)
 
 
 # Rendered decision / metadata columns
@@ -1547,7 +1564,7 @@ def _readout_labels(
     nest_column: str,
     split_column: str,
     split_columns: str | None,
-) -> tuple[list[Any], list[Any], dict[tuple[object, ...], str]]:
+) -> tuple[list[Any], list[Any], dict[_TrendIdentity, str]]:
     """Resolve visible row labels and the equivalent trend identity mapping."""
     metrics = frame["metric"].to_list()
     estimands = (
@@ -1642,26 +1659,9 @@ def _readout_labels(
             if len(set(final_keys)) != len(final_keys):
                 _raise("tables.readout_table_duplicate")
 
-    identity_labels: dict[tuple[object, ...], str] = {
-        (
-            metric,
-            estimand,
-            "relative" if _is_missing(scale) else scale,
-            nest,
-            split,
-            "assigned" if _is_missing(population) else population,
-        ): label
-        for metric, estimand, scale, nest, split, population, label in zip(
-            metrics,
-            estimands,
-            scales,
-            nests,
-            splits,
-            populations,
-            labels,
-            strict=True,
-        )
-    }
+    identity_labels: dict[_TrendIdentity, str] = dict(
+        zip(_identity_keys(frame), labels, strict=True)
+    )
     return labels, scales, identity_labels
 
 
@@ -2132,9 +2132,12 @@ def readout_table[V](
 
     ``trend`` adds a per-day sparkline: a native frame, or a raw
     estimate sequence, converted via ``to_frame`` and renamed to the
-    main table's ``segment`` column. A metric absent from ``trend``
-    renders a blank cell rather than raising; ``None`` (default) omits
-    it.
+    main table's ``segment`` column. A headline row draws only trend rows
+    whose metric, arm, method, estimand, value scale, analysis population,
+    source, dimension and segment all match it; a row without such rows
+    renders a blank cell, and trend rows matching no headline row are not
+    drawn. A trend without a ``method`` column takes the headline's method
+    when there is only one. ``None`` (default) omits it.
 
     Raises ``ValueError`` if ``nest_by="segment"`` and ``data`` has more
     than one method; if visible row keys collide without distinct
