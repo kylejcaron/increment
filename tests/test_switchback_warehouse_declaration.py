@@ -1774,7 +1774,7 @@ def test_missing_response_is_metric_local_against_frame_route(  # noqa: PLR0915
             "store": store,
             "cycle": cycle,
             "period": period,
-            "step": 0,
+            "step": step,
             "arm": ("control", "treatment")[period]
             if cycle == 0
             else ("treatment", "control")[period],
@@ -1785,6 +1785,7 @@ def test_missing_response_is_metric_local_against_frame_route(  # noqa: PLR0915
         for store in ("a", "b")
         for cycle in range(2)
         for period in range(2)
+        for step in range(2)
     ]
     observed_rows = [
         row for row in rows if (row["store"], row["cycle"], row["period"]) != ("a", 0, 0)
@@ -1793,7 +1794,7 @@ def test_missing_response_is_metric_local_against_frame_route(  # noqa: PLR0915
         complete_event_metrics=["sessions"],
         assignment={
             "sequence": {"scheme": "shared_schedule", "probability_ct": 0.5},
-            "window": {"washout_steps": 0, "observation_steps": 1},
+            "window": {"washout_steps": 0, "observation_steps": 2},
         },
         columns={
             "unit": "store",
@@ -1826,7 +1827,7 @@ def test_missing_response_is_metric_local_against_frame_route(  # noqa: PLR0915
         "(store VARCHAR, cycle INTEGER, period INTEGER, step INTEGER, purchase BIGINT, session BIGINT, returns BIGINT)"
     )
     observation_values = ", ".join(
-        f"('{row['store']}', {row['cycle']}, {row['period']}, 0, "
+        f"('{row['store']}', {row['cycle']}, {row['period']}, {row['step']}, "
         f"{'NULL' if row['purchase'] is None else row['purchase']}, "
         f"{row['session']}, NULL)"
         for row in observed_rows
@@ -1837,8 +1838,8 @@ def test_missing_response_is_metric_local_against_frame_route(  # noqa: PLR0915
         "(store VARCHAR, cycle INTEGER, period INTEGER, step INTEGER, purchase BIGINT, session BIGINT, returns BIGINT)"
     )
     null_values = ", ".join(
-        f"('{row['store']}', {row['cycle']}, {row['period']}, 0, "
-        f"{row['purchase']}, {row['session']}, NULL)"
+        f"('{row['store']}', {row['cycle']}, {row['period']}, {row['step']}, "
+        f"{'NULL' if row['purchase'] is None else row['purchase']}, {row['session']}, NULL)"
         for row in rows
     )
     con.raw_sql(f"INSERT INTO analytics.null_outcomes VALUES {null_values}")
@@ -1857,7 +1858,7 @@ def test_missing_response_is_metric_local_against_frame_route(  # noqa: PLR0915
         primary=["orders", "sessions", "returns"],
     )
     schedule = SwitchbackObservationSchedule(
-        assignments=pl.DataFrame(rows),
+        assignments=pl.DataFrame(rows).unique(subset=["store", "cycle", "period"]),
         units=("a", "b"),
         cycles=2,
         complete_event_metrics=("sessions",),
@@ -1869,7 +1870,7 @@ def test_missing_response_is_metric_local_against_frame_route(  # noqa: PLR0915
     )
     frame_assignment = SwitchbackAssignment(
         sequence=SharedScheduleOrder(probability_ct=0.5),
-        window=SwitchbackWindow(washout_steps=0, observation_steps=1),
+        window=SwitchbackWindow(washout_steps=0, observation_steps=2),
     )
     identification = Randomized(
         control_group="control", allocation={"control": 0.5, "treatment": 0.5}
@@ -1929,7 +1930,7 @@ def test_missing_response_is_metric_local_against_frame_route(  # noqa: PLR0915
             warehouse_null_status.context["missing_count"]
             == frame_null_status.context["missing_count"]
         )
-        assert warehouse_status.context["missing_count"] == 1
+        assert warehouse_status.context["missing_count"] == 4
         zero_summary = frame_zero_cells["sessions"].summary
         assert zero_summary is not None
         assert warehouse_summary.point == pytest.approx(zero_summary.point)
