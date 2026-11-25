@@ -1,0 +1,35 @@
+"""Canonical refusal specifications shared by dataframe and warehouse switchback routes."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from increment.errors import CapabilityError, InvalidRequestError, RefusalSpec
+
+
+def _render_message(*, message: str, **_: Any) -> str:
+    return message
+
+
+SWITCHBACK_ASSIGNMENT = RefusalSpec(
+    "source.frame.switchback.assignment", InvalidRequestError, _render_message
+)
+SWITCHBACK_METRIC = RefusalSpec("source.frame.switchback.metric", CapabilityError, _render_message)
+SWITCHBACK_COLUMNS = RefusalSpec(
+    "source.frame.switchback.columns", InvalidRequestError, _render_message
+)
+SWITCHBACK_DOMAIN = RefusalSpec(
+    "source.frame.switchback.domain", InvalidRequestError, _render_message
+)
+SWITCHBACK_SCHEDULE = RefusalSpec(
+    "source.frame.switchback.schedule", InvalidRequestError, _render_message
+)
+SWITCHBACK_MISSINGNESS = RefusalSpec(
+    "source.frame.switchback.missingness", InvalidRequestError, _render_message
+)
+SWITCHBACK_NUMERIC = RefusalSpec(
+    "source.frame.switchback.numeric", InvalidRequestError, _render_message
+)
+SWITCHBACK_UNITS = RefusalSpec(
+    "source.frame.switchback.units", InvalidRequestError, _render_message
+)

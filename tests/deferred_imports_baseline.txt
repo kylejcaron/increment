@@ -237,6 +237,7 @@ increment.builders -> increment.query.fact_resolution
 increment.builders -> increment.query.native_source
 increment.builders -> increment.query.session
 increment.builders -> increment.query.source
+increment.builders -> increment.query.switchback_source
 increment.builders -> increment.semantics
 increment.builders -> increment.semantics.design
 increment.builders -> increment.semantics.loader

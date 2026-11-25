@@ -86,7 +86,7 @@ depends_on = ["increment.errors"]
 [[modules]]
 path = "increment.semantics"
 layer = "core"
-depends_on = ["increment._finite_sample_refusals", "increment._immutable", "increment._literals", "increment.winsor", "increment.errors", "increment._canonical", "increment._artifact_identity", "increment._assignment_refusals", "increment._optional"]
+depends_on = ["increment._finite_sample_refusals", "increment._immutable", "increment._literals", "increment._switchback_refusals", "increment.winsor", "increment.errors", "increment._canonical", "increment._artifact_identity", "increment._assignment_refusals", "increment._optional"]
 
 [[modules]]
 path = "increment._canonical"
@@ -206,6 +206,10 @@ layer = "core"
 depends_on = ["increment._assignment_refusals", "increment._source_types", "increment._evidence_types", "increment.errors"]
 [[modules]]
 path = "increment._assignment_refusals"
+layer = "core"
+depends_on = ["increment.errors"]
+[[modules]]
+path = "increment._switchback_refusals"
 layer = "core"
 depends_on = ["increment.errors"]
 [[modules]]
@@ -1204,6 +1208,7 @@ depends_on = [
   "increment._frame_switchback_metrics", "increment._frame_switchback_observations", "increment.power.switchback_profiles",
   "increment.decision", "increment.errors", "increment.power.switchback", "increment.semantics",
   "increment._unit_cycle", "increment._frame_ledger", "increment.estimation.contrast_results", "increment.estimation.contrast",
+  "increment._switchback_refusals",
 ]
 
 [[modules]]
@@ -1237,6 +1242,17 @@ depends_on = []
 path = "increment.query._summary_sql"
 layer = "core"
 depends_on = ["increment._compile_gaps"]
+
+[[modules]]
+path = "increment.query.switchback_source"
+layer = "core"
+depends_on = [
+  "increment._evidence_refusals",
+  "increment._source_types",
+  "increment.errors",
+  "increment.semantics",
+]
+
 
 [[modules]]
 path = "increment.query._workflows"
@@ -2079,6 +2095,7 @@ depends_on = [
   "increment.decision", "increment.errors", "increment.frame",
   "increment.kernel", "increment.kernel.contracts",
   "increment.plan", "increment.query", "increment.semantics",
+  "increment.query.switchback_source",
   "increment.sequential_source", "increment.sources", "increment.switchback",
 ]
 

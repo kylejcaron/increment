@@ -163,7 +163,12 @@ def _bind_definitions(
     from increment.query.native_source import DefinitionsMomentSource
     from increment.query.session import WarehouseSession
     from increment.semantics.loader import load, verify_sql_admission_matches_execution
-    from increment.semantics.models import Experiment as AnalysisExperiment
+    from increment.semantics.models import (
+        Experiment as AnalysisExperiment,
+    )
+    from increment.semantics.models import (
+        SwitchbackDeclaration,
+    )
     from increment.sequential_source import native_observation_mapping
 
     if on_mixed_assignment not in ("error", "warn", "exclude"):
@@ -185,6 +190,40 @@ def _bind_definitions(
     metrics_by_name = {m.name: m for m in defs.metrics}
     metrics = [metrics_by_name[name] for name in experiment.metric_names if name in metrics_by_name]
     design = experiment.resolved_design()
+
+    if isinstance(experiment.design, SwitchbackDeclaration):
+        from increment._study import SwitchbackStudyEnvelope
+        from increment.decision import ContrastContext, compile_contrast_procedures
+        from increment.query.switchback_source import SwitchbackWarehouseSource
+        from increment.semantics.design import Randomized
+
+        procedures = compile_contrast_procedures(experiment.plan, metrics, path="frame")
+        context = ContrastContext(
+            study_id=experiment.name,
+            study=SwitchbackStudyEnvelope(
+                identification=cast(Randomized, design),
+                assignment=experiment.design.assignment,
+            ),
+            metrics=tuple(metrics),
+            procedures=procedures,
+        )
+        session = WarehouseSession(con, defs, source_snapshot_evidence=source_snapshot_evidence)
+        verify_sql_admission_matches_execution(defs, con)
+        session.drop_materialized()
+        source = SwitchbackWarehouseSource(session, experiment.design, context)
+        binding = bind_source(
+            source,
+            design,
+            defs=defs,
+            experiment=experiment,
+            con=con,
+            session=session,
+            experiment_name=experiment_name,
+            backend=backend,
+            store=store,
+            on_mixed_assignment=on_mixed_assignment,
+        )
+        return binding, definitions_digest
     experiment_plan = bind_automatic_sequential_plan(
         experiment.plan,
         metrics,

@@ -40,9 +40,16 @@ from increment._literals import (
     Correction,
     PreferredDirection,
 )
+from increment._switchback_refusals import (
+    SWITCHBACK_ASSIGNMENT,
+    SWITCHBACK_COLUMNS,
+    SWITCHBACK_METRIC,
+    SWITCHBACK_MISSINGNESS,
+)
 from increment.errors import (
     MODEL_FIELD_REFUSALS,
     CodedModel,
+    CodedValidationMixin,
     DefinitionError,
     InvalidRequestError,
     RefusalSpec,
@@ -50,6 +57,7 @@ from increment.errors import (
     refusals,
     refuse,
 )
+from increment.semantics.assignment import SwitchbackAssignment
 from increment.semantics.design import (
     ALLOCATION_SCHEME_INCOMPATIBLE,
     AllocationScheme,
@@ -649,6 +657,101 @@ def _require_nonblank_source_sql(kind: str, name: str, sql: str) -> None:
             source_name=name,
             route="supply a read-only SELECT or WITH query",
         )
+
+
+_SWITCHBACK_DECLARATION_REFUSALS = {
+    spec.code: spec
+    for spec in (
+        SWITCHBACK_ASSIGNMENT,
+        SWITCHBACK_COLUMNS,
+        SWITCHBACK_METRIC,
+        SWITCHBACK_MISSINGNESS,
+    )
+}
+
+
+def _refuse_switchback_declaration(code: str, message: str, **context: object) -> NoReturn:
+    refuse(
+        _SWITCHBACK_DECLARATION_REFUSALS[code],
+        message=message,
+        **context,
+    )
+
+
+_ARTIFACT_IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_$]*$")
+_ARTIFACT_CATALOG_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_$-]*$")
+
+
+def _artifact_scalar(value: str, field_name: str) -> str:
+    """Validate an exact, non-empty UTF-8 scalar used in artifact identity."""
+    if not isinstance(value, str) or not value:
+        _definition_refusal(
+            "definition.non_empty_string",
+            f"{field_name} must be a non-empty string",
+            field_name=field_name,
+        )
+    if value != value.strip():
+        _definition_refusal(
+            "definition.surrounding_whitespace",
+            f"{field_name} must not have surrounding whitespace",
+            field_name=field_name,
+        )
+    if any(ord(char) < 0x20 or 0x7F <= ord(char) <= 0x9F for char in value):
+        _definition_refusal(
+            "definition.contain_control_characters",
+            f"{field_name} must not contain control characters",
+            field_name=field_name,
+        )
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        _definition_refusal(
+            "definition.utf",
+            f"{field_name} must be valid UTF-8",
+            field_name=field_name,
+        )
+    return value
+
+
+def _artifact_identifier(value: str, field_name: str) -> str:
+    value = _artifact_scalar(value, field_name)
+    pattern = _ARTIFACT_CATALOG_RE if field_name == "catalog" else _ARTIFACT_IDENTIFIER_RE
+    if not pattern.fullmatch(value):
+        _definition_refusal(
+            "definition.single_sql_identifier",
+            f"{field_name} must be a single SQL identifier "
+            "(letters, digits, '_', '$', '-' in catalogs; no quoting or separators)",
+            field_name=field_name,
+        )
+    return value
+
+
+class RelationLocator(CodedValidationMixin, BaseModel):
+    """A namespace-qualified relation name; never a backend SQL fragment."""
+
+    model_config = ConfigDict(
+        frozen=True,
+        extra="forbid",
+        revalidate_instances="always",
+        populate_by_name=True,
+        serialize_by_alias=True,
+    )
+
+    catalog: str | None = Field(default=None, max_length=255)
+    schema_name: str | None = Field(default=None, alias="schema", max_length=255)
+    name: str = Field(min_length=1, max_length=255)
+
+    @field_validator("catalog", "schema_name")
+    @classmethod
+    def _namespace_identifier(cls, value: str | None, info) -> str | None:
+        if value is not None:
+            return _artifact_identifier(value, info.field_name)
+        return value
+
+    @field_validator("name")
+    @classmethod
+    def _relation_identifier(cls, value: str) -> str:
+        return _artifact_identifier(value, "name")
 
 
 # Base / mixin
@@ -1881,8 +1984,84 @@ class ObservationalDeclaration(_Base):
     covariates: tuple[AdjustmentCovariate, ...] = Field(min_length=1)
 
 
+class SwitchbackColumns(_Base):
+    """Warehouse columns carrying the five switchback schedule roles."""
+
+    unit: str = "unit"
+    cycle: str = "cycle"
+    period: str = "period"
+    step: str = "step"
+    group: str = "group"
+
+    @model_validator(mode="after")
+    def _distinct_roles(self) -> "SwitchbackColumns":
+        values = (self.unit, self.cycle, self.period, self.step, self.group)
+        if len(set(values)) != len(values):
+            _refuse_switchback_declaration(
+                "source.frame.switchback.columns",
+                "switchback role columns must be distinct",
+            )
+        return self
+
+
+def _switchback_relation(value: object) -> object:
+    if isinstance(value, str):
+        parts = value.split(".")
+        if not 1 <= len(parts) <= 3:
+            _definition_refusal(
+                "definition.single_sql_identifier",
+                "switchback relation must be a one-, two-, or three-part identifier",
+            )
+        return RelationLocator(
+            name=parts[-1],
+            schema=parts[-2] if len(parts) > 1 else None,
+            catalog=parts[-3] if len(parts) > 2 else None,
+        )
+    return value
+
+
+class SwitchbackDeclaration(_Base):
+    """Warehouse relations and schedule declarations for one switchback."""
+
+    mechanism: Literal["switchback"] = "switchback"
+    assignment: SwitchbackAssignment
+    cycles: int
+    roster: RelationLocator
+    schedule: RelationLocator
+    observations: RelationLocator
+    columns: SwitchbackColumns | None = Field(default=None, exclude_if=lambda value: value is None)
+    complete_event_metrics: tuple[str, ...] = Field(default=(), exclude_if=lambda value: not value)
+
+    @field_validator("cycles", mode="before")
+    @classmethod
+    def _positive_cycles(cls, value: object) -> object:
+        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+            _refuse_switchback_declaration(
+                "source.frame.switchback.assignment",
+                "cycles must be a positive integer",
+                cycles=value,
+            )
+        return value
+
+    @field_validator("roster", "schedule", "observations", mode="before")
+    @classmethod
+    def _parse_relation_locator(cls, value: object) -> object:
+        return _switchback_relation(value)
+
+    @field_validator("complete_event_metrics")
+    @classmethod
+    def _unique_complete_metrics(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        if len(set(value)) != len(value):
+            _refuse_switchback_declaration(
+                "source.frame.switchback.missingness",
+                "complete_event_metrics must not contain duplicate names",
+            )
+        return value
+
+
 ExperimentDesignDeclaration = Annotated[
-    EncouragementDeclaration | ObservationalDeclaration, Field(discriminator="mechanism")
+    EncouragementDeclaration | ObservationalDeclaration | SwitchbackDeclaration,
+    Field(discriminator="mechanism"),
 ]
 
 
@@ -2745,7 +2924,7 @@ class Experiment(AliasMixin, _ExplicitOnlyFields, _Base):
         from increment.semantics.design import Observational as _Observational
         from increment.semantics.design import Randomized as _Randomized
 
-        if self.design is None:
+        if self.design is None or isinstance(self.design, SwitchbackDeclaration):
             return _Randomized(
                 control_group=self.control_group,
                 allocation=self.allocation,
@@ -3447,11 +3626,44 @@ class Definitions(_Base):
         index: _DefinitionIndex,
         errors: list[tuple[str, str]],
     ):
+        self._validate_switchback_declaration(experiment, index)
         self._validate_experiment_exposure_and_trigger(experiment, index, errors)
         self._validate_experiment_plan(experiment, index, errors)
         self._validate_experiment_breakouts_and_factors(experiment, index, errors)
         self._validate_experiment_cluster(experiment, errors)
         self._validate_experiment_design(experiment, index, errors)
+
+    @staticmethod
+    def _validate_switchback_declaration(experiment: Experiment, index: _DefinitionIndex) -> None:
+        declaration = experiment.design
+        if not isinstance(declaration, SwitchbackDeclaration):
+            return
+        metrics = tuple(
+            index.metric_by_name[name]
+            for name in experiment.metric_names
+            if name in index.metric_by_name
+        )
+        unsupported = tuple(
+            metric.name for metric in metrics if metric.type not in ("mean", "conversion", "ratio")
+        )
+        if unsupported:
+            _refuse_switchback_declaration(
+                "source.frame.switchback.metric",
+                f"switchback metrics must be mean, conversion, or ratio: {unsupported!r}",
+                metrics=unsupported,
+                reason="unsupported_metric_type",
+            )
+        declared_metrics = {metric.name for metric in metrics}
+        undeclared_complete = tuple(
+            name for name in declaration.complete_event_metrics if name not in declared_metrics
+        )
+        if undeclared_complete:
+            _refuse_switchback_declaration(
+                "source.frame.switchback.missingness",
+                "complete-event metrics must name declared experiment metrics",
+                metrics=undeclared_complete,
+                reason="undeclared_metric",
+            )
 
     def _validate_experiment_exposure_and_trigger(
         self,

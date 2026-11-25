@@ -30,6 +30,30 @@ from increment._study import (
     allocation_defect,
     refuse_allocation_defect,
 )
+from increment._switchback_refusals import (
+    SWITCHBACK_ASSIGNMENT as _SWITCHBACK_ASSIGNMENT,
+)
+from increment._switchback_refusals import (
+    SWITCHBACK_COLUMNS as _SWITCHBACK_COLUMNS,
+)
+from increment._switchback_refusals import (
+    SWITCHBACK_DOMAIN as _SWITCHBACK_DOMAIN,
+)
+from increment._switchback_refusals import (
+    SWITCHBACK_METRIC as _SWITCHBACK_METRIC,
+)
+from increment._switchback_refusals import (
+    SWITCHBACK_MISSINGNESS as _SWITCHBACK_MISSINGNESS,
+)
+from increment._switchback_refusals import (
+    SWITCHBACK_NUMERIC as _SWITCHBACK_NUMERIC,
+)
+from increment._switchback_refusals import (
+    SWITCHBACK_SCHEDULE as _SWITCHBACK_SCHEDULE,
+)
+from increment._switchback_refusals import (
+    SWITCHBACK_UNITS as _SWITCHBACK_UNITS,
+)
 from increment._unit_cycle import (
     _fixed_count_moments,
     unit_cycle_admission_outcome,
@@ -40,8 +64,6 @@ from increment._unit_cycle import (
 )
 from increment.decision import ContrastContext, compile_contrast_procedures
 from increment.errors import (
-    CapabilityError,
-    InvalidRequestError,
     RefusalSpec,
     refuse,
 )
@@ -88,52 +110,6 @@ if TYPE_CHECKING:
     from increment._source_types import EvidenceCapabilities
     from increment.power.switchback import SwitchbackBaseline
     from increment.semantics.models import AnalysisPlan, Metric
-
-
-def _render_message(*, message: str, **_: object) -> str:
-    return message
-
-
-_SWITCHBACK_ASSIGNMENT = RefusalSpec(
-    "source.frame.switchback.assignment",
-    InvalidRequestError,
-    _render_message,
-)
-_SWITCHBACK_METRIC = RefusalSpec(
-    "source.frame.switchback.metric",
-    CapabilityError,
-    _render_message,
-)
-_SWITCHBACK_COLUMNS = RefusalSpec(
-    "source.frame.switchback.columns",
-    InvalidRequestError,
-    _render_message,
-)
-_SWITCHBACK_DOMAIN = RefusalSpec(
-    "source.frame.switchback.domain",
-    InvalidRequestError,
-    _render_message,
-)
-_SWITCHBACK_SCHEDULE = RefusalSpec(
-    "source.frame.switchback.schedule",
-    InvalidRequestError,
-    _render_message,
-)
-_SWITCHBACK_MISSINGNESS = RefusalSpec(
-    "source.frame.switchback.missingness",
-    InvalidRequestError,
-    _render_message,
-)
-_SWITCHBACK_NUMERIC = RefusalSpec(
-    "source.frame.switchback.numeric",
-    InvalidRequestError,
-    _render_message,
-)
-_SWITCHBACK_UNITS = RefusalSpec(
-    "source.frame.switchback.units",
-    InvalidRequestError,
-    _render_message,
-)
 
 
 def _reject(
