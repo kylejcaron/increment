@@ -326,3 +326,17 @@ def test_fixed_count_ledger_keeps_all_assigned_cells_without_a_paired_order_test
     assert integrity.randomization_grain == "shared_block"
     assert integrity.context["order_draws"] == 3
     assert integrity.expected is None
+
+
+def test_fixed_count_retained_period_overflow_refuses_aggregated_total():
+    assignment = SwitchbackAssignment(
+        periods_per_cycle=5,
+        sequence=FixedCountOrder(treated_periods=4, independence_unit="shared_block"),
+        window=SwitchbackWindow(washout_steps=0, observation_steps=3, carryover_order=0),
+    )
+    rows, _ = _weighted_panel(5, 4, "shared_block")
+    rows = [{**row, "response": 1e308} for row in rows if row["s"] < 3]
+    with pytest.raises(InvalidRequestError) as caught:
+        _build(rows, assignment)
+    assert caught.value.code == "source.frame.switchback.numeric"
+    assert caught.value.context["reason"] == "aggregated_outcome_overflow"

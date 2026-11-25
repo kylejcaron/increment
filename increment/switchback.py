@@ -1261,8 +1261,9 @@ def _build_shared_stats(
     ]
     for spec in specs:
         observations = summaries.values[spec.name]
-        for block in range(len(summaries.keys)):
-            _finite_period_total(summaries, spec.name, block, reject_numeric)
+        if not (isinstance(observations, np.ndarray) and observations.dtype.kind in "fiu"):
+            for block in range(len(summaries.keys)):
+                _finite_period_total(summaries, spec.name, block, reject_numeric)
         rows = 1
         exact_block_totals = (
             _exact_shared_block_sums(observations, n_units=n_units, n_cycles=n_cycles, rows=rows)
@@ -1608,7 +1609,11 @@ def _fixed_count_stats(
     window = summaries.window
     stats = {}
     for spec in specs:
-        values = np.asarray(summaries.values[spec.name]).reshape(len(summaries.units), cycles, k)
+        observations = summaries.values[spec.name]
+        if not (isinstance(observations, np.ndarray) and observations.dtype.kind in "fiu"):
+            for block in range(len(summaries.keys)):
+                _finite_period_total(summaries, spec.name, block, _reject_numeric)
+        values = np.asarray(observations).reshape(len(summaries.units), cycles, k)
         values = values[order].ravel()
         if values.dtype.kind == "O":
             sums = [Fraction(0)] * (2 * n)
