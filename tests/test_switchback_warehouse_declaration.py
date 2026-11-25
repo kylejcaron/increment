@@ -931,6 +931,170 @@ def test_warehouse_switchback_borrowed_live_request_refuses_capture_mismatch(tmp
         con.disconnect()
 
 
+@pytest.mark.parametrize("discard", ["washout", "carryover"])
+def test_warehouse_switchback_validates_and_excludes_discarded_steps(tmp_path, discard):
+    ibis = pytest.importorskip("ibis")
+    import polars as pl
+
+    from increment import MetricSpec, SwitchbackObservationSchedule, from_switchback_frame, run
+    from increment.semantics.assignment import (
+        SharedScheduleOrder,
+        SwitchbackAssignment,
+        SwitchbackWindow,
+    )
+    from increment.semantics.design import Randomized
+
+    washout, observation, carryover = (1, 2, 0) if discard == "washout" else (0, 3, 1)
+    assignment = SwitchbackAssignment(
+        sequence=SharedScheduleOrder(probability_ct=0.5),
+        window=SwitchbackWindow(
+            washout_steps=washout,
+            observation_steps=observation,
+            carryover_order=carryover,
+        ),
+    )
+    assignments = [
+        (
+            unit,
+            cycle,
+            period,
+            ("control", "treatment")[period] if cycle == 0 else ("treatment", "control")[period],
+        )
+        for unit in ("a", "b")
+        for cycle in range(2)
+        for period in range(2)
+    ]
+    records = [
+        {
+            "store": unit,
+            "cycle": cycle,
+            "period": period,
+            "step": step,
+            "arm": arm,
+            "purchase": 1000 + unit_index + cycle + 200 * (arm == "treatment") + period
+            if step == 0
+            else 10 + unit_index + cycle + 20 * (arm == "treatment"),
+        }
+        for unit_index, unit in enumerate(("a", "b"))
+        for cycle in range(2)
+        for period in range(2)
+        for step in range(3)
+        for _, _, _, arm in (next(row for row in assignments if row[:3] == (unit, cycle, period)),)
+    ]
+    missing_assignments = [row for row in assignments if row[:3] != ("a", 0, 0)]
+
+    def frame_run(observations, schedule_rows):
+        frame_experiment, frame_reader = from_switchback_frame(
+            pl.DataFrame(observations),
+            unit="store",
+            cycle="cycle",
+            period="period",
+            step="step",
+            group="arm",
+            metrics=(MetricSpec(name="orders", type="mean", value_column="purchase"),),
+            identification=Randomized(
+                control_group="control", allocation={"control": 0.5, "treatment": 0.5}
+            ),
+            assignment=assignment,
+            schedule=SwitchbackObservationSchedule(
+                assignments=pl.DataFrame(
+                    [
+                        {"store": unit, "cycle": cycle, "period": period, "arm": arm}
+                        for unit, cycle, period, arm in schedule_rows
+                    ]
+                ),
+                units=("a", "b"),
+                cycles=2,
+            ),
+        )
+        try:
+            return run(frame_experiment, frame_reader)
+        finally:
+            frame_reader.close()
+
+    database = tmp_path / f"discard-{discard}.duckdb"
+    con = ibis.duckdb.connect(str(database))
+    declaration = _switchback(
+        cycles=2,
+        assignment={
+            "sequence": {"scheme": "shared_schedule", "probability_ct": 0.5},
+            "window": {
+                "washout_steps": washout,
+                "observation_steps": observation,
+                "carryover_order": carryover,
+            },
+        },
+        columns={
+            "unit": "store",
+            "cycle": "cycle",
+            "period": "period",
+            "step": "step",
+            "group": "arm",
+        },
+    )
+    experiment, reader = _bind(tmp_path, con, declaration)
+    con.raw_sql("CREATE SCHEMA analytics")
+    con.raw_sql("CREATE TABLE analytics.roster (store VARCHAR)")
+    con.raw_sql("INSERT INTO analytics.roster VALUES ('a'), ('b')")
+    con.raw_sql(
+        "CREATE TABLE analytics.assignments (store VARCHAR, cycle INTEGER, period INTEGER, arm VARCHAR)"
+    )
+    assignment_values = ", ".join(str(row) for row in assignments)
+    con.raw_sql(f"INSERT INTO analytics.assignments VALUES {assignment_values}")
+    con.raw_sql(
+        "CREATE TABLE analytics.absent_outcomes "
+        "(store VARCHAR, cycle INTEGER, period INTEGER, step INTEGER, purchase BIGINT)"
+    )
+    outcome_values = ", ".join(
+        str((row["store"], row["cycle"], row["period"], row["step"], row["purchase"]))
+        for row in records
+    )
+    con.raw_sql(f"INSERT INTO analytics.absent_outcomes VALUES {outcome_values}")
+
+    def points(result):
+        summary = result.cells[0].summary
+        assert summary is not None
+        return summary.point
+
+    try:
+        expected_pre = frame_run(records, assignments)
+        warehouse_pre = run(experiment, reader)
+        post_records = [
+            {
+                **row,
+                "purchase": int(row["purchase"]) + 10_000
+                if row["step"] == 0 and row["arm"] == "treatment"
+                else row["purchase"],
+            }
+            for row in records
+        ]
+        expected_post = frame_run(post_records, assignments)
+        con.raw_sql("BEGIN TRANSACTION")
+        con.raw_sql(
+            "UPDATE analytics.absent_outcomes "
+            "SET purchase = purchase + 10000 "
+            "WHERE step = 0 AND ((cycle = 0 AND period = 1) OR (cycle = 1 AND period = 0))"
+        )
+        con.raw_sql("COMMIT")
+        warehouse_post = run(experiment, reader)
+        assert points(warehouse_pre) == pytest.approx(points(expected_pre))
+        assert points(warehouse_post) == pytest.approx(points(expected_post))
+        assert points(warehouse_post) == pytest.approx(points(warehouse_pre))
+
+        with pytest.raises(CodedError) as frame_refusal:
+            frame_run(records, missing_assignments)
+        con.raw_sql(
+            "DELETE FROM analytics.assignments WHERE store = 'a' AND cycle = 0 AND period = 0"
+        )
+        with pytest.raises(CodedError) as warehouse_refusal:
+            run(experiment, reader)
+        assert frame_refusal.value.code == "source.frame.switchback.assignment_unrecorded"
+        assert warehouse_refusal.value.code == frame_refusal.value.code
+    finally:
+        reader.close()
+        con.disconnect()
+
+
 def test_warehouse_switchback_runs_from_pinned_period_observations(tmp_path):
     ibis = pytest.importorskip("ibis")
     con = ibis.duckdb.connect()
