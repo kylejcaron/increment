@@ -270,9 +270,8 @@ def _prepare_pairwise(
     quantile_baseline = next(
         (b for b in (baseline_a, baseline_b) if isinstance(b, QuantileBaseline)), None
     )
-    if quantile_baseline is not None or (
-        isinstance(procedure, ArmPlanningProcedure) and procedure.metric.metric_type == "quantile"
-    ):
+    procedure = ArmPlanningProcedure.model_validate(procedure)
+    if quantile_baseline is not None or procedure.metric.metric_type == "quantile":
         refuse(
             READOUT_REFUSALS["readout.metric.quantile_breakout"],
             metric=None if quantile_baseline is None else quantile_baseline.metric_name,
@@ -282,7 +281,6 @@ def _prepare_pairwise(
                 "achieved_power or minimum_detectable_effect"
             ),
         )
-    procedure = ArmPlanningProcedure.model_validate(procedure)
     if not isinstance(procedure.decision, RelativeDecisionPolicy):
         _raise("power.power_solvers_relative")
     procedure, baseline_a = _prepare_pairwise_baseline(procedure, baseline_a)

@@ -5343,6 +5343,14 @@ class TestQuantilePlanningMatchesReadoutRefusals:
         assert exc_info.value.code == "readout.metric.quantile_breakout"
         assert exc_info.value.context["metric"] == "p50_latency_ms"
 
+    def test_a_saved_quantile_procedure_is_refused_as_a_segment_contrast_breakout(self):
+        saved: ArmPlanningProcedure = ArmPlanningProcedure.standard("quantile").model_dump()  # ty: ignore[invalid-assignment]  # proving a saved procedure dump is validated before the refusal
+        with pytest.raises(CapabilityError) as exc_info:
+            segment_pairwise_achieved_power(
+                400, 0.05, 0.0, 0.5, 0.5, Baseline(mean=10.0, var=1.0), saved
+            )
+        assert exc_info.value.code == "readout.metric.quantile_breakout"
+
     @pytest.mark.parametrize(
         ("procedure", "relative_lift"),
         [
