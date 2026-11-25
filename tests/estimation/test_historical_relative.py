@@ -16,6 +16,7 @@ from typing import Literal
 import pytest
 
 from increment.errors import InvalidRequestError
+from increment.estimation import _historical_relative
 from increment.estimation._historical_relative import historical_relative_posterior
 from increment.estimation._relative_posterior import _PosteriorNumericalError
 from increment.estimation.priors import LiftPosterior
@@ -43,8 +44,7 @@ def _references() -> dict:
     return json.loads(_REPORT.read_text())["references"]
 
 
-@cache
-def _posterior(family: Family, fixture: str) -> LiftPosterior:
+def _build(family: Family, fixture: str) -> LiftPosterior:
     record = _references()[family][fixture]
     effects, errors = zip(*record["past_experiments"], strict=True)
     point, se = record["target"]
@@ -58,15 +58,20 @@ def _posterior(family: Family, fixture: str) -> LiftPosterior:
     )
 
 
+@cache
+def _posterior(family: Family, fixture: str) -> LiftPosterior:
+    return _build(family, fixture)
+
+
 def _budget(key: str, value: float) -> float:
     if key.startswith("expected"):
         return 1e-10 + 1e-6 * abs(value)
     return min(1e-10, 1e-6 * value) if 0 < value <= 1e-4 else 1e-10
 
 
-def _failures(family: Family, fixture: str) -> list[str]:
+def _failures(family: Family, fixture: str, posterior: LiftPosterior | None = None) -> list[str]:
     record = _references()[family][fixture]
-    posterior = _posterior(family, fixture)
+    posterior = posterior or _posterior(family, fixture)
     points = record["points"]
     answers = {
         "cdf_0": posterior.cdf(0.0),
@@ -111,6 +116,16 @@ def test_normal_effects_posterior_meets_reference_budgets(fixture: str) -> None:
 def test_student_t_effects_posterior_meets_reference_budgets(fixture: str) -> None:
     # Planning target, a likelihood wider than the history, near-zero and large spread.
     assert _failures("student_t", fixture) == []
+
+
+@pytest.mark.slow
+def test_student_t_answers_hold_when_the_likelihood_is_evaluated_in_blocks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Long histories split each likelihood evaluation into column blocks to bound
+    # memory; a small workspace forces that split on the planning fixture.
+    monkeypatch.setattr(_historical_relative, "_WORKSPACE", 1 << 14)
+    assert _failures("student_t", "narrow", _build("student_t", "narrow")) == []
 
 
 @pytest.mark.slow
