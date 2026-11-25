@@ -339,29 +339,25 @@ class SwitchbackWarehouseSource:
                     values=[],
                     reason="non_integral_domain",
                 )
-        invalid_axes = (
-            observations.filter(
-                observations[cycle].isnull()
-                | observations[period].isnull()
-                | observations[step].isnull()
+        null_counts = (
+            observations.aggregate(
+                __cycle_nulls__=observations[cycle].isnull().sum(),
+                __period_nulls__=observations[period].isnull().sum(),
+                __step_nulls__=observations[step].isnull().sum(),
             )
-            .select(cycle, period, step)
-            .limit(1)
             .execute()
-            .to_dict("records")
+            .to_dict("records")[0]
         )
-        if invalid_axes:
-            row = invalid_axes[0]
-            for field, column in axis_fields:
-                if row[column] is None:
-                    refuse(
-                        SWITCHBACK_DOMAIN,
-                        message=f"switchback {field} column {column!r} must contain exact integers",
-                        column=column,
-                        field=field,
-                        values=[None],
-                        reason="non_integral_domain",
-                    )
+        for field, column in axis_fields:
+            if null_counts[f"__{field}_nulls__"]:
+                refuse(
+                    SWITCHBACK_DOMAIN,
+                    message=f"switchback {field} column {column!r} must contain exact integers",
+                    column=column,
+                    field=field,
+                    values=[None],
+                    reason="non_integral_domain",
+                )
         schedule_keys = schedule.select(unit, cycle, period).distinct()
         outside_schedule = observations.join(schedule_keys, [unit, cycle, period], how="anti")
         step_limit = assignment.window.washout_steps + assignment.window.observation_steps

@@ -554,6 +554,71 @@ def test_noninteger_axis_refusal_uses_dtype_without_query(tmp_path):
         con.disconnect()
 
 
+def test_null_axis_refusal_uses_null_counts(tmp_path):
+    ibis = pytest.importorskip("ibis")
+    con = ibis.duckdb.connect()
+    _, reader = _bind(tmp_path, con, _switchback())
+
+    class Result:
+        def __init__(self, rows):
+            self.rows = rows
+
+        def to_dict(self, orient):
+            assert orient == "records"
+            return self.rows
+
+        def execute(self):
+            return self
+
+    class NullAxisRelation:
+        def __init__(self, relation):
+            self.relation = relation
+
+        def __getitem__(self, column):
+            return self.relation[column]
+
+        def aggregate(self, **expressions):
+            assert tuple(expressions) == (
+                "__cycle_nulls__",
+                "__period_nulls__",
+                "__step_nulls__",
+            )
+            return Result([{"__cycle_nulls__": 0, "__period_nulls__": 1, "__step_nulls__": 0}])
+
+        def filter(self, *predicates):
+            return self
+
+        def select(self, *columns):
+            return self
+
+        def limit(self, count):
+            return self
+
+        def execute(self):
+            return Result([{"cycle": 0, "period": float("nan"), "step": 0}])
+
+    try:
+        observations = NullAxisRelation(
+            ibis.table(schema={"cycle": "int64", "period": "int64", "step": "int64"})
+        )
+        with pytest.raises(CodedError) as raised:
+            reader._source._validate_observations(
+                observations, None, "unit", "cycle", "period", "step", None
+            )
+        assert raised.value.code == "source.frame.switchback.domain"
+        assert {
+            key: raised.value.context[key] for key in ("column", "field", "reason", "values")
+        } == {
+            "column": "period",
+            "field": "period",
+            "reason": "non_integral_domain",
+            "values": (None,),
+        }
+    finally:
+        reader.close()
+        con.disconnect()
+
+
 def test_switchback_capture_pins_all_relations_across_connections(tmp_path):
     ibis = pytest.importorskip("ibis")
     from increment._evidence_scopes import _switchback_scope_source
@@ -1475,7 +1540,8 @@ def test_frame_large_finite_float_totals_preserve_schedule_results(sequence_name
     try:
         summary = run(experiment, reader).cells[0].summary
         assert summary is not None
-        assert summary.point == pytest.approx(0.0, abs=5e27)
+        # Twelve cells at <=4e39 plus final rounding: 13 * eps * 4e39 < 1.2e25.
+        assert summary.point == pytest.approx(0.0, abs=1.2e25)
     finally:
         reader.close()
 
@@ -3114,6 +3180,7 @@ def test_switchback_decimal_period_overflow_matches_frame_refusal(  # noqa: PLR0
         "double_zero_step",
         "huge_double_step",
         "decimal_zero_step",
+        "null_period",
     ],
 )
 def test_warehouse_switchback_refuses_off_schedule_observations(bad_observation, tmp_path):
@@ -3153,7 +3220,7 @@ def test_warehouse_switchback_refuses_off_schedule_observations(bad_observation,
         {
             "store": "z" if bad_observation == "unknown_key" else "a",
             "cycle": 0,
-            "period": 0,
+            "period": None if bad_observation == "null_period" else 0,
             "step": (
                 0
                 if bad_observation == "unknown_key"
@@ -3233,7 +3300,9 @@ def test_warehouse_switchback_refuses_off_schedule_observations(bad_observation,
         "purchase BIGINT)"
     )
     observation_values = ", ".join(
-        f"('{row['store']}', {row['cycle']}, {row['period']}, {row['step']}, {row['purchase']})"
+        f"('{row['store']}', {row['cycle']}, "
+        f"{'NULL' if bad_observation == 'null_period' and row['purchase'] == 99 else row['period']}, "
+        f"{row['step']}, {row['purchase']})"
         for row in observations
     )
     con.raw_sql(f"INSERT INTO analytics.absent_outcomes VALUES {observation_values}")
@@ -3241,7 +3310,11 @@ def test_warehouse_switchback_refuses_off_schedule_observations(bad_observation,
         with pytest.raises(CodedError) as warehouse_refusal:
             run(warehouse_experiment, warehouse_reader)
         assert warehouse_refusal.value.code == frame_refusal.value.code
-        if bad_observation in (
+        if bad_observation == "null_period":
+            assert warehouse_refusal.value.context["reason"] == "non_integral_domain"
+            assert warehouse_refusal.value.context["field"] == "period"
+            assert warehouse_refusal.value.context["values"] == (None,)
+        elif bad_observation in (
             "fractional_step",
             "double_zero_step",
             "huge_double_step",
