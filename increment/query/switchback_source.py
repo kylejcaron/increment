@@ -126,15 +126,55 @@ class SwitchbackWarehouseSource:
             resolve_relation_table(self._session.con, self._declaration.observations),
         )
 
-    def contrast_stats_for_relations(self, metric: Metric, relations: tuple[Any, Any, Any]) -> Any:
-        """Reduce captured warehouse inputs to keyed period evidence."""
-        roster, schedule, observations = relations
+    def prepare_schedule_for_relations(self, relations: tuple[Any, Any, Any]) -> tuple[Any, ...]:
+        """Validate assignment evidence once for a pinned relation scope."""
+        roster, schedule, _observations = relations
         columns = self._declaration.columns
         unit = "unit" if columns is None else columns.unit
         cycle = "cycle" if columns is None else columns.cycle
         period = "period" if columns is None else columns.period
-        step = "step" if columns is None else columns.step
         group = "group" if columns is None else columns.group
+        for relation, required, field in (
+            (roster, (unit,), "roster"),
+            (schedule, (unit, cycle, period, group), "schedule"),
+        ):
+            missing = tuple(name for name in required if name not in relation.columns)
+            if missing:
+                refuse(
+                    SWITCHBACK_COLUMNS,
+                    message=f"switchback {field} relation is missing columns {missing!r}",
+                    field=field,
+                    missing=missing,
+                    reason="missing_columns",
+                )
+        return self._validate_schedule(
+            roster.select(unit),
+            schedule.select(unit, cycle, period, group),
+            unit,
+            cycle,
+            period,
+            group,
+        )
+
+    def _role_columns(self) -> tuple[str, str, str, str, str]:
+        columns = self._declaration.columns
+        return (
+            "unit" if columns is None else columns.unit,
+            "cycle" if columns is None else columns.cycle,
+            "period" if columns is None else columns.period,
+            "step" if columns is None else columns.step,
+            "group" if columns is None else columns.group,
+        )
+
+    def contrast_stats_for_relations(
+        self,
+        metric: Metric,
+        relations: tuple[Any, Any, Any],
+        prepared_schedule: tuple[Any, ...] | None = None,
+    ) -> Any:
+        """Reduce captured warehouse inputs to keyed period evidence."""
+        roster, schedule, observations = relations
+        unit, cycle, period, step, group = self._role_columns()
         conversion = metric.type == "conversion"
         ratio = metric.type == "ratio"
         aggregation = "any" if conversion else "ratio" if ratio else "sum"
@@ -156,15 +196,15 @@ class SwitchbackWarehouseSource:
                     missing=missing,
                     reason="missing_columns",
                 )
-
         for fact in measure_columns:
             fact_type = observations[fact].type()
             if fact_type.is_floating():
                 refuse(SWITCHBACK_FLOAT_FACT, fact=fact, dtype=str(fact_type))
-
-        roster = roster.select(unit)
-        schedule = schedule.select(unit, cycle, period, group)
-        observations = observations.select(unit, cycle, period, step, *measure_columns)
+        schedule_values = (
+            prepared_schedule
+            if prepared_schedule is not None
+            else self.prepare_schedule_for_relations(relations)
+        )
         (
             units,
             assignment,
@@ -176,7 +216,10 @@ class SwitchbackWarehouseSource:
             assigned,
             expected_keys,
             schedule_state,
-        ) = self._validate_schedule(roster, schedule, unit, cycle, period, group)
+        ) = schedule_values
+        roster = roster.select(unit)
+        schedule = schedule.select(unit, cycle, period, group)
+        observations = observations.select(unit, cycle, period, step, *measure_columns)
 
         design_metadata = self._design_metadata(control, treatment)
         self._validate_observations(observations, schedule, unit, cycle, period, step, assignment)
@@ -813,6 +856,8 @@ class SwitchbackWarehouseSource:
 
     @property
     def diagnostics(self) -> SwitchbackAssignmentDiagnostic | None:
+        if self._diagnostics is None:
+            self.prepare_schedule_for_relations(self.resolve_relations())
         return self._diagnostics
 
     def diagnostic_report(self) -> dict[str, object]:

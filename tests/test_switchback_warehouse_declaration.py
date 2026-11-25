@@ -419,6 +419,52 @@ def test_run_refuses_switchback_missing_schedule_columns_after_capture(tmp_path)
         con.disconnect()
 
 
+def test_assignment_diagnostic_reads_schedule_before_any_contrast(tmp_path):
+    ibis = pytest.importorskip("ibis")
+    from increment.workflows import assignment_diagnostic
+
+    con = ibis.duckdb.connect()
+    experiment, reader = _bind(
+        tmp_path,
+        con,
+        _switchback(
+            columns={
+                "unit": "unit",
+                "cycle": "cycle",
+                "period": "period",
+                "step": "step",
+                "group": "arm",
+            }
+        ),
+    )
+    con.raw_sql("CREATE SCHEMA analytics")
+    con.raw_sql("CREATE TABLE analytics.roster (unit VARCHAR)")
+    con.raw_sql("INSERT INTO analytics.roster VALUES ('a'), ('b')")
+    con.raw_sql(
+        "CREATE TABLE analytics.assignments "
+        "(unit VARCHAR, cycle INTEGER, period INTEGER, arm VARCHAR)"
+    )
+    con.raw_sql(
+        "INSERT INTO analytics.assignments VALUES "
+        "('a', 0, 0, 'control'), ('a', 0, 1, 'treatment'), "
+        "('a', 1, 0, 'treatment'), ('a', 1, 1, 'control'), "
+        "('b', 0, 0, 'control'), ('b', 0, 1, 'treatment'), "
+        "('b', 1, 0, 'treatment'), ('b', 1, 1, 'control')"
+    )
+    con.raw_sql(
+        "CREATE TABLE analytics.absent_outcomes "
+        "(unit VARCHAR, cycle INTEGER, period INTEGER, step INTEGER, purchase BIGINT)"
+    )
+    try:
+        diagnostic = assignment_diagnostic(experiment, reader)
+        assert diagnostic.schedule_complete
+        assert diagnostic.n_units == 2
+        assert diagnostic.n_cycles == 4
+    finally:
+        reader.close()
+        con.disconnect()
+
+
 def test_switchback_capture_pins_all_relations_across_connections(tmp_path):
     ibis = pytest.importorskip("ibis")
     from increment._evidence_scopes import _switchback_scope_source
@@ -830,9 +876,9 @@ def test_warehouse_switchback_run_uses_one_snapshot_for_all_metrics(tmp_path, mo
         original = SwitchbackWarehouseSource.contrast_stats_for_relations
         writes = 0
 
-        def update_after_first_metric(source, metric, relations):
+        def update_after_first_metric(source, metric, relations, **kwargs):
             nonlocal writes
-            evidence = original(source, metric, relations)
+            evidence = original(source, metric, relations, **kwargs)
             writes += 1
             if writes == 1:
                 con.raw_sql("BEGIN TRANSACTION")

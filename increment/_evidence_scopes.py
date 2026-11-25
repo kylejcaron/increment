@@ -419,7 +419,7 @@ def _switchback_scope_source(source: object, scope: EvidenceScope) -> Iterator[A
 
 
 class _SwitchbackScopedSource(_OwnedLoaderAdapter):
-    __slots__ = ("source", "scope", "_pinned", "_relations")
+    __slots__ = ("source", "scope", "_pinned", "_relations", "_prepared_schedule")
 
     def __init__(
         self,
@@ -432,6 +432,7 @@ class _SwitchbackScopedSource(_OwnedLoaderAdapter):
         self.scope = scope
         self._pinned = pinned
         self._relations = relations
+        self._prepared_schedule: tuple[Any, ...] | None = None
 
     def resolve_relations(self) -> tuple[Any, Any, Any]:
         if self._relations is None:
@@ -453,7 +454,12 @@ class _SwitchbackScopedSource(_OwnedLoaderAdapter):
         if self._pinned is not None and metric.name in self._pinned:
             return self._pinned[metric.name]
         if is_warehouse_switchback_capture(self.source):
-            return self.source.contrast_stats_for_relations(metric, self.resolve_relations())
+            relations = self.resolve_relations()
+            if self._prepared_schedule is None:
+                self._prepared_schedule = self.source.prepare_schedule_for_relations(relations)
+            return self.source.contrast_stats_for_relations(
+                metric, relations, prepared_schedule=self._prepared_schedule
+            )
         return acquire_contrast_stats(self.source, request)
 
 
