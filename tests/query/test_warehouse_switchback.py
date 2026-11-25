@@ -6,7 +6,7 @@ import warnings
 
 import pytest
 
-from increment.errors import CodedError, IncrementWarning
+from increment.errors import IncrementWarning
 
 pytestmark = pytest.mark.integration
 
@@ -133,7 +133,7 @@ def _schedule_and_orders(con, stores):
 
 
 def test_orders_journey_matches_dataframe_route(tmp_path):
-    """Raw order timestamps are mapped to declared steps in admitted SQL before analysis."""
+    """An analyst-written observations view maps raw order timestamps to declared steps; the warehouse route matches the dataframe route."""
     ibis = pytest.importorskip("ibis")
     import polars as pl
 
@@ -348,60 +348,3 @@ def test_shared_block_roster_copy_does_not_gain_precision(tmp_path):
         assert expanded.point == pytest.approx(original.point)
         assert expanded.lower == pytest.approx(original.lower)
         assert expanded.upper == pytest.approx(original.upper)
-
-
-def test_frame_missing_final_assignment_cycle_refuses_without_observations():
-    """An explicit frame horizon detects a missing final assignment cycle without outcomes."""
-    import polars as pl
-
-    from increment import MetricSpec, SwitchbackObservationSchedule, from_switchback_frame
-    from increment.semantics.assignment import (
-        IndependentBernoulliOrder,
-        SwitchbackAssignment,
-        SwitchbackWindow,
-    )
-    from increment.semantics.design import Randomized
-
-    assignments = pl.DataFrame(
-        [
-            {"store": unit, "cycle": 0, "period": period, "arm": arm}
-            for unit, arms in (("a", ("control", "treatment")), ("b", ("treatment", "control")))
-            for period, arm in enumerate(arms)
-        ]
-    )
-    with pytest.raises(CodedError) as raised:
-        from_switchback_frame(
-            pl.DataFrame(
-                schema={
-                    "store": pl.String,
-                    "cycle": pl.Int64,
-                    "period": pl.Int64,
-                    "step": pl.Int64,
-                    "arm": pl.String,
-                    "value": pl.Int64,
-                }
-            ),
-            unit="store",
-            cycle="cycle",
-            period="period",
-            step="step",
-            group="arm",
-            metrics=(MetricSpec(name="orders", type="mean", value_column="value"),),
-            identification=Randomized(
-                control_group="control", allocation={"control": 0.5, "treatment": 0.5}
-            ),
-            assignment=SwitchbackAssignment(
-                sequence=IndependentBernoulliOrder(probability_ct=0.5),
-                window=SwitchbackWindow(washout_steps=0, observation_steps=1),
-            ),
-            schedule=SwitchbackObservationSchedule(
-                assignments=assignments, units=("a", "b"), cycles=2
-            ),
-        )
-    assert raised.value.code == "source.frame.switchback.assignment_unrecorded"
-    assert raised.value.context == {
-        "unit": "a",
-        "cycle": 1,
-        "period": 0,
-        "missing_cells": 4,
-    }

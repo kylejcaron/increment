@@ -172,12 +172,15 @@ def test_schedule_axes_are_not_response_columns(axis, field):
             assert result.estimate.value == pytest.approx(6)
 
 
-@pytest.mark.parametrize("loss", ["last_cycle", "whole_unit", "unlogged_arm"])
+@pytest.mark.parametrize("loss", ["last_cycle", "whole_unit", "unlogged_arm", "empty_observations"])
 def test_observations_cannot_supply_a_missing_assignment(loss):
     log = _log()
-    if loss == "last_cycle":
+    rows = _observed()
+    if loss in ("last_cycle", "empty_observations"):
         log = log.filter(pl.col("cycle") == 0)
         expected = ("a", 1, 0)
+        if loss == "empty_observations":
+            rows = rows.clear()
     elif loss == "whole_unit":
         log = log.filter(pl.col("unit") == "a")
         expected = ("b", 0, 0)
@@ -187,9 +190,16 @@ def test_observations_cannot_supply_a_missing_assignment(loss):
         )
         expected = ("a", 0, 0)
     with pytest.raises(InvalidRequestError) as caught:
-        _build(_observed(), replace(_schedule(), assignments=log))
+        _build(rows, replace(_schedule(), assignments=log))
     assert caught.value.code == "source.frame.switchback.assignment_unrecorded"
     assert tuple(caught.value.context[k] for k in ("unit", "cycle", "period")) == expected
+    if loss == "empty_observations":
+        assert caught.value.context == {
+            "unit": "a",
+            "cycle": 1,
+            "period": 0,
+            "missing_cells": 4,
+        }
 
 
 @pytest.mark.parametrize(
