@@ -193,20 +193,13 @@ def _bind_definitions(
 
     if isinstance(experiment.design, SwitchbackDeclaration):
         from increment._study import SwitchbackObservationDesign, SwitchbackStudyEnvelope
-        from increment.decision import (
-            ContrastContext,
-            _independent_unit_cycle_references,
-            compile_contrast_procedures,
-        )
+        from increment.decision import ContrastContext, compile_contrast_procedures
         from increment.query.switchback_source import SwitchbackWarehouseSource
         from increment.semantics.design import Randomized
+        from increment.switchback import default_unit_cycle_references
 
         sequence = experiment.design.assignment.sequence
-        references = (
-            _independent_unit_cycle_references(metrics)
-            if sequence.scheme == "independent_bernoulli_order"
-            else None
-        )
+        references = default_unit_cycle_references(metrics, sequence)
         procedures = compile_contrast_procedures(
             experiment.plan, metrics, path="frame", contrast_references=references
         )

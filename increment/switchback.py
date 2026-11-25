@@ -1013,11 +1013,23 @@ def _validated_unit_cycle_references(
                 _unit_refuse(
                     "unit_cycle.reference_mismatch", reason="additive_conversion_unsupported"
                 )
-    if assignment.sequence.independence_unit == "unit_cycle":
-        for spec in specs:
-            if spec.name not in copied and spec.type != "ratio" and spec.decision_method is None:
-                copied[spec.name] = UnitCycleTApproximation()
+    defaults = default_unit_cycle_references(specs, assignment.sequence)
+    for name, reference in defaults.items():
+        copied.setdefault(name, reference)
     return copied
+
+
+def default_unit_cycle_references(
+    metrics: Sequence[Any], sequence: Any
+) -> Mapping[str, UnitCycleReference]:
+    """Return the default t-approximation for eligible unit-cycle metrics."""
+    if sequence.independence_unit != "unit_cycle":
+        return {}
+    return {
+        metric.name: UnitCycleTApproximation()
+        for metric in metrics
+        if metric.type != "ratio" and getattr(metric, "decision_method", None) is None
+    }
 
 
 def _finite_period_total(
