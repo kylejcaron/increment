@@ -31,12 +31,11 @@ from increment.query._relation_resolver import resolve_relation_table
 from increment.semantics.assignment import FixedCountOrder
 from increment.semantics.models import Metric, SwitchbackDeclaration
 from increment.switchback import (
+    RetainedPeriodSummaries,
     SwitchbackAssignmentDiagnostic,
-    _admit_fixed_count,
-    _admit_paired_schedule,
     _reduce_switchback_assignment_schedule,
-    _RetainedPeriodSummaries,
     _validate_period_summary_schedule,
+    admit_switchback_assignment,
     reduce_switchback_period_summaries,
 )
 
@@ -633,7 +632,7 @@ class SwitchbackWarehouseSource:
         measure_columns: tuple[str, ...],
         ratio_columns: tuple[str, str] | None,
         schedule_values: tuple[Any, ...],
-    ) -> tuple[_RetainedPeriodSummaries, MetricSpec]:
+    ) -> tuple[RetainedPeriodSummaries, MetricSpec]:
         units, cycles, periods, assigned, control, treatment, assignment, schedule_state = (
             schedule_values
         )
@@ -669,7 +668,7 @@ class SwitchbackWarehouseSource:
                         reason="aggregated_outcome_nonfinite",
                     )
                 cast(list[Any], values[column]).append(value)
-        summaries = _RetainedPeriodSummaries(
+        summaries = RetainedPeriodSummaries(
             units=units,
             cycles=cycles,
             periods_per_cycle=periods,
@@ -832,10 +831,7 @@ class SwitchbackWarehouseSource:
             [assigned[key] == treatment for key in expected_keys], dtype=bool
         ).reshape(len(units), len(cycles), periods)
         schedule_state = _ScheduleState(units, treated)
-        ct_cycles = tc_cycles = None
         treated_periods = sequence.treated_periods if isinstance(sequence, FixedCountOrder) else 1
-        if isinstance(sequence, FixedCountOrder):
-            _admit_fixed_count(treated, shared=sequence.independence_unit == "shared_block")
         invalid = np.flatnonzero(treated.sum(axis=2).ravel() != treated_periods)
         if invalid.size:
             unit_index, cycle_index = np.unravel_index(int(invalid[0]), treated.shape[:2])
@@ -853,45 +849,8 @@ class SwitchbackWarehouseSource:
                 observed_arms=observed_arms,
                 reason="invalid_period_assignment",
             )
-        if not isinstance(sequence, FixedCountOrder):
-            ct_cycles, tc_cycles = _admit_paired_schedule(
-                cast(Any, schedule_state),
-                cycles,
-                control,
-                treatment,
-                is_shared=sequence.independence_unit == "shared_block",
-                p_ct=sequence.probability_ct,
-            )
-        scheduled_periods = len(units) * len(cycles) * periods
-        window = assignment.window
-        shared = sequence.independence_unit == "shared_block"
-        self._diagnostics = SwitchbackAssignmentDiagnostic(
-            probability_ct=(
-                None if isinstance(sequence, FixedCountOrder) else sequence.probability_ct
-            ),
-            periods_per_cycle=periods if isinstance(sequence, FixedCountOrder) else None,
-            treated_periods=(
-                sequence.treated_periods if isinstance(sequence, FixedCountOrder) else None
-            ),
-            treatment_probability=(
-                assignment.exposure[1] if isinstance(sequence, FixedCountOrder) else None
-            ),
-            randomization_law=sequence.scheme,
-            independence_grain=sequence.independence_unit,
-            schedule_complete=True,
-            n_units=len(units),
-            n_cycles=len(units) * len(cycles),
-            ct_cycles=ct_cycles,
-            tc_cycles=tc_cycles,
-            n_blocks=len(cycles) if shared else None,
-            washout_steps=window.washout_steps,
-            observation_steps=window.observation_steps,
-            retained_steps=window.observation_steps - window.carryover_order,
-            washout_rows=scheduled_periods * window.washout_steps,
-            observation_rows=scheduled_periods * window.observation_steps,
-            retained_rows=scheduled_periods * (window.observation_steps - window.carryover_order),
-            carryover_order=window.carryover_order,
-            integrity_failures=(),
+        self._diagnostics = admit_switchback_assignment(
+            schedule_state, assignment, cycles, control, treatment
         )
         self._assignment_evidence, self._order_cycles = _reduce_switchback_assignment_schedule(
             experiment=self.context.study_id,

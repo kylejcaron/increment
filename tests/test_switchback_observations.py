@@ -548,9 +548,9 @@ def test_retained_period_summary_schedule_mismatch_refuses():
 
     from increment._frame_validation import SwitchbackSchedule
     from increment.semantics.assignment import SwitchbackWindow
-    from increment.switchback import _RetainedPeriodSummaries, _validate_period_summary_schedule
+    from increment.switchback import RetainedPeriodSummaries, _validate_period_summary_schedule
 
-    summaries = _RetainedPeriodSummaries(
+    summaries = RetainedPeriodSummaries(
         units=("a",),
         cycles=(0,),
         periods_per_cycle=2,

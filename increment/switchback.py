@@ -679,7 +679,7 @@ class _RetainedBlocks:
 
 
 @dataclass(frozen=True, slots=True)
-class _RetainedPeriodSummaries:
+class RetainedPeriodSummaries:
     """Schedule-keyed exact retained totals at the estimator boundary."""
 
     units: tuple[object, ...]
@@ -704,7 +704,7 @@ def _summarize_retained_periods(
     treatment: str,
     missing: Mapping[str, object],
     window: SwitchbackWindow,
-) -> _RetainedPeriodSummaries:
+) -> RetainedPeriodSummaries:
     """Convert validated frame blocks into exact, keyed retained-period summaries."""
     position = {unit: index for index, unit in enumerate(schedule.units)}
     schedule_rows = schedule.treated[[position[unit] for unit in blocks.units]]
@@ -723,7 +723,7 @@ def _summarize_retained_periods(
             values[spec.name] = np.asarray(reduced[spec.name], dtype=np.int64)
         else:
             values[spec.name] = _exact_period_totals(blocks.values[spec.name], blocks.rows)
-    return _RetainedPeriodSummaries(
+    return RetainedPeriodSummaries(
         units=blocks.units,
         cycles=blocks.cycles,
         periods_per_cycle=blocks.periods_per_cycle,
@@ -738,7 +738,7 @@ def _summarize_retained_periods(
 
 
 def _validate_period_summary_schedule(
-    summaries: _RetainedPeriodSummaries, schedule: SwitchbackSchedule
+    summaries: RetainedPeriodSummaries, schedule: SwitchbackSchedule
 ) -> None:
     """Check summary keys and named arms against the independently validated schedule."""
     position = {unit: index for index, unit in enumerate(schedule.units)}
@@ -1037,7 +1037,7 @@ def reduce_switchback_period_summaries(
     specs: Sequence[MetricSpec],
     sequence: Any,
     assignment: SwitchbackAssignment,
-    summaries: _RetainedPeriodSummaries,
+    summaries: RetainedPeriodSummaries,
     keys: tuple[str, str, str],
     metadata: dict[str, Any],
 ) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -1091,7 +1091,7 @@ def reduce_switchback_period_summaries(
 
 
 def _finite_period_total(
-    summaries: _RetainedPeriodSummaries,
+    summaries: RetainedPeriodSummaries,
     metric: str,
     block: int,
     reject_numeric: Callable[..., NoReturn],
@@ -1123,7 +1123,7 @@ def _finite_period_total(
 
 
 def _build_stats(
-    summaries: _RetainedPeriodSummaries,
+    summaries: RetainedPeriodSummaries,
     *,
     specs: Sequence[MetricSpec],
     probability_ct: float,
@@ -1281,7 +1281,7 @@ def _validate_shared_block_orders(
 
 
 def _build_shared_stats(
-    summaries: _RetainedPeriodSummaries,
+    summaries: RetainedPeriodSummaries,
     *,
     specs: Sequence[MetricSpec],
     probability_ct: float,
@@ -1584,6 +1584,60 @@ def _admit_fixed_count(treated: np.ndarray, *, shared: bool) -> None:
         )
 
 
+def admit_switchback_assignment(
+    schedule: Any,
+    assignment: SwitchbackAssignment,
+    cycles: Sequence[int],
+    control: str,
+    treatment: str,
+) -> SwitchbackAssignmentDiagnostic:
+    """Admit a realized schedule and construct its shared assignment diagnostic."""
+    sequence = assignment.sequence
+    shared = sequence.independence_unit == "shared_block"
+    ct_cycles: int | None = None
+    tc_cycles: int | None = None
+    if isinstance(sequence, FixedCountOrder):
+        _admit_fixed_count(schedule.treated, shared=shared)
+    else:
+        ct_cycles, tc_cycles = _admit_paired_schedule(
+            schedule,
+            cycles,
+            control,
+            treatment,
+            is_shared=shared,
+            p_ct=sequence.probability_ct,
+        )
+    units = schedule.units
+    window = assignment.window
+    scheduled_periods = len(units) * len(cycles) * assignment.periods_per_cycle
+    return SwitchbackAssignmentDiagnostic(
+        probability_ct=None if isinstance(sequence, FixedCountOrder) else sequence.probability_ct,
+        periods_per_cycle=assignment.periods_per_cycle
+        if isinstance(sequence, FixedCountOrder)
+        else None,
+        treated_periods=sequence.treated_periods if isinstance(sequence, FixedCountOrder) else None,
+        treatment_probability=assignment.exposure[1]
+        if isinstance(sequence, FixedCountOrder)
+        else None,
+        randomization_law=sequence.scheme,
+        independence_grain=sequence.independence_unit,
+        schedule_complete=True,
+        n_units=len(units),
+        n_cycles=len(units) * len(cycles),
+        ct_cycles=ct_cycles,
+        tc_cycles=tc_cycles,
+        n_blocks=len(cycles) if shared else None,
+        washout_steps=window.washout_steps,
+        observation_steps=window.observation_steps,
+        retained_steps=window.observation_steps - window.carryover_order,
+        washout_rows=scheduled_periods * window.washout_steps,
+        observation_rows=scheduled_periods * window.observation_steps,
+        retained_rows=scheduled_periods * (window.observation_steps - window.carryover_order),
+        carryover_order=window.carryover_order,
+        integrity_failures=(),
+    )
+
+
 def _exact_period_totals(values: np.ndarray | list[Any], rows: int) -> np.ndarray:
     """Keep neighboring period totals distinct before arm subtraction and pilot fitting."""
     if isinstance(values, np.ndarray) and values.dtype.kind in "fiu":
@@ -1604,7 +1658,7 @@ def _exact_period_totals(values: np.ndarray | list[Any], rows: int) -> np.ndarra
 
 def _pilot_profiles(
     blocks: _RetainedBlocks,
-    summaries: _RetainedPeriodSummaries,
+    summaries: RetainedPeriodSummaries,
     schedule: SwitchbackSchedule,
     specs: Sequence[MetricSpec],
     *,
@@ -1639,7 +1693,7 @@ def _pilot_profiles(
 def _fixed_count_stats(
     assignment: SwitchbackAssignment,
     specs: Sequence[MetricSpec],
-    summaries: _RetainedPeriodSummaries,
+    summaries: RetainedPeriodSummaries,
 ) -> dict[str, ContrastStats]:
     sequence = assignment.sequence
     assert isinstance(sequence, FixedCountOrder)
@@ -1906,15 +1960,7 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
         reject_schedule=_reject_schedule,
     )
 
-    n_blocks = len(cycles) if is_shared else None
-    ct_cycles: int | None = None
-    tc_cycles: int | None = None
-    if isinstance(sequence, FixedCountOrder):
-        _admit_fixed_count(realized.treated, shared=is_shared)
-    else:
-        ct_cycles, tc_cycles = _admit_paired_schedule(
-            realized, cycles, control, treatment, is_shared=is_shared, p_ct=sequence.probability_ct
-        )
+    diagnostics = admit_switchback_assignment(realized, assignment, cycles, control, treatment)
 
     for name, reference in references.items():
         if isinstance(reference, UnitCycleVarianceEnvelope):
@@ -1982,33 +2028,6 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
         scalar_stats: dict[str, ContrastStats] = {}
         planning: dict[str, _PlanningMoments | None] = {}
 
-    scheduled_periods = len(units) * len(cycles) * assignment.periods_per_cycle
-    diagnostics = SwitchbackAssignmentDiagnostic(
-        probability_ct=None if isinstance(sequence, FixedCountOrder) else sequence.probability_ct,
-        periods_per_cycle=assignment.periods_per_cycle
-        if isinstance(sequence, FixedCountOrder)
-        else None,
-        treated_periods=sequence.treated_periods if isinstance(sequence, FixedCountOrder) else None,
-        treatment_probability=assignment.exposure[1]
-        if isinstance(sequence, FixedCountOrder)
-        else None,
-        randomization_law=assignment.sequence.scheme,
-        independence_grain=assignment.sequence.independence_unit,
-        schedule_complete=True,
-        n_units=len(units),
-        n_cycles=len(units) * len(cycles),
-        ct_cycles=ct_cycles,
-        tc_cycles=tc_cycles,
-        n_blocks=n_blocks,
-        washout_steps=window.washout_steps,
-        observation_steps=window.observation_steps,
-        retained_steps=window.observation_steps - window.carryover_order,
-        washout_rows=scheduled_periods * window.washout_steps,
-        observation_rows=scheduled_periods * window.observation_steps,
-        retained_rows=scheduled_periods * (window.observation_steps - window.carryover_order),
-        carryover_order=window.carryover_order,
-        integrity_failures=(),
-    )
     stats: dict[str, ContrastEvidenceStats] = dict(scalar_stats)
     if joint or missing:
         metadata = diagnostics.model_dump(
