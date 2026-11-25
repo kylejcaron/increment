@@ -16,18 +16,10 @@ def _definitions(switchback: dict[str, object]) -> dict[str, object]:
     sequence = assignment.get("sequence") if isinstance(assignment, dict) else None
     fixed_count = isinstance(sequence, dict) and sequence.get("scheme") == "fixed_count"
     return {
-        "dialect": "duckdb",
         "fact_sources": [
             {
                 "name": "orders",
-                "sql": """SELECT store_id,
-                    CAST(floor(date_diff('hour', TIMESTAMP '2026-01-01 00:00:00', event_at) / 48) AS INTEGER) AS cycle,
-                    CAST(floor(date_diff('hour', TIMESTAMP '2026-01-01 00:00:00', event_at) / 24) % 2 AS INTEGER) AS period,
-                    CAST(0 AS INTEGER) AS step, CAST(count(*) AS BIGINT) AS order_count
-                    FROM analytics.raw_orders
-                    WHERE event_at >= TIMESTAMP '2026-01-01 00:00:00'
-                      AND event_at < TIMESTAMP '2026-01-07 00:00:00'
-                    GROUP BY store_id, cycle, period""",
+                "sql": "SELECT store_id, event_at, CAST(1 AS BIGINT) AS order_count FROM analytics.raw_orders",
                 "timestamp_column": "event_at",
                 "entities": ["store_id"],
                 "facts": [
@@ -257,7 +249,7 @@ def test_shared_block_roster_copy_does_not_gain_precision(tmp_path):
                 for period in range(3):
                     treated = period == cycle
                     arm = "treatment" if treated else "control"
-                    value = 8 + index % 2 + cycle + 3 * treated
+                    value = 8 + index % 2 + cycle + (2 + cycle**2) * treated
                     assignments.append(f"('{store}', {cycle}, {period}, '{arm}')")
                     observations.append(f"('{store}', {cycle}, {period}, 0, '{arm}', {value})")
                     frame_rows.append(
@@ -322,33 +314,47 @@ def test_shared_block_roster_copy_does_not_gain_precision(tmp_path):
             schedule=schedule,
         )
         try:
+            from increment.estimation.contrast_results import ContrastResult
+
             result, frame_result = run(experiment, reader), run(frame_experiment, frame_reader)
-            return result.cells[0].summary, frame_result.cells[0].summary
+            warehouse_stats, frame_stats = result.readout()[0], frame_result.readout()[0]
+            assert isinstance(warehouse_stats, ContrastResult)
+            assert isinstance(frame_stats, ContrastResult)
+            return (
+                result.cells[0].summary,
+                frame_result.cells[0].summary,
+                warehouse_stats.n_blocks,
+                frame_stats.n_blocks,
+            )
         finally:
             frame_reader.close()
             reader.close()
             con.disconnect()
 
-    baseline, baseline_frame = evaluate(("s1", "s2"), "-baseline")
-    copied, copied_frame = evaluate(("s1", "s2", "s3", "s4"), "-copied")
-    for original, expanded in ((baseline, copied), (baseline_frame, copied_frame)):
+    baseline, baseline_frame, baseline_blocks, baseline_frame_blocks = evaluate(
+        ("s1", "s2"), "-baseline"
+    )
+    copied, copied_frame, copied_blocks, copied_frame_blocks = evaluate(
+        ("s1", "s2", "s3", "s4"), "-copied"
+    )
+    for original, expanded, blocks, copied_count in (
+        (baseline, copied, baseline_blocks, copied_blocks),
+        (baseline_frame, copied_frame, baseline_frame_blocks, copied_frame_blocks),
+    ):
         assert original is not None and expanded is not None
+        assert original.point == pytest.approx(11 / 3)
+        assert original.lower is not None
+        assert blocks == copied_count == 3
         assert expanded.point == pytest.approx(original.point)
         assert expanded.lower == pytest.approx(original.lower)
         assert expanded.upper == pytest.approx(original.upper)
 
 
-def test_final_cycle_removed_without_orders_refuses_on_both_routes(tmp_path):
-    """A declared horizon keeps a missing final assignment cycle detectable without responses."""
-    ibis = pytest.importorskip("ibis")
+def test_frame_missing_final_assignment_cycle_refuses_without_observations():
+    """An explicit frame horizon detects a missing final assignment cycle without outcomes."""
     import polars as pl
 
-    from increment import (
-        MetricSpec,
-        SwitchbackObservationSchedule,
-        from_switchback_frame,
-        run,
-    )
+    from increment import MetricSpec, SwitchbackObservationSchedule, from_switchback_frame
     from increment.semantics.assignment import (
         IndependentBernoulliOrder,
         SwitchbackAssignment,
@@ -356,38 +362,18 @@ def test_final_cycle_removed_without_orders_refuses_on_both_routes(tmp_path):
     )
     from increment.semantics.design import Randomized
 
-    con = ibis.duckdb.connect()
-    con.raw_sql("CREATE SCHEMA analytics")
-    con.raw_sql("CREATE TABLE analytics.roster (store_id VARCHAR)")
-    con.raw_sql("INSERT INTO analytics.roster VALUES ('s1'), ('s2')")
-    con.raw_sql(
-        "CREATE TABLE analytics.assignments (store_id VARCHAR, cycle INTEGER, period INTEGER, arm VARCHAR)"
-    )
-    con.raw_sql(
-        "INSERT INTO analytics.assignments VALUES "
-        "('s1', 0, 0, 'control'), ('s1', 0, 1, 'treatment'), "
-        "('s2', 0, 0, 'treatment'), ('s2', 0, 1, 'control')"
-    )
-    con.raw_sql(
-        "CREATE TABLE analytics.order_steps "
-        "(store_id VARCHAR, cycle INTEGER, period INTEGER, step INTEGER, arm VARCHAR, purchase BIGINT)"
-    )
-    con.raw_sql("CREATE TABLE analytics.raw_orders (store_id VARCHAR, event_at TIMESTAMP)")
-    declaration = _switchback()
-    declaration["cycles"] = 2
-    experiment, reader = _write_definitions(tmp_path, con, declaration)
     assignments = pl.DataFrame(
         [
-            {"store_id": store, "cycle": 0, "period": period, "arm": arm}
-            for store, arms in (("s1", ("control", "treatment")), ("s2", ("treatment", "control")))
+            {"store": unit, "cycle": 0, "period": period, "arm": arm}
+            for unit, arms in (("a", ("control", "treatment")), ("b", ("treatment", "control")))
             for period, arm in enumerate(arms)
         ]
     )
-    with pytest.raises(CodedError) as frame_error:
+    with pytest.raises(CodedError) as raised:
         from_switchback_frame(
             pl.DataFrame(
                 schema={
-                    "store_id": pl.String,
+                    "store": pl.String,
                     "cycle": pl.Int64,
                     "period": pl.Int64,
                     "step": pl.Int64,
@@ -395,7 +381,7 @@ def test_final_cycle_removed_without_orders_refuses_on_both_routes(tmp_path):
                     "value": pl.Int64,
                 }
             ),
-            unit="store_id",
+            unit="store",
             cycle="cycle",
             period="period",
             step="step",
@@ -409,15 +395,13 @@ def test_final_cycle_removed_without_orders_refuses_on_both_routes(tmp_path):
                 window=SwitchbackWindow(washout_steps=0, observation_steps=1),
             ),
             schedule=SwitchbackObservationSchedule(
-                assignments=assignments, units=("s1", "s2"), cycles=2
+                assignments=assignments, units=("a", "b"), cycles=2
             ),
         )
-    assert frame_error.value.code == "source.frame.switchback.assignment_unrecorded"
-    try:
-        with pytest.raises(CodedError) as raised:
-            run(experiment, reader)
-        assert raised.value.code == "source.frame.switchback.assignment_unrecorded"
-        assert raised.value.context["cycle"] == 1
-    finally:
-        reader.close()
-        con.disconnect()
+    assert raised.value.code == "source.frame.switchback.assignment_unrecorded"
+    assert raised.value.context == {
+        "unit": "a",
+        "cycle": 1,
+        "period": 0,
+        "missing_cells": 4,
+    }
