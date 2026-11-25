@@ -58,6 +58,31 @@ class _ScheduleState:
         return int(self.control_first.size) - self.ct_cycles
 
 
+def _is_numeric_out_of_range(error: Exception) -> bool:
+    """Recognize backend range errors without masking unrelated query failures."""
+    if isinstance(error, OverflowError):
+        return True
+    if type(error).__name__ in {
+        "NumericOutOfRangeError",
+        "NumericValueOutOfRange",
+        "OutOfRangeException",
+    }:
+        return True
+    return any(
+        getattr(candidate, attribute, None) == "22003"
+        for candidate in (error, getattr(error, "orig", None))
+        if candidate is not None
+        for attribute in ("sqlstate", "pgcode")
+    )
+
+
+def _numeric_overflow_limit(dtype: Any) -> float:
+    if dtype.is_decimal() and dtype.precision is not None:
+        scale = dtype.scale if dtype.scale is not None else 0
+        return float(10 ** (dtype.precision - scale))
+    return float(10**38)
+
+
 class SwitchbackWarehouseSource:
     """Switchback relation owner with a run-wide warehouse capture."""
 
@@ -424,7 +449,6 @@ class SwitchbackWarehouseSource:
         conversion = metric.type == "conversion"
         retained_start = assignment.window.washout_steps + assignment.window.carryover_order
         retained_end = assignment.window.washout_steps + assignment.window.observation_steps
-        overflow_limit = float(10**38)
         retained = observations.filter(
             (observations[step] >= retained_start) & (observations[step] < retained_end)
         )
@@ -470,52 +494,40 @@ class SwitchbackWarehouseSource:
                     __nulls__=step_totals["__nulls__"].sum(),
                     __steps__=step_totals[step].count(),
                 )
-        if not ratio and not conversion:
+        if ratio:
+            numerator_type = period_totals["__numerator__"].type()
+            denominator_type = period_totals["__denominator__"].type()
+            numerator_limit = _numeric_overflow_limit(numerator_type)
+            denominator_limit = _numeric_overflow_limit(denominator_type)
+            decimal_output = numerator_type.is_decimal() or denominator_type.is_decimal()
+        else:
             aggregate_type = period_totals["__value__"].type()
-            if aggregate_type.is_decimal() and aggregate_type.precision is not None:
-                precision = aggregate_type.precision
-                scale = aggregate_type.scale if aggregate_type.scale is not None else 0
-                overflow_limit = float(10 ** (precision - scale))
+            overflow_limit = _numeric_overflow_limit(aggregate_type)
+            decimal_output = aggregate_type.is_decimal()
         try:
             observed_rows = period_totals.execute().to_dict("records")
         except Exception as error:
-            if isinstance(error, TypeError) or (
-                type(error).__module__ == "_duckdb"
-                and type(error).__name__ == "OutOfRangeException"
+            if not (
+                _is_numeric_out_of_range(error) or (isinstance(error, TypeError) and decimal_output)
             ):
+                raise
+            try:
                 if ratio:
                     assert ratio_columns is not None
-                    try:
-                        ratio_totals = retained.group_by(unit, cycle, period).aggregate(
-                            __numerator__=retained[ratio_columns[0]].cast("float64").sum(),
-                            __denominator__=retained[ratio_columns[1]].cast("float64").sum(),
+                    ratio_totals = retained.group_by(unit, cycle, period).aggregate(
+                        __numerator__=retained[ratio_columns[0]].cast("float64").sum(),
+                        __denominator__=retained[ratio_columns[1]].cast("float64").sum(),
+                    )
+                    overflow_rows = (
+                        ratio_totals.filter(
+                            (ratio_totals["__numerator__"].abs() >= numerator_limit)
+                            | (ratio_totals["__denominator__"].abs() >= denominator_limit)
                         )
-                        overflow_rows = (
-                            ratio_totals.filter(
-                                (ratio_totals["__numerator__"].abs() >= overflow_limit)
-                                | (ratio_totals["__denominator__"].abs() >= overflow_limit)
-                            )
-                            .select(unit, cycle, period)
-                            .execute()
-                            .to_dict("records")
-                        )
-                    except Exception as overflow_error:
-                        raise error from overflow_error
-                    if overflow_rows:
-                        row = overflow_rows[0]
-                        refuse(
-                            SWITCHBACK_NUMERIC,
-                            message=(
-                                f"metric {metric.name!r}: aggregated switchback outcome overflowed"
-                            ),
-                            metric=metric.name,
-                            unit=row[unit],
-                            cycle=row[cycle],
-                            period=row[period],
-                            reason="aggregated_outcome_overflow",
-                        )
-                    raise
-                try:
+                        .select(unit, cycle, period)
+                        .execute()
+                        .to_dict("records")
+                    )
+                else:
                     overflow_rows = (
                         period_totals.filter(
                             period_totals["__value__"].abs().cast("float64") >= overflow_limit
@@ -524,30 +536,20 @@ class SwitchbackWarehouseSource:
                         .execute()
                         .to_dict("records")
                     )
-                except Exception as overflow_error:
-                    if (
-                        type(overflow_error).__module__ == "_duckdb"
-                        and type(overflow_error).__name__ == "OutOfRangeException"
-                    ):
-                        refuse(
-                            SWITCHBACK_NUMERIC,
-                            message=f"metric {metric.name!r}: aggregated switchback outcome overflowed",
-                            metric=metric.name,
-                            reason="aggregated_outcome_overflow",
-                        )
-                    raise
-                if overflow_rows:
-                    row = overflow_rows[0]
-                    refuse(
-                        SWITCHBACK_NUMERIC,
-                        message=f"metric {metric.name!r}: aggregated switchback outcome overflowed",
-                        metric=metric.name,
-                        unit=row[unit],
-                        cycle=row[cycle],
-                        period=row[period],
-                        reason="aggregated_outcome_overflow",
-                    )
-            raise
+            except Exception:
+                overflow_rows = []
+            context: dict[str, object] = {
+                "metric": metric.name,
+                "reason": "aggregated_outcome_overflow",
+            }
+            if overflow_rows:
+                row = overflow_rows[0]
+                context.update(unit=row[unit], cycle=row[cycle], period=row[period])
+            refuse(
+                SWITCHBACK_NUMERIC,
+                message=f"metric {metric.name!r}: aggregated switchback outcome overflowed",
+                **context,
+            )
         observed = {
             (row[unit], row[cycle], row[period]): (
                 (

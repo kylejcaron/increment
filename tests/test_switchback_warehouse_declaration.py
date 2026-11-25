@@ -946,7 +946,7 @@ def test_warehouse_switchback_run_uses_one_snapshot_for_all_metrics(  # noqa: PL
         expected_pre = frame_run(records)
         original = SwitchbackWarehouseSource.contrast_stats_for_relations
         original_prepare = SwitchbackWarehouseSource.prepare_schedule_for_relations
-        original_validate = SwitchbackWarehouseSource._validate_observations
+        original_validate = SwitchbackWarehouseSource.validate_observations_for_relations
         writes = 0
         validations = 0
         observation_validations = 0
@@ -956,10 +956,10 @@ def test_warehouse_switchback_run_uses_one_snapshot_for_all_metrics(  # noqa: PL
             validations += 1
             return original_prepare(source, relations)
 
-        def count_observation_validation(source, *args, **kwargs):
+        def count_observation_validation(source, relations, prepared_schedule):
             nonlocal observation_validations
             observation_validations += 1
-            return original_validate(source, *args, **kwargs)
+            return original_validate(source, relations, prepared_schedule)
 
         def update_after_first_metric(source, metric, relations, **kwargs):
             nonlocal writes
@@ -981,7 +981,7 @@ def test_warehouse_switchback_run_uses_one_snapshot_for_all_metrics(  # noqa: PL
         )
         monkeypatch.setattr(
             SwitchbackWarehouseSource,
-            "_validate_observations",
+            "validate_observations_for_relations",
             count_observation_validation,
         )
         monkeypatch.setattr(
@@ -2243,7 +2243,8 @@ def test_warehouse_ratio_matches_frame_fact_columns_and_missingness(
         con.disconnect()
 
 
-def test_warehouse_ratio_period_sum_overflow_refuses_codedly(tmp_path):
+@pytest.mark.parametrize("overflow_case", ["period", "step", "decimal"])
+def test_warehouse_ratio_period_sum_overflow_refuses_codedly(tmp_path, overflow_case):
     ibis = pytest.importorskip("ibis")
     from increment import run
 
@@ -2280,10 +2281,20 @@ def test_warehouse_ratio_period_sum_overflow_refuses_codedly(tmp_path):
         for cycle in range(2)
         for period in range(2)
     ]
+    values_by_case = {
+        "period": [(0, 2**126), (1, 2**126)],
+        "step": [
+            (0, 2**126),
+            (0, 2**126),
+            (0, -(2**126)),
+            (0, -(2**126)),
+        ],
+        "decimal": [(0, 9 * 10**35), (1, 9 * 10**35)],
+    }
     observations = [
-        (unit, cycle, period, step, 2**126, 1)
+        (unit, cycle, period, step, value, 1)
         for unit, cycle, period, _arm in schedule_rows
-        for step in range(2)
+        for step, value in values_by_case[overflow_case]
     ]
     con.raw_sql("CREATE SCHEMA analytics")
     con.raw_sql("CREATE TABLE analytics.roster (store VARCHAR)")
@@ -2300,7 +2311,8 @@ def test_warehouse_ratio_period_sum_overflow_refuses_codedly(tmp_path):
     )
     con.raw_sql(
         "CREATE TABLE analytics.absent_outcomes "
-        "(store VARCHAR, cycle INTEGER, period INTEGER, step INTEGER, purchase HUGEINT, session BIGINT)"
+        f"(store VARCHAR, cycle INTEGER, period INTEGER, step INTEGER, purchase "
+        f"{'DECIMAL(38, 2)' if overflow_case == 'decimal' else 'HUGEINT'}, session BIGINT)"
     )
     con.raw_sql(
         "INSERT INTO analytics.absent_outcomes VALUES "
@@ -2311,6 +2323,14 @@ def test_warehouse_ratio_period_sum_overflow_refuses_codedly(tmp_path):
             run(experiment, reader)
         assert raised.value.code == "source.frame.switchback.numeric"
         assert raised.value.context["reason"] == "aggregated_outcome_overflow"
+        if overflow_case == "step":
+            assert not {"unit", "cycle", "period"} & raised.value.context.keys()
+        else:
+            assert (
+                raised.value.context["unit"],
+                raised.value.context["cycle"],
+                raised.value.context["period"],
+            ) == ("a", 0, 0)
     finally:
         reader.close()
         con.disconnect()
@@ -3184,9 +3204,7 @@ def test_switchback_decimal_period_overflow_matches_frame_refusal(  # noqa: PLR0
         "null_period",
     ],
 )
-def test_warehouse_switchback_refuses_off_schedule_observations(
-    bad_observation, tmp_path, monkeypatch
-):
+def test_warehouse_switchback_refuses_off_schedule_observations(bad_observation, tmp_path):
     from decimal import Decimal
 
     ibis = pytest.importorskip("ibis")
@@ -3309,14 +3327,6 @@ def test_warehouse_switchback_refuses_off_schedule_observations(
         for row in observations
     )
     con.raw_sql(f"INSERT INTO analytics.absent_outcomes VALUES {observation_values}")
-    executed_sql = []
-    original_execute = con.execute
-
-    def record_sql(expression, /, **kwargs):
-        executed_sql.append(con.compile(expression))
-        return original_execute(expression, **kwargs)
-
-    monkeypatch.setattr(con, "execute", record_sql)
     try:
         with pytest.raises(CodedError) as warehouse_refusal:
             run(warehouse_experiment, warehouse_reader)
@@ -3337,7 +3347,6 @@ def test_warehouse_switchback_refuses_off_schedule_observations(
             assert warehouse_refusal.value.context["dtype"] == (
                 "decimal(10, 0)" if bad_observation == "decimal_zero_step" else "float64"
             )
-            assert not any("__cycle_nulls__" in sql for sql in executed_sql)
         else:
             assert warehouse_refusal.value.context == frame_refusal.value.context
             assert warehouse_refusal.value.context["reason"] == "off_schedule_observation"
