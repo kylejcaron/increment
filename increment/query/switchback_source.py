@@ -460,7 +460,7 @@ class SwitchbackWarehouseSource:
                 __denominator__=retained[ratio_columns[1]].sum(),
                 __nulls__=(
                     retained[ratio_columns[0]].isnull() | retained[ratio_columns[1]].isnull()
-                ).sum(),
+                ).any(),
             )
             period_totals = step_totals.group_by(unit, cycle, period).aggregate(
                 __numerator__=step_totals["__numerator__"].sum(),
@@ -477,7 +477,7 @@ class SwitchbackWarehouseSource:
                 )
                 step_totals = retained.group_by(unit, cycle, period, step).aggregate(
                     __value__=conversion_value,
-                    __nulls__=column.isnull().sum(),
+                    __nulls__=column.isnull().any(),
                 )
                 period_totals = step_totals.group_by(unit, cycle, period).aggregate(
                     __value__=step_totals["__value__"].any(),
@@ -487,7 +487,7 @@ class SwitchbackWarehouseSource:
             else:
                 step_totals = retained.group_by(unit, cycle, period, step).aggregate(
                     __value__=retained[value_column].sum(),
-                    __nulls__=retained[value_column].isnull().sum(),
+                    __nulls__=retained[value_column].isnull().any(),
                 )
                 period_totals = step_totals.group_by(unit, cycle, period).aggregate(
                     __value__=step_totals["__value__"].sum(),

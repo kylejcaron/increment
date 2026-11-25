@@ -2616,10 +2616,13 @@ def test_complete_event_missingness_counts_only_recorded_null_steps(tmp_path):
         "CREATE TABLE analytics.absent_outcomes "
         "(store VARCHAR, cycle INTEGER, period INTEGER, step INTEGER, purchase BIGINT)"
     )
+    warehouse_observations = list(observations)
+    null_step = next(row for row in observations if row["purchase"] is None)
+    warehouse_observations.extend([dict(null_step), dict(null_step)])
     observation_values = ", ".join(
         f"('{row['store']}', {row['cycle']}, {row['period']}, {row['step']}, "
         f"{'NULL' if row['purchase'] is None else row['purchase']})"
-        for row in observations
+        for row in warehouse_observations
     )
     con.raw_sql(f"INSERT INTO analytics.absent_outcomes VALUES {observation_values}")
     try:
