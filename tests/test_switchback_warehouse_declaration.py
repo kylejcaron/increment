@@ -2676,7 +2676,10 @@ def test_warehouse_switchback_fact_numeric_support(fact_type, floating, tmp_path
             with pytest.raises(CodedError) as raised:
                 run(warehouse_experiment, warehouse_reader)
             assert raised.value.code == "source.switchback.float_fact"
-            assert "cast the fact to decimal or an integer type" in str(raised.value).lower()
+            assert raised.value.context == {
+                "fact": "purchase",
+                "dtype": str(warehouse_reader._source.resolve_relations()[2]["purchase"].type()),
+            }
         else:
             warehouse_result = run(warehouse_experiment, warehouse_reader)
             warehouse_summary = warehouse_result.cells[0].summary
