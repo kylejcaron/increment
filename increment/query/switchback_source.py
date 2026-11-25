@@ -18,6 +18,7 @@ from increment._switchback_refusals import (
     SWITCHBACK_ASSIGNMENT_UNRECORDED,
     SWITCHBACK_COLUMNS,
     SWITCHBACK_DOMAIN,
+    SWITCHBACK_FLOAT_FACT,
     SWITCHBACK_MISSINGNESS,
     SWITCHBACK_NUMERIC,
     SWITCHBACK_SCHEDULE,
@@ -155,6 +156,11 @@ class SwitchbackWarehouseSource:
                     missing=missing,
                     reason="missing_columns",
                 )
+
+        for fact in measure_columns:
+            fact_type = observations[fact].type()
+            if fact_type.is_floating():
+                refuse(SWITCHBACK_FLOAT_FACT, fact=fact, dtype=str(fact_type))
 
         roster = roster.select(unit)
         schedule = schedule.select(unit, cycle, period, group)

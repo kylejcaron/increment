@@ -1215,10 +1215,8 @@ def test_warehouse_switchback_preserves_integer_precision_and_refuses_overflow( 
                 run(experiment, reader)
             assert frame_refusal.value.code == "source.frame.switchback.numeric"
             assert frame_refusal.value.context["reason"] == "aggregated_outcome_overflow"
-            assert warehouse_refusal.value.code == frame_refusal.value.code
-            assert (
-                warehouse_refusal.value.context["reason"] == frame_refusal.value.context["reason"]
-            )
+            assert warehouse_refusal.value.code == "source.switchback.float_fact"
+            assert "from_switchback_frame" in str(warehouse_refusal.value)
         else:
             frame_result = frame_run()
             warehouse_result = run(experiment, reader)
@@ -2432,6 +2430,130 @@ def test_warehouse_conversion_facts_match_frame(column_type, values, tmp_path):
         warehouse_summary = warehouse_result.cells[0].summary
         assert frame_summary is not None and warehouse_summary is not None
         assert warehouse_summary.point == pytest.approx(frame_summary.point)
+    finally:
+        frame_reader.close()
+        warehouse_reader.close()
+        con.disconnect()
+
+
+@pytest.mark.parametrize(
+    ("fact_type", "floating"),
+    [("DOUBLE", True), ("DECIMAL(12, 2)", False)],
+    ids=("double-refuses", "decimal-matches-frame"),
+)
+def test_warehouse_switchback_fact_numeric_support(fact_type, floating, tmp_path):
+    ibis = pytest.importorskip("ibis")
+    import polars as pl
+
+    from increment import MetricSpec, SwitchbackObservationSchedule, from_switchback_frame, run
+    from increment.semantics.assignment import SharedScheduleOrder
+    from increment.semantics.design import Randomized
+
+    units = ("a", "b")
+    schedule_rows = [
+        (
+            unit,
+            cycle,
+            period,
+            ("control", "treatment")[period] if cycle == 0 else ("treatment", "control")[period],
+        )
+        for unit in units
+        for cycle in range(2)
+        for period in range(2)
+    ]
+    observations = [
+        {
+            "store": unit,
+            "cycle": cycle,
+            "period": period,
+            "step": 0,
+            "arm": arm,
+            "purchase": 10 + unit_index * 3 + cycle + period,
+        }
+        for unit_index, unit in enumerate(units)
+        for cycle in range(2)
+        for period in range(2)
+        for _, _, _, arm in (
+            next(row for row in schedule_rows if row[:3] == (unit, cycle, period)),
+        )
+    ]
+    assignment = SwitchbackAssignment(
+        sequence=SharedScheduleOrder(probability_ct=0.5),
+        window=SwitchbackWindow(washout_steps=0, observation_steps=1),
+    )
+    frame_experiment, frame_reader = from_switchback_frame(
+        pl.DataFrame(observations),
+        unit="store",
+        cycle="cycle",
+        period="period",
+        step="step",
+        group="arm",
+        metrics=(MetricSpec(name="orders", value_column="purchase"),),
+        identification=Randomized(
+            control_group="control", allocation={"control": 0.5, "treatment": 0.5}
+        ),
+        assignment=assignment,
+        schedule=SwitchbackObservationSchedule(
+            assignments=pl.DataFrame(
+                [
+                    {"store": unit, "cycle": cycle, "period": period, "arm": arm}
+                    for unit, cycle, period, arm in schedule_rows
+                ]
+            ),
+            units=units,
+            cycles=2,
+        ),
+    )
+    con = ibis.duckdb.connect()
+    declaration = _switchback(
+        cycles=2,
+        assignment={
+            "sequence": {"scheme": "shared_schedule", "probability_ct": 0.5},
+            "window": {"washout_steps": 0, "observation_steps": 1},
+        },
+        columns={
+            "unit": "store",
+            "cycle": "cycle",
+            "period": "period",
+            "step": "step",
+            "group": "arm",
+        },
+    )
+    warehouse_experiment, warehouse_reader = _bind(tmp_path, con, declaration)
+    con.raw_sql("CREATE SCHEMA analytics")
+    con.raw_sql("CREATE TABLE analytics.roster (store VARCHAR)")
+    con.raw_sql("INSERT INTO analytics.roster VALUES ('a'), ('b')")
+    con.raw_sql(
+        "CREATE TABLE analytics.assignments "
+        "(store VARCHAR, cycle INTEGER, period INTEGER, arm VARCHAR)"
+    )
+    assignment_values = ", ".join(
+        f"('{unit}', {cycle}, {period}, '{arm}')" for unit, cycle, period, arm in schedule_rows
+    )
+    con.raw_sql(f"INSERT INTO analytics.assignments VALUES {assignment_values}")
+    con.raw_sql(
+        "CREATE TABLE analytics.absent_outcomes "
+        f"(store VARCHAR, cycle INTEGER, period INTEGER, step INTEGER, purchase {fact_type})"
+    )
+    observation_values = ", ".join(
+        f"('{row['store']}', {row['cycle']}, {row['period']}, 0, {row['purchase']})"
+        for row in observations
+    )
+    con.raw_sql(f"INSERT INTO analytics.absent_outcomes VALUES {observation_values}")
+    try:
+        frame_result = run(frame_experiment, frame_reader)
+        frame_summary = frame_result.cells[0].summary
+        assert frame_summary is not None
+        if floating:
+            with pytest.raises(CodedError) as raised:
+                run(warehouse_experiment, warehouse_reader)
+            assert raised.value.code == "source.switchback.float_fact"
+            assert "cast the fact to decimal or an integer type" in str(raised.value).lower()
+        else:
+            warehouse_result = run(warehouse_experiment, warehouse_reader)
+            warehouse_summary = warehouse_result.cells[0].summary
+            assert warehouse_summary is not None
+            assert warehouse_summary.point == pytest.approx(frame_summary.point)
     finally:
         frame_reader.close()
         warehouse_reader.close()

@@ -25442,6 +25442,22 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Registering modules:** `increment._source_types`
 
+<span id="source.switchback.float_fact"></span>
+
+### `source.switchback.float_fact`
+
+**Cause and message:**
+
+<p>Binary floating fact {fact!r} ({dtype}) cannot preserve exact switchback totals. Cast the fact to DECIMAL or an integer type in the observations relation, or use from_switchback_frame.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `dtype`, `fact`
+
+**Registering modules:** `increment._switchback_refusals`, `increment.query.switchback_source`
+
 <span id="family-store"></span>
 
 ## `store.*`

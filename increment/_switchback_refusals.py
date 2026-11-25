@@ -39,6 +39,15 @@ SWITCHBACK_MISSINGNESS = RefusalSpec(
 SWITCHBACK_NUMERIC = RefusalSpec(
     "source.frame.switchback.numeric", InvalidRequestError, _render_message
 )
+SWITCHBACK_FLOAT_FACT = RefusalSpec(
+    "source.switchback.float_fact",
+    InvalidRequestError,
+    template=(
+        "Binary floating fact {fact!r} ({dtype}) cannot preserve exact switchback totals. "
+        "Cast the fact to DECIMAL or an integer type in the observations relation, or use "
+        "from_switchback_frame."
+    ),
+)
 SWITCHBACK_UNITS = RefusalSpec(
     "source.frame.switchback.units", InvalidRequestError, _render_message
 )
