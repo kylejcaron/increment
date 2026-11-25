@@ -192,12 +192,11 @@ class SwitchbackWarehouseSource:
             (observations, (unit, cycle, period, step, *measure_columns), "observations"),
         ):
             self._require_relation_columns(relation, required, field)
-        self.validate_fact_types((metric,), observations)
-        schedule_values = (
-            prepared_schedule
-            if prepared_schedule is not None
-            else self.prepare_schedule_for_relations(relations)
-        )
+        if prepared_schedule is None:
+            schedule_values = self.prepare_schedule_for_relations(relations)
+            self.validate_observations_for_relations(relations, schedule_values)
+        else:
+            schedule_values = prepared_schedule
         (
             units,
             assignment,
@@ -215,7 +214,6 @@ class SwitchbackWarehouseSource:
         observations = observations.select(unit, cycle, period, step, *measure_columns)
 
         design_metadata = self._design_metadata(control, treatment)
-        self._validate_observations(observations, schedule, unit, cycle, period, step, assignment)
 
         (
             step_totals,
@@ -316,6 +314,24 @@ class SwitchbackWarehouseSource:
         )
         return stats[metric.name]
 
+    def validate_observations_for_relations(
+        self,
+        relations: tuple[Any, Any, Any],
+        prepared_schedule: tuple[Any, ...],
+    ) -> None:
+        """Validate metric-independent observation keys for a captured schedule."""
+        _, schedule, observations = relations
+        unit, cycle, period, step, _ = self._role_columns()
+        self._validate_observations(
+            observations.select(unit, cycle, period, step),
+            schedule.select(unit, cycle, period),
+            unit,
+            cycle,
+            period,
+            step,
+            prepared_schedule[1],
+        )
+
     def _validate_observations(
         self,
         observations: Any,
@@ -339,17 +355,19 @@ class SwitchbackWarehouseSource:
                     values=[],
                     reason="non_integral_domain",
                 )
+        row_count = observations.count()
         null_counts = (
             observations.aggregate(
-                __cycle_nulls__=observations[cycle].isnull().sum(),
-                __period_nulls__=observations[period].isnull().sum(),
-                __step_nulls__=observations[step].isnull().sum(),
+                __cycle_nulls__=row_count - observations[cycle].count(),
+                __period_nulls__=row_count - observations[period].count(),
+                __step_nulls__=row_count - observations[step].count(),
             )
             .execute()
             .to_dict("records")[0]
         )
         for field, column in axis_fields:
-            if null_counts[f"__{field}_nulls__"]:
+            null_count = null_counts[f"__{field}_nulls__"]
+            if null_count is not None and null_count > 0:
                 refuse(
                     SWITCHBACK_DOMAIN,
                     message=f"switchback {field} column {column!r} must contain exact integers",
@@ -466,12 +484,37 @@ class SwitchbackWarehouseSource:
                 and type(error).__name__ == "OutOfRangeException"
             ):
                 if ratio:
-                    refuse(
-                        SWITCHBACK_NUMERIC,
-                        message=f"metric {metric.name!r}: aggregated switchback outcome overflowed",
-                        metric=metric.name,
-                        reason="aggregated_outcome_overflow",
-                    )
+                    assert ratio_columns is not None
+                    try:
+                        ratio_totals = retained.group_by(unit, cycle, period).aggregate(
+                            __numerator__=retained[ratio_columns[0]].cast("float64").sum(),
+                            __denominator__=retained[ratio_columns[1]].cast("float64").sum(),
+                        )
+                        overflow_rows = (
+                            ratio_totals.filter(
+                                (ratio_totals["__numerator__"].abs() >= overflow_limit)
+                                | (ratio_totals["__denominator__"].abs() >= overflow_limit)
+                            )
+                            .select(unit, cycle, period)
+                            .execute()
+                            .to_dict("records")
+                        )
+                    except Exception as overflow_error:
+                        raise error from overflow_error
+                    if overflow_rows:
+                        row = overflow_rows[0]
+                        refuse(
+                            SWITCHBACK_NUMERIC,
+                            message=(
+                                f"metric {metric.name!r}: aggregated switchback outcome overflowed"
+                            ),
+                            metric=metric.name,
+                            unit=row[unit],
+                            cycle=row[cycle],
+                            period=row[period],
+                            reason="aggregated_outcome_overflow",
+                        )
+                    raise
                 try:
                     overflow_rows = (
                         period_totals.filter(

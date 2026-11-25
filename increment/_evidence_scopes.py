@@ -457,7 +457,9 @@ class _SwitchbackScopedSource(_OwnedLoaderAdapter):
             relations = self.resolve_relations()
             self.source.validate_fact_types(self.scope.metrics, relations[2])
             if self._prepared_schedule is None:
-                self._prepared_schedule = self.source.prepare_schedule_for_relations(relations)
+                prepared_schedule = self.source.prepare_schedule_for_relations(relations)
+                self.source.validate_observations_for_relations(relations, prepared_schedule)
+                self._prepared_schedule = prepared_schedule
             return self.source.contrast_stats_for_relations(
                 metric, relations, prepared_schedule=self._prepared_schedule
             )

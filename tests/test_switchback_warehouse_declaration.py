@@ -512,113 +512,6 @@ def test_assignment_diagnostic_reads_schedule_before_any_contrast(tmp_path, monk
         con.disconnect()
 
 
-def test_noninteger_axis_refusal_uses_dtype_without_query(tmp_path):
-    ibis = pytest.importorskip("ibis")
-    con = ibis.duckdb.connect()
-    _, reader = _bind(tmp_path, con, _switchback())
-
-    class NoReadRelation:
-        def __init__(self, relation):
-            self.relation = relation
-
-        def __getitem__(self, column):
-            return self.relation[column]
-
-        def filter(self, *predicates):
-            return self
-
-        def select(self, *columns):
-            pytest.fail("a type-based refusal must not query axis values")
-
-    try:
-        observations = NoReadRelation(
-            ibis.table(schema={"cycle": "int64", "period": "int64", "step": "float64"})
-        )
-        with pytest.raises(CodedError) as raised:
-            reader._source._validate_observations(
-                observations, None, "unit", "cycle", "period", "step", None
-            )
-        assert raised.value.code == "source.frame.switchback.domain"
-        assert {
-            key: raised.value.context[key]
-            for key in ("column", "dtype", "field", "reason", "values")
-        } == {
-            "column": "step",
-            "dtype": "float64",
-            "field": "step",
-            "reason": "non_integral_domain",
-            "values": (),
-        }
-    finally:
-        reader.close()
-        con.disconnect()
-
-
-def test_null_axis_refusal_uses_null_counts(tmp_path):
-    ibis = pytest.importorskip("ibis")
-    con = ibis.duckdb.connect()
-    _, reader = _bind(tmp_path, con, _switchback())
-
-    class Result:
-        def __init__(self, rows):
-            self.rows = rows
-
-        def to_dict(self, orient):
-            assert orient == "records"
-            return self.rows
-
-        def execute(self):
-            return self
-
-    class NullAxisRelation:
-        def __init__(self, relation):
-            self.relation = relation
-
-        def __getitem__(self, column):
-            return self.relation[column]
-
-        def aggregate(self, **expressions):
-            assert tuple(expressions) == (
-                "__cycle_nulls__",
-                "__period_nulls__",
-                "__step_nulls__",
-            )
-            return Result([{"__cycle_nulls__": 0, "__period_nulls__": 1, "__step_nulls__": 0}])
-
-        def filter(self, *predicates):
-            return self
-
-        def select(self, *columns):
-            return self
-
-        def limit(self, count):
-            return self
-
-        def execute(self):
-            return Result([{"cycle": 0, "period": float("nan"), "step": 0}])
-
-    try:
-        observations = NullAxisRelation(
-            ibis.table(schema={"cycle": "int64", "period": "int64", "step": "int64"})
-        )
-        with pytest.raises(CodedError) as raised:
-            reader._source._validate_observations(
-                observations, None, "unit", "cycle", "period", "step", None
-            )
-        assert raised.value.code == "source.frame.switchback.domain"
-        assert {
-            key: raised.value.context[key] for key in ("column", "field", "reason", "values")
-        } == {
-            "column": "period",
-            "field": "period",
-            "reason": "non_integral_domain",
-            "values": (None,),
-        }
-    finally:
-        reader.close()
-        con.disconnect()
-
-
 def test_switchback_capture_pins_all_relations_across_connections(tmp_path):
     ibis = pytest.importorskip("ibis")
     from increment._evidence_scopes import _switchback_scope_source
@@ -918,7 +811,9 @@ def test_default_switchback_capture_reports_missing_temp_privilege(tmp_path, mon
         con.disconnect()
 
 
-def test_warehouse_switchback_run_uses_one_snapshot_for_all_metrics(tmp_path, monkeypatch):
+def test_warehouse_switchback_run_uses_one_snapshot_for_all_metrics(  # noqa: PLR0915
+    tmp_path, monkeypatch
+):
     ibis = pytest.importorskip("ibis")
     import polars as pl
 
@@ -1051,13 +946,20 @@ def test_warehouse_switchback_run_uses_one_snapshot_for_all_metrics(tmp_path, mo
         expected_pre = frame_run(records)
         original = SwitchbackWarehouseSource.contrast_stats_for_relations
         original_prepare = SwitchbackWarehouseSource.prepare_schedule_for_relations
+        original_validate = SwitchbackWarehouseSource._validate_observations
         writes = 0
         validations = 0
+        observation_validations = 0
 
         def count_schedule_validation(source, relations):
             nonlocal validations
             validations += 1
             return original_prepare(source, relations)
+
+        def count_observation_validation(source, *args, **kwargs):
+            nonlocal observation_validations
+            observation_validations += 1
+            return original_validate(source, *args, **kwargs)
 
         def update_after_first_metric(source, metric, relations, **kwargs):
             nonlocal writes
@@ -1078,11 +980,17 @@ def test_warehouse_switchback_run_uses_one_snapshot_for_all_metrics(tmp_path, mo
             count_schedule_validation,
         )
         monkeypatch.setattr(
+            SwitchbackWarehouseSource,
+            "_validate_observations",
+            count_observation_validation,
+        )
+        monkeypatch.setattr(
             SwitchbackWarehouseSource, "contrast_stats_for_relations", update_after_first_metric
         )
         result = run(experiment, reader)
         assert writes == 2
         assert validations == 1
+        assert observation_validations == 1
         assert summary_points(result) == pytest.approx(summary_points(expected_pre))
 
         post_records = [
@@ -1092,10 +1000,103 @@ def test_warehouse_switchback_run_uses_one_snapshot_for_all_metrics(tmp_path, mo
         monkeypatch.setattr(SwitchbackWarehouseSource, "contrast_stats_for_relations", original)
         later_run = run(experiment, reader)
         expected_post = frame_run(post_records)
+        assert observation_validations == 2
         assert summary_points(later_run) == pytest.approx(summary_points(expected_post))
     finally:
         reader.close()
         writer.disconnect()
+        con.disconnect()
+
+
+def test_empty_observations_are_zero_events_or_unavailable_by_completeness(tmp_path, monkeypatch):
+    ibis = pytest.importorskip("ibis")
+    from increment import run
+
+    con = ibis.duckdb.connect()
+    declaration = _switchback(
+        complete_event_metrics=["orders"],
+        assignment={
+            "sequence": {"scheme": "shared_schedule", "probability_ct": 0.5},
+            "window": {"washout_steps": 0, "observation_steps": 1},
+        },
+        columns={
+            "unit": "store",
+            "cycle": "cycle",
+            "period": "period",
+            "step": "step",
+            "group": "arm",
+        },
+    )
+    metrics = [
+        {
+            "type": "mean",
+            "name": name,
+            "entity": "store_id",
+            "fact": fact,
+            "aggregation": "sum",
+        }
+        for name, fact in (("orders", "purchase"), ("sessions", "session"))
+    ]
+    experiment, reader = _bind(
+        tmp_path, con, declaration, metrics=metrics, primary=["orders", "sessions"]
+    )
+    schedule_rows = [
+        (
+            store,
+            cycle,
+            period,
+            ("control", "treatment")[period] if cycle == 0 else ("treatment", "control")[period],
+        )
+        for store in ("a", "b")
+        for cycle in range(2)
+        for period in range(2)
+    ]
+    con.raw_sql("CREATE SCHEMA analytics")
+    con.raw_sql("CREATE TABLE analytics.roster (store VARCHAR)")
+    con.raw_sql("INSERT INTO analytics.roster VALUES ('a'), ('b')")
+    con.raw_sql(
+        "CREATE TABLE analytics.assignments "
+        "(store VARCHAR, cycle INTEGER, period INTEGER, arm VARCHAR)"
+    )
+    con.raw_sql(
+        "INSERT INTO analytics.assignments VALUES "
+        + ", ".join(
+            f"('{store}', {cycle}, {period}, '{arm}')"
+            for store, cycle, period, arm in schedule_rows
+        )
+    )
+    con.raw_sql(
+        "CREATE TABLE analytics.absent_outcomes "
+        "(store VARCHAR, cycle INTEGER, period INTEGER, step INTEGER, purchase BIGINT, session BIGINT)"
+    )
+    original_execute = con.execute
+
+    def materialize_empty_sum_as_nan(expression, /, **kwargs):
+        result = original_execute(expression, **kwargs)
+        sql = con.compile(expression).upper()
+        if "SUM(" in sql and all(
+            column in result.columns
+            for column in ("__cycle_nulls__", "__period_nulls__", "__step_nulls__")
+        ):
+            for column in ("__cycle_nulls__", "__period_nulls__", "__step_nulls__"):
+                result.loc[0, column] = float("nan")
+        return result
+
+    monkeypatch.setattr(con, "execute", materialize_empty_sum_as_nan)
+    try:
+        result = run(experiment, reader)
+        cells = {cell.identity.key.metric: cell for cell in result.cells}
+        complete_event = cells["orders"]
+        assert complete_event.summary is not None
+        assert complete_event.summary.point == 0
+        unobserved = cells["sessions"]
+        assert unobserved.summary is not None
+        assert unobserved.summary.point is None
+        assert unobserved.summary.reason == "unobserved_response"
+        status, _ = unobserved.components["sampling"]
+        assert status.code == "source.frame.switchback.response_unobserved"
+    finally:
+        reader.close()
         con.disconnect()
 
 
@@ -3183,7 +3184,9 @@ def test_switchback_decimal_period_overflow_matches_frame_refusal(  # noqa: PLR0
         "null_period",
     ],
 )
-def test_warehouse_switchback_refuses_off_schedule_observations(bad_observation, tmp_path):
+def test_warehouse_switchback_refuses_off_schedule_observations(
+    bad_observation, tmp_path, monkeypatch
+):
     from decimal import Decimal
 
     ibis = pytest.importorskip("ibis")
@@ -3306,6 +3309,14 @@ def test_warehouse_switchback_refuses_off_schedule_observations(bad_observation,
         for row in observations
     )
     con.raw_sql(f"INSERT INTO analytics.absent_outcomes VALUES {observation_values}")
+    executed_sql = []
+    original_execute = con.execute
+
+    def record_sql(expression, /, **kwargs):
+        executed_sql.append(con.compile(expression))
+        return original_execute(expression, **kwargs)
+
+    monkeypatch.setattr(con, "execute", record_sql)
     try:
         with pytest.raises(CodedError) as warehouse_refusal:
             run(warehouse_experiment, warehouse_reader)
@@ -3326,6 +3337,7 @@ def test_warehouse_switchback_refuses_off_schedule_observations(bad_observation,
             assert warehouse_refusal.value.context["dtype"] == (
                 "decimal(10, 0)" if bad_observation == "decimal_zero_step" else "float64"
             )
+            assert not any("__cycle_nulls__" in sql for sql in executed_sql)
         else:
             assert warehouse_refusal.value.context == frame_refusal.value.context
             assert warehouse_refusal.value.context["reason"] == "off_schedule_observation"
