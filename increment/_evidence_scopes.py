@@ -32,6 +32,7 @@ from increment._source_types import (
     effective_capabilities,
     is_builtin_source,
     is_custom_source,
+    refuse_switchback_live_read,
 )
 from increment.errors import InvalidRequestError
 
@@ -404,10 +405,6 @@ def _switchback_scope_source(source: object, scope: EvidenceScope) -> Iterator[A
     pinned: dict[str, Any] | None = None
     relations: tuple[Any, Any, Any] | None = None
     if is_warehouse_switchback_capture(source):
-        if not scope.snapshot:
-            from increment._source_types import refuse_switchback_live_read
-
-            refuse_switchback_live_read()
         pinned_session, relations = cast(Any, source).pin_sources()
         pinned = {}
     elif scope.snapshot and is_builtin_source(source):
@@ -439,15 +436,8 @@ class _SwitchbackScopedSource(_OwnedLoaderAdapter):
 
     def resolve_relations(self) -> tuple[Any, Any, Any]:
         if self._relations is None:
-            self._validate_capture()
             return self.source.resolve_relations()
         return self._relations
-
-    def _validate_capture(self) -> None:
-        if is_warehouse_switchback_capture(self.source) and not self.scope.snapshot:
-            from increment._source_types import refuse_switchback_live_read
-
-            refuse_switchback_live_read()
 
     def validate_requests(self, requests: Sequence[ContrastStatsRequest]) -> None:
         _validate_switchback_scope(self.source, self.scope)
@@ -463,7 +453,6 @@ class _SwitchbackScopedSource(_OwnedLoaderAdapter):
         self.validate_requests((request,))
         if self._pinned is not None and metric.name in self._pinned:
             return self._pinned[metric.name]
-        self._validate_capture()
         return acquire_contrast_stats(self.source, request)
 
 
@@ -495,8 +484,6 @@ def _validate_switchback_scope(source: object, scope: EvidenceScope) -> None:
     if scope.grain != "total" or scope.breakouts or scope.configs or scope.uptake_facts:
         _refuse_switchback_field("switchback_scope")
     if is_warehouse_switchback_capture(source) and not scope.snapshot:
-        from increment._source_types import refuse_switchback_live_read
-
         refuse_switchback_live_read()
     source_metrics = cast(Any, _loader_owner(source)).context.metrics
     if any(metric not in source_metrics for metric in scope.metrics):

@@ -5,7 +5,10 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
 
 from increment._evidence_refusals import is_warehouse_switchback_capture
-from increment._source_types import declared_day_axis_metric_objects_supported
+from increment._source_types import (
+    declared_day_axis_metric_objects_supported,
+    refuse_switchback_live_read,
+)
 from increment.errors import CodedError
 from increment.kernel.contracts import View, declared_breakouts
 from increment.kernel.experiment import Experiment, SourceReference
@@ -91,7 +94,6 @@ def _switchback_live_refusal(exp: Experiment) -> CodedError | None:
         for source in exp.source_refs
     ):
         return None
-    from increment._source_types import refuse_switchback_live_read
 
     try:
         refuse_switchback_live_read()

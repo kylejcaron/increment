@@ -145,7 +145,6 @@ class ContrastHandler:
         request: ContrastReadoutRequest,
         *,
         execution_context: EvidenceExecutionContext,
-        coherence: Literal["captured", "live"] | None = None,
     ) -> ContrastResults:
         from increment._evidence_loaders import load_contrast_stats
         from increment._evidence_types import ContrastStatsRequest
@@ -153,7 +152,6 @@ class ContrastHandler:
         from increment.readouts._contrast_scope import scope_contrast_results
 
         self.preflight(source, request)
-        reported_coherence = execution_context.coherence if coherence is None else coherence
         results = []
         stats = {}
         for metric in request.metrics:
@@ -179,7 +177,7 @@ class ContrastHandler:
             coherence=(
                 None
                 if "provider" in execution_context.effective_modes.values()
-                else reported_coherence
+                else execution_context.coherence
             ),
             effective_modes=execution_context.effective_modes,
         )
@@ -191,7 +189,7 @@ class ContrastHandler:
                     "captures": (
                         ReadoutCapture(
                             snapshot_id=execution_context.run_id,
-                            coherence=reported_coherence,
+                            coherence=execution_context.coherence,
                             effective_modes=execution_context.effective_modes,
                         ),
                     ),
@@ -243,7 +241,7 @@ class ContrastEvidenceOperation:
             coherence=route_coherence,
         )
         with owner.evidence_scope():
-            return handler.run(source, request, execution_context=owner, coherence=route_coherence)
+            return handler.run(source, request, execution_context=owner)
 
 
 __all__ = [
