@@ -119,6 +119,9 @@ _PATH_SPECIFIC: dict[str, Any] = {
         "checkpoint": {"registration_id": True, "filtration_id": True, "prefix_id": True}
     },
     "confidence_set": {**_POOL_LABELS, "reference": _POOL_LABELS},
+    # The digest hashes the exact measurement bits, which aggregation can move by an ulp per
+    # path; each row's digest is checked against its own declaration and measurement on load.
+    "posterior_historical_state": {"digest": True},
 }
 _SEQUENTIAL_INFERENCE = frozenset({"always_valid", "asymptotic_mean"})
 

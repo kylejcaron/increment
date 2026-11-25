@@ -34,12 +34,16 @@ import itertools
 import json
 from collections.abc import Iterable
 from dataclasses import replace
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
 from tests.parity_harness import matrix, matrix_cases
 from tests.parity_harness.cases import ParityCase
 from tests.parity_harness.runner import CaseResult, assert_parity, run_case
+
+if TYPE_CHECKING:
+    from tests._learned_prior import Family
 
 # Advisories (a dropped-row count, a small-K cluster note) are not part of a cell's contract.
 pytestmark = pytest.mark.filterwarnings("ignore::increment.errors.IncrementWarning")
@@ -685,3 +689,231 @@ def test_runnable_and_run_refuse_restored_unsupported_value_scale_before_reads()
     finally:
         resolver.close()
         source_reader.close()
+
+
+# A prior learned from past experiments: ``matrix.HISTORICAL_RELATIVE_INGRESSES`` and
+# ``matrix.HISTORICAL_RELATIVE_INTERACTIONS`` record each outcome and the test that measures it.
+
+_LEARNED_FAMILIES = [
+    pytest.param(
+        family,
+        # Each Student-t row integrates its own precision and the history's (about 3 s a row).
+        marks=[pytest.mark.slow] if family == "student_t" else [],
+    )
+    for family in matrix.HISTORICAL_RELATIVE_FAMILIES
+]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("family", _LEARNED_FAMILIES)
+def test_historical_relative_rows_agree_where_every_assigned_unit_is_counted(family):
+    """Every ingress that counts each arm's assigned units gives the same decision and
+    sensitivity rows, learned posterior included, for a primary mean, a ratio favoring a
+    decrease, a scalar-CUPED mean, a fixed-winsorized mean, a guardrail conversion on the exact
+    route and an undeclared sibling."""
+    from tests.parity_harness.cases import historical_relative_case
+
+    case = historical_relative_case(family)
+    result = run_case(case)
+    assert_parity(case, result)
+    supported = {
+        ingress
+        for ingress, verdict in matrix.HISTORICAL_RELATIVE_INGRESSES.items()
+        if verdict.status == "supported"
+    }
+    assert set(result.rows) == supported
+    exact = matrix.HISTORICAL_RELATIVE_INTERACTIONS["exact_conversion"].code
+    learned = "historical_relative"
+    assert {
+        (key[0], method): (
+            payload["role"],
+            payload["posterior_model"],
+            payload["posterior_reason_code"],
+        )
+        for key, methods in next(iter(result.rows.values())).items()
+        for method, payload in methods.items()
+    } == {
+        ("revenue", "unadjusted"): ("primary", learned, None),
+        ("rps", "unadjusted"): ("secondary", learned, None),
+        ("revenue_cuped", "unadjusted"): ("secondary", learned, None),
+        ("revenue_cuped", "cuped"): ("secondary", learned, None),
+        ("capped_revenue", "unadjusted"): ("secondary", learned, None),
+        ("revenue_sibling", "unadjusted"): ("secondary", None, None),
+        ("purchase_rate", "unadjusted"): ("guardrail", None, exact),
+    }
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("override", ["replace", "clear"])
+@pytest.mark.parametrize("family", matrix.HISTORICAL_RELATIVE_FAMILIES)
+def test_historical_relative_call_time_prior_replaces_or_clears_it(family, override):
+    """An ordinary prior passed to ``run`` replaces every declared learned prior for that run,
+    and ``prior=None`` clears them, identically on every counting ingress."""
+    from increment.estimation.inference import Normal
+    from increment.estimation.priors import RelativeLiftPrior
+    from tests.parity_harness.cases import historical_relative_case
+
+    prior = RelativeLiftPrior(distribution=Normal(mu=0.0, sigma=0.1))
+    case = historical_relative_case(family, prior=prior if override == "replace" else None)
+    result = run_case(case)
+    assert_parity(case, result)
+    assert {
+        payload["posterior_model"]
+        for methods in next(iter(result.rows.values())).values()
+        for payload in methods.values()
+    } == ({"normal"} if override == "replace" else {None})
+
+
+def _learned_variant(variant: str, family: Family) -> tuple[Any, Any]:
+    """The variant's experiment and reader, built on the shared 200-unit learned frame."""
+    import warnings
+
+    import polars as pl
+
+    from increment import AnalysisPlan, builders, from_frame
+    from increment.estimation.engine import Method
+    from increment.frame import CupedCovariate, MetricSpec
+    from increment.semantics.assignment import (
+        IndependentBernoulliOrder,
+        SwitchbackAssignment,
+        SwitchbackWindow,
+    )
+    from increment.semantics.design import (
+        AdjustmentSet,
+        Encouragement,
+        ExclusionRestriction,
+        Observational,
+        UptakeSpec,
+    )
+    from increment.semantics.models import InferenceSpec
+    from increment.semantics.unit_cycle import UnitCycleTApproximation
+    from tests._learned_prior import DESIGN, EXPERIMENT_ID, learned_prior, outcome_frame
+
+    prior = learned_prior(family)
+    index = pl.col("unit").str.slice(-3).cast(pl.Int64)
+    frame = outcome_frame().with_columns(
+        (pl.col("arm") + "-" + (index // 2).cast(pl.String)).alias("cluster"),
+        ((index % 3 != 0) & (pl.col("arm") == "treatment")).cast(pl.Int64).alias("took"),
+    )
+    if variant == "switchback":
+        rows = [
+            {"unit": unit, "cycle": cycle, "period": period, "step": 0, "value": 10.0 + period}
+            | {"arm": "control" if (period + cycle) % 2 == 0 else "treatment"}
+            for unit in "abcd"
+            for cycle in range(2)
+            for period in (0, 1)
+        ]
+        return builders.from_switchback_frame(
+            pl.DataFrame(rows),
+            unit="unit",
+            cycle="cycle",
+            period="period",
+            step="step",
+            group="arm",
+            metrics=[MetricSpec(name="value", prior=prior)],
+            experiment_id=EXPERIMENT_ID,
+            identification=DESIGN,
+            assignment=SwitchbackAssignment(
+                sequence=IndependentBernoulliOrder(probability_ct=0.5),
+                window=SwitchbackWindow(washout_steps=0, observation_steps=1),
+            ),
+            contrast_references={"value": UnitCycleTApproximation()},
+        )
+    covariate = CupedCovariate(name="other", kind="continuous")
+    decision = {
+        "cuped_decision": lambda: Method.cuped(covariates=covariate),
+        "multicovariate_cuped_decision": lambda: Method.cuped_multicovariate(
+            covariates=(covariate, CupedCovariate(name="took", kind="continuous"))
+        ),
+    }.get(variant)
+    metric = MetricSpec(
+        name="value",
+        prior=prior,
+        **({"decision_method": decision()} if decision is not None else {}),
+        **(
+            {"winsorization": {"upper_percentile": 0.95}}
+            if variant == "percentile_winsorization"
+            else {}
+        ),
+    )
+    design = {
+        "observational": lambda: Observational(
+            control_group="control", adjustment=AdjustmentSet(covariates=("other",))
+        ),
+        "encouragement": lambda: Encouragement(
+            control_group="control",
+            allocation={"control": 0.5, "treatment": 0.5},
+            uptake=UptakeSpec(fact="took"),
+            exclusion_restriction=ExclusionRestriction(justification="uptake carries it"),
+        ),
+    }.get(variant, lambda: DESIGN)()
+    sequential = AnalysisPlan(primary="value", inference=InferenceSpec(kind="asymptotic_mean"))
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return from_frame(
+            frame,
+            shape="summary",
+            unit="unit",
+            group="arm",
+            experiment_id=EXPERIMENT_ID,
+            metrics=[metric],
+            design=design,
+            cluster="cluster" if variant == "clustering" else None,
+            plan=sequential if variant == "sequential" else None,
+            uptake="took" if variant == "encouragement" else None,
+        )
+
+
+@pytest.mark.parametrize(
+    "variant",
+    [
+        name
+        for name, verdict in matrix.HISTORICAL_RELATIVE_INTERACTIONS.items()
+        if verdict.evidence.endswith("::test_historical_relative_variant_matches_its_record")
+    ],
+)
+def test_historical_relative_variant_matches_its_record(variant):
+    """Each variant refuses at its recorded stage with its recorded code, before any read, or
+    keeps the sampling row and gives that code as the reason the posterior is missing, for
+    either fitted family."""
+    from increment import run
+    from increment.errors import CodedError
+    from increment.results import LiftEstimate
+    from tests.test_kernel_runnable import _reads_fail
+
+    verdict = matrix.HISTORICAL_RELATIVE_INTERACTIONS[variant]
+    for family in matrix.HISTORICAL_RELATIVE_FAMILIES:
+        if verdict.stage == "declaration":
+            with pytest.raises(CodedError) as refused:
+                _learned_variant(variant, family)
+            assert refused.value.code == verdict.code, family
+            continue
+        experiment, reader = _learned_variant(variant, family)
+        with reader:
+            if verdict.stage == "request":
+                with _reads_fail(), pytest.raises(CodedError) as refused:
+                    run(experiment, reader)
+                assert refused.value.code == verdict.code, family
+                continue
+            (row,) = run(experiment, reader).readout()
+        assert isinstance(row, LiftEstimate)
+        assert (row.sampling_available, row.posterior_available) == (True, False), family
+        assert row.posterior_reason_code == verdict.code, family
+
+
+def test_historical_relative_record_names_an_existing_test_for_every_outcome():
+    """A renamed or removed measuring test leaves no recorded outcome without evidence."""
+    import ast
+    from pathlib import Path
+
+    from tests.doc_evidence import resolve_evidence_function
+
+    verdicts = (
+        *matrix.HISTORICAL_RELATIVE_INGRESSES.values(),
+        matrix.HISTORICAL_RELATIVE_UNCOUNTED_MOMENTS,
+        *matrix.HISTORICAL_RELATIVE_INTERACTIONS.values(),
+    )
+    root = Path(__file__).resolve().parent.parent
+    for verdict in verdicts:
+        module, name = verdict.evidence.split("::")
+        resolve_evidence_function(ast.parse((root / module).read_text(encoding="utf-8")), name)
