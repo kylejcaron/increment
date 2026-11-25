@@ -744,7 +744,9 @@ def test_warehouse_switchback_runs_from_pinned_period_observations(tmp_path):
         import polars as pl
 
         from increment import run
+        from increment.kernel.resolver import runnable
 
+        assert not runnable(experiment, "orders")["switchback.contrast"].static_refusals
         result = run(experiment, reader)
 
         from increment import MetricSpec, from_switchback_frame
