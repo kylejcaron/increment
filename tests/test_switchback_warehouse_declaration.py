@@ -2741,6 +2741,7 @@ def test_warehouse_switchback_fact_numeric_support(fact_type, floating, tmp_path
     )
     if floating:
         assignment_values += f", {schedule_rows[0]!r}"
+    con.raw_sql(f"INSERT INTO analytics.assignments VALUES {assignment_values}")
     con.raw_sql(
         "CREATE TABLE analytics.absent_outcomes "
         f"(store VARCHAR, cycle INTEGER, period INTEGER, step INTEGER, purchase {fact_type})"
