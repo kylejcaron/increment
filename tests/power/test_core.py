@@ -4711,6 +4711,57 @@ class TestQuantileBaseline:
         assert exc_info.value.code == "power.quantile_baseline.metric_not_quantile"
         assert exc_info.value.context["metric_type"] == "ratio"
 
+    @pytest.mark.parametrize(
+        "solve",
+        [
+            pytest.param(lambda b, p: required_sample_size(0.05, b, p), id="required_sample_size"),
+            pytest.param(lambda b, p: achieved_power(1000, 0.05, b, p), id="achieved_power"),
+            pytest.param(
+                lambda b, p: minimum_detectable_effect(1000, b, p),
+                id="minimum_detectable_effect",
+            ),
+        ],
+    )
+    def test_moments_without_pilot_values_cannot_plan_an_explicit_quantile(self, solve):
+        """A mean-only baseline has no pilot values to project a quantile
+        from, so each scalar solver refuses it by name rather than sizing a
+        quantile test from its moments."""
+        with pytest.raises(InvalidRequestError) as exc_info:
+            solve(Baseline(mean=10.0, var=1.0), ArmPlanningProcedure.standard("quantile"))
+        assert exc_info.value.code == "power.quantile_baseline.pilot_values_missing"
+        assert exc_info.value.context["n_values"] == 0
+
+    def test_stripped_pilot_moments_cannot_bypass_the_recording_grid(self):
+        """The 60-ones-and-20-threes median pilot reaches the quantile grid's
+        ceiling with its values kept. Stripped to its moments it used to plan
+        a size of 10057 and so skipped that refusal."""
+        pilot = np.array([1.0] * 60 + [3.0] * 20)
+        physical = _quantile_baseline("latency", 0.5, pilot)
+        stripped = Baseline(mean=physical.mean, var=physical.var)
+        with pytest.raises(InvalidRequestError) as exc_info:
+            required_sample_size(
+                0.2, stripped, ArmPlanningProcedure.standard("quantile"), PowerDesign(power=0.8)
+            )
+        assert exc_info.value.code == "power.quantile_baseline.pilot_values_missing"
+
+    def test_omitted_procedure_on_a_pilot_still_plans_the_median(self):
+        """Control: the same pilot with its values kept still infers the
+        quantile procedure and reaches the grid's own ceiling."""
+        pilot = np.array([1.0] * 60 + [3.0] * 20)
+        physical = _quantile_baseline("latency", 0.5, pilot)
+        with pytest.raises(InvalidRequestError) as exc_info:
+            required_sample_size(0.2, physical, design=PowerDesign(power=0.8))
+        assert exc_info.value.code == "power.quantile_size_search_unreachable"
+        assert exc_info.value.context["limiting_condition"] == "recording_grid"
+
+    def test_an_explicit_mean_procedure_refuses_a_quantile_baseline(self):
+        pilot = np.round(np.random.default_rng(2).lognormal(5.0, 0.6, 5000))
+        baseline = _quantile_baseline("checkout_latency_ms", 0.5, pilot)
+        with pytest.raises(InvalidRequestError) as exc_info:
+            required_sample_size(0.1, baseline, ArmPlanningProcedure.standard("mean"))
+        assert exc_info.value.code == "power.quantile_baseline.metric_not_quantile"
+        assert exc_info.value.context["metric_type"] == "mean"
+
     def test_required_sample_size_echoes_the_planned_metric_and_quantile(self):
         pilot = np.round(np.random.default_rng(2).lognormal(5.0, 0.6, 5000))
         baseline = _quantile_baseline("checkout_latency_ms", 0.5, pilot)
@@ -5302,9 +5353,11 @@ class TestQuantilePlanningMatchesReadoutRefusals:
                 ArmPlanningProcedure.standard("quantile", null_lift=0.02), 0.05, id="shifted-null"
             ),
             pytest.param(
-                ArmPlanningProcedure.standard(role="guardrail", preferred_direction="decrease"),
+                ArmPlanningProcedure.standard(
+                    "quantile", alternative="less", role="guardrail", preferred_direction="decrease"
+                ),
                 -0.05,
-                id="metric-type-from-baseline",
+                id="one-sided-less",
             ),
         ],
     )

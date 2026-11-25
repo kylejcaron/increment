@@ -785,3 +785,21 @@ def test_power_curve_default_procedure_matches_scalar_power():
     )[0]
     scalar = achieved_power(40, 0.1, BASELINE)
     assert curve.power == pytest.approx(scalar.power)
+
+
+@pytest.mark.parametrize(
+    "solved",
+    [{"relative_lift": 0.05}, {"target_power": 0.8}],
+    ids=["relative_lift", "target_power"],
+)
+def test_power_curve_refuses_quantile_moments_without_pilot_values(solved):
+    """Both curve modes refuse a quantile procedure on a mean-only baseline by
+    the scalar solvers' own code, so no curve row is built from moments."""
+    with pytest.raises(InvalidRequestError) as exc_info:
+        power_curve(
+            n_per_arm=1000,
+            baseline=Baseline(mean=10.0, var=1.0),
+            procedure=make_procedure(metric_type="quantile"),
+            **solved,
+        )
+    assert exc_info.value.code == "power.quantile_baseline.pilot_values_missing"
