@@ -762,7 +762,13 @@ def test_warehouse_switchback_run_uses_one_snapshot_for_all_metrics(tmp_path, mo
     from increment.semantics.design import Randomized
 
     database = tmp_path / "switchback.duckdb"
-    con = ibis.duckdb.connect(str(database))
+    spill_directory = str(tmp_path / "duckdb-spill")
+    con = ibis.duckdb.connect(
+        str(database), temp_directory=spill_directory, threads=1, memory_limit="1GB"
+    )
+    writer = ibis.duckdb.connect(
+        str(database), temp_directory=spill_directory, threads=1, memory_limit="1GB"
+    )
     declaration = _switchback(
         assignment={
             "sequence": {"scheme": "shared_schedule", "probability_ct": 0.5},
@@ -881,12 +887,12 @@ def test_warehouse_switchback_run_uses_one_snapshot_for_all_metrics(tmp_path, mo
             evidence = original(source, metric, relations, **kwargs)
             writes += 1
             if writes == 1:
-                con.raw_sql("BEGIN TRANSACTION")
-                con.raw_sql(
+                writer.raw_sql("BEGIN TRANSACTION")
+                writer.raw_sql(
                     "UPDATE analytics.absent_outcomes "
                     "SET purchase = purchase * 10, session = session * 10"
                 )
-                con.raw_sql("COMMIT")
+                writer.raw_sql("COMMIT")
             return evidence
 
         monkeypatch.setattr(
@@ -906,6 +912,7 @@ def test_warehouse_switchback_run_uses_one_snapshot_for_all_metrics(tmp_path, mo
         assert summary_points(later_run) == pytest.approx(summary_points(expected_post))
     finally:
         reader.close()
+        writer.disconnect()
         con.disconnect()
 
 
