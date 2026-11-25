@@ -157,6 +157,19 @@ class SwitchbackWarehouseSource:
                 reason="missing_columns",
             )
 
+    def validate_fact_types(self, metrics: tuple[Metric, ...], observations: Any) -> None:
+        """Refuse unsupported floating facts before schedule queries."""
+        for metric in metrics:
+            facts = (
+                (metric.numerator.fact, metric.denominator.fact)
+                if metric.type == "ratio"
+                else (metric.fact,)
+            )
+            for fact in facts:
+                fact_type = observations[fact].type()
+                if fact_type.is_floating():
+                    refuse(SWITCHBACK_FLOAT_FACT, fact=fact, dtype=str(fact_type))
+
     def contrast_stats_for_relations(
         self,
         metric: Metric,
@@ -179,10 +192,7 @@ class SwitchbackWarehouseSource:
             (observations, (unit, cycle, period, step, *measure_columns), "observations"),
         ):
             self._require_relation_columns(relation, required, field)
-        for fact in measure_columns:
-            fact_type = observations[fact].type()
-            if fact_type.is_floating():
-                refuse(SWITCHBACK_FLOAT_FACT, fact=fact, dtype=str(fact_type))
+        self.validate_fact_types((metric,), observations)
         schedule_values = (
             prepared_schedule
             if prepared_schedule is not None

@@ -1778,7 +1778,7 @@ def test_missing_response_is_metric_local_against_frame_route(  # noqa: PLR0915
             "arm": ("control", "treatment")[period]
             if cycle == 0
             else ("treatment", "control")[period],
-            "purchase": 1 + period + cycle,
+            "purchase": (None if (store, cycle, period) == ("a", 0, 1) else 1 + period + cycle),
             "session": 5 + period + cycle,
             "returns": None,
         }
@@ -1818,8 +1818,9 @@ def test_missing_response_is_metric_local_against_frame_route(  # noqa: PLR0915
     con.raw_sql(
         "CREATE TABLE analytics.assignments (store VARCHAR, cycle INTEGER, period INTEGER, arm VARCHAR)"
     )
+    assignment_rows = {(row["store"], row["cycle"], row["period"], row["arm"]) for row in rows}
     assignment_values = ", ".join(
-        f"('{row['store']}', {row['cycle']}, {row['period']}, '{row['arm']}')" for row in rows
+        f"('{store}', {cycle}, {period}, '{arm}')" for store, cycle, period, arm in assignment_rows
     )
     con.raw_sql(f"INSERT INTO analytics.assignments VALUES {assignment_values}")
     con.raw_sql(
@@ -2738,7 +2739,8 @@ def test_warehouse_switchback_fact_numeric_support(fact_type, floating, tmp_path
     assignment_values = ", ".join(
         f"('{unit}', {cycle}, {period}, '{arm}')" for unit, cycle, period, arm in schedule_rows
     )
-    con.raw_sql(f"INSERT INTO analytics.assignments VALUES {assignment_values}")
+    if floating:
+        assignment_values += f", {schedule_rows[0]!r}"
     con.raw_sql(
         "CREATE TABLE analytics.absent_outcomes "
         f"(store VARCHAR, cycle INTEGER, period INTEGER, step INTEGER, purchase {fact_type})"
