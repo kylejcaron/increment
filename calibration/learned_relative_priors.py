@@ -4,7 +4,9 @@ Units are scaled by the prior scale ``a``: ``mu ~ N(0, 1)`` and ``tau ~ HalfNorm
 Normal effects use a dense Cholesky marginal likelihood integrated over spread.
 Student-t effects integrate each latent true effect against the t_4 density and its
 Normal sampling error, then integrate over location and spread. The new experiment's
-measurement enters once. No production estimator, quadrature or posterior is called.
+measurement enters once. Computing the references (``check``) calls no production
+estimator, quadrature or posterior; ``compare`` and ``benchmark`` measure the private
+production posterior against them.
 """
 
 from __future__ import annotations
@@ -12,7 +14,9 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import platform
+import statistics
 import sys
 import time
 from collections.abc import Sequence
@@ -21,6 +25,7 @@ from hashlib import sha256
 from itertools import pairwise
 from multiprocessing import get_context
 from pathlib import Path
+from typing import Literal, cast
 
 import flint
 import numpy as np
@@ -1061,16 +1066,199 @@ def check(processes: int, output: Path) -> int:
     return 0 if passed else 1
 
 
+# ---------------------------------------------------------------- production comparison
+
+_COMPARED_QUERIES = (
+    "cdf_0",
+    "survival_0",
+    "survival_threshold",
+    "between_minus_0.01_0.01",
+    "between_median_narrow",
+    "cdf_t_lo",
+    "survival_t_hi",
+    "expected_positive_part",
+    "expected_negative_part",
+)
+Family = Literal["normal", "student_t"]
+_CEILINGS: dict[Family, dict[int, float]] = {
+    "normal": {3: 5.0, 30: 10.0, 150: 25.0},
+    "student_t": {3: 20.0, 30: 40.0, 150: 120.0},
+}
+_THREADS = ("OPENBLAS_NUM_THREADS", "VECLIB_MAXIMUM_THREADS", "OMP_NUM_THREADS")
+
+
+def _production(record: dict, family: Family):
+    from increment.estimation._historical_relative import historical_relative_posterior
+
+    effects, errors = zip(*record["past_experiments"], strict=True)
+    point, se = record["target"]
+    return historical_relative_posterior(
+        effects,
+        errors,
+        prior_scale=record["prior_scale"],
+        effect_distribution=family,
+        point=point,
+        se=se,
+    )
+
+
+def _answer(posterior, record: dict, key: str) -> float:
+    points, threshold = record["points"], record["threshold"]
+    calls = {
+        "cdf_0": lambda: posterior.cdf(0.0),
+        "survival_0": lambda: posterior.survival(0.0),
+        "survival_threshold": lambda: posterior.survival(threshold),
+        "between_minus_0.01_0.01": lambda: posterior.probability_between(-0.01, 0.01),
+        "between_median_narrow": lambda: posterior.probability_between(
+            points["median_point"], points["narrow_upper"]
+        ),
+        "cdf_t_lo": lambda: posterior.cdf(points["t_lo"]),
+        "survival_t_hi": lambda: posterior.survival(points["t_hi"]),
+        "expected_positive_part": lambda: posterior.expected_positive_part(scale="linear"),
+        "expected_negative_part": lambda: posterior.expected_negative_part(scale="linear"),
+    }
+    return calls[key]()
+
+
+def compare_record(record: dict, family: Family) -> tuple[float, list[str]]:
+    """Worst share of any budget used, and failures, for one fixture.
+
+    Each value's error plus the reference's bound must fit its budget. A quantile
+    must meet the effect budget, and the reference density turns the same value error
+    into a tail residual that must meet the probability budget.
+    """
+    from increment.errors import CodedError
+
+    posterior = _production(record, family)
+    worst, failures = 0.0, []
+    for key in _COMPARED_QUERIES:
+        reference = record["values"][key]
+        try:
+            answer = _answer(posterior, record, key)
+        except CodedError as error:
+            failures.append(f"{key} unavailable ({error.context.get('reason')})")
+            continue
+        bound = record["configuration_differences"][key] + record["omitted_mass_bound"]
+        share = (abs(answer - reference) + bound) / budget(_kind(key), reference)
+        worst = max(worst, share)
+        if share > 1:
+            failures.append(f"{key} {answer!r} vs {reference!r} uses {share:.3g} of its budget")
+    for probability, expected in record["quantiles"].items():
+        alpha = float(probability)
+        try:
+            if probability in _ISF_KEYS:
+                answer = posterior.isf(_ISF_KEYS[probability])
+            else:
+                answer = posterior.quantile(alpha)
+        except CodedError as error:
+            failures.append(f"quantile {probability} unavailable ({error.context.get('reason')})")
+            continue
+        error = abs(answer - expected["value"]) + expected["effect_uncertainty"]
+        effect = error / (1e-9 + 1e-6 * abs(expected["value"]))
+        tail = min(alpha, 1 - alpha)
+        residual = expected["density"] * error / min(_TAIL_TARGET, 1e-6 * tail)
+        worst = max(worst, effect, residual)
+        if max(effect, residual) > 1:
+            failures.append(
+                f"quantile {probability} {answer!r} vs {expected['value']!r} uses "
+                f"{effect:.3g} of its value budget and {residual:.3g} of its residual budget"
+            )
+    return worst, failures
+
+
+# Report keys of upper-tail quantiles, asked as isf of their tail probability.
+_ISF_KEYS = {f"{1 - p:g}": p for p in _ISF}
+
+
+def compare(family: Family, report: Path) -> int:
+    data = json.loads(report.read_text())
+    if data["protocol_sha256"] != _digest(_PROTOCOL):
+        print(f"FAIL compare: {report} was not computed under the current protocol")
+        return 1
+    passed = True
+    for name, record in sorted(data["references"][family].items()):
+        worst, failures = compare_record(record, family)
+        passed = passed and not failures
+        detail = "; ".join(failures) if failures else f"worst {worst:.3g} of a budget"
+        print(f"{'FAIL' if failures else 'PASS'} compare {family}/{name}: {detail}", flush=True)
+    return 0 if passed else 1
+
+
+def workload(n: int) -> tuple[list[float], list[float]]:
+    """Past estimates and SEs of the timing workload."""
+    estimates = [0.04 * math.sin(i + 1) + 0.0001 * i for i in range(n)]
+    errors = [0.02 + 0.003 * (i % 7) for i in range(n)]
+    return estimates, errors
+
+
+def _timed_batch(family: Family, n: int) -> float:
+    """Seconds to build and query both targets, timed after imports."""
+    from increment.estimation._historical_relative import historical_relative_posterior
+
+    estimates, errors = workload(n)
+    started = time.perf_counter()
+    for point, se in ((0.07, 0.025), (-0.12, 0.035)):
+        posterior = historical_relative_posterior(
+            estimates, errors, prior_scale=0.12, effect_distribution=family, point=point, se=se
+        )
+        posterior.quantile(0.5)
+        posterior.quantile(0.05)
+        posterior.quantile(0.95)
+        posterior.cdf(0.0)
+        posterior.survival(0.0)
+        posterior.quantile(0.01)
+        posterior.isf(0.01)
+        posterior.probability_between(-0.01, 0.01)
+        posterior.expected_positive_part(scale="linear")
+        posterior.expected_negative_part(scale="linear")
+    return time.perf_counter() - started
+
+
+def benchmark(scope: str) -> int:
+    if scope != "private":
+        print("benchmark --scope live is not available yet: the live report path does not exist")
+        return 2
+    # Fresh processes keep each run cold; children inherit one numerical thread.
+    for variable in _THREADS:
+        os.environ[variable] = "1"
+    context = get_context("spawn")
+    passed = True
+    for family, ceilings in _CEILINGS.items():
+        for n, ceiling in ceilings.items():
+            timings = []
+            for _ in range(4):
+                with context.Pool(1) as pool:
+                    timings.append(pool.apply(_timed_batch, (family, n)))
+            median = statistics.median(timings[1:])
+            passed = passed and median <= ceiling
+            print(
+                f"{'PASS' if median <= ceiling else 'FAIL'} benchmark private {family} n={n}: "
+                f"median {median:.2f}s of runs {', '.join(f'{t:.2f}' for t in timings[1:])} "
+                f"after a {timings[0]:.2f}s warmup; ceiling {ceiling:.0f}s",
+                flush=True,
+            )
+    return 0 if passed else 1
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     run = commands.add_parser("check", help="compute and qualify the frozen references")
     run.add_argument("--output", type=Path, default=_REPORT)
     run.add_argument("--processes", type=int, default=4)
+    against = commands.add_parser(
+        "compare", help="compare the private posterior with the references"
+    )
+    against.add_argument("--family", choices=("normal", "student_t"), required=True)
+    against.add_argument("--report", type=Path, default=_REPORT)
+    timing = commands.add_parser("benchmark", help="time the performance workload")
+    timing.add_argument("--scope", choices=("private", "live"), required=True)
     args = parser.parse_args(argv)
     if args.command == "check":
         return check(args.processes, args.output)
-    return 2
+    if args.command == "compare":
+        return compare(cast(Family, args.family), args.report)
+    return benchmark(args.scope)
 
 
 if __name__ == "__main__":
