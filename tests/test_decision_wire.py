@@ -1115,4 +1115,24 @@ def test_wire_relative_distribution_requires_explicit_outer_scale_tag() -> None:
     assert raised.value.code == "wire.payload.invalid"
 
 
+def test_compiled_plan_with_an_empty_learned_history_is_rejected() -> None:
+    from increment.historical_prior import ExperimentEffect, fit_treatment_effect_prior
+    from increment.plan import compile_decision_plan
+    from increment.semantics.models import AnalysisPlan, ExperimentMetric, MeanMetric
+
+    fit = fit_treatment_effect_prior((ExperimentEffect("old", 0.02, 0.03),), prior_scale=0.1)
+    prior = fit.as_relative_lift_prior(
+        experiment_id="new", metric="rev", treatment="treatment", control="control"
+    )
+    plan = compile_decision_plan(
+        AnalysisPlan(primary=ExperimentMetric(metric="rev", prior=prior.model_dump())),
+        [MeanMetric(name="rev", entity="user", fact="rev")],
+    )
+    payload = cast(dict[str, Any], compiled_plan_to_dict(plan))
+    payload["procedures"]["rev"]["prior"]["distribution"]["history"] = []
+    with pytest.raises(WireFormatError) as raised:
+        compiled_plan_from_json(json.dumps(payload))
+    assert raised.value.code == "wire.payload.invalid"
+
+
 pytestmark = pytest.mark.integration

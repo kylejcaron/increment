@@ -1067,14 +1067,27 @@ def test_plan_refusal_carries_code(code, build):
     assert raised.value.code == code
 
 
-def test_relative_prior_refuses_absolute_procedure_before_execution():
+def _learned_prior():
+    from increment.historical_prior import ExperimentEffect, fit_treatment_effect_prior
+
+    fit = fit_treatment_effect_prior((ExperimentEffect("old", 0.02, 0.03),), prior_scale=0.1)
+    return fit.as_relative_lift_prior(
+        experiment_id="new", metric="rev", treatment="treatment", control="control"
+    )
+
+
+@pytest.mark.parametrize("learned", [False, True], ids=["declared-family", "learned-from-history"])
+def test_relative_prior_refuses_absolute_procedure_before_execution(learned):
     from increment.estimators import RelativeLiftPrior
 
+    prior = (
+        _learned_prior() if learned else RelativeLiftPrior(distribution=Normal(mu=0.0, sigma=0.1))
+    )
+    metric = _mean("rev", margin_abs=1.0, preferred_direction="increase")
     with pytest.raises(UnsupportedRequestError) as raised:
         compile_decision_plan(
-            None,
-            [_mean("rev", margin_abs=1.0, preferred_direction="increase")],
-            prior=RelativeLiftPrior(distribution=Normal(mu=0.0, sigma=0.1)),
+            AnalysisPlan(primary=ExperimentMetric(metric="rev", prior=prior.model_dump())),
+            [metric],
         )
     assert raised.value.code == "plan.metric_priors_relative"
     assert raised.value.context == {"metric": "rev", "prior": "RelativeLiftPrior"}

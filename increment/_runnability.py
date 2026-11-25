@@ -710,6 +710,7 @@ def readout_refusals(
         grain_route=capabilities.grain_route or "use a source with the requested day axis",
         source_breakouts=capabilities.breakouts,
         source_name=declaration["source_name"],
+        source_kind=capabilities.kind,
         shape=capabilities.shape,
         cluster=context.cluster,
         population=scope.population,

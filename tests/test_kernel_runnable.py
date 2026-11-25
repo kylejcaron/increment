@@ -1,6 +1,11 @@
 from __future__ import annotations
 
+import copy
+import pickle
+import sys
+from contextlib import contextmanager
 from dataclasses import replace
+from functools import cache
 
 import pandas as pd
 import pytest
@@ -8,12 +13,16 @@ import pytest
 from increment import AnalysisPlan, InferenceSpec, Randomized, run
 from increment.builders import from_frame, from_moments
 from increment.errors import CodedError
-from increment.evidence import EvidenceCapabilities
+from increment.estimators import Normal
+from increment.evidence import BreakoutIdentity, EvidenceCapabilities
+from increment.frame import MetricSpec
+from increment.historical_prior import ExperimentEffect, fit_treatment_effect_prior
 from increment.kernel.contracts import Registration, View
 from increment.kernel.experiment import Experiment, SourceReference
 from increment.kernel.resolver import resolve, runnable
-from increment.results import BreakoutEstimates
+from increment.results import BreakoutEstimates, LiftEstimate
 from increment.workflows import export_moments
+from tests._override_warnings import allow_declared_overrides
 
 
 def test_resolve_refuses_scope_grain_missing_from_declared_capabilities():
@@ -358,3 +367,311 @@ def test_runnable_accepts_all_breakout_for_registered_sequential_dimension():
         ("segment", "x"),
         ("segment", "y"),
     }
+
+
+_READS = frozenset(
+    {
+        "moments",
+        "unit_frame",
+        "contrast_stats",
+        "breakout_moments",
+        "_ensure",
+        "_bounded_day_panel",
+        "_day_identity",
+    }
+)
+
+
+@contextmanager
+def _reads_fail():
+    """Fail the first source read made while the block runs."""
+    previous = sys.getprofile()
+
+    def observe(frame, event, value):
+        if (
+            event == "call"
+            and frame.f_code.co_name in _READS
+            and frame.f_globals.get("__name__", "").startswith("increment.")
+        ):
+            raise AssertionError(f"read {frame.f_code.co_name} before refusing")
+        if previous is not None:
+            previous(frame, event, value)
+
+    sys.setprofile(observe)
+    try:
+        yield
+    finally:
+        sys.setprofile(previous)
+
+
+@cache
+def _fit():
+    history = (
+        ExperimentEffect("checkout-1", -0.03, 0.018),
+        ExperimentEffect("checkout-2", 0.04, 0.035),
+        ExperimentEffect("checkout-3", 0.105, 0.08),
+    )
+    return fit_treatment_effect_prior(history, prior_scale=0.12)
+
+
+def _learned(**target):
+    declared = {
+        "experiment_id": "checkout-7",
+        "metric": "value",
+        "treatment": "treatment",
+        "control": "control",
+    }
+    return _fit().as_relative_lift_prior(**(declared | target))
+
+
+_ALLOCATED = Randomized(control_group="control", allocation={"control": 0.5, "treatment": 0.5})
+
+
+def _checkout_frame():
+    return pd.DataFrame(
+        {
+            "unit": [f"u{i}" for i in range(40)],
+            "arm": ["control", "treatment"] * 20,
+            "value": [float(i % 7) for i in range(40)],
+            "country": ["us", "us", "ca", "ca"] * 10,
+            "day": "2025-01-01",
+        }
+    )
+
+
+def _checkout(*, prior=None, shape="summary", experiment_id="checkout-7", design=_ALLOCATED):
+    metrics = [MetricSpec(name="value", prior=_learned() if prior is None else prior)]
+    if shape == "panel":
+        return from_frame(
+            _checkout_frame(),
+            shape="panel",
+            unit="unit",
+            group="arm",
+            date="day",
+            exposure_date="day",
+            observation_end="2025-01-02",
+            experiment_id=experiment_id,
+            design=design,
+            metrics=metrics,
+            breakouts=["country"],
+        )
+    return from_frame(
+        _checkout_frame(),
+        shape="summary",
+        unit="unit",
+        group="arm",
+        experiment_id=experiment_id,
+        design=design,
+        metrics=metrics,
+        breakouts=["country"],
+    )
+
+
+def _unnamed_checkout():
+    return from_frame(
+        _checkout_frame(),
+        shape="summary",
+        unit="unit",
+        group="arm",
+        design=_ALLOCATED,
+        metrics=[MetricSpec(name="value", prior=_learned())],
+    )
+
+
+def _refused_before_reads(experiment, reader, **options) -> CodedError:
+    """The run refusal, after checking preflight reports it identically and it survives copies."""
+    with _reads_fail():
+        preflight = runnable(experiment, "value")["randomized.unadjusted"].static_refusals
+        with pytest.raises(CodedError) as executed:
+            run(experiment, reader, **options)
+    error = executed.value
+    if not options:
+        assert [(refusal.code, dict(refusal.context)) for refusal in preflight] == [
+            (error.code, dict(error.context))
+        ]
+    for restored in (pickle.loads(pickle.dumps(error)), copy.deepcopy(error)):
+        assert (type(restored), restored.code, restored.context) == (
+            type(error),
+            error.code,
+            error.context,
+        )
+    return error
+
+
+_MISMATCH = "plan.learned_prior.target_mismatch"
+
+
+@pytest.mark.parametrize(
+    ("build", "code", "context"),
+    [
+        (
+            lambda: _checkout(prior=_learned(experiment_id="checkout-8")),
+            _MISMATCH,
+            {
+                "metric": "value",
+                "field": "experiment_id",
+                "declared": "checkout-8",
+                "actual": "checkout-7",
+            },
+        ),
+        (
+            lambda: _checkout(prior=_learned(metric="revenue")),
+            _MISMATCH,
+            {"metric": "value", "field": "metric", "declared": "revenue", "actual": "value"},
+        ),
+        (
+            lambda: _checkout(prior=_learned(treatment="control", control="treatment")),
+            _MISMATCH,
+            {"metric": "value", "field": "control", "declared": "treatment", "actual": "control"},
+        ),
+        (
+            lambda: _checkout(design=Randomized(control_group="control")),
+            "plan.learned_prior.allocation_required",
+            {"metric": "value", "allocation": None, "control": "control", "treatment": "treatment"},
+        ),
+        (
+            lambda: _checkout(experiment_id="checkout-2"),
+            "historical_prior.duplicate_experiment",
+            {"experiment_id": "checkout-2"},
+        ),
+        (
+            _unnamed_checkout,
+            "plan.learned_prior.experiment_unnamed",
+            {"metric": "value", "experiment_id": "frame", "declared": "checkout-7"},
+        ),
+    ],
+    ids=[
+        "wrong-market",
+        "wrong-metric",
+        "swapped-arms",
+        "undeclared-allocation",
+        "self-use",
+        "default-id",
+    ],
+)
+def test_learned_prior_for_another_destination_refuses_before_reads(build, code, context):
+    experiment, reader = build()
+    with reader:
+        error = _refused_before_reads(experiment, reader)
+    assert (error.code, dict(error.context)) == (code, context)
+
+
+def test_learned_prior_declared_for_this_experiment_passes_preflight():
+    experiment, reader = _checkout()
+    with reader:
+        refusals = runnable(experiment, "value")["randomized.unadjusted"].static_refusals
+    assert refusals == ()
+
+
+@pytest.mark.parametrize(
+    ("shape", "view", "scope"),
+    [
+        (
+            "summary",
+            View(view="breakout", segment=(BreakoutIdentity("country", None),)),
+            "breakout",
+        ),
+        ("panel", View(view="daily", grain="daily"), "daily"),
+        ("panel", View(view="asof", grain="asof"), "asof"),
+    ],
+    ids=["breakout", "daily", "asof"],
+)
+def test_learned_prior_on_a_subgroup_or_day_view_refuses_before_reads(shape, view, scope):
+    experiment, reader = _checkout(shape=shape)
+    with reader:
+        error = _refused_before_reads(experiment.with_views(view), reader)
+    assert (error.code, dict(error.context)) == (
+        "plan.learned_prior.scope",
+        {"metric": "value", "scope": scope},
+    )
+
+
+def test_learned_prior_passed_for_every_metric_refuses_before_reads():
+    experiment, reader = _checkout(prior=Normal(mu=0.0, sigma=1.0))
+    expected = ("plan.learned_prior.global_override", {"metric": "value"})
+    with reader:
+        persisted = replace(experiment, request_options={"prior": _learned()})
+        error = _refused_before_reads(persisted, reader)
+        assert (error.code, dict(error.context)) == expected
+        error = _refused_before_reads(experiment, reader, prior=_learned())
+        assert (error.code, dict(error.context)) == expected
+
+
+@allow_declared_overrides
+def test_ordinary_override_replaces_a_mismatched_learned_prior_without_checking_it():
+    experiment, reader = _checkout(prior=_learned(experiment_id="checkout-8"))
+    declared = experiment.to_json()
+    with reader:
+        for override in (Normal(mu=0.0, sigma=1.0), None):
+            replaced = replace(experiment, request_options={"prior": override})
+            assert runnable(replaced, "value")["randomized.unadjusted"].static_refusals == ()
+            (row,) = run(experiment, reader, prior=override).readout()
+            assert isinstance(row, LiftEstimate)
+            assert (row.posterior_estimate is None) == (override is None)
+        assert experiment.to_json() == declared
+        assert _refused_before_reads(experiment, reader).code == _MISMATCH
+
+
+@pytest.mark.parametrize(
+    ("experiment_id", "code", "context"),
+    [
+        (
+            "checkout-8",
+            _MISMATCH,
+            {
+                "metric": "value",
+                "field": "experiment_id",
+                "declared": "checkout-7",
+                "actual": "checkout-8",
+            },
+        ),
+        (
+            None,
+            "plan.learned_prior.experiment_unnamed",
+            {"metric": "value", "experiment_id": "moments", "declared": "checkout-7"},
+        ),
+    ],
+    ids=["other-experiment", "default-id"],
+)
+def test_restored_plan_bound_to_another_experiment_refuses_before_reads(
+    tmp_path, experiment_id, code, context
+):
+    import pyarrow.parquet as pq
+
+    path = tmp_path / "moments.parquet"
+    source, source_reader = _checkout()
+    with source_reader:
+        export_moments(source, source_reader, path)
+    options = {} if experiment_id is None else {"experiment_id": experiment_id}
+    experiment, reader = from_moments(
+        pq.read_table(path).to_pylist(), metrics={"value": "mean"}, design=_ALLOCATED, **options
+    )
+    with reader:
+        error = _refused_before_reads(experiment, reader)
+    assert (error.code, dict(error.context)) == (code, context)
+
+
+@pytest.mark.integration
+def test_learned_prior_on_the_triggered_population_refuses_before_reads():
+    from increment.semantics.models import AnalysisPlan, Definitions, ExperimentMetric
+    from tests.analysis_factory import make_binding
+    from tests.parity_harness import dataset as ds
+
+    prior = _learned(experiment_id="exp", metric="revenue")
+    plan = AnalysisPlan(
+        primary=ExperimentMetric(metric="revenue", prior=prior.model_dump(mode="json"))
+    )
+    payload = ds.definitions_dict(plan=plan, allocation={"control": 0.5, "treatment": 0.5})
+    payload["fact_sources"][0]["facts"].append({"name": "saw_surface", "column": None})
+    payload["exposures"].append({"name": "saw_surface", "fact": "saw_surface"})
+    payload["experiments"][0]["trigger"] = "saw_surface"
+    con = ds.duckdb_connection(ds.event_rows(n_per_arm=12))
+    experiment, reader = make_binding(con, Definitions.model_validate(payload), experiment="exp")
+    triggered = experiment.with_views(View(view="run", grain="total", population="triggered"))
+    with reader:
+        preflight = runnable(triggered, "revenue")["randomized.unadjusted"].static_refusals
+        with _reads_fail(), pytest.raises(CodedError) as executed:
+            run(triggered, reader)
+    expected = ("plan.learned_prior.scope", {"metric": "revenue", "scope": "triggered"})
+    assert (executed.value.code, dict(executed.value.context)) == expected
+    assert [(refusal.code, dict(refusal.context)) for refusal in preflight] == [expected]

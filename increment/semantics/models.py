@@ -13,6 +13,7 @@ from bisect import bisect_right
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
+from numbers import Real
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Literal, NoReturn, cast
 
@@ -21,6 +22,7 @@ from pydantic import (
     ConfigDict,
     Field,
     StrictInt,
+    ValidationInfo,
     field_serializer,
     field_validator,
     model_serializer,
@@ -2086,23 +2088,199 @@ class RelativeMixtureSpec(_Base):
         return self
 
 
+HISTORICAL_PRIOR_INPUT = RefusalSpec(
+    "historical_prior.invalid_input",
+    InvalidRequestError,
+    template="Cannot use {field} to learn or update a treatment-effect prior: {reason}.",
+)
+HISTORICAL_PRIOR_DUPLICATE_EXPERIMENT = RefusalSpec(
+    "historical_prior.duplicate_experiment",
+    InvalidRequestError,
+    template=(
+        "Experiment {experiment_id!r} is already in the history for this prior; list each "
+        "past experiment once and leave out the experiment being analyzed."
+    ),
+)
+
+
+def historical_number(value: object, field: str) -> float:
+    """A finite real number for a historical prior input; booleans are not numbers."""
+    if isinstance(value, bool) or not isinstance(value, Real):
+        refuse(HISTORICAL_PRIOR_INPUT, field=field, reason="use a finite number")
+    try:
+        number = float(value)
+    except OverflowError:
+        refuse(HISTORICAL_PRIOR_INPUT, field=field, reason="use a finite number")
+    if not math.isfinite(number):
+        refuse(HISTORICAL_PRIOR_INPUT, field=field, reason="use a finite number")
+    return number
+
+
+def historical_experiment_id(value: object, field: str = "experiment_id") -> str:
+    """A nonempty experiment ID without outer spaces."""
+    if not isinstance(value, str) or not value or value.strip() != value:
+        refuse(HISTORICAL_PRIOR_INPUT, field=field, reason="use a nonempty ID without outer spaces")
+    return value
+
+
+class HistoricalEffectSpec(_Base):
+    """One past experiment's original fractional lift estimate and sampling standard error."""
+
+    experiment_id: str
+    estimate: float
+    standard_error: float
+
+    @field_validator("experiment_id", mode="before")
+    @classmethod
+    def _id(cls, value: object) -> str:
+        return historical_experiment_id(value)
+
+    @field_validator("estimate", mode="before")
+    @classmethod
+    def _estimate(cls, value: object) -> float:
+        return historical_number(value, "estimate")
+
+    @field_validator("standard_error", mode="before")
+    @classmethod
+    def _standard_error(cls, value: object) -> float:
+        error = historical_number(value, "standard_error")
+        if error <= 0:
+            refuse(
+                HISTORICAL_PRIOR_INPUT,
+                field="standard_error",
+                reason="use a positive standard error",
+            )
+        return error
+
+
+class HistoricalTargetSpec(_Base):
+    """The new experiment, metric and physical arms a learned prior was declared for."""
+
+    experiment_id: str
+    metric: str
+    treatment: str
+    control: str
+
+    @field_validator("experiment_id", mode="before")
+    @classmethod
+    def _id(cls, value: object) -> str:
+        return historical_experiment_id(value, "target.experiment_id")
+
+    @field_validator("metric", "treatment", "control", mode="before")
+    @classmethod
+    def _name(cls, value: object, info: ValidationInfo) -> str:
+        if not isinstance(value, str) or not value.strip():
+            refuse(
+                HISTORICAL_PRIOR_INPUT,
+                field=f"target.{info.field_name}",
+                reason="use a nonempty name",
+            )
+        return value
+
+    @model_validator(mode="after")
+    def _distinct_arms(self) -> "HistoricalTargetSpec":
+        if self.treatment == self.control:
+            refuse(
+                HISTORICAL_PRIOR_INPUT,
+                field="target.treatment",
+                reason="use a treatment arm different from the control arm",
+            )
+        return self
+
+
+def _integer_version(value: object) -> object:
+    """Refuse a boolean or float version before the version-1 literal accepts it."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        refuse(
+            MODEL_FIELD_REFUSALS["model.field.literal"],
+            model="RelativeHistoricalSpec",
+            field="version",
+            loc=("version",),
+            value=value,
+            constraint=(1,),
+        )
+    return value
+
+
+_RELATIVE_DISTRIBUTIONS = ("normal", "student_t", "normal_mixture", "historical")
+
+
+class RelativeHistoricalSpec(_Base):
+    """A prior fitted to past experiments' fractional lifts, declared for one new experiment.
+
+    Version 1 fixes the hyperpriors and, for ``student_t``, four degrees of freedom.
+    ``history`` holds the original inputs in experiment-ID order; the target's own ID
+    may not appear in it.
+    """
+
+    type: Literal["historical"] = "historical"
+    version: Literal[1]
+    effect_distribution: Literal["normal", "student_t"]
+    prior_scale: float
+    target: HistoricalTargetSpec
+    history: tuple[HistoricalEffectSpec, ...]
+
+    @field_validator("version", mode="before")
+    @classmethod
+    def _version(cls, value: object) -> object:
+        return _integer_version(value)
+
+    @field_validator("prior_scale", mode="before")
+    @classmethod
+    def _prior_scale(cls, value: object) -> float:
+        scale = historical_number(value, "prior_scale")
+        if scale <= 0:
+            refuse(
+                HISTORICAL_PRIOR_INPUT,
+                field="prior_scale",
+                reason="use a positive scale in effect units",
+            )
+        return scale
+
+    @field_validator("history")
+    @classmethod
+    def _canonical_history(
+        cls, value: tuple[HistoricalEffectSpec, ...]
+    ) -> tuple[HistoricalEffectSpec, ...]:
+        if not value:
+            refuse(
+                HISTORICAL_PRIOR_INPUT,
+                field="history",
+                reason="supply one or more past experiments",
+            )
+        rows = tuple(sorted(value, key=lambda row: row.experiment_id))
+        for previous, row in zip(rows, rows[1:], strict=False):
+            if previous.experiment_id == row.experiment_id:
+                refuse(HISTORICAL_PRIOR_DUPLICATE_EXPERIMENT, experiment_id=row.experiment_id)
+        return rows
+
+    @model_validator(mode="after")
+    def _target_outside_history(self) -> "RelativeHistoricalSpec":
+        if any(row.experiment_id == self.target.experiment_id for row in self.history):
+            refuse(HISTORICAL_PRIOR_DUPLICATE_EXPERIMENT, experiment_id=self.target.experiment_id)
+        return self
+
+
 class RelativeLiftPriorSpec(_Base):
     """Explicit relative-scale prior, with unrestricted real support."""
 
     type: Literal["relative_lift"] = "relative_lift"
     distribution: Annotated[
-        RelativeNormalSpec | RelativeStudentTSpec | RelativeMixtureSpec,
+        RelativeNormalSpec | RelativeStudentTSpec | RelativeMixtureSpec | RelativeHistoricalSpec,
         Field(discriminator="type"),
     ]
 
     @field_validator("distribution", mode="before")
     @classmethod
     def _known_distribution(cls, value: object) -> object:
-        if isinstance(value, (RelativeNormalSpec, RelativeStudentTSpec, RelativeMixtureSpec)):
+        if isinstance(
+            value,
+            (RelativeNormalSpec, RelativeStudentTSpec, RelativeMixtureSpec, RelativeHistoricalSpec),
+        ):
             return value
         if isinstance(value, Mapping):
             tag = value.get("type")
-            if isinstance(tag, str) and tag in ("normal", "student_t", "normal_mixture"):
+            if isinstance(tag, str) and tag in _RELATIVE_DISTRIBUTIONS:
                 return value
             code, field, loc = "model.field.literal", "distribution.type", ("distribution", "type")
             invalid_value = tag if isinstance(tag, str) else repr(tag)
@@ -2115,7 +2293,7 @@ class RelativeLiftPriorSpec(_Base):
             field=field,
             loc=loc,
             value=invalid_value,
-            constraint=("normal", "student_t", "normal_mixture"),
+            constraint=_RELATIVE_DISTRIBUTIONS,
         )
 
 

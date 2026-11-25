@@ -59,6 +59,7 @@ from increment.estimation._relative_posterior import (
 )
 from increment.estimation.diagnostics import ESTIMATION_DIAGNOSTICS_ALPHA
 from increment.estimation.priors import (
+    HISTORICAL_REPORT_UNAVAILABLE,
     LiftPosterior,
     MixturePrior,
     Normal,
@@ -67,6 +68,7 @@ from increment.estimation.priors import (
     StudentTPrior,
     mixture_posterior,
 )
+from increment.semantics.models import RelativeHistoricalSpec
 
 if TYPE_CHECKING:
     from increment._readout_request import ReadoutRequest
@@ -351,6 +353,8 @@ def _updated_posterior_fields(
     if isinstance(prior, RelativeLiftPrior):
         if scale != "log":
             refuse(MIXTURE_PRIORS_ARE)
+        if isinstance(prior.distribution, RelativeHistoricalSpec):
+            refuse(HISTORICAL_REPORT_UNAVAILABLE)
         observed = _relative_likelihood(point, se)
         point, se, scale = observed.mu, observed.sigma, "linear"
         distribution = prior.distribution

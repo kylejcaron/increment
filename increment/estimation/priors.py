@@ -39,12 +39,15 @@ from scipy.optimize import brentq
 from increment.errors import (
     CodedModel,
     InvalidRequestError,
+    RefusalSpec,
+    UnsupportedRequestError,
     raiser,
     refusals,
     refuse,
     unwrap_coded,
 )
 from increment.semantics.models import (
+    RelativeHistoricalSpec,
     RelativeLiftPriorSpec,
     _validate_mixture_prior,
     _validate_relative_prior_tag,
@@ -66,6 +69,15 @@ _REFUSALS = refusals(
     },
 )
 _raise = raiser(_REFUSALS)
+
+HISTORICAL_REPORT_UNAVAILABLE = RefusalSpec(
+    "estimation.priors.historical_report_unavailable",
+    UnsupportedRequestError,
+    template=(
+        "A report cannot yet use a prior learned from past experiments; summarize this "
+        "experiment with HistoricalPrior.update, or pass prior=None to read the run without it."
+    ),
+)
 
 EXPECTED_NEGATIVE_PART_SCALE = _REFUSALS[
     "estimation.priors.mixture_posterior.expected_negative_part_scale"
@@ -324,19 +336,27 @@ def _prior_family(value: object) -> str | None:
         return "normal_mixture"
     if isinstance(value, RelativeLiftPrior):
         return "relative_lift"
+    if isinstance(value, RelativeHistoricalSpec):
+        return "historical"
     return None
 
 
 type _RelativeDistribution = Annotated[
     Annotated[Normal, Tag("normal")]
     | Annotated[StudentTPrior, Tag("student_t")]
-    | Annotated[MixturePrior, Tag("normal_mixture")],
+    | Annotated[MixturePrior, Tag("normal_mixture")]
+    | Annotated[RelativeHistoricalSpec, Tag("historical")],
     Discriminator(_prior_family),
 ]
 
 
 class RelativeLiftPrior(CodedModel, BaseModel):
-    """Prior directly on fractional relative lift: 0.10 means ten percent."""
+    """Prior directly on fractional relative lift: 0.10 means ten percent.
+
+    A ``historical`` distribution is a prior learned from past experiments and
+    declared for one experiment's metric and arms; export it with
+    ``HistoricalPrior.as_relative_lift_prior``.
+    """
 
     model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
 
@@ -353,13 +373,26 @@ class RelativeLiftPrior(CodedModel, BaseModel):
         declared = RelativeLiftPriorSpec.model_validate({"distribution": payload}).distribution
         if isinstance(value, (Normal, StudentTPrior, MixturePrior)):
             return value
+        if isinstance(declared, RelativeHistoricalSpec):
+            return declared
         return models[declared.type].model_validate(declared.model_dump(exclude={"type"}))
 
     @field_serializer("distribution")
     def _distribution_payload(
-        self, value: Normal | StudentTPrior | MixturePrior, info: FieldSerializationInfo
+        self,
+        value: Normal | StudentTPrior | MixturePrior | RelativeHistoricalSpec,
+        info: FieldSerializationInfo,
     ) -> dict[str, object]:
         return {"type": _prior_family(value), **value.model_dump(mode=info.mode)}
+
+
+def historical_declaration(prior: object) -> RelativeHistoricalSpec | None:
+    """The learned-from-history declaration a relative-lift prior carries, if any."""
+    if isinstance(prior, RelativeLiftPrior) and isinstance(
+        prior.distribution, RelativeHistoricalSpec
+    ):
+        return prior.distribution
+    return None
 
 
 def _tagged_relative_prior(value: object) -> object:
