@@ -53,15 +53,6 @@ def validate_switchback_metric_admission(
                 field="covariates",
                 reason="cuped_linear_construction_unsupported",
             )
-        if warehouse and (
-            getattr(entry, "decision_method", None) is not None
-            or getattr(entry, "sensitivity_methods", ())
-        ):
-            refuse_switchback_metric(
-                message="warehouse switchback plans support only unadjusted scalar contrasts",
-                field="plan",
-                reason="unsupported_plan_method",
-            )
 
     forecasts: dict[str, str] = {}
     for metric in metrics:

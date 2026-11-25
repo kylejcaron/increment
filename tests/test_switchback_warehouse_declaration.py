@@ -195,6 +195,29 @@ def test_switchback_plan_refuses_before_outcome_read(tmp_path):
     con.disconnect()
 
 
+def test_plan_decision_method_refuses_with_plan_code_before_outcome_read(tmp_path):
+    ibis = pytest.importorskip("ibis")
+    con = ibis.duckdb.connect()
+    definitions: Any = _definitions()
+    definitions["experiments"][0]["plan"]["primary"] = {
+        "metric": "orders",
+        "decision_method": {"name": "unadjusted"},
+    }
+    path = tmp_path / "definitions.yaml"
+    import yaml
+
+    path.write_text(yaml.safe_dump(definitions), encoding="utf-8")
+    assert "absent_outcomes" not in con.list_tables()
+    with pytest.raises(CodedError) as raised:
+        _load(path, con)
+    assert raised.value.code == "source.frame.switchback.plan"
+    assert raised.value.context["reason"] == "unsupported_plan_override"
+    assert raised.value.context["metric"] == "orders"
+    assert raised.value.context["fields"] == ("decision_method",)
+    assert "absent_outcomes" not in con.list_tables()
+    con.disconnect()
+
+
 @pytest.mark.parametrize(
     ("field", "value", "code"),
     [
