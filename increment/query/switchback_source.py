@@ -386,7 +386,20 @@ class SwitchbackWarehouseSource:
                     __nulls__=step_totals["__nulls__"].sum(),
                     __steps__=step_totals[step].count(),
                 )
-        observed_rows = period_totals.execute().to_dict("records")
+        try:
+            observed_rows = period_totals.execute().to_dict("records")
+        except Exception as error:
+            if (
+                type(error).__module__ == "_duckdb"
+                and type(error).__name__ == "OutOfRangeException"
+            ):
+                refuse(
+                    SWITCHBACK_NUMERIC,
+                    message=f"metric {metric.name!r}: aggregated switchback outcome overflowed",
+                    metric=metric.name,
+                    reason="aggregated_outcome_overflow",
+                )
+            raise
         if not ratio and not conversion:
             for row in observed_rows:
                 if row["__value__"] is None:

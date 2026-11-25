@@ -1095,7 +1095,9 @@ def test_warehouse_switchback_validates_and_excludes_discarded_steps(tmp_path, d
         con.disconnect()
 
 
-@pytest.mark.parametrize("case", ["integer_precision", "bigint_wide_sum", "float_overflow"])
+@pytest.mark.parametrize(
+    "case", ["integer_precision", "bigint_wide_sum", "float_overflow", "hugeint_sum_overflow"]
+)
 def test_warehouse_switchback_preserves_integer_precision_and_refuses_overflow(  # noqa: PLR0915
     tmp_path, case
 ):
@@ -1130,6 +1132,8 @@ def test_warehouse_switchback_preserves_integer_precision_and_refuses_overflow( 
                 value = 2**53 if step == 0 else (1 if assignment["arm"] == "control" else 2)
             elif case == "bigint_wide_sum":
                 value = 2**62
+            elif case == "hugeint_sum_overflow":
+                value = 2**126
             else:
                 value = 1e308
             records.append({**assignment, "step": step, "purchase": value})
@@ -1183,7 +1187,13 @@ def test_warehouse_switchback_preserves_integer_precision_and_refuses_overflow( 
         str((row["store"], row["cycle"], row["period"], row["arm"])) for row in assignments
     )
     con.raw_sql(f"INSERT INTO analytics.assignments VALUES {assignment_values}")
-    value_type = "DOUBLE" if case == "float_overflow" else "BIGINT"
+    value_type = (
+        "DOUBLE"
+        if case == "float_overflow"
+        else "HUGEINT"
+        if case == "hugeint_sum_overflow"
+        else "BIGINT"
+    )
     con.raw_sql(
         "CREATE TABLE analytics.absent_outcomes "
         f"(store VARCHAR, cycle INTEGER, period INTEGER, step INTEGER, purchase {value_type})"
@@ -1217,6 +1227,11 @@ def test_warehouse_switchback_preserves_integer_precision_and_refuses_overflow( 
             assert frame_refusal.value.context["reason"] == "aggregated_outcome_overflow"
             assert warehouse_refusal.value.code == "source.switchback.float_fact"
             assert "from_switchback_frame" in str(warehouse_refusal.value)
+        elif case == "hugeint_sum_overflow":
+            with pytest.raises(CodedError) as warehouse_refusal:
+                run(experiment, reader)
+            assert warehouse_refusal.value.code == "source.frame.switchback.numeric"
+            assert warehouse_refusal.value.context["reason"] == "aggregated_outcome_overflow"
         else:
             frame_result = frame_run()
             warehouse_result = run(experiment, reader)
