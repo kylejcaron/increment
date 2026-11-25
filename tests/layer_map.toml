@@ -22,6 +22,7 @@ core = [
   "increment.estimation.pareto_nd",
   "increment.estimation.trial_relationship",
   "increment.estimation._historical_student_t",
+  "increment.estimation._historical_relative",
   "increment.estimation.historical_effects",
   "increment.estimation.historical_validation",
   "increment.estimation._relative_conjugate",

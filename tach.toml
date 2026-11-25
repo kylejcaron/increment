@@ -365,6 +365,15 @@ layer = "core"
 depends_on = ["increment.estimation.historical_effects"]
 
 [[modules]]
+path = "increment.estimation._historical_relative"
+layer = "core"
+depends_on = [
+  "increment.estimation._relative_posterior",
+  "increment.estimation.historical_effects",
+  "increment.estimation.priors",
+]
+
+[[modules]]
 path = "increment.estimation.historical_validation"
 layer = "core"
 depends_on = ["increment.errors", "increment.estimation.binomial_rr"]
