@@ -863,6 +863,74 @@ def test_warehouse_switchback_run_uses_one_snapshot_for_all_metrics(tmp_path, mo
         con.disconnect()
 
 
+def test_warehouse_switchback_borrowed_live_request_refuses_capture_mismatch(tmp_path):
+    ibis = pytest.importorskip("ibis")
+
+    from increment import run
+    from increment._evidence_scopes import switchback_scope_provider
+    from increment._evidence_types import EvidenceScope
+    from increment.kernel.context import EvidenceExecutionContext
+
+    con = ibis.duckdb.connect(str(tmp_path / "borrowed-switchback.duckdb"))
+    declaration = _switchback(
+        assignment={
+            "sequence": {"scheme": "shared_schedule", "probability_ct": 0.5},
+            "window": {"washout_steps": 0, "observation_steps": 1},
+        },
+        columns={
+            "unit": "store",
+            "cycle": "cycle",
+            "period": "period",
+            "step": "step",
+            "group": "arm",
+        },
+    )
+    experiment, reader = _bind(tmp_path, con, declaration)
+    con.raw_sql("CREATE SCHEMA analytics")
+    con.raw_sql("CREATE TABLE analytics.roster (store VARCHAR)")
+    con.raw_sql("INSERT INTO analytics.roster VALUES ('a'), ('b')")
+    con.raw_sql(
+        "CREATE TABLE analytics.assignments (store VARCHAR, cycle INTEGER, period INTEGER, arm VARCHAR)"
+    )
+    con.raw_sql(
+        "INSERT INTO analytics.assignments VALUES "
+        "('a', 0, 0, 'control'), ('a', 0, 1, 'treatment'), "
+        "('a', 1, 0, 'treatment'), ('a', 1, 1, 'control'), "
+        "('b', 0, 0, 'control'), ('b', 0, 1, 'treatment'), "
+        "('b', 1, 0, 'treatment'), ('b', 1, 1, 'control')"
+    )
+    con.raw_sql(
+        "CREATE TABLE analytics.absent_outcomes "
+        "(store VARCHAR, cycle INTEGER, period INTEGER, step INTEGER, purchase BIGINT)"
+    )
+    con.raw_sql(
+        "INSERT INTO analytics.absent_outcomes VALUES "
+        "('a', 0, 0, 0, 1), ('a', 0, 1, 0, 5), "
+        "('a', 1, 0, 0, 9), ('a', 1, 1, 0, 2), "
+        "('b', 0, 0, 0, 3), ('b', 0, 1, 0, 7), "
+        "('b', 1, 0, 0, 8), ('b', 1, 1, 0, 4)"
+    )
+    context = EvidenceExecutionContext(
+        provider=switchback_scope_provider(reader._source),
+        scope=EvidenceScope(
+            grain="total",
+            population="assigned",
+            metrics=reader._source.context.metrics,
+            snapshot=True,
+        ),
+        run_id="warehouse-live-borrowed",
+        coherence="live",
+    )
+    try:
+        with pytest.raises(CodedError) as raised:
+            with context.evidence_scope():
+                run(experiment, reader, execution_context=context, coherence="live")
+        assert raised.value.code == "source.switchback.capture_required"
+    finally:
+        reader.close()
+        con.disconnect()
+
+
 def test_warehouse_switchback_runs_from_pinned_period_observations(tmp_path):
     ibis = pytest.importorskip("ibis")
     con = ibis.duckdb.connect()
