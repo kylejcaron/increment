@@ -24,9 +24,9 @@ def validate_switchback_metric_admission(
 ) -> dict[str, str]:
     """Reject unsupported metric, plan, and forecast declarations for switchbacks."""
     metrics = tuple(metrics)
-    unsupported = tuple(
+    unsupported = [
         metric.name for metric in metrics if metric.type not in ("mean", "conversion", "ratio")
-    )
+    ]
     if unsupported:
         refuse_switchback_metric(
             message=(
@@ -35,12 +35,6 @@ def validate_switchback_metric_admission(
             ),
             metrics=unsupported,
             reason="unsupported_metric_type",
-        )
-    if any(getattr(metric, "window_days", None) is not None for metric in metrics):
-        refuse_switchback_metric(
-            message="switchback metrics do not support window_days",
-            field="window_days",
-            reason="unsupported_metric_option",
         )
     if schedule is not None:
         schedule.validate_metrics(metrics)
@@ -134,5 +128,11 @@ def validate_switchback_metric_admission(
             message="A forecast frame requires a mean with Method.cuped(covariates='column').",
             field="pre_assignment_forecasts",
             reason="unused_forecasts",
+        )
+    if any(getattr(metric, "window_days", None) is not None for metric in metrics):
+        refuse_switchback_metric(
+            message="switchback metrics do not support window_days",
+            field="window_days",
+            reason="unsupported_metric_option",
         )
     return forecasts

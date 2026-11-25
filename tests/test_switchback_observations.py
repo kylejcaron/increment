@@ -71,6 +71,13 @@ def _build(rows, schedule, *metrics, assignment=None):
     )
 
 
+def test_schedule_coverage_refusal_precedes_window_days_metric():
+    metric = MetricSpec(name="sales", value_column="orders", missing="zero", window_days=7)
+    with pytest.raises(CapabilityError) as raised:
+        _build(_observed(), _schedule(), metric)
+    assert raised.value.code == "source.frame.switchback.event_coverage"
+
+
 def test_frame_switchback_live_coherence_remains_supported():
     from increment.kernel.resolver import runnable
 

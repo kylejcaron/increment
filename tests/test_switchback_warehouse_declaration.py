@@ -295,10 +295,11 @@ def test_warehouse_planning_baseline_refuses_without_reading(tmp_path):
     con = ibis.duckdb.connect()
     experiment, reader = _bind(tmp_path, con, _switchback())
     before = set(con.list_tables())
-    metric = type("Metric", (), {"name": "orders"})()
     try:
+        from increment import workflows
+
         with pytest.raises(CodedError) as raised:
-            reader._source.planning_baseline(metric)
+            workflows.planning_baseline(experiment, reader, "orders")
         assert raised.value.code == "evidence.operation_unavailable"
         assert set(con.list_tables()) == before
     finally:
