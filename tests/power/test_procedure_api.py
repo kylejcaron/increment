@@ -4,6 +4,7 @@ import pickle
 from collections.abc import MutableMapping
 from typing import cast
 
+import numpy as np
 import pytest
 from scipy.stats import norm
 
@@ -11,10 +12,12 @@ from increment.errors import CapabilityError, InvalidRequestError
 from increment.estimation._tails import student_t_isf
 from increment.estimation.arm_contract import ArmPlanningProcedure
 from increment.estimation.sequential import GaussianScoreMixture
+from increment.frame import MetricSpec, synthesise_metric
 from increment.power import segment_pairwise_achieved_power
 from increment.power.core import (
     Baseline,
     PowerDesign,
+    QuantileBaseline,
     _assigned_minimum_per_arm,
     _compute_arms,
     _power_at,
@@ -23,7 +26,7 @@ from increment.power.core import (
     required_sample_size,
 )
 from increment.power.curve import power_curve
-from increment.semantics.models import InferenceSpec
+from increment.semantics.models import InferenceSpec, QuantileMetric
 from tests.power._procedures import make_procedure
 
 
@@ -108,17 +111,35 @@ def test_triggered_population_refuses_under_sequential_inference() -> None:
     assert raised.value.code == "sequential.route.unsupported"
 
 
+def _median_baseline(**updates: float) -> QuantileBaseline:
+    """A named median baseline built from a physical pilot: positive, narrowly
+    spaced geometric values, so the quantile route and its floor apply to a
+    real pilot rather than to moments."""
+    metric = synthesise_metric(MetricSpec(name="latency_ms", type="quantile", quantile=0.5))
+    pilot = np.exp(0.05 * np.arange(1, 41))
+    baseline = QuantileBaseline.from_control_values(cast("QuantileMetric", metric), pilot)
+    return baseline.model_copy(update=updates)
+
+
+def _randomized_quantile_procedure() -> ArmPlanningProcedure:
+    return make_procedure(
+        metric_type="quantile",
+        identification="randomized",
+        variance_adjustment="none",
+    )
+
+
 def test_quantile_procedure_floor_is_enforced() -> None:
-    procedure = make_procedure(metric_type="quantile")
+    procedure = _randomized_quantile_procedure()
     with pytest.raises(InvalidRequestError) as exc_info:
-        achieved_power(19, 0.1, Baseline(mean=1.0, var=1.0), procedure=procedure)
+        achieved_power(19, 0.1, _median_baseline(), procedure=procedure)
     assert exc_info.value.code == "power.core.n_per_arm_min"
     assert exc_info.value.context["minimum"] == 20
 
 
 def test_triggered_quantile_floor_is_on_assigned_units() -> None:
-    procedure = make_procedure(metric_type="quantile")
-    baseline = Baseline(mean=1.0, var=1.0, trigger_rate=0.1)
+    procedure = _randomized_quantile_procedure()
+    baseline = _median_baseline(trigger_rate=0.1)
     with pytest.raises(InvalidRequestError) as exc_info:
         achieved_power(199, 0.1, baseline, procedure=procedure)
     assert exc_info.value.code == "power.core.n_per_arm_min"
@@ -128,10 +149,10 @@ def test_triggered_quantile_floor_is_on_assigned_units() -> None:
 
 
 def test_imbalanced_quantile_floor_applies_to_derived_control_arm() -> None:
-    procedure = make_procedure(metric_type="quantile")
+    procedure = _randomized_quantile_procedure()
     result = minimum_detectable_effect(
         20,
-        Baseline(mean=1.0, var=1.0),
+        _median_baseline(),
         procedure,
         PowerDesign(allocation=0.9),
     )
