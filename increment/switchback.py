@@ -1438,11 +1438,10 @@ def _admit_paired_schedule(
     *,
     is_shared: bool,
     p_ct: float,
-) -> tuple[int, int, np.ndarray | None]:
+) -> tuple[int, int]:
     ct_cycles, tc_cycles = schedule.ct_cycles, schedule.tc_cycles
 
     n_blocks: int | None = None
-    block_orders: np.ndarray | None = None
     if is_shared:
         block_orders = _validate_shared_block_orders(
             schedule,
@@ -1511,7 +1510,7 @@ def _admit_paired_schedule(
                 else "shared_schedule_missing_cycle_order"
             ),
         )
-    return ct_cycles, tc_cycles, block_orders
+    return ct_cycles, tc_cycles
 
 
 def _admit_fixed_count(treated: np.ndarray, *, shared: bool) -> None:
@@ -1556,7 +1555,7 @@ def _exact_period_totals(values: np.ndarray | list[Any], rows: int) -> np.ndarra
 
 def _pilot_profiles(
     blocks: _RetainedBlocks,
-    reduced: Mapping[str, list[float | bool]],
+    summaries: _RetainedPeriodSummaries,
     schedule: SwitchbackSchedule,
     specs: Sequence[MetricSpec],
     *,
@@ -1566,7 +1565,7 @@ def _pilot_profiles(
     if not selected:
         return {}, None
     # Frame engines may sort labels differently; both arrays follow the Python-sorted roster.
-    order = _unit_order(blocks.units, _reject_units)
+    order = _unit_order(summaries.units, _reject_units)
     draw_order = _unit_order(schedule.units, _reject_units)
     shape = schedule.treated.shape
 
@@ -1581,11 +1580,7 @@ def _pilot_profiles(
 
     observed = {}
     for spec in selected:
-        totals = (
-            np.asarray(reduced[spec.name])
-            if spec.type == "conversion"
-            else _exact_period_totals(blocks.values[spec.name], blocks.rows)
-        )
+        totals = np.asarray(summaries.values[spec.name])
         observed[spec.name] = align(
             totals.reshape(shape), order, borrowed=totals is blocks.values[spec.name]
         )
@@ -1961,7 +1956,7 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
     if isinstance(sequence, FixedCountOrder):
         _admit_fixed_count(realized.treated, shared=is_shared)
     else:
-        ct_cycles, tc_cycles, _ = _admit_paired_schedule(
+        ct_cycles, tc_cycles = _admit_paired_schedule(
             realized, cycles, control, treatment, is_shared=is_shared, p_ct=sequence.probability_ct
         )
 
@@ -1990,9 +1985,6 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
         [spec for spec in ordinary if spec.type == "conversion"],
         _reject_numeric,
     )
-    profiles, treated = _pilot_profiles(
-        blocks, reduced, realized, ordinary, fixed_count=isinstance(sequence, FixedCountOrder)
-    )
     summaries = (
         _summarize_retained_periods(
             blocks,
@@ -2009,6 +2001,17 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
     )
     if summaries is not None:
         _validate_period_summary_schedule(summaries, realized)
+    profiles, treated = (
+        _pilot_profiles(
+            blocks,
+            summaries,
+            realized,
+            ordinary,
+            fixed_count=isinstance(sequence, FixedCountOrder),
+        )
+        if summaries is not None
+        else ({}, None)
+    )
     if not ordinary:
         scalar_stats: dict[str, ContrastStats] = {}
         planning: dict[str, _PlanningMoments | None] = {}
