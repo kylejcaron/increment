@@ -22,7 +22,10 @@ from increment._day_axis import (
     run_daily_lift,
 )
 from increment._evidence_dispatch import ContrastEvidenceOperation, ContrastReadoutRequest
-from increment._evidence_refusals import _TRIGGER_UNSUPPORTED
+from increment._evidence_refusals import (
+    _TRIGGER_UNSUPPORTED,
+    is_warehouse_switchback_capture,
+)
 from increment._evidence_types import SequentialCaptureRequest
 from increment._exploratory import exploratory_sibling, select_exploratory
 from increment._run_spines import run_spines
@@ -345,11 +348,8 @@ def run_whole_window(
         )
     added = select_exploratory(binding, exploratory_metrics, caller="run")
     if isinstance(state, ContrastAnalysisState):
-        source_evidence = binding.source.evidence
         contrast_coherence = (
-            coherence
-            if source_evidence.kind == "switchback" and source_evidence.capture == "snapshot"
-            else "captured"
+            coherence if is_warehouse_switchback_capture(binding.source) else "captured"
         )
         rows = _run_contrast(
             binding,

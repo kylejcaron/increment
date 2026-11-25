@@ -4,6 +4,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
 
+from increment._evidence_refusals import is_warehouse_switchback_capture
 from increment._source_types import declared_day_axis_metric_objects_supported
 from increment.errors import CodedError
 from increment.kernel.contracts import View, declared_breakouts
@@ -86,9 +87,7 @@ def _scope_compatibility(
 
 def _switchback_live_refusal(exp: Experiment) -> CodedError | None:
     if exp.request_options.get("coherence", "captured") != "live" or not any(
-        source.capabilities is not None
-        and source.capabilities.kind == "switchback"
-        and source.capabilities.capture == "snapshot"
+        source.capabilities is not None and is_warehouse_switchback_capture(source.capabilities)
         for source in exp.source_refs
     ):
         return None

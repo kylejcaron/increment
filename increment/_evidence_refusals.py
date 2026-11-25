@@ -14,11 +14,16 @@ from increment._assignment_refusals import (
 from increment._assignment_refusals import (
     refuse_assignment_selection as _refuse_assignment_selection,
 )
-from increment._source_types import PROVIDER_UNAVAILABLE
+from increment._source_types import (
+    PROVIDER_UNAVAILABLE,
+    EvidenceCapabilities,
+    _loader_owner,
+    declared_evidence,
+)
 from increment.errors import CapabilityError, CodedError, InvalidRequestError, RefusalSpec, refuse
 
 if TYPE_CHECKING:
-    from increment._source_types import EvidenceCapabilities, Grain
+    from increment._source_types import Grain
     from increment.semantics.models import Metric
 
 
@@ -32,6 +37,16 @@ def _spec(code: str, hazard: str) -> RefusalSpec:
             + " {requested!r}; offered: {offered!r}. {route}"
         ),
     )
+
+
+def is_warehouse_switchback_capture(source: object | EvidenceCapabilities) -> bool:
+    """Whether a declared source requires a captured warehouse switchback run."""
+    evidence = (
+        source
+        if isinstance(source, EvidenceCapabilities)
+        else declared_evidence(_loader_owner(source))
+    )
+    return evidence.kind == "switchback" and evidence.capture == "snapshot"
 
 
 def _winsorization_threshold_context(config: object) -> dict[str, object]:

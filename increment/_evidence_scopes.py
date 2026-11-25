@@ -12,6 +12,7 @@ from increment._evidence_loaders import (
     day_axis_grains,
     require_request_evidence,
 )
+from increment._evidence_refusals import is_warehouse_switchback_capture
 from increment._evidence_types import (
     BreakoutIdentity,
     ContrastStatsRequest,
@@ -402,7 +403,7 @@ def _switchback_scope_source(source: object, scope: EvidenceScope) -> Iterator[A
     pinned_session = None
     pinned: dict[str, Any] | None = None
     relations: tuple[Any, Any, Any] | None = None
-    if _uses_warehouse_switchback_capture(source):
+    if is_warehouse_switchback_capture(source):
         if not scope.snapshot:
             from increment._source_types import refuse_switchback_live_read
 
@@ -419,10 +420,6 @@ def _switchback_scope_source(source: object, scope: EvidenceScope) -> Iterator[A
     finally:
         if pinned_session is not None:
             pinned_session.drop_materialized()
-
-
-def _uses_warehouse_switchback_capture(source: object) -> bool:
-    return declared_evidence(_loader_owner(source)).capture == "snapshot"
 
 
 class _SwitchbackScopedSource(_OwnedLoaderAdapter):
@@ -447,7 +444,7 @@ class _SwitchbackScopedSource(_OwnedLoaderAdapter):
         return self._relations
 
     def _validate_capture(self) -> None:
-        if _uses_warehouse_switchback_capture(self.source) and not self.scope.snapshot:
+        if is_warehouse_switchback_capture(self.source) and not self.scope.snapshot:
             from increment._source_types import refuse_switchback_live_read
 
             refuse_switchback_live_read()
@@ -497,7 +494,7 @@ def _validate_switchback_scope(source: object, scope: EvidenceScope) -> None:
         _refuse_switchback_field("switchback_population")
     if scope.grain != "total" or scope.breakouts or scope.configs or scope.uptake_facts:
         _refuse_switchback_field("switchback_scope")
-    if _uses_warehouse_switchback_capture(source) and not scope.snapshot:
+    if is_warehouse_switchback_capture(source) and not scope.snapshot:
         from increment._source_types import refuse_switchback_live_read
 
         refuse_switchback_live_read()

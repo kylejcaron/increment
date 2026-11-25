@@ -1804,6 +1804,7 @@ path = "increment._evidence_scopes"
 layer = "core"
 depends_on = [
   "increment._evidence_loaders",
+  "increment._evidence_refusals",
   "increment._evidence_types",
   "increment._source_types",
   "increment.errors",
