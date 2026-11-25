@@ -1948,3 +1948,112 @@ def test_missing_final_assignment_cycle_refuses_before_empty_observations(tmp_pa
     finally:
         reader.close()
         con.disconnect()
+
+
+def test_independent_order_rejects_unit_cycle_without_one_treated_period(tmp_path):
+    ibis = pytest.importorskip("ibis")
+    import polars as pl
+
+    from increment import MetricSpec, SwitchbackObservationSchedule, from_switchback_frame, run
+    from increment.semantics.assignment import IndependentBernoulliOrder, SwitchbackAssignment
+    from increment.semantics.design import Randomized
+
+    assignment = SwitchbackAssignment(
+        sequence=IndependentBernoulliOrder(probability_ct=0.5),
+        window=SwitchbackWindow(washout_steps=0, observation_steps=1),
+    )
+    units = ("a", "b", "c", "d")
+    schedule_rows = [
+        (
+            unit,
+            cycle,
+            period,
+            "treatment"
+            if (unit == "a" and cycle == 1 and period == 0)
+            or (unit != "a" and cycle == 0 and period == 0)
+            or (unit != "a" and cycle == 1 and period == 1)
+            else "control",
+        )
+        for unit in units
+        for cycle in range(2)
+        for period in range(2)
+    ]
+    observations = [
+        {
+            "store": unit,
+            "cycle": cycle,
+            "period": period,
+            "step": 0,
+            "arm": arm,
+            "purchase": 1,
+        }
+        for unit, cycle, period, arm in schedule_rows
+    ]
+    with pytest.raises(CodedError) as frame_refusal:
+        from_switchback_frame(
+            pl.DataFrame(observations),
+            unit="store",
+            cycle="cycle",
+            period="period",
+            step="step",
+            group="arm",
+            metrics=(MetricSpec(name="orders", value_column="purchase"),),
+            identification=Randomized(
+                control_group="control", allocation={"control": 0.5, "treatment": 0.5}
+            ),
+            assignment=assignment,
+            schedule=SwitchbackObservationSchedule(
+                assignments=pl.DataFrame(
+                    [
+                        {"store": unit, "cycle": cycle, "period": period, "arm": arm}
+                        for unit, cycle, period, arm in schedule_rows
+                    ]
+                ),
+                units=units,
+                cycles=2,
+            ),
+        )
+    con = ibis.duckdb.connect()
+    declaration = _switchback(
+        cycles=2,
+        assignment={
+            "sequence": {"scheme": "independent_bernoulli_order", "probability_ct": 0.5},
+            "window": {"washout_steps": 0, "observation_steps": 1},
+        },
+        columns={
+            "unit": "store",
+            "cycle": "cycle",
+            "period": "period",
+            "step": "step",
+            "group": "arm",
+        },
+    )
+    warehouse_experiment, warehouse_reader = _bind(tmp_path, con, declaration)
+    con.raw_sql("CREATE SCHEMA analytics")
+    con.raw_sql("CREATE TABLE analytics.roster (store VARCHAR)")
+    con.raw_sql("INSERT INTO analytics.roster VALUES " + ", ".join(f"('{unit}')" for unit in units))
+    con.raw_sql(
+        "CREATE TABLE analytics.assignments "
+        "(store VARCHAR, cycle INTEGER, period INTEGER, arm VARCHAR)"
+    )
+    values = ", ".join(
+        f"('{unit}', {cycle}, {period}, '{arm}')" for unit, cycle, period, arm in schedule_rows
+    )
+    con.raw_sql(f"INSERT INTO analytics.assignments VALUES {values}")
+    con.raw_sql(
+        "CREATE TABLE analytics.absent_outcomes "
+        "(store VARCHAR, cycle INTEGER, period INTEGER, step INTEGER, purchase BIGINT)"
+    )
+    observation_values = ", ".join(
+        f"('{unit}', {cycle}, {period}, 0, 1)" for unit, cycle, period, _ in schedule_rows
+    )
+    con.raw_sql(f"INSERT INTO analytics.absent_outcomes VALUES {observation_values}")
+    try:
+        with pytest.raises(CodedError) as warehouse_refusal:
+            run(warehouse_experiment, warehouse_reader)
+        assert warehouse_refusal.value.code == frame_refusal.value.code
+        assert warehouse_refusal.value.context == frame_refusal.value.context
+        assert warehouse_refusal.value.context["reason"] == "invalid_period_assignment"
+    finally:
+        warehouse_reader.close()
+        con.disconnect()

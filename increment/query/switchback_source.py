@@ -685,27 +685,27 @@ class SwitchbackWarehouseSource:
         ).reshape(len(units), len(cycles), periods)
         schedule_state = _ScheduleState(units, treated)
         ct_cycles = tc_cycles = None
+        treated_periods = sequence.treated_periods if isinstance(sequence, FixedCountOrder) else 1
         if isinstance(sequence, FixedCountOrder):
             _admit_fixed_count(treated, shared=sequence.independence_unit == "shared_block")
-            invalid = np.flatnonzero(treated.sum(axis=2).ravel() != sequence.treated_periods)
-            if invalid.size:
-                unit_index, cycle_index = np.unravel_index(int(invalid[0]), treated.shape[:2])
-                cycle_assignment = tuple(treated[unit_index, cycle_index].tolist())
-                refuse(
-                    SWITCHBACK_SCHEDULE,
-                    message=(
-                        f"switchback schedule requires exactly {sequence.treated_periods} "
-                        f"treated periods per unit-cycle; got {cycle_assignment!r}"
-                    ),
-                    unit=units[unit_index],
-                    cycle=cycles[cycle_index],
-                    period=period,
-                    observed_arms=tuple(
-                        treatment if value else control for value in cycle_assignment
-                    ),
-                    reason="invalid_period_assignment",
-                )
-        else:
+        invalid = np.flatnonzero(treated.sum(axis=2).ravel() != treated_periods)
+        if invalid.size:
+            unit_index, cycle_index = np.unravel_index(int(invalid[0]), treated.shape[:2])
+            cycle_assignment = tuple(treated[unit_index, cycle_index].tolist())
+            observed_arms = tuple(treatment if value else control for value in cycle_assignment)
+            refuse(
+                SWITCHBACK_SCHEDULE,
+                message=(
+                    f"switchback schedule requires exactly {treated_periods} treated "
+                    f"period(s) per unit-cycle; got {observed_arms!r}"
+                ),
+                unit=units[unit_index],
+                cycle=cycles[cycle_index],
+                period=period,
+                observed_arms=observed_arms,
+                reason="invalid_period_assignment",
+            )
+        if not isinstance(sequence, FixedCountOrder):
             ct_cycles, tc_cycles = _admit_paired_schedule(
                 cast(Any, schedule_state),
                 cycles,
