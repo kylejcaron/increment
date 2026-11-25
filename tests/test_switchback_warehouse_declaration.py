@@ -47,6 +47,7 @@ def _definitions(
     metrics: list[dict[str, object]] | None = None,
     primary: str | list[str] | None = None,
     allocation: dict[str, float] | None = None,
+    fact_column: str | None = None,
 ) -> dict[str, object]:
     return {
         "dialect": "duckdb",
@@ -58,7 +59,10 @@ def _definitions(
                 "entities": ["store_id"],
                 "facts": [
                     {"name": "exposure", "column": None},
-                    {"name": "purchase", "column": "count"},
+                    {
+                        "name": "purchase",
+                        "column": "purchase" if fact_column is None else fact_column,
+                    },
                     {"name": "session", "column": "session"},
                     {"name": "returns", "column": "returns"},
                 ],
@@ -112,6 +116,7 @@ def _bind(
     metrics: list[dict[str, Any]] | None = None,
     primary: str | list[str] | None = None,
     allocation: dict[str, float] | None = None,
+    fact_column: str | None = None,
 ):
     import yaml
 
@@ -123,6 +128,7 @@ def _bind(
                 metrics=metrics,
                 primary=primary,
                 allocation=allocation,
+                fact_column=fact_column,
             )
         ),
     )
@@ -288,6 +294,29 @@ def test_unsupported_switchback_options_refuse_on_load_before_outcome_read(
         _load(path, con)
     assert raised.value.code == code
     con.disconnect()
+
+
+def test_switchback_rejects_fact_missing_policy_before_any_read(tmp_path):
+    import yaml
+
+    definitions = _definitions()
+    from typing import cast
+
+    fact_sources = cast(list[dict[str, object]], definitions["fact_sources"])
+    facts = cast(list[dict[str, object]], fact_sources[0]["facts"])
+    facts[1]["missing"] = "zero"
+    path = tmp_path / "definitions.yaml"
+    path.write_text(yaml.safe_dump(definitions), encoding="utf-8")
+    ibis = pytest.importorskip("ibis")
+    con = ibis.duckdb.connect()
+    try:
+        with pytest.raises(CodedError) as raised:
+            _load(path, con)
+        assert raised.value.code == "source.frame.switchback.metric"
+        assert raised.value.context["reason"] == "ignored_metric_option"
+        assert not con.list_tables()
+    finally:
+        con.disconnect()
 
 
 def test_window_days_metric_refuses_before_outcome_read(tmp_path):
@@ -607,6 +636,7 @@ def test_switchback_capture_projects_role_and_required_fact_columns(tmp_path):
                 "group": "arm",
             }
         ),
+        fact_column="purchase_amount",
     )
     con.raw_sql("CREATE SCHEMA analytics")
     con.raw_sql("CREATE TABLE analytics.roster (unit VARCHAR, unrelated BIGINT)")
@@ -616,7 +646,7 @@ def test_switchback_capture_projects_role_and_required_fact_columns(tmp_path):
     )
     con.raw_sql(
         "CREATE TABLE analytics.absent_outcomes "
-        "(unit VARCHAR, cycle INTEGER, period INTEGER, step INTEGER, purchase BIGINT, extra BIGINT)"
+        "(unit VARCHAR, cycle INTEGER, period INTEGER, step INTEGER, purchase_amount BIGINT, extra BIGINT)"
     )
     con.raw_sql("INSERT INTO analytics.roster VALUES ('a', 9)")
     con.raw_sql("INSERT INTO analytics.assignments VALUES ('a', 0, 0, 'control', 9)")
@@ -629,7 +659,13 @@ def test_switchback_capture_projects_role_and_required_fact_columns(tmp_path):
             roster, schedule, observations = captured.resolve_relations()
             assert set(roster.columns) == {"unit"}
             assert set(schedule.columns) == {"unit", "cycle", "period", "arm"}
-            assert set(observations.columns) == {"unit", "cycle", "period", "step", "purchase"}
+            assert set(observations.columns) == {
+                "unit",
+                "cycle",
+                "period",
+                "step",
+                "purchase_amount",
+            }
     finally:
         reader.close()
         con.disconnect()

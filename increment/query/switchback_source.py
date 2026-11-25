@@ -19,6 +19,7 @@ from increment._switchback_refusals import (
     SWITCHBACK_COLUMNS,
     SWITCHBACK_DOMAIN,
     SWITCHBACK_FLOAT_FACT,
+    SWITCHBACK_METRIC,
     SWITCHBACK_MISSINGNESS,
     SWITCHBACK_NUMERIC,
     SWITCHBACK_SCHEDULE,
@@ -95,6 +96,34 @@ class SwitchbackWarehouseSource:
         self._assignment_evidence: Any = None
         self._order_cycles: tuple[tuple[str, str, str], ...] = ()
         self.context = context
+
+        for metric in context.metrics:
+            facts = (
+                (metric.numerator.fact, metric.denominator.fact)
+                if metric.type == "ratio"
+                else (metric.fact,)
+            )
+            for fact_name in facts:
+                fact = self._fact_definition(fact_name)
+                if fact.missing != "error":
+                    refuse(
+                        SWITCHBACK_METRIC,
+                        message=f"metric {metric.name!r}: fact null policy is not supported",
+                        metric=metric.name,
+                        reason="ignored_metric_option",
+                    )
+
+    def _fact_definition(self, fact_name: str) -> Any:
+        for source in self._session._defs.fact_sources:
+            for fact in source.facts:
+                if fact.name == fact_name:
+                    return fact
+        raise KeyError(fact_name)
+
+    def _fact_column(self, fact_name: str) -> str:
+        """Resolve a metric fact to its declared observations value column."""
+        fact = self._fact_definition(fact_name)
+        return fact.column if fact.column is not None else fact_name
 
     @property
     def evidence(self) -> EvidenceCapabilities:
@@ -190,10 +219,11 @@ class SwitchbackWarehouseSource:
                 if metric.type == "ratio"
                 else (metric.fact,)
             )
-            for fact in facts:
-                fact_type = observations[fact].type()
+            for fact_name in facts:
+                column = self._fact_column(fact_name)
+                fact_type = observations[column].type()
                 if fact_type.is_floating():
-                    refuse(SWITCHBACK_FLOAT_FACT, fact=fact, dtype=str(fact_type))
+                    refuse(SWITCHBACK_FLOAT_FACT, fact=column, dtype=str(fact_type))
 
     def contrast_stats_for_relations(
         self,
@@ -208,7 +238,11 @@ class SwitchbackWarehouseSource:
         ratio = metric.type == "ratio"
         aggregation = "any" if conversion else "ratio" if ratio else "sum"
         measure_columns = (
-            (metric.numerator.fact, metric.denominator.fact) if ratio else (metric.fact,)
+            tuple(
+                self._fact_column(fact) for fact in (metric.numerator.fact, metric.denominator.fact)
+            )
+            if ratio
+            else (self._fact_column(metric.fact),)
         )
         ratio_columns = cast(tuple[str, str], measure_columns) if ratio else None
         for relation, required, field in (
@@ -968,7 +1002,7 @@ class SwitchbackWarehouseSource:
             role_columns = ((unit,), (unit, cycle, period, group), (unit, cycle, period, step))
             fact_columns = tuple(
                 dict.fromkeys(
-                    fact
+                    self._fact_column(fact)
                     for metric in metrics
                     for fact in (
                         (metric.numerator.fact, metric.denominator.fact)

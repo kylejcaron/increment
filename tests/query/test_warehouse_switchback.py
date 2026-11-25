@@ -24,7 +24,7 @@ def _definitions(switchback: dict[str, object]) -> dict[str, object]:
                 "entities": ["store_id"],
                 "facts": [
                     {"name": "exposure", "column": None},
-                    {"name": "purchase", "column": "order_count"},
+                    {"name": "purchase", "column": "purchase"},
                 ],
             }
         ],
