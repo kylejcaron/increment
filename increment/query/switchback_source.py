@@ -416,16 +416,42 @@ class SwitchbackWarehouseSource:
         try:
             observed_rows = period_totals.execute().to_dict("records")
         except Exception as error:
-            if (
+            if isinstance(error, TypeError) or (
                 type(error).__module__ == "_duckdb"
                 and type(error).__name__ == "OutOfRangeException"
             ):
-                refuse(
-                    SWITCHBACK_NUMERIC,
-                    message=f"metric {metric.name!r}: aggregated switchback outcome overflowed",
-                    metric=metric.name,
-                    reason="aggregated_outcome_overflow",
-                )
+                try:
+                    overflow_rows = (
+                        period_totals.filter(
+                            period_totals["__value__"].abs().cast("float64") >= float(10**38)
+                        )
+                        .select(unit, cycle, period)
+                        .execute()
+                        .to_dict("records")
+                    )
+                except Exception as overflow_error:
+                    if (
+                        type(overflow_error).__module__ == "_duckdb"
+                        and type(overflow_error).__name__ == "OutOfRangeException"
+                    ):
+                        refuse(
+                            SWITCHBACK_NUMERIC,
+                            message=f"metric {metric.name!r}: aggregated switchback outcome overflowed",
+                            metric=metric.name,
+                            reason="aggregated_outcome_overflow",
+                        )
+                    raise
+                if overflow_rows:
+                    row = overflow_rows[0]
+                    refuse(
+                        SWITCHBACK_NUMERIC,
+                        message=f"metric {metric.name!r}: aggregated switchback outcome overflowed",
+                        metric=metric.name,
+                        unit=row[unit],
+                        cycle=row[cycle],
+                        period=row[period],
+                        reason="aggregated_outcome_overflow",
+                    )
             raise
         if not ratio and not conversion:
             for row in observed_rows:

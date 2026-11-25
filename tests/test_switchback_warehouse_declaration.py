@@ -2691,6 +2691,121 @@ def test_warehouse_switchback_fact_numeric_support(fact_type, floating, tmp_path
         con.disconnect()
 
 
+def test_switchback_decimal_period_overflow_matches_frame_refusal(tmp_path):
+    from decimal import Decimal
+
+    ibis = pytest.importorskip("ibis")
+    import polars as pl
+
+    from increment import MetricSpec, SwitchbackObservationSchedule, from_switchback_frame, run
+    from increment.semantics.assignment import (
+        SharedScheduleOrder,
+        SwitchbackAssignment,
+        SwitchbackWindow,
+    )
+    from increment.semantics.design import Randomized
+
+    units = ("a", "b")
+    cycles = range(2)
+    periods = range(2)
+    schedule_rows = [
+        {
+            "store": unit,
+            "cycle": cycle,
+            "period": period,
+            "arm": ("control", "treatment")[period]
+            if cycle == 0
+            else ("treatment", "control")[period],
+        }
+        for unit in units
+        for cycle in cycles
+        for period in periods
+    ]
+    assignment = SwitchbackAssignment(
+        sequence=SharedScheduleOrder(probability_ct=0.5),
+        window=SwitchbackWindow(washout_steps=0, observation_steps=10),
+    )
+    observations = [
+        {
+            **{key: row[key] for key in ("store", "cycle", "period")},
+            "step": step,
+            "arm": row["arm"],
+            "purchase": Decimal(10**37)
+            if (row["store"], row["cycle"], row["period"]) == ("a", 0, 0)
+            else Decimal(1),
+        }
+        for row in schedule_rows
+        for step in range(10)
+    ]
+    with pytest.raises(CodedError) as frame_error:
+        from_switchback_frame(
+            pl.DataFrame(observations),
+            unit="store",
+            cycle="cycle",
+            period="period",
+            step="step",
+            group="arm",
+            metrics=(MetricSpec(name="orders", type="mean", value_column="purchase"),),
+            identification=Randomized(
+                control_group="control", allocation={"control": 0.5, "treatment": 0.5}
+            ),
+            assignment=assignment,
+            schedule=SwitchbackObservationSchedule(
+                assignments=pl.DataFrame(schedule_rows), units=units, cycles=2
+            ),
+        )
+    con = ibis.duckdb.connect()
+    declaration = _switchback(
+        cycles=2,
+        assignment={
+            "sequence": {"scheme": "shared_schedule", "probability_ct": 0.5},
+            "window": {"washout_steps": 0, "observation_steps": 10},
+        },
+        columns={
+            "unit": "store",
+            "cycle": "cycle",
+            "period": "period",
+            "step": "step",
+            "group": "arm",
+        },
+    )
+    warehouse_experiment, warehouse_reader = _bind(tmp_path, con, declaration)
+    con.raw_sql("CREATE SCHEMA analytics")
+    con.raw_sql("CREATE TABLE analytics.roster (store VARCHAR)")
+    con.raw_sql("INSERT INTO analytics.roster VALUES ('a'), ('b')")
+    con.raw_sql(
+        "CREATE TABLE analytics.assignments "
+        "(store VARCHAR, cycle INTEGER, period INTEGER, arm VARCHAR)"
+    )
+    assignments = ", ".join(
+        f"('{row['store']}', {row['cycle']}, {row['period']}, '{row['arm']}')"
+        for row in schedule_rows
+    )
+    con.raw_sql(f"INSERT INTO analytics.assignments VALUES {assignments}")
+    con.raw_sql(
+        "CREATE TABLE analytics.absent_outcomes "
+        "(store VARCHAR, cycle INTEGER, period INTEGER, step INTEGER, purchase DECIMAL(38, 0))"
+    )
+    values = ", ".join(
+        f"('{row['store']}', {row['cycle']}, {row['period']}, {row['step']}, {row['purchase']})"
+        for row in observations
+    )
+    con.raw_sql(f"INSERT INTO analytics.absent_outcomes VALUES {values}")
+    try:
+        with pytest.raises(CodedError) as warehouse_error:
+            run(warehouse_experiment, warehouse_reader)
+        assert (
+            warehouse_error.value.code
+            == frame_error.value.code
+            == "source.frame.switchback.numeric"
+        )
+        assert warehouse_error.value.context == frame_error.value.context
+        assert warehouse_error.value.context["reason"] == "aggregated_outcome_overflow"
+    finally:
+        warehouse_reader.close()
+        con.disconnect()
+
+
 @pytest.mark.parametrize("bad_observation", ["unknown_key", "outside_step_range"])
 def test_warehouse_switchback_refuses_off_schedule_observations(bad_observation, tmp_path):
     ibis = pytest.importorskip("ibis")

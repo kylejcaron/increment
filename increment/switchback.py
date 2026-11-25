@@ -1095,8 +1095,19 @@ def _finite_period_total(
     block: int,
     reject_numeric: Callable[..., NoReturn],
 ) -> float:
+    value = summaries.values[metric][block]
+    if abs(value) >= 10**38:
+        unit, cycle, period = summaries.keys[block]
+        reject_numeric(
+            message=f"metric {metric!r}: aggregated switchback outcome overflowed",
+            metric=metric,
+            unit=unit,
+            cycle=cycle,
+            period=period,
+            reason="aggregated_outcome_overflow",
+        )
     try:
-        total = float(summaries.values[metric][block])
+        total = float(value)
     except OverflowError:
         unit, cycle, period = summaries.keys[block]
         reject_numeric(
