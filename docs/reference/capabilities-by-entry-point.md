@@ -45,6 +45,7 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 | Relative Normal prior on quantiles | [supported](#capability-ingresses-relative-prior-quantile-from_unit_summary) | [supported](#capability-ingresses-relative-prior-quantile-from_unit_panel) | [not comparable](#capability-ingresses-relative-prior-quantile-from_switchback_panel) | [supported](#capability-ingresses-relative-prior-quantile-from_definitions) | [supported](#capability-ingresses-relative-prior-quantile-from_unit_day_artifact) | [refused](#capability-ingresses-relative-prior-quantile-from_moments) |
 | Relative Normal prior on triggered daily lift | [not comparable](#capability-ingresses-relative-prior-daily-from_unit_summary) | [not comparable](#capability-ingresses-relative-prior-daily-from_unit_panel) | [not comparable](#capability-ingresses-relative-prior-daily-from_switchback_panel) | [supported](#capability-ingresses-relative-prior-daily-from_definitions) | [supported](#capability-ingresses-relative-prior-daily-from_unit_day_artifact) | [not comparable](#capability-ingresses-relative-prior-daily-from_moments) |
 | Relative Normal prior on triggered as-of lift | [not comparable](#capability-ingresses-relative-prior-asof-from_unit_summary) | [not comparable](#capability-ingresses-relative-prior-asof-from_unit_panel) | [not comparable](#capability-ingresses-relative-prior-asof-from_switchback_panel) | [supported](#capability-ingresses-relative-prior-asof-from_definitions) | [supported](#capability-ingresses-relative-prior-asof-from_unit_day_artifact) | [not comparable](#capability-ingresses-relative-prior-asof-from_moments) |
+| Prior learned from past experiments, fixed-horizon whole-window relative lift | [supported (conditional)](#capability-ingresses-learned-relative-prior-from_unit_summary) | [supported (conditional)](#capability-ingresses-learned-relative-prior-from_unit_panel) | [refused (conditional)](#capability-ingresses-learned-relative-prior-from_switchback_panel) | [supported (conditional)](#capability-ingresses-learned-relative-prior-from_definitions) | [supported (conditional)](#capability-ingresses-learned-relative-prior-from_unit_day_artifact) | [supported / unavailable (conditional)](#capability-ingresses-learned-relative-prior-from_moments) |
 | Fixed-threshold winsorization under sequential inference | [supported (conditional)](#capability-ingresses-fixed-threshold-winsor-sequential-from_unit_summary) | [supported](#capability-ingresses-fixed-threshold-winsor-sequential-from_unit_panel) | [refused](#capability-ingresses-fixed-threshold-winsor-sequential-from_switchback_panel) | [supported](#capability-ingresses-fixed-threshold-winsor-sequential-from_definitions) | [supported](#capability-ingresses-fixed-threshold-winsor-sequential-from_unit_day_artifact) | [supported](#capability-ingresses-fixed-threshold-winsor-sequential-from_moments) |
 | Pooled percentile winsorization, fixed horizon, default size route | [supported (conditional)](#capability-ingresses-pooled-percentile-winsor-routes-from_unit_summary) | [refused (conditional)](#capability-ingresses-pooled-percentile-winsor-routes-from_unit_panel) | [refused](#capability-ingresses-pooled-percentile-winsor-routes-from_switchback_panel) | [supported (conditional)](#capability-ingresses-pooled-percentile-winsor-routes-from_definitions) | [supported (conditional)](#capability-ingresses-pooled-percentile-winsor-routes-from_unit_day_artifact) | [refused (conditional)](#capability-ingresses-pooled-percentile-winsor-routes-from_moments) |
 | Ratio metric under sequential inference | [supported](#capability-ingresses-ratio-sequential-from_unit_summary) | [supported](#capability-ingresses-ratio-sequential-from_unit_panel) | [refused](#capability-ingresses-ratio-sequential-from_switchback_panel) | [supported](#capability-ingresses-ratio-sequential-from_definitions) | [supported](#capability-ingresses-ratio-sequential-from_unit_day_artifact) | [supported](#capability-ingresses-ratio-sequential-from_moments) |
@@ -1491,6 +1492,151 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 **Classification:** SOURCE
 
 **Reason:** portable moments carry no per-unit trigger anchors.
+
+
+<span id="capability-ingresses-learned-relative-prior"></span>
+
+### Prior learned from past experiments, fixed-horizon whole-window relative lift
+
+<span id="capability-ingresses-learned-relative-prior-from_unit_summary"></span>
+
+#### Prior learned from past experiments, fixed-horizon whole-window relative lift — Unit summary
+
+**Recorded path:** `from_unit_summary`
+
+**Condition:** Normal effects
+
+**Status:** supported
+
+**Operation:** `run() whole-window relative lift`
+
+**Stage:** read
+
+**Condition:** Student-t effects
+
+**Status:** supported
+
+**Operation:** `run() whole-window relative lift`
+
+**Stage:** read
+
+<span id="capability-ingresses-learned-relative-prior-from_unit_panel"></span>
+
+#### Prior learned from past experiments, fixed-horizon whole-window relative lift — Unit panel
+
+**Recorded path:** `from_unit_panel`
+
+**Condition:** Normal effects
+
+**Status:** supported
+
+**Operation:** `run() whole-window relative lift`
+
+**Stage:** read
+
+**Condition:** Student-t effects
+
+**Status:** supported
+
+**Operation:** `run() whole-window relative lift`
+
+**Stage:** read
+
+<span id="capability-ingresses-learned-relative-prior-from_switchback_panel"></span>
+
+#### Prior learned from past experiments, fixed-horizon whole-window relative lift — Switchback panel
+
+**Recorded path:** `from_switchback_panel`
+
+**Condition:** either effects distribution
+
+**Status:** refused
+
+**Codes:** `source.frame.switchback.metric`
+
+**Reason:** a switchback panel is a different design whose procedures apply no metric prior; analyze an experiment that randomizes independent units
+
+**Operation:** `prior declaration`
+
+**Stage:** construction
+
+<span id="capability-ingresses-learned-relative-prior-from_definitions"></span>
+
+#### Prior learned from past experiments, fixed-horizon whole-window relative lift — Definitions
+
+**Recorded path:** `from_definitions`
+
+**Condition:** Normal effects
+
+**Status:** supported
+
+**Operation:** `run() whole-window relative lift`
+
+**Stage:** read
+
+**Condition:** Student-t effects
+
+**Status:** supported
+
+**Operation:** `run() whole-window relative lift`
+
+**Stage:** read
+
+<span id="capability-ingresses-learned-relative-prior-from_unit_day_artifact"></span>
+
+#### Prior learned from past experiments, fixed-horizon whole-window relative lift — Unit-day artifact
+
+**Recorded path:** `from_unit_day_artifact`
+
+**Condition:** Normal effects
+
+**Status:** supported
+
+**Operation:** `run() whole-window relative lift`
+
+**Stage:** read
+
+**Condition:** Student-t effects
+
+**Status:** supported
+
+**Operation:** `run() whole-window relative lift`
+
+**Stage:** read
+
+<span id="capability-ingresses-learned-relative-prior-from_moments"></span>
+
+#### Prior learned from past experiments, fixed-horizon whole-window relative lift — Portable moments
+
+**Recorded path:** `from_moments`
+
+**Condition:** Normal effects
+
+**Status:** supported
+
+**Operation:** `run() whole-window relative lift`
+
+**Stage:** read
+
+**Condition:** Student-t effects
+
+**Status:** supported
+
+**Operation:** `run() whole-window relative lift`
+
+**Stage:** read
+
+**Condition:** a cube without assigned-unit counts
+
+**Status:** unavailable
+
+**Codes:** `readout.learned_prior.coverage_unknown`
+
+**Reason:** portable moments without assigned-unit counts do not show the enrolled units; export the moments with their assignment counts, or analyze unit-level data
+
+**Operation:** `run() whole-window relative lift`
+
+**Stage:** read
 
 
 <span id="capability-ingresses-fixed-threshold-winsor-sequential"></span>
