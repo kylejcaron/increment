@@ -1330,6 +1330,67 @@ def test_warehouse_switchback_preserves_integer_precision_and_refuses_overflow( 
         close_readers()
 
 
+@pytest.mark.parametrize(
+    ("sequence_name", "expected_point"),
+    [("independent", 7.555786372591432e22), ("shared", 0.0)],
+)
+def test_frame_large_finite_float_totals_preserve_schedule_results(sequence_name, expected_point):
+    import polars as pl
+
+    from increment import MetricSpec, from_switchback_frame, run
+    from increment.semantics.assignment import (
+        IndependentBernoulliOrder,
+        SharedScheduleOrder,
+        SwitchbackAssignment,
+        SwitchbackWindow,
+    )
+    from increment.semantics.design import Randomized
+
+    sequence = (
+        IndependentBernoulliOrder(probability_ct=0.5)
+        if sequence_name == "independent"
+        else SharedScheduleOrder(probability_ct=0.5)
+    )
+    records = [
+        {
+            "store": unit,
+            "cycle": cycle,
+            "period": period,
+            "step": step,
+            "arm": ("control", "treatment")[period]
+            if cycle == 0
+            else ("treatment", "control")[period],
+            "purchase": 1e39 * (1 + period + cycle + (unit == "b") + (unit == "c")),
+        }
+        for unit in ("a", "b", "c")
+        for cycle in range(2)
+        for period in range(2)
+        for step in range(1)
+    ]
+    experiment, reader = from_switchback_frame(
+        pl.DataFrame(records),
+        unit="store",
+        cycle="cycle",
+        period="period",
+        step="step",
+        group="arm",
+        metrics=(MetricSpec(name="orders", value_column="purchase"),),
+        identification=Randomized(
+            control_group="control", allocation={"control": 0.5, "treatment": 0.5}
+        ),
+        assignment=SwitchbackAssignment(
+            sequence=sequence,
+            window=SwitchbackWindow(washout_steps=0, observation_steps=1),
+        ),
+    )
+    try:
+        summary = run(experiment, reader).cells[0].summary
+        assert summary is not None
+        assert summary.point == pytest.approx(expected_point)
+    finally:
+        reader.close()
+
+
 def test_warehouse_switchback_runs_from_pinned_period_observations(tmp_path):
     ibis = pytest.importorskip("ibis")
     con = ibis.duckdb.connect()

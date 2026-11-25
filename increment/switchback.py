@@ -668,6 +668,7 @@ class _RetainedBlocks:
     rows: int
     values: dict[str, np.ndarray | list[Any]]
     raw_columns: dict[str, np.ndarray | list[Any]]
+    decimal_metrics: frozenset[str]
     numeric: frozenset[str]
 
     def key(self, block: int) -> tuple[object, int, int]:
@@ -691,6 +692,7 @@ class _RetainedPeriodSummaries:
     values: dict[str, np.ndarray | list[Any]]
     coverage_failures: Mapping[str, object]
     window: SwitchbackWindow
+    decimal_metrics: frozenset[str] = frozenset()
 
 
 def _summarize_retained_periods(
@@ -731,6 +733,7 @@ def _summarize_retained_periods(
         control_group=control,
         treatment_group=treatment,
         values=values,
+        decimal_metrics=blocks.decimal_metrics,
         coverage_failures=dict(missing),
         window=window,
     )
@@ -813,6 +816,9 @@ def _retained_blocks(
         rows=rows,
         values={spec.name: extracted[spec.y_column] for spec in specs},
         raw_columns=extracted,
+        decimal_metrics=frozenset(
+            spec.name for spec in specs if schema[spec.y_column].is_decimal()
+        ),
         numeric=frozenset(spec.name for spec in specs if schema[spec.y_column].is_numeric()),
     )
 
@@ -1096,7 +1102,7 @@ def _finite_period_total(
     reject_numeric: Callable[..., NoReturn],
 ) -> float:
     value = summaries.values[metric][block]
-    if abs(value) >= 10**38:
+    if metric in summaries.decimal_metrics and abs(value) >= 10**38:
         unit, cycle, period = summaries.keys[block]
         reject_numeric(
             message=f"metric {metric!r}: aggregated switchback outcome overflowed",
