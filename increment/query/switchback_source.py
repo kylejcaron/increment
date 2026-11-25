@@ -322,20 +322,57 @@ class SwitchbackWarehouseSource:
             )
         else:
             value_column = measure_columns[0]
-            step_totals = retained.group_by(unit, cycle, period, step).aggregate(
-                __value__=retained[value_column].any()
-                if conversion
-                else retained[value_column].sum(),
-                __nulls__=retained[value_column].isnull().any(),
-            )
-            period_totals = step_totals.group_by(unit, cycle, period).aggregate(
-                __value__=step_totals["__value__"].any()
-                if conversion
-                else step_totals["__value__"].sum(),
-                __nulls__=step_totals["__nulls__"].sum(),
-                __steps__=step_totals[step].count(),
-            )
+            if conversion:
+                step_totals = retained.group_by(unit, cycle, period, step).aggregate(
+                    __value__=retained[value_column].any(),
+                    __nulls__=retained[value_column].isnull().any(),
+                )
+                period_totals = step_totals.group_by(unit, cycle, period).aggregate(
+                    __value__=step_totals["__value__"].any(),
+                    __nulls__=step_totals["__nulls__"].sum(),
+                    __steps__=step_totals[step].count(),
+                )
+            else:
+                step_totals = retained.group_by(unit, cycle, period, step).aggregate(
+                    __value__=retained[value_column].sum(),
+                    __min__=retained[value_column].min(),
+                    __max__=retained[value_column].max(),
+                    __nulls__=retained[value_column].isnull().any(),
+                )
+                period_totals = step_totals.group_by(unit, cycle, period).aggregate(
+                    __value__=step_totals["__value__"].sum(),
+                    __min__=step_totals["__min__"].min(),
+                    __max__=step_totals["__max__"].max(),
+                    __nulls__=step_totals["__nulls__"].sum(),
+                    __steps__=step_totals[step].count(),
+                )
         observed_rows = period_totals.execute().to_dict("records")
+        if not ratio and not conversion:
+            for row in observed_rows:
+                if row["__value__"] is None:
+                    continue
+                try:
+                    total_finite = math.isfinite(float(row["__value__"]))
+                    inputs_finite = math.isfinite(float(row["__min__"])) and math.isfinite(
+                        float(row["__max__"])
+                    )
+                except (TypeError, ValueError, OverflowError):
+                    total_finite = False
+                    inputs_finite = False
+                if not total_finite:
+                    refuse(
+                        SWITCHBACK_NUMERIC,
+                        message=f"metric {metric.name!r}: aggregated switchback outcome overflowed",
+                        metric=metric.name,
+                        unit=row[unit],
+                        cycle=row[cycle],
+                        period=row[period],
+                        reason=(
+                            "aggregated_outcome_overflow"
+                            if inputs_finite
+                            else "aggregated_outcome_nonfinite"
+                        ),
+                    )
         observed = {
             (row[unit], row[cycle], row[period]): (
                 (

@@ -1095,6 +1095,143 @@ def test_warehouse_switchback_validates_and_excludes_discarded_steps(tmp_path, d
         con.disconnect()
 
 
+@pytest.mark.parametrize("case", ["integer_precision", "bigint_wide_sum", "float_overflow"])
+def test_warehouse_switchback_preserves_integer_precision_and_refuses_overflow(  # noqa: PLR0915
+    tmp_path, case
+):
+    ibis = pytest.importorskip("ibis")
+    import polars as pl
+
+    from increment import MetricSpec, from_switchback_frame, run
+    from increment.semantics.assignment import (
+        SharedScheduleOrder,
+        SwitchbackAssignment,
+        SwitchbackWindow,
+    )
+    from increment.semantics.design import Randomized
+
+    assignments = [
+        {
+            "store": unit,
+            "cycle": cycle,
+            "period": period,
+            "arm": ("control", "treatment")[period]
+            if cycle == 0
+            else ("treatment", "control")[period],
+        }
+        for unit in ("a", "b")
+        for cycle in range(2)
+        for period in range(2)
+    ]
+    records = []
+    for assignment in assignments:
+        for step in range(2):
+            if case == "integer_precision":
+                value = 2**53 if step == 0 else (1 if assignment["arm"] == "control" else 2)
+            elif case == "bigint_wide_sum":
+                value = 2**62
+            else:
+                value = 1e308
+            records.append({**assignment, "step": step, "purchase": value})
+    assignment = SwitchbackAssignment(
+        sequence=SharedScheduleOrder(probability_ct=0.5),
+        window=SwitchbackWindow(washout_steps=0, observation_steps=2),
+    )
+
+    def frame_run():
+        frame_experiment, frame_reader = from_switchback_frame(
+            pl.DataFrame(records),
+            unit="store",
+            cycle="cycle",
+            period="period",
+            step="step",
+            group="arm",
+            metrics=(MetricSpec(name="orders", type="mean", value_column="purchase"),),
+            identification=Randomized(
+                control_group="control", allocation={"control": 0.5, "treatment": 0.5}
+            ),
+            assignment=assignment,
+        )
+        try:
+            return run(frame_experiment, frame_reader)
+        finally:
+            frame_reader.close()
+
+    con = ibis.duckdb.connect(str(tmp_path / f"{case}.duckdb"))
+    declaration = _switchback(
+        cycles=2,
+        assignment={
+            "sequence": {"scheme": "shared_schedule", "probability_ct": 0.5},
+            "window": {"washout_steps": 0, "observation_steps": 2},
+        },
+        columns={
+            "unit": "store",
+            "cycle": "cycle",
+            "period": "period",
+            "step": "step",
+            "group": "arm",
+        },
+    )
+    experiment, reader = _bind(tmp_path, con, declaration)
+    con.raw_sql("CREATE SCHEMA analytics")
+    con.raw_sql("CREATE TABLE analytics.roster (store VARCHAR)")
+    con.raw_sql("INSERT INTO analytics.roster VALUES ('a'), ('b')")
+    con.raw_sql(
+        "CREATE TABLE analytics.assignments (store VARCHAR, cycle INTEGER, period INTEGER, arm VARCHAR)"
+    )
+    assignment_values = ", ".join(
+        str((row["store"], row["cycle"], row["period"], row["arm"])) for row in assignments
+    )
+    con.raw_sql(f"INSERT INTO analytics.assignments VALUES {assignment_values}")
+    value_type = "DOUBLE" if case == "float_overflow" else "BIGINT"
+    con.raw_sql(
+        "CREATE TABLE analytics.absent_outcomes "
+        f"(store VARCHAR, cycle INTEGER, period INTEGER, step INTEGER, purchase {value_type})"
+    )
+    outcome_values = ", ".join(
+        str((row["store"], row["cycle"], row["period"], row["step"], row["purchase"]))
+        for row in records
+    )
+    con.raw_sql(f"INSERT INTO analytics.absent_outcomes VALUES {outcome_values}")
+
+    def close_readers():
+        reader.close()
+        con.disconnect()
+
+    try:
+        if case == "bigint_wide_sum":
+            actual_type, actual_total = con.raw_sql(
+                "SELECT typeof(sum(purchase)), sum(purchase) "
+                "FROM analytics.absent_outcomes "
+                "WHERE store = 'a' AND cycle = 0 AND period = 0"
+            ).fetchone()
+            assert actual_type == "HUGEINT"
+            assert actual_total == 2**63
+
+        if case == "float_overflow":
+            with pytest.raises(CodedError) as frame_refusal:
+                frame_run()
+            with pytest.raises(CodedError) as warehouse_refusal:
+                run(experiment, reader)
+            assert frame_refusal.value.code == "source.frame.switchback.numeric"
+            assert frame_refusal.value.context["reason"] == "aggregated_outcome_overflow"
+            assert warehouse_refusal.value.code == frame_refusal.value.code
+            assert (
+                warehouse_refusal.value.context["reason"] == frame_refusal.value.context["reason"]
+            )
+        else:
+            frame_result = frame_run()
+            warehouse_result = run(experiment, reader)
+            frame_summary = frame_result.cells[0].summary
+            warehouse_summary = warehouse_result.cells[0].summary
+            assert frame_summary is not None and warehouse_summary is not None
+            assert warehouse_summary.point == pytest.approx(frame_summary.point)
+            if case == "integer_precision":
+                assert warehouse_summary.point == 1.0
+    finally:
+        close_readers()
+
+
 def test_warehouse_switchback_runs_from_pinned_period_observations(tmp_path):
     ibis = pytest.importorskip("ibis")
     con = ibis.duckdb.connect()
