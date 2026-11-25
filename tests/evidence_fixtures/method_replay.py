@@ -500,6 +500,7 @@ _BREAKOUT_OPTIONAL_OLD_FIELDS = frozenset(
         "metric_type",
         "posterior_relative_model",
         "posterior_student_t_state",
+        "posterior_historical_state",
     }
 )
 

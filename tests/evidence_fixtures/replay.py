@@ -263,6 +263,7 @@ _ESTIMATOR_FIELDS = frozenset(
         "posterior_scale",
         "posterior_relative_model",
         "posterior_student_t_state",
+        "posterior_historical_state",
         "posterior_estimate",
         "posterior_lb",
         "posterior_ub",

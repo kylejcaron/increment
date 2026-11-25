@@ -1494,7 +1494,11 @@ def without_absent_relative_posterior_state(
     the capture stays untouched for the caller's complete comparison.
     """
     projected = dict(actual)
-    for name in ("posterior_relative_model", "posterior_student_t_state"):
+    for name in (
+        "posterior_relative_model",
+        "posterior_student_t_state",
+        "posterior_historical_state",
+    ):
         if name not in expected:
             assert actual.get(name) is None, (
                 f"relative posterior field {name!r} has a value but no frozen authority"

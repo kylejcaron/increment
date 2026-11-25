@@ -16,7 +16,6 @@ import polars as pl
 import pytest
 
 from increment import from_frame, from_moments, run
-from increment._literals import PreferredDirection
 from increment.estimation.priors import RelativeLiftPrior
 from increment.frame import MetricSpec
 from increment.historical_prior import (
@@ -70,7 +69,9 @@ def outcome_frame(*, treatment_missing: int = 0, treated_shift: float = 0.6) -> 
 
 
 def value_metrics(
-    prior: RelativeLiftPrior | None, *, preferred_direction: PreferredDirection | None = None
+    prior: RelativeLiftPrior | None,
+    *,
+    preferred_direction: Literal["increase", "decrease"] | None = None,
 ) -> list[MetricSpec]:
     return [
         MetricSpec(
