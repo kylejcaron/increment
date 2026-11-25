@@ -3,6 +3,7 @@
 import datetime as dt
 
 import ibis
+import pyarrow as pa
 import pytest
 
 from increment.errors import InvalidRequestError
@@ -162,6 +163,81 @@ def test_fact_events_before_first_change_get_null(con):
     out = join_dims(fact, ts_column="ts", dims=[(_changelog_dim_model(), log)]).order_by("ts")
     rows = out.filter(out.user_id == "u1").execute()
     assert _col(rows, "plan") == [None, "pro"]  # T0 predates history -> NULL, T2 -> pro
+
+
+def _instants(values, *, aware):
+    """*values* as a naive or UTC-aware timestamp column; ``None`` stays NULL."""
+    if not aware:
+        return pa.array(values, pa.timestamp("us"))
+    return pa.array(
+        [None if v is None else v.replace(tzinfo=dt.UTC) for v in values],
+        pa.timestamp("us", "UTC"),
+    )
+
+
+# One version of plan "free" from 04:00 UTC to the next midnight, then "pro" open-ended.
+_VERSION_FROM = dt.datetime(2025, 3, 8, 4)
+_VERSION_CLOSE = dt.datetime(2025, 3, 9)
+
+# Fact instants as UTC wall clock, each with the plan an as-of read in UTC must return.
+# A fractional microsecond sits just below each bound; a bound itself is inclusive
+# for ``valid_from`` and exclusive for ``valid_to``. u2 has no dim row.
+_MIXED_CLOCK_FACTS = [
+    ("u1", dt.datetime(2025, 3, 8, 3, 59, 59, 999999), None),
+    ("u1", _VERSION_FROM, "free"),
+    ("u2", dt.datetime(2025, 3, 8, 12), None),
+    ("u1", dt.datetime(2025, 3, 8, 23, 59, 59, 999999), "free"),
+    ("u1", _VERSION_CLOSE, "pro"),
+]
+
+
+@pytest.mark.parametrize("fact_aware", [True, False], ids=["aware_fact", "aware_dim"])
+@pytest.mark.parametrize("shape", ["ranged", "changelog"])
+def test_mixed_clock_dim_resolves_utc_version_in_every_session_zone(con, shape, fact_aware):
+    # A naive timestamp is UTC, so the same instant must select the same version whichever
+    # side carries the time zone and whatever the session time zone is.
+    dim_aware = not fact_aware
+    facts = [(u, at) for u, at, _ in _MIXED_CLOCK_FACTS]
+    fact = con.create_table(
+        "fact_mixed",
+        pa.table(
+            {
+                "user_id": [u for u, _ in facts],
+                "ts": _instants([at for _, at in facts], aware=fact_aware),
+                "amount": [float(i) for i in range(len(facts))],
+            }
+        ),
+    )
+    if shape == "ranged":
+        dim = con.create_table(
+            "dim_mixed_ranged",
+            pa.table(
+                {
+                    "user_id": ["u1", "u1"],
+                    "plan": ["free", "pro"],
+                    "valid_from": _instants([_VERSION_FROM, _VERSION_CLOSE], aware=dim_aware),
+                    "valid_to": _instants([_VERSION_CLOSE, None], aware=dim_aware),
+                }
+            ),
+        )
+        model = _ranged_dim_model()
+    else:
+        dim = con.create_table(
+            "dim_mixed_changelog",
+            pa.table(
+                {
+                    "user_id": ["u1", "u1"],
+                    "plan": ["free", "pro"],
+                    "changed_at": _instants([_VERSION_FROM, _VERSION_CLOSE], aware=dim_aware),
+                }
+            ),
+        )
+        model = _changelog_dim_model()
+    out = join_dims(fact, ts_column="ts", dims=[(model, dim)]).order_by("ts")
+    expected = [plan for _, _, plan in _MIXED_CLOCK_FACTS]
+    for zone in ("UTC", "America/Los_Angeles", "Asia/Tokyo"):
+        con.raw_sql(f"SET TimeZone = '{zone}'")
+        assert _col(out.execute(), "plan") == expected, zone
 
 
 def test_plain_dim_duplicate_rows_rejected_before_fanout(con):

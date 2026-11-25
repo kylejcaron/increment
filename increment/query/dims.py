@@ -5,6 +5,9 @@ dim LEFT-joins on the entity column; a validity-range dim LEFT-joins
 on entity plus ``ts >= valid_from AND ts < valid_to``; a changelog dim
 is windowed into ranges first, then joined the same way.
 
+Versioned bounds and the fact timestamp are compared as naive UTC instants, so an
+aware and a naive timestamp select the same version whatever the session time zone.
+
 ``valid_to`` is normalized to a sentinel before the join - a
 NULL-tolerant predicate in the join itself defeats range-join
 optimization. Joins are LEFT so an unmatched fact row keeps NULL
@@ -23,6 +26,7 @@ from typing import TYPE_CHECKING, cast
 import ibis
 
 from increment.errors import InvalidRequestError, raiser, refusals
+from increment.query.builders import _naive_utc
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -63,16 +67,18 @@ def _as_ranges(dim: DimSource, tbl: ir.Table) -> ir.Table:
         window = ibis.window(group_by=tbl[dim.entity], order_by=changed)
         return tbl.select(
             tbl[dim.entity],
-            valid_from=changed,
-            valid_to=changed.lead().over(window).coalesce(ibis.literal(VALID_TO_SENTINEL)),
+            valid_from=_naive_utc(changed),
+            valid_to=_naive_utc(changed.lead().over(window)).coalesce(
+                ibis.literal(VALID_TO_SENTINEL)
+            ),
             **props,
         )
     valid_from, valid_to = dim.validity.valid_from, dim.validity.valid_to
     assert valid_from is not None and valid_to is not None  # enforced by DimValidity
     return tbl.select(
         tbl[dim.entity],
-        valid_from=tbl[valid_from],
-        valid_to=tbl[valid_to].coalesce(ibis.literal(VALID_TO_SENTINEL)),
+        valid_from=_naive_utc(tbl[valid_from]),
+        valid_to=_naive_utc(tbl[valid_to]).coalesce(ibis.literal(VALID_TO_SENTINEL)),
         **props,
     )
 
@@ -156,12 +162,13 @@ def join_dims(
         else:
             proj = _as_ranges(dim, tbl)
             _reject_overlapping_ranges(dim, proj, execute)
+            fact_ts = _naive_utc(out[ts_column])
             joined = out.left_join(
                 proj,
                 [
                     out[dim.entity] == proj[dim.entity],
-                    out[ts_column] >= proj.valid_from,
-                    out[ts_column] < proj.valid_to,
+                    fact_ts >= proj.valid_from,
+                    fact_ts < proj.valid_to,
                 ],
             )
         out = joined.select(
