@@ -2379,3 +2379,52 @@ def test_learned_posterior_digest_is_the_pinned_version_one_hash():
     assert historical_relative_digest(learned_prior("student_t"), 0.07, 0.025) == (
         "sha256:61bcd6d56ca74c08ca72bec84c86fe87c81dd4baacdf680d8cbfc3e85f836c03"
     )
+
+
+def _counted_learned_builds(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """Count learned-posterior constructions while delegating to the real one."""
+    from increment.estimation import results
+
+    builds = [0]
+    build = results.historical_relative_posterior
+
+    def counted(*args: Any, **kwargs: Any) -> Any:
+        builds[0] += 1
+        return build(*args, **kwargs)
+
+    monkeypatch.setattr(results, "historical_relative_posterior", counted)
+    return builds
+
+
+def _learned_answers(row: LiftEstimate) -> tuple[float | None, ...]:
+    return (
+        row.chance_to_beat(),
+        row.prob_beyond(0.025),
+        row.prob_within(0.01),
+        row.risk_if_shipped(),
+    )
+
+
+def test_learned_row_builds_its_posterior_once_and_keeps_it_out_of_pickles_copies_and_equality(
+    monkeypatch,
+):
+    """Later queries on a learned row reuse the posterior its first query built. A pickled or
+    deep-copied row carries none of it: it rebuilds once, answers identically and equals a
+    row that was never queried."""
+    from tests._learned_prior import frame_report, learned_prior, outcome_frame, value_metrics
+
+    metrics = value_metrics(learned_prior())
+    row = frame_report(outcome_frame(), metrics)["value"]
+    unqueried = frame_report(outcome_frame(), metrics)["value"]
+    payload = pickle.dumps(row)
+    builds = _counted_learned_builds(monkeypatch)
+    answers = _learned_answers(row)
+    assert _learned_answers(row) == answers
+    assert builds[0] == 1
+    assert pickle.dumps(row) == payload
+    assert row == unqueried and hash(row) == hash(unqueried)
+    for restored in (pickle.loads(payload), copy.deepcopy(row)):
+        builds[0] = 0
+        assert restored == row
+        assert _learned_answers(restored) == answers
+        assert builds[0] == 1

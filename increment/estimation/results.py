@@ -996,6 +996,42 @@ class HistoricalRelativePosterior:
         )
 
 
+class _PosteriorMemo:
+    """The learned posterior a row has built, kept for that row's later queries.
+
+    Runtime state only: a pickle or deep copy starts empty and rebuilds on its first
+    query, and every memo equals every other, so it never affects row equality. A
+    shallow copy shares it; ``posterior`` is reused only while the row still holds the
+    same declaration and measurement objects it was built from.
+    """
+
+    __slots__ = ("declaration", "posterior", "state")
+
+    def __init__(self) -> None:
+        self.declaration: RelativeHistoricalSpec | None = None
+        self.state: HistoricalRelativeState | None = None
+        self.posterior: HistoricalRelativePosterior | None = None
+
+    def get(
+        self, declaration: RelativeHistoricalSpec, state: HistoricalRelativeState
+    ) -> HistoricalRelativePosterior:
+        if self.posterior is None or self.declaration is not declaration or self.state is not state:
+            self.posterior = HistoricalRelativePosterior(
+                declaration, state.likelihood_point, state.likelihood_se
+            )
+            self.declaration, self.state = declaration, state
+        return self.posterior
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, _PosteriorMemo)
+
+    def __hash__(self) -> int:
+        return 0
+
+    def __deepcopy__(self, memo: dict[int, object]) -> _PosteriorMemo:
+        return _PosteriorMemo()
+
+
 class _RowIdentity(CodedModel, BaseModel):
     """Leading identity fields shared, in the same declared order, by
     LiftEstimate, BreakoutEstimate and DailyLiftEstimate. Only a field
@@ -1089,6 +1125,14 @@ class _RowIdentity(CodedModel, BaseModel):
     mean_control: float | None = Field(default=None, exclude_if=lambda v: v is None)
     mean_treat: float | None = Field(default=None, exclude_if=lambda v: v is None)
 
+    # Runtime-only reuse of a learned posterior; see _PosteriorMemo.
+    _posterior_memo: _PosteriorMemo = PrivateAttr(default_factory=_PosteriorMemo)
+
+    def __getstate__(self) -> dict[Any, Any]:
+        """Pickle field values only; private attributes such as a built posterior are
+        runtime state and start fresh on unpickling."""
+        return {**super().__getstate__(), "__pydantic_private__": None}
+
     def __setstate__(self, state: dict[str, object]) -> None:
         """Restore trusted pickle values and missing defaults without recomputing inference."""
         values = cast("dict[str, Any]", _infer_reference_from_legacy_dof(state["__dict__"]))
@@ -1097,7 +1141,13 @@ class _RowIdentity(CodedModel, BaseModel):
         )
         identity_values = {name: getattr(identity, name) for name in _PICKLED_IDENTITY_FIELDS}
         restored = type(self).model_construct(**{**values, **identity_values})
-        super().__setstate__({**state, "__dict__": {**values, **restored.__dict__}})
+        super().__setstate__(
+            {
+                **state,
+                "__dict__": {**values, **restored.__dict__},
+                "__pydantic_private__": restored.__pydantic_private__,
+            }
+        )
 
     def _posterior(self) -> LiftPosterior | None:
         """Reconstruct the stored posterior shared by every decision-row view."""
@@ -1137,9 +1187,8 @@ class _RowIdentity(CodedModel, BaseModel):
             and state is not None
             and declaration is not None
         ):
-            return HistoricalRelativePosterior(
-                declaration, state.likelihood_point, state.likelihood_se
-            )
+            memo = getattr(self, "_posterior_memo", None) or _PosteriorMemo()
+            return memo.get(declaration, state)
         return None
 
     @model_validator(mode="after")
