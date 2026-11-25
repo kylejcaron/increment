@@ -1796,6 +1796,30 @@ def test_readout_table_trend_without_group_id_column_renders_for_single_arm():
     assert len(_sparkline_points(html)) == 1
 
 
+def test_readout_table_breakout_trend_without_dimension_column_draws_headline_segment():
+    """A breakout headline nested by segment draws a native trend that omits dimension and source."""
+    pytest.importorskip("coeftable")
+    pd = pytest.importorskip("pandas")
+    rows = estimates_to_readout(
+        [_breakout_estimate("revenue", "T", "unadjusted", "country", "A", 0.5, lb=0.2, ub=0.8)]
+    )
+    trend_frame = pd.DataFrame(
+        {
+            "metric": ["revenue", "revenue"],
+            "segment": ["A", "A"],
+            "ds": [date(2024, 1, 1), date(2024, 1, 2)],
+            "lift": [1.0, 0.0],
+            "lb": [0.9, -0.1],
+            "ub": [1.1, 0.1],
+        }
+    )
+
+    html = readout_table(rows, nest_by="segment", trend=trend_frame).gt().as_raw_html()
+
+    ((first, last),) = _sparkline_points(html)
+    assert first[1] < last[1]
+
+
 def test_readout_table_trend_covering_more_segments_draws_only_the_headline_segment():
     """A trend covering segments A and B draws only A's series on a headline filtered to A."""
     pytest.importorskip("coeftable")
