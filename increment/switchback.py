@@ -1682,7 +1682,7 @@ def _fixed_count_stats(
         if values.dtype.kind == "O":
             sums = [Fraction(0)] * (2 * n)
             for group, value in zip(groups, values, strict=True):
-                sums[group] += value
+                sums[group] += Fraction(value)
         else:
             sums = _exact_group_sums(values, signs, groups, 2 * n)
         try:

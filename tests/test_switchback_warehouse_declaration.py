@@ -1673,7 +1673,10 @@ def test_warehouse_switchback_runs_from_pinned_period_observations(tmp_path):
         con.disconnect()
 
 
-@pytest.mark.parametrize("scheme", ("independent", "fixed_count", "fixed_count_unit_cycle"))
+@pytest.mark.parametrize(
+    "scheme",
+    ("independent", "fixed_count", "fixed_count_unit_cycle", "fixed_count_decimal"),
+)
 def test_warehouse_switchback_parity_for_independent_and_fixed_count(  # noqa: PLR0915
     tmp_path, scheme
 ):
@@ -1724,14 +1727,14 @@ def test_warehouse_switchback_parity_for_independent_and_fixed_count(  # noqa: P
         periods_per_cycle = 3
         allocation = {"control": 2 / 3, "treatment": 1 / 3}
     assignments = []
-    rows = []
+    rows: list[dict[str, object]] = []
     for unit_index, unit in enumerate(units):
         for cycle in cycles:
             treated_period = (
                 (cycle + unit_index) % 3
                 if scheme == "fixed_count_unit_cycle"
                 else cycle
-                if scheme == "fixed_count"
+                if scheme in {"fixed_count", "fixed_count_decimal"}
                 else None
             )
             if scheme == "independent":
@@ -1760,7 +1763,11 @@ def test_warehouse_switchback_parity_for_independent_and_fixed_count(  # noqa: P
                         ),
                     }
                 )
+    if scheme == "fixed_count_decimal":
+        from decimal import Decimal
 
+        for row in rows:
+            row["purchase"] = Decimal(str(row["purchase"]))
     declaration = _switchback(
         cycles=3,
         assignment={
