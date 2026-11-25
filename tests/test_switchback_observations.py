@@ -393,3 +393,61 @@ def test_ratio_missing_keys_count_once_and_never_zero_the_denominator():
         "arm": "control",
         "missing_count": 5,
     }
+
+
+def test_fractional_retained_totals_keep_exact_switchback_contrast():
+    deltas = pl.DataFrame(
+        {
+            "unit": ["a", "a", "b", "b"],
+            "cycle": [0, 1, 0, 1],
+            "delta": [2.5, 4.25, 0.25, 0.75],
+        }
+    )
+    rows = (
+        _log()
+        .join(deltas, on=["unit", "cycle"])
+        .join(pl.DataFrame({"step": [0, 1, 2]}), how="cross")
+        .with_columns(
+            pl.when((pl.col("arm") == "treatment") & (pl.col("step") < 2))
+            .then(pl.col("delta") / 2)
+            .otherwise(0.0)
+            .alias("orders")
+        )
+    )
+    assignment = _assignment(washout=0, observation=3, carryover_order=0, p_ct=0.5)
+    experiment, reader = _build(rows, _schedule(), assignment=assignment)
+    with reader:
+        (result,) = view_readout(experiment, reader)
+    assert result.estimate is not None
+    assert result.estimate.value == pytest.approx(31 / 16)
+    assert result.standard_error == pytest.approx(23 / 16)
+
+
+def test_int64_retained_period_total_can_exceed_int64():
+    rows = _observed().with_columns(
+        pl.when((pl.col("arm") == "treatment") & (pl.col("step") < 2))
+        .then(pl.lit(2**62, dtype=pl.Int64))
+        .otherwise(0)
+        .alias("orders")
+    )
+    assignment = _assignment(washout=0, observation=3, carryover_order=0, p_ct=0.5)
+    experiment, reader = _build(rows, _schedule(), assignment=assignment)
+    with reader:
+        (result,) = view_readout(experiment, reader)
+    assert result.estimate is not None
+    assert result.estimate.value == float(2**63)
+
+
+def test_zero_se_switchback_readout_keeps_point_without_p_value():
+    from increment.estimation.results import contrast_p_value
+    from increment.tables import estimates_to_readout
+
+    rows = _observed().with_columns((pl.col("arm") == "treatment").cast(pl.Int64).alias("orders"))
+    experiment, reader = _build(rows, _schedule())
+    with reader:
+        results = view_readout(experiment, reader)
+    (result,) = results
+    assert result.estimate is not None and result.estimate.value == 1
+    assert result.standard_error == 0
+    assert contrast_p_value(result) is None
+    assert estimates_to_readout(results)[0]["stat_sig"] is None
