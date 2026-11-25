@@ -41,7 +41,9 @@ def _switchback(**changes: object) -> dict[str, object]:
     return declaration
 
 
-def _definitions(*, switchback: dict[str, object] | None = None) -> dict[str, object]:
+def _definitions(
+    *, switchback: dict[str, object] | None = None, metrics: list[dict[str, object]] | None = None
+) -> dict[str, object]:
     return {
         "dialect": "duckdb",
         "fact_sources": [
@@ -53,19 +55,24 @@ def _definitions(*, switchback: dict[str, object] | None = None) -> dict[str, ob
                 "facts": [
                     {"name": "exposure", "column": None},
                     {"name": "purchase", "column": "count"},
+                    {"name": "session", "column": "session"},
                 ],
             }
         ],
         "exposures": [{"name": "assignment", "fact": "exposure"}],
-        "metrics": [
-            {
-                "type": "mean",
-                "name": "orders",
-                "entity": "store_id",
-                "fact": "purchase",
-                "aggregation": "sum",
-            }
-        ],
+        "metrics": (
+            metrics
+            if metrics is not None
+            else [
+                {
+                    "type": "mean",
+                    "name": "orders",
+                    "entity": "store_id",
+                    "fact": "purchase",
+                    "aggregation": "sum",
+                }
+            ]
+        ),
         "experiments": [
             {
                 "name": "exp",
@@ -90,11 +97,19 @@ def _load(path, con):
         return from_definitions(path, con, experiment_name="exp")
 
 
-def _bind(tmp_path, con, declaration: dict[str, object]):
+def _bind(
+    tmp_path,
+    con,
+    declaration: dict[str, object],
+    *,
+    metrics: list[dict[str, Any]] | None = None,
+):
     import yaml
 
     path = tmp_path / "definitions.yaml"
-    path.write_text(yaml.safe_dump(_definitions(switchback=declaration)), encoding="utf-8")
+    path.write_text(
+        yaml.safe_dump(_definitions(switchback=declaration, metrics=metrics)), encoding="utf-8"
+    )
     return _load(path, con)
 
 
@@ -664,6 +679,167 @@ def test_warehouse_switchback_runs_from_pinned_period_observations(tmp_path):
         frame_reader.close()
         assert result_summary.point == pytest.approx(5.0)
     finally:
+        reader.close()
+        con.disconnect()
+
+
+@pytest.mark.parametrize(
+    ("missing_key", "unavailable"),
+    [(None, False), (("a", 0, 0), True)],
+    ids=("observed-ratio", "missing-denominator"),
+)
+def test_warehouse_ratio_matches_frame_fact_columns_and_missingness(
+    tmp_path, missing_key, unavailable
+):
+    ibis = pytest.importorskip("ibis")
+    import polars as pl
+
+    from increment import (
+        MetricSpec,
+        SwitchbackObservationSchedule,
+        from_switchback_frame,
+        run,
+    )
+    from increment.semantics.assignment import (
+        SharedScheduleOrder,
+        SwitchbackAssignment,
+        SwitchbackWindow,
+    )
+    from increment.semantics.design import Randomized
+
+    assignments = [
+        {
+            "store": store,
+            "cycle": cycle,
+            "period": period,
+            "arm": ("control", "treatment")[period]
+            if cycle == 0
+            else ("treatment", "control")[period],
+        }
+        for store in ("a", "b")
+        for cycle in range(2)
+        for period in range(2)
+    ]
+    rows = []
+    for assigned in assignments:
+        key = (assigned["store"], assigned["cycle"], assigned["period"])
+        if key == missing_key:
+            continue
+        treatment = assigned["arm"] == "treatment"
+        store = assigned["store"]
+        rows.append(
+            {
+                "store": key[0],
+                "cycle": key[1],
+                "period": key[2],
+                "step": 0,
+                "arm": assigned["arm"],
+                "purchase": (
+                    (8 if store == "a" else 12) if treatment else (4 if store == "a" else 6)
+                ),
+                "session": 2 if store == "a" else 3,
+            }
+        )
+
+    declaration = _switchback(
+        assignment={
+            "sequence": {"scheme": "shared_schedule", "probability_ct": 0.5},
+            "window": {"washout_steps": 0, "observation_steps": 1},
+        },
+        complete_event_metrics=["orders"],
+        columns={
+            "unit": "store",
+            "cycle": "cycle",
+            "period": "period",
+            "step": "step",
+            "group": "arm",
+        },
+    )
+    ratio_metric = {
+        "type": "ratio",
+        "name": "orders",
+        "entity": "store_id",
+        "numerator": {"fact": "purchase", "aggregation": "sum"},
+        "denominator": {"fact": "session", "aggregation": "sum"},
+    }
+    con = ibis.duckdb.connect()
+    experiment, reader = _bind(tmp_path, con, declaration, metrics=[ratio_metric])
+    con.raw_sql("CREATE SCHEMA analytics")
+    con.raw_sql("CREATE TABLE analytics.roster (store VARCHAR)")
+    con.raw_sql("INSERT INTO analytics.roster VALUES ('a'), ('b')")
+    con.raw_sql(
+        "CREATE TABLE analytics.assignments (store VARCHAR, cycle INTEGER, period INTEGER, arm VARCHAR)"
+    )
+    assignment_sql = ", ".join(
+        f"('{row['store']}', {row['cycle']}, {row['period']}, '{row['arm']}')"
+        for row in assignments
+    )
+    con.raw_sql(f"INSERT INTO analytics.assignments VALUES {assignment_sql}")
+    con.raw_sql(
+        "CREATE TABLE analytics.absent_outcomes "
+        "(store VARCHAR, cycle INTEGER, period INTEGER, step INTEGER, purchase BIGINT, session BIGINT)"
+    )
+    observation_sql = ", ".join(
+        f"('{row['store']}', {row['cycle']}, {row['period']}, {row['step']}, "
+        f"{row['purchase']}, {row['session']})"
+        for row in rows
+    )
+    con.raw_sql(f"INSERT INTO analytics.absent_outcomes VALUES {observation_sql}")
+
+    frame_experiment, frame_reader = from_switchback_frame(
+        pl.DataFrame(rows),
+        schedule=SwitchbackObservationSchedule(
+            assignments=pl.DataFrame(assignments),
+            units=("a", "b"),
+            cycles=2,
+            complete_event_metrics=("orders",),
+        ),
+        unit="store",
+        cycle="cycle",
+        period="period",
+        step="step",
+        group="arm",
+        metrics=(
+            MetricSpec(
+                name="orders",
+                type="ratio",
+                numerator="purchase",
+                denominator="session",
+                missing="zero",
+            ),
+        ),
+        identification=Randomized(
+            control_group="control", allocation={"control": 0.5, "treatment": 0.5}
+        ),
+        assignment=SwitchbackAssignment(
+            sequence=SharedScheduleOrder(probability_ct=0.5),
+            window=SwitchbackWindow(washout_steps=0, observation_steps=1),
+        ),
+    )
+    try:
+        warehouse_result = run(experiment, reader)
+        frame_result = run(frame_experiment, frame_reader)
+        warehouse_cell = warehouse_result.cells[0]
+        frame_cell = frame_result.cells[0]
+        if unavailable:
+            warehouse_status, _ = warehouse_cell.components["sampling"]
+            frame_status, _ = frame_cell.components["sampling"]
+            assert warehouse_status.code == frame_status.code
+            assert warehouse_status.context == frame_status.context
+            assert warehouse_status.context == {
+                "metric": "orders",
+                "reason": "unobserved_response",
+                "missing_count": 1,
+                "first_missing_key": ("a", 0, 0, 0),
+                "arm": "control",
+            }
+        else:
+            assert warehouse_cell.summary is not None and frame_cell.summary is not None
+            assert warehouse_cell.summary.point == pytest.approx(frame_cell.summary.point)
+            assert warehouse_cell.summary.lower == pytest.approx(frame_cell.summary.lower)
+            assert warehouse_cell.summary.upper == pytest.approx(frame_cell.summary.upper)
+    finally:
+        frame_reader.close()
         reader.close()
         con.disconnect()
 

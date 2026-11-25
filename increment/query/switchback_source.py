@@ -36,10 +36,12 @@ from increment.switchback import (
     _build_stats,
     _fixed_count_stats,
     _reduce_switchback_assignment_schedule,
+    _reject_metric,
     _reject_numeric,
     _reject_units,
     _RetainedPeriodSummaries,
     _validate_period_summary_schedule,
+    reduce_joint_metrics,
 )
 
 
@@ -216,6 +218,8 @@ class SwitchbackWarehouseSource:
                 ),
                 randomization_law=sequence.scheme,
                 independence_grain=sequence.independence_unit,
+                ct_cycles=None if self._diagnostics is None else self._diagnostics.ct_cycles,
+                tc_cycles=None if self._diagnostics is None else self._diagnostics.tc_cycles,
                 washout_steps=assignment.window.washout_steps,
                 carryover_order=assignment.window.carryover_order,
                 observation_steps=assignment.window.observation_steps,
@@ -249,6 +253,8 @@ class SwitchbackWarehouseSource:
                 ),
                 randomization_law=sequence.scheme,
                 independence_grain=sequence.independence_unit,
+                ct_cycles=None if self._diagnostics is None else self._diagnostics.ct_cycles,
+                tc_cycles=None if self._diagnostics is None else self._diagnostics.tc_cycles,
                 washout_steps=assignment.window.washout_steps,
                 carryover_order=assignment.window.carryover_order,
                 observation_steps=assignment.window.observation_steps,
@@ -274,7 +280,9 @@ class SwitchbackWarehouseSource:
         summaries, spec = self._transfer_period_summaries(
             metric, expected_keys, observed, measure_columns, ratio_columns, schedule_values
         )
-        return self._reduce_period_summaries(metric, sequence, assignment, summaries, spec)
+        return self._reduce_period_summaries(
+            metric, sequence, assignment, summaries, spec, (unit, cycle, period)
+        )
 
     def _aggregate_periods(
         self,
@@ -437,7 +445,44 @@ class SwitchbackWarehouseSource:
         assignment: Any,
         summaries: _RetainedPeriodSummaries,
         spec: MetricSpec,
+        keys: tuple[str, str, str],
     ) -> Any:
+        if spec.type == "ratio":
+            assert spec.denominator is not None
+            assert self._diagnostics is not None
+            metadata = self._diagnostics.model_dump(
+                exclude={
+                    "schedule_complete",
+                    "washout_rows",
+                    "observation_rows",
+                    "retained_rows",
+                    "integrity_failures",
+                }
+            )
+            metadata.update(
+                control_group=summaries.control_group,
+                treatment_group=summaries.treatment_group,
+            )
+            treated = (np.asarray(summaries.arms) == summaries.treatment_group).reshape(
+                len(summaries.units), len(summaries.cycles), summaries.periods_per_cycle
+            )
+            stats = reduce_joint_metrics(
+                (spec,),
+                assignment=assignment,
+                totals={
+                    spec.y_column: np.asarray(summaries.values[spec.y_column]),
+                    spec.denominator: np.asarray(summaries.values[spec.denominator]),
+                },
+                treated=treated,
+                forecast_columns={},
+                forecast_frame=None,
+                keys=keys,
+                units=summaries.units,
+                cycles=summaries.cycles,
+                metadata=metadata,
+                reject=_reject_metric,
+            )
+            return stats[metric.name]
         if isinstance(sequence, FixedCountOrder):
             return _fixed_count_stats(assignment, (spec,), summaries)[metric.name]
         if sequence.independence_unit == "shared_block":
