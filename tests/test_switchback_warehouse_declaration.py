@@ -2767,7 +2767,13 @@ def test_warehouse_switchback_fact_numeric_support(fact_type, floating, tmp_path
         con.disconnect()
 
 
-def test_switchback_decimal_period_overflow_matches_frame_refusal(tmp_path):
+@pytest.mark.parametrize(
+    ("decimal_type", "large_value"),
+    [("DECIMAL(38, 0)", 10**37), ("DECIMAL(38, 2)", 10**35)],
+)
+def test_switchback_decimal_period_overflow_matches_frame_refusal(
+    tmp_path, decimal_type, large_value
+):
     from decimal import Decimal
 
     ibis = pytest.importorskip("ibis")
@@ -2806,30 +2812,34 @@ def test_switchback_decimal_period_overflow_matches_frame_refusal(tmp_path):
             **{key: row[key] for key in ("store", "cycle", "period")},
             "step": step,
             "arm": row["arm"],
-            "purchase": Decimal(10**37)
+            "purchase": Decimal(large_value)
             if (row["store"], row["cycle"], row["period"]) == ("a", 0, 0)
             else Decimal(1),
         }
         for row in schedule_rows
         for step in range(10)
     ]
-    with pytest.raises(CodedError) as frame_error:
-        from_switchback_frame(
-            pl.DataFrame(observations),
-            unit="store",
-            cycle="cycle",
-            period="period",
-            step="step",
-            group="arm",
-            metrics=(MetricSpec(name="orders", type="mean", value_column="purchase"),),
-            identification=Randomized(
-                control_group="control", allocation={"control": 0.5, "treatment": 0.5}
-            ),
-            assignment=assignment,
-            schedule=SwitchbackObservationSchedule(
-                assignments=pl.DataFrame(schedule_rows), units=units, cycles=2
-            ),
-        )
+    frame_error = None
+    if decimal_type == "DECIMAL(38, 0)":
+        try:
+            from_switchback_frame(
+                pl.DataFrame(observations),
+                unit="store",
+                cycle="cycle",
+                period="period",
+                step="step",
+                group="arm",
+                metrics=(MetricSpec(name="orders", type="mean", value_column="purchase"),),
+                identification=Randomized(
+                    control_group="control", allocation={"control": 0.5, "treatment": 0.5}
+                ),
+                assignment=assignment,
+                schedule=SwitchbackObservationSchedule(
+                    assignments=pl.DataFrame(schedule_rows), units=units, cycles=2
+                ),
+            )
+        except CodedError as error:
+            frame_error = error
     con = ibis.duckdb.connect()
     declaration = _switchback(
         cycles=2,
@@ -2860,7 +2870,7 @@ def test_switchback_decimal_period_overflow_matches_frame_refusal(tmp_path):
     con.raw_sql(f"INSERT INTO analytics.assignments VALUES {assignments}")
     con.raw_sql(
         "CREATE TABLE analytics.absent_outcomes "
-        "(store VARCHAR, cycle INTEGER, period INTEGER, step INTEGER, purchase DECIMAL(38, 0))"
+        f"(store VARCHAR, cycle INTEGER, period INTEGER, step INTEGER, purchase {decimal_type})"
     )
     values = ", ".join(
         f"('{row['store']}', {row['cycle']}, {row['period']}, {row['step']}, {row['purchase']})"
@@ -2870,13 +2880,11 @@ def test_switchback_decimal_period_overflow_matches_frame_refusal(tmp_path):
     try:
         with pytest.raises(CodedError) as warehouse_error:
             run(warehouse_experiment, warehouse_reader)
-        assert (
-            warehouse_error.value.code
-            == frame_error.value.code
-            == "source.frame.switchback.numeric"
-        )
-        assert warehouse_error.value.context == frame_error.value.context
+        assert warehouse_error.value.code == "source.frame.switchback.numeric"
         assert warehouse_error.value.context["reason"] == "aggregated_outcome_overflow"
+        if decimal_type == "DECIMAL(38, 0)":
+            assert frame_error is not None
+            assert warehouse_error.value.context == frame_error.context
     finally:
         warehouse_reader.close()
         con.disconnect()

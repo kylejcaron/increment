@@ -364,6 +364,7 @@ class SwitchbackWarehouseSource:
         conversion = metric.type == "conversion"
         retained_start = assignment.window.washout_steps + assignment.window.carryover_order
         retained_end = assignment.window.washout_steps + assignment.window.observation_steps
+        overflow_limit = float(10**38)
         retained = observations.filter(
             (observations[step] >= retained_start) & (observations[step] < retained_end)
         )
@@ -385,6 +386,9 @@ class SwitchbackWarehouseSource:
             )
         else:
             value_column = measure_columns[0]
+            value_type = retained[value_column].type()
+            if value_type.is_decimal():
+                overflow_limit = float(10 ** (value_type.precision - value_type.scale))
             if conversion:
                 column = retained[value_column]
                 conversion_value = (
@@ -423,7 +427,7 @@ class SwitchbackWarehouseSource:
                 try:
                     overflow_rows = (
                         period_totals.filter(
-                            period_totals["__value__"].abs().cast("float64") >= float(10**38)
+                            period_totals["__value__"].abs().cast("float64") >= overflow_limit
                         )
                         .select(unit, cycle, period)
                         .execute()
