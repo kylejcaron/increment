@@ -118,13 +118,6 @@ def validate_relative_lift(relative_lift: float) -> None:
 
 def derive_axes_from_baseline(procedure: Any, baseline: Any) -> Any:
     """Derive undeclared analysis axes from the supplied power baseline."""
-    if (
-        getattr(baseline, "metric_name", None) is not None
-        and procedure.metric.metric_type == "mean"
-    ):
-        procedure = procedure.model_copy(
-            update={"metric": procedure.metric.model_copy(update={"metric_type": "quantile"})}
-        )
     analysis = procedure.analysis
     analysis_updates: dict[str, str] = {}
     if baseline.compliance != 1.0 and analysis.identification == "randomized":
