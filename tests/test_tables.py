@@ -1820,6 +1820,37 @@ def test_readout_table_breakout_trend_without_dimension_column_draws_headline_se
     assert first[1] < last[1]
 
 
+def test_readout_table_overall_and_segment_trends_without_dimension_column_both_draw():
+    """An overall row and a segment row both draw from a trend frame without a dimension column."""
+    pytest.importorskip("coeftable")
+    pd = pytest.importorskip("pandas")
+    rows = estimates_to_readout(
+        [
+            _estimate("revenue", "T", "unadjusted", 0.12, lb=0.02, ub=0.22),
+            _breakout_estimate("revenue", "T", "unadjusted", "country", "A", 0.5, lb=0.2, ub=0.8),
+        ]
+    )
+    trend_frame = pd.DataFrame(
+        {
+            "metric": ["revenue"] * 4,
+            "group_id": ["T"] * 4,
+            "segment": [None, None, "A", "A"],
+            "ds": [date(2024, 1, 1), date(2024, 1, 2)] * 2,
+            "lift": [0.05, 0.08, 1.0, 0.0],
+            "lb": [-0.01, 0.01, 0.9, -0.1],
+            "ub": [0.11, 0.15, 1.1, 0.1],
+        }
+    )
+
+    html = readout_table(rows, nest_by="segment", trend=trend_frame).gt().as_raw_html()
+
+    # The first two series are the overall and segment trends; a later polyline is the
+    # date axis the nested layout draws under the table.
+    overall, segment, *_axis = _sparkline_points(html)
+    assert overall[-1][1] < overall[0][1]  # overall lift rises: SVG y shrinks
+    assert segment[-1][1] > segment[0][1]  # segment A lift falls: SVG y grows
+
+
 def test_readout_table_trend_covering_more_segments_draws_only_the_headline_segment():
     """A trend covering segments A and B draws only A's series on a headline filtered to A."""
     pytest.importorskip("coeftable")

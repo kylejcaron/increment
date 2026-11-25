@@ -625,8 +625,10 @@ def _identity_keys(frame: Any, *, headline: Sequence[_TrendIdentity] = ()) -> li
     """Each row's full identity, with segment values as ``_literal_segments`` leaves them.
 
     A missing value is ``None``. An absent optional column takes its readout
-    default. An absent ``group_id``, ``method``, ``source`` or ``dimension``
-    column takes the headline's only value for that field when it has exactly one.
+    default. An absent ``group_id``, ``method`` or ``source`` column takes the
+    headline's only value for that field when it has exactly one. An absent
+    ``dimension`` column takes the dimension of the headline row with the same
+    segment, so an overall row stays without one.
     """
 
     def only(field: str) -> object:
@@ -638,6 +640,15 @@ def _identity_keys(frame: Any, *, headline: Sequence[_TrendIdentity] = ()) -> li
             return [absent] * len(frame)
         return [default if _is_missing(value) else value for value in frame[name].to_list()]
 
+    def headline_dimension(segment: object) -> object:
+        found = {key.dimension for key in headline if key.segment == segment} - {None}
+        return next(iter(found)) if len(found) == 1 else None
+
+    segments = values("segment")
+    if "dimension" in frame.columns:
+        dimensions = values("dimension")
+    else:
+        dimensions = [headline_dimension(segment) for segment in segments]
     return [
         _TrendIdentity(*row)
         for row in zip(
@@ -648,8 +659,8 @@ def _identity_keys(frame: Any, *, headline: Sequence[_TrendIdentity] = ()) -> li
             values("value_scale", absent="relative", default="relative"),
             values("analysis_population", absent="assigned", default="assigned"),
             values("source", absent=only("source")),
-            values("dimension", absent=only("dimension")),
-            values("segment"),
+            dimensions,
+            segments,
             strict=True,
         )
     ]
@@ -2138,16 +2149,18 @@ def readout_table[V](
     whose metric, arm, method, estimand, value scale, analysis population,
     source, dimension and segment all match it; a row without such rows
     renders a blank cell, and trend rows matching no headline row are not
-    drawn. A trend without a ``method`` column takes the headline's method
-    when there is only one. ``None`` (default) omits it.
+    drawn. A trend without a ``group_id``, ``method``, ``source`` or ``dimension``
+    column takes the headline's single value for it (``dimension`` from the headline
+    row with the same segment). ``None`` (default) omits it.
 
     Raises ``ValueError`` if ``nest_by="segment"`` and ``data`` has more
     than one method; if visible row keys collide without distinct
     ``analysis_population`` values (the refusal's ``route`` names
     ``nest_by="segment"`` when the colliding rows differ by segment);
-    if ``trend`` is missing a required key column or
-    repeats a resolved readout identity at the same ``ds`` after scale/population
-    label disambiguation; or if ``trend`` mixes incompatible ``ds_basis`` values.
+    if ``trend`` is missing a required key column or repeats a resolved readout
+    identity at the same ``ds`` among the rows it would draw (all rows when none
+    match) after scale/population label disambiguation; or if ``trend`` mixes
+    incompatible ``ds_basis`` values.
 
     The sparkline's y-domain fit is hardcoded to ``"robust"`` (IQR-based)
     so a noisy early window in a cumulative/as-of series can't dominate
