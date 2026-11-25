@@ -3040,7 +3040,7 @@ def test_warehouse_switchback_fact_numeric_support(fact_type, floating, tmp_path
         ("DECIMAL(38, 2)", 10**3, True),
     ],
 )
-def test_switchback_decimal_period_overflow_matches_frame_refusal(  # noqa: PLR0915
+def test_switchback_decimal_period_overflow_is_warehouse_limited(
     tmp_path, decimal_type, large_value, unknown_precision, monkeypatch
 ):
     from decimal import Decimal
@@ -3088,50 +3088,28 @@ def test_switchback_decimal_period_overflow_matches_frame_refusal(  # noqa: PLR0
         for row in schedule_rows
         for step in range(10)
     ]
-    frame_error = None
-    if decimal_type == "DECIMAL(38, 0)":
-        try:
-            from_switchback_frame(
-                pl.DataFrame(observations),
-                unit="store",
-                cycle="cycle",
-                period="period",
-                step="step",
-                group="arm",
-                metrics=(MetricSpec(name="orders", type="mean", value_column="purchase"),),
-                identification=Randomized(
-                    control_group="control", allocation={"control": 0.5, "treatment": 0.5}
-                ),
-                assignment=assignment,
-                schedule=SwitchbackObservationSchedule(
-                    assignments=pl.DataFrame(schedule_rows), units=units, cycles=2
-                ),
-            )
-        except CodedError as error:
-            frame_error = error
-    elif unknown_precision:
-        frame_experiment, frame_reader = from_switchback_frame(
-            pl.DataFrame(observations),
-            unit="store",
-            cycle="cycle",
-            period="period",
-            step="step",
-            group="arm",
-            metrics=(MetricSpec(name="orders", type="mean", value_column="purchase"),),
-            identification=Randomized(
-                control_group="control", allocation={"control": 0.5, "treatment": 0.5}
-            ),
-            assignment=assignment,
-            schedule=SwitchbackObservationSchedule(
-                assignments=pl.DataFrame(schedule_rows), units=units, cycles=2
-            ),
-        )
-        try:
-            frame_summary = run(frame_experiment, frame_reader).cells[0].summary
-            assert frame_summary is not None
-            frame_point = frame_summary.point
-        finally:
-            frame_reader.close()
+    frame_experiment, frame_reader = from_switchback_frame(
+        pl.DataFrame(observations),
+        unit="store",
+        cycle="cycle",
+        period="period",
+        step="step",
+        group="arm",
+        metrics=(MetricSpec(name="orders", type="mean", value_column="purchase"),),
+        identification=Randomized(
+            control_group="control", allocation={"control": 0.5, "treatment": 0.5}
+        ),
+        assignment=assignment,
+        schedule=SwitchbackObservationSchedule(
+            assignments=pl.DataFrame(schedule_rows), units=units, cycles=2
+        ),
+    )
+    try:
+        frame_summary = run(frame_experiment, frame_reader).cells[0].summary
+        assert frame_summary is not None
+        frame_point = frame_summary.point
+    finally:
+        frame_reader.close()
     con = ibis.duckdb.connect()
     declaration = _switchback(
         cycles=2,
@@ -3191,9 +3169,6 @@ def test_switchback_decimal_period_overflow_matches_frame_refusal(  # noqa: PLR0
                 run(warehouse_experiment, warehouse_reader)
             assert warehouse_error.value.code == "source.frame.switchback.numeric"
             assert warehouse_error.value.context["reason"] == "aggregated_outcome_overflow"
-            if decimal_type == "DECIMAL(38, 0)":
-                assert frame_error is not None
-                assert warehouse_error.value.context == frame_error.context
     finally:
         warehouse_reader.close()
         con.disconnect()
