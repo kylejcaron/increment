@@ -1285,7 +1285,9 @@ def replayed_coverage(
 
     A run compares the units its likelihood holds with the roster counts it read, assignment
     counts before unit counts, and both answers are recorded. A built-in source's skip
-    account counts the same enrolled units as its roster, so replay needs no account.
+    account counts the same enrolled units as its roster, so replay needs no account. A run
+    discards unit counts read off a metric's own moments, which only a SQL summary built
+    without an enrollment record returns; no ingress builds one, so no transcript holds them.
     """
     from increment.readouts._evidence import recorded_coverage
 
