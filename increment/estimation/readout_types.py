@@ -146,10 +146,10 @@ _CELL_FAILURE_REFUSALS = refusals(
         ),
         "readout.learned_prior.exact_conversion": (
             "The prior learned from past experiments was not applied to {metric}: its "
-            "conversion counts are too sparse for the large-sample interval, so the interval "
-            "uses the exact method, which has no Normal likelihood for the prior to update. "
-            "The estimate and interval do not use the prior; analyze more conversions and "
-            "non-conversions in each arm to use it, or declare a RelativeLiftPrior you choose"
+            "conversion counts are too sparse for the large-sample interval, so the row reports "
+            "an exact interval and keeps no large-sample measurement for the learned prior to "
+            "update. The estimate and interval do not use the prior; analyze more conversions "
+            "and non-conversions in each arm to use it, or declare a RelativeLiftPrior you choose"
         ),
     },
 )
