@@ -1371,7 +1371,7 @@ def test_warehouse_switchback_runs_from_pinned_period_observations(tmp_path):
         con.disconnect()
 
 
-@pytest.mark.parametrize("scheme", ("independent", "fixed_count"))
+@pytest.mark.parametrize("scheme", ("independent", "fixed_count", "fixed_count_unit_cycle"))
 def test_warehouse_switchback_parity_for_independent_and_fixed_count(  # noqa: PLR0915
     tmp_path, scheme
 ):
@@ -1392,6 +1392,7 @@ def test_warehouse_switchback_parity_for_independent_and_fixed_count(  # noqa: P
     units = ("a", "b", "c")
     cycles = range(3)
     if scheme == "independent":
+        units = ("a", "b", "c")
         periods = range(2)
         orders = {
             "a": ("CT", "TC", "CT"),
@@ -1405,24 +1406,37 @@ def test_warehouse_switchback_parity_for_independent_and_fixed_count(  # noqa: P
         periods_per_cycle = 2
         allocation = {"control": 0.5, "treatment": 0.5}
     else:
+        units = ("a", "b", "c", "d") if scheme == "fixed_count_unit_cycle" else ("a", "b", "c")
         periods = range(3)
         orders = {}
         assignment = SwitchbackAssignment(
             periods_per_cycle=3,
-            sequence=FixedCountOrder(treated_periods=1, independence_unit="shared_block"),
+            sequence=FixedCountOrder(
+                treated_periods=1,
+                independence_unit=(
+                    "unit_cycle" if scheme == "fixed_count_unit_cycle" else "shared_block"
+                ),
+            ),
             window=SwitchbackWindow(washout_steps=0, observation_steps=1),
         )
         periods_per_cycle = 3
         allocation = {"control": 2 / 3, "treatment": 1 / 3}
-
     assignments = []
     rows = []
     for unit_index, unit in enumerate(units):
         for cycle in cycles:
-            treated_period = cycle if scheme == "fixed_count" else None
+            treated_period = (
+                (cycle + unit_index) % 3
+                if scheme == "fixed_count_unit_cycle"
+                else cycle
+                if scheme == "fixed_count"
+                else None
+            )
             order = orders.get(unit, ("", "", ""))[cycle]
             if scheme == "independent":
                 treated_period = order.index("T")
+            elif scheme == "fixed_count_unit_cycle":
+                treated_period = (cycle + unit_index) % 3
             for period in periods:
                 arm = "treatment" if period == treated_period else "control"
                 assignments.append({"store": unit, "cycle": cycle, "period": period, "arm": arm})
@@ -1433,10 +1447,18 @@ def test_warehouse_switchback_parity_for_independent_and_fixed_count(  # noqa: P
                         "period": period,
                         "step": 0,
                         "arm": arm,
-                        "purchase": 10
-                        + unit_index * 4
-                        + cycle
-                        + (2 + unit_index + cycle) * (arm == "treatment"),
+                        "purchase": (
+                            10
+                            + (len(assignments) - 1) * 4
+                            + cycle * 3
+                            + period
+                            + (2 + len(assignments) - 1) * (arm == "treatment")
+                            if scheme == "fixed_count_unit_cycle"
+                            else 10
+                            + unit_index * 4
+                            + cycle
+                            + (2 + unit_index + cycle) * (arm == "treatment")
+                        ),
                     }
                 )
 
@@ -1450,7 +1472,9 @@ def test_warehouse_switchback_parity_for_independent_and_fixed_count(  # noqa: P
                 else {
                     "scheme": "fixed_count",
                     "treated_periods": 1,
-                    "independence_unit": "shared_block",
+                    "independence_unit": (
+                        "unit_cycle" if scheme == "fixed_count_unit_cycle" else "shared_block"
+                    ),
                 }
             ),
             "window": {"washout_steps": 0, "observation_steps": 1},
@@ -1467,7 +1491,7 @@ def test_warehouse_switchback_parity_for_independent_and_fixed_count(  # noqa: P
     experiment, reader = _bind(tmp_path, con, declaration, allocation=allocation)
     con.raw_sql("CREATE SCHEMA analytics")
     con.raw_sql("CREATE TABLE analytics.roster (store VARCHAR)")
-    con.raw_sql("INSERT INTO analytics.roster VALUES ('a'), ('b'), ('c')")
+    con.raw_sql("INSERT INTO analytics.roster VALUES " + ", ".join(f"('{unit}')" for unit in units))
     con.raw_sql(
         "CREATE TABLE analytics.assignments (store VARCHAR, cycle INTEGER, period INTEGER, arm VARCHAR)"
     )
@@ -1525,10 +1549,14 @@ def test_warehouse_switchback_parity_for_independent_and_fixed_count(  # noqa: P
             "tc_cycles",
         ):
             assert getattr(warehouse_stats, attribute) == getattr(frame_stats, attribute)
-        assert warehouse_stats.n_units == 3
+        assert warehouse_stats.n_units == len(units)
         if scheme == "independent":
             assert warehouse_stats.n_cycles == 9
             assert warehouse_stats.n_blocks is None
+        elif scheme == "fixed_count_unit_cycle":
+            assert warehouse_stats.n_cycles == 12
+            assert warehouse_stats.n_blocks is None
+            assert warehouse_cell.summary.point == pytest.approx(19.5)
         else:
             assert warehouse_stats.n_blocks == 3
     finally:
