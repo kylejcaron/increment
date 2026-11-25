@@ -326,35 +326,42 @@ class SwitchbackWarehouseSource:
         step: str,
         assignment: Any,
     ) -> None:
-        for field, column in (("cycle", cycle), ("period", period), ("step", step)):
-            axis = observations[column]
-            axis_type = axis.type()
-            if not (axis_type.is_integer() or (axis_type.is_decimal() and axis_type.scale == 0)):
-                invalid_values = observations.select(column).limit(1).execute().to_dict("records")
+        axis_fields = (("cycle", cycle), ("period", period), ("step", step))
+        for field, column in axis_fields:
+            axis_type = observations[column].type()
+            if not axis_type.is_integer():
                 refuse(
                     SWITCHBACK_DOMAIN,
                     message=f"switchback {field} column {column!r} must contain exact integers",
                     column=column,
+                    dtype=str(axis_type),
                     field=field,
-                    values=[invalid_values[0][column]] if invalid_values else [],
+                    values=[],
                     reason="non_integral_domain",
                 )
-            invalid_values = (
-                observations.filter(axis.isnull())
-                .select(column)
-                .limit(1)
-                .execute()
-                .to_dict("records")
+        invalid_axes = (
+            observations.filter(
+                observations[cycle].isnull()
+                | observations[period].isnull()
+                | observations[step].isnull()
             )
-            if invalid_values:
-                refuse(
-                    SWITCHBACK_DOMAIN,
-                    message=f"switchback {field} column {column!r} must contain exact integers",
-                    column=column,
-                    field=field,
-                    values=[invalid_values[0][column]],
-                    reason="non_integral_domain",
-                )
+            .select(cycle, period, step)
+            .limit(1)
+            .execute()
+            .to_dict("records")
+        )
+        if invalid_axes:
+            row = invalid_axes[0]
+            for field, column in axis_fields:
+                if row[column] is None:
+                    refuse(
+                        SWITCHBACK_DOMAIN,
+                        message=f"switchback {field} column {column!r} must contain exact integers",
+                        column=column,
+                        field=field,
+                        values=[None],
+                        reason="non_integral_domain",
+                    )
         schedule_keys = schedule.select(unit, cycle, period).distinct()
         outside_schedule = observations.join(schedule_keys, [unit, cycle, period], how="anti")
         step_limit = assignment.window.washout_steps + assignment.window.observation_steps
@@ -425,9 +432,6 @@ class SwitchbackWarehouseSource:
             )
         else:
             value_column = measure_columns[0]
-            value_type = retained[value_column].type()
-            if value_type.is_decimal():
-                overflow_limit = float(10 ** (value_type.precision - value_type.scale))
             if conversion:
                 column = retained[value_column]
                 conversion_value = (
@@ -452,6 +456,12 @@ class SwitchbackWarehouseSource:
                     __nulls__=step_totals["__nulls__"].sum(),
                     __steps__=step_totals[step].count(),
                 )
+        if not ratio and not conversion:
+            aggregate_type = period_totals["__value__"].type()
+            if aggregate_type.is_decimal() and aggregate_type.precision is not None:
+                precision = aggregate_type.precision
+                scale = aggregate_type.scale if aggregate_type.scale is not None else 0
+                overflow_limit = float(10 ** (precision - scale))
         try:
             observed_rows = period_totals.execute().to_dict("records")
         except Exception as error:

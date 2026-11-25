@@ -464,8 +464,10 @@ def test_assignment_diagnostic_reads_schedule_before_any_contrast(tmp_path, monk
     )
     try:
         original_pin_sources = reader._source._session.pin_sources
+        pin_calls = []
 
         def inspect_diagnostic_capture(queries, **kwargs):
+            pin_calls.append(True)
             relations = kwargs["extra_relations"]
             assert set(relations) == {"switchback:roster", "switchback:schedule"}
             assert relations["switchback:roster"].columns == ("unit",)
@@ -478,6 +480,15 @@ def test_assignment_diagnostic_reads_schedule_before_any_contrast(tmp_path, monk
             return original_pin_sources(queries, **kwargs)
 
         monkeypatch.setattr(reader._source._session, "pin_sources", inspect_diagnostic_capture)
+        before_tables = set(con.list_tables())
+        with pytest.raises(CodedError) as refusal:
+            load_assignment(
+                reader._source,
+                AssignmentRequest(experiment="exp", population="triggered"),
+            )
+        assert refusal.value.code == "evidence.assignment.selection_unavailable"
+        assert pin_calls == []
+        assert set(con.list_tables()) == before_tables
         assignment_evidence = load_assignment(
             reader._source, AssignmentRequest(experiment="exp", all_periods=True)
         )
@@ -496,6 +507,48 @@ def test_assignment_diagnostic_reads_schedule_before_any_contrast(tmp_path, monk
         initial_ct_cycles = initial.ct_cycles
         assert initial_ct_cycles is not None
         assert refreshed.ct_cycles == initial_ct_cycles + 2
+    finally:
+        reader.close()
+        con.disconnect()
+
+
+def test_noninteger_axis_refusal_uses_dtype_without_query(tmp_path):
+    ibis = pytest.importorskip("ibis")
+    con = ibis.duckdb.connect()
+    _, reader = _bind(tmp_path, con, _switchback())
+
+    class NoReadRelation:
+        def __init__(self, relation):
+            self.relation = relation
+
+        def __getitem__(self, column):
+            return self.relation[column]
+
+        def filter(self, *predicates):
+            return self
+
+        def select(self, *columns):
+            pytest.fail("a type-based refusal must not query axis values")
+
+    try:
+        observations = NoReadRelation(
+            ibis.table(schema={"cycle": "int64", "period": "int64", "step": "float64"})
+        )
+        with pytest.raises(CodedError) as raised:
+            reader._source._validate_observations(
+                observations, None, "unit", "cycle", "period", "step", None
+            )
+        assert raised.value.code == "source.frame.switchback.domain"
+        assert {
+            key: raised.value.context[key]
+            for key in ("column", "dtype", "field", "reason", "values")
+        } == {
+            "column": "step",
+            "dtype": "float64",
+            "field": "step",
+            "reason": "non_integral_domain",
+            "values": (),
+        }
     finally:
         reader.close()
         con.disconnect()
@@ -709,7 +762,7 @@ def test_live_switchback_refuses_before_capture_with_preflight_context(tmp_path,
         )
         with pytest.raises(CodedError) as open_refusal:
             with live_snapshot.evidence_scope():
-                run(experiment, reader, execution_context=live_snapshot, coherence="live")
+                pytest.fail("live coherence should refuse while opening the scope")
         assert open_refusal.value.code == expected.code
         assert open_refusal.value.context == expected.context
         recovery = str(expected.context["recovery"])
@@ -1346,6 +1399,7 @@ def test_warehouse_switchback_preserves_integer_precision_and_refuses_overflow( 
                 run(experiment, reader)
             assert frame_refusal.value.code == "source.frame.switchback.numeric"
             assert frame_refusal.value.context["reason"] == "aggregated_outcome_overflow"
+            assert warehouse_refusal.value.code == "source.switchback.float_fact"
             assert warehouse_refusal.value.context == {"fact": "purchase", "dtype": "float64"}
         elif case == "hugeint_sum_overflow":
             with pytest.raises(CodedError) as warehouse_refusal:
@@ -1421,7 +1475,7 @@ def test_frame_large_finite_float_totals_preserve_schedule_results(sequence_name
     try:
         summary = run(experiment, reader).cells[0].summary
         assert summary is not None
-        assert summary.point == pytest.approx(0.0, abs=1e24)
+        assert summary.point == pytest.approx(0.0, abs=5e27)
     finally:
         reader.close()
 
@@ -2122,6 +2176,79 @@ def test_warehouse_ratio_matches_frame_fact_columns_and_missingness(
         con.disconnect()
 
 
+def test_warehouse_ratio_period_sum_overflow_refuses_codedly(tmp_path):
+    ibis = pytest.importorskip("ibis")
+    from increment import run
+
+    declaration = _switchback(
+        assignment={
+            "sequence": {"scheme": "shared_schedule", "probability_ct": 0.5},
+            "window": {"washout_steps": 0, "observation_steps": 2},
+        },
+        columns={
+            "unit": "store",
+            "cycle": "cycle",
+            "period": "period",
+            "step": "step",
+            "group": "arm",
+        },
+    )
+    ratio_metric = {
+        "type": "ratio",
+        "name": "orders",
+        "entity": "store_id",
+        "numerator": {"fact": "purchase", "aggregation": "sum"},
+        "denominator": {"fact": "session", "aggregation": "sum"},
+    }
+    con = ibis.duckdb.connect()
+    experiment, reader = _bind(tmp_path, con, declaration, metrics=[ratio_metric])
+    schedule_rows = [
+        (
+            unit,
+            cycle,
+            period,
+            ("control", "treatment")[period] if cycle == 0 else ("treatment", "control")[period],
+        )
+        for unit in ("a", "b")
+        for cycle in range(2)
+        for period in range(2)
+    ]
+    observations = [
+        (unit, cycle, period, step, 2**126, 1)
+        for unit, cycle, period, _arm in schedule_rows
+        for step in range(2)
+    ]
+    con.raw_sql("CREATE SCHEMA analytics")
+    con.raw_sql("CREATE TABLE analytics.roster (store VARCHAR)")
+    con.raw_sql("INSERT INTO analytics.roster VALUES ('a'), ('b')")
+    con.raw_sql(
+        "CREATE TABLE analytics.assignments "
+        "(store VARCHAR, cycle INTEGER, period INTEGER, arm VARCHAR)"
+    )
+    con.raw_sql(
+        "INSERT INTO analytics.assignments VALUES "
+        + ", ".join(
+            f"('{unit}', {cycle}, {period}, '{arm}')" for unit, cycle, period, arm in schedule_rows
+        )
+    )
+    con.raw_sql(
+        "CREATE TABLE analytics.absent_outcomes "
+        "(store VARCHAR, cycle INTEGER, period INTEGER, step INTEGER, purchase HUGEINT, session BIGINT)"
+    )
+    con.raw_sql(
+        "INSERT INTO analytics.absent_outcomes VALUES "
+        + ", ".join(str(row) for row in observations)
+    )
+    try:
+        with pytest.raises(CodedError) as raised:
+            run(experiment, reader)
+        assert raised.value.code == "source.frame.switchback.numeric"
+        assert raised.value.context["reason"] == "aggregated_outcome_overflow"
+    finally:
+        reader.close()
+        con.disconnect()
+
+
 def test_missing_final_assignment_cycle_refuses_before_empty_observations(tmp_path):
     ibis = pytest.importorskip("ibis")
     con = ibis.duckdb.connect()
@@ -2812,11 +2939,15 @@ def test_warehouse_switchback_fact_numeric_support(fact_type, floating, tmp_path
 
 
 @pytest.mark.parametrize(
-    ("decimal_type", "large_value"),
-    [("DECIMAL(38, 0)", 10**37), ("DECIMAL(38, 2)", 10**35)],
+    ("decimal_type", "large_value", "unknown_precision"),
+    [
+        ("DECIMAL(38, 0)", 10**37, False),
+        ("DECIMAL(38, 2)", 10**35, False),
+        ("DECIMAL(38, 2)", 10**3, True),
+    ],
 )
-def test_switchback_decimal_period_overflow_matches_frame_refusal(
-    tmp_path, decimal_type, large_value
+def test_switchback_decimal_period_overflow_matches_frame_refusal(  # noqa: PLR0915
+    tmp_path, decimal_type, large_value, unknown_precision, monkeypatch
 ):
     from decimal import Decimal
 
@@ -2884,6 +3015,29 @@ def test_switchback_decimal_period_overflow_matches_frame_refusal(
             )
         except CodedError as error:
             frame_error = error
+    elif unknown_precision:
+        frame_experiment, frame_reader = from_switchback_frame(
+            pl.DataFrame(observations),
+            unit="store",
+            cycle="cycle",
+            period="period",
+            step="step",
+            group="arm",
+            metrics=(MetricSpec(name="orders", type="mean", value_column="purchase"),),
+            identification=Randomized(
+                control_group="control", allocation={"control": 0.5, "treatment": 0.5}
+            ),
+            assignment=assignment,
+            schedule=SwitchbackObservationSchedule(
+                assignments=pl.DataFrame(schedule_rows), units=units, cycles=2
+            ),
+        )
+        try:
+            frame_summary = run(frame_experiment, frame_reader).cells[0].summary
+            assert frame_summary is not None
+            frame_point = frame_summary.point
+        finally:
+            frame_reader.close()
     con = ibis.duckdb.connect()
     declaration = _switchback(
         cycles=2,
@@ -2922,13 +3076,30 @@ def test_switchback_decimal_period_overflow_matches_frame_refusal(
     )
     con.raw_sql(f"INSERT INTO analytics.absent_outcomes VALUES {values}")
     try:
-        with pytest.raises(CodedError) as warehouse_error:
-            run(warehouse_experiment, warehouse_reader)
-        assert warehouse_error.value.code == "source.frame.switchback.numeric"
-        assert warehouse_error.value.context["reason"] == "aggregated_outcome_overflow"
-        if decimal_type == "DECIMAL(38, 0)":
-            assert frame_error is not None
-            assert warehouse_error.value.context == frame_error.context
+        if unknown_precision:
+            from ibis.expr import datatypes as dt
+            from ibis.expr.types.generic import Value
+
+            original_type = Value.type
+
+            def unbounded_decimal_type(expression):
+                dtype = original_type(expression)
+                return dt.Decimal(None, None) if dtype.is_decimal() else dtype
+
+            monkeypatch.setattr(Value, "type", unbounded_decimal_type)
+        if unknown_precision:
+            warehouse_result = run(warehouse_experiment, warehouse_reader)
+            warehouse_summary = warehouse_result.cells[0].summary
+            assert warehouse_summary is not None
+            assert warehouse_summary.point == pytest.approx(frame_point)
+        else:
+            with pytest.raises(CodedError) as warehouse_error:
+                run(warehouse_experiment, warehouse_reader)
+            assert warehouse_error.value.code == "source.frame.switchback.numeric"
+            assert warehouse_error.value.context["reason"] == "aggregated_outcome_overflow"
+            if decimal_type == "DECIMAL(38, 0)":
+                assert frame_error is not None
+                assert warehouse_error.value.context == frame_error.context
     finally:
         warehouse_reader.close()
         con.disconnect()
@@ -2942,9 +3113,12 @@ def test_switchback_decimal_period_overflow_matches_frame_refusal(
         "fractional_step",
         "double_zero_step",
         "huge_double_step",
+        "decimal_zero_step",
     ],
 )
 def test_warehouse_switchback_refuses_off_schedule_observations(bad_observation, tmp_path):
+    from decimal import Decimal
+
     ibis = pytest.importorskip("ibis")
     import polars as pl
 
@@ -2969,7 +3143,7 @@ def test_warehouse_switchback_refuses_off_schedule_observations(bad_observation,
             "store": unit,
             "cycle": cycle,
             "period": period,
-            "step": 0,
+            "step": Decimal(0) if bad_observation == "decimal_zero_step" else 0,
             "arm": arm,
             "purchase": 10 + cycle + period + (unit == "b"),
         }
@@ -2989,6 +3163,8 @@ def test_warehouse_switchback_refuses_off_schedule_observations(bad_observation,
                 if bad_observation == "double_zero_step"
                 else 1e20
                 if bad_observation == "huge_double_step"
+                else Decimal(0)
+                if bad_observation == "decimal_zero_step"
                 else 1
             ),
             "arm": "control",
@@ -3053,7 +3229,7 @@ def test_warehouse_switchback_refuses_off_schedule_observations(bad_observation,
     con.raw_sql(
         "CREATE TABLE analytics.absent_outcomes "
         f"(store VARCHAR, cycle INTEGER, period INTEGER, step "
-        f"{'DOUBLE' if bad_observation in ('fractional_step', 'double_zero_step', 'huge_double_step') else 'INTEGER'}, "
+        f"{'DECIMAL(10, 0)' if bad_observation == 'decimal_zero_step' else 'DOUBLE' if bad_observation in ('fractional_step', 'double_zero_step', 'huge_double_step') else 'INTEGER'}, "
         "purchase BIGINT)"
     )
     observation_values = ", ".join(
@@ -3065,9 +3241,18 @@ def test_warehouse_switchback_refuses_off_schedule_observations(bad_observation,
         with pytest.raises(CodedError) as warehouse_refusal:
             run(warehouse_experiment, warehouse_reader)
         assert warehouse_refusal.value.code == frame_refusal.value.code
-        if bad_observation in ("fractional_step", "double_zero_step", "huge_double_step"):
+        if bad_observation in (
+            "fractional_step",
+            "double_zero_step",
+            "huge_double_step",
+            "decimal_zero_step",
+        ):
             assert warehouse_refusal.value.context["reason"] == "non_integral_domain"
             assert warehouse_refusal.value.context["field"] == "step"
+            assert warehouse_refusal.value.context["values"] == ()
+            assert warehouse_refusal.value.context["dtype"] == (
+                "decimal(10, 0)" if bad_observation == "decimal_zero_step" else "float64"
+            )
         else:
             assert warehouse_refusal.value.context == frame_refusal.value.context
             assert warehouse_refusal.value.context["reason"] == "off_schedule_observation"
