@@ -2057,3 +2057,144 @@ def test_independent_order_rejects_unit_cycle_without_one_treated_period(tmp_pat
     finally:
         warehouse_reader.close()
         con.disconnect()
+
+
+def test_complete_event_missingness_counts_only_recorded_null_steps(tmp_path):
+    ibis = pytest.importorskip("ibis")
+    import polars as pl
+
+    from increment import (
+        MetricSpec,
+        SwitchbackObservationSchedule,
+        from_switchback_frame,
+        run,
+    )
+    from increment.semantics.assignment import SharedScheduleOrder
+    from increment.semantics.design import Randomized
+
+    units = ("a", "b")
+    assignment = SwitchbackAssignment(
+        sequence=SharedScheduleOrder(probability_ct=0.5),
+        window=SwitchbackWindow(washout_steps=0, observation_steps=2),
+    )
+    schedule_rows = [
+        (
+            unit,
+            cycle,
+            period,
+            ("control", "treatment")[period] if cycle == 0 else ("treatment", "control")[period],
+        )
+        for unit in units
+        for cycle in range(2)
+        for period in range(2)
+    ]
+    observations = [
+        {
+            "store": unit,
+            "cycle": cycle,
+            "period": period,
+            "step": step,
+            "arm": arm,
+            "purchase": (
+                None
+                if (unit, cycle, period, step) == ("a", 0, 0, 1)
+                else 10 + cycle + period + step + (unit == "b")
+            ),
+        }
+        for unit, cycle, period, arm in schedule_rows
+        for step in range(2)
+        if (unit, cycle, period, step) != ("a", 0, 0, 0)
+    ]
+    frame_experiment, frame_reader = from_switchback_frame(
+        pl.DataFrame(observations),
+        unit="store",
+        cycle="cycle",
+        period="period",
+        step="step",
+        group="arm",
+        metrics=(MetricSpec(name="orders", value_column="purchase", missing="zero"),),
+        identification=Randomized(
+            control_group="control", allocation={"control": 0.5, "treatment": 0.5}
+        ),
+        assignment=assignment,
+        schedule=SwitchbackObservationSchedule(
+            assignments=pl.DataFrame(
+                [
+                    {"store": unit, "cycle": cycle, "period": period, "arm": arm}
+                    for unit, cycle, period, arm in schedule_rows
+                ]
+            ),
+            units=units,
+            cycles=2,
+            complete_event_metrics=("orders",),
+        ),
+    )
+    con = ibis.duckdb.connect()
+    declaration = _switchback(
+        cycles=2,
+        complete_event_metrics=["orders"],
+        assignment={
+            "sequence": {"scheme": "shared_schedule", "probability_ct": 0.5},
+            "window": {"washout_steps": 0, "observation_steps": 2},
+        },
+        columns={
+            "unit": "store",
+            "cycle": "cycle",
+            "period": "period",
+            "step": "step",
+            "group": "arm",
+        },
+    )
+    warehouse_experiment, warehouse_reader = _bind(
+        tmp_path,
+        con,
+        declaration,
+        metrics=[
+            {
+                "type": "mean",
+                "name": "orders",
+                "entity": "store_id",
+                "fact": "purchase",
+                "aggregation": "sum",
+            }
+        ],
+    )
+    con.raw_sql("CREATE SCHEMA analytics")
+    con.raw_sql("CREATE TABLE analytics.roster (store VARCHAR)")
+    con.raw_sql("INSERT INTO analytics.roster VALUES ('a'), ('b')")
+    con.raw_sql(
+        "CREATE TABLE analytics.assignments "
+        "(store VARCHAR, cycle INTEGER, period INTEGER, arm VARCHAR)"
+    )
+    assignment_values = ", ".join(
+        f"('{unit}', {cycle}, {period}, '{arm}')" for unit, cycle, period, arm in schedule_rows
+    )
+    con.raw_sql(f"INSERT INTO analytics.assignments VALUES {assignment_values}")
+    con.raw_sql(
+        "CREATE TABLE analytics.absent_outcomes "
+        "(store VARCHAR, cycle INTEGER, period INTEGER, step INTEGER, purchase BIGINT)"
+    )
+    observation_values = ", ".join(
+        f"('{row['store']}', {row['cycle']}, {row['period']}, {row['step']}, "
+        f"{'NULL' if row['purchase'] is None else row['purchase']})"
+        for row in observations
+    )
+    con.raw_sql(f"INSERT INTO analytics.absent_outcomes VALUES {observation_values}")
+    try:
+        frame_result = run(frame_experiment, frame_reader)
+        warehouse_result = run(warehouse_experiment, warehouse_reader)
+        frame_status, _ = frame_result.cells[0].components["sampling"]
+        warehouse_status, _ = warehouse_result.cells[0].components["sampling"]
+        assert warehouse_status.code == frame_status.code
+        assert (
+            warehouse_status.context["missing_count"] == frame_status.context["missing_count"] == 1
+        )
+        assert (
+            warehouse_status.context["first_missing_key"]
+            == frame_status.context["first_missing_key"]
+            == ("a", 0, 0, 1)
+        )
+    finally:
+        frame_reader.close()
+        warehouse_reader.close()
+        con.disconnect()

@@ -191,11 +191,17 @@ class SwitchbackWarehouseSource:
                 .execute()
                 .to_dict("records")
             )
-            present = {int(row[step]): bool(row["__nulls__"]) for row in step_rows}
+            present = {int(row[step]): int(row["__nulls__"] or 0) for row in step_rows}
+            if metric.name in self._declaration.complete_event_metrics and not ratio:
+                return next(
+                    current_step
+                    for current_step in range(retained_start, retained_end)
+                    if present.get(current_step, 0) > 0
+                )
             return next(
                 current_step
                 for current_step in range(retained_start, retained_end)
-                if current_step not in present or present[current_step]
+                if current_step not in present or present[current_step] > 0
             )
 
         if missing_periods and (
@@ -312,7 +318,7 @@ class SwitchbackWarehouseSource:
                 __denominator__=retained[ratio_columns[1]].sum(),
                 __nulls__=(
                     retained[ratio_columns[0]].isnull() | retained[ratio_columns[1]].isnull()
-                ).any(),
+                ).sum(),
             )
             period_totals = step_totals.group_by(unit, cycle, period).aggregate(
                 __numerator__=step_totals["__numerator__"].sum(),
@@ -325,7 +331,7 @@ class SwitchbackWarehouseSource:
             if conversion:
                 step_totals = retained.group_by(unit, cycle, period, step).aggregate(
                     __value__=retained[value_column].any(),
-                    __nulls__=retained[value_column].isnull().any(),
+                    __nulls__=retained[value_column].isnull().sum(),
                 )
                 period_totals = step_totals.group_by(unit, cycle, period).aggregate(
                     __value__=step_totals["__value__"].any(),
@@ -337,7 +343,7 @@ class SwitchbackWarehouseSource:
                     __value__=retained[value_column].sum(),
                     __min__=retained[value_column].min(),
                     __max__=retained[value_column].max(),
-                    __nulls__=retained[value_column].isnull().any(),
+                    __nulls__=retained[value_column].isnull().sum(),
                 )
                 period_totals = step_totals.group_by(unit, cycle, period).aggregate(
                     __value__=step_totals["__value__"].sum(),
@@ -394,9 +400,14 @@ class SwitchbackWarehouseSource:
             or observed[key][2] < expected_steps
             or (observed[key][1] or 0) > 0
         )
+        complete_event = metric.name in self._declaration.complete_event_metrics and not ratio
         missing_count = sum(
-            max(0, expected_steps - int(observed.get(key, (0, 0, 0))[2] or 0))
-            + int(bool(observed.get(key, (0, 0, 0))[1]))
+            (
+                0
+                if complete_event
+                else max(0, expected_steps - int(observed.get(key, (0, 0, 0))[2] or 0))
+            )
+            + int(observed.get(key, (0, 0, 0))[1] or 0)
             for key in missing_periods
         )
         return (
