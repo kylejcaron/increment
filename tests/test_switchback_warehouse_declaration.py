@@ -419,7 +419,7 @@ def test_run_refuses_switchback_missing_schedule_columns_after_capture(tmp_path)
         con.disconnect()
 
 
-def test_assignment_diagnostic_reads_schedule_before_any_contrast(tmp_path):
+def test_assignment_diagnostic_reads_schedule_before_any_contrast(tmp_path, monkeypatch):
     ibis = pytest.importorskip("ibis")
     from increment._evidence_types import AssignmentRequest
     from increment.readouts._evidence import load_assignment
@@ -458,6 +458,21 @@ def test_assignment_diagnostic_reads_schedule_before_any_contrast(tmp_path):
         "(unit VARCHAR, cycle INTEGER, period INTEGER, step INTEGER, purchase BIGINT)"
     )
     try:
+        original_pin_sources = reader._source._session.pin_sources
+
+        def inspect_diagnostic_capture(queries, **kwargs):
+            relations = kwargs["extra_relations"]
+            assert set(relations) == {"switchback:roster", "switchback:schedule"}
+            assert relations["switchback:roster"].columns == ("unit",)
+            assert relations["switchback:schedule"].columns == (
+                "unit",
+                "cycle",
+                "period",
+                "arm",
+            )
+            return original_pin_sources(queries, **kwargs)
+
+        monkeypatch.setattr(reader._source._session, "pin_sources", inspect_diagnostic_capture)
         assignment_evidence = load_assignment(
             reader._source, AssignmentRequest(experiment="exp", all_periods=True)
         )

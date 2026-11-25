@@ -810,7 +810,7 @@ class SwitchbackWarehouseSource:
         )
 
     def _prepare_assignment_evidence(self) -> None:
-        pinned, relations = self.pin_sources()
+        pinned, relations = self.pin_sources(assignment_only=True)
         try:
             self.prepare_schedule_for_relations(relations)
         finally:
@@ -877,12 +877,21 @@ class SwitchbackWarehouseSource:
             ),
         )
 
-    def pin_sources(self, metrics: tuple[Metric, ...] = ()) -> tuple[Any, tuple[Any, Any, Any]]:
-        """Capture only the roles and outcome columns needed by this run."""
+    def pin_sources(
+        self, metrics: tuple[Metric, ...] = (), *, assignment_only: bool = False
+    ) -> tuple[Any, tuple[Any, Any, Any]]:
+        """Capture only roles and requested outcomes; assignment checks omit outcomes."""
         relations = self.resolve_relations()
         unit, cycle, period, step, group = self._role_columns()
         projected = list(relations)
-        if metrics:
+        keys = self._RELATION_KEYS
+        if assignment_only:
+            projected = [
+                relations[0].select(unit),
+                relations[1].select(unit, cycle, period, group),
+            ]
+            keys = self._RELATION_KEYS[:2]
+        elif metrics:
             role_columns = ((unit,), (unit, cycle, period, group), (unit, cycle, period, step))
             fact_columns = tuple(
                 dict.fromkeys(
@@ -903,10 +912,13 @@ class SwitchbackWarehouseSource:
                 projected.append(relation.select(*required))
         pinned = self._session.pin_sources(
             (),
-            extra_relations=dict(zip(self._RELATION_KEYS, projected, strict=True)),
+            extra_relations=dict(zip(keys, projected, strict=True)),
         )
         try:
-            return pinned, tuple(pinned.source_sql(key) for key in self._RELATION_KEYS)
+            captured = tuple(pinned.source_sql(key) for key in keys)
+            if assignment_only:
+                captured += (None,)
+            return pinned, captured
         except BaseException:
             pinned.drop_materialized()
             raise
