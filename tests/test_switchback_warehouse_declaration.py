@@ -403,8 +403,12 @@ def test_run_refuses_switchback_missing_schedule_columns_after_capture(tmp_path)
     con.raw_sql("INSERT INTO analytics.absent_outcomes VALUES ('a', 1)")
     try:
         from increment import run
+        from increment.workflows import assignment_diagnostic
 
         before_tables = set(con.list_tables())
+        with pytest.raises(CodedError) as diagnostic_refusal:
+            assignment_diagnostic(experiment, reader)
+        assert diagnostic_refusal.value.code == "source.frame.switchback.columns"
         with pytest.raises(CodedError) as raised:
             run(experiment, reader)
         assert raised.value.code == "source.frame.switchback.columns"
@@ -3008,10 +3012,8 @@ def test_direct_warehouse_contrast_refusal_points_to_supported_run_route(tmp_pat
         metric = reader._source.context.metrics[0]
         with pytest.raises(CodedError) as raised:
             reader._source.contrast_stats(metric)
-        assert raised.value.context["route"] == (
-            "run the from_definitions experiment with its configured reader; "
-            "warehouse switchback contrasts are supported"
-        )
+        assert raised.value.code == "evidence.operation_unavailable"
+        assert "from_switchback_frame" in str(raised.value.context["route"])
     finally:
         reader.close()
         con.disconnect()

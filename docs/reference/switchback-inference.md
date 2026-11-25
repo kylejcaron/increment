@@ -325,6 +325,12 @@ Switchback construction failures expose these stable codes:
   metric with its reason; requesting its pilot refuses.
 - **`source.frame.switchback.numeric`:** a metric, aggregate, inverse-probability
   contribution, or reduction is non-finite or overflows.
+
+- **`source.switchback.float_fact`:** warehouse switchback facts with a
+  floating-point type are refused to preserve exact period totals. Cast the
+  fact to a decimal or integer type in the observations relation, or use
+  `from_switchback_frame`.
+
 - **`source.frame.switchback.units`:** fewer than two units are present for the
   default unit-cycle t approximation or pilot variance. A declared variance
   envelope and a shared schedule permit a one-unit roster.

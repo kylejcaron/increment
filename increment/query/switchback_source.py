@@ -424,6 +424,13 @@ class SwitchbackWarehouseSource:
                 type(error).__module__ == "_duckdb"
                 and type(error).__name__ == "OutOfRangeException"
             ):
+                if ratio:
+                    refuse(
+                        SWITCHBACK_NUMERIC,
+                        message=f"metric {metric.name!r}: aggregated switchback outcome overflowed",
+                        metric=metric.name,
+                        reason="aggregated_outcome_overflow",
+                    )
                 try:
                     overflow_rows = (
                         period_totals.filter(
@@ -832,11 +839,8 @@ class SwitchbackWarehouseSource:
 
     def assignment_evidence(self, request: Any) -> Any:
         """Return the selected rows from the reduced assignment ledger."""
-        self._prepare_assignment_evidence()
-        evidence = self._assignment_evidence
-        assert evidence is not None
         if (
-            request.experiment != evidence.experiment
+            request.experiment != self.context.study_id
             or request.version not in (None, 1)
             or request.population != "assigned"
         ):
@@ -848,11 +852,14 @@ class SwitchbackWarehouseSource:
                     "population": request.population,
                 },
                 offered={
-                    "experiment": evidence.experiment,
+                    "experiment": self.context.study_id,
                     "version": (1,),
                     "population": "assigned",
                 },
             )
+        self._prepare_assignment_evidence()
+        evidence = self._assignment_evidence
+        assert evidence is not None
         if request.period is not None:
             selected = (request.period,)
         elif request.all_periods or len(evidence.periods) == 1:
@@ -941,4 +948,11 @@ class SwitchbackWarehouseSource:
         )
 
     def planning_baseline(self, metric: Any) -> Any:
-        return self.contrast_stats(metric)
+        refuse(
+            OPERATION_UNAVAILABLE,
+            constructor=type(self).__name__,
+            requested="switchback planning baseline",
+            offered=(),
+            route="build switchback planning evidence with from_switchback_frame",
+            request=metric.name,
+        )
