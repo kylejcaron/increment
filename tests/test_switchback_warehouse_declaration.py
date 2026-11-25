@@ -138,7 +138,8 @@ def test_switchback_declaration_rejects_nonpositive_horizon():
             schedule="warehouse.analytics.assignments",
             observations="warehouse.analytics.observations",
         )
-    assert raised.value.code == "source.frame.switchback.assignment"
+    assert raised.value.code == "source.frame.switchback.observation_design"
+    assert raised.value.context["field"] == "cycles"
 
 
 def test_switchback_columns_reject_conflicting_role_aliases():
@@ -204,8 +205,23 @@ def test_complete_event_assertion_requires_declared_metric_before_outcome_read(t
     declaration = _switchback(complete_event_metrics=["not_a_metric"])
     with pytest.raises(CodedError) as raised:
         _bind(tmp_path, con, declaration)
-    assert raised.value.code == "source.frame.switchback.missingness"
+    assert raised.value.code == "source.frame.switchback.event_coverage"
+    assert raised.value.context["reason"] == "zero_policy_not_declared"
     con.disconnect()
+
+
+def test_switchback_duplicate_complete_event_metrics_use_observation_design_code():
+    with pytest.raises(CodedError) as raised:
+        SwitchbackDeclaration(
+            assignment=_assignment(),
+            cycles=2,
+            roster="warehouse.analytics.roster",
+            schedule="warehouse.analytics.assignments",
+            observations="warehouse.analytics.observations",
+            complete_event_metrics=("orders", "orders"),
+        )
+    assert raised.value.code == "source.frame.switchback.observation_design"
+    assert raised.value.context["field"] == "complete_event_metrics"
 
 
 def test_switchback_plan_refuses_before_outcome_read(tmp_path):

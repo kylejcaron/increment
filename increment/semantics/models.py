@@ -44,8 +44,10 @@ from increment._switchback_metric_admission import validate_switchback_metric_ad
 from increment._switchback_refusals import (
     SWITCHBACK_ASSIGNMENT,
     SWITCHBACK_COLUMNS,
+    SWITCHBACK_EVENT_COVERAGE,
     SWITCHBACK_METRIC,
     SWITCHBACK_MISSINGNESS,
+    SWITCHBACK_OBSERVATION_DESIGN,
     SWITCHBACK_PLAN,
 )
 from increment.errors import (
@@ -2039,10 +2041,11 @@ class SwitchbackDeclaration(_Base):
     @classmethod
     def _positive_cycles(cls, value: object) -> object:
         if isinstance(value, bool) or not isinstance(value, int) or value < 1:
-            _refuse_switchback_declaration(
-                "source.frame.switchback.assignment",
-                "cycles must be a positive integer",
-                cycles=value,
+            refuse(
+                SWITCHBACK_OBSERVATION_DESIGN,
+                message="cycles must be a positive integer",
+                field="cycles",
+                reason="supply a positive integer",
             )
         return value
 
@@ -2055,9 +2058,11 @@ class SwitchbackDeclaration(_Base):
     @classmethod
     def _unique_complete_metrics(cls, value: tuple[str, ...]) -> tuple[str, ...]:
         if len(set(value)) != len(value):
-            _refuse_switchback_declaration(
-                "source.frame.switchback.missingness",
-                "complete_event_metrics must not contain duplicate names",
+            refuse(
+                SWITCHBACK_OBSERVATION_DESIGN,
+                message="complete_event_metrics must not contain duplicate names",
+                field="complete_event_metrics",
+                reason="supply distinct nonempty names",
             )
         return value
 
@@ -3670,11 +3675,10 @@ class Definitions(_Base):
             name for name in declaration.complete_event_metrics if name not in declared_metrics
         )
         if undeclared_complete:
-            _refuse_switchback_declaration(
-                "source.frame.switchback.missingness",
-                "complete-event metrics must name declared experiment metrics",
-                metrics=undeclared_complete,
-                reason="undeclared_metric",
+            refuse(
+                SWITCHBACK_EVENT_COVERAGE,
+                metric=undeclared_complete[0],
+                reason="zero_policy_not_declared",
             )
 
     def _validate_experiment_exposure_and_trigger(

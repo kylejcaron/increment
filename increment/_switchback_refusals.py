@@ -56,3 +56,18 @@ SWITCHBACK_PLAN = RefusalSpec(
     CapabilityError,
     template="switchback decision rejected for {reason!r}: {message}",
 )
+
+SWITCHBACK_OBSERVATION_DESIGN = RefusalSpec(
+    "source.frame.switchback.observation_design",
+    InvalidRequestError,
+    template="Invalid switchback observation schedule: {reason} ({field}).",
+)
+SWITCHBACK_EVENT_COVERAGE = RefusalSpec(
+    "source.frame.switchback.event_coverage",
+    CapabilityError,
+    template=(
+        "Metric {metric!r}: counting an absent event as zero requires both missing='zero' "
+        "and a complete event feed for that metric over every scheduled retained step."
+    ),
+    keys=frozenset({"reason"}),
+)
