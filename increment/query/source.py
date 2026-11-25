@@ -471,6 +471,11 @@ class SqlPanelSource:
             counts[UNASSIGNED_LABEL] = self._unassigned
         return counts
 
+    @property
+    def _unit_counts_from_moments(self) -> bool:
+        """Without an enrollment record, unit counts are the first metric's moment ``n``."""
+        return self._enrollment_counts is None
+
     def missing_value_account(self, metric: Metric) -> MissingValueAccount | None:
         """Enrolled and observed units per arm of a ``missing="skip"`` metric, else None."""
         return self._missing_value_accounts.get(metric.name)

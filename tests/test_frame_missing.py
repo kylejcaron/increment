@@ -31,7 +31,7 @@ from increment import (
     render,
     run,
 )
-from increment._evidence_types import MissingValueAccount
+from increment._evidence_types import LikelihoodCoverage, MissingValueAccount
 from increment.errors import (
     CapabilityError,
     CodedError,
@@ -899,6 +899,128 @@ def test_enrolled_arms_without_outcomes_are_unavailable_cells(case) -> None:
         assert "frame.censoring.dropped_units" in warning_codes(record)
     else:
         assert row.failure_context["unobserved_arm"] == "control"
+
+
+def _run_coverage(execute: Any) -> dict[str, LikelihoodCoverage]:
+    """The coverage each metric's whole-window evidence carries into estimation while
+    *execute* runs a fixed-horizon readout."""
+    from increment.readouts import _randomized
+
+    load = _randomized.load_metric_evidence_batch
+    seen: dict[str, LikelihoodCoverage] = {}
+
+    def recording(src: Any, requests: Any, **kwargs: Any) -> Any:
+        loaded = load(src, requests, **kwargs)
+        seen.update(
+            (request.metric.name, evidence.coverage)
+            for request, evidence in zip(requests, loaded, strict=True)
+        )
+        return loaded
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(_randomized, "load_metric_evidence_batch", recording)
+        execute()
+    return seen
+
+
+@pytest.mark.parametrize(
+    ("treatment_missing", "status", "observed_treatment"),
+    [(0, "complete", 200), (20, "incomplete", 180)],
+)
+def test_skip_metric_covers_the_assigned_population_only_when_every_unit_is_observed(
+    treatment_missing: int, status: str, observed_treatment: int
+) -> None:
+    """On a registered two-arm experiment the per-arm observed and enrolled counts decide:
+    200 of 200 units in each arm is complete; 180 of 200 treated units is a known omission."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        experiment, resolver = from_frame(
+            _score_frame(0, treatment_missing),
+            shape="summary",
+            unit="user_id",
+            group="variant",
+            design=_DESIGN,
+            metrics=["revenue", MetricSpec(name="score", missing="skip")],
+        )
+    coverage = _run_coverage(lambda: run(experiment, resolver))["score"]
+    assert coverage.status == status
+    assert dict(coverage.enrolled_by_arm) == {"control": 200, "treatment": 200}
+    assert dict(coverage.observed_by_arm) == {"control": 200, "treatment": observed_treatment}
+
+
+@pytest.mark.parametrize("assignment_counts", [True, False])
+def test_replayed_moments_show_coverage_only_with_their_assignment_counts(
+    tmp_path, assignment_counts: bool
+) -> None:
+    """Replayed moments keep no skip account. Their recorded assignment counts are independent
+    enrollment evidence (revenue complete; score's 180 of 200 treated units incomplete). Without
+    them the observed-only moments prove nothing, whatever missingness the metric declares."""
+    import pyarrow.parquet as pq
+
+    from increment import from_moments
+    from increment.sources import ASSIGNMENT_COUNTS_FIELD
+    from increment.workflows import export_moments
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        experiment, resolver = from_frame(
+            _score_frame(0, 20),
+            shape="summary",
+            unit="user_id",
+            group="variant",
+            design=_DESIGN,
+            metrics=["revenue", MetricSpec(name="score", missing="skip")],
+        )
+    export_moments(experiment, resolver, tmp_path / "moments.parquet")
+    rows = pq.read_table(tmp_path / "moments.parquet").to_pylist()
+    if not assignment_counts:
+        rows = [
+            {key: value for key, value in row.items() if key != ASSIGNMENT_COUNTS_FIELD}
+            for row in rows
+        ]
+    replayed = from_moments(
+        rows,
+        metrics=[
+            MetricSpec(name="revenue", type="mean"),
+            MetricSpec(name="score", type="mean", missing="skip"),
+        ],
+        design=_DESIGN,
+    )
+    coverage = _run_coverage(lambda: run(*replayed))
+    assert {name: item.status for name, item in coverage.items()} == (
+        {"revenue": "complete", "score": "incomplete"}
+        if assignment_counts
+        else {"revenue": "unknown", "score": "unknown"}
+    )
+
+
+@pytest.mark.integration
+def test_summary_counts_read_from_its_own_moments_leave_coverage_unknown() -> None:
+    """A SQL summary without an enrollment record counts units off its first metric's moments:
+    those counts match that likelihood by construction, so they cannot show coverage."""
+    import ibis
+
+    from increment.query.source import SqlPanelSource
+
+    frame_source = from_unit_summary(
+        _score_frame(0, 0),
+        unit="user_id",
+        group="variant",
+        control="control",
+        design=_DESIGN,
+        metrics=["revenue"],
+    )
+    rows = _moments(frame_source, _metric(frame_source, "revenue"))
+    populated = [key for key in rows[0] if any(row[key] is not None for row in rows)]
+    summary = pa.Table.from_pylist([{key: row[key] for key in populated} for row in rows])
+    source = SqlPanelSource(
+        ibis.duckdb.connect(),
+        ibis.memtable(summary),
+        metrics=list(frame_source.context.metrics),
+        study_id="frame",
+        design=_DESIGN,
+    )
+    assert _run_coverage(lambda: readouts.run(source))["revenue"].status == "unknown"
 
 
 def test_drop_is_refused_with_route_to_skip() -> None:

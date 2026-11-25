@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 from increment._analysis_config import overlay_configs, validate_scalar_route
@@ -23,6 +24,7 @@ from increment.readouts._evidence import (
     allows_local_metric_fit,
     evidence_scope,
     fits_cuped_in_warehouse,
+    likelihood_coverage,
     load_breakout_method_moments,
     load_method_fit,
     load_moments,
@@ -197,14 +199,27 @@ def metric_evidence_scope(src: EvidenceSource, request: MetricEvidenceRequest) -
 
 
 def load_metric_evidence(
-    src: EvidenceSource, request: MetricEvidenceRequest, *, scope_active: bool = False
+    src: EvidenceSource,
+    request: MetricEvidenceRequest,
+    *,
+    scope_active: bool = False,
+    enrollment_counts: Mapping[str, int] | None = None,
 ) -> MetricEvidence:
-    """Load one metric's rows once for a typed evidence request."""
-    return _load_metric_evidence(src, request, _snapshot_active=scope_active)
+    """Load one metric's rows once for a typed evidence request.
+
+    *enrollment_counts*, the per-arm counts a run's roster already read, let the evidence
+    state whether its likelihood covers every assigned unit.
+    """
+    evidence = _load_metric_evidence(src, request, _snapshot_active=scope_active)
+    return _with_coverage(src, request, evidence, enrollment_counts)
 
 
 def load_metric_evidence_batch(
-    src: EvidenceSource, requests: Sequence[MetricEvidenceRequest], *, scope_active: bool = False
+    src: EvidenceSource,
+    requests: Sequence[MetricEvidenceRequest],
+    *,
+    scope_active: bool = False,
+    enrollment_counts: Mapping[str, int] | None = None,
 ) -> tuple[MetricEvidence, ...]:
     """Acquire compatible ordinary rows together without merging request identities."""
     from increment._evidence_refusals import require_evidence
@@ -213,7 +228,10 @@ def load_metric_evidence_batch(
         require_evidence(src, request=request)
     if type(src) not in MOMENTS_BATCH_OWNERS:
         return tuple(
-            load_metric_evidence(src, request, scope_active=scope_active) for request in requests
+            load_metric_evidence(
+                src, request, scope_active=scope_active, enrollment_counts=enrollment_counts
+            )
+            for request in requests
         )
     eligible = [
         index
@@ -239,10 +257,26 @@ def load_metric_evidence_batch(
     )
     ordinary = dict(zip(eligible, load_moments_batch(src, moment_requests), strict=True))
     return tuple(
-        _load_metric_evidence(
-            src, request, _snapshot_active=scope_active, _ordinary_rows=ordinary.get(index)
+        _with_coverage(
+            src,
+            request,
+            _load_metric_evidence(
+                src, request, _snapshot_active=scope_active, _ordinary_rows=ordinary.get(index)
+            ),
+            enrollment_counts,
         )
         for index, request in enumerate(requests)
+    )
+
+
+def _with_coverage(
+    src: EvidenceSource,
+    request: MetricEvidenceRequest,
+    evidence: MetricEvidence,
+    enrollment_counts: Mapping[str, int] | None,
+) -> MetricEvidence:
+    return replace(
+        evidence, coverage=likelihood_coverage(src, request, evidence, enrollment_counts)
     )
 
 
@@ -477,8 +511,6 @@ def _load_metric_evidence(  # noqa: PLR0915
         for method in methods
         if getattr(method, "variance_reduction", None) == "cuped_multicovariate"
     )
-    from dataclasses import replace
-
     method_fit_answers = tuple(
         (
             method_fit_request,
