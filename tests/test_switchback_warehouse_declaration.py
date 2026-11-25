@@ -909,7 +909,7 @@ def test_warehouse_switchback_run_uses_one_snapshot_for_all_metrics(tmp_path, mo
         con.disconnect()
 
 
-def test_warehouse_switchback_borrowed_live_request_refuses_capture_mismatch(tmp_path):
+def test_warehouse_switchback_borrowed_captured_scope_stays_captured_on_live_request(tmp_path):
     ibis = pytest.importorskip("ibis")
 
     from increment import run
@@ -964,14 +964,17 @@ def test_warehouse_switchback_borrowed_live_request_refuses_capture_mismatch(tmp
             metrics=reader._source.context.metrics,
             snapshot=True,
         ),
-        run_id="warehouse-live-borrowed",
-        coherence="live",
+        run_id="warehouse-captured-borrowed",
+        coherence="captured",
+        shared_capture=True,
     )
     try:
-        with pytest.raises(CodedError) as raised:
-            with context.evidence_scope():
-                run(experiment, reader, execution_context=context, coherence="live")
-        assert raised.value.code == "source.switchback.capture_required"
+        with context.evidence_scope():
+            result = run(experiment, reader, execution_context=context, coherence="live")
+        assert result.metadata is not None
+        assert result.metadata.coherence == "captured"
+        assert result.metadata.captures
+        assert all(capture.coherence == "captured" for capture in result.metadata.captures)
     finally:
         reader.close()
         con.disconnect()
