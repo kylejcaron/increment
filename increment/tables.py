@@ -621,12 +621,17 @@ class _TrendIdentity(NamedTuple):
     segment: object
 
 
-def _identity_keys(frame: Any, *, method_default: object = None) -> list[_TrendIdentity]:
+def _identity_keys(frame: Any, *, headline: Sequence[_TrendIdentity] = ()) -> list[_TrendIdentity]:
     """Each row's full identity, with segment values as ``_literal_segments`` leaves them.
 
     A missing value is ``None``. An absent optional column takes its readout
-    default; an absent ``method`` takes the only headline method when there is one.
+    default. An absent ``group_id``, ``method``, ``source`` or ``dimension``
+    column takes the headline's only value for that field when it has exactly one.
     """
+
+    def only(field: str) -> object:
+        found = {getattr(key, field) for key in headline} - {None}
+        return next(iter(found)) if len(found) == 1 else None
 
     def values(name: str, *, absent: object = None, default: object = None) -> list[object]:
         if name not in frame.columns:
@@ -637,17 +642,42 @@ def _identity_keys(frame: Any, *, method_default: object = None) -> list[_TrendI
         _TrendIdentity(*row)
         for row in zip(
             values("metric"),
-            values("group_id"),
-            values("method", absent=method_default),
+            values("group_id", absent=only("arm")),
+            values("method", absent=only("method")),
             values("estimand", absent="itt", default="itt"),
             values("value_scale", absent="relative", default="relative"),
             values("analysis_population", absent="assigned", default="assigned"),
-            values("source"),
-            values("dimension"),
+            values("source", absent=only("source")),
+            values("dimension", absent=only("dimension")),
             values("segment"),
             strict=True,
         )
     ]
+
+
+def _raise_on_duplicate_rows(frame: Any, key_columns: list[str]) -> None:
+    """Refuse trend rows that repeat one (key columns, ds) identity."""
+    import narwhals as nw
+
+    group_keys = [*key_columns, "ds"]
+    counts = frame.group_by(group_keys).agg(nw.len().alias("__n"))
+    duplicated = counts.filter(nw.col("__n") > 1)
+    if len(duplicated) > 0:
+        key_tuple = {k: v for k, v in duplicated.rows(named=True)[0].items() if k != "__n"}
+        condition = nw.all_horizontal(
+            *(nw.col(column) == value for column, value in key_tuple.items()),
+            ignore_nulls=True,
+        )
+        matching_rows = frame.filter(condition)
+        other_columns = [c for c in frame.columns if c not in group_keys]
+        varying = [c for c in other_columns if matching_rows[c].n_unique() > 1]
+        _raise(
+            "tables.readout_table_trend_duplicate_rows",
+            rows=len(matching_rows),
+            key=key_tuple,
+            varying=varying,
+            key_columns=key_columns,
+        )
 
 
 def _resolve_trend_frame(
@@ -660,9 +690,9 @@ def _resolve_trend_frame(
     identity_labels: dict[_TrendIdentity, str],
 ) -> Any:
     """Keep trend rows whose full identity matches a headline row, labelled with it.
-    Reject missing keys, all-null dates, mixed date bases and repeated
-    identities at one date, checked over every trend row; layout requirements
-    match ``readout_table``.
+    Reject missing keys, all-null dates and mixed date bases over every trend row.
+    Reject repeated identities at one date over the matched rows, or over every
+    row when none match. Layout requirements match ``readout_table``.
     """
     import narwhals as nw
 
@@ -721,48 +751,20 @@ def _resolve_trend_frame(
         )
     if nest_column == "segment":
         frame = _literal_segments(frame)
-    methods = {key.method for key in identity_labels if key.method is not None}
-    method_default = next(iter(methods)) if len(methods) == 1 else None
-    identity = _identity_keys(frame, method_default=method_default)
-
-    base_labels = [
-        f"{key.metric} ({key.estimand})" if key.estimand != "itt" else str(key.metric)
-        for key in identity
-    ]
-    labels = [
-        identity_labels.get(key, base) for key, base in zip(identity, base_labels, strict=True)
-    ]
-    frame = frame.with_columns(
+    identity = _identity_keys(frame, headline=list(identity_labels))
+    matched = [key in identity_labels for key in identity]
+    labels = [identity_labels[key] for key in identity if key in identity_labels]
+    matched_series = nw.new_series(
+        "matched", matched, dtype=nw.Boolean, backend=nw.get_native_namespace(frame)
+    )
+    if not any(matched):
+        # Nothing to draw, so refuse layout collisions over every row to name the misuse.
+        _raise_on_duplicate_rows(frame, key_columns)
+    frame = frame.filter(matched_series).with_columns(
         nw.new_series("metric", labels, backend=nw.get_native_namespace(frame))
     )
-
-    group_keys = [*key_columns, "ds"]
-    counts = frame.group_by(group_keys).agg(nw.len().alias("__n"))
-    duplicated = counts.filter(nw.col("__n") > 1)
-    if len(duplicated) > 0:
-        key_tuple = {k: v for k, v in duplicated.rows(named=True)[0].items() if k != "__n"}
-        condition = nw.all_horizontal(
-            *(nw.col(column) == value for column, value in key_tuple.items()),
-            ignore_nulls=True,
-        )
-        matching_rows = frame.filter(condition)
-        other_columns = [c for c in frame.columns if c not in group_keys]
-        varying = [c for c in other_columns if matching_rows[c].n_unique() > 1]
-        _raise(
-            "tables.readout_table_trend_duplicate_rows",
-            rows=len(matching_rows),
-            key=key_tuple,
-            varying=varying,
-            key_columns=key_columns,
-        )
-
-    matched = nw.new_series(
-        "matched",
-        [key in identity_labels for key in identity],
-        dtype=nw.Boolean,
-        backend=nw.get_native_namespace(frame),
-    )
-    return frame.filter(matched)
+    _raise_on_duplicate_rows(frame, key_columns)
+    return frame
 
 
 # Rendered decision / metadata columns

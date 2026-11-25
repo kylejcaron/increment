@@ -1775,6 +1775,56 @@ def test_readout_table_undimensioned_trend_renders_for_unsegmented_headline():
     assert len(_sparkline_points(html)) == 1
 
 
+def test_readout_table_trend_without_group_id_column_renders_for_single_arm():
+    """A single-arm headline nested by method draws a trend frame that omits the arm column."""
+    pytest.importorskip("coeftable")
+    pd = pytest.importorskip("pandas")
+    rows = estimates_to_readout([_estimate("revenue", "T", "unadjusted", 0.12, lb=0.02, ub=0.22)])
+    trend_frame = pd.DataFrame(
+        {
+            "metric": ["revenue", "revenue"],
+            "method": ["unadjusted", "unadjusted"],
+            "ds": [date(2024, 1, 1), date(2024, 1, 2)],
+            "lift": [0.05, 0.08],
+            "lb": [-0.01, 0.01],
+            "ub": [0.11, 0.15],
+        }
+    )
+
+    html = readout_table(rows, nest_by="method", trend=trend_frame).gt().as_raw_html()
+
+    assert len(_sparkline_points(html)) == 1
+
+
+def test_readout_table_trend_covering_more_segments_draws_only_the_headline_segment():
+    """A trend covering segments A and B draws only A's series on a headline filtered to A."""
+    pytest.importorskip("coeftable")
+    rows = estimates_to_readout(
+        [_breakout_estimate("revenue", "T", "unadjusted", "country", "A", 0.5, lb=0.2, ub=0.8)]
+    )
+    series = {"A": (1.0, 0.0), "B": (-0.5, -0.25)}
+    trend = [
+        _daily_estimate(
+            "revenue",
+            "T",
+            "unadjusted",
+            date(2024, 1, day),
+            value,
+            lb=value - 0.1,
+            ub=value + 0.1,
+            dimension="country",
+            dimension_value=segment,
+        )
+        for segment, values in series.items()
+        for day, value in zip((1, 2), values, strict=True)
+    ]
+
+    html = readout_table(rows, trend=trend).gt().as_raw_html()
+
+    ((first, last),) = _sparkline_points(html)
+    assert first[1] < last[1]
+
+
 def test_readout_table_trend_renders_sparkline_column():
     """A breakout frame plus a matching trend frame renders a sparkline
     column labelled `trend_label`, containing at least one inline SVG."""
@@ -1886,24 +1936,23 @@ def test_readout_table_trend_dimensioned_frame_raises_for_default_nest_by():
     assert "segment" in exc_info.value.context["varying"]  # ty: ignore[unsupported-operator]
 
 
-def test_readout_table_trend_collapsed_split_column_raises():
-    """`data`'s split column (`method`) has one distinct value so
-    `split_columns=None`, but the trend frame carries two - those merge
-    under the reduced key set. The message names `method`, the column
-    that actually varies, not a hardcoded label."""
+def test_readout_table_trend_method_missing_from_headline_is_not_drawn():
+    """A trend carrying a method the headline lacks draws only the headline's method."""
     pytest.importorskip("coeftable")
-    ests = [_estimate("revenue", "T", "unadjusted", 0.12, lb=0.02, ub=0.22)]
-    rows = estimates_to_readout(ests)
+    rows = estimates_to_readout([_estimate("revenue", "T", "unadjusted", 0.12, lb=0.02, ub=0.22)])
+    series = {"unadjusted": (1.0, 0.0), "adjusted": (-0.5, -0.25)}
     trend_ests = [
-        _daily_estimate("revenue", "T", "unadjusted", date(2024, 1, 1), 0.05, lb=-0.01, ub=0.11),
-        _daily_estimate("revenue", "T", "adjusted", date(2024, 1, 1), 0.07, lb=0.01, ub=0.13),
+        _daily_estimate(
+            "revenue", "T", method, date(2024, 1, day), value, lb=value - 0.1, ub=value + 0.1
+        )
+        for method, values in series.items()
+        for day, value in zip((1, 2), values, strict=True)
     ]
-    from increment.errors import InvalidRequestError
 
-    with pytest.raises(InvalidRequestError) as exc_info:
-        readout_table(rows, trend=trend_ests)
-    assert exc_info.value.code == "tables.readout_table_trend_duplicate_rows"
-    assert "method" in exc_info.value.context["varying"]  # ty: ignore[unsupported-operator]
+    html = readout_table(rows, trend=trend_ests).gt().as_raw_html()
+
+    ((first, last),) = _sparkline_points(html)
+    assert first[1] < last[1]
 
 
 def test_readout_table_trend_duplicate_rows_same_key_raises():
