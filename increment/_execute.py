@@ -345,6 +345,12 @@ def run_whole_window(
         )
     added = select_exploratory(binding, exploratory_metrics, caller="run")
     if isinstance(state, ContrastAnalysisState):
+        source_evidence = binding.source.evidence
+        contrast_coherence = (
+            coherence
+            if source_evidence.kind == "switchback" and source_evidence.capture == "snapshot"
+            else "captured"
+        )
         rows = _run_contrast(
             binding,
             decision_method,
@@ -353,7 +359,7 @@ def run_whole_window(
             metrics,
             estimands,
             value_scale,
-            coherence=coherence,
+            coherence=contrast_coherence,
             execution_context=_execution_context,
         )
         rows._default_backend = binding.input_backend

@@ -94,6 +94,8 @@ def test_frame_switchback_live_coherence_remains_supported():
     assert captured_summary is not None
     assert live_summary is not None
     assert live_summary.point == captured_summary.point
+    assert live.metadata is not None
+    assert live.metadata.coherence == "captured"
 
 
 @pytest.mark.parametrize("discard", ["washout", "carryover"])
