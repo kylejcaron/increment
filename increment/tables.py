@@ -522,6 +522,7 @@ def _report_projection_to_readout(est: Any) -> dict[str, ReadoutValue]:
         "method_role": None if descriptive else getattr(est, "method_role", "decision"),
         "lift": point,
         "arm_mean": arm_mean,
+        "descriptive": descriptive,
         "lower": lower,
         "higher": upper,
         "level": level,
@@ -1801,8 +1802,10 @@ def _prepare_readout_frame(
             )
         )
 
-    arm_means = frame["arm_mean"].to_list() if "arm_mean" in frame.columns else [None] * len(frame)
-    descriptive = [not _is_missing(value) for value in arm_means]
+    if "descriptive" in frame.columns:
+        descriptive = [bool(value) for value in frame["descriptive"].to_list()]
+    else:
+        descriptive = [False] * len(frame)
     has_mean_rows = any(descriptive)
     # Lift columns stay unless every row is a descriptive arm mean.
     shows_lift = not (has_mean_rows and all(descriptive))
