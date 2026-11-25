@@ -3307,3 +3307,126 @@ def test_posterior_query_rendering_identifies_the_affected_arm():
         (query_line,) = [line for line in text.splitlines() if failed.code in line]
         assert affected.group_id in query_line
         assert "treatment_a" not in query_line
+
+
+def _decoded_from_json_and_arrow(cells: list[Any]) -> tuple[list[Any], list[Any]]:
+    """Each cell read back from its JSON payload, and the batch read back from one Arrow table."""
+    from increment.result_envelope import ResultCell
+
+    from_json = [
+        ResultCell.from_payload(json.loads(json.dumps(cell.to_payload()))) for cell in cells
+    ]
+    return from_json, ResultCell.from_arrow(ResultCell.to_arrow(cells))
+
+
+@pytest.mark.parametrize("family", ["normal", pytest.param("student_t", marks=pytest.mark.slow)])
+def test_learned_and_legacy_rows_round_trip_through_json_and_arrow(family: str) -> None:
+    """A batch holding a learned row and a sibling without a prior restores the family,
+    history, measurement and reported answers, and the sibling's payload, unchanged."""
+    from increment.result_envelope import ResultCell
+    from tests._learned_prior import frame_report, learned_prior, outcome_frame, value_metrics
+
+    rows = frame_report(outcome_frame(), value_metrics(learned_prior(cast(Any, family))))
+    learned, legacy = rows["value"], rows["other"]
+    assert learned.posterior_model == "historical_relative"
+    for decoded in _decoded_from_json_and_arrow(
+        [ResultCell.from_row(learned), ResultCell.from_row(legacy)]
+    ):
+        restored, restored_legacy = (cell.retained_row() for cell in decoded)
+        assert restored == learned
+        assert decoded[0].components["posterior"][0].state == "available"
+        assert restored_legacy.model_dump_json() == legacy.model_dump_json()
+
+
+def test_unavailable_learned_posterior_reasons_survive_json_and_arrow(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A known omission, unverifiable coverage and unresolved integration each keep the
+    sampling result, a null posterior and their exact reason after JSON and Arrow."""
+    from increment.estimation import _historical_relative
+    from increment.result_envelope import ResultCell
+    from tests._learned_prior import (
+        frame_report,
+        learned_prior,
+        moments_report,
+        outcome_frame,
+        value_metrics,
+    )
+
+    metrics = value_metrics(learned_prior())
+    rows = [
+        frame_report(outcome_frame(treatment_missing=20), metrics)["value"],
+        moments_report(tmp_path, outcome_frame(), metrics)["value"],
+    ]
+
+    def overflow(*_args: object, **_kwargs: object) -> float:
+        raise OverflowError("forced integration overflow")
+
+    monkeypatch.setattr(_historical_relative._Density, "ratio", overflow)
+    rows.append(frame_report(outcome_frame(), metrics)["value"])
+    assert [row.posterior_reason_code for row in rows] == [
+        "readout.learned_prior.coverage_incomplete",
+        "readout.learned_prior.coverage_unknown",
+        "estimation.posterior.numerical_unavailable",
+    ]
+    for decoded in _decoded_from_json_and_arrow([ResultCell.from_row(row) for row in rows]):
+        for cell, row in zip(decoded, rows, strict=True):
+            assert cell.retained_row() == row
+            assert cell.components["sampling"][0].state == "available"
+            status = cell.components["posterior"][0]
+            assert (status.state, status.code, status.context) == (
+                "unavailable",
+                row.posterior_reason_code,
+                row.posterior_reason_context,
+            )
+
+
+def _other_measurement(row: dict[str, Any]) -> None:
+    """Replace the state with an intact one from another run of the same target."""
+    from tests._learned_prior import frame_report, learned_prior, outcome_frame, value_metrics
+
+    other = frame_report(outcome_frame(treated_shift=0.9), value_metrics(learned_prior()))
+    state = other["value"].posterior_historical_state
+    assert state is not None
+    row["posterior_historical_state"] = state.model_dump(mode="json")
+
+
+@pytest.mark.parametrize(
+    "tamper",
+    [
+        lambda row: row.pop("posterior_historical_state"),
+        lambda row: row["prior_spec"]["distribution"].update(effect_distribution="student_t"),
+        lambda row: row["prior_spec"]["distribution"]["history"][1].update(estimate=0.041),
+        lambda row: row["posterior_historical_state"].update(
+            likelihood_se=row["posterior_historical_state"]["likelihood_se"] * 1.01
+        ),
+        _other_measurement,
+    ],
+    ids=["missing-state", "family", "history-estimate", "likelihood-se", "same-target-state"],
+)
+def test_json_and_arrow_readers_refuse_a_learned_row_whose_state_was_changed(tamper) -> None:
+    """Missing state, another family, one changed past estimate, another likelihood SE, or an
+    intact state from another run of the same target never reads as a learned row."""
+    import pyarrow as pa
+
+    from increment.errors import CodedError
+    from increment.result_envelope import ResultCell
+    from tests._learned_prior import frame_report, learned_prior, outcome_frame, value_metrics
+
+    row = frame_report(outcome_frame(), value_metrics(learned_prior()))["value"]
+    cell = ResultCell.from_row(row)
+    payload = json.loads(json.dumps(cell.to_payload()))
+    tamper(payload["retained_row"])
+    with pytest.raises(CodedError) as from_json:
+        ResultCell.from_payload(payload)
+
+    table = ResultCell.to_arrow([cell])
+    (entry,) = table.to_pylist()
+    entry["retained_row"] = json.dumps(payload["retained_row"])
+    with pytest.raises(CodedError) as from_arrow:
+        ResultCell.from_arrow(pa.Table.from_pylist([entry], schema=table.schema))
+    assert (
+        from_json.value.code
+        == from_arrow.value.code
+        == ("estimation.results.lift.posterior_components_invalid")
+    )

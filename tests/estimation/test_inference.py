@@ -2167,3 +2167,79 @@ def test_relative_set_on_both_sides_of_the_null_rejects_without_a_side():
 
     assert row.stat_sig() is True
     assert row.rejection_side() == "split"
+
+
+# Each family's standalone-update accuracy: probabilities, then interval endpoints. The
+# Normal update is accurate to about 1e-10 and the Student-t one to about 2.2e-6 in its
+# probabilities; endpoints use the precision published for each standalone summary.
+_STANDALONE_TOLERANCE = {"normal": (2e-10, 1e-8), "student_t": (2.3e-6, 1e-5)}
+
+
+@pytest.mark.parametrize("direction", ["increase", "decrease"])
+@pytest.mark.parametrize("family", ["normal", pytest.param("student_t", marks=pytest.mark.slow)])
+def test_live_learned_posterior_matches_the_standalone_update_at_the_row_level(
+    family: Literal["normal", "student_t"], direction: Literal["increase", "decrease"]
+) -> None:
+    """The report updates the fitted history once with the fractional likelihood
+    ``(expm1(L), exp(L) * s)`` of its own log-ratio estimate: interval and probabilities equal
+    ``HistoricalPrior.update`` at the row's level, whichever side the metric favors, and the
+    history keeps its treatment/control orientation."""
+    from increment.historical_prior import ExperimentEffect
+    from tests._learned_prior import (
+        fitted,
+        frame_report,
+        learned_prior,
+        outcome_frame,
+        value_metrics,
+    )
+
+    metrics = value_metrics(learned_prior(family), preferred_direction=direction)
+    row = frame_report(outcome_frame(), metrics)["value"]
+    lift = row.lift
+    assert lift is not None and lift.log_mean is not None and lift.log_se is not None
+    assert row.posterior_level is not None
+    observed = ExperimentEffect(
+        "checkout-7", math.expm1(lift.log_mean), math.exp(lift.log_mean) * lift.log_se
+    )
+    at_zero = fitted(family).update(observed, threshold=0.0, level=row.posterior_level)
+    beyond = fitted(family).update(observed, threshold=0.025, level=row.posterior_level)
+    probability, endpoint = _STANDALONE_TOLERANCE[family]
+    assert (row.posterior_lb, row.posterior_ub) == pytest.approx(at_zero.interval, abs=endpoint)
+    assert row.chance_to_beat() == pytest.approx(at_zero.probability_above, abs=probability)
+    assert row.prob_beyond(0.025) == pytest.approx(beyond.probability_above, abs=probability)
+    favorable = (
+        at_zero.probability_above if direction == "increase" else 1 - at_zero.probability_above
+    )
+    assert row.posterior_prob_favorable == pytest.approx(favorable, abs=probability)
+
+
+@pytest.mark.parametrize("family", ["normal", pytest.param("student_t", marks=pytest.mark.slow)])
+def test_arithmetic_failure_in_a_learned_posterior_keeps_the_sampling_row(
+    family: Literal["normal", "student_t"], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A learned posterior whose integration raises ArithmeticError on a coverage-complete
+    row leaves the sampling result intact and reports a coded numerical reason."""
+    from increment.estimation import _historical_relative
+    from tests._learned_prior import (
+        frame_report,
+        learned_prior,
+        outcome_frame,
+        sampling_fields,
+        value_metrics,
+    )
+
+    plain = frame_report(outcome_frame(), value_metrics(None))["value"]
+
+    def overflow(*_args: object, **_kwargs: object) -> float:
+        raise OverflowError("forced integration overflow")
+
+    monkeypatch.setattr(_historical_relative._Density, "ratio", overflow)
+    row = frame_report(outcome_frame(), value_metrics(learned_prior(family)))["value"]
+    assert sampling_fields(row) == sampling_fields(plain)
+    assert (row.posterior_available, row.posterior_estimate, row.posterior_reason_code) == (
+        False,
+        None,
+        "estimation.posterior.numerical_unavailable",
+    )
+    assert row.posterior_reason_context is not None
+    assert row.posterior_reason_context["effect_distribution"] == family

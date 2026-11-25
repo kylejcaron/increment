@@ -55,11 +55,10 @@ from increment.estimation._relative_posterior import (
     RelativeStudentTPosterior,
     RelativeStudentTState,
     _PosteriorNumericalError,
-    _unavailable,
+    _relative_likelihood,
 )
 from increment.estimation.diagnostics import ESTIMATION_DIAGNOSTICS_ALPHA
 from increment.estimation.priors import (
-    HISTORICAL_REPORT_UNAVAILABLE,
     LiftPosterior,
     MixturePrior,
     Normal,
@@ -86,11 +85,14 @@ from increment.estimation.armstats import (
 )
 from increment.estimation.results import (
     Estimate,
+    HistoricalRelativePosterior,
+    HistoricalRelativeState,
     JointContrastReference,
     LiftEstimate,
     PosteriorComponents,
     RelativePosteriorModel,
     RelativeUnavailableReason,
+    historical_relative_digest,
     relative_confidence_set,
 )
 from increment.estimation.sequential import AlwaysValid, AsymptoticMean, MixedFamily
@@ -250,7 +252,7 @@ def normal_posterior(
 
 class PosteriorFields(TypedDict, total=False):
     posterior_available: bool
-    posterior_model: Literal["normal", "mixture", "student_t_normal"]
+    posterior_model: Literal["normal", "mixture", "student_t_normal", "historical_relative"]
     posterior_scale: Literal["log", "linear"]
     posterior_estimate: float
     posterior_lb: float
@@ -265,20 +267,9 @@ class PosteriorFields(TypedDict, total=False):
     prior_spec: Prior | None
     posterior_relative_model: RelativePosteriorModel | None
     posterior_student_t_state: RelativeStudentTState | None
+    posterior_historical_state: HistoricalRelativeState | None
     posterior_reason_code: str | None
     posterior_reason_context: Mapping[str, object] | None
-
-
-def _relative_likelihood(log_rr: float, log_se: float) -> Normal:
-    """Convert one usable log mean-ratio into direct relative Normal evidence."""
-    try:
-        point = math.expm1(log_rr)
-        standard_error = math.exp(log_rr) * log_se
-    except OverflowError:
-        _unavailable("construction", "result_unrepresentable", log_rr=log_rr, log_se=log_se)
-    if not math.isfinite(point) or not math.isfinite(standard_error) or standard_error <= 0:
-        _unavailable("construction", "result_unrepresentable", log_rr=log_rr, log_se=log_se)
-    return Normal(mu=point, sigma=standard_error)
 
 
 def _posterior_summary(
@@ -349,12 +340,10 @@ def _updated_posterior_fields(
     null_lift: float,
     null_abs: float | None,
 ) -> PosteriorFields:
-    distribution: Normal | StudentTPrior | MixturePrior
+    distribution: Normal | StudentTPrior | MixturePrior | RelativeHistoricalSpec
     if isinstance(prior, RelativeLiftPrior):
         if scale != "log":
             refuse(MIXTURE_PRIORS_ARE)
-        if isinstance(prior.distribution, RelativeHistoricalSpec):
-            refuse(HISTORICAL_REPORT_UNAVAILABLE)
         observed = _relative_likelihood(point, se)
         point, se, scale = observed.mu, observed.sigma, "linear"
         distribution = prior.distribution
@@ -363,7 +352,21 @@ def _updated_posterior_fields(
 
     posterior: LiftPosterior
     fields: PosteriorFields
-    if isinstance(prior, RelativeLiftPrior) and isinstance(distribution, StudentTPrior):
+    if isinstance(prior, RelativeLiftPrior) and isinstance(distribution, RelativeHistoricalSpec):
+        posterior = HistoricalRelativePosterior(distribution, point, se)
+        fields = {
+            "posterior_model": "historical_relative",
+            "posterior_historical_state": HistoricalRelativeState(
+                version=1,
+                likelihood_point=point,
+                likelihood_se=se,
+                digest=historical_relative_digest(prior, point, se),
+            ),
+            "posterior_latent_mean": None,
+            "posterior_latent_sd": None,
+            "posterior_components": None,
+        }
+    elif isinstance(prior, RelativeLiftPrior) and isinstance(distribution, StudentTPrior):
         state = RelativeStudentTState(
             version=1, likelihood_point=point, likelihood_se=se, prior=distribution
         )
@@ -414,6 +417,7 @@ def _updated_posterior_fields(
             ),
         }
     else:
+        assert isinstance(distribution, Normal)
         normal = normal_posterior(point, se, distribution)
         if isinstance(prior, RelativeLiftPrior):
             mean, sigma = _refine_conjugate_parameters(

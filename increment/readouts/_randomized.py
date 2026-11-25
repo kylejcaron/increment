@@ -665,6 +665,7 @@ def _estimate_randomized_non_secondary(  # noqa: PLR0913
                     inference=effective_inference,
                     advisory_seen=advisory_seen,
                     methods=metric_methods,
+                    coverage=metric_rows.coverage,
                 )
         else:
             observed_arms |= metric_rows.observed_arms

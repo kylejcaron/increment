@@ -1023,6 +1023,62 @@ def test_summary_counts_read_from_its_own_moments_leave_coverage_unknown() -> No
     assert _run_coverage(lambda: readouts.run(source))["revenue"].status == "unknown"
 
 
+@pytest.mark.parametrize(
+    ("source", "treatment_missing", "reason"),
+    [
+        ("frame", 0, None),
+        (
+            "frame",
+            20,
+            (
+                "readout.learned_prior.coverage_incomplete",
+                {
+                    "metric": "value",
+                    "enrolled_by_arm": {"control": 200, "treatment": 200},
+                    "observed_by_arm": {"control": 200, "treatment": 180},
+                },
+            ),
+        ),
+        ("moments", 0, ("readout.learned_prior.coverage_unknown", {"metric": "value"})),
+    ],
+    ids=["complete", "known-omission", "unverifiable"],
+)
+def test_learned_posterior_needs_an_outcome_for_every_assigned_unit(
+    tmp_path, source: str, treatment_missing: int, reason: tuple[str, dict] | None
+) -> None:
+    """Only complete coverage gets the learned posterior. A known omission (180 of 200 treated
+    units) and moments without assigned-unit counts keep the sampling row unchanged and say
+    why, with distinct reasons."""
+    from tests._learned_prior import (
+        frame_report,
+        learned_prior,
+        moments_report,
+        outcome_frame,
+        sampling_fields,
+        value_metrics,
+    )
+
+    frame = outcome_frame(treatment_missing=treatment_missing)
+
+    def report(prior: Any) -> Any:
+        metrics = value_metrics(prior)
+        if source == "frame":
+            return frame_report(frame, metrics)["value"]
+        return moments_report(tmp_path, frame, metrics)["value"]
+
+    plain, row = report(None), report(learned_prior())
+    assert sampling_fields(row) == sampling_fields(plain)
+    if reason is None:
+        assert (row.posterior_available, row.posterior_model) == (True, "historical_relative")
+        return
+    assert (row.posterior_available, row.posterior_estimate, row.posterior_reason_code) == (
+        False,
+        None,
+        reason[0],
+    )
+    assert row.posterior_reason_context == reason[1]
+
+
 def test_drop_is_refused_with_route_to_skip() -> None:
     with pytest.raises(CodedError) as exc_info:
         MetricSpec(name="x", missing="drop")

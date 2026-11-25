@@ -1189,6 +1189,7 @@ depends_on = [
   "increment.errors",
   "increment.estimation._fcr_reinterval",
   "increment.estimation._fixed_horizon",
+  "increment.estimation._historical_relative",
   "increment.estimation._readout_refusals",
   "increment.estimation._relative_conjugate",
   "increment.estimation._relative_posterior",

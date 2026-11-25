@@ -10,8 +10,9 @@ design's LATE estimand or an additively-reported observational metric
 
 from __future__ import annotations
 
+import hashlib
 import math
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import date, datetime
 from decimal import Decimal, localcontext
 from fractions import Fraction
@@ -80,6 +81,7 @@ from increment.estimation._fixed_horizon import (
     _resolve_fixed_horizon,
     binomial_abs_interval,
 )
+from increment.estimation._historical_relative import historical_relative_posterior
 from increment.estimation._readout_refusals import refuse_legacy_sampling
 from increment.estimation._relative_conjugate import (
     _UPDATED_WEIGHT_ERROR,
@@ -89,6 +91,9 @@ from increment.estimation._relative_conjugate import (
 from increment.estimation._relative_posterior import (
     RelativeStudentTPosterior,
     RelativeStudentTState,
+    _PosteriorNumericalError,
+    _relative_likelihood,
+    _unavailable,
 )
 from increment.estimation._student_t import _log_tail_bounds
 from increment.estimation._tails import resolvable_expm1, student_t_isf, tail_isf, wald_bounds
@@ -96,12 +101,14 @@ from increment.estimation._winsor_bootstrap import bootstrap_p_value
 from increment.estimation.armstats import IndependentMeanReference
 from increment.estimation.conversion_route import CAPPED_NOTE_PREFIX, ESCALATED_NOTE_PREFIX
 from increment.estimation.priors import (
+    LiftPosterior,
     MixturePosterior,
     MixturePrior,
     Normal,
     Prior,
     RelativeLiftPrior,
     StudentTPrior,
+    historical_declaration,
     prior_from_payload,
 )
 from increment.estimation.risk_difference import score_p_value
@@ -112,7 +119,7 @@ from increment.estimation.sequential_result import (
     _point,
 )
 from increment.estimation.winsor import winsor_lift_parts
-from increment.semantics.models import favorable_alternative
+from increment.semantics.models import RelativeHistoricalSpec, favorable_alternative
 from increment.sequential_state import require_public_laws, sequential_refuse
 from increment.winsor import (
     BootstrapReference,
@@ -172,7 +179,6 @@ _ADDITIVE_DECISION_REASONS = frozenset(
 if TYPE_CHECKING:
     from increment.estimation._fcr_reinterval import Construction
     from increment.estimation.binomial_rr import BinomialInterval
-    from increment.estimation.priors import LiftPosterior
     from increment.estimation.readout_types import ReadoutMetadata
     from increment.result_envelope import ResultCell
     from increment.winsor import WinsorRawState
@@ -888,6 +894,108 @@ class RelativePosteriorModel(CodedModel, BaseModel):
     summary: Literal["median"] = "median"
 
 
+_HISTORICAL_DIGEST_DOMAIN = b"increment.historical_relative.v1\x00"
+
+
+class HistoricalRelativeState(CodedModel, BaseModel):
+    """The measurement a learned-prior posterior used once, bound to its declaration.
+
+    ``likelihood_point`` and ``likelihood_se`` are the fractional lift and sampling SE
+    converted from the row's own log-ratio statistics; ``digest`` binds them to the whole
+    declared prior, so the posterior is rebuilt from the same inputs on every read.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+
+    version: Literal[1]
+    likelihood_point: float
+    likelihood_se: float = Field(gt=0)
+    digest: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
+
+
+def historical_relative_digest(
+    prior: RelativeLiftPrior, likelihood_point: float, likelihood_se: float
+) -> str:
+    """Domain-separated SHA-256 of the declared prior and the once-used measurement."""
+    payload = {
+        "version": 1,
+        "declaration": prior.model_dump(mode="json"),
+        "likelihood_point": likelihood_point,
+        "likelihood_se": likelihood_se,
+    }
+    body = _HISTORICAL_DIGEST_DOMAIN + canonical_json_bytes(payload)
+    return "sha256:" + hashlib.sha256(body).hexdigest()
+
+
+class HistoricalRelativePosterior:
+    """Learned-prior posterior of a fractional lift, built from its declaration and
+    measurement on the first query and kept for later queries on this object.
+
+    An arithmetic failure in the numerical kernels is reported as the coded numerical
+    refusal, like every other unresolved query.
+    """
+
+    __slots__ = ("_built", "_declaration", "_point", "_se")
+
+    def __init__(self, declaration: RelativeHistoricalSpec, point: float, se: float) -> None:
+        self._declaration = declaration
+        self._point = point
+        self._se = se
+        self._built: LiftPosterior | None = None
+
+    def _call[T](self, operation: str, query: Callable[[LiftPosterior], T]) -> T:
+        try:
+            if self._built is None:
+                history = self._declaration.history
+                self._built = historical_relative_posterior(
+                    [row.estimate for row in history],
+                    [row.standard_error for row in history],
+                    prior_scale=self._declaration.prior_scale,
+                    effect_distribution=self._declaration.effect_distribution,
+                    point=self._point,
+                    se=self._se,
+                )
+            return query(self._built)
+        except ArithmeticError:
+            _unavailable(
+                operation,
+                "accuracy_unresolved",
+                effect_distribution=self._declaration.effect_distribution,
+                prior_scale=self._declaration.prior_scale,
+                likelihood_point=self._point,
+                likelihood_se=self._se,
+            )
+
+    def cdf(self, value: float) -> float:
+        return self._call("cdf", lambda posterior: posterior.cdf(value))
+
+    def survival(self, value: float) -> float:
+        return self._call("survival", lambda posterior: posterior.survival(value))
+
+    def quantile(self, probability: float) -> float:
+        return self._call("quantile", lambda posterior: posterior.quantile(probability))
+
+    def isf(self, tail_probability: float) -> float:
+        return self._call("isf", lambda posterior: posterior.isf(tail_probability))
+
+    def probability_between(self, lower: float, upper: float) -> float:
+        return self._call(
+            "probability_between", lambda posterior: posterior.probability_between(lower, upper)
+        )
+
+    def expected_negative_part(self, *, scale: Literal["linear", "log"]) -> float:
+        return self._call(
+            "expected_negative_part",
+            lambda posterior: posterior.expected_negative_part(scale=scale),
+        )
+
+    def expected_positive_part(self, *, scale: Literal["linear", "log"]) -> float:
+        return self._call(
+            "expected_positive_part",
+            lambda posterior: posterior.expected_positive_part(scale=scale),
+        )
+
+
 class _RowIdentity(CodedModel, BaseModel):
     """Leading identity fields shared, in the same declared order, by
     LiftEstimate, BreakoutEstimate and DailyLiftEstimate. Only a field
@@ -912,12 +1020,17 @@ class _RowIdentity(CodedModel, BaseModel):
     posterior_components: PosteriorComponents | None = None
     posterior_reason_code: str | None = None
     posterior_reason_context: Mapping[str, object] | None = None
-    posterior_model: Literal["normal", "mixture", "student_t_normal"] | None = None
+    posterior_model: (
+        Literal["normal", "mixture", "student_t_normal", "historical_relative"] | None
+    ) = None
     posterior_scale: Literal["log", "linear"] | None = None
     posterior_relative_model: RelativePosteriorModel | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
     posterior_student_t_state: RelativeStudentTState | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    posterior_historical_state: HistoricalRelativeState | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
     posterior_estimate: float | None = None
@@ -1017,6 +1130,16 @@ class _RowIdentity(CodedModel, BaseModel):
             and self.posterior_student_t_state is not None
         ):
             return RelativeStudentTPosterior(self.posterior_student_t_state)
+        declaration = historical_declaration(getattr(self, "prior_spec", None))
+        state = self.posterior_historical_state
+        if (
+            self.posterior_model == "historical_relative"
+            and state is not None
+            and declaration is not None
+        ):
+            return HistoricalRelativePosterior(
+                declaration, state.likelihood_point, state.likelihood_se
+            )
         return None
 
     @model_validator(mode="after")
@@ -1052,6 +1175,7 @@ class _RowIdentity(CodedModel, BaseModel):
                 or self.posterior_components is not None
                 or self.posterior_relative_model is not None
                 or self.posterior_student_t_state is not None
+                or self.posterior_historical_state is not None
                 or any(value is not None for value in payload)
             ):
                 invalid("posterior state is present while posterior_available is not true")
@@ -1077,12 +1201,19 @@ class _RowIdentity(CodedModel, BaseModel):
                 if isinstance(family, Normal)
                 else "mixture"
                 if isinstance(family, MixturePrior)
+                else "historical_relative"
+                if isinstance(family, RelativeHistoricalSpec)
                 else "student_t_normal"
             )
             if self.posterior_model != expected_model:
                 invalid("relative posterior model does not match its declared family")
         elif self.posterior_relative_model is not None:
             invalid("relative model requires an explicit relative prior")
+        if (
+            self.posterior_historical_state is not None
+            and self.posterior_model != "historical_relative"
+        ):
+            invalid("learned-prior measurement belongs only to a learned-prior posterior")
         if self.posterior_model == "normal":
             if (
                 self.posterior_components is not None
@@ -1120,9 +1251,50 @@ class _RowIdentity(CodedModel, BaseModel):
                 invalid(
                     "Student-t posterior requires its original relative prior and saved likelihood"
                 )
+        elif self.posterior_model == "historical_relative":
+            self._validate_historical_posterior(declared, invalid)
         else:
             invalid("available posterior model is unsupported")
         return self
+
+    def _validate_historical_posterior(
+        self, declared: object, invalid: Callable[[str], NoReturn]
+    ) -> None:
+        """Bind a learned-prior posterior to its declaration, its row and its measurement.
+
+        The digest detects inconsistent fields, not a rewrite of the whole record; the
+        measurement must also be the one this row's own log-ratio statistics give.
+        """
+        state = self.posterior_historical_state
+        declaration = historical_declaration(declared)
+        if (
+            state is None
+            or declaration is None
+            or self.posterior_components is not None
+            or self.posterior_student_t_state is not None
+            or self.posterior_latent_mean is not None
+            or self.posterior_latent_sd is not None
+        ):
+            invalid("learned-prior posterior requires its declared history and saved measurement")
+        assert isinstance(declared, RelativeLiftPrior)
+        if state.digest != historical_relative_digest(
+            declared, state.likelihood_point, state.likelihood_se
+        ):
+            invalid("learned-prior posterior does not match its declared history and measurement")
+        target = declaration.target
+        if (target.metric, target.treatment) != (self.metric, self.group_id):
+            invalid("learned-prior posterior was declared for another metric or arm")
+        if "lift" not in type(self).model_fields:
+            return
+        lift = getattr(self, "lift", None)
+        if lift is None or lift.log_mean is None or lift.log_se is None:
+            invalid("learned-prior posterior requires this row's log-ratio statistics")
+        try:
+            observed = _relative_likelihood(lift.log_mean, lift.log_se)
+        except _PosteriorNumericalError:
+            invalid("learned-prior posterior requires a representable measurement")
+        if (observed.mu, observed.sigma) != (state.likelihood_point, state.likelihood_se):
+            invalid("learned-prior posterior measurement differs from this row's estimate")
 
     @field_serializer(
         "sampling_reason_context",
@@ -1152,6 +1324,7 @@ class _RowIdentity(CodedModel, BaseModel):
     @field_validator(
         "posterior_relative_model",
         "posterior_student_t_state",
+        "posterior_historical_state",
         mode="before",
         check_fields=False,
     )
@@ -1179,11 +1352,11 @@ class _RowIdentity(CodedModel, BaseModel):
             if value is not None and info.field_name == "prior_spec":
                 return prior_from_payload(value)
             if value is not None:
-                model = (
-                    RelativePosteriorModel
-                    if info.field_name == "posterior_relative_model"
-                    else RelativeStudentTState
-                )
+                model = {
+                    "posterior_relative_model": RelativePosteriorModel,
+                    "posterior_student_t_state": RelativeStudentTState,
+                    "posterior_historical_state": HistoricalRelativeState,
+                }[cast(str, info.field_name)]
                 return model.model_validate(value)
         except ValidationError:
             _raise(

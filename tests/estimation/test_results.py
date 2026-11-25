@@ -2367,3 +2367,15 @@ def test_arm_facts_are_optional_and_round_trip_in_saved_rows():
         lift=Estimate(value=0.1),
     )
     assert "n_control" not in empty.model_dump()
+
+
+def test_learned_posterior_digest_is_the_pinned_version_one_hash():
+    """SHA-256 of ``increment.historical_relative.v1\\0`` and the canonical JSON of version 1,
+    the whole relative-lift declaration and the once-used measurement. The literal was
+    computed from that definition with plain ``hashlib`` and ``json``, not by this package."""
+    from increment.estimation.results import historical_relative_digest
+    from tests._learned_prior import learned_prior
+
+    assert historical_relative_digest(learned_prior("student_t"), 0.07, 0.025) == (
+        "sha256:61bcd6d56ca74c08ca72bec84c86fe87c81dd4baacdf680d8cbfc3e85f836c03"
+    )

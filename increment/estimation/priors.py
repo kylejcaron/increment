@@ -39,8 +39,6 @@ from scipy.optimize import brentq
 from increment.errors import (
     CodedModel,
     InvalidRequestError,
-    RefusalSpec,
-    UnsupportedRequestError,
     raiser,
     refusals,
     refuse,
@@ -69,15 +67,6 @@ _REFUSALS = refusals(
     },
 )
 _raise = raiser(_REFUSALS)
-
-HISTORICAL_REPORT_UNAVAILABLE = RefusalSpec(
-    "estimation.priors.historical_report_unavailable",
-    UnsupportedRequestError,
-    template=(
-        "A report cannot yet use a prior learned from past experiments; summarize this "
-        "experiment with HistoricalPrior.update, or pass prior=None to read the run without it."
-    ),
-)
 
 EXPECTED_NEGATIVE_PART_SCALE = _REFUSALS[
     "estimation.priors.mixture_posterior.expected_negative_part_scale"

@@ -23,7 +23,7 @@ from scipy.optimize import brentq
 from scipy.special import erfcx, log_ndtr, ndtri_exp
 
 from increment.errors import CodedError, CodedModel, InvalidRequestError, RefusalSpec, refuse
-from increment.estimation.priors import StudentTPrior
+from increment.estimation.priors import Normal, StudentTPrior
 
 _LOG2 = math.log(2)
 _LOG2PI = math.log(2 * math.pi)
@@ -55,6 +55,18 @@ def _unavailable(operation: str, reason: str, **parameters: object) -> NoReturn:
 
 def _invalid(operation: str, reason: str, **parameters: object) -> NoReturn:
     refuse(_INVALID, operation=operation, reason=reason, **parameters)
+
+
+def _relative_likelihood(log_rr: float, log_se: float) -> Normal:
+    """Convert one usable log mean-ratio into direct relative Normal evidence."""
+    try:
+        point = math.expm1(log_rr)
+        standard_error = math.exp(log_rr) * log_se
+    except OverflowError:
+        _unavailable("construction", "result_unrepresentable", log_rr=log_rr, log_se=log_se)
+    if not math.isfinite(point) or not math.isfinite(standard_error) or standard_error <= 0:
+        _unavailable("construction", "result_unrepresentable", log_rr=log_rr, log_se=log_se)
+    return Normal(mu=point, sigma=standard_error)
 
 
 class RelativeStudentTState(CodedModel, BaseModel):

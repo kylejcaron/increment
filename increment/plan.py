@@ -222,9 +222,8 @@ def validate_readout_priors(request: ReadoutRequest) -> None:
 
     Only the experiment's own declarations count: its ID, the metric, and the
     declared two-arm allocation with its control. Observed groups are never read.
-    A prior that binds then refuses before reads: reports do not compute its posterior.
     """
-    from increment.estimation.priors import HISTORICAL_REPORT_UNAVAILABLE, historical_declaration
+    from increment.estimation.priors import historical_declaration
 
     if request.view == "daily" and not request.daily_lift:
         return
@@ -289,7 +288,6 @@ def validate_readout_priors(request: ReadoutRequest) -> None:
                     declared=declared,
                     actual=actual,
                 )
-        refuse(HISTORICAL_REPORT_UNAVAILABLE, metric=metric)
 
 
 def _validate_contrast_configs(

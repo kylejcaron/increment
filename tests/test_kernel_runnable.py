@@ -556,15 +556,69 @@ def test_learned_prior_for_another_destination_refuses_before_reads(build, code,
     assert (error.code, dict(error.context)) == (code, context)
 
 
-def test_learned_prior_bound_to_this_experiment_refuses_the_report_before_reads():
-    """Binding passes; reports do not compute the learned posterior, so nothing is read."""
-    experiment, reader = _checkout()
-    with reader:
-        error = _refused_before_reads(experiment, reader)
-    assert (error.code, dict(error.context)) == (
-        "estimation.priors.historical_report_unavailable",
-        {"metric": "value"},
+_SOURCE_READS = _READS | {"unit_counts", "missing_value_account"}
+
+
+@contextmanager
+def _recorded_reads():
+    """Record each source read, with the metric it reads, while the block runs."""
+    reads: list[tuple[str, str | None]] = []
+    previous = sys.getprofile()
+
+    def observe(frame, event, value):
+        if (
+            event == "call"
+            and frame.f_code.co_name in _SOURCE_READS
+            and frame.f_globals.get("__name__", "").startswith("increment.")
+        ):
+            reads.append(
+                (frame.f_code.co_name, getattr(frame.f_locals.get("metric"), "name", None))
+            )
+        if previous is not None:
+            previous(frame, event, value)
+
+    sys.setprofile(observe)
+    try:
+        yield reads
+    finally:
+        sys.setprofile(previous)
+
+
+def test_learned_prior_bound_to_this_experiment_reports_its_posterior_from_the_same_reads():
+    """Binding passes before reads; the run then reads what it reads without the prior,
+    keeps every sampling result and gives only the declaring metric a learned posterior."""
+    from tests._learned_prior import sampling_fields
+
+    rows, reads = {}, {}
+    for declared in (True, False):
+        experiment, reader = from_frame(
+            _checkout_frame(),
+            shape="summary",
+            unit="unit",
+            group="arm",
+            experiment_id="checkout-7",
+            design=_ALLOCATED,
+            metrics=[
+                MetricSpec(name="value", prior=_learned() if declared else None),
+                MetricSpec(name="sibling", value_column="value"),
+            ],
+        )
+        with reader:
+            assert runnable(experiment, "value")["randomized.unadjusted"].static_refusals == ()
+            with _recorded_reads() as recorded:
+                rows[declared] = {row.metric: row for row in run(experiment, reader).readout()}
+        reads[declared] = recorded
+    assert reads[True] == reads[False] != []
+    learned, plain = rows[True]["value"], rows[False]["value"]
+    assert sampling_fields(learned) == sampling_fields(plain)
+    assert (learned.posterior_available, learned.posterior_model, learned.prior_spec) == (
+        True,
+        "historical_relative",
+        _learned(),
     )
+    sibling = rows[True]["sibling"]
+    assert sampling_fields(sibling) == sampling_fields(rows[False]["sibling"])
+    assert (sibling.posterior_available, sibling.prior_spec) == (None, None)
 
 
 @pytest.mark.parametrize(
