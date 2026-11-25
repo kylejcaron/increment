@@ -316,6 +316,23 @@ class SwitchbackWarehouseSource:
         step: str,
         assignment: Any,
     ) -> None:
+        for field, column in (("cycle", cycle), ("period", period), ("step", step)):
+            axis = observations[column]
+            invalid_axis = (
+                observations.filter(axis.isnull() | (axis != axis.cast("int64")))
+                .select(column)
+                .limit(1)
+            )
+            invalid_values = invalid_axis.execute().to_dict("records")
+            if invalid_values:
+                refuse(
+                    SWITCHBACK_DOMAIN,
+                    message=f"switchback {field} column {column!r} must contain exact integers",
+                    column=column,
+                    field=field,
+                    values=[invalid_values[0][column]],
+                    reason="non_integral_domain",
+                )
         schedule_keys = schedule.select(unit, cycle, period).distinct()
         outside_schedule = observations.join(schedule_keys, [unit, cycle, period], how="anti")
         step_limit = assignment.window.washout_steps + assignment.window.observation_steps
@@ -897,6 +914,8 @@ class SwitchbackWarehouseSource:
         projected = list(relations)
         keys = self._RELATION_KEYS
         if assignment_only:
+            self._require_relation_columns(relations[0], (unit,), "roster")
+            self._require_relation_columns(relations[1], (unit, cycle, period, group), "schedule")
             projected = [
                 relations[0].select(unit),
                 relations[1].select(unit, cycle, period, group),

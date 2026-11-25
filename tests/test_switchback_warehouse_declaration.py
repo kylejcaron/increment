@@ -2544,9 +2544,9 @@ def test_warehouse_conversion_facts_match_frame(column_type, values, tmp_path):
             "period": period,
             "step": 0,
             "arm": arm,
-            "purchase": values[(unit_index + cycle + period) % 2],
+            "purchase": values[1] if arm == "treatment" else values[0],
         }
-        for unit_index, unit in enumerate(units)
+        for unit in units
         for cycle in range(2)
         for period in range(2)
         for _, _, _, arm in (
@@ -2634,6 +2634,8 @@ def test_warehouse_conversion_facts_match_frame(column_type, values, tmp_path):
         frame_summary = frame_result.cells[0].summary
         warehouse_summary = warehouse_result.cells[0].summary
         assert frame_summary is not None and warehouse_summary is not None
+        assert frame_summary.point == pytest.approx(1.0)
+        assert warehouse_summary.point == pytest.approx(1.0)
         assert warehouse_summary.point == pytest.approx(frame_summary.point)
     finally:
         frame_reader.close()
@@ -2888,7 +2890,9 @@ def test_switchback_decimal_period_overflow_matches_frame_refusal(
         con.disconnect()
 
 
-@pytest.mark.parametrize("bad_observation", ["unknown_key", "outside_step_range"])
+@pytest.mark.parametrize(
+    "bad_observation", ["unknown_key", "outside_step_range", "fractional_step"]
+)
 def test_warehouse_switchback_refuses_off_schedule_observations(bad_observation, tmp_path):
     ibis = pytest.importorskip("ibis")
     import polars as pl
@@ -2909,7 +2913,7 @@ def test_warehouse_switchback_refuses_off_schedule_observations(bad_observation,
         for cycle in range(2)
         for period in range(2)
     ]
-    observations = [
+    observations: list[dict[str, object]] = [
         {
             "store": unit,
             "cycle": cycle,
@@ -2925,7 +2929,13 @@ def test_warehouse_switchback_refuses_off_schedule_observations(bad_observation,
             "store": "z" if bad_observation == "unknown_key" else "a",
             "cycle": 0,
             "period": 0,
-            "step": 0 if bad_observation == "unknown_key" else 1,
+            "step": (
+                0
+                if bad_observation == "unknown_key"
+                else 0.5
+                if bad_observation == "fractional_step"
+                else 1
+            ),
             "arm": "control",
             "purchase": 99,
         }
@@ -2987,7 +2997,8 @@ def test_warehouse_switchback_refuses_off_schedule_observations(bad_observation,
     con.raw_sql(f"INSERT INTO analytics.assignments VALUES {assignment_values}")
     con.raw_sql(
         "CREATE TABLE analytics.absent_outcomes "
-        "(store VARCHAR, cycle INTEGER, period INTEGER, step INTEGER, purchase BIGINT)"
+        f"(store VARCHAR, cycle INTEGER, period INTEGER, step "
+        f"{'DOUBLE' if bad_observation == 'fractional_step' else 'INTEGER'}, purchase BIGINT)"
     )
     observation_values = ", ".join(
         f"('{row['store']}', {row['cycle']}, {row['period']}, {row['step']}, {row['purchase']})"
@@ -2998,8 +3009,13 @@ def test_warehouse_switchback_refuses_off_schedule_observations(bad_observation,
         with pytest.raises(CodedError) as warehouse_refusal:
             run(warehouse_experiment, warehouse_reader)
         assert warehouse_refusal.value.code == frame_refusal.value.code
-        assert warehouse_refusal.value.context == frame_refusal.value.context
-        assert warehouse_refusal.value.context["reason"] == "off_schedule_observation"
+        if bad_observation == "fractional_step":
+            assert warehouse_refusal.value.context["reason"] == "non_integral_domain"
+            assert warehouse_refusal.value.context["field"] == "step"
+        else:
+            assert warehouse_refusal.value.context == frame_refusal.value.context
+        if bad_observation != "fractional_step":
+            assert warehouse_refusal.value.context["reason"] == "off_schedule_observation"
     finally:
         warehouse_reader.close()
         con.disconnect()
