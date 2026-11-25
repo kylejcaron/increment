@@ -491,15 +491,21 @@ def _report_projection_to_readout(est: Any) -> dict[str, ReadoutValue]:
     from increment._interpretation import project_effect
 
     qualification = None
-    if isinstance(est, DailyMetricValue):
+    arm_mean = None
+    sampling_available = False
+    descriptive = isinstance(est, DailyMetricValue)
+    if descriptive:
+        # An arm mean is a level, not a contrast: it has no lift or decision.
         value = est.value
-        point = None if value is None else value.value
+        arm_mean = None if value is None else value.value
         lower = None if value is None else value.lb
         upper = None if value is None else value.ub
         alpha = None if value is None else value.alpha
         level = None if value is None else value.level
+        point = None
         scale = "absolute"
         reason = est.unavailable
+        sampling_available = lower is not None and upper is not None
     else:
         effect = project_effect(est)
         point, lower, upper, alpha = effect.point, effect.lower, effect.upper, effect.alpha
@@ -513,16 +519,17 @@ def _report_projection_to_readout(est: Any) -> dict[str, ReadoutValue]:
         "metric": est.metric,
         "source_snapshot_id": getattr(est, "source_snapshot_id", None),
         "method": getattr(est, "method", None) or "report",
-        "method_role": getattr(est, "method_role", "decision"),
+        "method_role": None if descriptive else getattr(est, "method_role", "decision"),
         "lift": point,
+        "arm_mean": arm_mean,
         "lower": lower,
         "higher": upper,
         "level": level,
         "coverage_alpha": alpha,
         "stat_sig": None,
-        "decision_scale": scale,
-        "decision_available": point is not None,
-        "estimand": getattr(est, "estimand", "itt"),
+        "decision_scale": None if descriptive else scale,
+        "decision_available": not descriptive and point is not None,
+        "estimand": None if descriptive else getattr(est, "estimand", "itt"),
         "value_scale": scale,
         "analysis_population": getattr(est, "analysis_population", "assigned"),
         "group_id": getattr(est, "group_id", None) or "reported",
@@ -534,7 +541,7 @@ def _report_projection_to_readout(est: Any) -> dict[str, ReadoutValue]:
         "note": getattr(est, "note", None) or reason or qualification,
         "unavailable": reason,
         "relative_unavailable_reason": reason,
-        "sampling_available": False,
+        "sampling_available": sampling_available,
         "sampling_reason_code": None,
         "sampling_reason_context": None,
         "posterior_available": None,
@@ -1692,7 +1699,7 @@ def _readout_labels(
 
 def _prepare_readout_frame(
     frame: Any, labels: list[Any], scales: list[Any]
-) -> tuple[Any, frozenset[int], bool]:
+) -> tuple[Any, frozenset[int], bool, bool, bool]:
     """Apply plot labels and route intervals/values to renderable columns."""
     import narwhals as nw
 
@@ -1794,8 +1801,16 @@ def _prepare_readout_frame(
             )
         )
 
-    has_absolute_rows = any(scale == "absolute" for scale in scales)
-    if has_absolute_rows:
+    arm_means = frame["arm_mean"].to_list() if "arm_mean" in frame.columns else [None] * len(frame)
+    descriptive = [not _is_missing(value) for value in arm_means]
+    has_mean_rows = any(descriptive)
+    # Lift columns stay unless every row is a descriptive arm mean.
+    shows_lift = not (has_mean_rows and all(descriptive))
+    has_absolute_rows = any(
+        scale == "absolute" and not is_mean
+        for scale, is_mean in zip(scales, descriptive, strict=True)
+    )
+    if any(scale == "absolute" for scale in scales):
         nan = float("nan")
         is_absolute = [scale == "absolute" for scale in scales]
         backend = nw.get_native_namespace(frame)
@@ -1823,7 +1838,7 @@ def _prepare_readout_frame(
                 )
             )
         frame = frame.with_columns(*routed)
-    return frame, unplottable_intervals, has_absolute_rows
+    return frame, unplottable_intervals, has_absolute_rows, has_mean_rows, shows_lift
 
 
 def _prepare_readout_metadata(
@@ -2090,6 +2105,36 @@ def _readout_coef_table_type(base_type: type[Any]) -> type[Any]:
     return ReadoutCoefTable
 
 
+def _add_readout_estimates(
+    table: Any, *, shows_lift: bool, has_absolute_rows: bool, has_mean_rows: bool
+) -> Any:
+    """Add only the estimate columns that have rows in the readout table."""
+    import coeftable as ct
+
+    if shows_lift:
+        table = table.estimate(
+            "Lift %",
+            "lift",
+            ci=("__interval_lower", "__interval_higher"),
+            fmt=ct.Percent(scale=100.0, decimals=1),
+        )
+    if has_absolute_rows:
+        table = table.estimate(
+            "Lift (absolute)",
+            "lift_absolute",
+            ci=("__interval_lower_absolute", "__interval_higher_absolute"),
+            fmt=ct.Number(decimals=2, signed=True),
+        )
+    if has_mean_rows:
+        table = table.estimate(
+            "Arm mean",
+            "arm_mean",
+            ci=("__interval_lower_absolute", "__interval_higher_absolute"),
+            fmt=ct.Number(decimals=2),
+        )
+    return table
+
+
 # Keep trend labels aligned with ``_resolve_trend_frame``. Row dicts may hold any cell type
 # pandas accepts; ``V`` keeps caller-typed rows assignable to the invariant ``list``.
 def readout_table[V](
@@ -2213,7 +2258,9 @@ def readout_table[V](
     labels, scales, identity_labels = _readout_labels(
         frame, nest_column, split_column, split_columns
     )
-    frame, unplottable_intervals, has_absolute_rows = _prepare_readout_frame(frame, labels, scales)
+    frame, unplottable_intervals, has_absolute_rows, has_mean_rows, shows_lift = (
+        _prepare_readout_frame(frame, labels, scales)
+    )
 
     frame, display_columns, shifted_null_lift, group_column = _prepare_readout_metadata(
         frame,
@@ -2253,19 +2300,13 @@ def readout_table[V](
         split_columns=split_columns,
         source_notes=caveat_source_notes,
         **coeftable_kwargs,
-    ).estimate(
-        "Lift %",
-        "lift",
-        ci=("__interval_lower", "__interval_higher"),
-        fmt=ct.Percent(scale=100.0, decimals=1),
     )
-    if has_absolute_rows:
-        table = table.estimate(
-            "Lift (absolute)",
-            "lift_absolute",
-            ci=("__interval_lower_absolute", "__interval_higher_absolute"),
-            fmt=ct.Number(decimals=2, signed=True),
-        )
+    table = _add_readout_estimates(
+        table,
+        shows_lift=shows_lift,
+        has_absolute_rows=has_absolute_rows,
+        has_mean_rows=has_mean_rows,
+    )
     forest_type = ct.Forest
     if unplottable_intervals:
 
@@ -2274,24 +2315,25 @@ def readout_table[V](
                 return "" if ctx.index in unplottable_intervals else super().cell(ctx)
 
         forest_type = DefinedIntervalForest
-    table.columns = (
-        *table.columns,
-        forest_type(
-            "Lift Plot",
-            of="Lift %",
-            ref=0.0,
-            symmetric=True,
-            annotations=(
-                ct.Rule(
-                    at=shifted_null_lift,
-                    axis="x",
-                    color="#E17C05",
-                    width=2.0,
-                    dash="dashed",
+    if shows_lift:
+        table.columns = (
+            *table.columns,
+            forest_type(
+                "Lift Plot",
+                of="Lift %",
+                ref=0.0,
+                symmetric=True,
+                annotations=(
+                    ct.Rule(
+                        at=shifted_null_lift,
+                        axis="x",
+                        color="#E17C05",
+                        width=2.0,
+                        dash="dashed",
+                    ),
                 ),
             ),
-        ),
-    )
+        )
     for index, label in enumerate(display_columns):
         table = table.passthrough(label, f"__display_{index}")
 
