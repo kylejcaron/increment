@@ -179,6 +179,7 @@ class SwitchbackWarehouseSource:
         ) = self._validate_schedule(roster, schedule, unit, cycle, period, group)
 
         design_metadata = self._design_metadata(control, treatment)
+        self._validate_observations(observations, schedule, unit, cycle, period, step, assignment)
 
         (
             step_totals,
@@ -277,6 +278,47 @@ class SwitchbackWarehouseSource:
         return self._reduce_period_summaries(
             metric, sequence, assignment, summaries, spec, (unit, cycle, period), design_metadata
         )
+
+    def _validate_observations(
+        self,
+        observations: Any,
+        schedule: Any,
+        unit: str,
+        cycle: str,
+        period: str,
+        step: str,
+        assignment: Any,
+    ) -> None:
+        schedule_keys = schedule.select(unit, cycle, period).distinct()
+        outside_schedule = observations.join(schedule_keys, [unit, cycle, period], how="anti")
+        step_limit = assignment.window.washout_steps + assignment.window.observation_steps
+        outside_window = observations.filter(
+            observations[step].isnull()
+            | (observations[step] < 0)
+            | (observations[step] >= step_limit)
+        )
+        for invalid in (outside_schedule, outside_window):
+            rows = (
+                invalid.group_by(unit, cycle, period, step)
+                .aggregate(__rows__=invalid[unit].count())
+                .order_by(unit, cycle, period, step)
+                .limit(1)
+                .execute()
+                .to_dict("records")
+            )
+            if rows:
+                row = rows[0]
+                refuse(
+                    SWITCHBACK_SCHEDULE,
+                    message=(
+                        "A response lies outside the logged assignments or declared step range."
+                    ),
+                    unit=row[unit],
+                    cycle=row[cycle],
+                    period=row[period],
+                    step=row[step],
+                    reason="off_schedule_observation",
+                )
 
     def _aggregate_periods(
         self,
