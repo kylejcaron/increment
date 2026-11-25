@@ -421,6 +421,8 @@ def test_run_refuses_switchback_missing_schedule_columns_after_capture(tmp_path)
 
 def test_assignment_diagnostic_reads_schedule_before_any_contrast(tmp_path):
     ibis = pytest.importorskip("ibis")
+    from increment._evidence_types import AssignmentRequest
+    from increment.readouts._evidence import load_assignment
     from increment.workflows import assignment_diagnostic
 
     con = ibis.duckdb.connect()
@@ -456,10 +458,24 @@ def test_assignment_diagnostic_reads_schedule_before_any_contrast(tmp_path):
         "(unit VARCHAR, cycle INTEGER, period INTEGER, step INTEGER, purchase BIGINT)"
     )
     try:
-        diagnostic = assignment_diagnostic(experiment, reader)
-        assert diagnostic.schedule_complete
-        assert diagnostic.n_units == 2
-        assert diagnostic.n_cycles == 4
+        assignment_evidence = load_assignment(
+            reader._source, AssignmentRequest(experiment="exp", all_periods=True)
+        )
+        assert assignment_evidence.experiment == "exp"
+        assert assignment_evidence.arm_counts
+        initial = assignment_diagnostic(experiment, reader)
+        assert initial.schedule_complete
+        assert initial.n_units == 2
+        assert initial.n_cycles == 4
+        con.raw_sql(
+            "UPDATE analytics.assignments SET arm = "
+            "CASE WHEN period = 0 THEN 'control' ELSE 'treatment' END "
+            "WHERE cycle = 1"
+        )
+        refreshed = assignment_diagnostic(experiment, reader)
+        initial_ct_cycles = initial.ct_cycles
+        assert initial_ct_cycles is not None
+        assert refreshed.ct_cycles == initial_ct_cycles + 2
     finally:
         reader.close()
         con.disconnect()
@@ -880,7 +896,14 @@ def test_warehouse_switchback_run_uses_one_snapshot_for_all_metrics(tmp_path, mo
     try:
         expected_pre = frame_run(records)
         original = SwitchbackWarehouseSource.contrast_stats_for_relations
+        original_prepare = SwitchbackWarehouseSource.prepare_schedule_for_relations
         writes = 0
+        validations = 0
+
+        def count_schedule_validation(source, relations):
+            nonlocal validations
+            validations += 1
+            return original_prepare(source, relations)
 
         def update_after_first_metric(source, metric, relations, **kwargs):
             nonlocal writes
@@ -896,10 +919,16 @@ def test_warehouse_switchback_run_uses_one_snapshot_for_all_metrics(tmp_path, mo
             return evidence
 
         monkeypatch.setattr(
+            SwitchbackWarehouseSource,
+            "prepare_schedule_for_relations",
+            count_schedule_validation,
+        )
+        monkeypatch.setattr(
             SwitchbackWarehouseSource, "contrast_stats_for_relations", update_after_first_metric
         )
         result = run(experiment, reader)
         assert writes == 2
+        assert validations == 1
         assert summary_points(result) == pytest.approx(summary_points(expected_pre))
 
         post_records = [

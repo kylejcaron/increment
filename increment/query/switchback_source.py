@@ -783,23 +783,28 @@ class SwitchbackWarehouseSource:
             schedule_state,
         )
 
+    def _prepare_assignment_evidence(self) -> None:
+        pinned, relations = self.pin_sources()
+        try:
+            self.prepare_schedule_for_relations(relations)
+        finally:
+            pinned.drop_materialized()
+
     @property
     def diagnostics(self) -> SwitchbackAssignmentDiagnostic | None:
-        if self._diagnostics is None:
-            self.prepare_schedule_for_relations(self.resolve_relations())
+        self._prepare_assignment_evidence()
         return self._diagnostics
 
     def diagnostic_report(self) -> dict[str, object]:
         """Return assignment diagnostics accumulated from the captured schedule."""
-        return {} if self._diagnostics is None else self._diagnostics.as_dict()
+        diagnostic = self.diagnostics
+        return {} if diagnostic is None else diagnostic.as_dict()
 
     def assignment_evidence(self, request: Any) -> Any:
         """Return the selected rows from the reduced assignment ledger."""
+        self._prepare_assignment_evidence()
         evidence = self._assignment_evidence
-        if evidence is None:
-            refuse_assignment_selection(
-                self, requested={"experiment": request.experiment}, offered={}
-            )
+        assert evidence is not None
         if (
             request.experiment != evidence.experiment
             or request.version not in (None, 1)
