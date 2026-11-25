@@ -380,6 +380,7 @@ def test_warehouse_planning_baseline_refuses_without_reading(tmp_path):
         with pytest.raises(CodedError) as raised:
             workflows.planning_baseline(experiment, reader, "orders")
         assert raised.value.code == "evidence.operation_unavailable"
+        assert "from_switchback_frame" in str(raised.value.context["route"])
         assert set(con.list_tables()) == before
     finally:
         reader.close()
@@ -3013,7 +3014,7 @@ def test_direct_warehouse_contrast_refusal_points_to_supported_run_route(tmp_pat
         with pytest.raises(CodedError) as raised:
             reader._source.contrast_stats(metric)
         assert raised.value.code == "evidence.operation_unavailable"
-        assert "from_switchback_frame" in str(raised.value.context["route"])
+        assert "from_definitions" in str(raised.value.context["route"])
     finally:
         reader.close()
         con.disconnect()
