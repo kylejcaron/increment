@@ -2405,26 +2405,21 @@ def _learned_answers(row: LiftEstimate) -> tuple[float | None, ...]:
     )
 
 
-def test_learned_row_builds_its_posterior_once_and_keeps_it_out_of_pickles_copies_and_equality(
-    monkeypatch,
-):
-    """Later queries on a learned row reuse the posterior its first query built. A pickled or
-    deep-copied row carries none of it: it rebuilds once, answers identically and equals a
-    row that was never queried."""
+def test_learned_row_reuses_its_report_posterior_and_never_saves_or_compares_it(monkeypatch):
+    """Queries on a live learned row reuse the posterior its report built. A pickled or
+    deep-copied row carries none of it: it rebuilds once on its first query, answers
+    identically and still equals the original row."""
     from tests._learned_prior import frame_report, learned_prior, outcome_frame, value_metrics
 
-    metrics = value_metrics(learned_prior())
-    row = frame_report(outcome_frame(), metrics)["value"]
-    unqueried = frame_report(outcome_frame(), metrics)["value"]
-    payload = pickle.dumps(row)
+    row = frame_report(outcome_frame(), value_metrics(learned_prior()))["value"]
     builds = _counted_learned_builds(monkeypatch)
     answers = _learned_answers(row)
     assert _learned_answers(row) == answers
-    assert builds[0] == 1
-    assert pickle.dumps(row) == payload
-    assert row == unqueried and hash(row) == hash(unqueried)
-    for restored in (pickle.loads(payload), copy.deepcopy(row)):
+    assert builds[0] == 0
+    for restored in (pickle.loads(pickle.dumps(row)), copy.deepcopy(row)):
+        unbuilt = pickle.dumps(restored)
         builds[0] = 0
-        assert restored == row
+        assert restored == row and hash(restored) == hash(row)
         assert _learned_answers(restored) == answers
         assert builds[0] == 1
+        assert pickle.dumps(restored) == unbuilt

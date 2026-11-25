@@ -85,7 +85,6 @@ from increment.estimation.armstats import (
 )
 from increment.estimation.results import (
     Estimate,
-    HistoricalRelativePosterior,
     HistoricalRelativeState,
     JointContrastReference,
     LiftEstimate,
@@ -353,15 +352,17 @@ def _updated_posterior_fields(
     posterior: LiftPosterior
     fields: PosteriorFields
     if isinstance(prior, RelativeLiftPrior) and isinstance(distribution, RelativeHistoricalSpec):
-        posterior = HistoricalRelativePosterior(distribution, point, se)
+        measurement = HistoricalRelativeState(
+            version=1,
+            likelihood_point=point,
+            likelihood_se=se,
+            digest=historical_relative_digest(prior, point, se),
+        )
+        # Built here for the summary, then kept for every later query on the row.
+        posterior = measurement.posterior(distribution)
         fields = {
             "posterior_model": "historical_relative",
-            "posterior_historical_state": HistoricalRelativeState(
-                version=1,
-                likelihood_point=point,
-                likelihood_se=se,
-                digest=historical_relative_digest(prior, point, se),
-            ),
+            "posterior_historical_state": measurement,
             "posterior_latent_mean": None,
             "posterior_latent_sd": None,
             "posterior_components": None,
