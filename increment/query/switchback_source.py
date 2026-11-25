@@ -103,6 +103,20 @@ class SwitchbackWarehouseSource:
     def declaration_identity(self) -> dict[str, object]:
         return self._declaration.model_dump(mode="json", by_alias=True)
 
+    def _design_metadata(self, control: str, treatment: str) -> dict[str, Any]:
+        assert self._diagnostics is not None
+        metadata = self._diagnostics.model_dump(
+            exclude={
+                "schedule_complete",
+                "washout_rows",
+                "observation_rows",
+                "retained_rows",
+                "integrity_failures",
+            }
+        )
+        metadata.update(control_group=control, treatment_group=treatment)
+        return metadata
+
     def resolve_relations(self) -> tuple[Any, Any, Any]:
         """Resolve the declared names through Ibis' identifier-aware table API."""
         return (
@@ -157,6 +171,8 @@ class SwitchbackWarehouseSource:
             expected_keys,
             schedule_state,
         ) = self._validate_schedule(roster, schedule, unit, cycle, period, group)
+
+        design_metadata = self._design_metadata(control, treatment)
 
         (
             step_totals,
@@ -219,24 +235,7 @@ class SwitchbackWarehouseSource:
                     "first_missing_key": (*key, first_missing_step(key)),
                     "arm": assigned[key],
                 },
-                probability_ct=(
-                    None if isinstance(sequence, FixedCountOrder) else sequence.probability_ct
-                ),
-                randomization_law=sequence.scheme,
-                independence_grain=sequence.independence_unit,
-                ct_cycles=None if self._diagnostics is None else self._diagnostics.ct_cycles,
-                tc_cycles=None if self._diagnostics is None else self._diagnostics.tc_cycles,
-                washout_steps=assignment.window.washout_steps,
-                carryover_order=assignment.window.carryover_order,
-                observation_steps=assignment.window.observation_steps,
-                retained_steps=(
-                    assignment.window.observation_steps - assignment.window.carryover_order
-                ),
-                control_group=control,
-                treatment_group=treatment,
-                n_units=len(units),
-                n_cycles=len(units) * len(cycles),
-                n_blocks=len(cycles) if sequence.independence_unit == "shared_block" else None,
+                **design_metadata,
             )
         null_keys = tuple(
             key for key in expected_keys if (observed.get(key, (0, 0, 0))[1] or 0) > 0
@@ -254,24 +253,7 @@ class SwitchbackWarehouseSource:
                     "first_missing_key": (*key, first_missing_step(key)),
                     "arm": assigned[key],
                 },
-                probability_ct=(
-                    None if isinstance(sequence, FixedCountOrder) else sequence.probability_ct
-                ),
-                randomization_law=sequence.scheme,
-                independence_grain=sequence.independence_unit,
-                ct_cycles=None if self._diagnostics is None else self._diagnostics.ct_cycles,
-                tc_cycles=None if self._diagnostics is None else self._diagnostics.tc_cycles,
-                washout_steps=assignment.window.washout_steps,
-                carryover_order=assignment.window.carryover_order,
-                observation_steps=assignment.window.observation_steps,
-                retained_steps=(
-                    assignment.window.observation_steps - assignment.window.carryover_order
-                ),
-                control_group=control,
-                treatment_group=treatment,
-                n_units=len(units),
-                n_cycles=len(units) * len(cycles),
-                n_blocks=len(cycles) if sequence.independence_unit == "shared_block" else None,
+                **design_metadata,
             )
         schedule_values = (
             units,
@@ -287,7 +269,7 @@ class SwitchbackWarehouseSource:
             metric, expected_keys, observed, measure_columns, ratio_columns, schedule_values
         )
         return self._reduce_period_summaries(
-            metric, sequence, assignment, summaries, spec, (unit, cycle, period)
+            metric, sequence, assignment, summaries, spec, (unit, cycle, period), design_metadata
         )
 
     def _aggregate_periods(
@@ -494,23 +476,10 @@ class SwitchbackWarehouseSource:
         summaries: _RetainedPeriodSummaries,
         spec: MetricSpec,
         keys: tuple[str, str, str],
+        metadata: dict[str, Any],
     ) -> Any:
         if spec.type == "ratio":
             assert spec.denominator is not None
-            assert self._diagnostics is not None
-            metadata = self._diagnostics.model_dump(
-                exclude={
-                    "schedule_complete",
-                    "washout_rows",
-                    "observation_rows",
-                    "retained_rows",
-                    "integrity_failures",
-                }
-            )
-            metadata.update(
-                control_group=summaries.control_group,
-                treatment_group=summaries.treatment_group,
-            )
             treated = (np.asarray(summaries.arms) == summaries.treatment_group).reshape(
                 len(summaries.units), len(summaries.cycles), summaries.periods_per_cycle
             )

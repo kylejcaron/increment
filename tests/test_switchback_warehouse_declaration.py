@@ -2198,3 +2198,114 @@ def test_complete_event_missingness_counts_only_recorded_null_steps(tmp_path):
         frame_reader.close()
         warehouse_reader.close()
         con.disconnect()
+
+
+def test_fixed_count_missing_response_matches_frame_route(tmp_path):
+    ibis = pytest.importorskip("ibis")
+    import polars as pl
+
+    from increment import MetricSpec, SwitchbackObservationSchedule, from_switchback_frame, run
+    from increment.semantics.assignment import FixedCountOrder
+    from increment.semantics.design import Randomized
+
+    units = ("a", "b")
+    assignment = SwitchbackAssignment(
+        sequence=FixedCountOrder(treated_periods=1, independence_unit="shared_block"),
+        periods_per_cycle=3,
+        window=SwitchbackWindow(washout_steps=0, observation_steps=1),
+    )
+    schedule_rows = [
+        (unit, cycle, period, "treatment" if period == cycle else "control")
+        for unit in units
+        for cycle in range(3)
+        for period in range(3)
+    ]
+    observations = [
+        {
+            "store": unit,
+            "cycle": cycle,
+            "period": period,
+            "step": 0,
+            "arm": arm,
+            "purchase": 10 + cycle + period + (unit == "b"),
+        }
+        for unit, cycle, period, arm in schedule_rows
+        if (unit, cycle, period) != ("a", 0, 0)
+    ]
+    frame_experiment, frame_reader = from_switchback_frame(
+        pl.DataFrame(observations),
+        unit="store",
+        cycle="cycle",
+        period="period",
+        step="step",
+        group="arm",
+        metrics=(MetricSpec(name="orders", value_column="purchase"),),
+        identification=Randomized(
+            control_group="control", allocation={"control": 2 / 3, "treatment": 1 / 3}
+        ),
+        assignment=assignment,
+        schedule=SwitchbackObservationSchedule(
+            assignments=pl.DataFrame(
+                [
+                    {"store": unit, "cycle": cycle, "period": period, "arm": arm}
+                    for unit, cycle, period, arm in schedule_rows
+                ]
+            ),
+            units=units,
+            cycles=3,
+        ),
+    )
+    con = ibis.duckdb.connect()
+    declaration = _switchback(
+        cycles=3,
+        assignment={
+            "periods_per_cycle": 3,
+            "sequence": {
+                "scheme": "fixed_count",
+                "treated_periods": 1,
+                "independence_unit": "shared_block",
+            },
+            "window": {"washout_steps": 0, "observation_steps": 1},
+        },
+        columns={
+            "unit": "store",
+            "cycle": "cycle",
+            "period": "period",
+            "step": "step",
+            "group": "arm",
+        },
+    )
+    warehouse_experiment, warehouse_reader = _bind(
+        tmp_path, con, declaration, allocation={"control": 2 / 3, "treatment": 1 / 3}
+    )
+    con.raw_sql("CREATE SCHEMA analytics")
+    con.raw_sql("CREATE TABLE analytics.roster (store VARCHAR)")
+    con.raw_sql("INSERT INTO analytics.roster VALUES ('a'), ('b')")
+    con.raw_sql(
+        "CREATE TABLE analytics.assignments "
+        "(store VARCHAR, cycle INTEGER, period INTEGER, arm VARCHAR)"
+    )
+    assignment_values = ", ".join(
+        f"('{unit}', {cycle}, {period}, '{arm}')" for unit, cycle, period, arm in schedule_rows
+    )
+    con.raw_sql(f"INSERT INTO analytics.assignments VALUES {assignment_values}")
+    con.raw_sql(
+        "CREATE TABLE analytics.absent_outcomes "
+        "(store VARCHAR, cycle INTEGER, period INTEGER, step INTEGER, purchase BIGINT)"
+    )
+    observation_values = ", ".join(
+        f"('{row['store']}', {row['cycle']}, {row['period']}, 0, {row['purchase']})"
+        for row in observations
+    )
+    con.raw_sql(f"INSERT INTO analytics.absent_outcomes VALUES {observation_values}")
+    try:
+        frame_result = run(frame_experiment, frame_reader)
+        warehouse_result = run(warehouse_experiment, warehouse_reader)
+        frame_status, _ = frame_result.cells[0].components["sampling"]
+        warehouse_status, _ = warehouse_result.cells[0].components["sampling"]
+        assert warehouse_status.code == frame_status.code
+        assert warehouse_status.context == frame_status.context
+    finally:
+        frame_reader.close()
+        warehouse_reader.close()
+        con.disconnect()
