@@ -10,9 +10,10 @@ import warnings
 from collections.abc import Iterable
 from functools import cache
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import polars as pl
+import pytest
 
 from increment import from_frame, from_moments, run
 from increment._literals import PreferredDirection
@@ -150,3 +151,20 @@ def sampling_fields(row: LiftEstimate) -> dict[str, object]:
             if name.startswith("posterior_") or name in {"prior_spec", "source_snapshot_id"}
         },
     )
+
+
+def overflow_checked_integration(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make every error-checked integral of the learned posterior raise OverflowError, as an
+    unresolvable integration does; its unchecked quantile search still runs."""
+    from increment.estimation import _historical_relative
+
+    ratio = _historical_relative._Density.ratio
+
+    def overflow(
+        density: Any, lower: float, upper: float, power: int, *, checked: bool = True
+    ) -> Any:
+        if checked:
+            raise OverflowError("forced integration overflow")
+        return ratio(density, lower, upper, power, checked=checked)
+
+    monkeypatch.setattr(_historical_relative._Density, "ratio", overflow)

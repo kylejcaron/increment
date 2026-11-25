@@ -3343,13 +3343,13 @@ def test_unavailable_learned_posterior_reasons_survive_json_and_arrow(
 ) -> None:
     """A known omission, unverifiable coverage and unresolved integration each keep the
     sampling result, a null posterior and their exact reason after JSON and Arrow."""
-    from increment.estimation import _historical_relative
     from increment.result_envelope import ResultCell
     from tests._learned_prior import (
         frame_report,
         learned_prior,
         moments_report,
         outcome_frame,
+        overflow_checked_integration,
         value_metrics,
     )
 
@@ -3358,11 +3358,7 @@ def test_unavailable_learned_posterior_reasons_survive_json_and_arrow(
         frame_report(outcome_frame(treatment_missing=20), metrics)["value"],
         moments_report(tmp_path, outcome_frame(), metrics)["value"],
     ]
-
-    def overflow(*_args: object, **_kwargs: object) -> float:
-        raise OverflowError("forced integration overflow")
-
-    monkeypatch.setattr(_historical_relative._Density, "ratio", overflow)
+    overflow_checked_integration(monkeypatch)
     rows.append(frame_report(outcome_frame(), metrics)["value"])
     assert [row.posterior_reason_code for row in rows] == [
         "readout.learned_prior.coverage_incomplete",

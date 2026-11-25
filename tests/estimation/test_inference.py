@@ -2219,21 +2219,17 @@ def test_arithmetic_failure_in_a_learned_posterior_keeps_the_sampling_row(
 ) -> None:
     """A learned posterior whose integration raises ArithmeticError on a coverage-complete
     row leaves the sampling result intact and reports a coded numerical reason."""
-    from increment.estimation import _historical_relative
     from tests._learned_prior import (
         frame_report,
         learned_prior,
         outcome_frame,
+        overflow_checked_integration,
         sampling_fields,
         value_metrics,
     )
 
     plain = frame_report(outcome_frame(), value_metrics(None))["value"]
-
-    def overflow(*_args: object, **_kwargs: object) -> float:
-        raise OverflowError("forced integration overflow")
-
-    monkeypatch.setattr(_historical_relative._Density, "ratio", overflow)
+    overflow_checked_integration(monkeypatch)
     row = frame_report(outcome_frame(), value_metrics(learned_prior(family)))["value"]
     assert sampling_fields(row) == sampling_fields(plain)
     assert (row.posterior_available, row.posterior_estimate, row.posterior_reason_code) == (
