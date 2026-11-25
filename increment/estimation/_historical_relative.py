@@ -127,6 +127,8 @@ _EFFECT_CUTOFF = 50.0
 _EFFECT_REACH = 14.0
 # Allowance, in log units, for a dropped panel's density between its checked nodes.
 _DROPPED_MARGIN = 4.0
+# Largest temporary array in the history likelihood, in elements.
+_WORKSPACE = 1 << 20
 
 
 @cache
@@ -407,9 +409,12 @@ def _log_likelihood(
     if smooth.any():
         # The t4 density is smooth on the sampling scale: Gauss-Hermite in the error.
         nodes, log_weights = _hermite(level.hermite_order)
-        shifted = (distance[smooth][:, :, None] - se[smooth][:, None, None] * nodes) / (2 * tau)
-        shrink = 1 / (1 + shifted * shifted)
-        density = (shrink * shrink * np.sqrt(shrink)) @ np.exp(log_weights)
+        rows, scales = distance[smooth], se[smooth][:, None, None] * nodes
+        density = np.empty(rows.shape)
+        for block in _blocks(rows.shape, len(nodes)):
+            shifted = (rows[:, block, None] - scales) / (2 * tau)
+            shrink = 1 / (1 + shifted * shifted)
+            density[:, block] = (shrink * shrink * np.sqrt(shrink)) @ np.exp(log_weights)
         result[smooth] = np.log(density) + _LOG_T4 - math.log(tau)
     sharp = ~smooth
     if sharp.any():
@@ -417,10 +422,13 @@ def _log_likelihood(
         variance = se[sharp][:, None] ** 2 + np.exp(2 * math.log(tau) - v)
         base = log_weights - 0.5 * np.log(2 * math.pi * variance)
         anchor = base.max(axis=1)
+        scaled_weights = np.exp(base - anchor[:, None])
         squared = distance[sharp] ** 2
-        with np.errstate(under="ignore"):
-            terms = np.exp(squared[:, :, None] * (-0.5 / variance)[:, None, :])
-            total = np.einsum("kij,kj->ki", terms, np.exp(base - anchor[:, None]))
+        total = np.empty(squared.shape)
+        for block in _blocks(squared.shape, v.shape[1]):
+            with np.errstate(under="ignore"):
+                terms = np.exp(squared[:, block, None] * (-0.5 / variance)[:, None, :])
+                total[:, block] = np.einsum("kij,kj->ki", terms, scaled_weights)
         with np.errstate(divide="ignore"):
             values = np.log(total) + anchor[:, None]
         # Distances so large that every term underflows are summed in log space.
@@ -432,6 +440,12 @@ def _log_likelihood(
             )
         result[sharp] = values
     return result
+
+
+def _blocks(shape: tuple[int, ...], nodes: int) -> list[slice]:
+    """Column blocks that keep a rows x columns x nodes workspace bounded."""
+    width = max(1, _WORKSPACE // (shape[0] * nodes))
+    return [slice(start, start + width) for start in range(0, shape[1], width)]
 
 
 class _Location:
