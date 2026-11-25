@@ -5925,7 +5925,7 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
         validate_relational_capture = (
             artifact_query_ports().sequential_capture.validate_relational_capture
         )
-        from increment.sequential_state import sequential_refuse
+        from increment.sequential_state import resolve_capture_parent, sequential_refuse
 
         recipe_id = artifact_context(
             self._defs,
@@ -5936,7 +5936,7 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
             if isinstance(self.context.design, Encouragement)
             else None,
         ).sha256
-        previous = previous if previous is not None else getattr(self, "_sequential_snapshot", None)
+        previous = resolve_capture_parent(previous, getattr(self, "_sequential_snapshot", None))
         covariate = self._experiment.n_pre_periods > 0
         registration, _ = validate_relational_capture(
             self, finalized=finalized, as_of=as_of, previous=previous, covariate=covariate

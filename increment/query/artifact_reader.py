@@ -2150,9 +2150,13 @@ class ArtifactMomentSource(SequentialSourceMixin):
             capture_relations,
             validate_relational_capture,
         )
-        from increment.sequential_state import model_adjustment, sequential_refuse
+        from increment.sequential_state import (
+            model_adjustment,
+            resolve_capture_parent,
+            sequential_refuse,
+        )
 
-        previous = previous if previous is not None else getattr(self, "_sequential_snapshot", None)
+        previous = resolve_capture_parent(previous, getattr(self, "_sequential_snapshot", None))
         # A registered adjustment reads the metric's published cuped_preperiod
         # extension, the same per-unit total fixed-horizon CUPED reads here.
         declared = getattr(self.context.plan.inference, "registration", None)

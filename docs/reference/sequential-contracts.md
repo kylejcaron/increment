@@ -191,6 +191,13 @@ Raw-record producers may use `capture_sequential_snapshot(..., previous=parent,
 append=True)` for **new units only**. Full-prefix capture verifies every old
 record and reuses the parent's exact sufficient state.
 
+An explicit `previous=` on a mutable capture restores a genuine earlier checkpoint
+or links it, and linking keeps any freeze already declared. Once the reader's live
+snapshot holds a freeze, a parent that does not continue that freeze -- one captured
+before it, or one that rewinds the live prefix -- is refused with
+`sequential.continuation.rewrite`, and the live snapshot is unchanged. Live
+replacement of a committed stop is refused rather than restored.
+
 Native capture and artifact publication pin assignment, outcomes, uptake,
 property streams, freshness and coverage in one backend execution. Reductions
 use those pinned inputs. Cluster identity is checked on raw admitted assignments;

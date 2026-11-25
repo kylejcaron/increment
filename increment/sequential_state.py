@@ -879,6 +879,18 @@ class SequentialSnapshot(_State):
             )
 
 
+def resolve_capture_parent(previous, live):
+    """The parent a capture continues. Without an explicit parent it is the live
+    snapshot. An explicit parent that differs from a live snapshot carrying a
+    freeze must continue that freeze; an older or disconnected parent would drop
+    it, so it is refused. Restoring a genuine checkpoint keeps working."""
+    if previous is None:
+        return live
+    if live is not None and previous is not live and live.frozen:
+        previous.verify_parent(live)
+    return previous
+
+
 def _retained_expectation(registration):
     """Roster keys and declared laws every retained state tuple must still match."""
     return _state_keys(registration), {m.metric: m.law for m in registration.models}
