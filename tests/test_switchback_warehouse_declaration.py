@@ -692,16 +692,32 @@ def test_live_switchback_refuses_before_capture_with_preflight_context(tmp_path,
             run(experiment, reader, coherence="live")
         assert raised.value.code == expected.code == "source.switchback.capture_required"
         assert raised.value.context == expected.context
+        from increment._evidence_scopes import switchback_scope_provider
+        from increment._evidence_types import EvidenceScope
+        from increment.kernel.context import EvidenceExecutionContext
+
+        live_snapshot = EvidenceExecutionContext(
+            provider=switchback_scope_provider(source),
+            scope=EvidenceScope(
+                grain="total",
+                population="assigned",
+                metrics=source.context.metrics,
+                snapshot=True,
+            ),
+            run_id="live-switchback-snapshot-test",
+            coherence="live",
+        )
+        with pytest.raises(CodedError) as open_refusal:
+            with live_snapshot.evidence_scope():
+                run(experiment, reader, execution_context=live_snapshot, coherence="live")
+        assert open_refusal.value.code == expected.code
+        assert open_refusal.value.context == expected.context
         recovery = str(expected.context["recovery"])
         assert "TEMP privilege" in recovery
         assert "from_switchback_frame" in recovery
         assert "consistent extract" in recovery
-        from increment._evidence_scopes import (
-            switchback_scope_provider,
-            validate_switchback_requests,
-        )
-        from increment._evidence_types import ContrastStatsRequest, EvidenceScope
-        from increment.kernel.context import EvidenceExecutionContext
+        from increment._evidence_scopes import validate_switchback_requests
+        from increment._evidence_types import ContrastStatsRequest
 
         borrowed = EvidenceExecutionContext(
             provider=switchback_scope_provider(source),
