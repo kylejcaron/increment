@@ -138,7 +138,7 @@ def test_shared_relation_resolver_handles_two_and_three_part_locators():
     con.raw_sql("CREATE TABLE catalog.analytics.three_part (value INTEGER)")
     con.raw_sql("INSERT INTO catalog.analytics.three_part VALUES (3)")
 
-    from increment.query.fact_resolution import resolve_relation_table
+    from increment.query._relation_resolver import resolve_relation_table
 
     two_part = resolve_relation_table(con, RelationLocator(schema="analytics", name="two_part"))
     three_part = resolve_relation_table(
