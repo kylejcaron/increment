@@ -1661,3 +1661,81 @@ def test_unavailable_reasons_stay_identifiable_across_methods_and_populations(tm
     (unavailable,) = (line for line in readout.splitlines() if line.startswith("Unavailable "))
     assert code in unavailable
     assert "method=region_adjusted" in unavailable
+
+
+def _two_day_panel_views_run():
+    import datetime as dt
+
+    from increment import run
+
+    # Each unit appears on both days, so cumulative values sum the two days per unit.
+    day_one = dt.date(2026, 2, 1)
+    day_two = dt.date(2026, 2, 2)
+    arms = {
+        day_one: {"control": [3, 4, 5], "treatment": [6, 8, 10]},
+        day_two: {"control": [3, 4, 5], "treatment": [1.5, 2, 2.5]},
+    }
+    rows = [
+        {
+            "user_id": f"{arm[0]}{i}",
+            "variant": arm,
+            "day": day,
+            "exposed": day_one,
+            "revenue": float(value),
+        }
+        for day, by_arm in arms.items()
+        for arm, values in by_arm.items()
+        for i, value in enumerate(values)
+    ]
+    exp, reader = from_frame(
+        pd.DataFrame(rows),
+        shape="panel",
+        unit="user_id",
+        group="variant",
+        date="day",
+        exposure_date="exposed",
+        design=Randomized(
+            control_group="control",
+            allocation={"control": 0.5, "treatment": 0.5},
+            allocation_scheme="independent",
+        ),
+        metrics=[MetricSpec(name="revenue")],
+        plan=AnalysisPlan(primary="revenue"),
+    )
+    return exp, reader, run
+
+
+def test_daily_and_as_of_effects_on_one_date_name_their_views():
+    from increment import render
+    from increment.result_envelope import AnalysisEnvelope
+
+    exp, reader, run = _two_day_panel_views_run()
+    with reader:
+        result = run(
+            exp.with_views(View.daily(), View(view="asof", grain="asof")),
+            reader,
+        )
+    restored = AnalysisEnvelope.from_payload(json.loads(json.dumps(result.envelope.to_payload())))
+
+    for audience_text in (render(result, "brief"), render(restored, "brief")):
+        day_two = [
+            line
+            for line in audience_text.splitlines()
+            if "date=2026-02-02" in line and "effect=" in line
+        ]
+        # Daily: treatment mean 2 against control mean 4 is -50%.
+        (daily,) = [line for line in day_two if "effect=-50%" in line]
+        # As-of: per-unit sums over both days give 10 against 8, which is +25%.
+        (as_of,) = [line for line in day_two if "effect=25%" in line]
+        assert "view=daily" in daily
+        assert "view=as-of" in as_of
+
+
+def test_single_view_brief_omits_view_qualifiers():
+    from increment import render
+
+    exp, reader, run = _two_day_panel_views_run()
+    with reader:
+        result = run(exp.with_views(View.daily()), reader)
+
+    assert "view=" not in render(result, "brief")
