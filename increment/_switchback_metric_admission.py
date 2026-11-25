@@ -56,6 +56,23 @@ def validate_switchback_metric_admission(
 
     forecasts: dict[str, str] = {}
     for metric in metrics:
+        measures = (metric.numerator, metric.denominator) if metric.type == "ratio" else (metric,)
+        for measure in measures:
+            if getattr(measure, "filters", ()):
+                refuse_switchback_metric(
+                    message=f"switchback metric {metric.name!r} declares measure filters that switchback aggregation does not apply",
+                    metric=metric.name,
+                    field="filters",
+                    reason="unsupported_measure",
+                )
+            aggregation = getattr(measure, "aggregation", None)
+            if aggregation is not None and aggregation != "sum":
+                refuse_switchback_metric(
+                    message=f"switchback metric {metric.name!r} declares aggregation={aggregation!r}, which switchback aggregation does not reproduce",
+                    metric=metric.name,
+                    field="aggregation",
+                    reason="unsupported_measure",
+                )
         if getattr(metric, "winsorization", None) is not None:
             refuse_switchback_metric(
                 message=f"switchback metric {metric.name!r} declares winsorization, which switchback aggregation does not apply",

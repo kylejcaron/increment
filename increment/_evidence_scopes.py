@@ -453,6 +453,8 @@ class _SwitchbackScopedSource(_OwnedLoaderAdapter):
         self.validate_requests((request,))
         if self._pinned is not None and metric.name in self._pinned:
             return self._pinned[metric.name]
+        if is_warehouse_switchback_capture(self.source):
+            return self.source.contrast_stats_for_relations(metric, self.resolve_relations())
         return acquire_contrast_stats(self.source, request)
 
 

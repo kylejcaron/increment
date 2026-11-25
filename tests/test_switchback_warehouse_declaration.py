@@ -256,7 +256,40 @@ def test_window_days_metric_refuses_before_outcome_read(tmp_path):
     with pytest.raises(CodedError) as raised:
         _load(path, con)
     assert raised.value.code == "source.frame.switchback.metric"
-    con.disconnect()
+
+
+@pytest.mark.parametrize(
+    ("part", "field", "value"),
+    [
+        ("numerator", "aggregation", "avg_event"),
+        ("denominator", "filters", [{"property": "region", "op": "equals", "values": ["west"]}]),
+    ],
+    ids=("unsupported-aggregation", "measure-filters"),
+)
+def test_unsupported_measure_semantics_refuse_before_observation_read(tmp_path, part, field, value):
+    ibis = pytest.importorskip("ibis")
+    con = ibis.duckdb.connect()
+    definitions: Any = _definitions()
+    definitions["metrics"][0] = {
+        "type": "ratio",
+        "name": "orders",
+        "entity": "store_id",
+        "numerator": {"fact": "purchase", "aggregation": "sum"},
+        "denominator": {"fact": "session", "aggregation": "sum"},
+    }
+    definitions["metrics"][0][part][field] = value
+    import yaml
+
+    path = tmp_path / "definitions.yaml"
+    path.write_text(yaml.safe_dump(definitions), encoding="utf-8")
+    try:
+        with pytest.raises(CodedError) as raised:
+            _load(path, con)
+        assert raised.value.code == "source.frame.switchback.metric"
+        assert raised.value.context["metric"] == "orders"
+        assert raised.value.context["reason"] == "unsupported_measure"
+    finally:
+        con.disconnect()
 
 
 def test_switchback_design_records_cycles_and_complete_event_metrics(tmp_path):
@@ -322,7 +355,7 @@ def test_warehouse_planning_baseline_refuses_without_reading(tmp_path):
         con.disconnect()
 
 
-def test_run_refuses_unavailable_switchback_contrast_after_capture(tmp_path):
+def test_run_refuses_switchback_missing_schedule_columns_after_capture(tmp_path):
     ibis = pytest.importorskip("ibis")
     con = ibis.duckdb.connect()
     assignment = {
@@ -343,7 +376,12 @@ def test_run_refuses_unavailable_switchback_contrast_after_capture(tmp_path):
         before_tables = set(con.list_tables())
         with pytest.raises(CodedError) as raised:
             run(experiment, reader)
-        assert raised.value.code == "evidence.operation_unavailable"
+        assert raised.value.code == "source.frame.switchback.columns"
+        assert {key: raised.value.context[key] for key in ("field", "missing", "reason")} == {
+            "field": "schedule",
+            "missing": ("cycle", "period", "group"),
+            "reason": "missing_columns",
+        }
         assert set(con.list_tables()) == before_tables
     finally:
         reader.close()
@@ -520,6 +558,160 @@ def test_default_switchback_capture_reports_missing_temp_privilege(tmp_path, mon
         assert con.to_pyarrow(
             con.sql("SELECT value FROM analytics.absent_outcomes")
         ).to_pylist() == [{"value": 1}]
+    finally:
+        reader.close()
+        con.disconnect()
+
+
+def test_warehouse_switchback_runs_from_pinned_period_observations(tmp_path):
+    ibis = pytest.importorskip("ibis")
+    con = ibis.duckdb.connect()
+    declaration = _switchback(
+        assignment={
+            "sequence": {"scheme": "shared_schedule", "probability_ct": 0.5},
+            "window": {"washout_steps": 0, "observation_steps": 1},
+        },
+        columns={
+            "unit": "store",
+            "cycle": "cycle",
+            "period": "period",
+            "step": "step",
+            "group": "arm",
+        },
+    )
+    experiment, reader = _bind(tmp_path, con, declaration)
+    con.raw_sql("CREATE SCHEMA analytics")
+    con.raw_sql("CREATE TABLE analytics.roster (store VARCHAR)")
+    con.raw_sql("INSERT INTO analytics.roster VALUES ('a'), ('b')")
+    con.raw_sql(
+        "CREATE TABLE analytics.assignments (store VARCHAR, cycle INTEGER, period INTEGER, arm VARCHAR)"
+    )
+    con.raw_sql(
+        "INSERT INTO analytics.assignments VALUES "
+        "('a', 0, 0, 'control'), ('a', 0, 1, 'treatment'), "
+        "('a', 1, 0, 'treatment'), ('a', 1, 1, 'control'), "
+        "('b', 0, 0, 'control'), ('b', 0, 1, 'treatment'), "
+        "('b', 1, 0, 'treatment'), ('b', 1, 1, 'control')"
+    )
+    con.raw_sql(
+        "CREATE TABLE analytics.absent_outcomes (store VARCHAR, cycle INTEGER, period INTEGER, step INTEGER, purchase BIGINT)"
+    )
+    con.raw_sql(
+        "INSERT INTO analytics.absent_outcomes VALUES "
+        "('a', 0, 0, 0, 0), ('a', 0, 1, 0, 4), ('a', 1, 0, 0, 4), ('a', 1, 1, 0, 0), "
+        "('b', 0, 0, 0, 0), ('b', 0, 1, 0, 6), ('b', 1, 0, 0, 6), ('b', 1, 1, 0, 0)"
+    )
+    try:
+        import polars as pl
+
+        from increment import run
+
+        result = run(experiment, reader)
+
+        from increment import MetricSpec, from_switchback_frame
+        from increment.semantics.assignment import (
+            SharedScheduleOrder,
+            SwitchbackAssignment,
+            SwitchbackWindow,
+        )
+        from increment.semantics.design import Randomized
+
+        frame_rows = [
+            {
+                "store": store,
+                "cycle": cycle,
+                "period": period,
+                "step": 0,
+                "arm": ("control", "treatment")[period]
+                if cycle == 0
+                else ("treatment", "control")[period],
+                "purchase": (
+                    (4 if store == "a" else 6)
+                    if (
+                        ("control", "treatment")[period]
+                        if cycle == 0
+                        else ("treatment", "control")[period]
+                    )
+                    == "treatment"
+                    else 0
+                ),
+            }
+            for store in ("a", "b")
+            for cycle in range(2)
+            for period in range(2)
+        ]
+        frame_experiment, frame_reader = from_switchback_frame(
+            pl.DataFrame(frame_rows),
+            unit="store",
+            cycle="cycle",
+            period="period",
+            step="step",
+            group="arm",
+            metrics=(MetricSpec(name="orders", type="mean", value_column="purchase"),),
+            identification=Randomized(
+                control_group="control", allocation={"control": 0.5, "treatment": 0.5}
+            ),
+            assignment=SwitchbackAssignment(
+                sequence=SharedScheduleOrder(probability_ct=0.5),
+                window=SwitchbackWindow(washout_steps=0, observation_steps=1),
+            ),
+        )
+        frame_result = run(frame_experiment, frame_reader)
+        frame_summary = frame_result.cells[0].summary
+        result_summary = result.cells[0].summary
+        assert frame_summary is not None and result_summary is not None
+        assert result_summary.point == frame_summary.point
+        frame_reader.close()
+        assert result_summary.point == pytest.approx(5.0)
+    finally:
+        reader.close()
+        con.disconnect()
+
+
+def test_missing_final_assignment_cycle_refuses_before_empty_observations(tmp_path):
+    ibis = pytest.importorskip("ibis")
+    con = ibis.duckdb.connect()
+    declaration = _switchback(
+        assignment={
+            "sequence": {"scheme": "shared_schedule", "probability_ct": 0.5},
+            "window": {"washout_steps": 1, "observation_steps": 2},
+        },
+        columns={
+            "unit": "store",
+            "cycle": "cycle",
+            "period": "period",
+            "step": "step",
+            "group": "arm",
+        },
+    )
+    experiment, reader = _bind(tmp_path, con, declaration)
+    con.raw_sql("CREATE SCHEMA analytics")
+    con.raw_sql("CREATE TABLE analytics.roster (store VARCHAR)")
+    con.raw_sql("INSERT INTO analytics.roster VALUES ('a'), ('b')")
+    con.raw_sql(
+        "CREATE TABLE analytics.assignments (store VARCHAR, cycle INTEGER, period INTEGER, arm VARCHAR)"
+    )
+    con.raw_sql(
+        "INSERT INTO analytics.assignments VALUES "
+        "('a', 0, 0, 'control'), ('a', 0, 1, 'treatment'), "
+        "('b', 0, 0, 'control'), ('b', 0, 1, 'treatment')"
+    )
+    con.raw_sql(
+        "CREATE TABLE analytics.absent_outcomes "
+        "(store VARCHAR, cycle INTEGER, period INTEGER, step INTEGER, purchase BIGINT)"
+    )
+    try:
+        from increment import run
+
+        with pytest.raises(CodedError) as raised:
+            run(experiment, reader)
+        assert raised.value.code == "source.frame.switchback.assignment_unrecorded"
+        assert raised.value.context == {
+            "unit": "a",
+            "cycle": 1,
+            "period": 0,
+            "missing_cells": 4,
+        }
     finally:
         reader.close()
         con.disconnect()

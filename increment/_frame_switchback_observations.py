@@ -18,6 +18,7 @@ from increment._frame_validation import (
     require_eager_frame,
 )
 from increment._study import SwitchbackObservationDesign
+from increment._switchback_refusals import SWITCHBACK_ASSIGNMENT_UNRECORDED
 from increment.errors import CapabilityError, InvalidRequestError, RefusalSpec, refuse
 
 if TYPE_CHECKING:
@@ -32,15 +33,7 @@ _INVALID_DESIGN = RefusalSpec(
     InvalidRequestError,
     template="Invalid switchback observation schedule: {reason} ({field}).",
 )
-_ASSIGNMENT_UNRECORDED = RefusalSpec(
-    "source.frame.switchback.assignment_unrecorded",
-    InvalidRequestError,
-    template=(
-        "No assigned arm was recorded for unit {unit!r}, cycle {cycle}, period {period}. "
-        "Supply the assignment log for the complete roster and cycle horizon."
-    ),
-    keys=frozenset({"missing_cells"}),
-)
+_ASSIGNMENT_UNRECORDED = SWITCHBACK_ASSIGNMENT_UNRECORDED
 _UNOBSERVED_CODE: Final = "source.frame.switchback.response_unobserved"
 _RESPONSE_UNOBSERVED = RefusalSpec(
     _UNOBSERVED_CODE,

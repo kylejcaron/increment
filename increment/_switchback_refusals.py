@@ -14,6 +14,15 @@ def _render_message(*, message: str, **_: Any) -> str:
 SWITCHBACK_ASSIGNMENT = RefusalSpec(
     "source.frame.switchback.assignment", InvalidRequestError, _render_message
 )
+SWITCHBACK_ASSIGNMENT_UNRECORDED = RefusalSpec(
+    "source.frame.switchback.assignment_unrecorded",
+    InvalidRequestError,
+    template=(
+        "No assigned arm was recorded for unit {unit!r}, cycle {cycle}, period {period}. "
+        "Supply the assignment log for the complete roster and cycle horizon."
+    ),
+    keys=frozenset({"missing_cells"}),
+)
 SWITCHBACK_METRIC = RefusalSpec("source.frame.switchback.metric", CapabilityError, _render_message)
 SWITCHBACK_COLUMNS = RefusalSpec(
     "source.frame.switchback.columns", InvalidRequestError, _render_message

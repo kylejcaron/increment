@@ -1164,7 +1164,8 @@ depends_on = [
 path = "increment._frame_switchback_observations"
 layer = "core"
 depends_on = [
-  "increment._frame_validation", "increment._study", "increment.errors",
+  "increment._frame_validation", "increment._study", "increment._switchback_refusals",
+  "increment.errors",
 ]
 
 [[modules]]
@@ -1262,10 +1263,15 @@ path = "increment.query.switchback_source"
 layer = "core"
 depends_on = [
   "increment._evidence_refusals",
+  "increment._metric_specs",
   "increment._source_types",
+  "increment._switchback_refusals",
+  "increment._assignment_refusals",
   "increment.errors",
+  "increment.estimation.contrast",
   "increment.semantics",
   "increment.query._relation_resolver",
+  "increment.switchback",
 ]
 
 
