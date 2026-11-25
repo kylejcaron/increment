@@ -405,8 +405,7 @@ def _switchback_scope_source(source: object, scope: EvidenceScope) -> Iterator[A
     pinned: dict[str, Any] | None = None
     relations: tuple[Any, Any, Any] | None = None
     if is_warehouse_switchback_capture(source):
-        pinned_session, relations = cast(Any, source).pin_sources()
-        pinned = {}
+        pinned_session, relations = cast(Any, source).pin_sources(scope.metrics)
     elif scope.snapshot and is_builtin_source(source):
         pinned = {
             metric.name: acquire_contrast_stats(source, ContrastStatsRequest(metric))

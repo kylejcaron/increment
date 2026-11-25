@@ -462,6 +462,95 @@ def test_switchback_capture_pins_all_relations_across_connections(tmp_path):
         assert set(con.list_tables()) == after_normal_exit
     finally:
         other.disconnect()
+
+
+def test_switchback_capture_projects_role_and_required_fact_columns(tmp_path):
+    ibis = pytest.importorskip("ibis")
+    from increment._evidence_scopes import _switchback_scope_source
+    from increment._evidence_types import EvidenceScope
+
+    con = ibis.duckdb.connect()
+    experiment, reader = _bind(
+        tmp_path,
+        con,
+        _switchback(
+            columns={
+                "unit": "unit",
+                "cycle": "cycle",
+                "period": "period",
+                "step": "step",
+                "group": "arm",
+            }
+        ),
+    )
+    con.raw_sql("CREATE SCHEMA analytics")
+    con.raw_sql("CREATE TABLE analytics.roster (unit VARCHAR, unrelated BIGINT)")
+    con.raw_sql(
+        "CREATE TABLE analytics.assignments "
+        "(unit VARCHAR, cycle INTEGER, period INTEGER, arm VARCHAR, extra BIGINT)"
+    )
+    con.raw_sql(
+        "CREATE TABLE analytics.absent_outcomes "
+        "(unit VARCHAR, cycle INTEGER, period INTEGER, step INTEGER, purchase BIGINT, extra BIGINT)"
+    )
+    con.raw_sql("INSERT INTO analytics.roster VALUES ('a', 9)")
+    con.raw_sql("INSERT INTO analytics.assignments VALUES ('a', 0, 0, 'control', 9)")
+    con.raw_sql("INSERT INTO analytics.absent_outcomes VALUES ('a', 0, 0, 0, 3, 9)")
+    scope = EvidenceScope(
+        grain="total", snapshot=True, metrics=tuple(reader._source.context.metrics)
+    )
+    try:
+        with _switchback_scope_source(reader._source, scope) as captured:
+            roster, schedule, observations = captured.resolve_relations()
+            assert set(roster.columns) == {"unit"}
+            assert set(schedule.columns) == {"unit", "cycle", "period", "arm"}
+            assert set(observations.columns) == {"unit", "cycle", "period", "step", "purchase"}
+    finally:
+        reader.close()
+        con.disconnect()
+
+
+def test_switchback_capture_refuses_missing_metric_fact_column(tmp_path):
+    ibis = pytest.importorskip("ibis")
+    from increment._evidence_scopes import _switchback_scope_source
+    from increment._evidence_types import EvidenceScope
+
+    con = ibis.duckdb.connect()
+    _, reader = _bind(
+        tmp_path,
+        con,
+        _switchback(
+            columns={
+                "unit": "unit",
+                "cycle": "cycle",
+                "period": "period",
+                "step": "step",
+                "group": "arm",
+            }
+        ),
+    )
+    con.raw_sql("CREATE SCHEMA analytics")
+    con.raw_sql("CREATE TABLE analytics.roster (unit VARCHAR)")
+    con.raw_sql(
+        "CREATE TABLE analytics.assignments "
+        "(unit VARCHAR, cycle INTEGER, period INTEGER, arm VARCHAR)"
+    )
+    con.raw_sql(
+        "CREATE TABLE analytics.absent_outcomes "
+        "(unit VARCHAR, cycle INTEGER, period INTEGER, step INTEGER, extra BIGINT)"
+    )
+    scope = EvidenceScope(
+        grain="total", snapshot=True, metrics=tuple(reader._source.context.metrics)
+    )
+    try:
+        with pytest.raises(CodedError) as raised:
+            with _switchback_scope_source(reader._source, scope):
+                pytest.fail("capture should reject a missing metric fact")
+        assert raised.value.code == "source.frame.switchback.columns"
+        assert raised.value.context["field"] == "observations"
+        assert raised.value.context["missing"] == ("purchase",)
+        assert raised.value.context["reason"] == "missing_columns"
+    finally:
         reader.close()
         con.disconnect()
 
@@ -550,14 +639,33 @@ def test_default_switchback_capture_reports_missing_temp_privilege(tmp_path, mon
         "window": {"washout_steps": 0, "observation_steps": 1},
     }
     con = ibis.duckdb.connect()
-    experiment, reader = _bind(tmp_path, con, _switchback(assignment=assignment))
+    experiment, reader = _bind(
+        tmp_path,
+        con,
+        _switchback(
+            assignment=assignment,
+            columns={
+                "unit": "unit",
+                "cycle": "cycle",
+                "period": "period",
+                "step": "step",
+                "group": "arm",
+            },
+        ),
+    )
     con.raw_sql("CREATE SCHEMA analytics")
     con.raw_sql("CREATE TABLE analytics.roster (unit VARCHAR)")
     con.raw_sql("INSERT INTO analytics.roster VALUES ('a')")
-    con.raw_sql("CREATE TABLE analytics.assignments (unit VARCHAR, arm VARCHAR)")
-    con.raw_sql("INSERT INTO analytics.assignments VALUES ('a', 'control')")
-    con.raw_sql("CREATE TABLE analytics.absent_outcomes (unit VARCHAR, value BIGINT)")
-    con.raw_sql("INSERT INTO analytics.absent_outcomes VALUES ('a', 1)")
+    con.raw_sql(
+        "CREATE TABLE analytics.assignments "
+        "(unit VARCHAR, cycle INTEGER, period INTEGER, arm VARCHAR)"
+    )
+    con.raw_sql("INSERT INTO analytics.assignments VALUES ('a', 0, 0, 'control')")
+    con.raw_sql(
+        "CREATE TABLE analytics.absent_outcomes "
+        "(unit VARCHAR, cycle INTEGER, period INTEGER, step INTEGER, purchase BIGINT)"
+    )
+    con.raw_sql("INSERT INTO analytics.absent_outcomes VALUES ('a', 0, 0, 0, 1)")
     source = reader._source
 
     def deny_temp_privilege():
@@ -571,8 +679,8 @@ def test_default_switchback_capture_reports_missing_temp_privilege(tmp_path, mon
         assert raised.value.code == "query.session.snapshot.materialization_failed"
         assert set(con.list_tables()) == before_tables
         assert con.to_pyarrow(
-            con.sql("SELECT value FROM analytics.absent_outcomes")
-        ).to_pylist() == [{"value": 1}]
+            con.sql("SELECT purchase FROM analytics.absent_outcomes")
+        ).to_pylist() == [{"purchase": 1}]
     finally:
         reader.close()
         con.disconnect()

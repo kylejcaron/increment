@@ -790,12 +790,54 @@ class SwitchbackWarehouseSource:
             ),
         )
 
-    def pin_sources(self) -> tuple[Any, tuple[Any, Any, Any]]:
-        """Capture the declared switchback relations in one warehouse statement."""
+    def pin_sources(self, metrics: tuple[Metric, ...] = ()) -> tuple[Any, tuple[Any, Any, Any]]:
+        """Capture only the roles and outcome columns needed by this run."""
         relations = self.resolve_relations()
+        columns = self._declaration.columns
+        unit = "unit" if columns is None else columns.unit
+        cycle = "cycle" if columns is None else columns.cycle
+        period = "period" if columns is None else columns.period
+        step = "step" if columns is None else columns.step
+        group = "group" if columns is None else columns.group
+        if not metrics:
+            pinned = self._session.pin_sources(
+                (),
+                extra_relations=dict(zip(self._RELATION_KEYS, relations, strict=True)),
+            )
+            try:
+                return pinned, tuple(pinned.source_sql(key) for key in self._RELATION_KEYS)
+            except BaseException:
+                pinned.drop_materialized()
+                raise
+        role_columns = ((unit,), (unit, cycle, period, group), (unit, cycle, period, step))
+        fact_columns = tuple(
+            dict.fromkeys(
+                fact
+                for metric in metrics
+                for fact in (
+                    (metric.numerator.fact, metric.denominator.fact)
+                    if metric.type == "ratio"
+                    else (metric.fact,)
+                )
+            )
+        )
+        projected: list[Any] = []
+        relation_names = ("roster", "schedule", "observations")
+        for index, (relation, roles) in enumerate(zip(relations, role_columns, strict=True)):
+            required = roles + (fact_columns if index == 2 else ())
+            missing = tuple(name for name in required if name not in relation.columns)
+            if missing:
+                refuse(
+                    SWITCHBACK_COLUMNS,
+                    message=f"switchback {relation_names[index]} relation is missing columns {missing!r}",
+                    field=relation_names[index],
+                    missing=missing,
+                    reason="missing_columns",
+                )
+            projected.append(relation.select(*required))
         pinned = self._session.pin_sources(
             (),
-            extra_relations=dict(zip(self._RELATION_KEYS, relations, strict=True)),
+            extra_relations=dict(zip(self._RELATION_KEYS, projected, strict=True)),
         )
         try:
             return pinned, tuple(pinned.source_sql(key) for key in self._RELATION_KEYS)
