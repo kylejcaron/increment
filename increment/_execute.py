@@ -143,6 +143,7 @@ def _run_contrast(
     estimands: Sequence[str] | None,
     value_scale: Mapping[str, ValueScale] | None,
     *,
+    coherence: Literal["captured", "live"] = "captured",
     execution_context: EvidenceExecutionContext | None = None,
 ) -> ContrastResults:
     validate_contrast_request(
@@ -165,6 +166,7 @@ def _run_contrast(
     return ContrastEvidenceOperation().run(
         cast("ContrastSource", binding.source),
         request,
+        coherence=coherence,
         execution_context=execution_context,
     )
 
@@ -351,6 +353,7 @@ def run_whole_window(
             metrics,
             estimands,
             value_scale,
+            coherence=coherence,
             execution_context=_execution_context,
         )
         rows._default_backend = binding.input_backend

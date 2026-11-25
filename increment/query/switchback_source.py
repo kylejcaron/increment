@@ -12,7 +12,9 @@ from increment.semantics.models import SwitchbackDeclaration
 
 
 class SwitchbackWarehouseSource:
-    """Switchback relation owner; contrast acquisition is added by the warehouse reducer."""
+    """Switchback relation owner with a run-wide warehouse capture."""
+
+    _RELATION_KEYS = ("switchback:roster", "switchback:schedule", "switchback:observations")
 
     def __init__(self, session: Any, declaration: SwitchbackDeclaration, context: Any) -> None:
         self._session = session
@@ -37,6 +39,7 @@ class SwitchbackWarehouseSource:
             scalar=None,
             available_covariates=None,
             assignment_relation="none",
+            capture="snapshot",
         )
 
     def close(self) -> None:
@@ -46,12 +49,25 @@ class SwitchbackWarehouseSource:
         return self._declaration.model_dump(mode="json", by_alias=True)
 
     def resolve_relations(self) -> tuple[Any, Any, Any]:
-        """Resolve the three declared names through Ibis' identifier-aware table API."""
+        """Resolve the declared names through Ibis' identifier-aware table API."""
         return (
             resolve_relation_table(self._session.con, self._declaration.roster),
             resolve_relation_table(self._session.con, self._declaration.schedule),
             resolve_relation_table(self._session.con, self._declaration.observations),
         )
+
+    def pin_sources(self) -> tuple[Any, tuple[Any, Any, Any]]:
+        """Capture the declared switchback relations in one warehouse statement."""
+        relations = self.resolve_relations()
+        pinned = self._session.pin_sources(
+            (),
+            extra_relations=dict(zip(self._RELATION_KEYS, relations, strict=True)),
+        )
+        try:
+            return pinned, tuple(pinned.source_sql(key) for key in self._RELATION_KEYS)
+        except BaseException:
+            pinned.drop_materialized()
+            raise
 
     def contrast_stats(self, metric: Any) -> Any:
         refuse(

@@ -74,6 +74,7 @@ increment._evidence_dispatch -> increment.readouts._contrast_scope
 increment._evidence_refusals -> increment._assignment_refusals
 increment._evidence_refusals -> increment._evidence_types
 increment._evidence_refusals -> increment._source_types
+increment._evidence_scopes -> increment._source_types
 increment._evidence_types -> increment.errors
 increment._execute -> increment._evidence_refusals
 increment._execute -> increment._evidence_scopes
@@ -400,6 +401,7 @@ increment.kernel.experiment -> increment.semantics.models
 increment.kernel.resolver -> increment._analysis_config
 increment.kernel.resolver -> increment._evidence_refusals
 increment.kernel.resolver -> increment._evidence_types
+increment.kernel.resolver -> increment._source_types
 increment.kernel.resolver -> increment._runnability
 increment.kernel.resolver -> increment.declarations
 increment.kernel.resolver -> increment.estimators

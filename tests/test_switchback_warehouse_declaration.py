@@ -261,7 +261,7 @@ def test_warehouse_contrast_refuses_without_reading_outcomes():
     con.disconnect()
 
 
-def test_run_refuses_unavailable_switchback_contrast_before_read(tmp_path):
+def test_run_refuses_unavailable_switchback_contrast_after_capture(tmp_path):
     ibis = pytest.importorskip("ibis")
     con = ibis.duckdb.connect()
     assignment = {
@@ -269,14 +269,179 @@ def test_run_refuses_unavailable_switchback_contrast_before_read(tmp_path):
         "window": {"washout_steps": 0, "observation_steps": 1},
     }
     experiment, reader = _bind(tmp_path, con, _switchback(assignment=assignment))
+    con.raw_sql("CREATE SCHEMA analytics")
+    con.raw_sql("CREATE TABLE analytics.roster (unit VARCHAR)")
+    con.raw_sql("INSERT INTO analytics.roster VALUES ('a')")
+    con.raw_sql("CREATE TABLE analytics.assignments (unit VARCHAR, arm VARCHAR)")
+    con.raw_sql("INSERT INTO analytics.assignments VALUES ('a', 'control')")
+    con.raw_sql("CREATE TABLE analytics.absent_outcomes (unit VARCHAR, value BIGINT)")
+    con.raw_sql("INSERT INTO analytics.absent_outcomes VALUES ('a', 1)")
     try:
         from increment import run
 
-        assert "absent_outcomes" not in con.list_tables()
+        before_tables = set(con.list_tables())
         with pytest.raises(CodedError) as raised:
             run(experiment, reader)
         assert raised.value.code == "evidence.operation_unavailable"
+        assert set(con.list_tables()) == before_tables
+    finally:
+        reader.close()
+        con.disconnect()
+
+
+def test_switchback_capture_pins_all_relations_across_connections(tmp_path):
+    ibis = pytest.importorskip("ibis")
+    from increment._evidence_scopes import _switchback_scope_source
+    from increment._evidence_types import EvidenceScope
+
+    database = str(tmp_path / "switchback.duckdb")
+    spill_directory = str(tmp_path / "duckdb-spill")
+    con = ibis.duckdb.connect(
+        database, temp_directory=spill_directory, threads=1, memory_limit="1GB"
+    )
+    con.raw_sql("CREATE SCHEMA analytics")
+    con.raw_sql("CREATE TABLE analytics.roster (unit VARCHAR)")
+    con.raw_sql("INSERT INTO analytics.roster VALUES ('a'), ('b')")
+    con.raw_sql("CREATE TABLE analytics.assignments (unit VARCHAR, arm VARCHAR)")
+    con.raw_sql("INSERT INTO analytics.assignments VALUES ('a', 'control'), ('b', 'treatment')")
+    con.raw_sql(
+        "CREATE TABLE analytics.absent_outcomes (unit VARCHAR, metric_a BIGINT, metric_b BIGINT)"
+    )
+    con.raw_sql("INSERT INTO analytics.absent_outcomes VALUES ('a', 10, 100), ('b', 20, 200)")
+    experiment, reader = _bind(tmp_path, con, _switchback())
+    source = reader._source
+    other = ibis.duckdb.connect(
+        database, temp_directory=spill_directory, threads=1, memory_limit="1GB"
+    )
+    scope = EvidenceScope(grain="total", snapshot=True)
+    try:
+        before_tables = set(con.list_tables())
+        with _switchback_scope_source(source, scope) as captured:
+            assert set(con.list_tables()) != before_tables
+            roster, schedule, observations = captured.resolve_relations()
+            assert con.to_pyarrow(roster).to_pylist() == [{"unit": "a"}, {"unit": "b"}]
+            assert con.to_pyarrow(schedule).num_rows == 2
+            before = con.to_pyarrow(observations).to_pylist()
+            assert [row["metric_a"] for row in before] == [10, 20]
+            assert [row["metric_b"] for row in before] == [100, 200]
+            other.raw_sql(
+                "UPDATE analytics.absent_outcomes "
+                "SET metric_a = metric_a + 1, metric_b = metric_b + 10"
+            )
+            during = con.to_pyarrow(captured.resolve_relations()[2]).to_pylist()
+            assert [row["metric_a"] for row in during] == [10, 20]
+            assert [row["metric_b"] for row in during] == [100, 200]
+        after_normal_exit = set(con.list_tables())
+
+        with pytest.raises(CodedError) as refusal:
+            with _switchback_scope_source(source, scope) as captured:
+                updated = con.to_pyarrow(captured.resolve_relations()[2]).to_pylist()
+                assert [row["metric_a"] for row in updated] == [11, 21]
+                assert [row["metric_b"] for row in updated] == [110, 210]
+                raise CodedError(
+                    "invalid schedule",
+                    code="source.frame.switchback.schedule",
+                    context={"reason": "test"},
+                )
+        assert refusal.value.code == "source.frame.switchback.schedule"
+        assert set(con.list_tables()) == after_normal_exit
+    finally:
+        other.disconnect()
+        reader.close()
+        con.disconnect()
+
+
+def test_live_switchback_refuses_before_capture_with_preflight_context(tmp_path):
+    from dataclasses import replace
+
+    ibis = pytest.importorskip("ibis")
+    from increment import run
+    from increment.kernel.resolver import runnable
+
+    assignment = {
+        "sequence": {"scheme": "shared_schedule", "probability_ct": 0.5},
+        "window": {"washout_steps": 0, "observation_steps": 1},
+    }
+    con = ibis.duckdb.connect()
+    experiment, reader = _bind(tmp_path, con, _switchback(assignment=assignment))
+    live_experiment = replace(
+        experiment, request_options={**experiment.request_options, "coherence": "live"}
+    )
+    try:
+        expected = runnable(live_experiment, "orders")["switchback.contrast"].static_refusals[0]
+        with pytest.raises(CodedError) as raised:
+            run(experiment, reader, coherence="live")
+        assert raised.value.code == expected.code == "source.switchback.capture_required"
+        assert raised.value.context == expected.context
+        recovery = str(expected.context["recovery"])
+        assert "TEMP privilege" in recovery
+        assert "from_switchback_frame" in recovery
+        assert "consistent extract" in recovery
         assert "absent_outcomes" not in con.list_tables()
+        from increment._evidence_scopes import (
+            switchback_scope_provider,
+            validate_switchback_requests,
+        )
+        from increment._evidence_types import ContrastStatsRequest, EvidenceScope
+        from increment.kernel.context import EvidenceExecutionContext
+
+        source = reader._source
+        borrowed = EvidenceExecutionContext(
+            provider=switchback_scope_provider(source),
+            scope=EvidenceScope(
+                grain="total",
+                population="assigned",
+                metrics=source.context.metrics,
+                snapshot=False,
+            ),
+            run_id="live-switchback-test",
+            coherence="live",
+        )
+        with pytest.raises(CodedError) as borrowed_refusal:
+            validate_switchback_requests(
+                source, (ContrastStatsRequest(source.context.metrics[0]),), borrowed
+            )
+        assert borrowed_refusal.value.code == expected.code
+        assert borrowed_refusal.value.context == expected.context
+        assert "absent_outcomes" not in con.list_tables()
+    finally:
+        reader.close()
+        con.disconnect()
+
+
+def test_default_switchback_capture_reports_missing_temp_privilege(tmp_path, monkeypatch):
+    ibis = pytest.importorskip("ibis")
+    from increment import run
+    from increment.query.session import _raise as refuse_session
+
+    assignment = {
+        "sequence": {"scheme": "shared_schedule", "probability_ct": 0.5},
+        "window": {"washout_steps": 0, "observation_steps": 1},
+    }
+    con = ibis.duckdb.connect()
+    experiment, reader = _bind(tmp_path, con, _switchback(assignment=assignment))
+    con.raw_sql("CREATE SCHEMA analytics")
+    con.raw_sql("CREATE TABLE analytics.roster (unit VARCHAR)")
+    con.raw_sql("INSERT INTO analytics.roster VALUES ('a')")
+    con.raw_sql("CREATE TABLE analytics.assignments (unit VARCHAR, arm VARCHAR)")
+    con.raw_sql("INSERT INTO analytics.assignments VALUES ('a', 'control')")
+    con.raw_sql("CREATE TABLE analytics.absent_outcomes (unit VARCHAR, value BIGINT)")
+    con.raw_sql("INSERT INTO analytics.absent_outcomes VALUES ('a', 1)")
+    source = reader._source
+
+    def deny_temp_privilege():
+        refuse_session("query.session.snapshot.materialization_failed")
+
+    monkeypatch.setattr(source._session, "_require_snapshot_temp_privilege", deny_temp_privilege)
+    before_tables = set(con.list_tables())
+    try:
+        with pytest.raises(CodedError) as raised:
+            run(experiment, reader)
+        assert raised.value.code == "query.session.snapshot.materialization_failed"
+        assert set(con.list_tables()) == before_tables
+        assert con.to_pyarrow(
+            con.sql("SELECT value FROM analytics.absent_outcomes")
+        ).to_pylist() == [{"value": 1}]
     finally:
         reader.close()
         con.disconnect()

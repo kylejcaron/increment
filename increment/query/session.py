@@ -143,8 +143,8 @@ _REFUSALS = refusals(
             CapabilityError,
             template=(
                 "this analysis needs warehouse TEMP tables, which this connection cannot "
-                "create; when only the source snapshot needs them, coherence='live' runs "
-                "without one, otherwise analyze from a dataframe with from_frame"
+                "create; grant TEMP privilege or, for a switchback analysis, use "
+                "from_switchback_frame on a consistent extract"
             ),
         ),
         "query.session.qr_scratch_cleanup_failed": RefusalSpec(

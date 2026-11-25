@@ -206,6 +206,7 @@ class ContrastEvidenceOperation:
         source: ContrastSource,
         request: ContrastReadoutRequest,
         *,
+        coherence: Literal["captured", "live"] = "captured",
         execution_context: EvidenceExecutionContext | None = None,
     ) -> ContrastResults:
         handler = ContrastHandler()
@@ -235,6 +236,7 @@ class ContrastEvidenceOperation:
                 metrics=request.metrics,
             ),
             run_id=uuid4().hex,
+            coherence=coherence,
         )
         with owner.evidence_scope():
             return handler.run(source, request, execution_context=owner)
