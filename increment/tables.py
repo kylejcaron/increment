@@ -625,9 +625,9 @@ def _identity_keys(frame: Any, *, headline: Sequence[_TrendIdentity] = ()) -> li
     """Each row's full identity, with segment values as ``_literal_segments`` leaves them.
 
     A missing value is ``None``. An absent optional column takes its readout
-    default. An absent ``group_id``, ``method`` or ``source`` column takes the
-    headline's only value for that field when it has exactly one. An absent
-    ``dimension`` column takes the dimension of the headline row with the same
+    default. An absent ``group_id`` or ``method`` column takes the headline's
+    only value for that field when it has exactly one. An absent ``dimension``
+    or ``source`` column takes the value from the headline row with the same
     segment, so an overall row stays without one.
     """
 
@@ -640,15 +640,19 @@ def _identity_keys(frame: Any, *, headline: Sequence[_TrendIdentity] = ()) -> li
             return [absent] * len(frame)
         return [default if _is_missing(value) else value for value in frame[name].to_list()]
 
-    def headline_dimension(segment: object) -> object:
-        found = {key.dimension for key in headline if key.segment == segment} - {None}
+    def headline_value(field: str, segment: object) -> object:
+        found = {getattr(key, field) for key in headline if key.segment == segment} - {None}
         return next(iter(found)) if len(found) == 1 else None
 
     segments = values("segment")
     if "dimension" in frame.columns:
         dimensions = values("dimension")
     else:
-        dimensions = [headline_dimension(segment) for segment in segments]
+        dimensions = [headline_value("dimension", segment) for segment in segments]
+    if "source" in frame.columns:
+        sources = values("source")
+    else:
+        sources = [headline_value("source", segment) for segment in segments]
     return [
         _TrendIdentity(*row)
         for row in zip(
@@ -658,7 +662,7 @@ def _identity_keys(frame: Any, *, headline: Sequence[_TrendIdentity] = ()) -> li
             values("estimand", absent="itt", default="itt"),
             values("value_scale", absent="relative", default="relative"),
             values("analysis_population", absent="assigned", default="assigned"),
-            values("source", absent=only("source")),
+            sources,
             dimensions,
             segments,
             strict=True,
@@ -2149,9 +2153,9 @@ def readout_table[V](
     whose metric, arm, method, estimand, value scale, analysis population,
     source, dimension and segment all match it; a row without such rows
     renders a blank cell, and trend rows matching no headline row are not
-    drawn. A trend without a ``group_id``, ``method``, ``source`` or ``dimension``
-    column takes the headline's single value for it (``dimension`` from the headline
-    row with the same segment). ``None`` (default) omits it.
+    drawn. A trend without a ``group_id`` or ``method`` column takes the headline's
+    single value for it. A trend without a ``source`` or ``dimension`` column takes
+    that value from the headline row with the same segment. ``None`` (default) omits it.
 
     Raises ``ValueError`` if ``nest_by="segment"`` and ``data`` has more
     than one method; if visible row keys collide without distinct
