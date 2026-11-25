@@ -1191,8 +1191,10 @@ def workload(n: int) -> tuple[list[float], list[float]]:
     return estimates, errors
 
 
-def _timed_batch(family: Family, n: int) -> float:
-    """Seconds to build and query both targets, timed after imports."""
+def _timed_batch(family: Family, n: int) -> tuple[float, float]:
+    """Seconds to build and query both targets, timed after imports, and peak MiB."""
+    import resource
+
     from increment.estimation._historical_relative import historical_relative_posterior
 
     estimates, errors = workload(n)
@@ -1211,7 +1213,21 @@ def _timed_batch(family: Family, n: int) -> float:
         posterior.probability_between(-0.01, 0.01)
         posterior.expected_positive_part(scale="linear")
         posterior.expected_negative_part(scale="linear")
-    return time.perf_counter() - started
+    elapsed = time.perf_counter() - started
+    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    # macOS reports the resident peak in bytes, Linux in kibibytes.
+    return elapsed, peak / (2**20 if sys.platform == "darwin" else 2**10)
+
+
+def _environment() -> str:
+    import scipy
+
+    threads = ", ".join(f"{name}={os.environ[name]}" for name in _THREADS)
+    return (
+        f"{platform.platform()} {platform.processor() or platform.machine()}; "
+        f"python {platform.python_version()}, numpy {np.__version__}, scipy {scipy.__version__}; "
+        f"{threads}"
+    )
 
 
 def benchmark(scope: str) -> int:
@@ -1222,19 +1238,22 @@ def benchmark(scope: str) -> int:
     for variable in _THREADS:
         os.environ[variable] = "1"
     context = get_context("spawn")
+    print(f"environment: {_environment()}", flush=True)
     passed = True
     for family, ceilings in _CEILINGS.items():
         for n, ceiling in ceilings.items():
-            timings = []
+            runs = []
             for _ in range(4):
                 with context.Pool(1) as pool:
-                    timings.append(pool.apply(_timed_batch, (family, n)))
+                    runs.append(pool.apply(_timed_batch, (family, n)))
+            timings = [seconds for seconds, _ in runs]
             median = statistics.median(timings[1:])
             passed = passed and median <= ceiling
             print(
                 f"{'PASS' if median <= ceiling else 'FAIL'} benchmark private {family} n={n}: "
                 f"median {median:.2f}s of runs {', '.join(f'{t:.2f}' for t in timings[1:])} "
-                f"after a {timings[0]:.2f}s warmup; ceiling {ceiling:.0f}s",
+                f"after a {timings[0]:.2f}s warmup; ceiling {ceiling:.0f}s; "
+                f"peak memory {max(peak for _, peak in runs):.0f} MiB",
                 flush=True,
             )
     return 0 if passed else 1
