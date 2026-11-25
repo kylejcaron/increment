@@ -2135,8 +2135,8 @@ accepted by `load_explore` and `render_explore`.
 ::: increment.dashboard.prepare_dashboard
 
 The optional keyword `interactions=` accepts the verified result of
-`increment.overlap.bind_interaction_scan`. Omit it to prepare the usual
-single-experiment dashboard without checking overlap.
+`increment.overlap.prepare_interactions` or `increment.overlap.bind_interaction_scan`.
+Omit it to prepare the usual single-experiment dashboard without checking overlap.
 
 ::: increment.dashboard.render_dashboard
 

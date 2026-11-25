@@ -718,8 +718,8 @@ def prepare_dashboard(
     and the snapshot retains neither. Repeated ratio cautions become one summary;
     each distinct unrelated warning is shown once. Details remain on affected results.
 
-    ``interactions`` comes from ``bind_interaction_scan``. It is checked against
-    the pinned inputs and never replaces or recomputes the headline.
+    ``interactions`` comes from ``prepare_interactions`` or ``bind_interaction_scan``.
+    It is checked against the pinned inputs and never replaces or recomputes the headline.
     """
     with _each_warning_once():
         return _prepare_dashboard(experiment, reader, config=config, interactions=interactions)
