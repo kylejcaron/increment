@@ -422,7 +422,7 @@ def _switchback_scope_source(source: object, scope: EvidenceScope) -> Iterator[A
 
 
 def _uses_warehouse_switchback_capture(source: object) -> bool:
-    return callable(getattr(_loader_owner(source), "pin_sources", None))
+    return declared_evidence(_loader_owner(source)).capture == "snapshot"
 
 
 class _SwitchbackScopedSource(_OwnedLoaderAdapter):

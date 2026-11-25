@@ -377,6 +377,7 @@ def test_switchback_capture_pins_all_relations_across_connections(tmp_path):
             assert [row["metric_a"] for row in during] == [10, 20]
             assert [row["metric_b"] for row in during] == [100, 200]
         after_normal_exit = set(con.list_tables())
+        assert after_normal_exit == before_tables
 
         with pytest.raises(CodedError) as refusal:
             with _switchback_scope_source(source, scope) as captured:
@@ -396,12 +397,13 @@ def test_switchback_capture_pins_all_relations_across_connections(tmp_path):
         con.disconnect()
 
 
-def test_live_switchback_refuses_before_capture_with_preflight_context(tmp_path):
+def test_live_switchback_refuses_before_capture_with_preflight_context(tmp_path, monkeypatch):
     from dataclasses import replace
 
     ibis = pytest.importorskip("ibis")
     from increment import run
     from increment.kernel.resolver import runnable
+    from increment.query.session import _raise as refuse_session
 
     assignment = {
         "sequence": {"scheme": "shared_schedule", "probability_ct": 0.5},
@@ -409,6 +411,22 @@ def test_live_switchback_refuses_before_capture_with_preflight_context(tmp_path)
     }
     con = ibis.duckdb.connect()
     experiment, reader = _bind(tmp_path, con, _switchback(assignment=assignment))
+    con.raw_sql("CREATE SCHEMA analytics")
+    con.raw_sql("CREATE TABLE analytics.roster (unit VARCHAR)")
+    con.raw_sql("INSERT INTO analytics.roster VALUES ('a')")
+    con.raw_sql("CREATE TABLE analytics.assignments (unit VARCHAR, arm VARCHAR)")
+    con.raw_sql("INSERT INTO analytics.assignments VALUES ('a', 'control')")
+    con.raw_sql("CREATE TABLE analytics.absent_outcomes (unit VARCHAR, value BIGINT)")
+    con.raw_sql("INSERT INTO analytics.absent_outcomes VALUES ('a', 1)")
+    source = reader._source
+    temp_check = []
+
+    def deny_temp_privilege():
+        temp_check.append(True)
+        refuse_session("query.session.snapshot.materialization_failed")
+
+    monkeypatch.setattr(source._session, "_require_snapshot_temp_privilege", deny_temp_privilege)
+    before_tables = set(con.list_tables())
     live_experiment = replace(
         experiment, request_options={**experiment.request_options, "coherence": "live"}
     )
@@ -422,7 +440,6 @@ def test_live_switchback_refuses_before_capture_with_preflight_context(tmp_path)
         assert "TEMP privilege" in recovery
         assert "from_switchback_frame" in recovery
         assert "consistent extract" in recovery
-        assert "absent_outcomes" not in con.list_tables()
         from increment._evidence_scopes import (
             switchback_scope_provider,
             validate_switchback_requests,
@@ -430,7 +447,6 @@ def test_live_switchback_refuses_before_capture_with_preflight_context(tmp_path)
         from increment._evidence_types import ContrastStatsRequest, EvidenceScope
         from increment.kernel.context import EvidenceExecutionContext
 
-        source = reader._source
         borrowed = EvidenceExecutionContext(
             provider=switchback_scope_provider(source),
             scope=EvidenceScope(
@@ -448,7 +464,8 @@ def test_live_switchback_refuses_before_capture_with_preflight_context(tmp_path)
             )
         assert borrowed_refusal.value.code == expected.code
         assert borrowed_refusal.value.context == expected.context
-        assert "absent_outcomes" not in con.list_tables()
+        assert temp_check == []
+        assert set(con.list_tables()) == before_tables
     finally:
         reader.close()
         con.disconnect()

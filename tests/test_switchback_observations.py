@@ -71,6 +71,24 @@ def _build(rows, schedule, *metrics, assignment=None):
     )
 
 
+def test_frame_switchback_live_coherence_remains_supported():
+    from increment.kernel.resolver import runnable
+
+    experiment, reader = _build(_observed(), _schedule())
+    live_experiment = replace(
+        experiment, request_options={**experiment.request_options, "coherence": "live"}
+    )
+    assert runnable(live_experiment, "orders")["switchback.contrast"].static_refusals == ()
+    with reader:
+        captured = run(experiment, reader)
+        live = run(experiment, reader, coherence="live")
+    captured_summary = captured.cells[0].summary
+    live_summary = live.cells[0].summary
+    assert captured_summary is not None
+    assert live_summary is not None
+    assert live_summary.point == captured_summary.point
+
+
 @pytest.mark.parametrize("discard", ["washout", "carryover"])
 def test_sparse_events_with_large_discarded_window_keep_estimates_and_schedule_counts(discard):
     discarded = 2**52

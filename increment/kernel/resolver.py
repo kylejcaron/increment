@@ -86,7 +86,9 @@ def _scope_compatibility(
 
 def _switchback_live_refusal(exp: Experiment) -> CodedError | None:
     if exp.request_options.get("coherence", "captured") != "live" or not any(
-        source.capabilities is not None and source.capabilities.kind == "switchback"
+        source.capabilities is not None
+        and source.capabilities.kind == "switchback"
+        and source.capabilities.capture == "snapshot"
         for source in exp.source_refs
     ):
         return None
