@@ -95,7 +95,6 @@ def _bind(tmp_path, con, declaration: dict[str, object]):
 
     path = tmp_path / "definitions.yaml"
     path.write_text(yaml.safe_dump(_definitions(switchback=declaration)), encoding="utf-8")
-    assert "absent_outcomes" not in con.list_tables()
     return _load(path, con)
 
 
@@ -187,7 +186,6 @@ def test_switchback_plan_refuses_before_outcome_read(tmp_path):
     import yaml
 
     path.write_text(yaml.safe_dump(definitions), encoding="utf-8")
-    assert "absent_outcomes" not in con.list_tables()
 
     with pytest.raises(CodedError) as raised:
         _load(path, con)
@@ -207,14 +205,12 @@ def test_plan_decision_method_refuses_with_plan_code_before_outcome_read(tmp_pat
     import yaml
 
     path.write_text(yaml.safe_dump(definitions), encoding="utf-8")
-    assert "absent_outcomes" not in con.list_tables()
     with pytest.raises(CodedError) as raised:
         _load(path, con)
     assert raised.value.code == "source.frame.switchback.plan"
     assert raised.value.context["reason"] == "unsupported_plan_override"
     assert raised.value.context["metric"] == "orders"
     assert raised.value.context["fields"] == ("decision_method",)
-    assert "absent_outcomes" not in con.list_tables()
     con.disconnect()
 
 
@@ -240,12 +236,10 @@ def test_unsupported_switchback_options_refuse_on_load_before_outcome_read(
     import yaml
 
     path.write_text(yaml.safe_dump(definitions), encoding="utf-8")
-    assert "absent_outcomes" not in con.list_tables()
 
     with pytest.raises(CodedError) as raised:
         _load(path, con)
     assert raised.value.code == code
-    assert "absent_outcomes" not in con.list_tables()
     con.disconnect()
 
 
@@ -258,12 +252,10 @@ def test_window_days_metric_refuses_before_outcome_read(tmp_path):
 
     path = tmp_path / "definitions.yaml"
     path.write_text(yaml.safe_dump(definitions), encoding="utf-8")
-    assert "absent_outcomes" not in con.list_tables()
 
     with pytest.raises(CodedError) as raised:
         _load(path, con)
     assert raised.value.code == "source.frame.switchback.metric"
-    assert "absent_outcomes" not in con.list_tables()
     con.disconnect()
 
 

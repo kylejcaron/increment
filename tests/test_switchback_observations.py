@@ -79,6 +79,9 @@ def test_schedule_coverage_refusal_precedes_window_days_metric():
 
 
 def test_frame_switchback_live_coherence_remains_supported():
+    from increment._evidence_scopes import switchback_scope_provider
+    from increment._evidence_types import EvidenceScope
+    from increment.kernel.context import EvidenceExecutionContext
     from increment.kernel.resolver import runnable
 
     experiment, reader = _build(_observed(), _schedule())
@@ -89,6 +92,18 @@ def test_frame_switchback_live_coherence_remains_supported():
     with reader:
         captured = run(experiment, reader)
         live = run(experiment, reader, coherence="live")
+        borrowed = EvidenceExecutionContext(
+            provider=switchback_scope_provider(reader._source),
+            scope=EvidenceScope(
+                grain="total",
+                population="assigned",
+                metrics=reader._source.context.metrics,
+            ),
+            run_id="frame-live-borrowed",
+            coherence="live",
+        )
+        with borrowed.evidence_scope():
+            borrowed_live = run(experiment, reader, execution_context=borrowed, coherence="live")
     captured_summary = captured.cells[0].summary
     live_summary = live.cells[0].summary
     assert captured_summary is not None
@@ -96,6 +111,9 @@ def test_frame_switchback_live_coherence_remains_supported():
     assert live_summary.point == captured_summary.point
     assert live.metadata is not None
     assert live.metadata.coherence == "captured"
+
+    assert borrowed_live.metadata is not None
+    assert borrowed_live.metadata.coherence == "captured"
 
 
 @pytest.mark.parametrize("discard", ["washout", "carryover"])
