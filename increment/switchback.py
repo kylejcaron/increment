@@ -1043,6 +1043,37 @@ def _validated_unit_cycle_references(
     return copied
 
 
+def _finite_period_total(
+    summaries: _RetainedPeriodSummaries,
+    metric: str,
+    block: int,
+    reject_numeric: Callable[..., NoReturn],
+) -> float:
+    try:
+        total = float(summaries.values[metric][block])
+    except OverflowError:
+        unit, cycle, period = summaries.keys[block]
+        reject_numeric(
+            message=f"metric {metric!r}: aggregated switchback outcome overflowed",
+            metric=metric,
+            unit=unit,
+            cycle=cycle,
+            period=period,
+            reason="aggregated_outcome_overflow",
+        )
+    if not math.isfinite(total):
+        unit, cycle, period = summaries.keys[block]
+        reject_numeric(
+            message=f"metric {metric!r}: aggregated switchback outcome is not finite",
+            metric=metric,
+            unit=unit,
+            cycle=cycle,
+            period=period,
+            reason="aggregated_outcome_nonfinite",
+        )
+    return total
+
+
 def _build_stats(
     summaries: _RetainedPeriodSummaries,
     *,
@@ -1087,31 +1118,10 @@ def _build_stats(
     stats: dict[str, ContrastStats] = {}
     for spec in specs:
         exact_values = summaries.values[spec.name]
-        approximate: list[float] = []
-        for block, value in enumerate(exact_values):
-            try:
-                total = float(value)
-            except OverflowError:
-                unit, cycle, period = summaries.keys[block]
-                reject_numeric(
-                    message=f"metric {spec.name!r}: aggregated switchback outcome overflowed",
-                    metric=spec.name,
-                    unit=unit,
-                    cycle=cycle,
-                    period=period,
-                    reason="aggregated_outcome_overflow",
-                )
-            if not math.isfinite(total):
-                unit, cycle, period = summaries.keys[block]
-                reject_numeric(
-                    message=f"metric {spec.name!r}: aggregated switchback outcome is not finite",
-                    metric=spec.name,
-                    unit=unit,
-                    cycle=cycle,
-                    period=period,
-                    reason="aggregated_outcome_nonfinite",
-                )
-            approximate.append(total)
+        approximate = [
+            _finite_period_total(summaries, spec.name, block, reject_numeric)
+            for block in range(len(summaries.keys))
+        ]
         totals = np.asarray(approximate).reshape(n_units, n_cycles, summaries.periods_per_cycle)
         contributions, _ = _unit_cycle_contribution(
             totals[..., 0], totals[..., 1], ct, probability_ct
@@ -1141,6 +1151,7 @@ def _build_stats(
                 exact_average = _weighted_exact_average(
                     ct_sums[index], tc_sums[index], w_ct, w_tc, n_cycles
                 )
+                # Round once, after exact cancellation of the weighted terms.
                 cycle_average = float(exact_average)
             except OverflowError:
                 reject_numeric(
@@ -1230,7 +1241,7 @@ def _build_shared_stats(
     independence_grain: IndependenceGrain,
     reject_numeric: Callable[..., NoReturn],
 ) -> tuple[dict[str, ContrastStats], dict[str, _PlanningMoments | None]]:
-    """Reduce one retained roster summary per independently randomized block."""
+    """Reduce shared-order HT block contrasts: x_b = mean_i[(Y_t - Y_c) / (2 P(order_b))]."""
     n_units, n_cycles = len(summaries.units), len(summaries.cycles)
     treated = (np.asarray(summaries.arms) == summaries.treatment_group).reshape(
         n_units, n_cycles, summaries.periods_per_cycle
@@ -1250,6 +1261,8 @@ def _build_shared_stats(
     ]
     for spec in specs:
         observations = summaries.values[spec.name]
+        for block in range(len(summaries.keys)):
+            _finite_period_total(summaries, spec.name, block, reject_numeric)
         rows = 1
         exact_block_totals = (
             _exact_shared_block_sums(observations, n_units=n_units, n_cycles=n_cycles, rows=rows)

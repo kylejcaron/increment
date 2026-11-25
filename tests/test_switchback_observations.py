@@ -451,3 +451,37 @@ def test_zero_se_switchback_readout_keeps_point_without_p_value():
     assert result.standard_error == 0
     assert contrast_p_value(result) is None
     assert estimates_to_readout(results)[0]["stat_sig"] is None
+
+
+def test_shared_retained_period_overflow_refuses_before_contrast_reduction():
+    from increment.semantics.assignment import (
+        SharedScheduleOrder,
+        SwitchbackAssignment,
+        SwitchbackWindow,
+    )
+
+    assignments = pl.DataFrame(
+        [
+            {
+                "unit": unit,
+                "cycle": cycle,
+                "period": period,
+                "arm": ("control", "treatment")[period ^ (cycle % 2)],
+            }
+            for unit in ("a", "b")
+            for cycle in range(4)
+            for period in range(2)
+        ]
+    )
+    schedule = SwitchbackObservationSchedule(assignments=assignments, units=("a", "b"), cycles=4)
+    rows = assignments.join(pl.DataFrame({"step": [0, 1, 2]}), how="cross").with_columns(
+        pl.lit(1e308).alias("orders")
+    )
+    assignment = SwitchbackAssignment(
+        sequence=SharedScheduleOrder(probability_ct=0.5),
+        window=SwitchbackWindow(washout_steps=0, observation_steps=3),
+    )
+    with pytest.raises(InvalidRequestError) as caught:
+        _build(rows, schedule, assignment=assignment)
+    assert caught.value.code == "source.frame.switchback.numeric"
+    assert caught.value.context["reason"] == "aggregated_outcome_overflow"
