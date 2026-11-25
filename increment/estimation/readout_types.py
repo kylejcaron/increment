@@ -144,12 +144,20 @@ _CELL_FAILURE_REFUSALS = refusals(
             "interval do not use the prior; load unit-level data or each arm's assigned-unit "
             "counts with the data to use it"
         ),
+        "readout.learned_prior.exact_conversion": (
+            "The prior learned from past experiments was not applied to {metric}: its "
+            "conversion counts are too sparse for the large-sample interval, so the interval "
+            "uses the exact method, which has no Normal likelihood for the prior to update. "
+            "The estimate and interval do not use the prior; analyze more conversions and "
+            "non-conversions in each arm to use it, or declare a RelativeLiftPrior you choose"
+        ),
     },
 )
 LEARNED_PRIOR_COVERAGE_INCOMPLETE = _CELL_FAILURE_REFUSALS[
     "readout.learned_prior.coverage_incomplete"
 ]
 LEARNED_PRIOR_COVERAGE_UNKNOWN = _CELL_FAILURE_REFUSALS["readout.learned_prior.coverage_unknown"]
+LEARNED_PRIOR_EXACT_CONVERSION = _CELL_FAILURE_REFUSALS["readout.learned_prior.exact_conversion"]
 _WIRE_REFUSALS = refusals(
     WireFormatError,
     {
