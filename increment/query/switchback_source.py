@@ -311,9 +311,13 @@ class SwitchbackWarehouseSource:
         else:
             value_column = measure_columns[0]
             if conversion:
+                column = retained[value_column]
+                conversion_value = (
+                    column.any() if column.type().is_boolean() else (column != 0).any()
+                )
                 step_totals = retained.group_by(unit, cycle, period, step).aggregate(
-                    __value__=retained[value_column].any(),
-                    __nulls__=retained[value_column].isnull().sum(),
+                    __value__=conversion_value,
+                    __nulls__=column.isnull().sum(),
                 )
                 period_totals = step_totals.group_by(unit, cycle, period).aggregate(
                     __value__=step_totals["__value__"].any(),

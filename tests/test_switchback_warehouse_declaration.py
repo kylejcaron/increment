@@ -2309,3 +2309,130 @@ def test_fixed_count_missing_response_matches_frame_route(tmp_path):
         frame_reader.close()
         warehouse_reader.close()
         con.disconnect()
+
+
+@pytest.mark.parametrize(
+    ("column_type", "values"), [("BIGINT", (0, 1)), ("BOOLEAN", (False, True))]
+)
+def test_warehouse_conversion_facts_match_frame(column_type, values, tmp_path):
+    ibis = pytest.importorskip("ibis")
+    import polars as pl
+
+    from increment import MetricSpec, SwitchbackObservationSchedule, from_switchback_frame, run
+    from increment.semantics.assignment import SharedScheduleOrder
+    from increment.semantics.design import Randomized
+
+    units = ("a", "b")
+    schedule_rows = [
+        (
+            unit,
+            cycle,
+            period,
+            ("control", "treatment")[period] if cycle == 0 else ("treatment", "control")[period],
+        )
+        for unit in units
+        for cycle in range(2)
+        for period in range(2)
+    ]
+    observations = [
+        {
+            "store": unit,
+            "cycle": cycle,
+            "period": period,
+            "step": 0,
+            "arm": arm,
+            "purchase": values[(unit_index + cycle + period) % 2],
+        }
+        for unit_index, unit in enumerate(units)
+        for cycle in range(2)
+        for period in range(2)
+        for _, _, _, arm in (
+            next(row for row in schedule_rows if row[:3] == (unit, cycle, period)),
+        )
+    ]
+    frame_experiment, frame_reader = from_switchback_frame(
+        pl.DataFrame(observations),
+        unit="store",
+        cycle="cycle",
+        period="period",
+        step="step",
+        group="arm",
+        metrics=(MetricSpec(name="orders", type="conversion", value_column="purchase"),),
+        identification=Randomized(
+            control_group="control", allocation={"control": 0.5, "treatment": 0.5}
+        ),
+        assignment=SwitchbackAssignment(
+            sequence=SharedScheduleOrder(probability_ct=0.5),
+            window=SwitchbackWindow(washout_steps=0, observation_steps=1),
+        ),
+        schedule=SwitchbackObservationSchedule(
+            assignments=pl.DataFrame(
+                [
+                    {"store": unit, "cycle": cycle, "period": period, "arm": arm}
+                    for unit, cycle, period, arm in schedule_rows
+                ]
+            ),
+            units=units,
+            cycles=2,
+        ),
+    )
+    con = ibis.duckdb.connect()
+    declaration = _switchback(
+        cycles=2,
+        assignment={
+            "sequence": {"scheme": "shared_schedule", "probability_ct": 0.5},
+            "window": {"washout_steps": 0, "observation_steps": 1},
+        },
+        columns={
+            "unit": "store",
+            "cycle": "cycle",
+            "period": "period",
+            "step": "step",
+            "group": "arm",
+        },
+    )
+    warehouse_experiment, warehouse_reader = _bind(
+        tmp_path,
+        con,
+        declaration,
+        metrics=[
+            {
+                "type": "conversion",
+                "name": "orders",
+                "entity": "store_id",
+                "fact": "purchase",
+            }
+        ],
+    )
+    con.raw_sql("CREATE SCHEMA analytics")
+    con.raw_sql("CREATE TABLE analytics.roster (store VARCHAR)")
+    con.raw_sql("INSERT INTO analytics.roster VALUES ('a'), ('b')")
+    con.raw_sql(
+        "CREATE TABLE analytics.assignments "
+        "(store VARCHAR, cycle INTEGER, period INTEGER, arm VARCHAR)"
+    )
+    assignment_values = ", ".join(
+        f"('{unit}', {cycle}, {period}, '{arm}')" for unit, cycle, period, arm in schedule_rows
+    )
+    con.raw_sql(f"INSERT INTO analytics.assignments VALUES {assignment_values}")
+    con.raw_sql(
+        "CREATE TABLE analytics.absent_outcomes "
+        f"(store VARCHAR, cycle INTEGER, period INTEGER, step INTEGER, purchase {column_type})"
+    )
+    observation_values = ", ".join(
+        f"('{row['store']}', {row['cycle']}, {row['period']}, 0, "
+        f"{str(row['purchase']).lower() if isinstance(row['purchase'], bool) else row['purchase']})"
+        for row in observations
+    )
+    con.raw_sql(f"INSERT INTO analytics.absent_outcomes VALUES {observation_values}")
+    try:
+        frame_result = run(frame_experiment, frame_reader)
+        warehouse_result = run(warehouse_experiment, warehouse_reader)
+        frame_summary = frame_result.cells[0].summary
+        warehouse_summary = warehouse_result.cells[0].summary
+        assert frame_summary is not None and warehouse_summary is not None
+        assert warehouse_summary.point == pytest.approx(frame_summary.point)
+    finally:
+        frame_reader.close()
+        warehouse_reader.close()
+        con.disconnect()
