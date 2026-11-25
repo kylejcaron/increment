@@ -5334,6 +5334,15 @@ class TestQuantilePlanningMatchesReadoutRefusals:
         assert exc_info.value.context["metric"] == "p50_latency_ms"
         assert exc_info.value.context["solver"] == request.node.callspec.id
 
+    def test_a_saved_quantile_baseline_is_refused_as_a_segment_contrast_breakout(self):
+        saved: Baseline = _quantile_baseline("p50_latency_ms", 0.5, _LATENCY_PILOT).model_dump()  # ty: ignore[invalid-assignment]  # proving a saved dump is validated before the refusal
+        with pytest.raises(CapabilityError) as exc_info:
+            segment_pairwise_achieved_power(
+                400, 0.05, 0.0, 0.5, 0.5, saved, ArmPlanningProcedure.standard()
+            )
+        assert exc_info.value.code == "readout.metric.quantile_breakout"
+        assert exc_info.value.context["metric"] == "p50_latency_ms"
+
     @pytest.mark.parametrize(
         ("procedure", "relative_lift"),
         [
