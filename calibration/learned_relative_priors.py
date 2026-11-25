@@ -1191,15 +1191,21 @@ def workload(n: int) -> tuple[list[float], list[float]]:
     return estimates, errors
 
 
-def _timed_batch(family: Family, n: int) -> tuple[float, float]:
-    """Seconds to build and query both targets, timed after imports, and peak MiB."""
+def _peak_mib() -> float:
     import resource
 
+    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    # macOS reports the resident peak in bytes, Linux in kibibytes.
+    return peak / (2**20 if sys.platform == "darwin" else 2**10)
+
+
+def _timed_batch(family: Family, n: int) -> tuple[float, float]:
+    """Seconds to build and query both targets, timed after imports, and peak MiB."""
     from increment.estimation._historical_relative import historical_relative_posterior
 
     estimates, errors = workload(n)
     started = time.perf_counter()
-    for point, se in ((0.07, 0.025), (-0.12, 0.035)):
+    for _, point, se in _TARGETS:
         posterior = historical_relative_posterior(
             estimates, errors, prior_scale=0.12, effect_distribution=family, point=point, se=se
         )
@@ -1213,10 +1219,221 @@ def _timed_batch(family: Family, n: int) -> tuple[float, float]:
         posterior.probability_between(-0.01, 0.01)
         posterior.expected_positive_part(scale="linear")
         posterior.expected_negative_part(scale="linear")
-    elapsed = time.perf_counter() - started
-    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-    # macOS reports the resident peak in bytes, Linux in kibibytes.
-    return elapsed, peak / (2**20 if sys.platform == "darwin" else 2**10)
+    return time.perf_counter() - started, _peak_mib()
+
+
+# ---------------------------------------------------------------- live report workload
+
+# The two timing targets: experiment ID, fractional lift and its sampling SE.
+_TARGETS = (("timing-narrow", 0.07, 0.025), ("timing-second", -0.12, 0.035))
+_ARM_UNITS = 200
+_LEVEL = 0.90
+_WARM_CEILINGS = {3: 2.0, 30: 3.0, 150: 5.0}
+# Queries the live batch asks of a row's posterior; the median and interval are the
+# row's own reported answers.
+_LIVE_QUERIES = (
+    lambda posterior: posterior.cdf(0.0),
+    lambda posterior: posterior.survival(0.0),
+    lambda posterior: posterior.quantile(0.01),
+    lambda posterior: posterior.isf(0.01),
+    lambda posterior: posterior.probability_between(-0.01, 0.01),
+    lambda posterior: posterior.expected_positive_part(scale="linear"),
+    lambda posterior: posterior.expected_negative_part(scale="linear"),
+)
+
+
+def _workload_fit(family: Family, n: int):
+    """The fitted history of the timing workload, under unique past-experiment IDs."""
+    from increment.historical_prior import ExperimentEffect, fit_treatment_effect_prior
+
+    estimates, errors = workload(n)
+    history = [
+        ExperimentEffect(f"past-{i:03d}", estimate, error)
+        for i, (estimate, error) in enumerate(zip(estimates, errors, strict=True))
+    ]
+    return fit_treatment_effect_prior(history, prior_scale=0.12, effect_distribution=family)
+
+
+def live_frame(point: float, se: float):
+    """Units of one target: 200 per arm alternating ``+d, -d`` about means 10 and
+    ``10 * (1 + point)``, so the arm-mean ratio has fractional likelihood ``(point, se)``."""
+    import polars as pl
+
+    d = 10 * se * math.sqrt((_ARM_UNITS - 1) / (1 + (1 + point) ** 2))
+    return pl.DataFrame(
+        [
+            {"unit": f"{arm}-{i:03d}", "arm": arm, "value": mean + (d if i % 2 == 0 else -d)}
+            for arm, mean in (("control", 10.0), ("treatment", 10.0 * (1 + point)))
+            for i in range(_ARM_UNITS)
+        ]
+    )
+
+
+def _live_row(frame, experiment_id: str, prior):
+    """The decision row ``run`` reports for one target at the 90% level."""
+    import warnings
+
+    from increment import AnalysisPlan, from_frame, run
+    from increment.frame import MetricSpec
+    from increment.semantics.design import Randomized
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        experiment, reader = from_frame(
+            frame,
+            shape="summary",
+            unit="unit",
+            group="arm",
+            experiment_id=experiment_id,
+            design=Randomized(
+                control_group="control", allocation={"control": 0.5, "treatment": 0.5}
+            ),
+            plan=AnalysisPlan(alpha=1 - _LEVEL, primary="value"),
+            metrics=[MetricSpec(name="value", prior=prior)],
+        )
+        with reader:
+            (row,) = run(experiment, reader).readout()
+    return row
+
+
+def _likelihood(row) -> tuple[float, float]:
+    """The fractional likelihood ``(expm1(L), exp(L) * s)`` of a row's log-ratio estimate."""
+    lift = row.lift
+    return math.expm1(lift.log_mean), math.exp(lift.log_mean) * lift.log_se
+
+
+def _live_queries(row) -> tuple[float, ...]:
+    posterior = (row.posterior_estimate, row.posterior_lb, row.posterior_ub)
+    return posterior + tuple(query(row._posterior()) for query in _LIVE_QUERIES)
+
+
+def _timed_live(declarations: Sequence[dict]) -> dict:
+    """Cold and warm seconds for both targets through ``run``, timed after imports.
+
+    Cold loads each frozen declaration, builds its report and asks the batch once; warm
+    repeats the batch on the same rows: one untimed repetition, then the median of three.
+    """
+    # Every name the timed path imports is loaded before the clock starts.
+    from increment import AnalysisPlan, from_frame, run  # noqa: F401
+    from increment.estimation.priors import RelativeLiftPrior
+    from increment.frame import MetricSpec  # noqa: F401
+    from increment.semantics.design import Randomized  # noqa: F401
+
+    frames = [live_frame(point, se) for _, point, se in _TARGETS]
+    started = time.perf_counter()
+    rows = [
+        _live_row(frame, experiment_id, RelativeLiftPrior.model_validate(declaration))
+        for (experiment_id, _, _), frame, declaration in zip(
+            _TARGETS, frames, declarations, strict=True
+        )
+    ]
+    for row in rows:
+        if row.posterior_model != "historical_relative" or not math.isclose(
+            row.posterior_level, _LEVEL
+        ):
+            raise RuntimeError(f"{row.posterior_reason_code}: no learned 90% posterior")
+    answers = [_live_queries(row) for row in rows]
+    cold = time.perf_counter() - started
+    warm = []
+    for _ in range(4):
+        started = time.perf_counter()
+        repeated = [_live_queries(row) for row in rows]
+        warm.append(time.perf_counter() - started)
+        if repeated != answers:
+            raise RuntimeError("a repeated query on a live row changed its answer")
+    states = [row.posterior_historical_state for row in rows]
+    return {
+        "cold": cold,
+        "warm": statistics.median(warm[1:]),
+        "likelihoods": [(state.likelihood_point, state.likelihood_se) for state in states],
+        "peak": _peak_mib(),
+    }
+
+
+def _timed_standalone(family: Family, n: int) -> tuple[float, float]:
+    """Seconds for ``HistoricalPrior.update`` on both targets at the same level, timed
+    after fitting the history, and peak MiB."""
+    from increment.historical_prior import ExperimentEffect
+
+    fit = _workload_fit(family, n)
+    started = time.perf_counter()
+    for experiment_id, point, se in _TARGETS:
+        fit.update(ExperimentEffect(experiment_id, point, se), level=_LEVEL)
+    return time.perf_counter() - started, _peak_mib()
+
+
+def _verified_likelihoods() -> list[tuple[float, float]] | None:
+    """Each target frame's fractional likelihood, from a run without a prior, if it is the
+    one the workload specifies."""
+    likelihoods = []
+    for experiment_id, point, se in _TARGETS:
+        observed = _likelihood(_live_row(live_frame(point, se), experiment_id, None))
+        matches = all(
+            math.isclose(a, b, rel_tol=1e-9) for a, b in zip(observed, (point, se), strict=True)
+        )
+        print(
+            f"{'PASS' if matches else 'FAIL'} benchmark live fixture {experiment_id}: "
+            f"likelihood {observed[0]!r}, {observed[1]!r} for ({point}, {se})",
+            flush=True,
+        )
+        if not matches:
+            return None
+        likelihoods.append(observed)
+    return likelihoods
+
+
+def _fresh(context, function, *args):
+    with context.Pool(1) as pool:
+        return pool.apply(function, args)
+
+
+def _seconds(values: Sequence[float]) -> str:
+    return ", ".join(f"{value:.2f}" for value in values)
+
+
+def _benchmark_private(context, family: Family, n: int, ceiling: float) -> bool:
+    runs = [_fresh(context, _timed_batch, family, n) for _ in range(4)]
+    timings = [seconds for seconds, _ in runs]
+    median = statistics.median(timings[1:])
+    print(
+        f"{'PASS' if median <= ceiling else 'FAIL'} benchmark private {family} n={n}: "
+        f"median {median:.2f}s of runs {_seconds(timings[1:])} "
+        f"after a {timings[0]:.2f}s warmup; ceiling {ceiling:.0f}s; "
+        f"peak memory {max(peak for _, peak in runs):.0f} MiB",
+        flush=True,
+    )
+    return median <= ceiling
+
+
+def _benchmark_live(
+    context, family: Family, n: int, ceiling: float, likelihoods: list[tuple[float, float]]
+) -> bool:
+    fit = _workload_fit(family, n)
+    declarations = [
+        fit.as_relative_lift_prior(
+            experiment_id=experiment_id, metric="value", treatment="treatment", control="control"
+        ).model_dump(mode="json")
+        for experiment_id, _, _ in _TARGETS
+    ]
+    runs = [_fresh(context, _timed_live, declarations) for _ in range(4)]
+    # For comparison only, and minutes long for Student-t: one fresh process.
+    standalone, standalone_peak = _fresh(context, _timed_standalone, family, n)
+    cold = statistics.median(run["cold"] for run in runs[1:])
+    warm = statistics.median(run["warm"] for run in runs[1:])
+    measured = all(run["likelihoods"] == likelihoods for run in runs)
+    passed = measured and cold <= ceiling and warm <= _WARM_CEILINGS[n]
+    print(
+        f"{'PASS' if passed else 'FAIL'} benchmark live {family} n={n}: "
+        f"cold median {cold:.2f}s of runs {_seconds([run['cold'] for run in runs[1:]])} "
+        f"after a {runs[0]['cold']:.2f}s warmup, ceiling {ceiling:.0f}s; "
+        f"warm median {warm:.2f}s of runs {_seconds([run['warm'] for run in runs[1:]])}, "
+        f"ceiling {_WARM_CEILINGS[n]:.0f}s; "
+        f"{'' if measured else 'a row used another likelihood; '}"
+        f"peak memory {max(run['peak'] for run in runs):.0f} MiB; "
+        f"standalone update {standalone:.2f}s, peak memory {standalone_peak:.0f} MiB",
+        flush=True,
+    )
+    return passed
 
 
 def _environment() -> str:
@@ -1231,31 +1448,21 @@ def _environment() -> str:
 
 
 def benchmark(scope: str) -> int:
-    if scope != "private":
-        print("benchmark --scope live is not available yet: the live report path does not exist")
-        return 2
     # Fresh processes keep each run cold; children inherit one numerical thread.
     for variable in _THREADS:
         os.environ[variable] = "1"
     context = get_context("spawn")
     print(f"environment: {_environment()}", flush=True)
+    likelihoods = _verified_likelihoods() if scope == "live" else []
+    if likelihoods is None:
+        return 1
     passed = True
     for family, ceilings in _CEILINGS.items():
         for n, ceiling in ceilings.items():
-            runs = []
-            for _ in range(4):
-                with context.Pool(1) as pool:
-                    runs.append(pool.apply(_timed_batch, (family, n)))
-            timings = [seconds for seconds, _ in runs]
-            median = statistics.median(timings[1:])
-            passed = passed and median <= ceiling
-            print(
-                f"{'PASS' if median <= ceiling else 'FAIL'} benchmark private {family} n={n}: "
-                f"median {median:.2f}s of runs {', '.join(f'{t:.2f}' for t in timings[1:])} "
-                f"after a {timings[0]:.2f}s warmup; ceiling {ceiling:.0f}s; "
-                f"peak memory {max(peak for _, peak in runs):.0f} MiB",
-                flush=True,
-            )
+            if scope == "private":
+                passed = _benchmark_private(context, family, n, ceiling) and passed
+            else:
+                passed = _benchmark_live(context, family, n, ceiling, likelihoods) and passed
     return 0 if passed else 1
 
 
