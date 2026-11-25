@@ -40,6 +40,7 @@ from increment._literals import (
     Correction,
     PreferredDirection,
 )
+from increment._switchback_metric_admission import validate_switchback_metric_admission
 from increment._switchback_refusals import (
     SWITCHBACK_ASSIGNMENT,
     SWITCHBACK_COLUMNS,
@@ -3663,16 +3664,7 @@ class Definitions(_Base):
             for name in experiment.metric_names
             if name in index.metric_by_name
         )
-        unsupported = tuple(
-            metric.name for metric in metrics if metric.type not in ("mean", "conversion", "ratio")
-        )
-        if unsupported:
-            _refuse_switchback_declaration(
-                "source.frame.switchback.metric",
-                f"switchback metrics must be mean, conversion, or ratio: {unsupported!r}",
-                metrics=unsupported,
-                reason="unsupported_metric_type",
-            )
+        validate_switchback_metric_admission(metrics, experiment.plan, warehouse=True)
         declared_metrics = {metric.name for metric in metrics}
         undeclared_complete = tuple(
             name for name in declaration.complete_event_metrics if name not in declared_metrics

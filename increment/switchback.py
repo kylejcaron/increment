@@ -30,6 +30,7 @@ from increment._study import (
     allocation_defect,
     refuse_allocation_defect,
 )
+from increment._switchback_metric_admission import validate_switchback_metric_admission
 from increment._switchback_refusals import (
     SWITCHBACK_ASSIGNMENT as _SWITCHBACK_ASSIGNMENT,
 )
@@ -1640,110 +1641,13 @@ def _validate_metric_declarations(
     schedule: SwitchbackObservationSchedule | None,
     pre_assignment_forecasts: IntoDataFrame | None,
 ) -> dict[str, str]:
-    unsupported = [spec.name for spec in specs if spec.type not in ("mean", "conversion", "ratio")]
-    if unsupported:
-        _reject_metric(
-            message=(
-                "switchback metrics must be a mean, a conversion or a ratio; "
-                f"unsupported metrics: {unsupported!r}"
-            ),
-            metrics=unsupported,
-            reason="unsupported_metric_type",
-        )
-    if schedule is not None:
-        schedule.validate_metrics(specs)
-    if plan is not None and any(
-        getattr(entry, "covariates", ()) or getattr(entry, "wants_cuped_multicovariate", False)
-        for entry in (*plan.primaries, *(plan.secondaries or ()), *plan.guardrails)
-        if not isinstance(entry, str)
-    ):
-        _reject_metric(
-            message=(
-                "switchback plans cannot use cuped_multicovariate or per-metric covariates; "
-                "use from_unit_summary, from_unit_panel, definitions, or a covariate "
-                "artifact for independent-unit randomized inference"
-            ),
-            field="covariates",
-            reason="cuped_linear_construction_unsupported",
-        )
-    forecasts: dict[str, str] = {}
-    for spec in specs:
-        if spec.winsorization is not None:
-            _reject_metric(
-                message=(
-                    f"switchback metric {spec.name!r} declares winsorization, "
-                    "which switchback aggregation does not apply"
-                ),
-                metric=spec.name,
-                field="winsorization",
-                reason="ignored_metric_option",
-            )
-        if spec.missing != "error" and not (schedule is not None and spec.missing == "zero"):
-            _reject_metric(
-                message=(
-                    f"switchback metric {spec.name!r} declares missing={spec.missing!r}, "
-                    "which switchback aggregation does not apply"
-                ),
-                metric=spec.name,
-                field="missing",
-                policy=spec.missing,
-                reason="ignored_metric_option",
-            )
-        if any(
-            method.variance_reduction == "cuped_multicovariate"
-            for method in (
-                (() if spec.decision_method is None else (spec.decision_method,))
-                + spec.sensitivity_methods
-            )
-        ):
-            _reject_metric(
-                message=(
-                    f"switchback metric {spec.name!r} cannot use cuped_multicovariate; "
-                    "use from_unit_summary, from_unit_panel, definitions, or a covariate "
-                    "artifact for independent-unit randomized inference"
-                ),
-                metric=spec.name,
-                field="covariates",
-                reason="cuped_linear_construction_unsupported",
-            )
-        column = forecast_column(spec, _reject_metric)
-        if column is not None:
-            forecasts[spec.name] = column
-        unsupported_method = spec.decision_method is not None and column is None
-        if unsupported_method or spec.sensitivity_methods:
-            offending_field = "decision_method" if unsupported_method else "sensitivity_methods"
-            _reject_metric(
-                message=(
-                    f"switchback metric {spec.name!r} declares {offending_field}, "
-                    "which switchback procedures do not apply"
-                ),
-                metric=spec.name,
-                field=offending_field,
-                reason="ignored_metric_option",
-            )
-        if spec.prior is not None:
-            _reject_metric(
-                message=(
-                    f"switchback metric {spec.name!r} declares prior, which "
-                    "switchback procedures do not apply"
-                ),
-                metric=spec.name,
-                field="prior",
-                reason="ignored_metric_option",
-            )
-    if pre_assignment_forecasts is not None and not forecasts:
-        _reject_metric(
-            message="A forecast frame requires a mean with Method.cuped(covariates='column').",
-            field="pre_assignment_forecasts",
-            reason="unused_forecasts",
-        )
-    if any(spec.window_days is not None for spec in specs):
-        _reject_metric(
-            message="switchback metrics do not support window_days",
-            field="window_days",
-            reason="unsupported_metric_option",
-        )
-    return forecasts
+    return validate_switchback_metric_admission(
+        specs,
+        plan,
+        schedule=schedule,
+        pre_assignment_forecasts=pre_assignment_forecasts,
+        forecast_column=forecast_column,
+    )
 
 
 def from_switchback_panel(  # noqa: PLR0913, PLR0915

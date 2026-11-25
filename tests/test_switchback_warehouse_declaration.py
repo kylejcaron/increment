@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import warnings
 from typing import Any
 
 import pytest
 
-from increment.errors import CodedError
+from increment.errors import CodedError, IncrementWarning
 from increment.semantics.assignment import (
     IndependentBernoulliOrder,
     SwitchbackAssignment,
@@ -63,7 +64,6 @@ def _definitions(*, switchback: dict[str, object] | None = None) -> dict[str, ob
                 "entity": "store_id",
                 "fact": "purchase",
                 "aggregation": "sum",
-                "window_days": 7,
             }
         ],
         "experiments": [
@@ -82,15 +82,21 @@ def _definitions(*, switchback: dict[str, object] | None = None) -> dict[str, ob
     }
 
 
+def _load(path, con):
+    from increment.builders import from_definitions
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", IncrementWarning)
+        return from_definitions(path, con, experiment_name="exp")
+
+
 def _bind(tmp_path, con, declaration: dict[str, object]):
     import yaml
-
-    from increment.builders import from_definitions
 
     path = tmp_path / "definitions.yaml"
     path.write_text(yaml.safe_dump(_definitions(switchback=declaration)), encoding="utf-8")
     assert "absent_outcomes" not in con.list_tables()
-    return from_definitions(path, con, experiment_name="exp")
+    return _load(path, con)
 
 
 def test_switchback_declaration_rejects_nonpositive_horizon():
@@ -182,10 +188,9 @@ def test_switchback_plan_refuses_before_outcome_read(tmp_path):
 
     path.write_text(yaml.safe_dump(definitions), encoding="utf-8")
     assert "absent_outcomes" not in con.list_tables()
-    from increment.builders import from_definitions
 
     with pytest.raises(CodedError) as raised:
-        from_definitions(path, con, experiment_name="exp")
+        _load(path, con)
     assert raised.value.code == "source.frame.switchback.plan"
     con.disconnect()
 
@@ -213,13 +218,53 @@ def test_unsupported_switchback_options_refuse_on_load_before_outcome_read(
 
     path.write_text(yaml.safe_dump(definitions), encoding="utf-8")
     assert "absent_outcomes" not in con.list_tables()
-    from increment.builders import from_definitions
 
     with pytest.raises(CodedError) as raised:
-        from_definitions(path, con, experiment_name="exp")
+        _load(path, con)
     assert raised.value.code == code
     assert "absent_outcomes" not in con.list_tables()
     con.disconnect()
+
+
+def test_window_days_metric_refuses_before_outcome_read(tmp_path):
+    ibis = pytest.importorskip("ibis")
+    con = ibis.duckdb.connect()
+    definitions: Any = _definitions()
+    definitions["metrics"][0]["window_days"] = 7
+    import yaml
+
+    path = tmp_path / "definitions.yaml"
+    path.write_text(yaml.safe_dump(definitions), encoding="utf-8")
+    assert "absent_outcomes" not in con.list_tables()
+
+    with pytest.raises(CodedError) as raised:
+        _load(path, con)
+    assert raised.value.code == "source.frame.switchback.metric"
+    assert "absent_outcomes" not in con.list_tables()
+    con.disconnect()
+
+
+def test_switchback_design_records_cycles_and_complete_event_metrics(tmp_path):
+    ibis = pytest.importorskip("ibis")
+    con = ibis.duckdb.connect()
+    declaration = _switchback(complete_event_metrics=["orders"])
+    experiment, reader = _bind(tmp_path, con, declaration)
+    other_dir = tmp_path / "other"
+    other_dir.mkdir()
+    other, other_reader = _bind(
+        other_dir, con, _switchback(observations="analytics.other_outcomes")
+    )
+    try:
+        payload = experiment.to_json()
+        assert '"cycles":2' in payload
+        assert '"complete_event_metrics":["orders"]' in payload
+        assert "observation_design" in payload
+        assert payload != other.to_json()
+        assert experiment.source_refs[0].expected_digest != other.source_refs[0].expected_digest
+    finally:
+        other_reader.close()
+        reader.close()
+        con.disconnect()
 
 
 def test_definitions_switchback_binds_contrast_source_without_parallel_source(
@@ -245,20 +290,20 @@ def test_definitions_switchback_binds_contrast_source_without_parallel_source(
         con.disconnect()
 
 
-def test_warehouse_contrast_refuses_without_reading_outcomes():
+def test_warehouse_planning_baseline_refuses_without_reading(tmp_path):
     ibis = pytest.importorskip("ibis")
     con = ibis.duckdb.connect()
-    declaration = SwitchbackDeclaration.model_validate(_switchback())
-    assert "absent_outcomes" not in con.list_tables()
-    from increment.query.switchback_source import SwitchbackWarehouseSource
-
-    source = SwitchbackWarehouseSource(session=object(), declaration=declaration, context=object())
+    experiment, reader = _bind(tmp_path, con, _switchback())
+    before = set(con.list_tables())
     metric = type("Metric", (), {"name": "orders"})()
-    with pytest.raises(CodedError) as raised:
-        source.contrast_stats(metric)
-    assert raised.value.code == "evidence.operation_unavailable"
-    assert "absent_outcomes" not in con.list_tables()
-    con.disconnect()
+    try:
+        with pytest.raises(CodedError) as raised:
+            reader._source.planning_baseline(metric)
+        assert raised.value.code == "evidence.operation_unavailable"
+        assert set(con.list_tables()) == before
+    finally:
+        reader.close()
+        con.disconnect()
 
 
 def test_run_refuses_unavailable_switchback_contrast_after_capture(tmp_path):

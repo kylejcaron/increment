@@ -80,4 +80,4 @@ class SwitchbackWarehouseSource:
         )
 
     def planning_baseline(self, metric: Any) -> Any:
-        self.contrast_stats(metric)
+        return self.contrast_stats(metric)

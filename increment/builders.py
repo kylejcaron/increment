@@ -192,7 +192,7 @@ def _bind_definitions(
     design = experiment.resolved_design()
 
     if isinstance(experiment.design, SwitchbackDeclaration):
-        from increment._study import SwitchbackStudyEnvelope
+        from increment._study import SwitchbackObservationDesign, SwitchbackStudyEnvelope
         from increment.decision import ContrastContext, compile_contrast_procedures
         from increment.query.switchback_source import SwitchbackWarehouseSource
         from increment.semantics.design import Randomized
@@ -203,6 +203,11 @@ def _bind_definitions(
             study=SwitchbackStudyEnvelope(
                 identification=cast(Randomized, design),
                 assignment=experiment.design.assignment,
+                observation_design=SwitchbackObservationDesign(
+                    units=None,
+                    cycles=experiment.design.cycles,
+                    complete_event_metrics=experiment.design.complete_event_metrics,
+                ),
             ),
             metrics=tuple(metrics),
             procedures=procedures,

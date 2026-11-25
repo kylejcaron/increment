@@ -86,7 +86,7 @@ depends_on = ["increment.errors"]
 [[modules]]
 path = "increment.semantics"
 layer = "core"
-depends_on = ["increment._finite_sample_refusals", "increment._immutable", "increment._literals", "increment._switchback_refusals", "increment.winsor", "increment.errors", "increment._canonical", "increment._artifact_identity", "increment._assignment_refusals", "increment._optional"]
+depends_on = ["increment._finite_sample_refusals", "increment._immutable", "increment._literals", "increment._switchback_refusals", "increment._switchback_metric_admission", "increment.winsor", "increment.errors", "increment._canonical", "increment._artifact_identity", "increment._assignment_refusals", "increment._optional"]
 
 [[modules]]
 path = "increment._canonical"
@@ -212,6 +212,11 @@ depends_on = ["increment.errors"]
 path = "increment._switchback_refusals"
 layer = "core"
 depends_on = ["increment.errors"]
+
+[[modules]]
+path = "increment._switchback_metric_admission"
+layer = "core"
+depends_on = ["increment._switchback_refusals", "increment.errors"]
 [[modules]]
 path = "increment._assignment_ledger_contract"
 layer = "core"
@@ -1210,6 +1215,7 @@ depends_on = [
   "increment.decision", "increment.errors", "increment.power.switchback", "increment.semantics",
   "increment._unit_cycle", "increment._frame_ledger", "increment.estimation.contrast_results", "increment.estimation.contrast",
   "increment._switchback_refusals",
+  "increment._switchback_metric_admission",
 ]
 
 [[modules]]

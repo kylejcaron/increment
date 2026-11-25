@@ -65,6 +65,7 @@ core = [
   "increment._trigger*",
   "increment._assignment*",
   "increment._switchback_refusals",
+  "increment._switchback_metric_admission",
   "increment._frame*",
   "increment._frame_switchback_observations",
   "increment._frame_switchback_metrics",
