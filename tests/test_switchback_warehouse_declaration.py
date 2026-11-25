@@ -817,7 +817,10 @@ def test_default_switchback_capture_reports_missing_temp_privilege(tmp_path, mon
     try:
         with pytest.raises(CodedError) as raised:
             run(experiment, reader)
-        assert raised.value.code == "query.session.snapshot.materialization_failed"
+        assert raised.value.code == "source.switchback.capture_required"
+        assert raised.value.context["recovery"] == (
+            "obtain TEMP privilege or use from_switchback_frame on a consistent extract"
+        )
         assert set(con.list_tables()) == before_tables
         assert con.to_pyarrow(
             con.sql("SELECT purchase FROM analytics.absent_outcomes")

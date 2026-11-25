@@ -13,7 +13,7 @@ import numpy as np
 from increment._assignment_refusals import refuse_assignment_selection
 from increment._evidence_refusals import OPERATION_UNAVAILABLE
 from increment._metric_specs import MetricSpec
-from increment._source_types import EvidenceCapabilities
+from increment._source_types import EvidenceCapabilities, refuse_switchback_live_read
 from increment._switchback_refusals import (
     SWITCHBACK_ASSIGNMENT_UNRECORDED,
     SWITCHBACK_COLUMNS,
@@ -24,7 +24,7 @@ from increment._switchback_refusals import (
     SWITCHBACK_SCHEDULE,
     SWITCHBACK_UNITS,
 )
-from increment.errors import refuse
+from increment.errors import CodedError, refuse
 from increment.estimation.contrast import UnavailableContrastStats
 from increment.query._relation_resolver import resolve_relation_table
 from increment.semantics.assignment import FixedCountOrder
@@ -983,10 +983,15 @@ class SwitchbackWarehouseSource:
                 field = ("roster", "schedule", "observations")[index]
                 self._require_relation_columns(relation, required, field)
                 projected.append(relation.select(*required))
-        pinned = self._session.pin_sources(
-            (),
-            extra_relations=dict(zip(keys, projected, strict=True)),
-        )
+        try:
+            pinned = self._session.pin_sources(
+                (),
+                extra_relations=dict(zip(keys, projected, strict=True)),
+            )
+        except CodedError as error:
+            if error.code == "query.session.snapshot.materialization_failed":
+                refuse_switchback_live_read()
+            raise
         try:
             captured = tuple(pinned.source_sql(key) for key in keys)
             if assignment_only:
