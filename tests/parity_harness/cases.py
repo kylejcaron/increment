@@ -1451,8 +1451,6 @@ def _lift_prior_case(
 _LEARNED_ALLOCATION = {"control": 0.5, "treatment": 0.5}
 _LEARNED_DESIGN = Randomized(control_group="control", allocation=_LEARNED_ALLOCATION)
 _LEARNED_HISTORY = (("past-1", -0.03, 0.018), ("past-2", 0.04, 0.035), ("past-3", 0.105, 0.08))
-# Metrics carrying a learned prior; ``revenue_sibling`` reads the same outcome without one.
-HISTORICAL_RELATIVE_METRICS = ("revenue", "rps", "revenue_cuped", "capped_revenue", "purchase_rate")
 
 
 @cache
