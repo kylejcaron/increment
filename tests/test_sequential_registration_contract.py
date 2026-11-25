@@ -693,10 +693,20 @@ def test_native_registration_freeze_survives_artifact_publish_and_reopen(tmp_pat
     connection, definitions, experiment, resolver = _native_pair(tmp_path, "scalar_mean")
     try:
         final_day = _final_window_day(experiment, resolver)
+        early = capture_sequential(
+            experiment, resolver, finalized=True, as_of=final_day - timedelta(days=1)
+        )
+        assert len(early.records) == 0 and not early.frozen
         completed = capture_sequential(
             experiment, resolver, finalized=True, as_of=final_day, freeze=["outcome"]
         )
         assert completed.frozen[0].cell.metric == "outcome"
+        with pytest.raises(CapabilityError) as raised:
+            capture_sequential(
+                experiment, resolver, finalized=True, as_of=final_day, previous=early
+            )
+        assert raised.value.code == "sequential.continuation.rewrite"
+        assert sequential_snapshot(experiment, resolver).frozen == completed.frozen
         context = artifact_context(definitions, definitions.experiments[0], "error")
         store = WarehouseArtifactStore(connection, schema_name="freeze_artifacts")
         reference = publish_unit_day_artifact(experiment, resolver, store)
@@ -709,6 +719,12 @@ def test_native_registration_freeze_survives_artifact_publish_and_reopen(tmp_pat
             )
             assert restored.frozen == completed.frozen
             assert restored.prefix_id == completed.prefix_id
+            with pytest.raises(CapabilityError) as raised:
+                capture_sequential(
+                    adopted_experiment, adopted, finalized=True, as_of=final_day, previous=early
+                )
+            assert raised.value.code == "sequential.continuation.rewrite"
+            assert sequential_snapshot(adopted_experiment, adopted).frozen == completed.frozen
     finally:
         resolver.close()
         connection.disconnect()
