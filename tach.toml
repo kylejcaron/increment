@@ -361,6 +361,7 @@ depends_on = [
   "increment.estimation.decision_types", "increment.estimation.sequential", "increment.semantics",
   "increment.sequential_state",
   "increment.declarations", "increment.estimation.priors",
+  "increment._switchback_refusals",
 ]
 
 [[modules]]
@@ -1231,6 +1232,7 @@ depends_on = [
   "increment.query._day_offsets",
   "increment.query._summary_sql",
   "increment.query._workflows", "increment.estimation.variance", "increment.estimation.cuped.multicovariate", "increment.estimation.cuped.inference", "increment.estimation.engine", "increment.estimation.cuped._numeric", "increment.estimation._readout_refusals", "increment.estimation.cuped.cells", "increment.estimation.armstats", "increment.estimation.cuped.encoding", "increment.estimation.cuped.types",
+  "increment.query._relation_resolver",
 ]
 
 [[modules]]
@@ -1244,6 +1246,12 @@ layer = "core"
 depends_on = ["increment._compile_gaps"]
 
 [[modules]]
+path = "increment.query._relation_resolver"
+layer = "core"
+depends_on = ["increment.semantics"]
+
+
+[[modules]]
 path = "increment.query.switchback_source"
 layer = "core"
 depends_on = [
@@ -1251,6 +1259,7 @@ depends_on = [
   "increment._source_types",
   "increment.errors",
   "increment.semantics",
+  "increment.query._relation_resolver",
 ]
 
 

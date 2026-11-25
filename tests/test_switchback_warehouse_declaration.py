@@ -7,13 +7,12 @@ from typing import Any
 import pytest
 
 from increment.errors import CodedError
-from increment.semantics.artifact import RelationLocator
 from increment.semantics.assignment import (
     IndependentBernoulliOrder,
     SwitchbackAssignment,
     SwitchbackWindow,
 )
-from increment.semantics.models import SwitchbackColumns, SwitchbackDeclaration
+from increment.semantics.models import RelationLocator, SwitchbackColumns, SwitchbackDeclaration
 
 pytestmark = pytest.mark.integration
 
@@ -128,6 +127,29 @@ def test_switchback_relation_locator_accepts_namespaced_string_and_mapping():
     assert "complete_event_metrics" not in declaration.model_dump()
 
 
+def test_shared_relation_resolver_handles_two_and_three_part_locators():
+    ibis = pytest.importorskip("ibis")
+    con = ibis.duckdb.connect()
+    con.raw_sql("CREATE SCHEMA analytics")
+    con.raw_sql("CREATE TABLE analytics.two_part (value INTEGER)")
+    con.raw_sql("INSERT INTO analytics.two_part VALUES (2)")
+    con.raw_sql("ATTACH ':memory:' AS catalog")
+    con.raw_sql("CREATE SCHEMA catalog.analytics")
+    con.raw_sql("CREATE TABLE catalog.analytics.three_part (value INTEGER)")
+    con.raw_sql("INSERT INTO catalog.analytics.three_part VALUES (3)")
+
+    from increment.query.fact_resolution import resolve_relation_table
+
+    two_part = resolve_relation_table(con, RelationLocator(schema="analytics", name="two_part"))
+    three_part = resolve_relation_table(
+        con,
+        RelationLocator(catalog="catalog", schema="analytics", name="three_part"),
+    )
+    assert two_part.execute()["value"].to_list() == [2]
+    assert three_part.execute()["value"].to_list() == [3]
+    con.disconnect()
+
+
 def test_invalid_schedule_roles_refuse_before_outcome_read(tmp_path):
     ibis = pytest.importorskip("ibis")
     con = ibis.duckdb.connect()
@@ -168,6 +190,38 @@ def test_switchback_plan_refuses_before_outcome_read(tmp_path):
     con.disconnect()
 
 
+@pytest.mark.parametrize(
+    ("field", "value", "code"),
+    [
+        ("trigger", "assignment", "source.frame.switchback.plan"),
+        ("cluster", "randomization_id", "source.frame.switchback.assignment"),
+        ("n_pre_periods", 1, "source.frame.switchback.plan"),
+        ("breakouts", [{"property": "region"}], "source.frame.switchback.plan"),
+        ("factors", [{"property": "region"}], "source.frame.switchback.plan"),
+    ],
+    ids=("trigger", "cluster", "pre-periods", "breakouts", "factors"),
+)
+def test_unsupported_switchback_options_refuse_on_load_before_outcome_read(
+    tmp_path, field, value, code
+):
+    ibis = pytest.importorskip("ibis")
+    con = ibis.duckdb.connect()
+    definitions: Any = _definitions()
+    definitions["experiments"][0][field] = value
+    path = tmp_path / "definitions.yaml"
+    import yaml
+
+    path.write_text(yaml.safe_dump(definitions), encoding="utf-8")
+    assert "absent_outcomes" not in con.list_tables()
+    from increment.builders import from_definitions
+
+    with pytest.raises(CodedError) as raised:
+        from_definitions(path, con, experiment_name="exp")
+    assert raised.value.code == code
+    assert "absent_outcomes" not in con.list_tables()
+    con.disconnect()
+
+
 def test_definitions_switchback_binds_contrast_source_without_parallel_source(
     tmp_path, monkeypatch
 ):
@@ -185,8 +239,7 @@ def test_definitions_switchback_binds_contrast_source_without_parallel_source(
     experiment, reader = _bind(tmp_path, con, _switchback())
     try:
         assert experiment.source_refs[0].capabilities.kind == "switchback"
-        assert type(reader._source).__name__ == "SwitchbackWarehouseSource"
-        assert reader._source.evidence.operations == frozenset()
+        assert experiment.source_refs[0].capabilities.operations == frozenset()
     finally:
         reader.close()
         con.disconnect()
@@ -206,3 +259,24 @@ def test_warehouse_contrast_refuses_without_reading_outcomes():
     assert raised.value.code == "evidence.operation_unavailable"
     assert "absent_outcomes" not in con.list_tables()
     con.disconnect()
+
+
+def test_run_refuses_unavailable_switchback_contrast_before_read(tmp_path):
+    ibis = pytest.importorskip("ibis")
+    con = ibis.duckdb.connect()
+    assignment = {
+        "sequence": {"scheme": "shared_schedule", "probability_ct": 0.5},
+        "window": {"washout_steps": 0, "observation_steps": 1},
+    }
+    experiment, reader = _bind(tmp_path, con, _switchback(assignment=assignment))
+    try:
+        from increment import run
+
+        assert "absent_outcomes" not in con.list_tables()
+        with pytest.raises(CodedError) as raised:
+            run(experiment, reader)
+        assert raised.value.code == "evidence.operation_unavailable"
+        assert "absent_outcomes" not in con.list_tables()
+    finally:
+        reader.close()
+        con.disconnect()

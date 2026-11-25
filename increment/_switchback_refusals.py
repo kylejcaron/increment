@@ -33,3 +33,8 @@ SWITCHBACK_NUMERIC = RefusalSpec(
 SWITCHBACK_UNITS = RefusalSpec(
     "source.frame.switchback.units", InvalidRequestError, _render_message
 )
+SWITCHBACK_PLAN = RefusalSpec(
+    "source.frame.switchback.plan",
+    CapabilityError,
+    template="switchback decision rejected for {reason!r}: {message}",
+)

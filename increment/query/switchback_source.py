@@ -7,7 +7,7 @@ from typing import Any
 from increment._evidence_refusals import OPERATION_UNAVAILABLE
 from increment._source_types import EvidenceCapabilities
 from increment.errors import refuse
-from increment.semantics.artifact import RelationLocator
+from increment.query._relation_resolver import resolve_relation_table
 from increment.semantics.models import SwitchbackDeclaration
 
 
@@ -47,14 +47,11 @@ class SwitchbackWarehouseSource:
 
     def resolve_relations(self) -> tuple[Any, Any, Any]:
         """Resolve the three declared names through Ibis' identifier-aware table API."""
-        return tuple(
-            _resolve_relation(self._session.con, relation)
-            for relation in (
-                self._declaration.roster,
-                self._declaration.schedule,
-                self._declaration.observations,
-            )
-        )  # type: ignore[return-value]
+        return (
+            resolve_relation_table(self._session.con, self._declaration.roster),
+            resolve_relation_table(self._session.con, self._declaration.schedule),
+            resolve_relation_table(self._session.con, self._declaration.observations),
+        )
 
     def contrast_stats(self, metric: Any) -> Any:
         refuse(
@@ -68,15 +65,3 @@ class SwitchbackWarehouseSource:
 
     def planning_baseline(self, metric: Any) -> Any:
         self.contrast_stats(metric)
-
-
-def _resolve_relation(con: Any, locator: RelationLocator) -> Any:
-    parts = tuple(part for part in (locator.catalog, locator.schema_name) if part is not None)
-    database: str | tuple[str, ...] | None
-    if len(parts) == 0:
-        database = None
-    elif len(parts) == 1:
-        database = parts[0]
-    else:
-        database = parts
-    return con.table(locator.name, database=database)

@@ -35,6 +35,7 @@ core = [
   "increment.query*",
   "increment.query._summary_sql",
   "increment.query._day_offsets",
+  "increment.query._relation_resolver",
   "increment.query.switchback_source",
   "increment.sources",
   "increment.frame",

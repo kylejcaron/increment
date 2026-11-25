@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 from increment.errors import CodedError, DefinitionError, InvalidRequestError, raiser, refusals
 from increment.errors import refuse as _refuse
 from increment.query._native_refusals import _NATIVE_FACT_NULL_VALUES
+from increment.query._relation_resolver import resolve_relation_table
 from increment.semantics.models import (
     Breakout,
     Definitions,
@@ -144,14 +145,8 @@ _ROSTER_ROUTE = "use a roster containing exactly one row for each assigned exper
 
 def resolve_shared_roster(con: SQLBackend, roster: SharedRoster, *, metric: str) -> Table:
     """Resolve and project the eligible unit key for a shared population."""
-    parts = roster.table.split(".")
-    database = None if len(parts) == 1 else parts[0] if len(parts) == 2 else (parts[0], parts[1])
-    if len(parts) > 3:
-        refuse_shared_metric(
-            metric, f"cannot resolve eligible roster {roster.table!r}", route=_ROSTER_ROUTE
-        )
     try:
-        table = con.table(parts[-1], database=database)
+        table = resolve_relation_table(con, roster.table)
     except Exception as exc:
         try:
             refuse_shared_metric(

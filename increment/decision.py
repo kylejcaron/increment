@@ -89,10 +89,10 @@ from increment._plan_compatibility import (
 )
 from increment._source_types import _BuiltinMomentSource
 from increment._study import ParallelStudyEnvelope, SwitchbackStudyEnvelope
+from increment._switchback_refusals import SWITCHBACK_PLAN as _SWITCHBACK_DECISION
 from increment.compatibility import _conservative_divide
 from increment.declarations import Method
 from increment.errors import (
-    CapabilityError,
     CodedModel,
     IncrementWarning,
     InvalidRequestError,
@@ -154,13 +154,6 @@ if TYPE_CHECKING:
         SwitchbackTrajectoryBaseline,
     )
     from increment.query.session import WarehouseSession
-
-
-_SWITCHBACK_DECISION = RefusalSpec(
-    "source.frame.switchback.plan",
-    CapabilityError,
-    template="switchback decision rejected for {reason!r}: {message}",
-)
 
 
 def reject_switchback_decision(*, message: str, **context: object) -> NoReturn:

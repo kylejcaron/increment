@@ -45,6 +45,7 @@ from increment._switchback_refusals import (
     SWITCHBACK_COLUMNS,
     SWITCHBACK_METRIC,
     SWITCHBACK_MISSINGNESS,
+    SWITCHBACK_PLAN,
 )
 from increment.errors import (
     MODEL_FIELD_REFUSALS,
@@ -666,6 +667,7 @@ _SWITCHBACK_DECLARATION_REFUSALS = {
         SWITCHBACK_COLUMNS,
         SWITCHBACK_METRIC,
         SWITCHBACK_MISSINGNESS,
+        SWITCHBACK_PLAN,
     )
 }
 
@@ -3638,6 +3640,24 @@ class Definitions(_Base):
         declaration = experiment.design
         if not isinstance(declaration, SwitchbackDeclaration):
             return
+        if experiment.cluster is not None:
+            _refuse_switchback_declaration(
+                "source.frame.switchback.assignment",
+                "clustered switchback assignments are unsupported",
+                reason="clustered_assignment",
+            )
+        unsupported_design_options = (
+            experiment.trigger is not None
+            or experiment.n_pre_periods > 0
+            or bool(experiment.breakouts)
+            or bool(experiment.factors)
+        )
+        if unsupported_design_options:
+            _refuse_switchback_declaration(
+                "source.frame.switchback.plan",
+                "warehouse switchbacks do not support triggers, pre-periods, breakouts, or factors",
+                reason="unsupported_design_options",
+            )
         metrics = tuple(
             index.metric_by_name[name]
             for name in experiment.metric_names
