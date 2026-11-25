@@ -535,22 +535,12 @@ def combination_packet(
     }
     focal = names_by_id[scan.plan.scope.focal.entry.identity]
     declaration = result.declaration
+    legacy_id = ""
     if isinstance(declaration, ConfiguredSetKey):
         names = tuple(candidate.name for candidate in declaration.candidates)
-        selected = frozenset(names)
-        pair_ids = (
-            candidate.key.pair_id
-            for candidate in scan.plan.candidates
-            if (
-                candidate.entry.identity.experiment_id
-                if isinstance(candidate, ScanCandidate)
-                else candidate.key.candidate.name
-            )
-            in selected
-        )
     else:
         names = tuple(names_by_id[candidate] for candidate in declaration.candidates)
-        pair_ids = (
+        legacy_id = "|".join(
             candidate.key.pair_id
             for candidate in scan.plan.candidates
             if isinstance(candidate, ScanCandidate)
@@ -636,7 +626,7 @@ def combination_packet(
                 },
             )
             if family is not None
-            else "|".join(pair_ids)
+            else legacy_id
         ),
         "label": " + ".join(names),
         "slice": last if len(names) > 2 else "",
