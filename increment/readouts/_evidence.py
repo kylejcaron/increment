@@ -729,19 +729,45 @@ def likelihood_coverage(
     """
     if request.population != "assigned" or request.by or evidence.cluster is not None:
         return UNKNOWN_COVERAGE
+    # A summary without an enrollment record counts units off its first metric's moments.
+    independent = (
+        None
+        if enrollment_counts is None
+        or getattr(loader_source(src), "_unit_counts_from_moments", False)
+        else enrollment_counts
+    )
+    return recorded_coverage(
+        request,
+        evidence,
+        account=load_missing_value_account(src, request.metric),
+        enrollment_counts=independent,
+    )
+
+
+def recorded_coverage(
+    request: MetricEvidenceRequest,
+    evidence: MetricEvidence,
+    *,
+    account: MissingValueAccount | None,
+    enrollment_counts: Mapping[str, int] | None,
+) -> LikelihoodCoverage:
+    """Coverage of *evidence* from enrollment records already read, without a source.
+
+    *enrollment_counts* must be counted independently of every metric's outcomes; *account*
+    is a ``missing="skip"`` metric's own count of enrolled and observed units. A replay of
+    recorded evidence passes the records it holds.
+    """
+    if request.population != "assigned" or request.by or evidence.cluster is not None:
+        return UNKNOWN_COVERAGE
     observed = _likelihood_units(request, evidence)
     if observed is None:
         return UNKNOWN_COVERAGE
     records = []
-    account = load_missing_value_account(src, request.metric)
     if account is not None:
         if _arm_units(account.observed_by_arm) != observed:
             return UNKNOWN_COVERAGE
         records.append(_arm_units(account.units_by_arm))
-    # A summary without an enrollment record counts units off its first metric's moments.
-    if enrollment_counts is not None and not getattr(
-        loader_source(src), "_unit_counts_from_moments", False
-    ):
+    if enrollment_counts is not None:
         records.append(_arm_units(enrollment_counts))
     if not records or any(record != records[0] for record in records[1:]):
         return UNKNOWN_COVERAGE
