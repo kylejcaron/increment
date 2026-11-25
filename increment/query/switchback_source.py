@@ -328,12 +328,24 @@ class SwitchbackWarehouseSource:
     ) -> None:
         for field, column in (("cycle", cycle), ("period", period), ("step", step)):
             axis = observations[column]
-            invalid_axis = (
-                observations.filter(axis.isnull() | (axis != axis.cast("int64")))
+            axis_type = axis.type()
+            if not (axis_type.is_integer() or (axis_type.is_decimal() and axis_type.scale == 0)):
+                invalid_values = observations.select(column).limit(1).execute().to_dict("records")
+                refuse(
+                    SWITCHBACK_DOMAIN,
+                    message=f"switchback {field} column {column!r} must contain exact integers",
+                    column=column,
+                    field=field,
+                    values=[invalid_values[0][column]] if invalid_values else [],
+                    reason="non_integral_domain",
+                )
+            invalid_values = (
+                observations.filter(axis.isnull())
                 .select(column)
                 .limit(1)
+                .execute()
+                .to_dict("records")
             )
-            invalid_values = invalid_axis.execute().to_dict("records")
             if invalid_values:
                 refuse(
                     SWITCHBACK_DOMAIN,

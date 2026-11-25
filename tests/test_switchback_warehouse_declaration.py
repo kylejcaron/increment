@@ -2694,6 +2694,7 @@ def test_warehouse_switchback_fact_numeric_support(fact_type, floating, tmp_path
             "step": 0,
             "arm": arm,
             "purchase": 10 + unit_index * 3 + cycle + period,
+            "session": 5 + unit_index + cycle + period,
         }
         for unit_index, unit in enumerate(units)
         for cycle in range(2)
@@ -2744,7 +2745,28 @@ def test_warehouse_switchback_fact_numeric_support(fact_type, floating, tmp_path
             "group": "arm",
         },
     )
-    warehouse_experiment, warehouse_reader = _bind(tmp_path, con, declaration)
+    warehouse_experiment, warehouse_reader = _bind(
+        tmp_path,
+        con,
+        declaration,
+        metrics=[
+            {
+                "type": "mean",
+                "name": "orders",
+                "entity": "store_id",
+                "fact": "purchase",
+                "aggregation": "sum",
+            },
+            {
+                "type": "mean",
+                "name": "sessions",
+                "entity": "store_id",
+                "fact": "session",
+                "aggregation": "sum",
+            },
+        ],
+        primary=["orders", "sessions"],
+    )
     con.raw_sql("CREATE SCHEMA analytics")
     con.raw_sql("CREATE TABLE analytics.roster (store VARCHAR)")
     con.raw_sql("INSERT INTO analytics.roster VALUES ('a'), ('b')")
@@ -2760,10 +2782,12 @@ def test_warehouse_switchback_fact_numeric_support(fact_type, floating, tmp_path
     con.raw_sql(f"INSERT INTO analytics.assignments VALUES {assignment_values}")
     con.raw_sql(
         "CREATE TABLE analytics.absent_outcomes "
-        f"(store VARCHAR, cycle INTEGER, period INTEGER, step INTEGER, purchase {fact_type})"
+        f"(store VARCHAR, cycle INTEGER, period INTEGER, step INTEGER, purchase {fact_type}, "
+        "session DOUBLE)"
     )
     observation_values = ", ".join(
-        f"('{row['store']}', {row['cycle']}, {row['period']}, 0, {row['purchase']})"
+        f"('{row['store']}', {row['cycle']}, {row['period']}, 0, {row['purchase']}, "
+        f"{row['session']})"
         for row in observations
     )
     con.raw_sql(f"INSERT INTO analytics.absent_outcomes VALUES {observation_values}")
@@ -2773,11 +2797,11 @@ def test_warehouse_switchback_fact_numeric_support(fact_type, floating, tmp_path
         assert frame_summary is not None
         if floating:
             with pytest.raises(CodedError) as raised:
-                run(warehouse_experiment, warehouse_reader)
+                run(warehouse_experiment, warehouse_reader, metrics=["orders"])
             assert raised.value.code == "source.switchback.float_fact"
             assert raised.value.context == {"fact": "purchase", "dtype": "float64"}
         else:
-            warehouse_result = run(warehouse_experiment, warehouse_reader)
+            warehouse_result = run(warehouse_experiment, warehouse_reader, metrics=["orders"])
             warehouse_summary = warehouse_result.cells[0].summary
             assert warehouse_summary is not None
             assert warehouse_summary.point == pytest.approx(frame_summary.point)
@@ -2911,7 +2935,14 @@ def test_switchback_decimal_period_overflow_matches_frame_refusal(
 
 
 @pytest.mark.parametrize(
-    "bad_observation", ["unknown_key", "outside_step_range", "fractional_step"]
+    "bad_observation",
+    [
+        "unknown_key",
+        "outside_step_range",
+        "fractional_step",
+        "double_zero_step",
+        "huge_double_step",
+    ],
 )
 def test_warehouse_switchback_refuses_off_schedule_observations(bad_observation, tmp_path):
     ibis = pytest.importorskip("ibis")
@@ -2954,6 +2985,10 @@ def test_warehouse_switchback_refuses_off_schedule_observations(bad_observation,
                 if bad_observation == "unknown_key"
                 else 0.5
                 if bad_observation == "fractional_step"
+                else 0.0
+                if bad_observation == "double_zero_step"
+                else 1e20
+                if bad_observation == "huge_double_step"
                 else 1
             ),
             "arm": "control",
@@ -3018,7 +3053,8 @@ def test_warehouse_switchback_refuses_off_schedule_observations(bad_observation,
     con.raw_sql(
         "CREATE TABLE analytics.absent_outcomes "
         f"(store VARCHAR, cycle INTEGER, period INTEGER, step "
-        f"{'DOUBLE' if bad_observation == 'fractional_step' else 'INTEGER'}, purchase BIGINT)"
+        f"{'DOUBLE' if bad_observation in ('fractional_step', 'double_zero_step', 'huge_double_step') else 'INTEGER'}, "
+        "purchase BIGINT)"
     )
     observation_values = ", ".join(
         f"('{row['store']}', {row['cycle']}, {row['period']}, {row['step']}, {row['purchase']})"
@@ -3029,12 +3065,11 @@ def test_warehouse_switchback_refuses_off_schedule_observations(bad_observation,
         with pytest.raises(CodedError) as warehouse_refusal:
             run(warehouse_experiment, warehouse_reader)
         assert warehouse_refusal.value.code == frame_refusal.value.code
-        if bad_observation == "fractional_step":
+        if bad_observation in ("fractional_step", "double_zero_step", "huge_double_step"):
             assert warehouse_refusal.value.context["reason"] == "non_integral_domain"
             assert warehouse_refusal.value.context["field"] == "step"
         else:
             assert warehouse_refusal.value.context == frame_refusal.value.context
-        if bad_observation != "fractional_step":
             assert warehouse_refusal.value.context["reason"] == "off_schedule_observation"
     finally:
         warehouse_reader.close()
