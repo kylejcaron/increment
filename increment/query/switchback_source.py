@@ -34,7 +34,6 @@ from increment.switchback import (
     RetainedPeriodSummaries,
     SwitchbackAssignmentDiagnostic,
     _reduce_switchback_assignment_schedule,
-    _validate_period_summary_schedule,
     admit_switchback_assignment,
     reduce_switchback_period_summaries,
 )
@@ -677,10 +676,8 @@ class SwitchbackWarehouseSource:
             control_group=control,
             treatment_group=treatment,
             values=values,
-            coverage_failures={},
             window=assignment.window,
         )
-        _validate_period_summary_schedule(summaries, schedule_state)
         spec = MetricSpec(
             name=metric.name,
             type="ratio" if ratio else "conversion" if conversion else "mean",

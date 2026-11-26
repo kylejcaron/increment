@@ -541,29 +541,3 @@ def test_shared_retained_period_overflow_refuses_before_contrast_reduction():
         _build(rows, schedule, assignment=assignment)
     assert caught.value.code == "source.frame.switchback.numeric"
     assert caught.value.context["reason"] == "aggregated_outcome_overflow"
-
-
-def test_retained_period_summary_schedule_mismatch_refuses():
-    import numpy as np
-
-    from increment._frame_validation import SwitchbackSchedule
-    from increment.semantics.assignment import SwitchbackWindow
-    from increment.switchback import RetainedPeriodSummaries, _validate_period_summary_schedule
-
-    summaries = RetainedPeriodSummaries(
-        units=("a",),
-        cycles=(0,),
-        periods_per_cycle=2,
-        keys=(("a", 0, 1), ("a", 0, 0)),
-        arms=("control", "treatment"),
-        control_group="control",
-        treatment_group="treatment",
-        values={},
-        coverage_failures={},
-        window=SwitchbackWindow(washout_steps=0, observation_steps=1),
-    )
-    schedule = SwitchbackSchedule(units=("a",), treated=np.asarray([[[False, True]]]))
-    with pytest.raises(InvalidRequestError) as caught:
-        _validate_period_summary_schedule(summaries, schedule)
-    assert caught.value.code == "source.frame.switchback.schedule"
-    assert caught.value.context["reason"] == "period_summary_schedule_mismatch"

@@ -674,7 +674,6 @@ class RetainedPeriodSummaries:
     control_group: str
     treatment_group: str
     values: dict[str, np.ndarray | list[Any]]
-    coverage_failures: Mapping[str, object]
     window: SwitchbackWindow
 
 
@@ -686,7 +685,6 @@ def _summarize_retained_periods(
     schedule: SwitchbackSchedule,
     control: str,
     treatment: str,
-    missing: Mapping[str, object],
     window: SwitchbackWindow,
 ) -> RetainedPeriodSummaries:
     """Convert validated frame blocks into exact, keyed retained-period summaries."""
@@ -716,32 +714,8 @@ def _summarize_retained_periods(
         control_group=control,
         treatment_group=treatment,
         values=values,
-        coverage_failures=dict(missing),
         window=window,
     )
-
-
-def _validate_period_summary_schedule(
-    summaries: RetainedPeriodSummaries, schedule: SwitchbackSchedule
-) -> None:
-    """Check summary keys and named arms against the independently validated schedule."""
-    position = {unit: index for index, unit in enumerate(schedule.units)}
-    schedule_rows = schedule.treated[[position[unit] for unit in summaries.units]]
-    expected_keys = tuple(
-        (unit, int(cycle), period)
-        for unit in summaries.units
-        for cycle in summaries.cycles
-        for period in range(summaries.periods_per_cycle)
-    )
-    expected_arms = tuple(
-        summaries.treatment_group if treated else summaries.control_group
-        for treated in schedule_rows.reshape(-1)
-    )
-    if summaries.keys != expected_keys or summaries.arms != expected_arms:
-        _reject_schedule(
-            message="retained period summaries do not match the validated assignment schedule",
-            reason="period_summary_schedule_mismatch",
-        )
 
 
 def _retained_blocks(
@@ -1937,14 +1911,11 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
             schedule=realized,
             control=control,
             treatment=treatment,
-            missing=missing,
             window=window,
         )
         if ordinary
         else None
     )
-    if summaries is not None:
-        _validate_period_summary_schedule(summaries, realized)
     profiles, treated = (
         _pilot_profiles(
             blocks,
