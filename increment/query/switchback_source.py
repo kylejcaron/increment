@@ -822,6 +822,8 @@ class SwitchbackWarehouseSource:
         invalid = np.flatnonzero(treated.sum(axis=2).ravel() != treated_periods)
         if invalid.size:
             unit_index, cycle_index = np.unravel_index(int(invalid[0]), treated.shape[:2])
+            period_index = (unit_index * len(cycles) + cycle_index) * periods
+            period_value = expected_keys[period_index][2]
             cycle_assignment = tuple(treated[unit_index, cycle_index].tolist())
             observed_arms = tuple(treatment if value else control for value in cycle_assignment)
             refuse(
@@ -832,7 +834,7 @@ class SwitchbackWarehouseSource:
                 ),
                 unit=units[unit_index],
                 cycle=cycles[cycle_index],
-                period=period,
+                period=period_value,
                 observed_arms=observed_arms,
                 reason="invalid_period_assignment",
             )

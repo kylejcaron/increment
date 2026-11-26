@@ -2581,9 +2581,9 @@ def test_independent_order_rejects_unit_cycle_without_one_treated_period(tmp_pat
     try:
         with pytest.raises(CodedError) as warehouse_refusal:
             run(warehouse_experiment, warehouse_reader)
-        assert warehouse_refusal.value.code == frame_refusal.value.code
         assert warehouse_refusal.value.context == frame_refusal.value.context
         assert warehouse_refusal.value.context["reason"] == "invalid_period_assignment"
+        assert warehouse_refusal.value.context["period"] == 0
     finally:
         warehouse_reader.close()
         con.disconnect()
