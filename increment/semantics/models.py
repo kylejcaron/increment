@@ -2005,6 +2005,7 @@ class SwitchbackColumns(_Base):
             _refuse_switchback_declaration(
                 "source.frame.switchback.columns",
                 "switchback role columns must be distinct",
+                reason="overlapping_roles",
             )
         return self
 

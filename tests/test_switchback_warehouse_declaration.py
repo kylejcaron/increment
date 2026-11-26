@@ -152,6 +152,7 @@ def test_switchback_columns_reject_conflicting_role_aliases():
     with pytest.raises(CodedError) as raised:
         SwitchbackColumns(unit="id", cycle="cycle", period="period", step="step", group="id")
     assert raised.value.code == "source.frame.switchback.columns"
+    assert raised.value.context["reason"] == "overlapping_roles"
 
 
 def test_switchback_relation_locator_accepts_namespaced_string_and_mapping():
@@ -364,6 +365,26 @@ def test_unsupported_measure_semantics_refuse_before_observation_read(tmp_path, 
         assert raised.value.code == "source.frame.switchback.metric"
         assert raised.value.context["metric"] == "orders"
         assert raised.value.context["reason"] == "unsupported_measure"
+        if part == "numerator":
+            assert raised.value.context["route"] == "declare aggregation: sum"
+    finally:
+        con.disconnect()
+
+
+def test_default_mean_aggregation_refusal_suggests_sum(tmp_path):
+    ibis = pytest.importorskip("ibis")
+    con = ibis.duckdb.connect()
+    definitions: Any = _definitions()
+    del definitions["metrics"][0]["aggregation"]
+    import yaml
+
+    path = tmp_path / "definitions.yaml"
+    path.write_text(yaml.safe_dump(definitions), encoding="utf-8")
+    try:
+        with pytest.raises(CodedError) as raised:
+            _load(path, con)
+        assert raised.value.code == "source.frame.switchback.metric"
+        assert raised.value.context["route"] == "declare aggregation: sum"
     finally:
         con.disconnect()
 
@@ -3416,7 +3437,7 @@ def test_direct_warehouse_contrast_refusal_points_to_supported_run_route(tmp_pat
         with pytest.raises(CodedError) as raised:
             reader._source.contrast_stats(metric)
         assert raised.value.code == "evidence.operation_unavailable"
-        assert "from_definitions" in str(raised.value.context["route"])
+        assert raised.value.context["route"] == "run(experiment, reader)"
     finally:
         reader.close()
         con.disconnect()

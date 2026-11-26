@@ -72,6 +72,7 @@ def validate_switchback_metric_admission(
                     metric=metric.name,
                     field="aggregation",
                     reason="unsupported_measure",
+                    route="declare aggregation: sum",
                 )
         if getattr(metric, "winsorization", None) is not None:
             refuse_switchback_metric(
