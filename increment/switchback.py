@@ -652,16 +652,7 @@ def _exact_branch_sums(
 
 @dataclass(frozen=True, slots=True)
 class _RetainedBlocks:
-    """Retained observation rows in unit-cycle-period block order.
-
-    ``units`` lists the distinct unit labels in frame-engine sort order; blocks
-    follow that order, then ascending cycle, then period, and every block holds
-    ``rows`` retained steps in their original frame order because the schedule
-    was validated complete. ``values`` carries each metric's retained scalars in
-    that block order: a numeric array for float and integer columns, otherwise
-    the raw Python scalars. ``numeric`` names the metrics whose source column is
-    already numeric and therefore needs no scalar coercion.
-    """
+    """Retained observation rows in unit-cycle-period block order."""
 
     units: tuple[object, ...]
     cycles: Sequence[int]
@@ -669,13 +660,6 @@ class _RetainedBlocks:
     rows: int
     values: dict[str, np.ndarray | list[Any]]
     raw_columns: dict[str, np.ndarray | list[Any]]
-    numeric: frozenset[str]
-
-    def key(self, block: int) -> tuple[object, int, int]:
-        """The unit, cycle and period of one block, for refusal context."""
-        index, rest = divmod(block, len(self.cycles) * self.periods_per_cycle)
-        offset, period = divmod(rest, self.periods_per_cycle)
-        return self.units[index], int(self.cycles[offset]), period
 
 
 @dataclass(frozen=True, slots=True)
@@ -696,7 +680,7 @@ class RetainedPeriodSummaries:
 
 def _summarize_retained_periods(
     blocks: _RetainedBlocks,
-    reduced: Mapping[str, list[float | bool]],
+    reduced: Mapping[str, list[bool]],
     *,
     specs: Sequence[MetricSpec],
     schedule: SwitchbackSchedule,
@@ -814,67 +798,26 @@ def _retained_blocks(
         rows=rows,
         values={spec.name: extracted[spec.y_column] for spec in specs},
         raw_columns=extracted,
-        numeric=frozenset(spec.name for spec in specs if schema[spec.y_column].is_numeric()),
     )
 
 
 def _reduce_blocks(
     blocks: _RetainedBlocks,
     specs: Sequence[MetricSpec],
-    reject: Callable[..., NoReturn],
-) -> dict[str, list[float | bool]]:
-    """Collapse each retained block to one value per metric, in block order."""
-    rows = blocks.rows
-    reduced: dict[str, list[float | bool]] = {}
+) -> dict[str, list[bool]]:
+    """Collapse each retained conversion block to whether it had an event."""
+    reduced: dict[str, list[bool]] = {}
     for spec in specs:
         observations = blocks.values[spec.name]
         if isinstance(observations, np.ndarray):
-            table = np.reshape(observations, (-1, rows))
-            if spec.type == "conversion":
-                reduced[spec.name] = table.astype(bool).any(axis=1).tolist()
-                continue
-            groups: list[list[Any]] = table.tolist()
+            reduced[spec.name] = (
+                np.reshape(observations, (-1, blocks.rows)).astype(bool).any(axis=1).tolist()
+            )
         else:
-            groups = [
-                list(observations[start : start + rows])
-                for start in range(0, len(observations), rows)
+            reduced[spec.name] = [
+                any(bool(value) for value in observations[start : start + blocks.rows])
+                for start in range(0, len(observations), blocks.rows)
             ]
-            if spec.type == "conversion":
-                reduced[spec.name] = [any(bool(value) for value in group) for group in groups]
-                continue
-            if spec.name not in blocks.numeric:
-                groups = [[float(value) for value in group] for group in groups]
-        try:
-            totals: list[float] | None = list(map(math.fsum, groups))
-        except OverflowError:
-            totals = None
-        if totals is None or not all(map(math.isfinite, totals)):
-            # Walk the blocks in order so the refusal names the first offender.
-            for block, group in enumerate(groups):
-                try:
-                    total = math.fsum(group)
-                except OverflowError:
-                    unit_value, cycle_value, period_value = blocks.key(block)
-                    reject(
-                        message=f"metric {spec.name!r}: aggregated switchback outcome overflowed",
-                        metric=spec.name,
-                        unit=unit_value,
-                        cycle=cycle_value,
-                        period=period_value,
-                        reason="aggregated_outcome_overflow",
-                    )
-                if not math.isfinite(total):
-                    unit_value, cycle_value, period_value = blocks.key(block)
-                    reject(
-                        message=f"metric {spec.name!r}: aggregated switchback outcome is not finite",
-                        metric=spec.name,
-                        unit=unit_value,
-                        cycle=cycle_value,
-                        period=period_value,
-                        reason="aggregated_outcome_nonfinite",
-                    )
-        assert totals is not None
-        reduced[spec.name] = list(totals)
     return reduced
 
 
@@ -1985,7 +1928,6 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
     reduced = _reduce_blocks(
         blocks,
         [spec for spec in ordinary if spec.type == "conversion"],
-        _reject_numeric,
     )
     summaries = (
         _summarize_retained_periods(
