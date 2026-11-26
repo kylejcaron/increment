@@ -963,6 +963,7 @@ class SwitchbackWarehouseSource:
                 field = ("roster", "schedule", "observations")[index]
                 self._require_relation_columns(relation, required, field)
                 projected.append(relation.select(*required))
+            self.validate_fact_types(metrics, relations[2])
         try:
             pinned = self._session.pin_sources(
                 (),

@@ -454,7 +454,6 @@ class _SwitchbackScopedSource(_OwnedLoaderAdapter):
             return self._pinned[metric.name]
         if is_warehouse_switchback_capture(self.source):
             relations = self.resolve_relations()
-            self.source.validate_fact_types(self.scope.metrics, relations[2])
             if self._prepared_schedule is None:
                 prepared_schedule = self.source.prepare_schedule_for_relations(relations)
                 self.source.validate_observations_for_relations(relations, prepared_schedule)

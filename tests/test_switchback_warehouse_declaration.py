@@ -1394,7 +1394,7 @@ def test_warehouse_switchback_validates_and_excludes_discarded_steps(tmp_path, d
     "case", ["integer_precision", "bigint_wide_sum", "float_overflow", "hugeint_sum_overflow"]
 )
 def test_warehouse_switchback_preserves_integer_precision_and_refuses_overflow(  # noqa: PLR0915
-    tmp_path, case
+    tmp_path, case, monkeypatch
 ):
     ibis = pytest.importorskip("ibis")
     import polars as pl
@@ -1514,10 +1514,22 @@ def test_warehouse_switchback_preserves_integer_precision_and_refuses_overflow( 
             assert actual_total == 2**63
 
         if case == "float_overflow":
+            from increment.query.session import WarehouseSession
+
+            pin_calls = 0
+            original_pin = WarehouseSession.pin_sources
+
+            def count_pins(session, *args, **kwargs):
+                nonlocal pin_calls
+                pin_calls += 1
+                return original_pin(session, *args, **kwargs)
+
+            monkeypatch.setattr(WarehouseSession, "pin_sources", count_pins)
             with pytest.raises(CodedError) as frame_refusal:
                 frame_run()
             with pytest.raises(CodedError) as warehouse_refusal:
                 run(experiment, reader)
+            assert pin_calls == 0
             assert frame_refusal.value.code == "source.frame.switchback.numeric"
             assert frame_refusal.value.context["reason"] == "aggregated_outcome_overflow"
             assert warehouse_refusal.value.code == "source.switchback.float_fact"
