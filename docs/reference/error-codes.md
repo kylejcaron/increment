@@ -24960,7 +24960,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `message`
 
-**Registering modules:** `increment._switchback_metric_admission`, `increment._switchback_refusals`, `increment.semantics.models`, `increment.switchback`
+**Registering modules:** `increment._switchback_metric_admission`, `increment._switchback_refusals`, `increment.query.switchback_source`, `increment.semantics.models`, `increment.switchback`
 
 <span id="source.frame.switchback.missingness"></span>
 
