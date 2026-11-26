@@ -435,8 +435,7 @@ class _SwitchbackScopedSource(_OwnedLoaderAdapter):
         self._prepared_schedule: tuple[Any, ...] | None = None
 
     def resolve_relations(self) -> tuple[Any, Any, Any]:
-        if self._relations is None:
-            return self.source.resolve_relations()
+        assert self._relations is not None
         return self._relations
 
     def validate_requests(self, requests: Sequence[ContrastStatsRequest]) -> None:

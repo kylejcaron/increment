@@ -227,7 +227,7 @@ class SwitchbackWarehouseSource:
         self,
         metric: Metric,
         relations: tuple[Any, Any, Any],
-        prepared_schedule: tuple[Any, ...] | None = None,
+        prepared_schedule: tuple[Any, ...],
     ) -> Any:
         """Reduce captured warehouse inputs to keyed period evidence."""
         roster, schedule, observations = relations
@@ -243,17 +243,7 @@ class SwitchbackWarehouseSource:
             else (self._fact_column(metric.fact),)
         )
         ratio_columns = cast(tuple[str, str], measure_columns) if ratio else None
-        for relation, required, field in (
-            (roster, (unit,), "roster"),
-            (schedule, (unit, cycle, period, group), "schedule"),
-            (observations, (unit, cycle, period, step, *measure_columns), "observations"),
-        ):
-            self._require_relation_columns(relation, required, field)
-        if prepared_schedule is None:
-            schedule_values = self.prepare_schedule_for_relations(relations)
-            self.validate_observations_for_relations(relations, schedule_values)
-        else:
-            schedule_values = prepared_schedule
+        schedule_values = prepared_schedule
         (
             units,
             assignment,
