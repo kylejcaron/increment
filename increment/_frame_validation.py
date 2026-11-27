@@ -2498,8 +2498,6 @@ def _validate_switchback_schedule(
             if not valid[index, offset]
         )
         unit_value, current_cycle = units[offending[0]], cycles[offending[1]]
-        period_index = (offending[0] * cycle_count + offending[1]) * periods_per_cycle
-        period_value = cells[period].to_list()[period_index]
         if not single[offending].all():
             reject_schedule(
                 message=(
@@ -2531,7 +2529,7 @@ def _validate_switchback_schedule(
             ),
             unit=unit_value,
             cycle=current_cycle,
-            period=period_value,
+            period=period,
             observed_arms=sequence,
             reason="invalid_period_assignment",
         )
