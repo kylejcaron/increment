@@ -364,7 +364,6 @@ class SwitchbackWarehouseSource:
             control,
             treatment,
             assignment,
-            schedule_state,
         )
         summaries, spec = self._transfer_period_summaries(
             metric, expected_keys, observed, measure_columns, ratio_columns, schedule_values
@@ -635,9 +634,7 @@ class SwitchbackWarehouseSource:
         ratio_columns: tuple[str, str] | None,
         schedule_values: tuple[Any, ...],
     ) -> tuple[RetainedPeriodSummaries, MetricSpec]:
-        units, cycles, periods, assigned, control, treatment, assignment, schedule_state = (
-            schedule_values
-        )
+        units, cycles, periods, assigned, control, treatment, assignment = schedule_values
         ratio = metric.type == "ratio"
         conversion = metric.type == "conversion"
         values: dict[str, np.ndarray | list[Any]] = (
