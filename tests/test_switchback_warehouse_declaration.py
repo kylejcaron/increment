@@ -2023,6 +2023,13 @@ def test_missing_response_is_metric_local_against_frame_route(  # noqa: PLR0915
             "fact": "returns",
             "aggregation": "sum",
         },
+        {
+            "type": "ratio",
+            "name": "ratio_orders",
+            "entity": "store_id",
+            "numerator": {"fact": "purchase", "aggregation": "sum"},
+            "denominator": {"fact": "session", "aggregation": "sum"},
+        },
     ]
     rows = [
         {
@@ -2045,6 +2052,12 @@ def test_missing_response_is_metric_local_against_frame_route(  # noqa: PLR0915
     observed_rows = [
         row for row in rows if (row["store"], row["cycle"], row["period"]) != ("a", 0, 0)
     ]
+    duplicate_null = next(
+        row
+        for row in observed_rows
+        if (row["store"], row["cycle"], row["period"], row["step"]) == ("a", 0, 1, 0)
+    )
+    warehouse_rows = [*observed_rows, {**duplicate_null, "session": 0}]
     declaration = _switchback(
         complete_event_metrics=["sessions"],
         assignment={
@@ -2065,7 +2078,7 @@ def test_missing_response_is_metric_local_against_frame_route(  # noqa: PLR0915
         con,
         declaration,
         metrics=metric_definitions,
-        primary=["orders", "sessions", "returns"],
+        primary=["orders", "sessions", "returns", "ratio_orders"],
     )
     con.raw_sql("CREATE SCHEMA analytics")
     con.raw_sql("CREATE TABLE analytics.roster (store VARCHAR)")
@@ -2086,7 +2099,7 @@ def test_missing_response_is_metric_local_against_frame_route(  # noqa: PLR0915
         f"('{row['store']}', {row['cycle']}, {row['period']}, {row['step']}, "
         f"{'NULL' if row['purchase'] is None else row['purchase']}, "
         f"{row['session']}, NULL)"
-        for row in observed_rows
+        for row in warehouse_rows
     )
     con.raw_sql(f"INSERT INTO analytics.absent_outcomes VALUES {observation_values}")
     con.raw_sql(
@@ -2123,6 +2136,12 @@ def test_missing_response_is_metric_local_against_frame_route(  # noqa: PLR0915
         MetricSpec(name="orders", value_column="purchase"),
         MetricSpec(name="sessions", value_column="session", missing="zero"),
         MetricSpec(name="returns", value_column="returns"),
+        MetricSpec(
+            name="ratio_orders",
+            type="ratio",
+            numerator="purchase",
+            denominator="session",
+        ),
     )
     frame_assignment = SwitchbackAssignment(
         sequence=SharedScheduleOrder(probability_ct=0.5),
@@ -2167,6 +2186,12 @@ def test_missing_response_is_metric_local_against_frame_route(  # noqa: PLR0915
             == frame_status.context["first_missing_key"]
         )
         assert warehouse_status.context["missing_count"] == frame_status.context["missing_count"]
+        assert warehouse_status.context["missing_count"] == 4
+        warehouse_ratio_status, _ = warehouse_cells["ratio_orders"].components["sampling"]
+        frame_ratio_status, _ = frame_cells["ratio_orders"].components["sampling"]
+        assert warehouse_ratio_status.code == frame_ratio_status.code
+        assert warehouse_ratio_status.context == frame_ratio_status.context
+        assert warehouse_ratio_status.context["missing_count"] == 4
         warehouse_summary = warehouse_cells["sessions"].summary
         frame_summary = frame_cells["sessions"].summary
         assert warehouse_summary is not None and frame_summary is not None
