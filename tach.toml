@@ -1257,7 +1257,6 @@ path = "increment.query._relation_resolver"
 layer = "core"
 depends_on = ["increment.semantics"]
 
-
 [[modules]]
 path = "increment.query.switchback_source"
 layer = "core"

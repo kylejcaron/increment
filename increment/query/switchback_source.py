@@ -25,7 +25,7 @@ from increment._switchback_refusals import (
     SWITCHBACK_SCHEDULE,
     SWITCHBACK_UNITS,
 )
-from increment.errors import CodedError, refuse
+from increment.errors import CapabilityError, CodedError, refuse
 from increment.estimation.contrast import UnavailableContrastStats
 from increment.query._relation_resolver import resolve_relation_table
 from increment.semantics.assignment import FixedCountOrder
@@ -102,25 +102,38 @@ class SwitchbackWarehouseSource:
                 else (metric.fact,)
             )
             for fact_name in facts:
-                fact = self._fact_definition(fact_name)
+                fact = self._fact(fact_name)
                 if fact.missing != "error":
-                    refuse(
-                        SWITCHBACK_METRIC,
-                        message=f"metric {metric.name!r}: fact null policy is not supported",
-                        metric=metric.name,
-                        reason="ignored_metric_option",
+                    raise CapabilityError(
+                        f"metric fact {fact.name!r} declares missing={fact.missing!r}, "
+                        "which switchback aggregation does not apply",
+                        code=SWITCHBACK_METRIC.code,
+                        context={
+                            "field": "missing",
+                            "policy": fact.missing,
+                            "fact": fact.name,
+                            "reason": "ignored_metric_option",
+                        },
                     )
 
-    def _fact_definition(self, fact_name: str) -> Any:
-        for source in self._session._defs.fact_sources:
+    def _fact(self, fact_name: str) -> Any:
+        for source in self._session.defs.fact_sources:
             for fact in source.facts:
                 if fact.name == fact_name:
                     return fact
-        raise KeyError(fact_name)
+        available = [
+            fact.name for source in self._session.defs.fact_sources for fact in source.facts
+        ]
+        raise CodedError(
+            f"Fact '{fact_name}' is not declared in any fact source in the definitions. "
+            f"Available facts: {available}",
+            code="query.fact_resolution.fact_declared_any",
+            context={"fact_name": fact_name, "available": available},
+        )
 
     def _fact_column(self, fact_name: str) -> str:
         """Resolve a metric fact to its declared observations value column."""
-        fact = self._fact_definition(fact_name)
+        fact = self._fact(fact_name)
         return fact.column if fact.column is not None else fact_name
 
     @property

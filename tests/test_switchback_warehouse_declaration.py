@@ -319,6 +319,12 @@ def test_switchback_rejects_fact_missing_policy_before_any_read(tmp_path):
             _load(path, con)
         assert raised.value.code == "source.frame.switchback.metric"
         assert raised.value.context["reason"] == "ignored_metric_option"
+        assert raised.value.context == {
+            "fact": "purchase",
+            "field": "missing",
+            "policy": "zero",
+            "reason": "ignored_metric_option",
+        }
         assert not con.list_tables()
     finally:
         con.disconnect()
@@ -691,6 +697,19 @@ def test_switchback_capture_projects_role_and_required_fact_columns(tmp_path):
                 "step",
                 "purchase_amount",
             }
+    finally:
+        reader.close()
+        con.disconnect()
+
+
+def test_unknown_switchback_fact_uses_coded_fact_resolution(tmp_path):
+    ibis = pytest.importorskip("ibis")
+    con = ibis.duckdb.connect()
+    _, reader = _bind(tmp_path, con, _switchback())
+    try:
+        with pytest.raises(CodedError) as raised:
+            reader._source._fact_column("not_declared")
+        assert raised.value.code == "query.fact_resolution.fact_declared_any"
     finally:
         reader.close()
         con.disconnect()
@@ -2261,7 +2280,9 @@ def test_warehouse_ratio_matches_frame_fact_columns_and_missingness(
         "denominator": {"fact": "session", "aggregation": "sum"},
     }
     con = ibis.duckdb.connect()
-    experiment, reader = _bind(tmp_path, con, declaration, metrics=[ratio_metric])
+    experiment, reader = _bind(
+        tmp_path, con, declaration, metrics=[ratio_metric], fact_column="purchase_amount"
+    )
     con.raw_sql("CREATE SCHEMA analytics")
     con.raw_sql("CREATE TABLE analytics.roster (store VARCHAR)")
     con.raw_sql("INSERT INTO analytics.roster VALUES ('a'), ('b')")
@@ -2275,7 +2296,7 @@ def test_warehouse_ratio_matches_frame_fact_columns_and_missingness(
     con.raw_sql(f"INSERT INTO analytics.assignments VALUES {assignment_sql}")
     con.raw_sql(
         "CREATE TABLE analytics.absent_outcomes "
-        "(store VARCHAR, cycle INTEGER, period INTEGER, step INTEGER, purchase BIGINT, session BIGINT)"
+        "(store VARCHAR, cycle INTEGER, period INTEGER, step INTEGER, purchase_amount BIGINT, session BIGINT)"
     )
     observation_sql = ", ".join(
         f"('{row['store']}', {row['cycle']}, {row['period']}, {row['step']}, "
