@@ -3224,6 +3224,7 @@ def test_switchback_decimal_period_overflow_is_warehouse_limited(
         frame_summary = run(frame_experiment, frame_reader).cells[0].summary
         assert frame_summary is not None
         frame_point = frame_summary.point
+        assert frame_point == pytest.approx((5 - 5 * large_value) / 2)
     finally:
         frame_reader.close()
     con = ibis.duckdb.connect()
