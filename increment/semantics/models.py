@@ -2044,7 +2044,6 @@ class SwitchbackDeclaration(_Base):
         if isinstance(value, bool) or not isinstance(value, int) or value < 1:
             refuse(
                 SWITCHBACK_OBSERVATION_DESIGN,
-                message="cycles must be a positive integer",
                 field="cycles",
                 reason="supply a positive integer",
             )
@@ -2061,7 +2060,6 @@ class SwitchbackDeclaration(_Base):
         if len(set(value)) != len(value):
             refuse(
                 SWITCHBACK_OBSERVATION_DESIGN,
-                message="complete_event_metrics must not contain duplicate names",
                 field="complete_event_metrics",
                 reason="supply distinct nonempty names",
             )
@@ -3678,7 +3676,7 @@ class Definitions(_Base):
         if undeclared_complete:
             refuse(
                 SWITCHBACK_EVENT_COVERAGE,
-                metric=undeclared_complete[0],
+                metric=min(undeclared_complete),
                 reason="zero_policy_not_declared",
             )
 

@@ -146,6 +146,10 @@ def test_switchback_declaration_rejects_nonpositive_horizon():
         )
     assert raised.value.code == "source.frame.switchback.observation_design"
     assert raised.value.context["field"] == "cycles"
+    assert raised.value.context == {
+        "field": "cycles",
+        "reason": "supply a positive integer",
+    }
 
 
 def test_switchback_columns_reject_conflicting_role_aliases():
@@ -209,11 +213,11 @@ def test_invalid_schedule_roles_refuse_before_outcome_read(tmp_path):
 def test_complete_event_assertion_requires_declared_metric_before_outcome_read(tmp_path):
     ibis = pytest.importorskip("ibis")
     con = ibis.duckdb.connect()
-    declaration = _switchback(complete_event_metrics=["not_a_metric"])
+    declaration = _switchback(complete_event_metrics=["z_missing", "a_missing"])
     with pytest.raises(CodedError) as raised:
         _bind(tmp_path, con, declaration)
     assert raised.value.code == "source.frame.switchback.event_coverage"
-    assert raised.value.context["reason"] == "zero_policy_not_declared"
+    assert raised.value.context == {"metric": "a_missing", "reason": "zero_policy_not_declared"}
     con.disconnect()
 
 
