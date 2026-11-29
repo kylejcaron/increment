@@ -320,9 +320,7 @@ def _compiler_sqlglot_query(expression, dialect):
     queries = compiler.to_sqlglot(expression.unbind())
     if isinstance(queries, list):
         if len(queries) != 1:
-            raise ValueError(
-                f"captured CUPED expression must compile to one query, got {len(queries)}"
-            )
+            raise ValueError(f"captured expression must compile to one query, got {len(queries)}")
         return queries[0]
     return queries
 
@@ -909,7 +907,10 @@ def compile_case_names(dialect: str) -> list[str]:
 
 @cache
 def fixed_compile_cases(dialect: str) -> tuple[CompileCase, ...]:
-    """Return the hand-registered digest, adoption and publication cases."""
+    """Return the hand-registered digest, adoption and publication cases.
+
+    Also returns the switchback readout cases captured from a DuckDB warehouse run.
+    """
     if dialect not in {"snowflake", "bigquery"}:
         raise ValueError(f"unsupported compile dialect {dialect!r}")
     from increment.query.schemas import UNIT_DAY_ARTIFACT_RELATION_SCHEMAS

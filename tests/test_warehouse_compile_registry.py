@@ -70,6 +70,9 @@ def test_registered_names_are_unique_and_include_captured_materializations():
     assert len(names) == len(set(names))
     assert any(name.startswith("cuped.materialize.") for name in names)
     assert any(name.startswith("cuped.readout.") for name in names)
+    # Roster, schedule, one period summary per declared metric (four) and the
+    # first-missing-step query for the one absent response.
+    assert sum(name.startswith("switchback.readout.") for name in names) >= 7
 
 
 def test_captured_statement_uses_schema_at_capture_time(monkeypatch):

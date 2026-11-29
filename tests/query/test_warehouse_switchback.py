@@ -382,6 +382,11 @@ class _CountingCursor:
         self._log.append(table.num_rows)
         return table
 
+    def to_arrow_table(self, *args, **kwargs):
+        table = self._cursor.to_arrow_table(*args, **kwargs)
+        self._log.append(table.num_rows)
+        return table
+
     def fetchdf(self, *args, **kwargs):
         frame = self._cursor.fetchdf(*args, **kwargs)
         self._log.append(len(frame))
@@ -471,9 +476,10 @@ def test_period_summary_transfers_do_not_grow_with_raw_orders(tmp_path, monkeypa
     assert base is not None and doubled is not None
     for field in ("point", "lower", "upper"):
         assert getattr(doubled, field) == pytest.approx(2 * getattr(base, field))
-    # Roster and schedule validation, one summary per scheduled period, bounded diagnostics.
+    # Roster, one summary per scheduled period and its schedule validation, bounded diagnostics.
+    floor = len(_STORES) + _SCHEDULED_PERIODS
     bound = len(_STORES) + 2 * _SCHEDULED_PERIODS + _DIAGNOSTIC_ROWS
-    assert doubled_rows == base_rows <= bound < raw_orders
+    assert floor <= doubled_rows == base_rows <= bound < raw_orders
 
 
 def test_incomplete_assignment_refuses_within_validation_transfer_bound(tmp_path, monkeypatch):
@@ -500,4 +506,4 @@ def test_incomplete_assignment_refuses_within_validation_transfer_bound(tmp_path
         reader.close()
         con.disconnect()
     assert raised.value.code == "source.frame.switchback.assignment_unrecorded"
-    assert sum(transfers) <= len(_STORES) + _SCHEDULED_PERIODS + _DIAGNOSTIC_ROWS
+    assert len(_STORES) <= sum(transfers) <= len(_STORES) + _SCHEDULED_PERIODS + _DIAGNOSTIC_ROWS

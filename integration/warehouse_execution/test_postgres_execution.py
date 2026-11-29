@@ -1820,9 +1820,6 @@ def test_switchback_definitions_match_the_dataframe_oracle(postgres_con, tmp_pat
         "AND o.event_at >= TIMESTAMP '2026-01-01' + (a.cycle * 2 + a.period) * INTERVAL '1 day' "
         "AND o.event_at < TIMESTAMP '2026-01-01' + (a.cycle * 2 + a.period + 1) * INTERVAL '1 day'",
     )
-    for statement in statements:
-        with postgres_con.raw_sql(statement):
-            pass
     definitions = {
         "dialect": "postgres",
         "fact_sources": [
@@ -1904,6 +1901,9 @@ def test_switchback_definitions_match_the_dataframe_oracle(postgres_con, tmp_pat
         ),
     )
     try:
+        for statement in statements:
+            with postgres_con.raw_sql(statement):
+                pass
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", IncrementWarning)
             warehouse = from_definitions(path, postgres_con, experiment_name="orders-test")
