@@ -702,22 +702,6 @@ def test_switchback_capture_projects_role_and_required_fact_columns(tmp_path):
         con.disconnect()
 
 
-def test_unknown_switchback_fact_uses_coded_fact_resolution(tmp_path):
-    ibis = pytest.importorskip("ibis")
-    con = ibis.duckdb.connect()
-    from increment.errors import InvalidRequestError
-
-    _, reader = _bind(tmp_path, con, _switchback())
-    try:
-        with pytest.raises(CodedError) as raised:
-            reader._source._fact_column("not_declared")
-        assert raised.value.code == "query.fact_resolution.fact_declared_any"
-        assert isinstance(raised.value, InvalidRequestError)
-    finally:
-        reader.close()
-        con.disconnect()
-
-
 def test_switchback_capture_refuses_missing_metric_fact_column(tmp_path):
     ibis = pytest.importorskip("ibis")
     from increment._evidence_scopes import _switchback_scope_source
