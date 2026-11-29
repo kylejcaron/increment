@@ -348,3 +348,156 @@ def test_shared_block_roster_copy_does_not_gain_precision(tmp_path):
         assert expanded.point == pytest.approx(original.point)
         assert expanded.lower == pytest.approx(original.lower)
         assert expanded.upper == pytest.approx(original.upper)
+
+
+class _CountingCursor:
+    """A raw-SQL cursor that adds every fetched row to its transfer log."""
+
+    def __init__(self, cursor, log):
+        self._cursor, self._log = cursor, log
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def fetchone(self):
+        row = self._cursor.fetchone()
+        self._log.append(0 if row is None else 1)
+        return row
+
+    def fetchall(self):
+        rows = self._cursor.fetchall()
+        self._log.append(len(rows))
+        return rows
+
+    def fetchmany(self, *args):
+        rows = self._cursor.fetchmany(*args)
+        self._log.append(len(rows))
+        return rows
+
+    def fetch_arrow_table(self, *args, **kwargs):
+        table = self._cursor.fetch_arrow_table(*args, **kwargs)
+        self._log.append(table.num_rows)
+        return table
+
+    def fetchdf(self, *args, **kwargs):
+        frame = self._cursor.fetchdf(*args, **kwargs)
+        self._log.append(len(frame))
+        return frame
+
+    def __getattr__(self, name):
+        return getattr(self._cursor, name)
+
+
+def _count_transfers(con, monkeypatch) -> list[int]:
+    """Record the row count of every result the client receives from *con*."""
+    import pyarrow as pa
+
+    log: list[int] = []
+
+    def counted(name):
+        original = getattr(con, name)
+
+        def call(*args, **kwargs):
+            result = original(*args, **kwargs)
+            shape = getattr(result, "shape", ())
+            log.append(shape[0] if shape else 1)
+            return result
+
+        monkeypatch.setattr(con, name, call)
+
+    for name in ("execute", "to_pyarrow", "to_polars", "to_pandas"):
+        counted(name)
+    original_batches = con.to_pyarrow_batches
+
+    def batches(*args, **kwargs):
+        table = original_batches(*args, **kwargs).read_all()
+        log.append(table.num_rows)
+        return pa.RecordBatchReader.from_batches(table.schema, table.to_batches())
+
+    monkeypatch.setattr(con, "to_pyarrow_batches", batches)
+    original_raw_sql = con.raw_sql
+    monkeypatch.setattr(
+        con,
+        "raw_sql",
+        lambda *args, **kwargs: _CountingCursor(original_raw_sql(*args, **kwargs), log),
+    )
+    return log
+
+
+_STORES = ("s1", "s2", "s3", "s4")
+_SCHEDULED_PERIODS = len(_STORES) * 3 * 2
+# Catalog metadata and single-row validation probes; independent of the raw feed.
+_DIAGNOSTIC_ROWS = 16
+
+
+def _order_events(con) -> None:
+    """One observation row per raw order, keyed to its half-open day-long step."""
+    con.raw_sql(
+        "CREATE VIEW analytics.order_events AS SELECT a.store_id, a.cycle, a.period, "
+        "CAST(0 AS INTEGER) AS step, a.arm, CAST(1 AS BIGINT) AS purchase "
+        "FROM analytics.assignments a JOIN analytics.raw_orders o "
+        "ON o.store_id = a.store_id "
+        "AND o.event_at >= TIMESTAMP '2026-01-01 00:00:00' + INTERVAL (a.cycle * 2 + a.period) DAY "
+        "AND o.event_at < TIMESTAMP '2026-01-01 00:00:00' + INTERVAL (a.cycle * 2 + a.period + 1) DAY"
+    )
+
+
+def test_period_summary_transfers_do_not_grow_with_raw_orders(tmp_path, monkeypatch):
+    """Duplicating every raw order doubles the contrast while the client receives the same rows."""
+    ibis = pytest.importorskip("ibis")
+    from increment import run
+
+    con = ibis.duckdb.connect()
+    _schedule_and_orders(con, _STORES)
+    _order_events(con)
+    experiment, reader = _write_definitions(
+        tmp_path, con, {**_switchback(), "observations": "analytics.order_events"}
+    )
+    transfers = _count_transfers(con, monkeypatch)
+    try:
+        base = run(experiment, reader).cells[0].summary
+        base_rows = sum(transfers)
+        transfers.clear()
+        con.raw_sql("INSERT INTO analytics.raw_orders SELECT * FROM analytics.raw_orders")
+        doubled = run(experiment, reader).cells[0].summary
+        doubled_rows = sum(transfers)
+        [(raw_orders,)] = con.con.execute("SELECT count(*) FROM analytics.raw_orders").fetchall()
+    finally:
+        reader.close()
+        con.disconnect()
+    assert base is not None and doubled is not None
+    for field in ("point", "lower", "upper"):
+        assert getattr(doubled, field) == pytest.approx(2 * getattr(base, field))
+    # Roster and schedule validation, one summary per scheduled period, bounded diagnostics.
+    bound = len(_STORES) + 2 * _SCHEDULED_PERIODS + _DIAGNOSTIC_ROWS
+    assert doubled_rows == base_rows <= bound < raw_orders
+
+
+def test_incomplete_assignment_refuses_within_validation_transfer_bound(tmp_path, monkeypatch):
+    """A missing logged position refuses after transferring only roster and schedule rows."""
+    ibis = pytest.importorskip("ibis")
+    from increment import run
+    from increment.errors import CodedError
+
+    con = ibis.duckdb.connect()
+    _schedule_and_orders(con, _STORES)
+    _order_events(con)
+    con.raw_sql(
+        "DELETE FROM analytics.assignments WHERE store_id = 's2' AND cycle = 1 AND period = 0"
+    )
+    con.raw_sql("INSERT INTO analytics.raw_orders SELECT * FROM analytics.raw_orders")
+    experiment, reader = _write_definitions(
+        tmp_path, con, {**_switchback(), "observations": "analytics.order_events"}
+    )
+    transfers = _count_transfers(con, monkeypatch)
+    try:
+        with pytest.raises(CodedError) as raised:
+            run(experiment, reader)
+    finally:
+        reader.close()
+        con.disconnect()
+    assert raised.value.code == "source.frame.switchback.assignment_unrecorded"
+    assert sum(transfers) <= len(_STORES) + _SCHEDULED_PERIODS + _DIAGNOSTIC_ROWS
