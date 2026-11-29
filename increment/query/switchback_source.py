@@ -263,7 +263,6 @@ class SwitchbackWarehouseSource:
             treatment,
             assigned,
             expected_keys,
-            schedule_state,
         ) = schedule_values
         roster = roster.select(unit)
         schedule = schedule.select(unit, cycle, period, group)
@@ -863,7 +862,6 @@ class SwitchbackWarehouseSource:
             treatment,
             assigned,
             expected_keys,
-            schedule_state,
         )
 
     def _prepare_assignment_evidence(self) -> None:
