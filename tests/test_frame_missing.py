@@ -998,7 +998,7 @@ def test_replayed_moments_show_coverage_only_with_their_assignment_counts(
 def test_summary_counts_read_from_its_own_moments_leave_coverage_unknown() -> None:
     """A SQL summary without an enrollment record counts units off its first metric's moments:
     those counts match that likelihood by construction, so they cannot show coverage."""
-    import ibis
+    ibis = pytest.importorskip("ibis")
 
     from increment.query.source import SqlPanelSource
 

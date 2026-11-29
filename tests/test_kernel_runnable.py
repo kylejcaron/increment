@@ -711,6 +711,7 @@ def test_restored_plan_bound_to_another_experiment_refuses_before_reads(
 
 @pytest.mark.integration
 def test_learned_prior_on_the_triggered_population_refuses_before_reads():
+    pytest.importorskip("ibis")
     from increment.semantics.models import AnalysisPlan, Definitions, ExperimentMetric
     from tests.analysis_factory import make_binding
     from tests.parity_harness import dataset as ds
