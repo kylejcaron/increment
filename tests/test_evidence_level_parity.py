@@ -462,6 +462,18 @@ def test_day_axis_capture_keeps_slice_source_identity():
     assert frozenset(key for key, _ in capture.entries) == expected
 
 
+def test_frozen_scope_comparison_ignores_only_an_empty_gained_paired_request_list():
+    from tests.parity_harness.expected_differences import without_gained_scope_fields
+
+    frozen = {"scope": {"metrics": ["revenue"], "uptake_facts": []}}
+    empty = {"scope": {"metrics": ["revenue"], "uptake_facts": [], "joint_requests": []}}
+    declared = {"scope": {"metrics": ["revenue"], "uptake_facts": [], "joint_requests": ["r"]}}
+
+    assert without_gained_scope_fields(frozen, empty) == frozen
+    assert without_gained_scope_fields(frozen, declared) == declared
+    assert without_gained_scope_fields(empty, empty) == empty
+
+
 def test_method_fit_comparison_ignores_source_provenance_only():
     from typing import Any, cast
 
@@ -1877,6 +1889,7 @@ def _assert_coordinate_inputs(live, frozen):
         with_declared_favorable_sides,
         with_expected_difference,
         without_gained_fit_fields,
+        without_gained_scope_fields,
         without_metric_outcome_columns,
     )
 
@@ -1944,7 +1957,8 @@ def _assert_coordinate_inputs(live, frozen):
                         for field in _RAW_REFERENCE_FIELDS:
                             if row[field] is not None:
                                 row[field] = "independently-validated-raw-reduction"
-    _assert_input_value(without_gained_fit_fields(expected, actual), expected)
+    gained = without_gained_scope_fields(expected, without_gained_fit_fields(expected, actual))
+    _assert_input_value(gained, expected)
 
 
 def _same_input_leaf(actual, expected, path):
