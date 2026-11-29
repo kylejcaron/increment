@@ -398,6 +398,7 @@ def _captured_statement_case(
     *,
     schema_snapshot=None,
     statement_kind="readout",
+    family="cuped",
 ):
     template, schemas, table_roles = _captured_statement_template(
         expression, dialect, index, schema_snapshot
@@ -416,12 +417,137 @@ def _captured_statement_case(
         return statement
 
     return CompileCase(
-        f"cuped.{statement_kind}.{index:04d}",
+        f"{family}.{statement_kind}.{index:04d}",
         schemas,
         build,
         table_names,
         dialect,
     )
+
+
+_SWITCHBACK_DEFINITIONS = """
+dialect: duckdb
+fact_sources:
+  - name: steps
+    sql: SELECT * FROM main.sb_observations
+    timestamp_column: event_at
+    entities: [store_id]
+    facts:
+      - {name: exposure, column: null}
+      - {name: purchase, column: purchase}
+      - {name: revenue, column: revenue}
+      - {name: session, column: session}
+      - {name: converted, column: converted}
+exposures: [{name: assignment, fact: exposure}]
+metrics:
+  - {type: mean, name: orders, entity: store_id, fact: purchase, aggregation: sum}
+  - {type: mean, name: revenue, entity: store_id, fact: revenue, aggregation: sum}
+  - {type: conversion, name: converted, entity: store_id, fact: converted}
+  - type: ratio
+    name: orders_per_session
+    entity: store_id
+    numerator: {fact: purchase, aggregation: sum}
+    denominator: {fact: session, aggregation: sum}
+experiments:
+  - name: switchback
+    exposure: assignment
+    unit: store_id
+    start: "2026-01-01"
+    end: "2026-01-07"
+    control_group: control
+    allocation: {control: 0.5, treatment: 0.5}
+    plan: {primary: [orders, revenue, converted, orders_per_session]}
+    design:
+      mechanism: switchback
+      assignment:
+        sequence: {scheme: independent_bernoulli_order}
+        window: {washout_steps: 1, observation_steps: 1}
+      cycles: 2
+      roster: main.sb_roster
+      schedule: main.sb_assignments
+      observations: main.sb_observations
+      columns: {unit: store_id, cycle: cycle, period: period, step: step, group: arm}
+"""
+
+
+@cache
+def _capture_switchback_expressions():
+    """Capture the DuckDB expressions a warehouse switchback run transfers to the client.
+
+    One retained response is absent, so the first-missing-step query is captured too.
+    """
+    import tempfile
+    import warnings
+    from pathlib import Path
+
+    import ibis.expr.types as ir
+
+    from increment import from_definitions, run
+    from increment.errors import IncrementWarning
+
+    con = ibis.duckdb.connect()
+    con.raw_sql("CREATE TABLE sb_roster (store_id VARCHAR)")
+    con.raw_sql("INSERT INTO sb_roster VALUES ('a'), ('b'), ('c')")
+    con.raw_sql(
+        "CREATE TABLE sb_assignments (store_id VARCHAR, cycle INTEGER, period INTEGER, arm VARCHAR)"
+    )
+    con.raw_sql(
+        "CREATE TABLE sb_observations (store_id VARCHAR, cycle INTEGER, period INTEGER, "
+        "step INTEGER, purchase BIGINT, revenue DECIMAL(12, 2), session BIGINT, converted BIGINT)"
+    )
+    assignments, observations = [], []
+    for unit_index, unit in enumerate(("a", "b", "c")):
+        for cycle in range(2):
+            for period in range(2):
+                arm = "treatment" if (unit_index + cycle) % 2 == period else "control"
+                assignments.append(f"('{unit}', {cycle}, {period}, '{arm}')")
+                for step in range(2):
+                    if (unit, cycle, period, step) == ("b", 1, 0, 1):
+                        continue
+                    value = 1 + unit_index + cycle + period + step
+                    observations.append(
+                        f"('{unit}', {cycle}, {period}, {step}, {value}, {value}.25, "
+                        f"{value + 2}, {value % 2})"
+                    )
+    con.raw_sql("INSERT INTO sb_assignments VALUES " + ", ".join(assignments))
+    con.raw_sql("INSERT INTO sb_observations VALUES " + ", ".join(observations))
+    expressions = []
+    backend_type = type(con)
+    original_execute = backend_type.execute
+
+    def capture_execute(backend, expression, *args, **kwargs):
+        if backend is con and isinstance(expression, ir.Expr):
+            expressions.append(expression)
+        return original_execute(backend, expression, *args, **kwargs)
+
+    backend_type.execute = capture_execute
+    try:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "switchback.yaml"
+            path.write_text(_SWITCHBACK_DEFINITIONS)
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", IncrementWarning)
+                experiment, reader = from_definitions(path, con, experiment_name="switchback")
+            try:
+                run(experiment, reader)
+            finally:
+                reader.close()
+    finally:
+        backend_type.execute = original_execute
+        con.disconnect()
+    unique = {
+        str(ibis.to_sql(expression, dialect="duckdb")): expression for expression in expressions
+    }
+    return tuple(unique.values())
+
+
+def _switchback_statement_cases(dialect: str) -> list[CompileCase]:
+    return [
+        _captured_statement_case(
+            expression, dialect, index, schema_snapshot={}, family="switchback"
+        )
+        for index, expression in enumerate(_capture_switchback_expressions())
+    ]
 
 
 def _serialize_compile_schema(schema):
@@ -840,6 +966,7 @@ def fixed_compile_cases(dialect: str) -> tuple[CompileCase, ...]:
         },
         _uptake_validation_builder,
     )
+    cases.extend(_switchback_statement_cases(dialect))
     return tuple(cases)
 
 
