@@ -235,22 +235,6 @@ def test_switchback_duplicate_complete_event_metrics_use_observation_design_code
     assert raised.value.context["field"] == "complete_event_metrics"
 
 
-def test_switchback_plan_refuses_before_outcome_read(tmp_path):
-    ibis = pytest.importorskip("ibis")
-    con = ibis.duckdb.connect()
-    definitions: Any = _definitions()
-    definitions["experiments"][0]["plan"]["q"] = 0.05
-    path = tmp_path / "definitions.yaml"
-    import yaml
-
-    path.write_text(yaml.safe_dump(definitions), encoding="utf-8")
-
-    with pytest.raises(CodedError) as raised:
-        _load(path, con)
-    assert raised.value.code == "source.frame.switchback.plan"
-    con.disconnect()
-
-
 def test_plan_decision_method_refuses_with_plan_code_before_outcome_read(tmp_path):
     ibis = pytest.importorskip("ibis")
     con = ibis.duckdb.connect()
@@ -276,12 +260,9 @@ def test_plan_decision_method_refuses_with_plan_code_before_outcome_read(tmp_pat
     ("field", "value", "code"),
     [
         ("trigger", "assignment", "source.frame.switchback.plan"),
-        ("cluster", "randomization_id", "source.frame.switchback.assignment"),
-        ("n_pre_periods", 1, "source.frame.switchback.plan"),
-        ("breakouts", [{"property": "region"}], "source.frame.switchback.plan"),
         ("factors", [{"property": "region"}], "source.frame.switchback.plan"),
     ],
-    ids=("trigger", "cluster", "pre-periods", "breakouts", "factors"),
+    ids=("trigger", "factors"),
 )
 def test_unsupported_switchback_options_refuse_on_load_before_outcome_read(
     tmp_path, field, value, code
@@ -301,14 +282,45 @@ def test_unsupported_switchback_options_refuse_on_load_before_outcome_read(
     con.disconnect()
 
 
-def test_switchback_definition_contrast_references_refuse_before_any_read(tmp_path):
+def _experiment_of(definitions: dict[str, Any]) -> dict[str, Any]:
+    return definitions["experiments"][0]
+
+
+# One warehouse declaration per refusing interaction recorded in the parity matrix.
+_INTERACTION_REQUESTS: dict[str, Any] = {
+    "cuped": lambda d: _experiment_of(d).update(n_pre_periods=1),
+    "clustering": lambda d: _experiment_of(d).update(cluster="randomization_id"),
+    "sequential": lambda d: _experiment_of(d)["plan"].update(inference={"kind": "always_valid"}),
+    "winsorization": lambda d: d["metrics"][0].update(winsorization={"upper_value": 10}),
+    "breakouts": lambda d: _experiment_of(d).update(breakouts=[{"property": "region"}]),
+    "multiplicity_policy": lambda d: _experiment_of(d)["plan"].update(q=0.05),
+    "contrast_references": lambda d: _experiment_of(d)["design"].update(
+        contrast_references={"orders": {"kind": "unit_cycle_residual_variance_v1"}}
+    ),
+}
+
+
+@pytest.mark.parametrize("interaction", sorted(_INTERACTION_REQUESTS))
+def test_warehouse_switchback_method_interactions_refuse(tmp_path, interaction):
+    import yaml
+
+    from tests.parity_harness.matrix import WAREHOUSE_SWITCHBACK_INTERACTIONS
+
+    refusing = {
+        name
+        for name, recorded in WAREHOUSE_SWITCHBACK_INTERACTIONS.items()
+        if recorded.warehouse.code is not None
+    }
+    assert set(_INTERACTION_REQUESTS) == refusing
     ibis = pytest.importorskip("ibis")
     con = ibis.duckdb.connect()
-    references = {"orders": {"kind": "unit_cycle_residual_variance_v1"}}
+    definitions: Any = _definitions()
+    _INTERACTION_REQUESTS[interaction](definitions)
+    path = tmp_path / "definitions.yaml"
+    path.write_text(yaml.safe_dump(definitions), encoding="utf-8")
     with pytest.raises(CodedError) as raised:
-        _bind(tmp_path, con, _switchback(contrast_references=references))
-    assert raised.value.code == "source.switchback.contrast_reference"
-    assert raised.value.context == {"metrics": ("orders",)}
+        _load(path, con)
+    assert raised.value.code == WAREHOUSE_SWITCHBACK_INTERACTIONS[interaction].warehouse.code
     con.disconnect()
 
 
