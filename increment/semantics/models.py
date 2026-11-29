@@ -44,6 +44,7 @@ from increment._switchback_metric_admission import validate_switchback_metric_ad
 from increment._switchback_refusals import (
     SWITCHBACK_ASSIGNMENT,
     SWITCHBACK_COLUMNS,
+    SWITCHBACK_CONTRAST_REFERENCE,
     SWITCHBACK_EVENT_COVERAGE,
     SWITCHBACK_METRIC,
     SWITCHBACK_MISSINGNESS,
@@ -2037,6 +2038,19 @@ class SwitchbackDeclaration(_Base):
     observations: RelationLocator
     columns: SwitchbackColumns | None = Field(default=None, exclude_if=lambda value: value is None)
     complete_event_metrics: tuple[str, ...] = Field(default=(), exclude_if=lambda value: not value)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _refuse_contrast_references(cls, value: Any) -> Any:
+        if isinstance(value, Mapping) and "contrast_references" in value:
+            requested = value["contrast_references"]
+            refuse(
+                SWITCHBACK_CONTRAST_REFERENCE,
+                metrics=tuple(sorted(map(str, requested)))
+                if isinstance(requested, Mapping)
+                else (),
+            )
+        return value
 
     @field_validator("cycles", mode="before")
     @classmethod

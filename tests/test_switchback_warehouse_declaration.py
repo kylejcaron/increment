@@ -301,6 +301,47 @@ def test_unsupported_switchback_options_refuse_on_load_before_outcome_read(
     con.disconnect()
 
 
+def test_switchback_definition_contrast_references_refuse_before_any_read(tmp_path):
+    ibis = pytest.importorskip("ibis")
+    con = ibis.duckdb.connect()
+    references = {"orders": {"kind": "unit_cycle_residual_variance_v1"}}
+    with pytest.raises(CodedError) as raised:
+        _bind(tmp_path, con, _switchback(contrast_references=references))
+    assert raised.value.code == "source.switchback.contrast_reference"
+    assert raised.value.context == {"metrics": ("orders",)}
+    con.disconnect()
+
+
+def test_saved_warehouse_switchback_with_envelope_refuses_instead_of_t_interval(tmp_path):
+    import json
+
+    ibis = pytest.importorskip("ibis")
+    from increment import Experiment, run
+    from increment.kernel.resolver import runnable
+    from tests.estimation.test_unit_cycle_envelope import envelope
+
+    con = ibis.duckdb.connect()
+    experiment, reader = _bind(tmp_path, con, _switchback())
+    reference = envelope(p=0.5, cycles=2, metric="orders").model_dump(mode="json")
+    saved = json.loads(experiment.to_json())
+    context = saved["analysis_context"]["context"]
+    context["contrast_references"]["orders"] = reference
+    context["procedures"]["orders"]["reference"] = reference
+    edited = Experiment.from_json(json.dumps(saved))
+    try:
+        preflight = runnable(edited, "orders")["switchback.contrast"].static_refusals
+        with pytest.raises(CodedError) as raised:
+            run(edited, reader)
+        assert raised.value.code == "source.switchback.contrast_reference"
+        assert raised.value.context == {"metrics": ("orders",)}
+        assert [(r.code, r.context) for r in preflight] == [
+            (raised.value.code, raised.value.context)
+        ]
+    finally:
+        reader.close()
+        con.disconnect()
+
+
 def test_switchback_rejects_fact_missing_policy_before_any_read(tmp_path):
     import yaml
 

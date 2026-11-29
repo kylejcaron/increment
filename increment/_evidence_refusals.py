@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Literal, NoReturn
 
 from increment._assignment_refusals import (
@@ -20,6 +20,7 @@ from increment._source_types import (
     _loader_owner,
     declared_evidence,
 )
+from increment._switchback_refusals import SWITCHBACK_CONTRAST_REFERENCE
 from increment.errors import CapabilityError, CodedError, InvalidRequestError, RefusalSpec, refuse
 
 if TYPE_CHECKING:
@@ -47,6 +48,48 @@ def is_warehouse_switchback_capture(source: object | EvidenceCapabilities) -> bo
         else declared_evidence(_loader_owner(source))
     )
     return evidence.kind == "switchback" and evidence.capture == "snapshot"
+
+
+# ``UnitCycleTApproximation.kind``: the reference the warehouse switchback route assigns.
+_DEFAULT_SWITCHBACK_REFERENCE = "unit_t_approximation"
+
+
+def require_default_switchback_references(
+    capabilities: Iterable[EvidenceCapabilities | None], analysis_context: Mapping[str, object]
+) -> None:
+    """Refuse a recorded non-default contrast reference on a warehouse switchback."""
+    if not any(
+        declared is not None and is_warehouse_switchback_capture(declared)
+        for declared in capabilities
+    ):
+        return
+    context = analysis_context.get("context")
+    if not isinstance(context, Mapping):
+        return
+    recorded: list[tuple[object, object]] = []
+    references = context.get("contrast_references")
+    if isinstance(references, Mapping):
+        recorded.extend(references.items())
+    procedures = context.get("procedures")
+    if isinstance(procedures, Mapping):
+        recorded.extend(
+            (name, procedure.get("reference"))
+            for name, procedure in procedures.items()
+            if isinstance(procedure, Mapping)
+        )
+    requested = sorted(
+        {
+            str(name)
+            for name, reference in recorded
+            if reference is not None
+            and not (
+                isinstance(reference, Mapping)
+                and reference.get("kind") == _DEFAULT_SWITCHBACK_REFERENCE
+            )
+        }
+    )
+    if requested:
+        refuse(SWITCHBACK_CONTRAST_REFERENCE, metrics=tuple(requested))
 
 
 def _winsorization_threshold_context(config: object) -> dict[str, object]:

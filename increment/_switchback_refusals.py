@@ -71,3 +71,13 @@ SWITCHBACK_EVENT_COVERAGE = RefusalSpec(
     ),
     keys=frozenset({"reason"}),
 )
+SWITCHBACK_CONTRAST_REFERENCE = RefusalSpec(
+    "source.switchback.contrast_reference",
+    CapabilityError,
+    template=(
+        "Warehouse switchback experiments report the default Student-t interval; the contrast "
+        "references requested for {metrics} are not available from from_definitions. Pass a "
+        "consistent extract of the roster, schedule and observations to "
+        "from_switchback_frame(..., contrast_references=...)."
+    ),
+)

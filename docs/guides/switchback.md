@@ -404,6 +404,13 @@ See the [envelope assumptions](../reference/switchback-inference.md#optional-fin
 and the [planning guide](power-analysis.md#switchback-contrasts) for the
 distinction between paired mean, trajectory and conversion pilots.
 
+A switchback declared in warehouse definitions and loaded with
+`from_definitions` reports the default Student-t interval only. A
+`contrast_references` field in its design, or a saved experiment carrying an
+envelope, refuses before any read with `source.switchback.contrast_reference`.
+To use an envelope, export a consistent extract of the roster, schedule and
+observations and pass it to `from_switchback_frame(..., contrast_references=...)`.
+
 ## Response meaning and independent certification
 
 You may supply totals or pre-normalized means, including from unequal

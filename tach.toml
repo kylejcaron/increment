@@ -203,7 +203,7 @@ depends_on = ["increment._evidence_types", "increment.errors"]
 [[modules]]
 path = "increment._evidence_refusals"
 layer = "core"
-depends_on = ["increment._assignment_refusals", "increment._source_types", "increment._evidence_types", "increment.errors"]
+depends_on = ["increment._assignment_refusals", "increment._source_types", "increment._evidence_types", "increment._switchback_refusals", "increment.errors"]
 [[modules]]
 path = "increment._assignment_refusals"
 layer = "core"

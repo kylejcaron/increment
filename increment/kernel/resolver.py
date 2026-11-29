@@ -4,7 +4,10 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
 
-from increment._evidence_refusals import is_warehouse_switchback_capture
+from increment._evidence_refusals import (
+    is_warehouse_switchback_capture,
+    require_default_switchback_references,
+)
 from increment._source_types import (
     declared_day_axis_metric_objects_supported,
     refuse_switchback_live_read,
@@ -65,6 +68,9 @@ def _resolve_verified(
     exp: Experiment, reader: _ReaderExecution, *, ctx: object | None = None
 ) -> object:
     """Validate declarations and verify the resolved provider before use."""
+    require_default_switchback_references(
+        (source.capabilities for source in exp.source_refs), exp.analysis_context
+    )
     reader._validate_experiment(exp)
     provider = reader._resolve(exp.source_refs, ctx)
     failures = reader._verify(exp.source_refs, provider)
@@ -130,6 +136,12 @@ def _resolve_contrast(exp: Experiment, estimator_id: str) -> list[CodedError]:
     refusal = _switchback_live_refusal(exp)
     if refusal is not None:
         append_unique(refusal)
+    try:
+        require_default_switchback_references(
+            (source.capabilities for source in exp.source_refs), exp.analysis_context
+        )
+    except CodedError as reference_refusal:
+        append_unique(reference_refusal)
     if estimator_id != "switchback.contrast":
         append_unique(
             CodedError(
