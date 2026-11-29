@@ -1130,7 +1130,9 @@ directly, and its results are marked live
 ([Reading results](../guides/reading-results.md) explains what that gives up). Scalar
 CUPED can use this live route. Multicovariate CUPED fitting and
 categorical-cell acquisition still require TEMP tables; if the warehouse cannot
-create them, use `from_frame` for those analyses.
+create them, use `from_frame` for those analyses. A switchback design never
+reads live and refuses with `source.switchback.capture_required`; pass a
+consistent extract to `from_switchback_frame` instead.
 
 ### When Ibis cannot translate an operation
 

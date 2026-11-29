@@ -36,9 +36,22 @@ even if it is in washout.
 Under a valid log, a missing discarded step is harmless. An unmeasured
 retained step makes its **metric** unavailable, not the whole study.
 For sparse event feeds, an absent event value or numerator counts as zero
-only when `MetricSpec(missing="zero", ...)` and `complete_event_metrics`
-name that same metric. A recorded null is unknown; denominators and forecasts
-are never supplied by this rule. There is no complete-case comparison.
+only when the metric is declared a complete event feed. On
+`from_switchback_frame`, `MetricSpec(missing="zero", ...)` and
+`complete_event_metrics` must name that same metric; in warehouse
+definitions, the design's `complete_event_metrics` alone does. A recorded
+null is unknown; denominators and forecasts are never supplied by this
+rule. There is no complete-case comparison.
+
+**Warehouse definitions.** A switchback `design` in experiment definitions
+names `roster`, `schedule` and `observations` relations in place of the
+roster, log and response table above; the
+[guide](../guides/switchback.md#analyze-a-switchback-from-warehouse-definitions)
+shows each. The same schedule validation applies. Cycle, period and step
+columns must have an integer type, and metric fact columns an integer or
+DECIMAL type (`source.switchback.float_fact` otherwise). Every run captures
+the three relations once in TEMP tables; live reads refuse with
+`source.switchback.capture_required`.
 
 **Separate forecast table.** For scalar mean CUPED, `pre_assignment_forecasts`
 needs exactly one row per unit × cycle × period, using the builder's key
