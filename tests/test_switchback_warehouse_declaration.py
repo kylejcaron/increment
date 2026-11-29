@@ -2562,7 +2562,7 @@ def test_independent_order_rejects_unit_cycle_without_one_treated_period(tmp_pat
         {
             "store": unit,
             "cycle": cycle,
-            "period": period,
+            "position": period,
             "step": 0,
             "arm": arm,
             "purchase": 1,
@@ -2574,7 +2574,7 @@ def test_independent_order_rejects_unit_cycle_without_one_treated_period(tmp_pat
             pl.DataFrame(observations),
             unit="store",
             cycle="cycle",
-            period="period",
+            period="position",
             step="step",
             group="arm",
             metrics=(MetricSpec(name="orders", value_column="purchase"),),
@@ -2585,7 +2585,7 @@ def test_independent_order_rejects_unit_cycle_without_one_treated_period(tmp_pat
             schedule=SwitchbackObservationSchedule(
                 assignments=pl.DataFrame(
                     [
-                        {"store": unit, "cycle": cycle, "period": period, "arm": arm}
+                        {"store": unit, "cycle": cycle, "position": period, "arm": arm}
                         for unit, cycle, period, arm in schedule_rows
                     ]
                 ),
@@ -2603,7 +2603,7 @@ def test_independent_order_rejects_unit_cycle_without_one_treated_period(tmp_pat
         columns={
             "unit": "store",
             "cycle": "cycle",
-            "period": "period",
+            "period": "position",
             "step": "step",
             "group": "arm",
         },
@@ -2614,7 +2614,7 @@ def test_independent_order_rejects_unit_cycle_without_one_treated_period(tmp_pat
     con.raw_sql("INSERT INTO analytics.roster VALUES " + ", ".join(f"('{unit}')" for unit in units))
     con.raw_sql(
         "CREATE TABLE analytics.assignments "
-        "(store VARCHAR, cycle INTEGER, period INTEGER, arm VARCHAR)"
+        "(store VARCHAR, cycle INTEGER, position INTEGER, arm VARCHAR)"
     )
     values = ", ".join(
         f"('{unit}', {cycle}, {period}, '{arm}')" for unit, cycle, period, arm in schedule_rows
@@ -2622,7 +2622,7 @@ def test_independent_order_rejects_unit_cycle_without_one_treated_period(tmp_pat
     con.raw_sql(f"INSERT INTO analytics.assignments VALUES {values}")
     con.raw_sql(
         "CREATE TABLE analytics.absent_outcomes "
-        "(store VARCHAR, cycle INTEGER, period INTEGER, step INTEGER, purchase BIGINT)"
+        "(store VARCHAR, cycle INTEGER, position INTEGER, step INTEGER, purchase BIGINT)"
     )
     observation_values = ", ".join(
         f"('{unit}', {cycle}, {period}, 0, 1)" for unit, cycle, period, _ in schedule_rows
@@ -2634,7 +2634,7 @@ def test_independent_order_rejects_unit_cycle_without_one_treated_period(tmp_pat
         assert warehouse_refusal.value.code == frame_refusal.value.code
         assert warehouse_refusal.value.context == frame_refusal.value.context
         assert warehouse_refusal.value.context["reason"] == "invalid_period_assignment"
-        assert warehouse_refusal.value.context["period"] == "period"
+        assert warehouse_refusal.value.context["period"] == "position"
     finally:
         warehouse_reader.close()
         con.disconnect()
