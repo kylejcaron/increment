@@ -476,8 +476,8 @@ def test_period_summary_transfers_do_not_grow_with_raw_orders(tmp_path, monkeypa
     assert base is not None and doubled is not None
     for field in ("point", "lower", "upper"):
         assert getattr(doubled, field) == pytest.approx(2 * getattr(base, field))
-    # Roster, one summary per scheduled period and its schedule validation, bounded diagnostics.
-    floor = len(_STORES) + _SCHEDULED_PERIODS
+    # Roster, schedule validation and one period summary per scheduled period; bounded diagnostics.
+    floor = len(_STORES) + 2 * _SCHEDULED_PERIODS
     bound = len(_STORES) + 2 * _SCHEDULED_PERIODS + _DIAGNOSTIC_ROWS
     assert floor <= doubled_rows == base_rows <= bound < raw_orders
 
@@ -506,4 +506,6 @@ def test_incomplete_assignment_refuses_within_validation_transfer_bound(tmp_path
         reader.close()
         con.disconnect()
     assert raised.value.code == "source.frame.switchback.assignment_unrecorded"
-    assert len(_STORES) <= sum(transfers) <= len(_STORES) + _SCHEDULED_PERIODS + _DIAGNOSTIC_ROWS
+    # Roster and the remaining schedule rows; no period summary is fetched.
+    floor = len(_STORES) + _SCHEDULED_PERIODS - 1
+    assert floor <= sum(transfers) <= len(_STORES) + _SCHEDULED_PERIODS + _DIAGNOSTIC_ROWS

@@ -394,8 +394,9 @@ with `from_definitions`. Increment reads three relations you name:
 Cycle, period and step columns must have an integer type. A metric reads
 the `column` of the fact it names (a ratio reads its numerator and
 denominator facts) from `observations`, not from the fact source's `sql`.
-Fact columns must be integer or DECIMAL: a floating-point column refuses
-with `source.switchback.float_fact`, so cast it in the view.
+Fact columns must be integer, DECIMAL or (for a conversion) boolean: a
+floating-point column refuses with `source.switchback.float_fact`, so cast
+it in the view.
 
 ### 1. Map raw orders to declared steps
 

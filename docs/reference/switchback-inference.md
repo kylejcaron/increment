@@ -48,8 +48,9 @@ names `roster`, `schedule` and `observations` relations in place of the
 roster, log and response table above; the
 [guide](../guides/switchback.md#analyze-a-switchback-from-warehouse-definitions)
 shows each. The same schedule validation applies. Cycle, period and step
-columns must have an integer type, and metric fact columns an integer or
-DECIMAL type (`source.switchback.float_fact` otherwise). Every run captures
+columns must have an integer type, and metric fact columns an integer,
+DECIMAL or (for a conversion) boolean type
+(`source.switchback.float_fact` for a floating-point type). Every run captures
 the three relations once in TEMP tables; live reads refuse with
 `source.switchback.capture_required`.
 
@@ -331,8 +332,10 @@ Switchback construction failures expose these stable codes:
 - **`source.frame.switchback.assignment_unrecorded`:** a declared unit,
   cycle and period lacks a logged arm. Restore the assignment log, not
   an outcome row.
-- **`source.frame.switchback.event_coverage`:** `missing="zero"` and the
-  declaration of a complete event feed do not match.
+- **`source.frame.switchback.event_coverage`:** on `from_switchback_frame`,
+  `missing="zero"` and `complete_event_metrics` name different metrics; in
+  warehouse definitions, `complete_event_metrics` names a metric the
+  experiment does not request.
 - **`source.frame.switchback.response_unobserved`:** with a valid log, a
   required retained measurement is unavailable. The readout keeps the
   metric with its reason; requesting its pilot refuses.
