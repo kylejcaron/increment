@@ -163,6 +163,27 @@ values.
 
 ### Current changes
 
+- Warehouse definitions can declare a switchback experiment:
+  `design: {mechanism: switchback, ...}` names the roster, assignment log and
+  observations relations, and `from_definitions` with `run` reports the
+  same estimate and interval as `from_switchback_frame` on the same data.
+  Unadjusted means, conversions and ratios are supported under independent,
+  shared and fixed-count orders; see the
+  [switchback guide](guides/switchback.md#analyze-a-switchback-from-warehouse-definitions).
+  Each run captures the three relations once in TEMP tables; live reads
+  refuse with `source.switchback.capture_required`. Floating-point fact
+  columns refuse with `source.switchback.float_fact`; cast them to DECIMAL
+  or an integer type. Listing a metric in the design's
+  `complete_event_metrics` alone makes an absent row count as zero, where
+  `from_switchback_frame` also needs `MetricSpec(missing="zero")`.
+  Variance-envelope references remain available only on
+  `from_switchback_frame`.
+- Numerical correction: a fixed-count `from_switchback_frame` analysis whose
+  retained period total exceeds the floating-point range now refuses with
+  `source.frame.switchback.numeric` (reason `aggregated_outcome_overflow`),
+  as paired and shared schedules already did. Before, such totals were not
+  refused.
+
 - [`from_switchback_frame`](guides/switchback.md) accepts unequal exposure
   when the scheduler uniformly draws a fixed number of treated positions
   per cycle. Declare `FixedCountOrder` and the matching arm allocation.

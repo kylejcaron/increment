@@ -520,7 +520,9 @@ therefore needs TEMP privilege.
 def read_orders():
     with TemporaryDirectory() as definitions:
         Path(definitions, "delivery_fee.yaml").write_text(DEFINITIONS)
-        experiment, reader = from_definitions(definitions, warehouse, experiment_name="delivery_fee")
+        experiment, reader = from_definitions(
+            definitions, warehouse, experiment_name="delivery_fee"
+        )
         with reader:
             readout = run(experiment, reader).readout()
     return readout.to_frame(backend="polars").row(0, named=True)
