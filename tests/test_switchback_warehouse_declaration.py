@@ -2429,7 +2429,9 @@ def test_warehouse_ratio_matches_frame_fact_columns_and_missingness(
         con.disconnect()
 
 
-@pytest.mark.parametrize("overflow_case", ["period", "step", "decimal"])
+@pytest.mark.parametrize(
+    "overflow_case", ["period", "step", "decimal", "hugeint_near_max", "decimal_scale0"]
+)
 def test_warehouse_ratio_period_sum_overflow_refuses_codedly(tmp_path, overflow_case):
     ibis = pytest.importorskip("ibis")
     from increment import run
@@ -2467,20 +2469,38 @@ def test_warehouse_ratio_period_sum_overflow_refuses_codedly(tmp_path, overflow_
         for cycle in range(2)
         for period in range(2)
     ]
-    values_by_case = {
-        "period": [(0, 2**126), (1, 2**126)],
-        "step": [
-            (0, 2**126),
-            (0, 2**126),
-            (0, -(2**126)),
-            (0, -(2**126)),
-        ],
-        "decimal": [(0, 9 * 10**35), (1, 9 * 10**35)],
-    }
+    overflow = [(0, 2**126), (1, 2**126)]
+    small = [(0, 1), (1, 1)]
+    crossing = [(0, 6 * 10**35), (1, 6 * 10**35)]
+    # (column type, default step values, per-period overrides, first period in schedule order)
+    column_type, default, overrides, location = {
+        "period": ("HUGEINT", overflow, {}, ("a", 0, 0)),
+        "step": (
+            "HUGEINT",
+            [(0, 2**126), (0, 2**126), (0, -(2**126)), (0, -(2**126))],
+            {},
+            None,
+        ),
+        "decimal": ("DECIMAL(38, 2)", [(0, 9 * 10**35), (1, 9 * 10**35)], {}, ("a", 0, 0)),
+        # 2**127 - 1 is the largest HUGEINT: it sums without overflow but exceeds the
+        # transferable total, as does the overflowing period that sorts after it.
+        "hugeint_near_max": (
+            "HUGEINT",
+            small,
+            {("a", 1, 0): [(0, 2**126), (1, 2**126 - 1)], ("b", 0, 1): overflow},
+            ("a", 1, 0),
+        ),
+        "decimal_scale0": (
+            "DECIMAL(38, 0)",
+            small,
+            {("b", 0, 0): crossing, ("a", 1, 1): crossing},
+            ("a", 1, 1),
+        ),
+    }[overflow_case]
     observations = [
         (unit, cycle, period, step, value, 1)
         for unit, cycle, period, _arm in schedule_rows
-        for step, value in values_by_case[overflow_case]
+        for step, value in overrides.get((unit, cycle, period), default)
     ]
     con.raw_sql("CREATE SCHEMA analytics")
     con.raw_sql("CREATE TABLE analytics.roster (store VARCHAR)")
@@ -2498,25 +2518,26 @@ def test_warehouse_ratio_period_sum_overflow_refuses_codedly(tmp_path, overflow_
     con.raw_sql(
         "CREATE TABLE analytics.absent_outcomes "
         f"(store VARCHAR, cycle INTEGER, period INTEGER, step INTEGER, purchase "
-        f"{'DECIMAL(38, 2)' if overflow_case == 'decimal' else 'HUGEINT'}, session BIGINT)"
+        f"{column_type}, session BIGINT)"
     )
+    # Later periods are inserted first, so row order cannot stand in for schedule order.
+    inserted = sorted(observations, key=lambda row: row[:3], reverse=True)
     con.raw_sql(
-        "INSERT INTO analytics.absent_outcomes VALUES "
-        + ", ".join(str(row) for row in observations)
+        "INSERT INTO analytics.absent_outcomes VALUES " + ", ".join(str(row) for row in inserted)
     )
     try:
         with pytest.raises(CodedError) as raised:
             run(experiment, reader)
         assert raised.value.code == "source.frame.switchback.numeric"
         assert raised.value.context["reason"] == "aggregated_outcome_overflow"
-        if overflow_case == "step":
+        if location is None:
             assert not {"unit", "cycle", "period"} & raised.value.context.keys()
         else:
             assert (
                 raised.value.context["unit"],
                 raised.value.context["cycle"],
                 raised.value.context["period"],
-            ) == ("a", 0, 0)
+            ) == location
     finally:
         reader.close()
         con.disconnect()

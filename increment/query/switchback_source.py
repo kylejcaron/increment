@@ -572,9 +572,10 @@ class SwitchbackWarehouseSource:
                 "metric": metric.name,
                 "reason": "aggregated_outcome_overflow",
             }
-            if overflow_rows:
-                row = overflow_rows[0]
-                context.update(unit=row[unit], cycle=row[cycle], period=row[period])
+            flagged = {(row[unit], row[cycle], row[period]) for row in overflow_rows}
+            first = next((key for key in expected_keys if key in flagged), None)
+            if first is not None:
+                context.update(unit=first[0], cycle=first[1], period=first[2])
             refuse(
                 SWITCHBACK_NUMERIC,
                 message=f"metric {metric.name!r}: aggregated switchback outcome overflowed",
