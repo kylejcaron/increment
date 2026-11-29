@@ -474,7 +474,7 @@ fact_sources:
 exposures:
   - {name: fee_switch, fact: fee_switch}
 metrics:
-  - {name: orders, type: mean, entity: store_id, fact: order, aggregation: sum, window_days: null}
+  - {name: orders, type: mean, entity: store_id, fact: order, aggregation: sum}
 experiments:
   - name: delivery_fee
     exposure: fee_switch
@@ -507,8 +507,6 @@ experiments:
 - `complete_event_metrics` says the order feed records every order, so a
   step with no rows had zero orders. Leave a metric out of this list
   when an absent row could also mean nothing was measured.
-- A switchback measures each declared step, not a window after first
-  exposure, so the metric sets `window_days: null`. A number refuses.
 
 ### 3. Run and read the contrast
 

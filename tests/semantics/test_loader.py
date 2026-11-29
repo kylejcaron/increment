@@ -1640,6 +1640,79 @@ def test_window_days_none_warns_for_conversion_metric(tmp_path: Path):
         load(tmp_path / "defs.yaml")
 
 
+def _switchback_window_defs(*, shared_with_randomized: bool) -> dict[str, object]:
+    """One switchback experiment whose metric omits ``window_days``."""
+    experiments: list[dict[str, object]] = [
+        {
+            "name": "sb",
+            "exposure": "e",
+            "unit": "u",
+            "start": "2026-01-01",
+            "end": "2026-01-07",
+            "control_group": "control",
+            "allocation": {"control": 0.5, "treatment": 0.5},
+            "plan": {"primary": "m"},
+            "design": {
+                "mechanism": "switchback",
+                "assignment": {
+                    "sequence": {"scheme": "independent_bernoulli_order"},
+                    "window": {"washout_steps": 0, "observation_steps": 1},
+                },
+                "cycles": 2,
+                "roster": "analytics.roster",
+                "schedule": "analytics.assignments",
+                "observations": "analytics.steps",
+            },
+        }
+    ]
+    if shared_with_randomized:
+        experiments.append(
+            {
+                "name": "ab",
+                "plan": {"primary": "m"},
+                "exposure": "e",
+                "unit": "u",
+                "start": "2026-01-01",
+                "control_group": "control",
+            }
+        )
+    return {
+        "dialect": "duckdb",
+        "fact_sources": [
+            {
+                "name": "s",
+                "sql": "SELECT 1",
+                "timestamp_column": "ts",
+                "entities": ["u"],
+                "facts": [{"name": "exp", "column": None}, {"name": "ev", "column": "a"}],
+            }
+        ],
+        "exposures": [{"name": "e", "fact": "exp"}],
+        "metrics": [
+            {"type": "mean", "name": "m", "entity": "u", "fact": "ev", "aggregation": "sum"}
+        ],
+        "experiments": experiments,
+    }
+
+
+def test_switchback_metric_without_window_days_loads_without_window_advice(tmp_path: Path):
+    """Switchback windows come from the assignment, so omitting window_days is not advised on."""
+    _dump_yaml(_switchback_window_defs(shared_with_randomized=False), tmp_path / "defs.yaml")
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        load(tmp_path / "defs.yaml")
+    assert "definition.metric.variable_window_days_none" not in warning_codes(caught)
+
+
+def test_metric_shared_with_non_switchback_experiment_still_warns(tmp_path: Path):
+    """A metric a randomized experiment also reads keeps the window_days advice."""
+    _dump_yaml(_switchback_window_defs(shared_with_randomized=True), tmp_path / "defs.yaml")
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        load(tmp_path / "defs.yaml")
+    assert "definition.metric.variable_window_days_none" in warning_codes(caught)
+
+
 def test_explicit_windows_preserve_fixed_and_open_choices_without_advice(tmp_path: Path):
     """Explicit null declares an open window rather than omitting the choice."""
     _dump_yaml(
