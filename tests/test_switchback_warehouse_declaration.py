@@ -321,7 +321,20 @@ def test_warehouse_switchback_method_interactions_refuse(tmp_path, interaction):
     with pytest.raises(CodedError) as raised:
         _load(path, con)
     assert raised.value.code == WAREHOUSE_SWITCHBACK_INTERACTIONS[interaction].warehouse.code
+    if interaction == "contrast_references":
+        assert raised.value.context == {"metrics": ("orders",)}
     con.disconnect()
+
+
+@pytest.mark.parametrize(
+    ("requested", "metrics"),
+    [(None, ("contrast_references",)), (["revenue", "orders"], ("orders", "revenue"))],
+)
+def test_switchback_contrast_references_refusal_names_what_was_requested(requested, metrics):
+    with pytest.raises(CodedError) as raised:
+        SwitchbackDeclaration.model_validate(_switchback(contrast_references=requested))
+    assert raised.value.code == "source.switchback.contrast_reference"
+    assert raised.value.context == {"metrics": metrics}
 
 
 def test_saved_warehouse_switchback_with_envelope_refuses_instead_of_t_interval(tmp_path):

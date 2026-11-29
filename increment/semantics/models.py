@@ -2044,12 +2044,13 @@ class SwitchbackDeclaration(_Base):
     def _refuse_contrast_references(cls, value: Any) -> Any:
         if isinstance(value, Mapping) and "contrast_references" in value:
             requested = value["contrast_references"]
-            refuse(
-                SWITCHBACK_CONTRAST_REFERENCE,
-                metrics=tuple(sorted(map(str, requested)))
-                if isinstance(requested, Mapping)
-                else (),
-            )
+            if isinstance(requested, Mapping | list | tuple):
+                metrics = tuple(sorted(map(str, requested)))
+            elif isinstance(requested, str):
+                metrics = (requested,)
+            else:
+                metrics = ()
+            refuse(SWITCHBACK_CONTRAST_REFERENCE, metrics=metrics or ("contrast_references",))
         return value
 
     @field_validator("cycles", mode="before")
