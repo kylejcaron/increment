@@ -318,8 +318,9 @@ def test_switchback_rejects_fact_missing_policy_before_any_read(tmp_path):
         with pytest.raises(CodedError) as raised:
             _load(path, con)
         assert raised.value.code == "source.frame.switchback.metric"
-        assert raised.value.context["reason"] == "ignored_metric_option"
-        assert raised.value.context == {
+        context = {key: value for key, value in raised.value.context.items() if key != "message"}
+        assert context == {
+            "metric": "orders",
             "fact": "purchase",
             "field": "missing",
             "policy": "zero",

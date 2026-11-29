@@ -26,7 +26,7 @@ from increment._switchback_refusals import (
     SWITCHBACK_SCHEDULE,
     SWITCHBACK_UNITS,
 )
-from increment.errors import CapabilityError, CodedError, refuse
+from increment.errors import CodedError, refuse
 from increment.estimation.contrast import UnavailableContrastStats
 from increment.query._relation_resolver import resolve_relation_table
 from increment.semantics.assignment import FixedCountOrder
@@ -105,16 +105,17 @@ class SwitchbackWarehouseSource:
             for fact_name in facts:
                 fact = self._fact(fact_name)
                 if fact.missing != "error":
-                    raise CapabilityError(
-                        f"metric fact {fact.name!r} declares missing={fact.missing!r}, "
-                        "which switchback aggregation does not apply",
-                        code=SWITCHBACK_METRIC.code,
-                        context={
-                            "field": "missing",
-                            "policy": fact.missing,
-                            "fact": fact.name,
-                            "reason": "ignored_metric_option",
-                        },
+                    refuse(
+                        SWITCHBACK_METRIC,
+                        message=(
+                            f"metric fact {fact.name!r} declares missing={fact.missing!r}, "
+                            "which switchback aggregation does not apply"
+                        ),
+                        metric=metric.name,
+                        fact=fact.name,
+                        field="missing",
+                        policy=fact.missing,
+                        reason="ignored_metric_option",
                     )
 
     def _fact(self, fact_name: str) -> Any:
