@@ -327,14 +327,17 @@ def test_warehouse_switchback_method_interactions_refuse(tmp_path, interaction):
 
 
 @pytest.mark.parametrize(
-    ("requested", "metrics"),
-    [(None, ("contrast_references",)), (["revenue", "orders"], ("orders", "revenue"))],
+    ("requested", "context"),
+    [
+        (None, {"metrics": (), "field": "contrast_references"}),
+        (["revenue", "orders", "revenue"], {"metrics": ("orders", "revenue")}),
+    ],
 )
-def test_switchback_contrast_references_refusal_names_what_was_requested(requested, metrics):
+def test_switchback_contrast_references_refusal_names_what_was_requested(requested, context):
     with pytest.raises(CodedError) as raised:
         SwitchbackDeclaration.model_validate(_switchback(contrast_references=requested))
     assert raised.value.code == "source.switchback.contrast_reference"
-    assert raised.value.context == {"metrics": metrics}
+    assert raised.value.context == context
 
 
 def test_saved_warehouse_switchback_with_envelope_refuses_instead_of_t_interval(tmp_path):

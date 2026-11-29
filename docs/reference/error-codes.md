@@ -5616,7 +5616,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/semantics/loader.py#L131).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/semantics/loader.py#L132).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -25448,13 +25448,13 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-<p>Warehouse switchback experiments report the default Student-t interval; the contrast references requested for {metrics} are not available from from_definitions. Pass a consistent extract of the roster, schedule and observations to from_switchback_frame(..., contrast_references=...).</p>
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/_switchback_refusals.py#L76).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
 **Error class:** `CapabilityError`
 
-**Context keys:** `metrics`
+**Context keys:** `field`, `metrics`
 
 **Registering modules:** `increment._evidence_refusals`, `increment._switchback_refusals`, `increment.semantics.models`
 
