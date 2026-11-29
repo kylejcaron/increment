@@ -15,7 +15,9 @@ from increment import __version__
 from increment._canonical import canonical_json_bytes
 from increment._replication_evidence import _IDENTITY, _TARGET, _UNSUPPORTED
 from increment.errors import CapabilityError, RefusalSpec, refuse
+from increment.estimation._historical_relative import historical_relative_posterior
 from increment.estimation._historical_student_t import _StudentPrediction, fit_student_effects
+from increment.estimation._relative_posterior import _PosteriorNumericalError
 from increment.estimation.historical_effects import FittedEffects, WinCounts, fit_effects
 from increment.estimation.historical_validation import (
     HoldoutStatistics,
@@ -121,7 +123,7 @@ def _summarize_effect(
         return EffectSummary(
             (quantile(p, False), quantile(p, True)), level, threshold, tail(threshold)
         )
-    except ArithmeticError:
+    except (ArithmeticError, _PosteriorNumericalError):
         refuse(_NUMERICAL)
 
 
@@ -203,21 +205,32 @@ class HistoricalPrior:
     def update(
         self, readout: ExperimentEffect, *, threshold: float = 0.0, level: float = 0.90
     ) -> EffectSummary:
-        """Summarize the posterior after one new estimate, leaving this prior unchanged."""
+        """Summarize the posterior after one new estimate, leaving this prior unchanged.
+
+        This is the same calculation a report uses for a metric that declares this
+        prior, in the history's units.
+        """
         if not isinstance(readout, ExperimentEffect):
             refuse(_INPUT, field="readout", reason="supply an ExperimentEffect")
         if readout.experiment_id in self.experiment_ids:
             refuse(_DUPLICATE_EXPERIMENT, experiment_id=readout.experiment_id)
         level, threshold = _summary_inputs(level, threshold)
         try:
-            fitted = self._fit.update(readout.estimate, standard_error=readout.standard_error)
-        except ArithmeticError:
+            posterior = historical_relative_posterior(
+                [row.estimate for row in self._history],
+                [row.standard_error for row in self._history],
+                prior_scale=self.prior_scale,
+                effect_distribution=self._effect_distribution,
+                point=readout.estimate,
+                se=readout.standard_error,
+            )
+        except _PosteriorNumericalError:
             refuse(_NUMERICAL)
         return _summarize_effect(
             level,
             threshold,
-            fitted.tail,
-            lambda p, upper: fitted.quantile(tail_probability=p, upper=upper),
+            posterior.survival,
+            lambda p, upper: posterior.isf(p) if upper else posterior.quantile(p),
         )
 
 

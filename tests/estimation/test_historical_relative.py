@@ -179,14 +179,10 @@ def test_log_scale_losses_are_refused(method: str) -> None:
     assert caught.value.code == "estimation.posterior.invalid_request"
 
 
-@pytest.mark.parametrize(
-    ("family", "tolerance"),
-    # The standalone summary's published precision for each family.
-    [("normal", 1e-8), pytest.param("student_t", 1e-5, marks=pytest.mark.slow)],
-)
-def test_matches_the_standalone_update_within_its_precision(
-    family: Family, tolerance: float
-) -> None:
+@pytest.mark.parametrize("family", ["normal", pytest.param("student_t", marks=pytest.mark.slow)])
+def test_standalone_update_meets_the_frozen_references(family: Family) -> None:
+    """`HistoricalPrior.update` answers within the report's budgets: probability and
+    both 90% endpoints against independent references."""
     record = _references()[family]["narrow"]
     history = [
         ExperimentEffect(f"past-{index}", estimate, error)
@@ -199,9 +195,11 @@ def test_matches_the_standalone_update_within_its_precision(
     summary = prior.update(
         ExperimentEffect("new", point, se), threshold=record["threshold"], level=0.90
     )
-    posterior = _posterior(family, "narrow")
-    assert posterior.quantile(0.05) == pytest.approx(summary.interval[0], abs=tolerance)
-    assert posterior.isf(0.05) == pytest.approx(summary.interval[1], abs=tolerance)
-    assert posterior.survival(record["threshold"]) == pytest.approx(
-        summary.probability_above, abs=tolerance
-    )
+    expected = record["values"]["survival_threshold"]
+    allowed = _budget("survival_threshold", expected)
+    uncertainty = record["configuration_differences"]["survival_threshold"]
+    assert abs(summary.probability_above - expected) + uncertainty <= allowed
+    for endpoint, key in zip(summary.interval, ("0.05", "0.95"), strict=True):
+        reference = record["quantiles"][key]
+        error = abs(endpoint - reference["value"]) + reference["effect_uncertainty"]
+        assert error <= 1e-9 + 1e-6 * abs(reference["value"])

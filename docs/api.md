@@ -234,6 +234,8 @@ values.
   shows the workflow and explains when experiments are comparable.
   `HistoricalPrior.as_relative_lift_prior` puts a fit on one metric so the
   regular report [uses it](guides/priors-and-decisions.md#use-a-learned-prior-in-the-regular-report).
+  The report and `HistoricalPrior.update` use one calculation, with the same
+  accuracy for both effect models.
   The optional archived-run workflow checks a frozen Normal prior on later
   experiments and estimates the number of true wins in its training cohort.
 

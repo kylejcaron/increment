@@ -295,9 +295,10 @@ toward the history's center, to +6.4%. `posterior_model` is
 `"historical_relative"` for both fits: the answer used the past estimates and
 this experiment's measurement. `posterior_historical_state` records the
 measurement the report used, the fractional lift and its standard error, so
-`update` with that measurement gives the same interval and probability. That
-manual path still works for any question, including with Student-t effects,
-and leaves the report unchanged. Reading the row's probabilities again reuses
+`update` with that measurement runs the same calculation and gives the same
+interval and probability. That manual path still works for any question,
+including with Student-t effects and in other effect units, and leaves the report
+unchanged. Reading the row's probabilities again reuses
 the posterior the report built; the Student-t model takes a few seconds to
 build for each metric.
 
