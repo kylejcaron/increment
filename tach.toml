@@ -214,6 +214,11 @@ layer = "core"
 depends_on = ["increment.errors"]
 
 [[modules]]
+path = "increment._fact_resolution_refusals"
+layer = "core"
+depends_on = ["increment.errors"]
+
+[[modules]]
 path = "increment._switchback_metric_admission"
 layer = "core"
 depends_on = ["increment._switchback_refusals", "increment.errors"]
@@ -1240,6 +1245,7 @@ depends_on = [
   "increment.query._summary_sql",
   "increment.query._workflows", "increment.estimation.variance", "increment.estimation.cuped.multicovariate", "increment.estimation.cuped.inference", "increment.estimation.engine", "increment.estimation.cuped._numeric", "increment.estimation._readout_refusals", "increment.estimation.cuped.cells", "increment.estimation.armstats", "increment.estimation.cuped.encoding", "increment.estimation.cuped.types",
   "increment.query._relation_resolver",
+  "increment._fact_resolution_refusals",
 ]
 
 [[modules]]
@@ -1270,6 +1276,7 @@ depends_on = [
   "increment.estimation.contrast",
   "increment.semantics",
   "increment.query._relation_resolver",
+  "increment._fact_resolution_refusals",
   "increment.switchback",
 ]
 

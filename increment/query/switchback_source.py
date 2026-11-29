@@ -12,6 +12,7 @@ import numpy as np
 
 from increment._assignment_refusals import refuse_assignment_selection
 from increment._evidence_refusals import OPERATION_UNAVAILABLE
+from increment._fact_resolution_refusals import FACT_DECLARED_ANY
 from increment._metric_specs import MetricSpec
 from increment._source_types import EvidenceCapabilities, refuse_switchback_live_read
 from increment._switchback_refusals import (
@@ -124,12 +125,7 @@ class SwitchbackWarehouseSource:
         available = [
             fact.name for source in self._session.defs.fact_sources for fact in source.facts
         ]
-        raise CodedError(
-            f"Fact '{fact_name}' is not declared in any fact source in the definitions. "
-            f"Available facts: {available}",
-            code="query.fact_resolution.fact_declared_any",
-            context={"fact_name": fact_name, "available": available},
-        )
+        refuse(FACT_DECLARED_ANY, fact_name=fact_name, available=available)
 
     def _fact_column(self, fact_name: str) -> str:
         """Resolve a metric fact to its declared observations value column."""

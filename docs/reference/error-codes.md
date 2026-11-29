@@ -21856,7 +21856,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `available`, `fact_name`
 
-**Registering modules:** `increment.query.fact_resolution`
+**Registering modules:** `increment._fact_resolution_refusals`, `increment.query.fact_resolution`, `increment.query.switchback_source`
 
 <span id="query.fact_resolution.fact_source_property"></span>
 

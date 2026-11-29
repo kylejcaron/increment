@@ -13,6 +13,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any, NamedTuple
 
+from increment._fact_resolution_refusals import FACT_DECLARED_ANY
 from increment.errors import CodedError, DefinitionError, InvalidRequestError, raiser, refusals
 from increment.errors import refuse as _refuse
 from increment.query._native_refusals import _NATIVE_FACT_NULL_VALUES
@@ -43,7 +44,7 @@ if TYPE_CHECKING:
 _REFUSALS = refusals(
     InvalidRequestError,
     {
-        "query.fact_resolution.fact_declared_any": "Fact '{fact_name}' is not declared in any fact source in the definitions. Available facts: {available}",
+        "query.fact_resolution.fact_declared_any": FACT_DECLARED_ANY,
         "query.fact_resolution.pass_exactly_one": "{constructor}: pass exactly one of control= or design=; control= is shorthand for design=Randomized(control_group=...); got control={control!r}, design={design!r}",
         "query.fact_resolution.breakout_property_references": "breakout property '{property}' references unknown source '{source}'; this should have been caught at definitions-load time",
         "query.fact_resolution.breakout_property_could": "breakout property '{property}' could not be resolved to any fact source with unit '{unit}' as an entity; this should have been caught at definitions-load time",
