@@ -1394,6 +1394,43 @@ def without_gained_fit_fields(expected: Any, actual: Any) -> Any:
     return actual
 
 
+#: Evidence-scope fields gained after the frozen captures, keyed by a field that marks a
+#: scope mapping. A frozen scope predates them, so it declares none of their requests;
+#: only their empty default follows from that and is compared without them.
+_SCOPE_GAINED_AFTER_CAPTURE = {"uptake_facts": ("joint_requests",)}
+
+
+def without_gained_scope_fields(expected: Any, actual: Any) -> Any:
+    """``actual`` without the empty evidence-scope fields its frozen ``expected`` predates.
+
+    A gained field is projected away only from a scope mapping whose frozen value lacks it
+    and only while the field is still empty; a nonempty value stays and fails the caller's
+    comparison. Lists and tuples pair by position.
+    """
+    if isinstance(expected, Mapping) and isinstance(actual, Mapping):
+        projected = {
+            key: without_gained_scope_fields(expected.get(key), value)
+            for key, value in actual.items()
+        }
+        for marker, gained in _SCOPE_GAINED_AFTER_CAPTURE.items():
+            if marker in actual and marker in expected:
+                for name in gained:
+                    if name not in expected and projected.get(name) in ((), []):
+                        projected.pop(name)
+        return projected
+    if (
+        isinstance(expected, (list, tuple))
+        and isinstance(actual, (list, tuple))
+        and len(expected) == len(actual)
+    ):
+        paired = [
+            without_gained_scope_fields(left, right)
+            for left, right in zip(expected, actual, strict=True)
+        ]
+        return tuple(paired) if isinstance(actual, tuple) else paired
+    return actual
+
+
 # Frozen day-axis rows dated after each panel's declared observation end, which the current
 # route no longer returns; the warehouse capture of the same case stops at that end too.
 _DAY_ROWS_THROUGH = {
