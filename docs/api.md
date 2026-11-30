@@ -178,11 +178,6 @@ values.
   `from_switchback_frame` also needs `MetricSpec(missing="zero")`.
   Variance-envelope references remain available only on
   `from_switchback_frame`.
-- Numerical correction: a fixed-count `from_switchback_frame` analysis whose
-  retained period total exceeds the floating-point range now refuses with
-  `source.frame.switchback.numeric` (reason `aggregated_outcome_overflow`),
-  as paired and shared schedules already did. Before, such totals were not
-  refused.
 
 - [`from_switchback_frame`](guides/switchback.md) accepts unequal exposure
   when the scheduler uniformly draws a fixed number of treated positions
