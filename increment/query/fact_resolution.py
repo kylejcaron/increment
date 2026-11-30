@@ -146,6 +146,11 @@ _ROSTER_ROUTE = "use a roster containing exactly one row for each assigned exper
 
 def resolve_shared_roster(con: SQLBackend, roster: SharedRoster, *, metric: str) -> Table:
     """Resolve and project the eligible unit key for a shared population."""
+    parts = roster.table.split(".")
+    if not 1 <= len(parts) <= 3 or not all(parts):
+        refuse_shared_metric(
+            metric, f"cannot resolve eligible roster {roster.table!r}", route=_ROSTER_ROUTE
+        )
     try:
         table = resolve_relation_table(con, roster.table)
     except Exception as exc:

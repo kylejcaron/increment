@@ -14,17 +14,13 @@ if TYPE_CHECKING:
 def relation_table_arguments(
     relation: str | RelationLocator,
 ) -> tuple[str, str | tuple[str, str] | None]:
-    """Split a qualified relation into Ibis' table name and database argument."""
+    """Split a qualified relation into Ibis' table name and database argument.
+
+    A string relation must already be a one- to three-part dotted name.
+    """
     if isinstance(relation, str):
-        parts = relation.split(".")
-        if not 1 <= len(parts) <= 3 or any(not part for part in parts):
-            raise ValueError("relation must have one to three non-empty identifier parts")
-        if len(parts) == 1:
-            catalog, schema, name = None, None, parts[0]
-        elif len(parts) == 2:
-            catalog, schema, name = None, parts[0], parts[1]
-        else:
-            catalog, schema, name = parts
+        *namespace, name = relation.split(".")
+        catalog, schema = ([None, None, *namespace])[-2:]
     else:
         catalog, schema, name = relation.catalog, relation.schema_name, relation.name
     namespaces = tuple(part for part in (catalog, schema) if part is not None)
