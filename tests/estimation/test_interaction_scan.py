@@ -4,11 +4,12 @@ import json
 import math
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
+from pydantic import TypeAdapter
 from scipy.stats import t
 
-from increment._overlap_evidence import _LegacyOverlapCell
 from increment.estimation.interaction_scan import evaluate_interaction_scan
 from increment.estimation.overlap import analyze_overlap
 from increment.semantics.interaction_scan import (
@@ -35,6 +36,14 @@ from increment.semantics.overlap import (
 )
 
 _CELL_IDS: tuple[CellId, ...] = ("00", "10", "01", "11")
+
+
+def _legacy_cell(**payload):
+    annotation = OverlapEvidence.model_fields["cells"].annotation
+    assert annotation is not None
+    return TypeAdapter[Any](annotation).validate_python((payload,))[0]
+
+
 _RATES = (0.31, 0.34, 0.30, 0.28)
 _A = ("a_given_b_off", "a_given_b_on", "interaction")
 _B = ("b_given_a_off", "b_given_a_on", "interaction")
@@ -60,7 +69,7 @@ def _bernoulli_moments(n: int, successes: int) -> tuple[float | None, float | No
 
 def _binary_cells(counts, successes):
     return tuple(
-        _LegacyOverlapCell(
+        _legacy_cell(
             metric="orders",
             cell=cell,
             n_assigned=n,
@@ -79,7 +88,7 @@ def _binary_cells(counts, successes):
 
 def _mean_cells(anchors, deltas, sums_sq):
     return tuple(
-        _LegacyOverlapCell(
+        _legacy_cell(
             metric="orders",
             cell=cell,
             n_assigned=40,

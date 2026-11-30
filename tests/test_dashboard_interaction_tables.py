@@ -10,14 +10,17 @@ import pytest
 pytest.importorskip("coeftable")
 pytest.importorskip("marimo")
 
-from increment._overlap_evidence import _LegacyOverlapCell
+from typing import Any
+
+from pydantic import TypeAdapter
+
 from increment.semantics.interaction_scan import (
     InteractionScan,
     PairDetail,
     ScanReason,
     ScanRow,
 )
-from increment.semantics.overlap import CellId
+from increment.semantics.overlap import CellId, OverlapEvidence
 from tests.test_interaction_scan_contract import (
     SAVE,
     declared_inventory,
@@ -32,8 +35,14 @@ _NAME = "<script>same & name</script>"
 _CELLS: tuple[CellId, ...] = ("00", "10", "01", "11")
 
 
-def _binary_cell(cell: CellId, n: int, k: int | None) -> _LegacyOverlapCell:
-    return _LegacyOverlapCell(
+def _legacy_cell(**payload: Any) -> Any:
+    annotation = OverlapEvidence.model_fields["cells"].annotation
+    assert annotation is not None
+    return TypeAdapter[Any](annotation).validate_python((payload,))[0]
+
+
+def _binary_cell(cell: CellId, n: int, k: int | None) -> Any:
+    return _legacy_cell(
         metric="save",
         cell=cell,
         n_assigned=n,
@@ -65,7 +74,7 @@ def _scan() -> InteractionScan:
                 _binary_cell(cell, 10_000, k)
                 for cell, k in zip(_CELLS, (3_100, 3_400, 3_000, 2_800), strict=True)
             ),
-            _LegacyOverlapCell(
+            _legacy_cell(
                 metric="revenue",
                 cell="00",
                 n_assigned=2,
