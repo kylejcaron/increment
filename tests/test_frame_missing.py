@@ -53,7 +53,7 @@ from increment.frame import (
 )
 from increment.readouts._run import _observed_population_label
 from increment.semantics.design import Randomized
-from increment.semantics.models import Metric
+from increment.semantics.models import MeanMetric, Metric
 from tests._frame_evidence_requests import _counts, _moments, _unit_rows
 from tests.capability_consumers_scalar import IMPUTE_POOLED_MEAN, refused
 from tests.warning_codes import warning_codes, warning_context
@@ -1021,6 +1021,51 @@ def test_summary_counts_read_from_its_own_moments_leave_coverage_unknown() -> No
         design=_DESIGN,
     )
     assert _run_coverage(lambda: readouts.run(source))["revenue"].status == "unknown"
+
+
+def test_unit_counts_written_outside_the_package_leave_coverage_unknown(tmp_path) -> None:
+    """Only the package's own counting is known to count units apart from their outcomes. A
+    subclass reporting score's observed units as its roster (180 of 200 treated units) must
+    not make that metric look complete."""
+    from dataclasses import replace
+
+    import pyarrow.parquet as pq
+
+    from increment.sources import ASSIGNMENT_COUNTS_FIELD, MomentsSource
+    from increment.workflows import export_moments
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        experiment, resolver = from_frame(
+            _score_frame(0, 20),
+            shape="summary",
+            unit="user_id",
+            group="variant",
+            design=_DESIGN,
+            metrics=[MetricSpec(name="score", missing="skip")],
+        )
+        export_moments(experiment, resolver, tmp_path / "moments.parquet")
+    rows = [
+        {key: value for key, value in row.items() if key != ASSIGNMENT_COUNTS_FIELD}
+        for row in pq.read_table(tmp_path / "moments.parquet").to_pylist()
+    ]
+    observed = {str(row["group_id"]): int(row["n"]) for row in rows}
+    assert observed == {"control": 200, "treatment": 180}
+
+    class OutcomeCounts(MomentsSource):
+        @property
+        def evidence(self):
+            return replace(super().evidence, count_grains=frozenset({"unit"}))
+
+        def unit_counts(self) -> dict[str, int]:
+            return dict(observed)
+
+    score = MeanMetric(name="score", entity="user", fact="score")
+    source = OutcomeCounts(rows, metrics=[score], study_id="e", design=_DESIGN)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        coverage = _run_coverage(lambda: readouts.run(source))
+    assert coverage["score"].status == "unknown"
 
 
 @pytest.mark.parametrize(

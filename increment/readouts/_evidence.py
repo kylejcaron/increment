@@ -83,6 +83,7 @@ from increment._source_types import (
     EvidenceProvider,
     _BuiltinMomentSource,
     compliance_summary_series,
+    counts_units_with_loader_code,
     declared_day_axis_metric_objects_supported,
     declared_evidence,
     effective_capabilities,
@@ -729,12 +730,15 @@ def likelihood_coverage(
     """
     if request.population != "assigned" or request.by or evidence.cluster is not None:
         return UNKNOWN_COVERAGE
-    # A summary without an enrollment record counts units off its first metric's moments.
+    # Only a built-in loader's own counting is enrollment evidence; a summary without an
+    # enrollment record counts units off its first metric's moments.
+    source = loader_source(src)
     independent = (
-        None
-        if enrollment_counts is None
-        or getattr(loader_source(src), "_unit_counts_from_moments", False)
-        else enrollment_counts
+        enrollment_counts
+        if enrollment_counts is not None
+        and counts_units_with_loader_code(source)
+        and not getattr(source, "_unit_counts_from_moments", False)
+        else None
     )
     return recorded_coverage(
         request,
