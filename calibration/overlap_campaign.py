@@ -293,9 +293,9 @@ def _normal_cell(
     if success is not None and n:
         anchor, residual, m2 = exact_overlap_binary_moments(n, success)
     elif n:
-        state = centered_from_values(map(float, values))
+        state = centered_from_values(map(float, values), metric=metric.name)
         try:
-            m2 = rounded_centered_ss(state)
+            m2 = rounded_centered_ss(state, metric=metric.name)
         except ArithmeticError:
             refuse(NUMERIC_RANGE, metric=metric.name, quantity="m2")
         anchor = float(Fraction(state.anchor_integer, 2**1074))

@@ -415,9 +415,9 @@ def _delivery_counts(
 
 
 def _centered(values: Iterable[float], metric: str) -> tuple[float, OverlapResidualSum, float]:
-    state = centered_from_values(values)
+    state = centered_from_values(values, metric=metric)
     try:
-        m2 = rounded_centered_ss(state)
+        m2 = rounded_centered_ss(state, metric=metric)
     except ArithmeticError:
         pass
     else:

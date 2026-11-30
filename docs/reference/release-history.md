@@ -17,8 +17,12 @@ instructions for the current API.
   cells, such as `−5 [−7.76, −2.24]`; the column heading or row label names
   the unit. The Report moves the cutoff and interval-adjustment notes into a
   **Scope and interval adjustment** disclosure, and interaction times read as
-  `2026-01-04 12:00 UTC`. Source and inventory identifiers are no longer shown
-  in the section. Estimates, intervals and saved results are unchanged.
+  `2026-01-04 12:00 UTC`. The interaction source, inventory version and cutoff
+  are listed under **Reproduction settings**. Estimates, intervals and saved
+  results are unchanged.
+- Invalid exact overlap moment inputs now refuse with `overlap.numeric.range`,
+  naming the affected metric and quantity, instead of an uncoded `ValueError`.
+  Exact estimates and saved evidence are unchanged.
 - Release note (performance): dashboard preparation shares eager Explore lift
   reads across metric selections and applies each selection's own correction
   to its captured evidence. Each distinct runtime warning is shown once per
