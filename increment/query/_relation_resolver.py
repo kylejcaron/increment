@@ -23,7 +23,7 @@ def relation_table_arguments(
     """Split a qualified relation into Ibis' table name and database argument."""
     if isinstance(relation, str):
         if not is_qualified_relation(relation):
-            raise ValueError(f"relation {relation!r} must be a one- to three-part dotted name")
+            raise AssertionError(f"relation {relation!r} must be a one- to three-part dotted name")
         *namespace, name = relation.split(".")
         catalog, schema = ([None, None, *namespace])[-2:]
     else:
