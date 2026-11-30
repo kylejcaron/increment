@@ -516,14 +516,21 @@ def test_numeric_range_is_row_local_and_delivery_is_a_pair_diagnostic(saved_pair
 
 
 def test_interval_touching_zero_in_either_direction_is_not_detected(saved_pair):
-    # Each conditional has df=78 and SE=1 to working precision. This family
-    # level gives an upper-tail t critical value of 1 to working precision.
-    cells = _mean_cells((0.0, 1.0, 1.0, 0.0), (1.0,) * 4, (780.0,) * 4)
+    # The half-width depends only on counts and M2, so a zero-estimate run
+    # yields it exactly on this platform. Exact cell means make the
+    # conditionals exactly +/- that width, so one bound is exactly zero.
+    zero = _mean_cells((0.0,) * 4, (1.0,) * 4, (780.0,) * 4)
+    probe, _, _ = evaluate_interaction_scan(
+        _capture(_evidence(saved_pair, zero, alpha=0.961208197662346))
+    ).rows
+    width = probe.upper
+    assert width is not None and width > 0
+    cells = _mean_cells((0.0, width, width, 0.0), (1.0,) * 4, (780.0,) * 4)
     evidence = _evidence(saved_pair, cells, alpha=0.961208197662346)
     off, on, _ = evaluate_interaction_scan(_capture(evidence)).rows
 
-    assert (off.lower, off.upper) == (0.0, 2.0)
-    assert (on.lower, on.upper) == (-2.0, 0.0)
+    assert (off.lower, off.upper) == (0.0, 2 * width)
+    assert (on.lower, on.upper) == (-2 * width, 0.0)
     assert off.decision == on.decision == "none_detected"
 
 
