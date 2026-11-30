@@ -231,7 +231,10 @@ type InteractionTone = Literal["favorable", "unfavorable", "neutral", "detected"
 
 @dataclass(frozen=True, slots=True)
 class InteractionNativeRow:
-    """An identified row with stored numbers and an escaped label fragment."""
+    """An identified row with stored numbers and an escaped label fragment.
+
+    Numbers carry no text: the table heading, or the row label when rows differ, names the unit.
+    """
 
     key: str
     label_html: str
@@ -240,22 +243,16 @@ class InteractionNativeRow:
     upper: float | None
     status: str
     tone: InteractionTone
-    suffix: str
     conditioning: str | None = None
 
 
 @dataclass(frozen=True)
 class _InteractionEstimate(ct.Estimate):
-    suffixes: tuple[str, ...] = ()
     compact_rows: tuple[InteractionNativeRow, ...] = ()
 
     def cell(self, ctx: Cell) -> str:
         if self.compact_rows:
             return self._compact_cell(ctx)
-        if suffix := self.suffixes[ctx.index]:
-            return ct.Estimate.cell(
-                replace(self, fmt=lambda value: f"{self.fmt(value)}{suffix}"), ctx
-            )
         return super().cell(ctx)
 
     def _compact_cell(self, ctx: Cell) -> str:
@@ -355,7 +352,6 @@ def interaction_native(
         fmt=number,
         ci_style=ct.CIStyle(layout="value_only" if state_keys else "stacked"),
         compact_rows=tuple(rows) if state_keys else (),
-        suffixes=tuple(row.suffix for row in rows),
     )
     forest = _InteractionForest(
         "Interval plot",

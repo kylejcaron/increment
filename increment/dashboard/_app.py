@@ -86,6 +86,7 @@ from increment.dashboard._interaction_html import (
     _candidate_name,
     _candidate_reference,
     combination_packet,
+    instant,
     interaction_tables,
 )
 from increment.dashboard._references import (
@@ -299,22 +300,8 @@ def _interaction_payload(
             "status": "Not checked for the triggered population. These comparisons need all assigned units."
         }
     scope = scan.plan.scope
-    inventory = scan.plan.inventory
-    observed = scan.observed_inventory
-    inventory_name = inventory.universe_id
-    if inventory.version is not None:
-        inventory_name += f", version {inventory.version}"
-    if (
-        observed is not None
-        and (observed.source_id, observed.universe_id) == (scope.source_id, scope.universe_id)
-        and observed.version is not None
-        and observed.version != inventory.version
-    ):
-        inventory_name += f" (observed version {observed.version})"
-    scan_scope = (
-        f"Source: {scope.source_id}. Inventory: {inventory_name}. "
-        f"Fixed cutoff: {scope.cutoff.isoformat(sep=' ')}."
-    )
+    # Source and inventory identity stay in provenance; analysts see the fixed cutoff.
+    scan_scope = f"Fixed cutoff: {instant(scope.cutoff)}."
     if scan.no_candidates and not scan.combinations:
         return {"status": "No concurrent experiments in this window.", "scope": scan_scope}
     status = {
@@ -346,7 +333,7 @@ def _interaction_payload(
         f"Bonferroni adjusts for all {family} {comparisons}, including "
         f"hidden metrics and comparisons we couldn't estimate. On each scale, the intervals have "
         f"approximately {(1.0 - scope.alpha):.1%} coverage together at the fixed cutoff "
-        f"{scope.cutoff:%Y-%m-%d %H:%M:%S UTC}. The scales are adjusted separately, not jointly. "
+        f"{instant(scope.cutoff)}. The scales are adjusted separately, not jointly. "
         "The interval for the change in relative lift uses the two adjusted lift intervals. "
         "Opening a pair does not change the adjustment. "
         f"{setup_scope}"

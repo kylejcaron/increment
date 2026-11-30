@@ -1819,7 +1819,6 @@ button.metric-select { cursor: pointer; }
     target.replaceChildren();
     if (!scan) return;
     target.append(el('h2', { className: 'rpt-h2', text: 'Exploratory interaction comparisons' }));
-    if (scan.scope) target.append(el('p', { text: scan.scope }));
     if (!options.length) {
       target.append(el('p', { text: scan.status }));
       return;
@@ -1828,9 +1827,12 @@ button.metric-select { cursor: pointer; }
       const packet = own(scan.metrics, option.key);
       if (!packet) continue;
       const overviewHost = el('div', { id: 'report-interaction-overview-' + index, className: 'native-output' });
+      const notes = [scan.scope, packet.explanation].filter(Boolean);
       target.append(el('section', { className: 'interaction-evidence' },
         el('h3', { text: option.label }), el('p', { text: packet.status }), overviewHost,
-        el('p', { text: packet.explanation })));
+        ...(notes.length ? [el('details', {},
+          el('summary', { text: 'Scope and interval adjustment' }),
+          ...notes.map((note) => el('p', { text: note })))] : [])));
       mountNative(overviewHost, packet.overview || '');
       for (const button of overviewHost.querySelectorAll('button[data-inc-pair-id]')) {
         button.replaceWith(el('span', { text: button.textContent }));

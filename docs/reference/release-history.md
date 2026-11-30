@@ -67,6 +67,12 @@ instructions for the current API.
 
 ## Earlier release notes
 
+- Release note (usability): interaction tables show only numbers in estimate
+  cells, such as `−5 [−7.76, −2.24]`; the column heading or row label names
+  the unit. The Report moves the cutoff and interval-adjustment notes into a
+  **Scope and interval adjustment** disclosure, and interaction times read as
+  `2026-01-04 12:00 UTC`. Source and inventory identifiers are no longer shown
+  in the section. Estimates, intervals and saved results are unchanged.
 - Release note (performance): dashboard preparation shares eager Explore lift
   reads across metric selections and applies each selection's own correction
   to its captured evidence. Each distinct runtime warning is shown once per
