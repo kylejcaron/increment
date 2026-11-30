@@ -541,31 +541,33 @@ class SwitchbackWarehouseSource:
                 _is_numeric_out_of_range(error) or (isinstance(error, TypeError) and decimal_output)
             ):
                 raise
+            if isinstance(error, TypeError):
+                # Only the conversion failed, so the exact warehouse totals locate the period.
+                probe = period_totals
+            elif ratio:
+                assert ratio_columns is not None
+                probe = retained.group_by(unit, cycle, period).aggregate(
+                    __numerator__=retained[ratio_columns[0]].cast("float64").sum(),
+                    __denominator__=retained[ratio_columns[1]].cast("float64").sum(),
+                )
+            else:
+                # The warehouse sum itself overflowed; re-aggregate in binary64 to locate it.
+                probe = retained.group_by(unit, cycle, period).aggregate(
+                    __value__=retained[value_column].cast("float64").sum()
+                )
+            overflowing = (
+                (probe["__numerator__"].abs().cast("float64") >= numerator_limit)
+                | (probe["__denominator__"].abs().cast("float64") >= denominator_limit)
+                if ratio
+                else probe["__value__"].abs().cast("float64") >= overflow_limit
+            )
             try:
-                if ratio:
-                    assert ratio_columns is not None
-                    ratio_totals = retained.group_by(unit, cycle, period).aggregate(
-                        __numerator__=retained[ratio_columns[0]].cast("float64").sum(),
-                        __denominator__=retained[ratio_columns[1]].cast("float64").sum(),
-                    )
-                    overflow_rows = (
-                        ratio_totals.filter(
-                            (ratio_totals["__numerator__"].abs() >= numerator_limit)
-                            | (ratio_totals["__denominator__"].abs() >= denominator_limit)
-                        )
-                        .select(unit, cycle, period)
-                        .execute()
-                        .to_dict("records")
-                    )
-                else:
-                    overflow_rows = (
-                        period_totals.filter(
-                            period_totals["__value__"].abs().cast("float64") >= overflow_limit
-                        )
-                        .select(unit, cycle, period)
-                        .execute()
-                        .to_dict("records")
-                    )
+                overflow_rows = (
+                    probe.filter(overflowing)
+                    .select(unit, cycle, period)
+                    .execute()
+                    .to_dict("records")
+                )
             except Exception:
                 overflow_rows = []
             context: dict[str, object] = {

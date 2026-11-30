@@ -1654,6 +1654,11 @@ def test_warehouse_switchback_preserves_integer_precision_and_refuses_overflow( 
                 run(experiment, reader)
             assert warehouse_refusal.value.code == "source.frame.switchback.numeric"
             assert warehouse_refusal.value.context["reason"] == "aggregated_outcome_overflow"
+            assert (
+                warehouse_refusal.value.context["unit"],
+                warehouse_refusal.value.context["cycle"],
+                warehouse_refusal.value.context["period"],
+            ) == ("a", 0, 0)
         else:
             frame_result = frame_run()
             warehouse_result = run(experiment, reader)
@@ -3404,6 +3409,11 @@ def test_switchback_decimal_period_overflow_is_warehouse_limited(
                 run(warehouse_experiment, warehouse_reader)
             assert warehouse_error.value.code == "source.frame.switchback.numeric"
             assert warehouse_error.value.context["reason"] == "aggregated_outcome_overflow"
+            assert (
+                warehouse_error.value.context["unit"],
+                warehouse_error.value.context["cycle"],
+                warehouse_error.value.context["period"],
+            ) == ("a", 0, 0)
     finally:
         warehouse_reader.close()
         con.disconnect()
