@@ -476,7 +476,7 @@ def test_relative_interaction_retains_the_difference_of_large_lifts(saved_pair):
 
 def test_exact_relative_means_survive_pair_detail_serialization_and_replay(saved_pair):
     cells = tuple(
-        OverlapMomentCell(
+        _legacy_cell(
             metric="orders",
             cell=cell,
             n_assigned=40,

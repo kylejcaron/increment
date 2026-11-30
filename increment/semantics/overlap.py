@@ -30,13 +30,13 @@ from increment._overlap_evidence import (
     OverlapCells,
     OverlapIngress,
     OverlapModel,
-    OverlapMomentCell,
     Sha256,
     overlap_digest,
     overlap_wire_payload,
 )
 from increment._overlap_evidence import CellId as CellId
 from increment._overlap_evidence import OverlapDeliveryCount as OverlapDeliveryCount
+from increment._overlap_evidence import OverlapMomentCell as OverlapMomentCell
 from increment._overlap_refusals import (
     CAPTURE_INVALID,
     EVIDENCE_INVALID,

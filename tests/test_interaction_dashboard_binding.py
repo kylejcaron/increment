@@ -7,10 +7,12 @@ from datetime import UTC, datetime, timedelta
 from fractions import Fraction
 from hashlib import file_digest, sha256
 from math import inf, nextafter
+from typing import Any
 
 import ibis
 import pyarrow as pa
 import pytest
+from pydantic import TypeAdapter
 
 from increment import from_definitions, load_definitions
 from increment.dashboard import DashboardConfig, dashboard_html, prepare_dashboard, readout_csv
@@ -54,6 +56,17 @@ _DELIVERY_KEYS = tuple(
 
 
 pytestmark = pytest.mark.integration
+
+_DELIVERY_KEYS = tuple(
+    (cell, factor) for cell in (*CELL_IDS, "outside_target") for factor in ("A", "B")
+)
+
+
+def _legacy_cell(**payload: Any) -> Any:
+    annotation = OverlapEvidence.model_fields["cells"].annotation
+    assert annotation is not None
+    return TypeAdapter[Any](annotation).validate_python((payload,))[0]
+
 
 _START = datetime(2025, 1, 15, tzinfo=UTC)
 _ENTRY = _START - timedelta(days=1)
