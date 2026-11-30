@@ -1628,11 +1628,8 @@ def _fixed_count_stats(
     window = summaries.window
     stats = {}
     for spec in specs:
-        observations = summaries.values[spec.name]
-        if not (isinstance(observations, np.ndarray) and observations.dtype.kind in "fiu"):
-            for block in range(len(summaries.keys)):
-                _finite_period_total(summaries, spec.name, block, _reject_numeric)
-        values = np.asarray(observations).reshape(len(summaries.units), cycles, k)
+        # Exact period totals may exceed binary64 when the centered contrast cancels them.
+        values = np.asarray(summaries.values[spec.name]).reshape(len(summaries.units), cycles, k)
         values = values[order].ravel()
         if values.dtype.kind == "O":
             sums = [Fraction(0)] * (2 * n)
