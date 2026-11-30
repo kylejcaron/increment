@@ -1,6 +1,6 @@
 """Learned-prior relative-lift posteriors against independent references.
 
-Expected numbers come from calibration/reports/learned_relative_priors_v1.json.gz, which
+Expected numbers come from calibration/reports/learned_relative_priors_v1.json, which
 calibration/learned_relative_priors.py computes without production estimators. Each
 answer's error plus the reference's own uncertainty must stay within the query budget
 of calibration/protocols/learned_relative_priors.md.
@@ -8,7 +8,6 @@ of calibration/protocols/learned_relative_priors.md.
 
 from __future__ import annotations
 
-import gzip
 import json
 from functools import cache
 from pathlib import Path
@@ -27,7 +26,7 @@ _REPORT = (
     Path(__file__).resolve().parents[2]
     / "calibration"
     / "reports"
-    / "learned_relative_priors_v1.json.gz"
+    / "learned_relative_priors_v1.json"
 )
 _QUANTILES = ("0.01", "0.5", "0.99")
 # The symmetric fixture in units about 1.4e309 times larger, built without overflow.
@@ -42,7 +41,7 @@ def _large(value: float) -> float:
 
 @cache
 def _references() -> dict:
-    return json.loads(gzip.decompress(_REPORT.read_bytes()))["references"]
+    return json.loads(_REPORT.read_text())["references"]
 
 
 def _build(family: Family, fixture: str) -> LiftPosterior:

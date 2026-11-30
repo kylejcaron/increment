@@ -102,7 +102,7 @@ times its budget, so the comparison detects both mistakes.
 
 ## Outputs
 
-`python -m calibration.learned_relative_priors check` writes `calibration/reports/learned_relative_priors_v1.json.gz`
-with inputs, precision, methods, configurations, every reference value and its error bound, self-check outcomes,
-protocol and script hashes and library versions. `compare --family normal|student_t` compares the production posterior
-with that report. Each command prints one pass or fail line per fixture and exits nonzero on any failure.
+`python -m calibration.learned_relative_priors check` writes `calibration/reports/learned_relative_priors_v1.json` with
+inputs, precision, methods, configurations, every reference value and its error bound, self-check outcomes, protocol
+and script hashes and library versions. `compare --family normal|student_t` compares the production posterior with
+that report. Each command prints one pass or fail line per fixture and exits nonzero on any failure.

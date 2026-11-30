@@ -12,7 +12,6 @@ posterior against them.
 from __future__ import annotations
 
 import argparse
-import gzip
 import json
 import math
 import platform
@@ -32,7 +31,7 @@ from flint import acb, arb
 from scipy.special import logsumexp, ndtr
 
 _PROTOCOL = Path(__file__).with_name("protocols") / "learned_relative_priors.md"
-_REPORT = Path(__file__).with_name("reports") / "learned_relative_priors_v1.json.gz"
+_REPORT = Path(__file__).with_name("reports") / "learned_relative_priors_v1.json"
 _LOG_TAU_MAX = math.log(12.0)
 _QUANTILES = (0.01, 0.05, 0.5, 0.95)
 _ISF = (0.01,)
@@ -1053,8 +1052,7 @@ def check(processes: int, output: Path) -> int:
         "unqualified": {k: v for k, v in failures.items() if v},
         "elapsed_seconds": round(time.time() - started, 1),
     }
-    payload = json.dumps(report, allow_nan=False, sort_keys=True, indent=1) + "\n"
-    output.write_bytes(gzip.compress(payload.encode(), mtime=0))
+    output.write_text(json.dumps(report, allow_nan=False, sort_keys=True, indent=1) + "\n")
     passed = not report["unqualified"] and all(c["passed"] for c in checks.values())
     for name, items in failures.items():
         print(
@@ -1166,7 +1164,7 @@ _ISF_KEYS = {f"{1 - p:g}": p for p in _ISF}
 
 
 def compare(family: Family, report: Path) -> int:
-    data = json.loads(gzip.decompress(report.read_bytes()))
+    data = json.loads(report.read_text())
     if data["protocol_sha256"] != _digest(_PROTOCOL):
         print(f"FAIL compare: {report} was not computed under the current protocol")
         return 1
