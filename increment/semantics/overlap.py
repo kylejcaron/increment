@@ -35,6 +35,7 @@ from increment._overlap_evidence import (
 )
 from increment._overlap_evidence import CellId as CellId
 from increment._overlap_evidence import OverlapDeliveryCount as OverlapDeliveryCount
+from increment._overlap_evidence import OverlapMomentCell as OverlapMomentCell
 from increment._overlap_refusals import (
     CAPTURE_INVALID,
     EVIDENCE_INVALID,
