@@ -17,6 +17,7 @@ function page(configure) {
     primary: { label: "Save rate", effect: "+0.5 pp" },
     interactions: {
       status: "",
+      scope: "Fixed cutoff: 2026-01-04 12:00 UTC.",
       metricOptions: [{ key: "save", label: "Save rate" }],
       alert: { metric: "save", pair: "cards-v1", scale: "relative" },
       metrics: {
@@ -288,4 +289,24 @@ test("Health links open only the affected visible comparison", () => {
   assert.equal(get("interaction-detail-body").innerHTML, unavailableDetail);
   assert.equal(dashboard.document.activeElement?.id, "interaction-detail-heading");
   assert.equal(dashboard.heroEffect.textContent, "+0.5 pp");
+});
+
+function descendants(node) {
+  return node.children.flatMap((child) => [child, ...descendants(child)]);
+}
+
+test("Report keeps scope and adjustment notes inside one disclosure per metric", () => {
+  const dashboard = page();
+  dashboard.tabs.report.dispatch("click");
+  const section = dashboard.document.getElementById("report-interactions");
+  const nodes = descendants(section);
+  const notes = ["Fixed cutoff: 2026-01-04 12:00 UTC.", "18 planned comparisons"];
+  const outside = nodes.filter(
+    (node) => node.tagName === "p" && !nodes.some((d) => d.tagName === "details" && descendants(d).includes(node)),
+  );
+  for (const note of notes) {
+    assert.ok(!outside.some((node) => node.textContent.includes(note)), `${note} is in the report body`);
+  }
+  const disclosures = nodes.filter((node) => node.tagName === "details");
+  assert.ok(disclosures.some((node) => notes.every((note) => node.textContent.includes(note))));
 });

@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import UTC
 from decimal import Decimal
 from html import escape
 from itertools import batched
@@ -17,6 +18,8 @@ from increment.dashboard._theme import MIDNIGHT
 from increment.semantics.interaction_scan import SCAN_CONTRASTS
 
 if TYPE_CHECKING:
+    from datetime import datetime
+
     from increment._overlap_evidence import OverlapCellValue
     from increment.dashboard._native import InteractionTone
     from increment.dashboard._theme import DashboardTheme
@@ -112,8 +115,9 @@ def interaction_tables(
     metric_name = escape(metric.name.replace("_", " "))
     focal = escape(scan.plan.scope.focal.entry.display_name)
     basis = "lift" if relative else f"effect on {metric_name}"
-    effect_suffix = "%" if relative else " pp" if binary else f" {escape(unit)}"
-    change_suffix = " pp" if relative else f" pp of {metric_name}" if binary else effect_suffix
+    # Cells hold numbers only; the unit appears once in a heading or label.
+    effect_unit = "%" if relative else "pp" if binary else escape(unit or "")
+    change_unit = "pp" if relative or binary else effect_unit
 
     def number(value: float) -> str:
         places = 1 if relative else 2 if binary else None
@@ -136,6 +140,12 @@ def interaction_tables(
             f"{focal}’s {basis} with {other} on",
             f"How {other} changed {focal}’s {basis}",
         )
+        if effect_unit != change_unit:
+            labels = (
+                _with_unit(labels[0], effect_unit),
+                _with_unit(labels[1], effect_unit),
+                _with_unit(labels[2], change_unit),
+            )
         reasons = (*direct.reasons, *detail.reasons, *detail.candidate.reasons)
         status = _status(direct, detail, reasons)
         summary.append(
@@ -145,7 +155,6 @@ def interaction_tables(
                 _pair_button(entry, pair_id, repeated=names[entry.display_name] > 1),
                 status,
                 _effect_tone(direct, better),
-                suffix=change_suffix,
             )
         )
         contrast_rows = [
@@ -157,14 +166,15 @@ def interaction_tables(
                 if row is direct
                 else _status(row, detail, (*row.reasons, *detail.reasons), better=better),
                 tone=_effect_tone(row, better),
-                suffix=change_suffix if row is direct else effect_suffix,
             )
             for row, label in zip(group, labels, strict=True)
         ]
         contrasts = interaction_native(
             contrast_rows,
             row_heading="Comparison",
-            estimate_heading="Estimate",
+            estimate_heading=(
+                "Estimate" if effect_unit != change_unit else _with_unit("Estimate", effect_unit)
+            ),
             extent=extent,
             number=number,
             axis_number=axis_number,
@@ -176,7 +186,10 @@ def interaction_tables(
         overview = interaction_native(
             summary,
             row_heading="Other experiment",
-            estimate_heading="Change in lift" if relative else f"Change in effect on {metric_name}",
+            estimate_heading=_with_unit(
+                "Change in lift" if relative else f"Change in effect on {metric_name}",
+                change_unit,
+            ),
             extent=extent,
             number=number,
             axis_number=axis_number,
@@ -213,18 +226,23 @@ def _number(
     return f"−{text[1:]}" if text.startswith("-") else text
 
 
+def _with_unit(text: str, unit: str) -> str:
+    return f"{text} ({unit})" if unit else text
+
+
+def instant(value: datetime) -> str:
+    """A fixed instant as an analyst reads it, in UTC to the minute."""
+    return f"{value.astimezone(UTC):%Y-%m-%d %H:%M} UTC"
+
+
 def _native_row(
     row: ScanRow,
     key: str,
     label: str,
     status: str,
     tone: InteractionTone = "neutral",
-    *,
-    suffix: str = "",
 ) -> InteractionNativeRow:
-    return InteractionNativeRow(
-        key, label, row.estimate, row.lower, row.upper, status, tone, suffix
-    )
+    return InteractionNativeRow(key, label, row.estimate, row.lower, row.upper, status, tone)
 
 
 def _pair_button(entry: InventoryEntry, pair_id: str, *, repeated: bool) -> str:
@@ -333,10 +351,10 @@ def _pair_detail(
         f"<dt>Focal experiment</dt><dd>{_experiment(scope.focal.entry)}</dd>"
         f"<dt>Other experiment</dt><dd>{_experiment(detail.candidate.entry)}</dd>"
         f"<dt>Metric</dt><dd>{escape(metric.name)} ({escape(metric.unit)})</dd>"
-        f"<dt>Entry opened</dt><dd>{scope.entry_open.isoformat(sep=' ')}</dd>"
-        f"<dt>Outcome window</dt><dd>{scope.start.isoformat(sep=' ')} to "
-        f"{scope.end.isoformat(sep=' ')} (end excluded)</dd>"
-        f"<dt>Data cutoff</dt><dd>{scope.cutoff.isoformat(sep=' ')}</dd>"
+        f"<dt>Entry opened</dt><dd>{instant(scope.entry_open)}</dd>"
+        f"<dt>Outcome window</dt><dd>{instant(scope.start)} to "
+        f"{instant(scope.end)} (end excluded)</dd>"
+        f"<dt>Data cutoff</dt><dd>{instant(scope.cutoff)}</dd>"
         f"<dt>Target</dt><dd>{target} <small>({escape(scope.focal.population_id)})</small></dd>"
     )
     general = _reason_list(tuple(reason for reason in reasons if reason.cell is None), detail)
@@ -425,8 +443,7 @@ def _combination_row(
         row.upper,
         status,
         tone,
-        "",
-        row.assignment,
+        conditioning=row.assignment,
     )
 
 
@@ -514,7 +531,7 @@ def combination_packet(
     chart = interaction_native(
         effects,
         row_heading="",
-        estimate_heading=unit,
+        estimate_heading=_with_unit("Estimate", escape(unit or "")),
         extent=extent,
         number=number,
         axis_number=number,
@@ -524,7 +541,7 @@ def combination_packet(
     detail = interaction_native(
         change,
         row_heading="Comparison",
-        estimate_heading=unit,
+        estimate_heading=_with_unit("Estimate", escape(unit or "")),
         extent=extent,
         number=number,
         axis_number=number,
