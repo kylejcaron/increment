@@ -120,7 +120,11 @@ from increment.estimation.inference import (
     infer_lift,
     posterior_fields,
 )
-from increment.estimation.readout_types import collect_advisories, result_methods
+from increment.estimation.readout_types import (
+    LEARNED_PRIOR_EXACT_CONVERSION,
+    collect_advisories,
+    result_methods,
+)
 from increment.estimation.results import (
     BINOMIAL_METHOD,
     BINOMIAL_NUMERICAL_QUALIFICATION,
@@ -167,6 +171,7 @@ from increment.semantics.models import (
 )
 from increment.semantics.models import (
     Metric,
+    RelativeHistoricalSpec,
     RetentionMetric,
 )
 from increment.sequential_state import SequentialSnapshot, sequential_refuse
@@ -3048,10 +3053,17 @@ def _posterior_fields_for_contrast(
     null_lift: float,
     null_abs: float | None,
 ) -> PosteriorFields | _PosteriorGuardFields:
-    """Return a supported posterior, or its existing working-likelihood guard."""
+    """Return a supported posterior for an exact finite-sample row, or why it has none."""
     if prior is None:
         return PosteriorFields()
     treatment, control = contrast
+    if isinstance(getattr(prior, "distribution", None), RelativeHistoricalSpec):
+        # The exact row keeps no relative-lift likelihood a learned posterior could be bound to.
+        return _PosteriorGuardFields(
+            posterior_available=False,
+            posterior_reason_code=LEARNED_PRIOR_EXACT_CONVERSION.code,
+            posterior_reason_context={"metric": treatment.metric, "group_id": treatment.group_id},
+        )
     try:
         log_rr, se_t, se_c, *_ = _compute_lift_arm_moments(
             treatment, control, method_strategy, strategy

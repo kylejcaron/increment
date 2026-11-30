@@ -267,6 +267,9 @@ def _base_liftestimate_to_row(
         control_weight_n=getattr(est, "control_weight_n", None),
         treatment_weight_n=getattr(est, "treatment_weight_n", None),
     )
+    historical_state = getattr(est, "posterior_historical_state", None)
+    if historical_state is not None:
+        row["posterior_historical_state"] = _posterior_state_json(historical_state)
     if region is not None:
         row.update(
             reference_kind="confidence_set",

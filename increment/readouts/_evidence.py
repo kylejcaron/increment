@@ -31,6 +31,7 @@ from increment._evidence_refusals import (
 from increment._evidence_scopes import SCOPE_OWNERS, loader_source
 from increment._evidence_scopes import day_axis_requires_preflight as _requires_day_axis_preflight
 from increment._evidence_types import (
+    UNKNOWN_COVERAGE,
     ArtifactProvenance,
     AssignmentEvidence,
     AssignmentRequest,
@@ -54,6 +55,7 @@ from increment._evidence_types import (
     EvidenceScopeResult,
     HealthDiagnosticEvidence,
     HealthObservationEdgeAnswer,
+    LikelihoodCoverage,
     MethodFitAnswer,
     MethodFitRequest,
     MissingValueAccount,
@@ -81,6 +83,7 @@ from increment._source_types import (
     EvidenceProvider,
     _BuiltinMomentSource,
     compliance_summary_series,
+    counts_units_with_loader_code,
     declared_day_axis_metric_objects_supported,
     declared_evidence,
     effective_capabilities,
@@ -97,6 +100,7 @@ from increment.sources import BreakoutMomentsSource, EvidenceSource, require_ope
 
 if TYPE_CHECKING:
     from increment._analysis_config import ResolvedMetricConfig
+    from increment._evidence_types import MetricEvidence, MetricEvidenceRequest
 
 
 def _declared_breakout_property(value: object) -> str | None:
@@ -707,6 +711,109 @@ def load_missing_value_account(src: EvidenceSource, metric: Any) -> MissingValue
         return None
     account = getattr(source, "missing_value_account", None)
     return account(metric) if callable(account) else None
+
+
+def likelihood_coverage(
+    src: EvidenceSource,
+    request: MetricEvidenceRequest,
+    evidence: MetricEvidence,
+    enrollment_counts: Mapping[str, int] | None,
+) -> LikelihoodCoverage:
+    """Whether *evidence* covers every assigned unit in each arm, from evidence already read.
+
+    *enrollment_counts* are the per-arm counts a run's roster read for the request's
+    population. They, and a ``missing="skip"`` account's enrolled units, are enrollment
+    evidence only when counted independently of every metric's outcomes; when both exist they
+    must agree, and the account's observed units must be the likelihood's own. Coverage is a
+    whole-window, assigned-population fact at unit grain, so segments, a triggered population,
+    cluster-grain rows and an adjusted decision likelihood stay unknown.
+    """
+    if request.population != "assigned" or request.by or evidence.cluster is not None:
+        return UNKNOWN_COVERAGE
+    # Only a built-in loader's own counting is enrollment evidence; a summary without an
+    # enrollment record counts units off its first metric's moments.
+    source = loader_source(src)
+    independent = (
+        enrollment_counts
+        if enrollment_counts is not None
+        and counts_units_with_loader_code(source)
+        and not getattr(source, "_unit_counts_from_moments", False)
+        else None
+    )
+    return recorded_coverage(
+        request,
+        evidence,
+        account=load_missing_value_account(src, request.metric),
+        enrollment_counts=independent,
+    )
+
+
+def recorded_coverage(
+    request: MetricEvidenceRequest,
+    evidence: MetricEvidence,
+    *,
+    account: MissingValueAccount | None,
+    enrollment_counts: Mapping[str, int] | None,
+) -> LikelihoodCoverage:
+    """Coverage of *evidence* from enrollment records already read, without a source.
+
+    *enrollment_counts* must be counted independently of every metric's outcomes; *account*
+    is a ``missing="skip"`` metric's own count of enrolled and observed units. A replay of
+    recorded evidence passes the records it holds.
+    """
+    if request.population != "assigned" or request.by or evidence.cluster is not None:
+        return UNKNOWN_COVERAGE
+    observed = _likelihood_units(request, evidence)
+    if observed is None:
+        return UNKNOWN_COVERAGE
+    records = []
+    if account is not None:
+        if _arm_units(account.observed_by_arm) != observed:
+            return UNKNOWN_COVERAGE
+        records.append(_arm_units(account.units_by_arm))
+    if enrollment_counts is not None:
+        records.append(_arm_units(enrollment_counts))
+    if not records or any(record != records[0] for record in records[1:]):
+        return UNKNOWN_COVERAGE
+    enrolled = records[0]
+    if any(units > enrolled.get(arm, 0) for arm, units in observed.items()):
+        return UNKNOWN_COVERAGE
+    observed_by_arm = {arm: observed.get(arm, 0) for arm in enrolled}
+    status = "complete" if observed_by_arm == enrolled else "incomplete"
+    return LikelihoodCoverage(status, enrolled, observed_by_arm)
+
+
+def _arm_units(counts: Mapping[Any, int]) -> dict[str, int]:
+    """Nonzero unit counts per arm; unassigned and mixed-assignment entries are not arms."""
+    return {
+        str(arm): int(units)
+        for arm, units in counts.items()
+        if units and arm not in {None, MIXED_ASSIGNMENT_LABEL, UNASSIGNED_LABEL}
+    }
+
+
+def _likelihood_units(
+    request: MetricEvidenceRequest, evidence: MetricEvidence
+) -> dict[str, int] | None:
+    """Units per arm the decision likelihood was reduced over, or None when its evidence does
+    not show them: an adjusted fit, or retained winsorization state."""
+    if request.methods and request.methods[0].variance_reduction != "none":
+        return None
+    if evidence.evidence_kind in {"moments_rows", "mixed_rows"}:
+        units: dict[str, int] = {}
+        for row in evidence.rows:
+            arm, count = row.get("group_id"), row.get("n")
+            if arm is None or count is None:
+                return None
+            units[str(arm)] = units.get(str(arm), 0) + int(count)
+        return _arm_units(units)
+    if evidence.unit_frame is None:
+        return None
+    import narwhals as nw
+
+    frame = nw.from_native(evidence.unit_frame, eager_only=True)
+    counts = frame.group_by("group_id").agg(nw.len().alias("units"))
+    return _arm_units({row["group_id"]: row["units"] for row in counts.iter_rows(named=True)})
 
 
 def load_counts(src: EvidenceSource, request: CountsRequest) -> CountEvidence:

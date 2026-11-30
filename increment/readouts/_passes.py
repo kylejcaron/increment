@@ -3,7 +3,7 @@ from __future__ import annotations
 import warnings
 from typing import TYPE_CHECKING, Any, Literal
 
-from increment._evidence_types import MetricEvidence
+from increment._evidence_types import UNKNOWN_COVERAGE, MetricEvidence
 from increment._frame_validation import SCALAR_COVARIATE_REFUSALS
 from increment._literals import PreferredDirection, Role
 from increment.errors import PACKAGE_FRAMES, CodedError
@@ -16,7 +16,12 @@ from increment.estimation.inference import LiftGuardError
 from increment.estimation.quantile import quantile_lift_from_rows
 from increment.estimation.results import LiftEstimate, failed_cell_row
 from increment.estimation.sequential import AlwaysValid, AsymptoticMean, MixedFamily
-from increment.readouts._common import _runtime_method_roles, _warn
+from increment.readouts._common import (
+    _runtime_method_roles,
+    _warn,
+    mark_withheld_posterior,
+    withhold_learned_prior,
+)
 from increment.semantics.design import Encouragement
 from increment.sources import EvidenceSource
 
@@ -24,6 +29,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
     from increment._analysis_config import ResolvedMetricConfig
+    from increment._evidence_types import LikelihoodCoverage
     from increment.decision import DecisionComputation
     from increment.estimation.inference import Prior
     from increment.semantics.design import Randomized
@@ -412,7 +418,17 @@ def _estimate_pass(  # noqa: PLR0913
     methods: list[Method],
     family_member: bool = False,
     route_tail: float | None = None,
+    coverage: LikelihoodCoverage | None = None,
 ) -> tuple[list[LiftEstimate], DecisionComputation[LiftEstimate]]:
+    """Estimate one metric's cells; *coverage* defaults to that of the metric evidence.
+
+    A learned prior is used only when the evidence shows its measurement includes every
+    assigned unit; otherwise each row keeps its sampling result and says why the
+    learned posterior is unavailable.
+    """
+    if coverage is None:
+        coverage = evidence.coverage if isinstance(evidence, MetricEvidence) else UNKNOWN_COVERAGE
+    config, withheld = withhold_learned_prior(config, coverage)
     method_roles = _runtime_method_roles(methods)
     available = []
     failed_rows: list[LiftEstimate] = []
@@ -464,9 +480,11 @@ def _estimate_pass(  # noqa: PLR0913
         route_tail=route_tail,
     )
     if not failures and not failed_rows:
-        return rows, computation
+        return mark_withheld_posterior(rows, withheld), computation
     failed_rows = [row.model_copy(update={"role": role}) for row in failed_rows]
-    return [*failed_rows, *rows], _merge_decision_computations([*failures, computation])
+    return mark_withheld_posterior([*failed_rows, *rows], withheld), _merge_decision_computations(
+        [*failures, computation]
+    )
 
 
 def _estimate_available_pass(  # noqa: PLR0913, PLR0915

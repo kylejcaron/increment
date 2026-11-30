@@ -383,6 +383,28 @@ class MetricEvidenceRequest:
 
 
 @dataclass(frozen=True, slots=True)
+class LikelihoodCoverage:
+    """Whether a metric likelihood covers every assigned unit in each arm.
+
+    ``complete``: each arm's likelihood holds all its enrolled units. ``incomplete``: a known
+    omission, some arm holds fewer. ``unknown``: no retained enrollment record independent of
+    the likelihood, or none that matches its arms, analysis units and cohort. Counts are units
+    per arm and stay empty when coverage is unknown.
+    """
+
+    status: Literal["complete", "incomplete", "unknown"]
+    enrolled_by_arm: Mapping[str, int] = dataclass_field(default_factory=dict)
+    observed_by_arm: Mapping[str, int] = dataclass_field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "enrolled_by_arm", _FrozenMapping(self.enrolled_by_arm))
+        object.__setattr__(self, "observed_by_arm", _FrozenMapping(self.observed_by_arm))
+
+
+UNKNOWN_COVERAGE = LikelihoodCoverage("unknown")
+
+
+@dataclass(frozen=True, slots=True)
 class MetricEvidence:
     """One metric's aggregate rows and/or per-unit estimator evidence."""
 
@@ -402,6 +424,7 @@ class MetricEvidence:
     method_refusals: tuple[tuple[str, RefusalSpec, Mapping[str, object]], ...] = ()
     method_cell_refusals: tuple[tuple[str, str, str, RefusalSpec, Mapping[str, object]], ...] = ()
     method_fit_answers: tuple[tuple[MethodFitRequest, MethodFitAnswer], ...] = ()
+    coverage: LikelihoodCoverage = UNKNOWN_COVERAGE
 
     def rows_for_method(
         self,

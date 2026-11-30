@@ -26,6 +26,7 @@ from increment._evidence_types import (
     BreakoutUnitRowsRequest,
     ContrastStatsRequest,
     DayAxisRequest,
+    LikelihoodCoverage,
     MetricEvidence,
     MetricEvidenceRequest,
 )
@@ -191,9 +192,14 @@ _TYPED_ANSWER_CLASSES = {
 _TYPED_WIRE_EXTRA_FIELDS = {
     "ComplianceSummary": frozenset({"version"}),
 }
+# Derived by a run from evidence it already read; `replayed_coverage` recomputes it on replay.
+_TYPED_RUN_DERIVED_FIELDS = {
+    "MetricEvidence": frozenset({"coverage"}),
+}
 for _answer_type, _answer_class in _TYPED_ANSWER_CLASSES.items():
     declared_fields = frozenset(field.name for field in fields(_answer_class))
     declared_fields |= _TYPED_WIRE_EXTRA_FIELDS.get(_answer_type, frozenset())
+    declared_fields -= _TYPED_RUN_DERIVED_FIELDS.get(_answer_type, frozenset())
     expected_fields = _ANSWER_FIELDS[_answer_type]
     legacy_breakout_unit_fields = (expected_fields or frozenset()) | {"route"}
     if declared_fields != expected_fields and not (
@@ -1270,3 +1276,26 @@ def acquire_transcript(
         provenance=_bind_provenance(provenance, {}),
         records=tuple(records),
     )
+
+
+def replayed_coverage(
+    transcript: Transcript, request: MetricEvidenceRequest, evidence: MetricEvidence
+) -> LikelihoodCoverage:
+    """The coverage a run derives for recorded *evidence*, recomputed from the transcript.
+
+    A run compares the units its likelihood holds with the roster counts it read, assignment
+    counts before unit counts, and both answers are recorded. A built-in source's skip
+    account counts the same enrolled units as its roster, so replay needs no account. A run
+    discards unit counts read off a metric's own moments, which only a SQL summary built
+    without an enrollment record returns; no ingress builds one, so no transcript holds them.
+    """
+    from increment.readouts._evidence import recorded_coverage
+
+    counts = {
+        record["request"]["kind"]: _restore(record["answer"]["counts"])
+        for record in transcript.records
+        if record["request_type"] == "CountsRequest"
+        and record["request"]["population"] == request.population
+    }
+    enrollment = counts.get("assignment", counts.get("unit"))
+    return recorded_coverage(request, evidence, account=None, enrollment_counts=enrollment)

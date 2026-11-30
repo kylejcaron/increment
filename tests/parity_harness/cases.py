@@ -22,7 +22,7 @@ from collections.abc import Callable, Iterable, Mapping
 from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
-from functools import partial
+from functools import cache, partial
 from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple, cast
@@ -1443,6 +1443,218 @@ def _lift_prior_case(
         breakout=False,
         prior=RelativeLiftPrior(distribution=priors[kind]) if relative else priors[kind],
         warehouse=_Warehouse(warehouse_connection, dialect),
+    )
+
+
+# A prior learned from past experiments, declared per metric for experiment ``exp``. Binding
+# needs the experiment's ID and its declared two-arm allocation on every route.
+_LEARNED_ALLOCATION = {"control": 0.5, "treatment": 0.5}
+_LEARNED_DESIGN = Randomized(control_group="control", allocation=_LEARNED_ALLOCATION)
+_LEARNED_HISTORY = (("past-1", -0.03, 0.018), ("past-2", 0.04, 0.035), ("past-3", 0.105, 0.08))
+
+
+@cache
+def _learned_fit(family: Literal["normal", "student_t"]) -> Any:
+    from increment.historical_prior import ExperimentEffect, fit_treatment_effect_prior
+
+    history = [ExperimentEffect(*row) for row in _LEARNED_HISTORY]
+    return fit_treatment_effect_prior(history, prior_scale=0.12, effect_distribution=family)
+
+
+def historical_relative_prior(
+    family: Literal["normal", "student_t"], metric: str
+) -> RelativeLiftPrior:
+    """The *family* fit exported for *metric* of experiment ``exp``."""
+    return _learned_fit(family).as_relative_lift_prior(
+        experiment_id="exp", metric=metric, treatment="treatment", control="control"
+    )
+
+
+def _learned_definitions(family: Literal["normal", "student_t"]) -> Definitions:
+    def declared(metric: str, **options: Any) -> ExperimentMetric:
+        prior = historical_relative_prior(family, metric).model_dump(mode="json")
+        return ExperimentMetric(metric=metric, prior=prior, **options)
+
+    cuped = ({"name": "cuped", "variance_reduction": "cuped"},)
+    plan = AnalysisPlan(
+        q=0.10,
+        primary=declared("revenue"),
+        secondaries=(
+            declared("rps"),
+            declared("revenue_cuped", sensitivity_methods=cuped),
+            declared("capped_revenue"),
+            "revenue_sibling",
+        ),
+        guardrails=(declared("purchase_rate", margin=0.05),),
+    )
+    payload = ds.definitions_dict(plan=plan, allocation=_LEARNED_ALLOCATION)
+    metrics = {metric["name"]: metric for metric in payload["metrics"]}
+    metrics["rps"]["preferred_direction"] = "decrease"
+    payload["metrics"].extend(
+        (
+            {
+                **metrics["revenue"],
+                "name": "capped_revenue",
+                "winsorization": {"upper_value": 8.0},
+            },
+            {**metrics["revenue"], "name": "revenue_sibling"},
+        )
+    )
+    return Definitions.model_validate(payload)
+
+
+def _learned_frame_metrics(family: Literal["normal", "student_t"] | None) -> list[MetricSpec]:
+    """The frame declarations; *family* None declares no prior, as a moments producer does."""
+
+    def prior(metric: str) -> RelativeLiftPrior | None:
+        return None if family is None else historical_relative_prior(family, metric)
+
+    metrics = _fixed_horizon_frame_metrics(
+        include_cuped=True,
+        unselected_winsorized_sibling=False,
+        clear_bound_prior=False,
+        ratio_numerics=None,
+    )
+    declared = [
+        metric.model_copy(
+            update={
+                "prior": prior(metric.name),
+                **({"preferred_direction": "decrease"} if metric.name == "rps" else {}),
+            }
+        )
+        for metric in metrics
+    ]
+    return [
+        *declared,
+        MetricSpec(
+            name="capped_revenue",
+            value_column="revenue",
+            missing="zero",
+            winsorization={"upper_value": 8.0},
+            preferred_direction="increase",
+            prior=prior("capped_revenue"),
+        ),
+        MetricSpec(
+            name="revenue_sibling",
+            value_column="revenue",
+            missing="zero",
+            preferred_direction="increase",
+        ),
+    ]
+
+
+_LEARNED_FRAME_PLAN = AnalysisPlan(
+    q=0.10,
+    primary="revenue",
+    secondaries=("rps", "revenue_cuped", "capped_revenue", "revenue_sibling"),
+    guardrails=(ExperimentMetric(metric="purchase_rate", margin=0.05),),
+)
+
+
+def historical_relative_case(
+    family: Literal["normal", "student_t"],
+    *,
+    assigned_counts: bool = True,
+    prior: Prior | None | _Unset = UNSET,
+) -> ParityCase:
+    """A learned *family* prior on a primary mean, a ratio favoring a decrease, a scalar-CUPED
+    mean, a fixed-winsorized mean and a guardrail conversion, beside an undeclared sibling.
+
+    Every route sees the same 60 units per arm and proves that each likelihood covers every
+    assigned unit; a moments cube proves it only with its assigned-unit counts, which
+    *assigned_counts* False drops. *prior* is a call-time replacement or clear.
+    """
+    rows = ds.event_rows()
+
+    def summary_frame() -> Any:
+        con = ds.duckdb_connection(rows)
+        try:
+            return ds.unit_summary_frame(con)
+        finally:
+            con.disconnect()
+
+    def build_definitions() -> Bound:
+        con = ds.duckdb_connection(rows)
+        return _track_connection(
+            make_binding(con, _learned_definitions(family), experiment="exp"), con
+        )
+
+    def build_artifact() -> Bound:
+        con = ds.duckdb_connection(rows)
+        return _publish_and_adopt(
+            con, make_binding(con, _learned_definitions(family), experiment="exp")
+        )
+
+    def build_unit_summary(metrics_family: Literal["normal", "student_t"] | None = family) -> Bound:
+        return builders.from_frame(
+            summary_frame(),
+            shape="summary",
+            unit="user_id",
+            group="variant",
+            experiment_id="exp",
+            design=_LEARNED_DESIGN,
+            metrics=_learned_frame_metrics(metrics_family),
+            plan=_LEARNED_FRAME_PLAN,
+        )
+
+    def build_unit_panel() -> Bound:
+        return builders.from_frame(
+            ds.unit_panel_frame(summary_frame()),
+            shape="panel",
+            unit="user_id",
+            group="variant",
+            date="date",
+            experiment_id="exp",
+            design=_LEARNED_DESIGN,
+            metrics=_learned_frame_metrics(family),
+            plan=_LEARNED_FRAME_PLAN,
+        )
+
+    def build_moments() -> Bound:
+        from increment.sources import ASSIGNMENT_COUNTS_FIELD
+
+        producer = build_unit_summary(None)
+        try:
+            with tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / "moments.parquet"
+                workflows.export_moments(*producer, path)
+                cube = pq.read_table(path).to_pylist()
+        finally:
+            _close_parity_binding(producer)
+        if not assigned_counts:
+            cube = [
+                {key: value for key, value in row.items() if key != ASSIGNMENT_COUNTS_FIELD}
+                for row in cube
+            ]
+        replay = [
+            metric.model_copy(update={"sensitivity_methods": ()})
+            for metric in _learned_frame_metrics(family)
+        ]
+        return builders.from_moments(
+            cube,
+            metrics=replay,
+            design=_LEARNED_DESIGN,
+            experiment_id="exp",
+        )
+
+    return ParityCase(
+        id=f"historical_relative_{family}{'' if assigned_counts else '_without_assigned_counts'}",
+        build={
+            "from_definitions": build_definitions,
+            "from_unit_day_artifact": build_artifact,
+            "from_unit_summary": build_unit_summary,
+            "from_unit_panel": build_unit_panel,
+            "from_moments": build_moments,
+        },
+        waive={
+            "from_switchback_panel": (
+                "SOURCE: a switchback panel applies no metric prior; its refusal "
+                "(source.frame.switchback.metric) is the switchback classification in "
+                "matrix.HISTORICAL_RELATIVE_INTERACTIONS."
+            )
+        },
+        prior=prior,
+        slow=family == "student_t",
     )
 
 

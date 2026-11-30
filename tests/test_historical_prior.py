@@ -401,3 +401,222 @@ def test_student_t_refuses_when_quadrature_weights_underflow() -> None:
             effect_distribution="student_t",
         )
     assert error.value.code == "historical_prior.numerical_range"
+
+
+_PAST = (
+    ExperimentEffect("checkout-3", 0.105, 0.08),
+    ExperimentEffect("checkout-1", -0.03, 0.018),
+    ExperimentEffect("checkout-2", 0.04, 0.035),
+)
+_TARGET = {
+    "experiment_id": "checkout-7",
+    "metric": "conversion",
+    "treatment": "treatment",
+    "control": "control",
+}
+# The documented wire shape: original rows in experiment-ID order.
+_HISTORY = [
+    {"experiment_id": "checkout-1", "estimate": -0.03, "standard_error": 0.018},
+    {"experiment_id": "checkout-2", "estimate": 0.04, "standard_error": 0.035},
+    {"experiment_id": "checkout-3", "estimate": 0.105, "standard_error": 0.08},
+]
+
+
+def _wire(family="normal", **changes):
+    distribution = {
+        "type": "historical",
+        "version": 1,
+        "effect_distribution": family,
+        "prior_scale": 0.12,
+        "target": _TARGET,
+        "history": _HISTORY,
+    }
+    return {"type": "relative_lift", "distribution": distribution | changes}
+
+
+def _without(key):
+    payload = _wire()
+    distribution = {name: value for name, value in payload["distribution"].items() if name != key}
+    return {"type": "relative_lift", "distribution": distribution}
+
+
+def _declared(family="normal", history=_PAST, **target):
+    fit = fit_treatment_effect_prior(history, prior_scale=0.12, effect_distribution=family)
+    return fit.as_relative_lift_prior(**(_TARGET | target))
+
+
+_DECLARATION_YAML = """
+metric: conversion
+prior:
+  type: relative_lift
+  distribution:
+    type: historical
+    version: 1
+    effect_distribution: {family}
+    prior_scale: 0.12
+    target: {{experiment_id: checkout-7, metric: conversion, treatment: treatment, control: control}}
+    history:
+      - {{experiment_id: checkout-3, estimate: 0.105, standard_error: 0.08}}
+      - {{experiment_id: checkout-1, estimate: -0.03, standard_error: 0.018}}
+      - {{experiment_id: checkout-2, estimate: 0.04, standard_error: 0.035}}
+"""
+
+
+@pytest.mark.parametrize("family", ["normal", "student_t"])
+def test_exported_fit_round_trips_through_python_yaml_and_compiled_plan(family) -> None:
+    import yaml
+
+    from increment._analysis_config import prior_from_spec
+    from increment.decision import RelativeArmDecisionProcedure
+    from increment.decision_wire import compiled_plan_from_json, compiled_plan_to_json
+    from increment.plan import compile_decision_plan
+    from increment.semantics.models import AnalysisPlan, ConversionMetric, ExperimentMetric
+
+    declared = _declared(family)
+    assert declared.model_dump(mode="json") == _wire(family)
+    assert MetricSpec(name="conversion", type="conversion", prior=_wire(family)).prior == declared
+    binding = ExperimentMetric.model_validate(
+        yaml.safe_load(_DECLARATION_YAML.format(family=family))
+    )
+    assert prior_from_spec(binding.prior) == declared
+    compiled = compile_decision_plan(
+        AnalysisPlan(primary=binding),
+        [ConversionMetric(name="conversion", entity="user_id", fact="orders")],
+    )
+    restored = compiled_plan_from_json(compiled_plan_to_json(compiled)).procedures["conversion"]
+    assert isinstance(restored, RelativeArmDecisionProcedure)
+    assert restored.prior == declared
+
+
+def test_declaration_bytes_ignore_history_order_and_keep_numerically_identical_studies() -> None:
+    from increment._canonical import canonical_json_bytes
+
+    reordered = _declared(history=_PAST[::-1])
+    assert canonical_json_bytes(reordered.model_dump(mode="json")) == canonical_json_bytes(_wire())
+    twins = _declared(
+        history=(ExperimentEffect("south", 0.02, 0.03), ExperimentEffect("north", 0.02, 0.03))
+    )
+    assert twins.model_dump(mode="json")["distribution"]["history"] == [
+        {"experiment_id": "north", "estimate": 0.02, "standard_error": 0.03},
+        {"experiment_id": "south", "estimate": 0.02, "standard_error": 0.03},
+    ]
+
+
+def test_family_or_one_standard_error_changes_the_analysis_hash_but_not_the_metric_hash() -> None:
+    from pydantic import TypeAdapter
+
+    from increment.declarations import thaw
+    from increment.kernel.contracts import metric_hash
+    from increment.semantics.models import Metric
+
+    frame = pl.DataFrame(
+        {
+            "unit": [f"u{i}" for i in range(8)],
+            "arm": ["control", "treatment"] * 4,
+            "conversion": [0.0, 1.0, 1.0, 0.0, 1.0, 1.0, 0.0, 0.0],
+        }
+    )
+
+    def hashes(prior):
+        experiment, reader = from_frame(
+            frame,
+            shape="summary",
+            unit="unit",
+            group="arm",
+            experiment_id="checkout-7",
+            design=Randomized(control_group="control", allocation={"control": 1, "treatment": 1}),
+            metrics=[MetricSpec(name="conversion", type="conversion", prior=prior)],
+        )
+        reader.close()
+        metric = TypeAdapter(Metric).validate_python(thaw(experiment.metrics["conversion"]))
+        return experiment.analysis_spec_hash, metric_hash(metric)
+
+    analysis, metric = hashes(_declared())
+    assert hashes(_declared(history=_PAST[::-1])) == (analysis, metric)
+    wider = (replace(_PAST[0], standard_error=0.081), *_PAST[1:])
+    for changed in (_declared("student_t"), _declared(history=wider)):
+        changed_analysis, changed_metric = hashes(changed)
+        assert changed_analysis != analysis
+        assert changed_metric == metric
+
+
+@pytest.mark.parametrize(
+    ("payload", "code"),
+    [
+        (
+            _wire(history=[_HISTORY[0] | {"estimate": float("nan")}]),
+            "historical_prior.invalid_input",
+        ),
+        (_wire(history=[_HISTORY[0] | {"standard_error": 0.0}]), "historical_prior.invalid_input"),
+        (_wire(prior_scale=0.0), "historical_prior.invalid_input"),
+        (_wire(history=[_HISTORY[0] | {"experiment_id": " "}]), "historical_prior.invalid_input"),
+        (_wire(history=[_HISTORY[0], _HISTORY[0]]), "historical_prior.duplicate_experiment"),
+        (
+            _wire(target=_TARGET | {"experiment_id": "checkout-1"}),
+            "historical_prior.duplicate_experiment",
+        ),
+        (_wire(target=_TARGET | {"treatment": "control"}), "historical_prior.invalid_input"),
+        (_wire(history=[]), "historical_prior.invalid_input"),
+    ],
+    ids=[
+        "nonfinite-estimate",
+        "zero-standard-error",
+        "zero-scale",
+        "blank-id",
+        "repeated-id",
+        "target-in-history",
+        "identical-arms",
+        "empty-history",
+    ],
+)
+def test_malformed_declaration_is_refused_when_loading_yaml(payload, code) -> None:
+    import yaml
+
+    from increment.semantics.models import ExperimentMetric
+
+    text = yaml.safe_dump({"metric": "conversion", "prior": payload})
+    with pytest.raises(InvalidRequestError) as raised:
+        ExperimentMetric.model_validate(yaml.safe_load(text))
+    assert raised.value.code == code
+
+
+def test_export_refuses_the_target_in_its_own_history_and_identical_arms() -> None:
+    with pytest.raises(InvalidRequestError) as included:
+        _declared(experiment_id="checkout-2")
+    assert included.value.code == "historical_prior.duplicate_experiment"
+    assert included.value.context == {"experiment_id": "checkout-2"}
+    with pytest.raises(InvalidRequestError) as same_arms:
+        _declared(treatment="control")
+    assert same_arms.value.code == "historical_prior.invalid_input"
+
+
+@pytest.mark.parametrize(
+    ("payload", "code"),
+    [
+        (_wire(version=2), "model.field.literal"),
+        (_wire(version=True), "model.field.literal"),
+        (_without("effect_distribution"), "model.field.missing"),
+        (_wire("cauchy"), "model.field.literal"),
+        (_wire(nu=4), "model.field.unknown"),
+        (_wire(type="historical_normal"), "model.field.literal"),
+        (_wire()["distribution"], "model.field.literal"),
+        (_without("type"), "model.field.literal"),
+    ],
+    ids=[
+        "unknown-version",
+        "boolean-version",
+        "missing-family",
+        "unknown-family",
+        "fixed-tuning-field",
+        "alias-tag",
+        "bare-historical",
+        "untagged-historical",
+    ],
+)
+def test_only_the_tagged_version_one_spelling_decodes(payload, code) -> None:
+    from increment.errors import CodedError
+    from increment.estimation.priors import prior_from_payload
+
+    with pytest.raises(CodedError) as raised:
+        prior_from_payload(payload)
+    assert raised.value.code == code

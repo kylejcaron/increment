@@ -127,6 +127,7 @@ dev = [
     "pydoclint>=0.12.0",
     "complexipy==8.3.0",
     "pytest-benchmark>=5.3.1",
+    "python-flint>=0.9.0",
 ]
 core-test = [
     "pytest>=9.2.0",

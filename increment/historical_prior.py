@@ -7,7 +7,6 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from hashlib import sha256
 from math import isfinite
-from numbers import Real
 from typing import Literal
 
 import numpy as np
@@ -15,14 +14,17 @@ import numpy as np
 from increment import __version__
 from increment._canonical import canonical_json_bytes
 from increment._replication_evidence import _IDENTITY, _TARGET, _UNSUPPORTED
-from increment.errors import CapabilityError, InvalidRequestError, RefusalSpec, refuse
+from increment.errors import CapabilityError, RefusalSpec, refuse
+from increment.estimation._historical_relative import historical_relative_posterior
 from increment.estimation._historical_student_t import _StudentPrediction, fit_student_effects
+from increment.estimation._relative_posterior import _PosteriorNumericalError
 from increment.estimation.historical_effects import FittedEffects, WinCounts, fit_effects
 from increment.estimation.historical_validation import (
     HoldoutStatistics,
     baseline_log_readout_density,
     holdout_statistics,
 )
+from increment.estimation.priors import RelativeLiftPrior
 from increment.historical_prior_evidence import (
     _CHRONOLOGY,
     _PROFILE,
@@ -33,6 +35,17 @@ from increment.historical_prior_evidence import (
     _Admission,
     _aware,
     capture_phase,
+)
+from increment.semantics.models import (
+    HISTORICAL_PRIOR_DUPLICATE_EXPERIMENT as _DUPLICATE_EXPERIMENT,
+)
+from increment.semantics.models import HISTORICAL_PRIOR_INPUT as _INPUT
+from increment.semantics.models import (
+    HistoricalEffectSpec,
+    HistoricalTargetSpec,
+    RelativeHistoricalSpec,
+    historical_experiment_id,
+    historical_number,
 )
 
 __all__ = [
@@ -57,33 +70,11 @@ __all__ = [
     "update_prior",
 ]
 
-_INPUT = RefusalSpec(
-    "historical_prior.invalid_input",
-    InvalidRequestError,
-    template="Cannot use {field} to learn or update a treatment-effect prior: {reason}.",
-)
-_DUPLICATE_EXPERIMENT = RefusalSpec(
-    "historical_prior.duplicate_experiment",
-    InvalidRequestError,
-    template="Experiment {experiment_id!r} is already in the history for this prior.",
-)
 _NUMERICAL = RefusalSpec(
     "historical_prior.numerical_range",
     CapabilityError,
     template="Cannot calculate the historical prior or update at this scale; rescale the effects and standard errors.",
 )
-
-
-def _finite_number(value: object, field_name: str) -> float:
-    if isinstance(value, bool) or not isinstance(value, Real):
-        refuse(_INPUT, field=field_name, reason="use a finite number")
-    try:
-        number = float(value)
-    except OverflowError:
-        refuse(_INPUT, field=field_name, reason="use a finite number")
-    if not isfinite(number):
-        refuse(_INPUT, field=field_name, reason="use a finite number")
-    return number
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,14 +86,9 @@ class ExperimentEffect:
     standard_error: float
 
     def __post_init__(self) -> None:
-        if (
-            not isinstance(self.experiment_id, str)
-            or not self.experiment_id
-            or self.experiment_id.strip() != self.experiment_id
-        ):
-            refuse(_INPUT, field="experiment_id", reason="use a nonempty ID without outer spaces")
-        estimate = _finite_number(self.estimate, "estimate")
-        error = _finite_number(self.standard_error, "standard_error")
+        historical_experiment_id(self.experiment_id)
+        estimate = historical_number(self.estimate, "estimate")
+        error = historical_number(self.standard_error, "standard_error")
         if error <= 0:
             refuse(_INPUT, field="standard_error", reason="use a positive standard error")
         object.__setattr__(self, "estimate", estimate)
@@ -120,10 +106,10 @@ class EffectSummary:
 
 
 def _summary_inputs(level: float, threshold: float) -> tuple[float, float]:
-    level = _finite_number(level, "level")
+    level = historical_number(level, "level")
     if not 0 < level < 1:
         refuse(_INPUT, field="level", reason="use a probability strictly between zero and one")
-    return level, _finite_number(threshold, "threshold")
+    return level, historical_number(threshold, "threshold")
 
 
 def _summarize_effect(
@@ -137,7 +123,7 @@ def _summarize_effect(
         return EffectSummary(
             (quantile(p, False), quantile(p, True)), level, threshold, tail(threshold)
         )
-    except ArithmeticError:
+    except (ArithmeticError, _PosteriorNumericalError):
         refuse(_NUMERICAL)
 
 
@@ -148,19 +134,63 @@ class HistoricalPrior:
     experiment_ids: frozenset[str]
     prior_scale: float
     _fit: FittedEffects | _StudentPrediction = field(repr=False)
+    _history: tuple[ExperimentEffect, ...] = field(repr=False)
+    _effect_distribution: Literal["normal", "student_t"] = field(repr=False)
 
     def __init__(self) -> None:
         refuse(_INPUT, field="HistoricalPrior", reason="use fit_treatment_effect_prior")
 
     @classmethod
     def _from_fit(
-        cls, fit: FittedEffects | _StudentPrediction, ids: frozenset[str], scale: float
+        cls,
+        fit: FittedEffects | _StudentPrediction,
+        history: tuple[ExperimentEffect, ...],
+        scale: float,
+        effect_distribution: Literal["normal", "student_t"],
     ) -> HistoricalPrior:
         result = object.__new__(cls)
         object.__setattr__(result, "_fit", fit)
-        object.__setattr__(result, "experiment_ids", ids)
+        object.__setattr__(result, "_history", history)
+        object.__setattr__(result, "_effect_distribution", effect_distribution)
+        object.__setattr__(
+            result, "experiment_ids", frozenset(row.experiment_id for row in history)
+        )
         object.__setattr__(result, "prior_scale", scale)
         return result
+
+    def as_relative_lift_prior(
+        self, *, experiment_id: str, metric: str, treatment: str, control: str
+    ) -> RelativeLiftPrior:
+        """Declare this fitted prior for one metric of a new experiment, before its outcomes.
+
+        Attach the result to that metric's ``prior``. It records the chosen effect
+        distribution, the prior scale and the original past estimates in
+        experiment-ID order; it neither selects history nor converts units. The
+        history must hold fractional treatment/control lifts with their sampling
+        standard errors. `treatment` and `control` name the new experiment's arms;
+        a run checks the experiment ID, metric and arms before reading outcomes.
+        """
+        return RelativeLiftPrior(
+            distribution=RelativeHistoricalSpec(
+                version=1,
+                effect_distribution=self._effect_distribution,
+                prior_scale=self.prior_scale,
+                target=HistoricalTargetSpec(
+                    experiment_id=experiment_id,
+                    metric=metric,
+                    treatment=treatment,
+                    control=control,
+                ),
+                history=tuple(
+                    HistoricalEffectSpec(
+                        experiment_id=row.experiment_id,
+                        estimate=row.estimate,
+                        standard_error=row.standard_error,
+                    )
+                    for row in self._history
+                ),
+            )
+        )
 
     def summarize(self, *, threshold: float = 0.0, level: float = 0.90) -> EffectSummary:
         """Summarize the prior for the new experiment's true effect."""
@@ -175,21 +205,32 @@ class HistoricalPrior:
     def update(
         self, readout: ExperimentEffect, *, threshold: float = 0.0, level: float = 0.90
     ) -> EffectSummary:
-        """Summarize the posterior after one new estimate, leaving this prior unchanged."""
+        """Summarize the posterior after one new estimate, leaving this prior unchanged.
+
+        This is the same calculation a report uses for a metric that declares this
+        prior, in the history's units.
+        """
         if not isinstance(readout, ExperimentEffect):
             refuse(_INPUT, field="readout", reason="supply an ExperimentEffect")
         if readout.experiment_id in self.experiment_ids:
             refuse(_DUPLICATE_EXPERIMENT, experiment_id=readout.experiment_id)
         level, threshold = _summary_inputs(level, threshold)
         try:
-            fitted = self._fit.update(readout.estimate, standard_error=readout.standard_error)
-        except ArithmeticError:
+            posterior = historical_relative_posterior(
+                [row.estimate for row in self._history],
+                [row.standard_error for row in self._history],
+                prior_scale=self.prior_scale,
+                effect_distribution=self._effect_distribution,
+                point=readout.estimate,
+                se=readout.standard_error,
+            )
+        except _PosteriorNumericalError:
             refuse(_NUMERICAL)
         return _summarize_effect(
             level,
             threshold,
-            fitted.tail,
-            lambda p, upper: fitted.quantile(tail_probability=p, upper=upper),
+            posterior.survival,
+            lambda p, upper: posterior.isf(p) if upper else posterior.quantile(p),
         )
 
 
@@ -209,7 +250,7 @@ def fit_treatment_effect_prior(
     tails (four degrees of freedom). Sampling errors stay Normal in both models.
     One or more experiments suffice to fit; no holdout is needed.
     """
-    scale = _finite_number(prior_scale, "prior_scale")
+    scale = historical_number(prior_scale, "prior_scale")
     if scale <= 0:
         refuse(_INPUT, field="prior_scale", reason="use a positive scale in effect units")
     if effect_distribution not in ("normal", "student_t"):
@@ -233,7 +274,7 @@ def fit_treatment_effect_prior(
         )
     except ArithmeticError:
         refuse(_NUMERICAL)
-    return HistoricalPrior._from_fit(fit, frozenset(ids), scale)
+    return HistoricalPrior._from_fit(fit, rows, scale, effect_distribution)
 
 
 _ALGORITHM = "historical-normal-half-normal-v1"

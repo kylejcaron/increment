@@ -2964,3 +2964,33 @@ def test_clustered_arm_facts_use_unit_counts_and_unit_means():
     assert mean_row.mean_control == pytest.approx(sum(revenue["control"]) / 8, rel=1e-12)
     assert mean_row.mean_treat == pytest.approx(sum(revenue["treatment"]) / 9, rel=1e-12)
     assert (ratio_row.mean_control, ratio_row.mean_treat) == (None, None)
+
+
+def test_learned_prior_on_an_exact_conversion_row_keeps_its_sampling_result():
+    """A conversion too sparse for the large-sample interval takes the exact finite-sample
+    route, whose row keeps no Normal relative-lift likelihood for a prior learned from past
+    experiments to update: the row keeps the sampling result it has without the prior and
+    says why the learned posterior is missing."""
+    import polars as pl
+
+    from increment.frame import MetricSpec
+    from tests._learned_prior import frame_report, learned_prior, outcome_frame, sampling_fields
+
+    frame = outcome_frame().with_columns(
+        (pl.col("unit").str.slice(-3).cast(pl.Int64) % 3 == 0).cast(pl.Int64).alias("converted")
+    )
+
+    def report(prior):
+        metric = MetricSpec(name="converted", type="conversion", prior=prior)
+        return frame_report(frame, [metric])["converted"]
+
+    plain = report(None)
+    row = report(learned_prior("normal", metric="converted"))
+    assert plain.reference_kind == "binomial"
+    assert sampling_fields(row) == sampling_fields(plain)
+    assert (row.posterior_available, row.posterior_reason_code, row.posterior_estimate) == (
+        False,
+        "readout.learned_prior.exact_conversion",
+        None,
+    )
+    assert row.posterior_reason_context == {"metric": "converted", "group_id": "treatment"}

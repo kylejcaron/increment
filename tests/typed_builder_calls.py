@@ -19,6 +19,7 @@ from increment import (
 from increment.artifacts import SourceSnapshotEvidence
 from increment.estimators import MixturePrior, Normal, RelativeLiftPrior, StudentTPrior
 from increment.frame import IntoDataFrame
+from increment.historical_prior import ExperimentEffect, fit_treatment_effect_prior
 from increment.query.artifact_contract import ArtifactStore
 from increment.results import AnalysisEnvelope
 from increment.semantics.artifact import ArtifactContext, UnitDayArtifactRef
@@ -178,6 +179,28 @@ def relative_prior_calls(frame: IntoDataFrame) -> None:
             control="control",
             metrics=[MetricSpec(name="value", prior=RelativeLiftPrior(distribution=distribution))],
         )
+
+
+def learned_prior_calls(frame: IntoDataFrame, history: Sequence[ExperimentEffect]) -> None:
+    design = Randomized(control_group="control", allocation={"control": 0.5, "treatment": 0.5})
+    for fit in (
+        fit_treatment_effect_prior(history, prior_scale=0.12),
+        fit_treatment_effect_prior(history, prior_scale=0.12, effect_distribution="student_t"),
+    ):
+        prior = fit.as_relative_lift_prior(
+            experiment_id="east", metric="value", treatment="treatment", control="control"
+        )
+        from_frame(
+            frame,
+            shape="summary",
+            unit="unit",
+            group="arm",
+            experiment_id="east",
+            design=design,
+            metrics=[MetricSpec(name="value", prior=prior)],
+        )
+        # The target is keyword-only, so arms cannot be swapped by position.
+        fit.as_relative_lift_prior("east", "value", "treatment", "control")  # ty: ignore[too-many-positional-arguments, missing-argument]
 
 
 def synthesis_calls(

@@ -683,6 +683,64 @@ CONFOUNDING_SENSITIVITY = ConsumerContract(
 )
 
 
+def _learned_relative_prior() -> ConsumerContract:
+    """The parity record of a prior learned from past experiments, by ingress and family."""
+    from tests.parity_harness.matrix import (
+        HISTORICAL_RELATIVE_FAMILIES,
+        HISTORICAL_RELATIVE_INGRESSES,
+        HISTORICAL_RELATIVE_UNCOUNTED_MOMENTS,
+    )
+
+    operation = "run() whole-window relative lift"
+    labels = {"normal": "Normal effects", "student_t": "Student-t effects"}
+    outcomes = []
+    for ingress, verdict in HISTORICAL_RELATIVE_INGRESSES.items():
+        if verdict.status == "supported":
+            outcomes.extend(
+                _e(
+                    f"{ingress}_{family}",
+                    operation,
+                    ingress,
+                    labels[family],
+                    "supported",
+                    evidence=(verdict.evidence,),
+                )
+                for family in HISTORICAL_RELATIVE_FAMILIES
+            )
+        else:
+            assert verdict.code is not None
+            outcomes.append(
+                _e(
+                    ingress,
+                    "prior declaration",
+                    ingress,
+                    "either effects distribution",
+                    "refused",
+                    codes=(verdict.code,),
+                    reason=f"{verdict.reason}; {verdict.route}",
+                    stage="construction",
+                    evidence=(verdict.evidence,),
+                )
+            )
+    uncounted = HISTORICAL_RELATIVE_UNCOUNTED_MOMENTS
+    assert uncounted.code is not None
+    outcomes.append(
+        _e(
+            "from_moments_uncounted",
+            operation,
+            "from_moments",
+            "a cube without assigned-unit counts",
+            "unavailable",
+            codes=(uncounted.code,),
+            reason=f"{uncounted.reason}; {uncounted.route}",
+            evidence=(uncounted.evidence,),
+        )
+    )
+    return ConsumerContract("learned-relative-prior", tuple(outcomes))
+
+
+LEARNED_RELATIVE_PRIOR = _learned_relative_prior()
+
 CONSUMER_CONTRACTS = (
     RATIO_DENOMINATOR_ADVISORY,
     FIXED_WINSOR_SEQUENTIAL,
@@ -693,6 +751,7 @@ CONSUMER_CONTRACTS = (
     UNBOUNDED_RETENTION_SEQUENTIAL,
     MIXED_CUPED_FIXED_HORIZON,
     CONFOUNDING_SENSITIVITY,
+    LEARNED_RELATIVE_PRIOR,
 )
 _SWITCHBACK_NO_SCHEDULE = (
     "SOURCE: a switchback contrast has no sequential construction, and from_switchback_panel "

@@ -21,6 +21,7 @@ from tests.capability_consumers_auxiliary import (
     CONSUMER_CONTRACTS as AUXILIARY_CONSUMER_CONTRACTS,
 )
 from tests.capability_consumers_scalar import CONSUMER_CONTRACTS as SCALAR_CONSUMER_CONTRACTS
+from tests.capability_consumers_scalar import LEARNED_RELATIVE_PRIOR
 from tests.capability_contracts import (
     CONSTRUCTORS,
     CUPED_LINEAR_INTERACTIONS,
@@ -680,6 +681,18 @@ _INGRESS_ROWS: tuple[EntryRow, ...] = (
             ("daily", "Relative Normal prior on triggered daily lift", "triggered_daily_lift"),
             ("asof", "Relative Normal prior on triggered as-of lift", "triggered_asof_lift"),
         )
+    ),
+    _row(
+        LEARNED_RELATIVE_PRIOR.id,
+        "Prior learned from past experiments, fixed-horizon whole-window relative lift",
+        {
+            ingress: tuple(
+                _consumer(LEARNED_RELATIVE_PRIOR.id, outcome.id)
+                for outcome in LEARNED_RELATIVE_PRIOR.outcomes
+                if outcome.ingress == ingress
+            )
+            for ingress in INGRESSES
+        },
     ),
     _case_row(
         "fixed-threshold-winsor-sequential",

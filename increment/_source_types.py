@@ -312,19 +312,27 @@ class EvidenceProvider(Protocol):
     def scope(self, request: EvidenceScope) -> EvidenceScopeResult: ...
 
 
+_LOADER_MODULES = (
+    "increment.frame",
+    "increment.sources",
+    "increment.switchback",
+    "increment.query",
+)
+
+
+def _loader_module(name: str) -> bool:
+    return any(name == module or name.startswith(f"{module}.") for module in _LOADER_MODULES)
+
+
 def is_builtin_source(source: object) -> TypeGuard[_BuiltinMomentSource]:
     """Identify loader instances by their defining module, never by capabilities."""
-    loader_modules = (
-        "increment.frame",
-        "increment.sources",
-        "increment.switchback",
-        "increment.query",
-    )
-    return any(
-        cls.__module__ == module or cls.__module__.startswith(f"{module}.")
-        for cls in type(source).__mro__
-        for module in loader_modules
-    )
+    return any(_loader_module(cls.__module__) for cls in type(source).__mro__)
+
+
+def counts_units_with_loader_code(source: object) -> bool:
+    """Whether *source*'s ``unit_counts`` is a built-in loader's own, not an override."""
+    owner = next((cls for cls in type(source).__mro__ if "unit_counts" in vars(cls)), None)
+    return owner is not None and _loader_module(owner.__module__)
 
 
 def is_custom_source(source: object) -> TypeGuard[EvidenceProvider]:

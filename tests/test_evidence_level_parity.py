@@ -21,6 +21,7 @@ from increment._evidence_types import (
     DayAxisRequest,
     DayAxisRows,
     MetricEvidence,
+    MetricEvidenceRequest,
 )
 from increment.errors import CodedError, IncrementWarning
 from increment.semantics.models import MeanMetric
@@ -893,6 +894,99 @@ def test_transcript_decoder_rejects_roster_and_answer_schema_drift():
     rehash(unknown_field)
     with pytest.raises(ValueError):
         Transcript.from_payload(unknown_field, expected_requests=(request,))
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("treatment_missing", [0, 20], ids=["complete", "known-omission"])
+def test_replayed_transcript_evidence_gives_the_live_learned_result(treatment_missing):
+    """Replay recomputes the coverage a run derives from its recorded roster counts, so the
+    recorded evidence gives a learned prior the live posterior, or the live reason it has none."""
+    from increment import run
+    from increment._policy_alpha import resolve_cell_alpha
+    from increment.evidence import CountsRequest, evidence_provider
+    from increment.readouts import _randomized
+    from increment.readouts._common import _runtime_methods
+    from increment.readouts._passes import _estimate_pass
+    from tests._learned_prior import (
+        DESIGN,
+        EXPERIMENT_ID,
+        learned_prior,
+        outcome_frame,
+        value_metrics,
+    )
+    from tests.analysis_factory import held_source
+    from tests.evidence_fixtures.transcript import acquire_transcript
+
+    with warnings.catch_warnings():
+        # A known omission also warns that the arms' missing shares differ.
+        warnings.simplefilter("ignore", IncrementWarning)
+        experiment, reader = from_frame(
+            outcome_frame(treatment_missing=treatment_missing),
+            shape="summary",
+            unit="unit",
+            group="arm",
+            experiment_id=EXPERIMENT_ID,
+            design=DESIGN,
+            metrics=value_metrics(learned_prior()),
+        )
+    load = _randomized.load_metric_evidence_batch
+    live = {}
+
+    def recording(src, requests, **options):
+        loaded = load(src, requests, **options)
+        live.update(
+            (request.metric.name, (request, evidence))
+            for request, evidence in zip(requests, loaded, strict=True)
+        )
+        return loaded
+
+    with reader, pytest.MonkeyPatch.context() as patch, warnings.catch_warnings():
+        warnings.simplefilter("ignore", IncrementWarning)
+        patch.setattr(_randomized, "load_metric_evidence_batch", recording)
+        (live_row,) = (row for row in run(experiment, reader).readout() if row.metric == "value")
+        request, live_evidence = live["value"]
+        source = cast(Any, held_source(reader))
+        requests = (request, CountsRequest(kind="unit"))
+        payload = acquire_transcript(
+            evidence_provider(source),
+            scenario_id="learned-prior",
+            ingress="from_unit_summary",
+            requests=requests,
+            baseline_revision="0" * 40,
+            provenance={},
+        ).to_payload()
+    replayed = _metric_evidence_inputs(
+        Transcript.from_payload(json.loads(json.dumps(payload)), expected_requests=requests),
+        "assigned",
+        DESIGN,
+    )["value"]
+    assert replayed.coverage == live_evidence.coverage
+
+    context = source.context
+    config = next(config for config in context.configs if config.metric.name == "value")
+    procedure = context.plan.procedures["value"]
+    rows, _computation = _estimate_pass(
+        source,
+        config.metric,
+        replayed,
+        procedure,
+        config,
+        DESIGN,
+        alpha_for=resolve_cell_alpha(context.plan, procedure, n_arms=1, view=None),
+        role=procedure.role if context.plan.declared else None,
+        inference=None,
+        advisory_seen=set(),
+        methods=_runtime_methods(config, DESIGN),
+    )
+
+    def posterior(row):
+        return {
+            name: value
+            for name, value in row.model_dump(mode="json").items()
+            if name.startswith("posterior_") or name == "prior_spec"
+        }
+
+    assert posterior(rows[0]) == posterior(live_row)
 
 
 def test_materialized_breakout_transcript_preserves_legacy_wire_identity():
@@ -4439,10 +4533,11 @@ def _decode_source_context(value: dict[str, Any]):
 
 
 def _metric_evidence_inputs(transcript, population, design):
+    """Each metric's recorded evidence, with the coverage its run derived recomputed."""
     import pandas as pd
 
     from increment.evidence import MethodFitAnswer
-    from tests.evidence_fixtures.transcript import _restore
+    from tests.evidence_fixtures.transcript import _restore, replayed_coverage
 
     evidence = {}
     for record in transcript.records:
@@ -4451,6 +4546,7 @@ def _metric_evidence_inputs(transcript, population, design):
         if record["request"]["population"] != population:
             continue
         name = record["request"]["metric"]["name"]
+        request = _decode_transcript_request(record)
         if record["request_type"] == "MetricEvidenceRequest":
             answer = _restore(record["answer"])
             frame = answer["unit_frame"]
@@ -4459,18 +4555,18 @@ def _metric_evidence_inputs(transcript, population, design):
             answer["method_fit_answers"] = tuple(
                 (
                     _decode_transcript_request(
-                        {"request_type": "MethodFitRequest", "request": request}
+                        {"request_type": "MethodFitRequest", "request": fit_request}
                     ),
                     MethodFitAnswer(**fit),
                 )
-                for request, fit in answer["method_fit_answers"]
+                for fit_request, fit in answer["method_fit_answers"]
             )
-            evidence[name] = MetricEvidence(**answer)
+            recorded = MetricEvidence(**answer)
         else:
             rows = tuple(_restore(record["answer"]))
             arms = frozenset(str(row["group_id"]) for row in rows)
             digest, count = _digest_input_rows(rows)
-            evidence[name] = MetricEvidence(
+            recorded = MetricEvidence(
                 rows=rows,
                 unit_frame=None,
                 observed_arms=arms,
@@ -4483,6 +4579,16 @@ def _metric_evidence_inputs(transcript, population, design):
                 cluster=transcript.provenance["consumer_configuration"]["context"]["cluster"],
                 control_group=design.control_group,
             )
+            request = MetricEvidenceRequest(
+                metric=request.metric,
+                control_group=design.control_group,
+                by=request.by,
+                methods=() if request.method is None else (request.method,),
+                population=population,
+            )
+        evidence[name] = replace(
+            recorded, coverage=replayed_coverage(transcript, request, recorded)
+        )
     return evidence
 
 

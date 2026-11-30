@@ -279,10 +279,14 @@ depends_on = [
   "increment._canonical",
   "increment._replication_evidence",
   "increment.errors",
+  "increment.estimation._historical_relative",
   "increment.estimation._historical_student_t",
+  "increment.estimation._relative_posterior",
   "increment.estimation.historical_effects",
   "increment.estimation.historical_validation",
+  "increment.estimation.priors",
   "increment.historical_prior_evidence",
+  "increment.semantics",
 ]
 
 [[modules]]
@@ -363,6 +367,15 @@ depends_on = ["increment.errors"]
 path = "increment.estimation._historical_student_t"
 layer = "core"
 depends_on = ["increment.estimation.historical_effects"]
+
+[[modules]]
+path = "increment.estimation._historical_relative"
+layer = "core"
+depends_on = [
+  "increment.estimation._relative_posterior",
+  "increment.estimation.historical_effects",
+  "increment.estimation.priors",
+]
 
 [[modules]]
 path = "increment.estimation.historical_validation"
@@ -1094,6 +1107,7 @@ depends_on = [
   "increment.estimation.priors",
   "increment.estimation.results",
   "increment.estimation.sequential",
+  "increment.semantics",
   "increment.sequential_state",
 ]
 
@@ -1177,6 +1191,7 @@ depends_on = [
   "increment.errors",
   "increment.estimation._fcr_reinterval",
   "increment.estimation._fixed_horizon",
+  "increment.estimation._historical_relative",
   "increment.estimation._readout_refusals",
   "increment.estimation._relative_conjugate",
   "increment.estimation._relative_posterior",
@@ -1844,7 +1859,7 @@ depends_on = [
   "increment._analysis_config", "increment._exploratory", "increment._source_admission",
   "increment._evidence_dispatch", "increment._evidence_refusals", "increment._evidence_scopes",
   "increment._evidence_types", "increment._source_types", "increment._readout_request",
-  "increment.decision",
+  "increment.decision", "increment.plan",
   "increment.estimation.sequential",
   "increment.kernel.context", "increment.readouts._execution_context",
   "increment.readouts",
@@ -2108,6 +2123,7 @@ expose = [
   "MomentsRequest", "MomentRows", "UnitRowsRequest", "UnitRows",
   "JointMomentsRequest",
   "CountsRequest", "CountEvidence", "MissingValueAccount", "SequentialCaptureRequest", "SequentialCapture",
+  "LikelihoodCoverage", "UNKNOWN_COVERAGE",
   "SequentialSnapshotRequest",
   "EvidenceScopeResult",
   "AssignmentEvidence", "AssignmentRequest",

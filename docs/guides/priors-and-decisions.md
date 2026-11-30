@@ -214,6 +214,162 @@ not be discarded. A Normal prediction on $\log(1+r)$ is not the same as
 a relative Normal with identical parameters. Use the
 [spread and transformation formulas](../reference/bayesian-results.md#student-t-spread-and-transformed-historical-models).
 
+## Use a learned prior in the regular report
+
+`update` answers one question at a time. To get the same answer in the
+regular report, export the fitted model as the prior of one metric and declare
+it before this experiment's outcomes are available. `run` then updates the
+learned prior once with the metric's own measured lift and reports the
+posterior on that metric's row, beside its unchanged estimate and confidence
+interval. This example does it for both kinds of fitted model, using the same
+past estimates as above and a new experiment, `east`:
+
+```python
+import polars as pl
+import increment
+from increment.historical_prior import ExperimentEffect, fit_treatment_effect_prior
+
+history = [
+    ExperimentEffect("north", estimate=-0.03, standard_error=0.018),
+    ExperimentEffect("south", estimate=0.04, standard_error=0.035),
+    ExperimentEffect("west", estimate=0.105, standard_error=0.08),
+]
+outcomes = pl.DataFrame(
+    {
+        "user_id": [f"u{i}" for i in range(400)],
+        "variant": ["control"] * 200 + ["treatment"] * 200,
+        "revenue": [8.0, 12.0] * 100 + [8.7, 12.7] * 100,
+    }
+)
+design = increment.Randomized(
+    control_group="control", allocation={"control": 0.5, "treatment": 0.5}
+)
+for family in ("normal", "student_t"):
+    fit = fit_treatment_effect_prior(history, prior_scale=0.12, effect_distribution=family)
+    prior = fit.as_relative_lift_prior(
+        experiment_id="east", metric="revenue", treatment="treatment", control="control"
+    )
+    experiment, reader = increment.from_frame(
+        outcomes,
+        shape="summary",
+        unit="user_id",
+        group="variant",
+        experiment_id="east",
+        design=design,
+        metrics=[increment.MetricSpec(name="revenue", preferred_direction="increase", prior=prior)],
+    )
+    with reader:
+        row = next(iter(increment.run(experiment, reader).readout()))
+    print(f"{family}: {row.posterior_model}, sampling lift {row.require_lift().value:+.1%}")
+    print(
+        f"  posterior median {row.posterior_estimate:+.1%}, "
+        f"{row.posterior_level:.0%} interval [{row.posterior_lb:+.1%}, {row.posterior_ub:+.1%}]"
+    )
+    print(f"  probability above +5%: {row.prob_beyond(0.05):.1%}")
+    used = row.posterior_historical_state
+    alone = fit.update(
+        ExperimentEffect("east", used.likelihood_point, used.likelihood_se),
+        threshold=0.05,
+        level=row.posterior_level,
+    )
+    print(
+        f"  standalone update: [{alone.interval[0]:+.1%}, {alone.interval[1]:+.1%}], "
+        f"{alone.probability_above:.1%}"
+    )
+```
+
+<!-- output -->
+```text
+normal: historical_relative, sampling lift +7.0%
+  posterior median +6.4%, 95% interval [+2.3%, +10.4%]
+  probability above +5%: 75.0%
+  standalone update: [+2.3%, +10.4%], 75.0%
+student_t: historical_relative, sampling lift +7.0%
+  posterior median +6.4%, 95% interval [+2.4%, +10.5%]
+  probability above +5%: 75.1%
+  standalone update: [+2.4%, +10.5%], 75.1%
+```
+
+The measured lift is +7.0%. The learned prior pulls the posterior median
+toward the history's center, to +6.4%. `posterior_model` is
+`"historical_relative"` for both fits: the answer used the past estimates and
+this experiment's measurement. `posterior_historical_state` records the
+measurement the report used, the fractional lift and its standard error, so
+`update` with that measurement runs the same calculation and gives the same
+interval and probability. That manual path still works for any question,
+including with Student-t effects and in other effect units, and leaves the report
+unchanged. Reading the row's probabilities again reuses
+the posterior the report built; the Student-t model takes a few seconds to
+build for each metric.
+
+In experiment definitions, put the same value on the metric's plan entry.
+`prior.model_dump(mode="json")` produces it:
+
+```yaml
+plan:
+  primary:
+    metric: revenue
+    prior:
+      type: relative_lift
+      distribution:
+        type: historical
+        version: 1
+        effect_distribution: student_t   # or normal
+        prior_scale: 0.12
+        target: {experiment_id: east, metric: revenue, treatment: treatment, control: control}
+        history:
+          - {experiment_id: north, estimate: -0.03, standard_error: 0.018}
+          - {experiment_id: south, estimate: 0.04, standard_error: 0.035}
+          - {experiment_id: west, estimate: 0.105, standard_error: 0.08}
+```
+
+The declaration freezes the history by value. Refitting on newer experiments
+does not change it; export and declare the new fit instead. Things to know:
+
+- **`prior_scale` is not the learned spread.** It sets how large the average
+  effect and the variation between experiments could plausibly be before
+  seeing the history. The fit learns both from the past estimates, so the
+  exported prior does not have a standard deviation of 12%.
+- **Student-t effects are not a `StudentTPrior`.** With
+  `effect_distribution="student_t"`, past and new true effects vary around a
+  learned center with heavier tails, and the new experiment's measurement
+  also updates how far it may sit from that center.
+  `RelativeLiftPrior(distribution=StudentTPrior(...))` is a fixed prior you
+  choose, centered at zero, that learns nothing from history.
+- **You choose the history.** Nothing is filtered or weighted automatically.
+  Include losses and inconclusive results, and use the same metric and arm
+  direction, as described above.
+- **The new experiment cannot be in its own history.** If its ID is one of the
+  past experiments, the run refuses with
+  `historical_prior.duplicate_experiment` before reading any data.
+- **The declaration names one experiment, metric and pair of arms.** The run
+  checks them against the experiment's ID, the metric and its declared
+  two-arm allocation before reading data. Frames and moments need
+  `experiment_id=` and a `design` with an `allocation`. A mismatch refuses with
+  a `plan.learned_prior.*` code that names the field to fix. Breakouts,
+  daily and as-of views and triggered results refuse with
+  `plan.learned_prior.scope`: the history describes the whole-window effect
+  on all assigned units. Read the overall view, or pass `prior=None` for that
+  run.
+- **Missing outcomes keep the ordinary result.** The learned prior describes
+  the effect on every assigned unit. If a metric's data leave out some
+  assigned units, or cannot show that every assigned unit is included, the
+  row keeps its estimate and confidence interval, `posterior_available` is
+  `False`, and `posterior_reason_code` says why:
+  `readout.learned_prior.coverage_incomplete` when some outcomes are missing,
+  `readout.learned_prior.coverage_unknown` when the data cannot show it (for
+  example portable moments without assigned-unit counts). A conversion too
+  sparse for the large-sample interval reports
+  `readout.learned_prior.exact_conversion`.
+- **A call-time prior still overrides it for one run.** `run(prior=...)` with
+  an ordinary prior replaces every metric's prior, and `run(prior=None)`
+  clears them. A learned prior cannot be passed to `run` for every metric; it
+  belongs to one metric.
+
+The [reference](../reference/bayesian-results.md#learned-priors-in-the-report)
+gives the declaration format, the saved result and which data sources and
+methods support it.
+
 ## Existing unwrapped priors: `Normal`, `StudentTPrior`, `MixturePrior`
 
 Unwrapped priors keep their existing route-specific meanings: on randomized

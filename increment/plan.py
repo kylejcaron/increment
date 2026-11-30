@@ -22,11 +22,13 @@ from increment.errors import (
     UnsupportedRequestError,
     raiser,
     refusals,
+    refuse,
 )
 from increment.estimation.adjust import REFUSALS as _ADJUST_REFUSALS
 from increment.estimation.sequential import SEQUENTIAL_POLICIES, AlwaysValid, AsymptoticMean
 from increment.semantics.design import Encouragement, Observational, Randomized
 from increment.semantics.models import (
+    HISTORICAL_PRIOR_DUPLICATE_EXPERIMENT,
     AnalysisPlan,
     ExperimentMetric,
     Metric,
@@ -49,6 +51,7 @@ __all__ = [
     "refuse_observational_relative_margin",
     "validate_compiled_encouragement_plan",
     "validate_readout_plan",
+    "validate_readout_priors",
     "with_unassigned_procedures",
 ]
 
@@ -116,6 +119,52 @@ _REFUSALS = refusals(
         ),
         "readout.inference.observational_run": "sequential inference is not supported under an observational design; {route}",
         "readout.encouragement.correction": "multiplicity correction is not supported under an encouragement design",
+        "plan.learned_prior.global_override": RefusalSpec(
+            "plan.learned_prior.global_override",
+            InvalidRequestError,
+            template=(
+                "A prior learned from past experiments belongs to one metric of one experiment, "
+                "so it cannot be passed for every metric; declare it as the prior of metric "
+                "{metric!r}, for example MetricSpec(prior=...)."
+            ),
+        ),
+        "plan.learned_prior.scope": RefusalSpec(
+            "plan.learned_prior.scope",
+            UnsupportedRequestError,
+            template=(
+                "metric {metric!r}: a prior learned from past experiments describes the "
+                "whole-window effect on all assigned units, not a {scope} result; read this "
+                "metric in the overall view of assigned units, or pass prior=None for this run."
+            ),
+        ),
+        "plan.learned_prior.experiment_unnamed": RefusalSpec(
+            "plan.learned_prior.experiment_unnamed",
+            InvalidRequestError,
+            template=(
+                "metric {metric!r}: the prior learned from past experiments was declared for "
+                "experiment {declared!r}, but this analysis has the default ID {experiment_id!r}; "
+                "pass experiment_id={declared!r} when you build it."
+            ),
+        ),
+        "plan.learned_prior.target_mismatch": RefusalSpec(
+            "plan.learned_prior.target_mismatch",
+            InvalidRequestError,
+            template=(
+                "metric {metric!r}: the prior learned from past experiments was declared for "
+                "{field} {declared!r}, but this analysis has {actual!r}; export the fitted prior "
+                "again with this experiment's ID, metric and arms."
+            ),
+        ),
+        "plan.learned_prior.allocation_required": RefusalSpec(
+            "plan.learned_prior.allocation_required",
+            InvalidRequestError,
+            template=(
+                "metric {metric!r}: a prior learned from past experiments needs the experiment's "
+                "declared allocation of exactly two arms, control {control!r} and treatment "
+                "{treatment!r}; declare that allocation on the design (declared arms: "
+                "{allocation!r})."
+            ),
+        ),
     },
 )
 _raise = raiser(_REFUSALS)
@@ -151,6 +200,94 @@ def validate_readout_plan(request: ReadoutRequest) -> None:
         )
     if view == "breakout" and mechanism == "encouragement" and correction not in (None, "none"):
         _raise("readout.encouragement.correction")
+
+
+# Builders name an experiment "frame" or "moments" when the caller gives no ID.
+_DEFAULT_EXPERIMENT_IDS = frozenset({"frame", "moments"})
+_DEFAULT_ID_SOURCES = frozenset({"unit_summary", "unit_panel", "switchback", "moments"})
+
+
+def _excluded_scope(request: ReadoutRequest) -> str | None:
+    if request.view == "breakout" or request.by:
+        return "breakout"
+    if request.view in ("daily", "asof"):
+        return request.view
+    if request.population == "triggered":
+        return "triggered"
+    return None
+
+
+def validate_readout_priors(request: ReadoutRequest) -> None:
+    """Bind each effective prior learned from past experiments to this experiment before reads.
+
+    Only the experiment's own declarations count: its ID, the metric, and the
+    declared two-arm allocation with its control. Observed groups are never read.
+    """
+    from increment.estimation.priors import historical_declaration
+
+    if request.view == "daily" and not request.daily_lift:
+        return
+    design = request.design
+    allocation, control = (
+        (design.allocation, design.control_group)
+        if isinstance(design, (Randomized, Encouragement))
+        else (None, None)
+    )
+    arms = None if allocation is None else tuple(sorted(allocation))
+    for config in request.configs:
+        declaration = historical_declaration(config.prior)
+        if declaration is None:
+            continue
+        metric = config.metric.name
+        target = declaration.target
+        if config.prior_is_global:
+            _raise("plan.learned_prior.global_override", metric=metric)
+        scope = _excluded_scope(request)
+        if scope is not None:
+            _raise("plan.learned_prior.scope", metric=metric, scope=scope)
+        experiment_id = request.context.study_id
+        if request.source_kind in _DEFAULT_ID_SOURCES and experiment_id in _DEFAULT_EXPERIMENT_IDS:
+            _raise(
+                "plan.learned_prior.experiment_unnamed",
+                metric=metric,
+                experiment_id=experiment_id,
+                declared=target.experiment_id,
+            )
+        if any(row.experiment_id == experiment_id for row in declaration.history):
+            refuse(HISTORICAL_PRIOR_DUPLICATE_EXPERIMENT, experiment_id=experiment_id)
+        for field, declared, actual in (
+            ("experiment_id", target.experiment_id, experiment_id),
+            ("metric", target.metric, metric),
+        ):
+            if declared != actual:
+                _raise(
+                    "plan.learned_prior.target_mismatch",
+                    metric=metric,
+                    field=field,
+                    declared=declared,
+                    actual=actual,
+                )
+        if arms is None or len(arms) != 2:
+            _raise(
+                "plan.learned_prior.allocation_required",
+                metric=metric,
+                allocation=arms,
+                control=target.control,
+                treatment=target.treatment,
+            )
+        (treatment,) = (arm for arm in arms if arm != control)
+        for field, declared, actual in (
+            ("control", target.control, control),
+            ("treatment", target.treatment, treatment),
+        ):
+            if declared != actual:
+                _raise(
+                    "plan.learned_prior.target_mismatch",
+                    metric=metric,
+                    field=field,
+                    declared=declared,
+                    actual=actual,
+                )
 
 
 def _validate_contrast_configs(

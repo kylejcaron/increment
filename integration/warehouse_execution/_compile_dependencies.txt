@@ -1,4 +1,4 @@
-# Traced on commit: 1d67becb218e9fa6713f3596a1a9e9a42384b2ea
+# Traced on commit: 46d28d563234d2b41da8021396e9ffdac873364b
 increment
 increment._analysis_config
 increment._artifact_identity
@@ -80,6 +80,7 @@ increment.estimation._binomial_support
 increment.estimation._certified
 increment.estimation._fcr_reinterval
 increment.estimation._fixed_horizon
+increment.estimation._historical_relative
 increment.estimation._readout_refusals
 increment.estimation._relative_conjugate
 increment.estimation._relative_posterior
@@ -120,6 +121,7 @@ increment.estimation.encouragement
 increment.estimation.engine
 increment.estimation.family
 increment.estimation.health
+increment.estimation.historical_effects
 increment.estimation.inference
 increment.estimation.meta
 increment.estimation.multiplicity
