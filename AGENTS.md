@@ -131,6 +131,8 @@ every loader.
 - Aggregates use centered, mergeable moments with overflow-safe cross terms and
   are tested at large offsets, neighboring floats, reordered input and merged
   partitions. Outside a realistic range, refuse with a code.
+- Numerical methods are also tested where an input makes the answer degenerate
+  (an uninformative estimate, a dominant prior), against the limit the math gives.
 - An unavailable number travels as a numeric null with its exact reason through
   schemas, serialization and fixtures.
 - Portable or hashed formats define collection order, tuple encoding, aliases,
