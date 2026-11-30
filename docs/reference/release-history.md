@@ -13,6 +13,12 @@ instructions for the current API.
 
 ## Earlier release notes
 
+- The research-only harm input adapter accepts correctly rounded complete
+  allocation ratios, including 100 treated units out of 300 declared as
+  `1/3`. Mismatched counts or a neighboring probability still fail the design
+  check, and trials must respect the registered unblinding date and fixed arm
+  counts. This changes neither the harm construction nor its research-only
+  status, and does not establish operational usefulness or owner clearance.
 - Release note (performance): dashboard preparation shares eager Explore lift
   reads across metric selections and applies each selection's own correction
   to its captured evidence. Each distinct runtime warning is shown once per
