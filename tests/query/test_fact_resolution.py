@@ -13,10 +13,12 @@ from increment.query.fact_resolution import (
     _find_fact_source,
     _rename_to_builder_cols,
     _resolve_breakout_fact_source,
+    resolve_shared_roster,
 )
 from increment.query.session import WarehouseSession
 from increment.semantics.design import Randomized
 from increment.semantics.models import Breakout, Definitions, Experiment, Fact, FactSource, Property
+from increment.semantics.shared import SharedRoster
 from tests._unit_boundary import backend_fixture
 from tests.analysis_factory import view_readout
 
@@ -65,6 +67,28 @@ def _breakout_fact_source():
         properties=(Property(name="country", column="country", as_of="static"),),
         dims=(),
     )
+
+
+@pytest.mark.parametrize("table", ["a.b.c.d", "a..b"])
+def test_malformed_shared_roster_name_refuses_before_resolving_any_table(table):
+    class _NoTableBackend:
+        def __init__(self):
+            self.requested = []
+
+        def table(self, *args, **kwargs):
+            self.requested.append((args, kwargs))
+            raise AssertionError("a malformed roster name must not be resolved")
+
+    con = _NoTableBackend()
+    with pytest.raises(DefinitionError) as raised:
+        resolve_shared_roster(
+            con,  # ty: ignore[invalid-argument-type]  # stub records any table lookup
+            SharedRoster(table=table, key="user_id"),
+            metric="revenue",
+        )
+    assert raised.value.code == "definition.shared.metric_unsupported"
+    assert raised.value.context["metric"] == "revenue"
+    assert con.requested == []
 
 
 def test_resolve_breakout_fact_source_rejects_an_unknown_explicit_source():

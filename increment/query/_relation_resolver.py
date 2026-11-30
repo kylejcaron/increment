@@ -11,14 +11,19 @@ if TYPE_CHECKING:
     from ibis.backends.sql import SQLBackend
 
 
+def is_qualified_relation(name: str) -> bool:
+    """Whether ``name`` is a one- to three-part dotted name with no empty part."""
+    parts = name.split(".")
+    return 1 <= len(parts) <= 3 and all(parts)
+
+
 def relation_table_arguments(
     relation: str | RelationLocator,
 ) -> tuple[str, str | tuple[str, str] | None]:
-    """Split a qualified relation into Ibis' table name and database argument.
-
-    A string relation must already be a one- to three-part dotted name.
-    """
+    """Split a qualified relation into Ibis' table name and database argument."""
     if isinstance(relation, str):
+        if not is_qualified_relation(relation):
+            raise ValueError(f"relation {relation!r} must be a one- to three-part dotted name")
         *namespace, name = relation.split(".")
         catalog, schema = ([None, None, *namespace])[-2:]
     else:
