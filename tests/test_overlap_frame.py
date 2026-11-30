@@ -13,7 +13,6 @@ import polars as pl
 import pyarrow as pa
 import pytest
 
-from increment._overlap_evidence import OverlapMomentCell
 from increment.assignment import Decision, compile_allocation
 from increment.errors import CodedError
 from increment.overlap import (
@@ -25,6 +24,7 @@ from increment.overlap import (
     sdk_overlap_decision,
     sdk_overlap_plan,
 )
+from increment.semantics.overlap import OverlapMomentCell
 
 _FIXTURES = Path(__file__).parent / "fixtures" / "overlap"
 _SCHEMAS = {

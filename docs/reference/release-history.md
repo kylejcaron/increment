@@ -13,6 +13,9 @@ instructions for the current API.
 
 ## Earlier release notes
 
+- Invalid exact overlap moment inputs now refuse with `overlap.numeric.range`,
+  naming the affected metric and quantity, instead of an uncoded `ValueError`.
+  Exact estimates and saved evidence are unchanged.
 - Release note (performance): dashboard preparation shares eager Explore lift
   reads across metric selections and applies each selection's own correction
   to its captured evidence. Each distinct runtime warning is shown once per
