@@ -13,6 +13,12 @@ instructions for the current API.
 
 ## Earlier release notes
 
+- Original holdout membership retains a later contradictory claim about an
+  already included identity, even when it refers to another entry, and flags
+  impossible assignment clocks without dropping evidence. The first
+  assignment and denominators remain fixed; new late entrants remain excluded
+  and unresolved originals carry `holdout.original_assignment_unresolved`.
+  This does not release a standalone public holdout analysis.
 - Release note (performance): dashboard preparation shares eager Explore lift
   reads across metric selections and applies each selection's own correction
   to its captured evidence. Each distinct runtime warning is shown once per
