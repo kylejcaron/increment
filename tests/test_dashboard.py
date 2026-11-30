@@ -1710,7 +1710,12 @@ def test_interaction_binding_rejects_rewritten_summary_with_authentic_feed_recei
     with open_example(tmp_path) as example:
         authentic = example.evidence_by_study["product_cards"]
         altered = authentic.model_dump()
-        altered["cells"][0].update(n_success=0, anchor=0.0, mean_delta=0.0, m2=0.0)
+        altered["cells"][0].update(
+            n_success=0,
+            anchor=0.0,
+            residual_sum={"coefficient": "0", "exponent": 0},
+            m2=0.0,
+        )
         forged = type(authentic).model_validate(altered)
         candidate = capture_interaction_scan(
             example.plan,
