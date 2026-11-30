@@ -716,6 +716,7 @@ class SwitchbackWarehouseSource:
                 unit_count=0,
                 reason="empty_roster",
             )
+        unit_set = frozenset(units)
 
         assignment = self._declaration.assignment
         sequence = assignment.sequence
@@ -753,7 +754,7 @@ class SwitchbackWarehouseSource:
                     )
             current = (current_unit, int(current_cycle), int(current_period))
             if (
-                current[0] not in units
+                current[0] not in unit_set
                 or current[1] not in cycles
                 or current[2] not in range(periods)
             ):
