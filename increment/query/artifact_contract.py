@@ -35,6 +35,7 @@ if TYPE_CHECKING:
         UnitDayArtifactRef,
     )
 from increment._canonical import canonical_json_bytes
+from increment._switchback_refusals import refuse_unit_day_artifact
 from increment.errors import (
     CodedError,
     InvalidRequestError,
@@ -576,6 +577,8 @@ def validate_artifact_context(context: Any) -> Any:
     experiment = parsed.get("experiment")
     design = experiment.get("design") if isinstance(experiment, Mapping) else None
     exclusion = design.get("exclusion_restriction") if isinstance(design, Mapping) else None
+    if isinstance(design, Mapping) and design.get("mechanism") == "switchback":
+        refuse_unit_day_artifact(str(parsed.get("experiment_name")))
     if isinstance(exclusion, Mapping) and "acknowledged" in exclusion:
         raise ArtifactContractError(
             "artifact.context.legacy_exclusion_acknowledged",
@@ -935,6 +938,10 @@ def _resolve_context_inputs(
         raise ArtifactContractError(
             "artifact.context.mismatch", f"unknown experiment {experiment_name!r}"
         )
+    from increment.semantics.models import SwitchbackDeclaration
+
+    if isinstance(experiment.design, SwitchbackDeclaration):
+        refuse_unit_day_artifact(experiment_name)
     return _ContextResolution(
         experiment,
         tuple(sorted(experiment.metric_names, key=lambda value: value.encode("utf-8"))),

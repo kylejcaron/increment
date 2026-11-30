@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, NoReturn
 
-from increment.errors import CapabilityError, InvalidRequestError, RefusalSpec
+from increment.errors import CapabilityError, InvalidRequestError, RefusalSpec, refuse
 
 
 def _render_message(*, message: str, **_: Any) -> str:
@@ -56,6 +56,21 @@ SWITCHBACK_PLAN = RefusalSpec(
     CapabilityError,
     template="switchback decision rejected for {reason!r}: {message}",
 )
+
+
+def refuse_unit_day_artifact(experiment: str) -> NoReturn:
+    """Refuse a unit-day artifact for a switchback experiment, whose periods are not unit-days."""
+    refuse(
+        SWITCHBACK_PLAN,
+        message=(
+            f"experiment {experiment!r} is a switchback; its periods have no unit-day artifact. "
+            "Analyze it with from_definitions and run."
+        ),
+        reason="unit_day_artifact",
+        experiment=experiment,
+        route="from_definitions",
+    )
+
 
 SWITCHBACK_OBSERVATION_DESIGN = RefusalSpec(
     "source.frame.switchback.observation_design",

@@ -533,6 +533,20 @@ def test_warehouse_planning_baseline_refuses_without_reading(tmp_path):
         con.disconnect()
 
 
+def test_unit_day_artifact_publish_refuses_switchback_with_route_to_from_definitions():
+    from increment.query.artifact_publish import artifact_context
+    from increment.semantics.models import Definitions
+
+    definitions = Definitions.model_validate(_definitions())
+    experiment = definitions.experiment("exp")
+    assert experiment is not None
+    with pytest.raises(CodedError) as raised:
+        artifact_context(definitions, experiment, "error")
+    assert raised.value.code == "source.frame.switchback.plan"
+    assert raised.value.context["reason"] == "unit_day_artifact"
+    assert raised.value.context["route"] == "from_definitions"
+
+
 def test_run_refuses_switchback_missing_schedule_columns_after_capture(tmp_path):
     ibis = pytest.importorskip("ibis")
     con = ibis.duckdb.connect()
