@@ -198,6 +198,35 @@ def _assignment_rows(markup: str) -> list[tuple[str, ...]]:
     ]
 
 
+_NUMBER = r"[+−]?\d[\d,]*(?:\.\d+)?(?:e[+−-]?\d+)?"
+_NUMERIC_CELL = re.compile(rf"(?:N/A|—|{_NUMBER}(?: \[{_NUMBER}, {_NUMBER}\])?)?")
+_UNIT = re.compile(r"\(([^()]+)\)$")
+
+
+def _estimate_columns(markup: str) -> list[tuple[str, list[tuple[str, str]]]]:
+    """Each estimate table's heading with its (row label, estimate cell) pairs."""
+    tables = []
+    for table in re.findall(r"<table\b.*?</table>", markup, re.S):
+        headings = [_text(cell) for cell in re.findall(r"<th\b[^>]*>(.*?)</th>", table, re.S)]
+        if "Interval plot" not in headings:
+            continue
+        body = re.search(r"<tbody\b[^>]*>(.*?)</tbody>", table, re.S)
+        assert body is not None
+        rows = [
+            [_text(cell) for cell in re.findall(r"<td\b[^>]*>(.*?)</td>", row, re.S)]
+            for row in re.findall(r"<tr\b[^>]*>(.*?)</tr>", body.group(1), re.S)
+        ]
+        tables.append((headings[1], [(row[0], row[1]) for row in rows if row[0]]))
+    return tables
+
+
+def _rendered_fragments(packet: dict) -> list[str]:
+    scales = [packet, *([packet["relative"]] if packet.get("relative") else [])]
+    return [
+        markup for scale in scales for markup in (scale["overview"], *scale["details"].values())
+    ]
+
+
 def _interaction_packets(scan: InteractionScan, *, neutral: bool = False, saved: bool = False):
     from dataclasses import replace
 
@@ -272,11 +301,9 @@ def test_stored_rate_numbers_and_absence_are_visible_in_both_levels(_scan):
     first, second = tuple(details)
     first_row = _accessible_numbers(_candidate_row(overview, first))
     first_detail = _accessible_numbers(details[first])
-    assert "−5 pp of save" in first_row and "−5 pp of save" in first_detail
-    for bound in ("−7.56 pp of save", "−2.44 pp of save"):
-        assert bound in first_row and bound in first_detail
+    assert "−5 [−7.56, −2.44]" in first_row and "−5 [−7.56, −2.44]" in first_detail
     assert "How " + _NAME + " changed Same name’s effect on save" in first_detail
-    for number in ("+3 pp", "+1.16 pp", "+4.84 pp", "−2 pp", "−3.78 pp", "−0.22 pp"):
+    for number in ("+3 [+1.16, +4.84]", "−2 [−3.78, −0.22]"):
         assert number in first_detail
     unavailable = _candidate_row(overview, second)
     assert "Couldn’t estimate · nobody was assigned both on" in _text(unavailable)
@@ -286,7 +313,7 @@ def test_stored_rate_numbers_and_absence_are_visible_in_both_levels(_scan):
     point_only = next(
         row for row in re.findall(r"<tr\b[^>]*>.*?</tr>", detail, re.S) if "Estimate only" in row
     )
-    assert re.search(r">0 pp</span>", point_only)
+    assert re.search(r">0</span>", point_only)
     assert "<svg " in point_only and "<polygon" not in point_only
 
 
@@ -295,8 +322,7 @@ def test_legacy_saved_scan_keeps_absolute_estimates_without_saved_relative_rows(
     packet = _interaction_packets(legacy, saved=True)["metrics"]["save"]
     pair = legacy.details[0].candidate.key.pair_id
     comparison = _accessible_numbers(packet["details"][pair])
-    assert "−5 pp of save" in comparison
-    assert "−7.56 pp of save" in comparison and "−2.44 pp of save" in comparison
+    assert "−5 [−7.56, −2.44]" in comparison
 
 
 def test_relative_pair_shows_its_own_lifts_and_supported_metric_direction(_scan):
@@ -307,12 +333,12 @@ def test_relative_pair_shows_its_own_lifts_and_supported_metric_direction(_scan)
     (first, second) = tuple(detail.candidate.key.pair_id for detail in _scan.details)
     comparison = _accessible_numbers(details[first])
     assert "How " + _NAME + " changed Same name’s lift" in comparison
-    assert re.search(r"\+9\.7% \[\+[\d.]+%, \+[\d.]+%\]", comparison)
-    assert "−6.7%" in comparison
-    assert "−16.3 pp [" in comparison
+    assert re.search(r"\+9\.7 \[\+[\d.]+, \+[\d.]+\]", comparison)
+    assert "−6.7" in comparison
+    assert "−16.3 [" in comparison
     detected = _candidate_row(overview, first)
     overview_numbers = _accessible_numbers(detected)
-    assert "−16.3 pp [" in overview_numbers and "%" not in overview_numbers
+    assert "−16.3 [" in overview_numbers and "%" not in overview_numbers
     assert re.search(r'<rect\b[^>]+\bfill="var\(--inc-dashboard-theme-accent,', detected)
     assert "Favorable" in comparison and "Unfavorable" in comparison
     assert "Lower with other on" in comparison
@@ -338,9 +364,7 @@ def test_outlying_stored_bound_shares_an_unclipped_axis_and_small_fit_keeps_inte
     assert "None detected" in _text(_candidate_row(overview, first))
     assert "insufficient evidence" in _text(detail).lower()
     assert "−1.6e+308" in _text(detail) and "+1.6e+308" in _text(detail)
-    assert "−5 USD/account [−7 USD/account, −3 USD/account]" in _accessible_numbers(
-        _candidate_row(overview, second)
-    )
+    assert "−5 [−7, −3]" in _accessible_numbers(_candidate_row(overview, second))
     assert _assignment_rows(detail)[0][1:4] == ("2", "2", "27.5")
     axes = [re.findall(r"<text\b[^>]*>([^<]+)</text>", fragment) for fragment in (overview, detail)]
     assert axes[0] and axes[0] == axes[1]
@@ -349,3 +373,41 @@ def test_outlying_stored_bound_shares_an_unclipped_axis_and_small_fit_keeps_inte
         assert "<line " in fragment and "<rect " in fragment
         assert re.search(r"\b(?:nan|inf)\b|<polygon|<linearGradient", fragment, re.I) is None
         assert re.search(r'<svg\b[^>]*\baria-hidden="true"', fragment)
+
+
+@pytest.mark.parametrize("metric", ["save", "revenue"])
+def test_estimate_cells_hold_numbers_and_the_unit_is_named_once(_scan, metric):
+    packet = _interaction_packets(_scan)["metrics"][metric]
+    for markup in _rendered_fragments(packet):
+        columns = _estimate_columns(markup)
+        assert columns
+        for heading, rows in columns:
+            assert rows
+            for label, cell in rows:
+                assert _NUMERIC_CELL.fullmatch(cell), (heading, label, cell)
+            # One table states its unit in the heading, or in each row when the rows differ.
+            assert _UNIT.search(heading) or all(_UNIT.search(label) for label, _ in rows), (
+                heading,
+                rows,
+            )
+
+
+def test_interaction_scope_states_the_cutoff_without_source_identifiers(_scan):
+    packets = _interaction_packets(_scan)
+    scope = _scan.plan.scope
+    inventory = _scan.plan.inventory
+    identifiers = {scope.source_id, inventory.universe_id, inventory.version} - {None}
+    visible = [
+        packets.get("status", ""),
+        packets.get("scope", ""),
+        *(
+            text
+            for packet in packets["metrics"].values()
+            for text in (packet.get("status", ""), packet.get("explanation", ""))
+        ),
+        *(_text(markup) for p in packets["metrics"].values() for markup in _rendered_fragments(p)),
+    ]
+    for text in visible:
+        assert not re.search(r"\b[0-9a-f]{32,}\b|[+-]\d\d:\d\d\b", text), text
+        assert not any(identifier in text for identifier in identifiers), text
+    assert f"{scope.cutoff:%Y-%m-%d %H:%M} UTC" in packets["scope"]

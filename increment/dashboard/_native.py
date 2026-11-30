@@ -231,7 +231,10 @@ type InteractionTone = Literal["favorable", "unfavorable", "neutral", "detected"
 
 @dataclass(frozen=True, slots=True)
 class InteractionNativeRow:
-    """An identified row with stored numbers and an escaped label fragment."""
+    """An identified row with stored numbers and an escaped label fragment.
+
+    Numbers carry no text: the table heading, or the row label when rows differ, names the unit.
+    """
 
     key: str
     label_html: str
@@ -240,19 +243,6 @@ class InteractionNativeRow:
     upper: float | None
     status: str
     tone: InteractionTone
-    suffix: str
-
-
-@dataclass(frozen=True)
-class _InteractionEstimate(ct.Estimate):
-    suffixes: tuple[str, ...] = ()
-
-    def cell(self, ctx: Cell) -> str:
-        if suffix := self.suffixes[ctx.index]:
-            return ct.Estimate.cell(
-                replace(self, fmt=lambda value: f"{self.fmt(value)}{suffix}"), ctx
-            )
-        return super().cell(ctx)
 
 
 @dataclass(frozen=True)
@@ -316,13 +306,7 @@ def interaction_native(
             ],
         }
     )
-    estimate = _InteractionEstimate(
-        estimate_heading,
-        "point",
-        ci=("lower", "upper"),
-        fmt=number,
-        suffixes=tuple(row.suffix for row in rows),
-    )
+    estimate = ct.Estimate(estimate_heading, "point", ci=("lower", "upper"), fmt=number)
     table = ct.CoefTable(
         data,
         rows="row_key",
