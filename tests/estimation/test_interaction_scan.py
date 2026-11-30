@@ -658,17 +658,18 @@ def test_numeric_range_is_row_local_and_delivery_is_a_pair_diagnostic(saved_pair
 
 
 def test_intervals_containing_zero_in_either_direction_are_not_detected(saved_pair):
-    # Each conditional has df=78 and SE=1 to working precision. This family
-    # level gives an upper-tail t critical value of 1 to working precision.
+    # Each conditional has df=78 and SE=1. This family level gives an upper-tail
+    # t critical value clearly above 1, so both intervals strictly contain zero;
+    # exact contact with zero is covered by the next test.
     cells = _mean_cells((0.0, 1.0, 1.0, 0.0), (1.0,) * 4, (780.0,) * 4)
-    evidence = _evidence(saved_pair, cells, alpha=0.961208197662346)
+    evidence = _evidence(saved_pair, cells, alpha=0.5)
     off, on, _ = evaluate_interaction_scan(_capture(evidence)).rows
 
     assert off.estimate is not None and on.estimate is not None
     assert off.estimate > 0 > on.estimate
     for row in (off, on):
         assert row.lower is not None and row.upper is not None
-        assert row.lower <= 0 <= row.upper
+        assert row.lower < 0 < row.upper
     assert off.decision == on.decision == "none_detected"
 
 
