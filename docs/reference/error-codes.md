@@ -18916,7 +18916,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `field`, `reason`
 
-**Registering modules:** `increment._overlap_evidence`, `increment._overlap_refusals`, `increment.estimation.overlap`, `increment.semantics.overlap`
+**Registering modules:** `increment._overlap_evidence`, `increment._overlap_refusals`, `increment.estimation.overlap`, `increment.query.overlap`, `increment.semantics.overlap`
 
 <span id="overlap.law.unsupported"></span>
 
@@ -18948,7 +18948,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `metric`, `quantity`
 
-**Registering modules:** `increment._frame_overlap`, `increment._overlap_evidence`, `increment._overlap_refusals`, `increment.estimation.overlap`, `increment.power.overlap`, `increment.query.overlap`
+**Registering modules:** `increment._frame_overlap`, `increment._overlap_evidence`, `increment._overlap_moments`, `increment._overlap_refusals`, `increment.estimation.overlap`, `increment.power.overlap`, `increment.query.overlap`
 
 <span id="overlap.plan.invalid"></span>
 
