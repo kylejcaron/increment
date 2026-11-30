@@ -40,17 +40,6 @@ from increment._literals import (
     Correction,
     PreferredDirection,
 )
-from increment._switchback_metric_admission import validate_switchback_metric_admission
-from increment._switchback_refusals import (
-    SWITCHBACK_ASSIGNMENT,
-    SWITCHBACK_COLUMNS,
-    SWITCHBACK_CONTRAST_REFERENCE,
-    SWITCHBACK_EVENT_COVERAGE,
-    SWITCHBACK_METRIC,
-    SWITCHBACK_MISSINGNESS,
-    SWITCHBACK_OBSERVATION_DESIGN,
-    SWITCHBACK_PLAN,
-)
 from increment.errors import (
     MODEL_FIELD_REFUSALS,
     CodedModel,
@@ -662,26 +651,6 @@ def _require_nonblank_source_sql(kind: str, name: str, sql: str) -> None:
             source_name=name,
             route="supply a read-only SELECT or WITH query",
         )
-
-
-_SWITCHBACK_DECLARATION_REFUSALS = {
-    spec.code: spec
-    for spec in (
-        SWITCHBACK_ASSIGNMENT,
-        SWITCHBACK_COLUMNS,
-        SWITCHBACK_METRIC,
-        SWITCHBACK_MISSINGNESS,
-        SWITCHBACK_PLAN,
-    )
-}
-
-
-def _refuse_switchback_declaration(code: str, message: str, **context: object) -> NoReturn:
-    refuse(
-        _SWITCHBACK_DECLARATION_REFUSALS[code],
-        message=message,
-        **context,
-    )
 
 
 _ARTIFACT_IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_$]*$")
@@ -2003,9 +1972,11 @@ class SwitchbackColumns(_Base):
     def _distinct_roles(self) -> "SwitchbackColumns":
         values = (self.unit, self.cycle, self.period, self.step, self.group)
         if len(set(values)) != len(values):
-            _refuse_switchback_declaration(
-                "source.frame.switchback.columns",
-                "switchback role columns must be distinct",
+            from increment._switchback_refusals import SWITCHBACK_COLUMNS
+
+            refuse(
+                SWITCHBACK_COLUMNS,
+                message="switchback role columns must be distinct",
                 reason="overlapping_roles",
             )
         return self
@@ -2043,6 +2014,8 @@ class SwitchbackDeclaration(_Base):
     @classmethod
     def _refuse_contrast_references(cls, value: Any) -> Any:
         if isinstance(value, Mapping) and "contrast_references" in value:
+            from increment._switchback_refusals import SWITCHBACK_CONTRAST_REFERENCE
+
             requested = value["contrast_references"]
             if isinstance(requested, Mapping | list | tuple):
                 metrics = tuple(sorted({str(name) for name in requested}))
@@ -2059,6 +2032,8 @@ class SwitchbackDeclaration(_Base):
     @classmethod
     def _positive_cycles(cls, value: object) -> object:
         if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+            from increment._switchback_refusals import SWITCHBACK_OBSERVATION_DESIGN
+
             refuse(
                 SWITCHBACK_OBSERVATION_DESIGN,
                 field="cycles",
@@ -2075,6 +2050,8 @@ class SwitchbackDeclaration(_Base):
     @classmethod
     def _unique_complete_metrics(cls, value: tuple[str, ...]) -> tuple[str, ...]:
         if len(set(value)) != len(value):
+            from increment._switchback_refusals import SWITCHBACK_OBSERVATION_DESIGN
+
             refuse(
                 SWITCHBACK_OBSERVATION_DESIGN,
                 field="complete_event_metrics",
@@ -3662,10 +3639,17 @@ class Definitions(_Base):
         declaration = experiment.design
         if not isinstance(declaration, SwitchbackDeclaration):
             return
+        from increment._switchback_metric_admission import validate_switchback_metric_admission
+        from increment._switchback_refusals import (
+            SWITCHBACK_ASSIGNMENT,
+            SWITCHBACK_EVENT_COVERAGE,
+            SWITCHBACK_PLAN,
+        )
+
         if experiment.cluster is not None:
-            _refuse_switchback_declaration(
-                "source.frame.switchback.assignment",
-                "clustered switchback assignments are unsupported",
+            refuse(
+                SWITCHBACK_ASSIGNMENT,
+                message="clustered switchback assignments are unsupported",
                 reason="clustered_assignment",
             )
         unsupported_design_options = (
@@ -3675,9 +3659,9 @@ class Definitions(_Base):
             or bool(experiment.factors)
         )
         if unsupported_design_options:
-            _refuse_switchback_declaration(
-                "source.frame.switchback.plan",
-                "warehouse switchbacks do not support triggers, pre-periods, breakouts, or factors",
+            refuse(
+                SWITCHBACK_PLAN,
+                message="warehouse switchbacks do not support triggers, pre-periods, breakouts, or factors",
                 reason="unsupported_design_options",
             )
         metrics = tuple(

@@ -74,7 +74,6 @@ increment._evidence_dispatch -> increment.readouts._contrast_scope
 increment._evidence_refusals -> increment._assignment_refusals
 increment._evidence_refusals -> increment._evidence_types
 increment._evidence_refusals -> increment._source_types
-increment._evidence_scopes -> increment._source_types
 increment._evidence_types -> increment.errors
 increment._execute -> increment._evidence_refusals
 increment._execute -> increment._evidence_scopes
@@ -289,8 +288,6 @@ increment.estimation.confounding -> increment.declarations
 increment.estimation.confounding -> increment.kernel
 increment.estimation.confounding -> increment.kernel.contracts
 increment.estimation.confounding -> increment.result_envelope
-increment.estimation.contrast -> increment.estimation
-increment.estimation.contrast -> increment.estimation.decision_types
 increment.estimation.contrast_results -> increment._interpretation
 increment.estimation.contrast_results -> increment.kernel
 increment.estimation.contrast_results -> increment.kernel.contracts
@@ -401,7 +398,6 @@ increment.kernel.experiment -> increment.semantics.models
 increment.kernel.resolver -> increment._analysis_config
 increment.kernel.resolver -> increment._evidence_refusals
 increment.kernel.resolver -> increment._evidence_types
-increment.kernel.resolver -> increment._source_types
 increment.kernel.resolver -> increment._runnability
 increment.kernel.resolver -> increment.declarations
 increment.kernel.resolver -> increment.estimators
@@ -703,6 +699,8 @@ increment.semantics.assignment -> increment._assignment_refusals
 increment.semantics.loader -> increment._optional
 increment.semantics.loader -> increment.semantics
 increment.semantics.loader -> increment.semantics.shared
+increment.semantics.models -> increment._switchback_metric_admission
+increment.semantics.models -> increment._switchback_refusals
 increment.semantics.models -> increment.errors
 increment.semantics.models -> increment.semantics
 increment.semantics.models -> increment.semantics.design
