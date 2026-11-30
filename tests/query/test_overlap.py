@@ -18,14 +18,13 @@ import pytest
 import sqlglot
 from sqlglot import exp
 
-from increment._overlap_evidence import CELL_IDS, OverlapMomentCell
 from increment.errors import CodedError
 from increment.overlap import capture_overlap_frame
 from increment.power.overlap import prepare_overlap_scenario
 from increment.query import _artifact_float as artifact_float
 from increment.query import overlap as overlap_query
 from increment.query.overlap import bind_overlap_warehouse, capture_overlap_warehouse
-from increment.semantics.overlap import OverlapCapture, OverlapPlan
+from increment.semantics.overlap import CELL_IDS, OverlapCapture, OverlapMomentCell, OverlapPlan
 from tests._unit_boundary import backend_fixture
 
 pytestmark = pytest.mark.integration

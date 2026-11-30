@@ -11,7 +11,10 @@ import pytest
 pytest.importorskip("coeftable")
 pytest.importorskip("marimo")
 
-from increment._overlap_evidence import OverlapResidualSum, _LegacyOverlapCell
+from typing import Any
+
+from pydantic import TypeAdapter
+
 from increment.estimation.interaction_scan import evaluate_combinations, evaluate_interaction_scan
 from increment.semantics.interaction_scan import (
     CombinationCell,
@@ -25,7 +28,7 @@ from increment.semantics.interaction_scan import (
     ScanRow,
     UnavailablePair,
 )
-from increment.semantics.overlap import CellId
+from increment.semantics.overlap import CellId, OverlapEvidence
 from tests.test_interaction_scan_contract import (
     SAVE,
     declared_inventory,
@@ -40,8 +43,14 @@ _NAME = "<script>same & name</script>"
 _CELLS: tuple[CellId, ...] = ("00", "10", "01", "11")
 
 
-def _binary_cell(cell: CellId, n: int, k: int | None) -> _LegacyOverlapCell:
-    return _LegacyOverlapCell(
+def _legacy_cell(**payload: Any) -> Any:
+    annotation = OverlapEvidence.model_fields["cells"].annotation
+    assert annotation is not None
+    return TypeAdapter[Any](annotation).validate_python((payload,))[0]
+
+
+def _binary_cell(cell: CellId, n: int, k: int | None) -> Any:
+    return _legacy_cell(
         metric="save",
         cell=cell,
         n_assigned=n,
@@ -73,7 +82,7 @@ def _scan() -> InteractionScan:
                 _binary_cell(cell, 10_000, k)
                 for cell, k in zip(_CELLS, (3_100, 3_400, 3_000, 2_800), strict=True)
             ),
-            _LegacyOverlapCell(
+            _legacy_cell(
                 metric="revenue",
                 cell="00",
                 n_assigned=2,
@@ -243,7 +252,9 @@ def _rendered_fragments(packet: dict) -> list[str]:
     ]
 
 
-def _interaction_packets(scan: InteractionScan, *, neutral: bool = False, saved: bool = False):
+def _interaction_packets(
+    scan: InteractionScan, *, neutral: bool = False, saved: bool = False, whole: bool = False
+):
     from dataclasses import replace
 
     from increment.dashboard import dashboard_html
@@ -271,7 +282,8 @@ def _interaction_packets(scan: InteractionScan, *, neutral: bool = False, saved:
         interactions=scan if saved else retain_relative_rows(scan),
     )
     page = dashboard_html(experiment_for(snapshot), snapshot=snapshot)
-    return _page_payload(page)["interactions"]
+    payload = _page_payload(page)
+    return payload if whole else payload["interactions"]
 
 
 def test_same_name_buttons_open_their_own_four_cell_evidence(_scan):
@@ -425,7 +437,7 @@ def test_four_way_nondetection_does_not_claim_pairwise_interactions_stay_the_sam
                 n_pending=0,
                 n_success=successes,
                 anchor=0.0,
-                residual_sum=OverlapResidualSum(coefficient=str(successes // 8), exponent=3),
+                residual_sum={"coefficient": str(successes // 8), "exponent": 3},
                 m2=successes * (10_000 - successes) / 10_000,
             )
         )
@@ -506,3 +518,6 @@ def test_interaction_scope_states_the_cutoff_without_source_identifiers(_scan):
         assert not re.search(r"\b[0-9a-f]{32,}\b|[+-]\d\d:\d\d\b", text), text
         assert not any(identifier in text for identifier in identifiers), text
     assert f"{scope.cutoff:%Y-%m-%d %H:%M} UTC" in packets["scope"]
+    # The identifiers move to the reproduction settings rather than disappearing.
+    provenance = _text(_interaction_packets(_scan, whole=True)["provenance"])
+    assert all(identifier in provenance for identifier in identifiers), provenance

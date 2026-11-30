@@ -341,10 +341,10 @@ def _draw_vectors(rng: np.random.Generator, n: int, data: _EmpiricalCell) -> _Pi
 def _continuous_moments(
     column: NDArray[np.float64], frequency: NDArray[np.int64], n: int, metric: str
 ) -> tuple[float, OverlapResidualSum, float]:
-    state = centered_from_values(map(float, column), frequencies=map(int, frequency))
+    state = centered_from_values(map(float, column), frequencies=map(int, frequency), metric=metric)
     assert state.n == n
     try:
-        m2 = rounded_centered_ss(state)
+        m2 = rounded_centered_ss(state, metric=metric)
     except ArithmeticError:
         pass
     else:

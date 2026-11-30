@@ -39,6 +39,7 @@ from increment.evidence import (
     ComplianceSummary,
     CountEvidence,
     CountsRequest,
+    EvidenceScope,
     MethodFitAnswer,
     MethodFitRequest,
     MomentsRequest,
@@ -259,6 +260,8 @@ def _dataclass_payload(value: Any) -> dict[str, Any]:
     payload = {field.name: _plain(getattr(value, field.name)) for field in fields(value)}
     if isinstance(value, DayAxisRequest) and value.declared_dimensions is None:
         del payload["declared_dimensions"]
+    if isinstance(value, EvidenceScope) and value.interaction_facts is False:
+        del payload["interaction_facts"]
     return payload
 
 

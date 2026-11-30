@@ -5,15 +5,12 @@ import math
 import sys
 from fractions import Fraction
 from pathlib import Path
+from typing import Any
 
 import pytest
+from pydantic import TypeAdapter
 from scipy.stats import t
 
-from increment._overlap_evidence import (
-    OverlapMomentCell,
-    OverlapResidualSum,
-    _LegacyOverlapCell,
-)
 from increment.errors import CodedError
 from increment.estimation import interaction_scan as scan_estimation
 from increment.estimation.interaction_scan import evaluate_interaction_scan
@@ -42,6 +39,14 @@ from increment.semantics.overlap import (
 )
 
 _CELL_IDS: tuple[CellId, ...] = ("00", "10", "01", "11")
+
+
+def _legacy_cell(**payload):
+    annotation = OverlapEvidence.model_fields["cells"].annotation
+    assert annotation is not None
+    return TypeAdapter[Any](annotation).validate_python((payload,))[0]
+
+
 _RATES = (0.31, 0.34, 0.30, 0.28)
 _A = ("a_given_b_off", "a_given_b_on", "interaction")
 _B = ("b_given_a_off", "b_given_a_on", "interaction")
@@ -67,7 +72,7 @@ def _bernoulli_moments(n: int, successes: int) -> tuple[float | None, float | No
 
 def _binary_cells(counts, successes):
     return tuple(
-        _LegacyOverlapCell(
+        _legacy_cell(
             metric="orders",
             cell=cell,
             n_assigned=n,
@@ -86,7 +91,7 @@ def _binary_cells(counts, successes):
 
 def _mean_cells(anchors, deltas, sums_sq):
     return tuple(
-        _LegacyOverlapCell(
+        _legacy_cell(
             metric="orders",
             cell=cell,
             n_assigned=40,
@@ -365,7 +370,7 @@ def test_relative_interaction_retains_the_difference_of_large_lifts(saved_pair):
 
 def test_exact_relative_means_survive_pair_detail_serialization_and_replay(saved_pair):
     cells = tuple(
-        OverlapMomentCell(
+        _legacy_cell(
             metric="orders",
             cell=cell,
             n_assigned=40,
@@ -374,7 +379,7 @@ def test_exact_relative_means_survive_pair_detail_serialization_and_replay(saved
             n_pending=0,
             n_success=None,
             anchor=anchor,
-            residual_sum=OverlapResidualSum(coefficient="5", exponent=3),
+            residual_sum={"coefficient": "5", "exponent": 3},
             m2=40.0,
         )
         for cell, anchor in zip(_CELL_IDS, (1e16, 1e16 + 2, 1e16, 1e16 + 6), strict=True)
@@ -668,9 +673,7 @@ def test_joint_combinations_keep_the_registered_family_when_an_arm_is_empty(save
                     n_success=successes,
                     anchor=anchor,
                     residual_sum=(
-                        OverlapResidualSum(coefficient=str(residual >> shift), exponent=shift)
-                        if n
-                        else None
+                        {"coefficient": str(residual >> shift), "exponent": shift} if n else None
                     ),
                     m2=m2,
                 )

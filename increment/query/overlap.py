@@ -1271,6 +1271,7 @@ def _cell_values(
             state = centered_from_power_bins(
                 n=observed,
                 anchor=counts["anchor"],
+                metric=metric.name,
                 bins=(
                     ExactPowerBin(
                         row["exponent"],
@@ -1283,7 +1284,7 @@ def _cell_values(
                 ),
             )
             try:
-                m2 = rounded_centered_ss(state)
+                m2 = rounded_centered_ss(state, metric=metric.name)
             except ArithmeticError:
                 refuse(NUMERIC_RANGE, metric=metric.name, quantity="m2")
             anchor = float(Fraction(state.anchor_integer, 2**1074))
