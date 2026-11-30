@@ -11,7 +11,7 @@ from typing import Any, cast
 import numpy as np
 
 from increment._assignment_refusals import refuse_assignment_selection
-from increment._evidence_refusals import OPERATION_UNAVAILABLE
+from increment._evidence_refusals import refuse_operation
 from increment._fact_resolution_refusals import FACT_DECLARED_ANY
 from increment._metric_specs import MetricSpec
 from increment._source_types import EvidenceCapabilities, refuse_switchback_live_read
@@ -989,21 +989,19 @@ class SwitchbackWarehouseSource:
             raise
 
     def contrast_stats(self, metric: Any) -> Any:
-        refuse(
-            OPERATION_UNAVAILABLE,
-            constructor=type(self).__name__,
-            requested="switchback contrast statistics",
-            offered=(),
+        refuse_operation(
+            self,
+            "switchback contrast statistics",
+            (),
             route="run(experiment, reader)",
             request=metric.name,
         )
 
     def planning_baseline(self, metric: Any) -> Any:
-        refuse(
-            OPERATION_UNAVAILABLE,
-            constructor=type(self).__name__,
-            requested="switchback planning baseline",
-            offered=(),
+        refuse_operation(
+            self,
+            "switchback planning baseline",
+            (),
             route="build switchback planning evidence with from_switchback_frame",
             request=metric.name,
         )

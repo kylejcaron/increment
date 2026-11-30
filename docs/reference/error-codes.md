@@ -15460,7 +15460,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `constructor`, `offered`, `request`, `requested`, `route`
 
-**Registering modules:** `increment._evidence_refusals`, `increment.query._native_refusals`, `increment.query.switchback_source`
+**Registering modules:** `increment._evidence_refusals`, `increment.query._native_refusals`
 
 <span id="evidence.provider_unavailable"></span>
 
