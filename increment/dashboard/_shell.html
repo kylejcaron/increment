@@ -1708,6 +1708,13 @@ button.metric-select { cursor: pointer; }
   let report = data.report && typeof data.report === 'object' ? data.report : {};
   const reportDownload = createDownload($('report-download'));
 
+  function interactionNotes(notes) {
+    const shown = notes.filter(Boolean);
+    return shown.length ? [el('details', {},
+      el('summary', { text: 'Scope and interval adjustment' }),
+      ...shown.map((note) => el('p', { text: note })))] : [];
+  }
+
   function mountReportInteractions() {
     const scan = data.interactions;
     const target = $('report-interactions');
@@ -1717,19 +1724,16 @@ button.metric-select { cursor: pointer; }
     if (!scan) return;
     target.append(el('h2', { className: 'rpt-h2', text: 'Exploratory interaction comparisons' }));
     if (!options.length) {
-      target.append(el('p', { text: scan.status }));
+      target.append(el('p', { text: scan.status }), ...interactionNotes([scan.scope]));
       return;
     }
     for (const [index, option] of options.entries()) {
       const packet = own(scan.metrics, option.key);
       if (!packet) continue;
       const overviewHost = el('div', { id: 'report-interaction-overview-' + index, className: 'native-output' });
-      const notes = [scan.scope, packet.explanation].filter(Boolean);
       target.append(el('section', { className: 'interaction-evidence' },
         el('h3', { text: option.label }), el('p', { text: packet.status }), overviewHost,
-        ...(notes.length ? [el('details', {},
-          el('summary', { text: 'Scope and interval adjustment' }),
-          ...notes.map((note) => el('p', { text: note })))] : [])));
+        ...interactionNotes([scan.scope, packet.explanation])));
       mountNative(overviewHost, packet.overview || '');
       for (const button of overviewHost.querySelectorAll('button[data-inc-pair-id]')) {
         button.replaceWith(el('span', { text: button.textContent }));

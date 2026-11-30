@@ -279,3 +279,22 @@ test("Report keeps scope and adjustment notes inside one disclosure per metric",
   const disclosures = nodes.filter((node) => node.tagName === "details");
   assert.ok(disclosures.some((node) => notes.every((note) => node.textContent.includes(note))));
 });
+
+test("Report keeps the cutoff in its disclosure when no comparisons exist", () => {
+  const scope = "Fixed cutoff: 2026-01-04 12:00 UTC.";
+  const payload = {
+    title: "Search layout",
+    metrics: [{ key: "save", label: "Save rate", role: "primary" }],
+    primary: { label: "Save rate", effect: "+0.5 pp" },
+    interactions: { status: "No concurrent experiments in this window.", scope },
+    defaultPopulation: "assigned",
+    populationOptions: ["assigned"],
+    populationViews: {},
+  };
+  const dashboard = loadDashboard(template.replace("<!-- DASHBOARD_DATA -->", JSON.stringify(payload)));
+  dashboard.tabs.report.dispatch("click");
+  const nodes = descendants(dashboard.document.getElementById("report-interactions"));
+  const disclosure = nodes.find((node) => node.tagName === "details");
+  assert.ok(disclosure && disclosure.textContent.includes(scope));
+  assert.ok(nodes.some((node) => node.tagName === "p" && node.textContent.includes("No concurrent")));
+});

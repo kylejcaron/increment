@@ -227,7 +227,9 @@ def _rendered_fragments(packet: dict) -> list[str]:
     ]
 
 
-def _interaction_packets(scan: InteractionScan, *, neutral: bool = False, saved: bool = False):
+def _interaction_packets(
+    scan: InteractionScan, *, neutral: bool = False, saved: bool = False, whole: bool = False
+):
     from dataclasses import replace
 
     from increment.dashboard import dashboard_html
@@ -255,7 +257,8 @@ def _interaction_packets(scan: InteractionScan, *, neutral: bool = False, saved:
         interactions=scan if saved else retain_relative_rows(scan),
     )
     page = dashboard_html(experiment_for(snapshot), snapshot=snapshot)
-    return _page_payload(page)["interactions"]
+    payload = _page_payload(page)
+    return payload if whole else payload["interactions"]
 
 
 def test_same_name_buttons_open_their_own_four_cell_evidence(_scan):
@@ -411,3 +414,6 @@ def test_interaction_scope_states_the_cutoff_without_source_identifiers(_scan):
         assert not re.search(r"\b[0-9a-f]{32,}\b|[+-]\d\d:\d\d\b", text), text
         assert not any(identifier in text for identifier in identifiers), text
     assert f"{scope.cutoff:%Y-%m-%d %H:%M} UTC" in packets["scope"]
+    # The identifiers move to the reproduction settings rather than disappearing.
+    provenance = _text(_interaction_packets(_scan, whole=True)["provenance"])
+    assert all(identifier in provenance for identifier in identifiers), provenance
