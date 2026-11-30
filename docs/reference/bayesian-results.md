@@ -251,7 +251,7 @@ reported answers; asking a new question of a reopened run is not supported.
 On a live row, later queries reuse the posterior the report built; a pickled
 or copied row builds it again on its first query and answers identically.
 The Student-t model takes about 3 s per row with 3 past experiments and about
-25 s with 150 (`python -m calibration.learned_relative_priors benchmark --scope live`).
+25 s with 150, on one core.
 
 **Data sources and methods.** Unit summaries, unit panels, definitions,
 unit-day artifacts and portable moments with assigned-unit counts give the

@@ -1,6 +1,6 @@
 """Learned-prior relative-lift posteriors against independent references.
 
-Expected numbers come from calibration/reports/learned_relative_priors_v1.json, which
+Expected numbers come from calibration/reports/learned_relative_priors_v1.json.gz, which
 calibration/learned_relative_priors.py computes without production estimators. Each
 answer's error plus the reference's own uncertainty must stay within the query budget
 of calibration/protocols/learned_relative_priors.md.
@@ -8,6 +8,7 @@ of calibration/protocols/learned_relative_priors.md.
 
 from __future__ import annotations
 
+import gzip
 import json
 from functools import cache
 from pathlib import Path
@@ -26,7 +27,7 @@ _REPORT = (
     Path(__file__).resolve().parents[2]
     / "calibration"
     / "reports"
-    / "learned_relative_priors_v1.json"
+    / "learned_relative_priors_v1.json.gz"
 )
 _QUANTILES = ("0.01", "0.5", "0.99")
 # The symmetric fixture in units about 1.4e309 times larger, built without overflow.
@@ -41,7 +42,7 @@ def _large(value: float) -> float:
 
 @cache
 def _references() -> dict:
-    return json.loads(_REPORT.read_text())["references"]
+    return json.loads(gzip.decompress(_REPORT.read_bytes()))["references"]
 
 
 def _build(family: Family, fixture: str) -> LiftPosterior:
@@ -106,7 +107,7 @@ def _failures(family: Family, fixture: str, posterior: LiftPosterior | None = No
     return failures
 
 
-@pytest.mark.parametrize("fixture", sorted(json.loads(_REPORT.read_text())["references"]["normal"]))
+@pytest.mark.parametrize("fixture", sorted(_references()["normal"]))
 def test_normal_effects_posterior_meets_reference_budgets(fixture: str) -> None:
     assert _failures("normal", fixture) == []
 
@@ -203,3 +204,17 @@ def test_standalone_update_meets_the_frozen_references(family: Family) -> None:
         reference = record["quantiles"][key]
         error = abs(endpoint - reference["value"]) + reference["effect_uncertainty"]
         assert error <= 1e-9 + 1e-6 * abs(reference["value"])
+
+
+@pytest.mark.parametrize("se", [1500.0, 2000.0])
+def test_an_uninformative_estimate_leaves_the_normal_prior_prediction(se: float) -> None:
+    """An estimate 12,500 or more prior scales wide barely moves the prior: the posterior
+    probability stays within 1e-8 of the prior's own prediction for the new effect."""
+    history = [
+        ExperimentEffect("past-0", -0.03, 0.018),
+        ExperimentEffect("past-1", 0.04, 0.035),
+        ExperimentEffect("past-2", 0.105, 0.08),
+    ]
+    prior = fit_treatment_effect_prior(history, prior_scale=0.12)
+    updated = prior.update(ExperimentEffect("new", 0.07, se))
+    assert abs(updated.probability_above - prior.summarize().probability_above) <= 1e-8

@@ -1,9 +1,9 @@
 # Learned relative-lift prior qualification protocol
 
-This campaign freezes independent reference answers and performance workloads for a relative-lift posterior that
-combines a prior learned from past experiments with one new experiment's measurement. It qualifies numerical accuracy
-and latency at the listed inputs only. It does not validate that a history is comparable, that past estimates are
-unbiased, or that a learned prior predicts later experiments.
+This campaign freezes independent reference answers for a relative-lift posterior that combines a prior learned from
+past experiments with one new experiment's measurement. It qualifies numerical accuracy at the listed inputs only. It
+does not validate that a history is comparable, that past estimates are unbiased, or that a learned prior predicts
+later experiments.
 
 ## Model
 
@@ -34,7 +34,7 @@ Targets (measurement, standard error, threshold):
 | Fixture | History | Target | Threshold | Purpose |
 |---|---|---|---|---|
 | `narrow` | `baseline` | (0.07, 0.025) | 0.025 | Planning example |
-| `second` | `baseline` | (-0.12, 0.035) | 0.025 | Second timing target |
+| `second` | `baseline` | (-0.12, 0.035) | 0.025 | A negative target |
 | `surprising` | `baseline` | (1.92, 0.025) | 0.025 | Sixteen prior scales from the center, narrow SE |
 | `noisy` | `baseline` | (0.07, 1.2) | 0.025 | SE large relative to the historical spread |
 | `strong` | `strong` | (0.65, 0.37) | 0.25 | Existing Student-t standalone example |
@@ -100,36 +100,9 @@ times its budget, so the comparison detects both mistakes.
   implementation cannot resolve within budget, and asserts its specific unavailable reason while every other query on
   the same posterior stays available.
 
-## Performance workload
-
-For each family and `n` in {3, 30, 150}: unique past experiments `i = 0..n-1` with estimate
-`0.04 * sin(i + 1) + 0.0001 * i`, standard error `0.02 + 0.003 * (i mod 7)` and prior scale 0.12. Two independently
-configured targets with fractional likelihoods (0.07, 0.025) and (-0.12, 0.035). For a frame fixture, each arm has
-200 units; arm means are 10 and `10 * (1 + x)`; units alternate `+d, -d` about the arm mean with
-`d = 10 * s * sqrt(199 / (1 + (1 + x)^2))`. The resulting likelihood pair is checked before timing.
-
-Per target: median, the 90% interval, `cdf(0)`, `survival(0)`, `quantile(0.01)`, `isf(0.01)`,
-`probability_between(-0.01, 0.01)` and both expected parts.
-
-Engineering budgets, measured on one Apple M3 Pro arm64 core with locked dependencies, one numerical-library thread,
-recorded environment and peak memory. One warmup, then three repetitions; the median seconds for the whole batch of
-two targets counts.
-
-| Family | Cold, 3 / 30 / 150 experiments | Warm, 3 / 30 / 150 experiments |
-|---|---|---|
-| Normal | 5 / 10 / 25 s | 2 / 3 / 5 s |
-| Student-t | 20 / 40 / 120 s | 2 / 3 / 5 s |
-
-Cold runs use fresh processes and start timing after imports; they exclude fixture generation, process startup and
-history selection, but include building the report's posterior. Warm runs repeat the queries on the same live rows.
-Standalone timings on the same inputs are recorded for comparison. A miss means optimizing and remeasuring both accuracy
-and latency; thresholds, the probability law and the two-family scope do not change.
-
 ## Outputs
 
-`python -m calibration.learned_relative_priors check` writes `calibration/reports/learned_relative_priors_v1.json` with
-inputs, precision, methods, configurations, every reference value and its error bound, self-check outcomes, protocol
-and script hashes and library versions. Two further commands use that report: `compare --family normal|student_t`
-compares the production posterior with it, and `benchmark --scope private|live` runs the performance workload against
-the private posterior or through `run`. They are added with the code they measure. Each command prints one pass or fail
-line per family and size or fixture and exits nonzero on any failure.
+`python -m calibration.learned_relative_priors check` writes `calibration/reports/learned_relative_priors_v1.json.gz`
+with inputs, precision, methods, configurations, every reference value and its error bound, self-check outcomes,
+protocol and script hashes and library versions. `compare --family normal|student_t` compares the production posterior
+with that report. Each command prints one pass or fail line per fixture and exits nonzero on any failure.

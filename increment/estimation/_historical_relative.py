@@ -725,7 +725,12 @@ class _Density:
         low = min(coarse.bulk[0], fine.bulk[0]) - 1
         high = max(coarse.bulk[1], fine.bulk[1]) + 1
         self.lower, self.upper = min(float(center[0]), low), max(float(center[-1]), high)
-        edges = np.unique(np.concatenate((center, np.linspace(low, high, 17))))
+        # Edges doubling away from the bulk keep each tail panel no wider than its
+        # distance from the bulk, so its nodes resolve the predictive tail it may hold.
+        steps = 2.0 ** np.arange(64)
+        outward = np.concatenate((low - steps, high + steps))
+        outward = outward[(outward > self.lower) & (outward < self.upper)]
+        edges = np.unique(np.concatenate((center, np.linspace(low, high, 17), outward)))
         self.panels = _Panels(
             self._log_fine, edges, _EFFECT_ORDER, _EFFECT_TOLERANCES, _EFFECT_CUTOFF
         )
