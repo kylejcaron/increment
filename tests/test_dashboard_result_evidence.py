@@ -1098,6 +1098,14 @@ def test_report_only_absolute_row_states_no_tested_boundary():
     assert "Tested boundary" not in _reading_evidence(row)
 
 
+def test_report_only_row_has_no_test_boundary_text():
+    """A projected row that ran no test must not read as a boundary of +0 absolute."""
+    from increment.dashboard._format import null_text
+
+    row = {"metric": "revenue", "value_scale": "absolute", "decision_scale": "absolute"}
+    assert "+0 absolute" not in null_text(row)
+
+
 def test_dashboard_details_do_not_repeat_the_test_rows():
     """The details panel already shows the test line and boundary, so the evidence omits them."""
     from increment._readout_html import _reading_evidence

@@ -311,7 +311,9 @@ def decision_scale(row: Mapping[str, Any]) -> str:
 
 
 def null_text(row: Mapping[str, Any]) -> str:
-    """The tested null on the row's own decision scale, in the same format as the test label."""
+    """The tested null on the row's own decision scale; a row that ran no test has none."""
+    if row.get("alternative") is None:
+        return missing_html("no test recorded")
     boundary, scale = tested_boundary(row)
     if boundary is None:
         return missing_html("no null boundary reported")
