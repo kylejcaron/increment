@@ -32,7 +32,7 @@ One source execution captures facts, exposures, dimensions, triggers and extensi
 
 `SourceSnapshotEvidence` supplies an aware event-time cutoff and optional per-feed `complete_through` certifications. Missing certifications stay unknown. Trigger membership uses the trigger feed's certification; each metric's triggered outcomes use its contributing fact feeds, at that same cutoff.
 
-Percentile-winsorization snapshots, artifact publication, `prepare_dashboard` and sequential capture scope each captured fact/dimension source to enrolled units. For sources bounded by the analysis window, the lower limit is `start - (n_pre_periods + 1)` days. There is no pushed upper limit: freshness and breakout/factor/covariate lookups need later rows.
+Percentile-winsorization snapshots, artifact publication, `prepare_dashboard` and sequential capture scope each captured fact/dimension source to enrolled units. For sources bounded by the analysis window, the lower limit is the boundary-local midnight that opens the calendar preperiod (`start_day - n_pre_periods` days), as a UTC instant. There is no pushed upper limit: freshness and breakout/factor/covariate lookups need later rows.
 
 The manifest is written last. It records identity, experiment/day boundary, coverage, freshness, required `exposures` and `measure_stats` relations, metric bindings, trusted `ArtifactContext` and extensions. Every relation reference is bound to that generation and role.
 
