@@ -65,6 +65,57 @@ Applies to `ResultCell` and `AnalysisEnvelope`, including cells in a saved run.
 
 **Migration**: None. Re-export the cube from its original data.
 
+## Overlap evidence and results
+
+`OverlapEvidence` and `OverlapResult` read formats 1 and 2. Their `to_json()`
+methods preserve the object's format. New frame and warehouse captures write
+format 2; prospective draws use the same exact moments.
+The `from_json(..., expected_sha256=...)` readers require a separately saved
+SHA-256 digest. Invalid versions or mismatched digests raise
+`overlap.format.invalid`. Keep the evidence to rerun the same plan without
+rereading the source. Counts and assignment weights cannot exceed `2**53 - 1`.
+
+Format 1 retains a floating-point origin and mean offset. Format 2 retains
+the origin and an exact sum of offsets, avoiding per-cell mean rounding
+before calculating a contrast. Frame captures, warehouse captures, and
+prospective draws use these exact moments to preserve small signed effects
+and differences between adjacent representable means.
+
+Reading and writing format 1 preserves its original JSON, SHA-256 identity,
+and retained precision; it neither upgrades nor rewrites the record. To
+obtain corrected precision, recapture the original records with the original
+plan and cutoff. Relabeling an old document as format 2 cannot recover lost
+precision.
+
+Registered comparisons of three to five experiments use the same exact cell
+moments. Their in-memory results record `format=2`, and their numeric evidence
+digest binds that format and those cells. This is not a standalone saved
+combination format.
+
+For captured inputs and saved results, a matching digest shows that the
+contents match the original record. It cannot prove that the producer
+included all the data, followed its assignment rules, or described the
+launch policy accurately.
+
+### Automatic joint-assignment evidence
+
+Automatic preparation retains `JointAssignmentEvidence` at format 2 without
+requiring launch claims. Its required `metric_complete_through` field is an
+ordered sequence of `(metric_name, timestamp_or_null)` pairs in the exact
+order of `study.metrics`, with one entry per metric. Each timestamp records
+that metric's actual certified watermark, capped at the capture cutoff—not a
+claim that every metric is complete.
+
+The aggregate outcomes feed uses the oldest metric watermark, or null when
+any metric watermark is unknown; a value before the feed's lower coverage
+bound also becomes null. A lagging metric can remain pending without erasing
+a complete sibling's results. Missing outcomes in a certified-complete feed
+are different from outcomes still waiting for feed completion.
+
+This field belongs to automatic joint-assignment evidence only. The existing
+format-1 and format-2 `OverlapEvidence` and `OverlapResult` contracts above
+are unchanged. Do not add it to an old document or manufacture watermarks.
+
 ## Unit-day artifact context
 
 **Writes**: format 2

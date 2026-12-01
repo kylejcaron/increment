@@ -19,9 +19,22 @@ if TYPE_CHECKING:
     import pyarrow as pa
     from ibis.expr.types import Scalar, Table
 
+    from increment._interaction_types import InteractionHistoryCapture, InteractionHistoryRequest
     from increment.estimation.diagnostics import SRMResult
     from increment.estimation.results import LiftEstimate
+    from increment.semantics.interaction_scan import (
+        CombinationCell,
+        CombinationFeed,
+        CombinationRegistration,
+        ExperimentIdentity,
+        FocalSourceFacts,
+        InteractionCombination,
+        InteractionScanPlan,
+        StudyFeedFact,
+        _PairAssignmentSource,
+    )
     from increment.semantics.models import Breakout, Metric
+    from increment.semantics.overlap import OverlapEvidence
     from increment.sequential_state import SequentialCheckpoint
     from increment.sources import EvidenceSource, SourceOperation
 
@@ -285,6 +298,53 @@ class ExploratorySourceOperation(Protocol):
     def exploratory_source(self, *, metrics: Sequence[Metric]) -> EvidenceSource: ...
 
 
+@runtime_checkable
+class InteractionFocalFactsOperation(Protocol):
+    def interaction_focal_facts(self, plan: InteractionScanPlan) -> FocalSourceFacts | None: ...
+
+
+@runtime_checkable
+class InteractionPairFactsOperation(Protocol):
+    def interaction_pair_facts(
+        self,
+        evidence: OverlapEvidence,
+        tables: Mapping[str, tuple[str, str, str]],
+        focal: ExperimentIdentity,
+    ) -> tuple[StudyFeedFact, ...]: ...
+
+
+@runtime_checkable
+class InteractionCombinationCellsOperation(Protocol):
+    def interaction_combination_cells(
+        self,
+        catalog: str,
+        plan: InteractionScanPlan,
+        combination: InteractionCombination,
+        feed: CombinationFeed,
+        pairs: Mapping[ExperimentIdentity, _PairAssignmentSource],
+    ) -> tuple[CombinationCell, ...]: ...
+
+
+@runtime_checkable
+class InteractionCombinationRegistrationOperation(Protocol):
+    def interaction_combination_registered(
+        self, catalog: str, registration: CombinationRegistration
+    ) -> bool: ...
+
+
+@runtime_checkable
+class InteractionHistoryOperation(Protocol):
+    def _interaction_require_route(self) -> None: ...
+
+    def interaction_history(
+        self, request: InteractionHistoryRequest
+    ) -> InteractionHistoryCapture: ...
+
+    def interaction_history_focal_facts(
+        self, request: InteractionHistoryRequest
+    ) -> FocalSourceFacts | None: ...
+
+
 __all__ = [
     "BreakoutChoice",
     "ExploreKey",
@@ -295,6 +355,11 @@ __all__ = [
     "DashboardSnapshotPayload",
     "ExploratorySourceOperation",
     "ExportMomentsOperation",
+    "InteractionFocalFactsOperation",
+    "InteractionPairFactsOperation",
+    "InteractionCombinationCellsOperation",
+    "InteractionCombinationRegistrationOperation",
+    "InteractionHistoryOperation",
     "MaterializeOperation",
     "NativePanelSqlOperation",
     "SitewideEvidenceOperation",

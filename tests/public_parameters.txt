@@ -12,6 +12,7 @@ arm: Label identifying an assignment arm.
 arm_order: Ordered assignment arms associated with a fitted adjustment.
 audience: Amount of detail to include when rendering result qualifications.
 as_of: Look or time at which to evaluate results.
+archives: Original saved assignment configurations and their validity periods.
 assignment: Declared assignment schedule.
 schedule: Independent assignment log, roster and cycle count for switchback observations.
 assignment_counts: Counts by arm used to check allocation.
@@ -28,6 +29,8 @@ cluster: Column identifying randomization clusters.
 cluster_weight: Weighting choice for cluster-level analysis.
 coherence: Whether a readout requests one pinned source snapshot.
 columns: Column names or mappings requested from a source.
+combination_registration: Joint experiment comparisons and outcomes registered before entry.
+combinations: Explicit experiment-name sets to compare, with the experiment of interest first.
 completed_windows_only: Whether to include only completed windows.
 completion_policy: Whether to apply the as-of completion rule.
 con: Warehouse backend connection.
@@ -36,6 +39,7 @@ contrast_references: Per-metric switchback contrast reference values.
 control: Label identifying the control arm.
 cost_per_treated: Cost assigned to each treated unit.
 counts: Observed counts by arm.
+covered_from: Earliest timestamp covered by these records.
 covariate: Pre-exposure covariate column or covariate definition.
 covariate_missing: Policy for missing covariate values.
 credible_level: Posterior probability level for allocation bands.
@@ -64,6 +68,7 @@ encouragement_uptake: Uptake declaration for an encouragement study.
 envelope: Declared design envelope for planning.
 estimands: Requested causal estimands.
 estimate: One estimate row to evaluate.
+eligibility: Records of who qualified and when, before assignment.
 estimates: Previously computed estimate rows.
 expected: Expected counts or values used for comparison.
 expected_allocation: Expected assignment share for each arm.
@@ -82,6 +87,7 @@ freeze: Metrics to stop monitoring at the current checkpoint.
 grain: Unit at which observations or counts are represented; View derives it from its view when omitted.
 group: Column containing arm labels.
 horizon_metrics: Metrics defined at the analysis horizon.
+history: Shared assignment records used for overlap comparisons.
 identification: Randomized design used for switchback identification.
 include_evaluation_population: Whether to report the evaluation population.
 inference: Inference procedure or declared inference assumptions.
@@ -109,6 +115,7 @@ population: Population to which the analysis applies.
 posterior_queries: Immutable recorded posterior query values and query-specific refusal contexts.
 pre_assignment_forecasts: Frozen period forecasts and timestamps for switchback adjustment.
 previous: Prior sequential checkpoint.
+roles: Map standard record fields to warehouse column names.
 run_id: Immutable identifier for one execution of an analysis.
 primary_key: Columns uniquely identifying relation rows.
 prior: Prior distribution or prior parameter values.
@@ -145,6 +152,7 @@ step: Column identifying steps within a switchback period.
 store: Policy for materializing warehouse reductions.
 study_id: Stable identifier for the study.
 summary: Per-arm summary statistics.
+table: Native source table to read or identify.
 target: Policy, population, layer, or standalone experiment to evaluate.
 withheld: Arm-specific adjustment evidence omitted with its refusal.
 target_power: Desired probability of detecting the target effect.
@@ -180,9 +188,39 @@ kwargs: Named builder arguments forwarded to the builder for the selected frame 
 shape: Unit-summary or unit-panel layout selected from a frame.
 estimator_id: Registered estimator whose declaration is checked.
 views: Declared experiment views selected for one shared execution.
-capture: Sequential checkpoint captured before a run reads its views.
+capture: Sequential checkpoint or declared source versions and coverage.
 execution_context: Open shared evidence capture that a run reuses instead of reading its source again.
 experiment: Experiment declaration to execute.
 config: Configuration for dashboard display or experiment assignment.
 view: Dashboard Explore view to load from a prepared snapshot.
 holdout_key: Name of the holdout to evaluate.
+a_config/b_config: Original archived allocation rules for experiment A or B.
+a_target/b_target: Allocator target keys for the two assignments.
+a_experiment/b_experiment: Focal experiment keys for the two assignments.
+a_off/b_off: Archived control arm labels for the two assignments.
+a_on/b_on: Archived treatment arm labels for the two assignments.
+unit_namespace: Identity space shared by the roster, decisions, deliveries and outcomes.
+population_id: Name of the target population registered for both experiments.
+eligibility_rule_sha256: Digest of the registered rules defining eligibility.
+enrollment_rule_sha256: Digest of the registered rules defining enrollment.
+serving_barrier_id: Name of the rule preventing delivery before the common start.
+registered_at: Time the plan was fixed before anyone could enter.
+entry_open: First instant at which a unit can enter either experiment.
+start/end: Inclusive start and exclusive end of the common outcome window.
+claims: Registered metric and comparison pairs used for decisions.
+decided_at: Timestamp of the persisted first allocation decision.
+decision: Persisted allocator decision to validate and normalize.
+roster: Feed identifying entrants and when both eligibility rules were checked.
+decisions: Feed containing all required allocation attempts, including declines.
+deliveries: Feed containing actual delivery events and their recorded times.
+outcomes: Feed containing one outcome per unit and registered metric.
+evidence: Validated bounded cell summaries for the registered overlap design.
+n_target: Planned number of units randomized in both experiments.
+cell_outcomes: Prespecified joint outcome vectors for each assignment cell.
+replications: Number of independent draws to use in the simulation.
+inventory: Published list of experiments fixed before collecting outcomes.
+observed_inventory: Source's record of which experiments were covered at the cutoff.
+focal: The experiment whose effect is compared.
+cutoff: The scheduled instant at which the evidence is read.
+evidence_by_study: Original bounded pair results keyed by their study identifiers.
+interactions: Verified interaction comparisons displayed alongside the captured readout.

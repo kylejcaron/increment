@@ -56,6 +56,153 @@ a local allocation configuration. Its `AllocationEvaluator` returns a
 and omit the unit ID. See the [examples and deployment guide](guides/assign-experiments.md)
 and the [exact configuration and record fields](reference/assignment-protocol-v1.md).
 
+## Overlapping experiments
+
+Use [`increment.overlap`](guides/overlapping-experiments.md) to explore effects
+across configured experiments, or to analyze a separately registered launch
+question. Automatic reports derive outcomes from existing definitions and raw
+facts; manual captures retain their original plans and archives.
+
+### Interaction discovery
+
+For a configured experiment and its ordinary definitions reader:
+
+- `InteractionTable(table, covered_from, roles={})` identifies one native
+  `(catalog, schema, table)`, its earliest coverage, and optional column renames.
+- `InteractionHistory(source_id, unit_namespace, eligibility, decisions,
+  deliveries, archives)` maps the four original history tables once.
+- `prepare_interactions(experiment, reader, *, history, cutoff,
+  combinations=())` prepares a dashboard attachment. Pass it as `interactions=`
+  to `increment.dashboard.prepare_dashboard`.
+
+Build the reader with
+`from_definitions(..., source_snapshot_evidence=SourceSnapshotEvidence(cutoff, watermarks))`;
+import `SourceSnapshotEvidence` from `increment.artifacts`. Coverage keys and a
+[complete runnable example](reference/overlap-warehouse.md#prepare-reports-from-shared-history)
+show how to reuse one mapping for four focal dashboards. `combinations` is a
+tuple of explicitly chosen, ordered tuples of three to five configured
+experiment names, with the focal experiment first. It is not an all-subset
+search. No caller-built pair claims, launch plans, outcomes, or publication
+manifests are needed.
+
+This route supports native, local, file-backed DuckDB opened read-only,
+independent binary assignment, a fixed date, and compatible ordinary mean
+or conversion recipes. It leaves the reader open. Choose the configured
+family without inspecting analyzed outcomes; see
+[adjustment and limitations](reference/dashboard-output.md#interaction-family-and-intervals).
+
+::: increment.overlap.InteractionTable
+
+::: increment.overlap.InteractionHistory
+
+::: increment.overlap.prepare_interactions
+
+### Replay a manually archived scan
+
+Use the following calls when you already have registered pair plans and
+published archive receipts. They remain a separate manual route:
+
+1. Identify each archived assignment revision with `ExperimentIdentity`.
+   Describe its active dates, unit, arms, and assignment archive in an
+   `InventoryEntry`. Use `FocalStudy` to specify the focal entry and the
+   common eligibility and enrollment rules.
+2. Call `freeze_interaction_scan` with the source's outcome-free
+   `InteractionInventory`, the focal study, the `OverlapMetric` definitions,
+   the window, cutoff, and family error budget. Set each metric's
+   `definition_sha256` with `interaction_metric_sha256` on its metric
+   declaration from `increment.load_definitions`.
+   If the saved metric says higher or lower is better, use the corresponding
+   `OverlapMetric.better`. For a neutral metric the dashboard shows direction
+   without judging it. Save the plan ID before inspecting outcomes.
+   Changing the metric list creates a different family; it does not rerun
+   the same test. To show fewer metrics, filter what the dashboard displays
+   without rebuilding the scan.
+3. At the fixed cutoff, call `capture_interaction_scan` with the frozen plan,
+   the independent `ObservedInventory` from the same source (or `None` when
+   not captured), and `evidence_by_study`, a mapping from study ID to original
+   `OverlapEvidence`. Use `capture_overlap_warehouse` on the original four
+   tables, or restore the evidence with
+   `OverlapEvidence.from_json(payload, expected_sha256=...)`. Missing pair
+   inputs remain visible as unavailable.
+   Current pair evidence requires the original registered pair plan, including
+   its primary claim. Do not write a claim after the fact to make an archive
+   usable. Leave a pair unavailable if that original record is missing.
+4. Publish the original inputs in one immutable DuckDB file. Before
+   checkpointing, add one native row to `main.increment_interaction_generation`
+   with `version = 1` and a `generation_id` unique to that publication.
+   Publish a separate `SourceGenerationManifest` from the archive owner's
+   input mapping: the inventory source ID, generation ID, file SHA-256,
+   cutoff, frozen `plan.plan_id` and focal `experiment.hash()`.
+   Record the archive owner's `observed_inventory.roster_sha256` as
+   `observed_inventory_sha256`. This includes the entries and their coverage,
+   not their display names. The hash checks what was published; it does not
+   prove the source recorded every experiment. For an older manifest, publish
+   that hash from the original archive or pass `observed_inventory=None`
+   and report coverage as unknown.
+   Use `interaction_duckdb_fact` on each qualified focal table for
+   `focal_assignments`, `focal_exposures` if exposures use a separate table,
+   and the `(metric name, SourceFact)` entries in `focal_outcomes`. Record each
+   original pair input as a `StudyFeedFact`:
+   study ID, role, and a `SourceFact` with the qualified coordinate and the
+   digest in the receipt's `duckdb-rows-v1:` feed version.
+5. Open that DuckDB file read-only and build the focal experiment and reader
+   with `increment.from_definitions`. Construct
+   `InteractionDuckDBSource(experiment, reader, manifest)` from the published
+   manifest, not a new map inferred from an arbitrary pair receipt.
+   Call `bind_interaction_scan(capture, source=source)` to verify the inputs
+   and evaluate the scan once. Pass its return value as `interactions=`
+   to `increment.dashboard.prepare_dashboard`.
+   Use `increment.dashboard.dashboard_html(experiment, snapshot=snapshot)`
+   to save the prepared dashboard without an open connection.
+
+Use `analyze_interaction_scan(capture)` for standalone exploratory inference
+without dashboard binding. It assumes the family was fixed before inspecting
+outcomes and cannot independently verify inventory completeness. It does not
+return the verified attachment required by `prepare_dashboard`. For new
+configured reports, use `prepare_interactions` above instead.
+
+#### Register comparisons of three to five experiments
+
+For the manual archive route, use `InteractionCombination` to list two to four
+other binary experiments in the order you want to show them. The dashboard
+experiment is implicit and comes first; the last experiment is the one varied
+in **Change in interaction**.
+Publish a `CombinationRegistration` before entry with these sets, the scan's
+`scope` and `metrics`, and `registered_at`. Pass it as
+`combination_registration=` to `freeze_interaction_scan`.
+
+Put the registration's `registration_id` in the observed inventory as
+`combination_registration_sha256` and in the sealed file's native
+`main.increment_interaction_combination_registration` table alongside the
+original `registered_at` timestamp. Without both receipts the dashboard can
+show estimates, but not adjusted intervals or detections.
+
+In `SourceGenerationManifest.combination_feeds`, publish one `CombinationFeed`
+per set with the same ordered candidates and two native table fingerprints:
+
+- `roster`: `unit_id` and a string `assignment` of zeroes and ones in the
+  registered order, one row per jointly eligible assigned unit.
+- `outcomes`: `unit_id`, `metric`, `definition_sha256`, nullable floating-point
+  `value`, and nullable `finalized_at`. Use UTC timezone-aware microsecond
+  timestamps. A finalized zero is an outcome; an absent row is missing and
+  an unfinalized row is pending.
+
+Publish each joint roster from the original assignments at common entry. Each
+unit and its two relevant assignment flags must match the original
+focal–candidate evidence for **every** candidate in the set. The joint roster
+may be smaller than a pair's roster, but cannot include unrelated accounts
+or switch their groups. If original pair evidence is missing, omit the joint
+feed; its scheduled comparisons stay visible but unavailable. These checks
+do not prove that the assignments were independent or that the roster is
+complete.
+
+The bound scan's `combination_evidence_sha256` identifies the selected joint
+inputs and registration status, including when no joint feeds were supplied.
+It is separate from the focal receipt. `analyze_interaction_scan` without a
+sealed source shows the registered joint rows as unavailable. Automatic
+preparation instead derives explicit joint cells from the shared original
+history; see the [worked setup](reference/overlap-warehouse.md#complete-synthetic-example).
+
 ## Compatibility policy
 
 This policy defines the compatibility promise beginning with release 1.0.0. It
@@ -82,6 +229,8 @@ namespace:
   presentation and synthetic data;
 - `increment.errors` for errors and warnings callers catch;
 - `increment.assignment` for optional deterministic assignment and holdout records;
+- `increment.overlap` and `increment.query.overlap` for the registered
+  two-experiment workflow, interaction discovery, and verified DuckDB inputs;
 - `increment.query` for `build_panel_for_metric`, `panel_sql`, and `summary_sql`.
   Each operates on an `(experiment, reader)` pair; SQL previews preserve
   their optional-breakout defaults and use adopted SQL as the summary fallback.
@@ -163,6 +312,11 @@ values.
 
 ### Current changes
 
+- Configured interaction reports can be prepared from shared original history
+  with `prepare_interactions`; registered archive and launch tools remain
+  separate. See the [combined repair notes](reference/release-history.md#interaction-preparation-and-related-corrections).
+- Interaction tables use the selected dashboard palette in Explore and Report,
+  including readable row backgrounds and text in dark mode.
 - Warehouse definitions can declare a switchback experiment:
   `design: {mechanism: switchback, ...}` names the roster, assignment log and
   observations relations, and `from_definitions` with `run` reports the
@@ -2033,6 +2187,10 @@ shapes, and statistical disclosures.
 accepted by `load_explore` and `render_explore`.
 
 ::: increment.dashboard.prepare_dashboard
+
+The optional keyword `interactions=` accepts the verified result of
+`increment.overlap.prepare_interactions` or `increment.overlap.bind_interaction_scan`.
+Omit it to prepare the usual single-experiment dashboard without checking overlap.
 
 ::: increment.dashboard.render_dashboard
 

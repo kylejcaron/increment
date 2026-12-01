@@ -404,6 +404,8 @@ increment.kernel.resolver -> increment.estimators
 increment.kernel.resolver -> increment.estimators.registry
 increment.kernel.resolver -> increment.semantics
 increment.kernel.resolver -> increment.semantics.models
+increment.overlap -> increment.query
+increment.overlap -> increment.query.overlap
 increment.plan -> increment._analysis_config
 increment.plan -> increment.decision
 increment.plan -> increment.estimation
@@ -489,7 +491,7 @@ increment.query.cuped -> increment.query
 increment.query.cuped -> increment.query._cuped_cells
 increment.query.cuped -> increment.query._cuped_qr
 increment.query.fact_resolution -> increment.query
-increment.query.fact_resolution -> increment.query.builders
+increment.query.fact_resolution -> increment.query._timestamps
 increment.query.fact_resolution -> increment.query.dims
 increment.query.ledger -> increment._assignment_ledger_contract
 increment.query.native_source -> increment._analysis_config
@@ -510,7 +512,9 @@ increment.query.native_source -> increment.query
 increment.query.native_source -> increment.query._cuped_cells
 increment.query.native_source -> increment.query.builders
 increment.query.native_source -> increment.query.cuped
+increment.query.native_source -> increment.query.interaction_history
 increment.query.native_source -> increment.query.ledger
+increment.query.native_source -> increment.query.overlap
 increment.query.native_source -> increment.semantics
 increment.query.native_source -> increment.semantics.design
 increment.query.native_source -> increment.semantics.models
@@ -523,8 +527,8 @@ increment.query.sequential_capture -> increment.query
 increment.query.sequential_capture -> increment.query.artifact_publish
 increment.query.sequential_capture -> increment.sequential_source
 increment.query.session -> increment.query
+increment.query.session -> increment.query._timestamps
 increment.query.session -> increment.query.artifact_contract
-increment.query.session -> increment.query.builders
 increment.query.session -> increment.query.fact_resolution
 increment.query.source -> increment._analysis_config
 increment.query.source -> increment._evidence_refusals
