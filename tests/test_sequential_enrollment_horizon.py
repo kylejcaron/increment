@@ -196,4 +196,45 @@ def test_native_triggered_counts_follow_the_trigger_horizon():
         connection.disconnect()
 
 
+def _adopted_artifact_snapshot(connection, defs, design):
+    """Publish the native fixture as an artifact, adopt it, and capture it at the horizon."""
+    from increment import from_unit_day_artifact
+    from increment.artifacts import publish_unit_day_artifact
+    from increment.query.artifact_publish import artifact_context
+    from increment.query.session import WarehouseArtifactStore
+    from tests.analysis_factory import make_binding
+
+    analysis = make_binding(connection, defs, experiment=defs.experiments[0], design=design)
+    context = artifact_context(defs, defs.experiments[0], "error")
+    store = WarehouseArtifactStore(connection, schema_name="artifacts")
+    reference = publish_unit_day_artifact(*analysis, store=store)
+    adopted_experiment, adopted = from_unit_day_artifact(store, reference, expected_context=context)
+    with adopted:
+        return workflows.capture_sequential(
+            adopted_experiment, adopted, finalized=True, as_of=date(2025, 1, 16)
+        )
+
+
+def test_artifact_arm_with_no_horizon_enrollment_stays_at_zero():
+    """An arm with no unit enrolled by the horizon is reported at zero, not dropped."""
+    import pandas as pd
+
+    from tests.test_sequential_public_sources import _native_inputs
+
+    connection, defs, design = _native_inputs("bernoulli")
+    try:
+        enrolled = connection.table("enrolled").execute()
+        is_treatment = enrolled["group_id"] == "treatment"
+        enrolled.loc[is_treatment, "ts"] = pd.Timestamp("2025-01-17", tz="UTC")
+        connection.create_table("enrolled", enrolled, overwrite=True)
+        horizon_end = pd.Timestamp("2025-01-16 23:59:59", tz="UTC")
+        expected_control = int(
+            ((enrolled["group_id"] == "control") & (enrolled["ts"] <= horizon_end)).sum()
+        )
+        snapshot = _adopted_artifact_snapshot(connection, defs, design)
+        assert snapshot.assignment_counts == {"control": expected_control, "treatment": 0}
+    finally:
+        connection.disconnect()
+
+
 pytestmark = pytest.mark.integration
