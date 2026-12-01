@@ -3468,4 +3468,40 @@ def test_publish_preserves_nanosecond_exposure_window_boundaries(tmp_path: Path)
         native_resolver.close()
 
 
+@pytest.mark.slow
+def test_local_start_day_spellings_agree_on_both_routes(tmp_path: Path) -> None:
+    """At UTC+12, date-only and late-clock starts on one local day publish identically.
+
+    Jan 16 23:30 at UTC+12 denotes local day Jan 16, so it must bind the same
+    calendar window as Jan 16 00:00. Native and adopted daily rows and lifts must agree
+    across both spellings.
+    """
+    evidence = {}
+    for label, start in {"date": "2025-01-16", "late_clock": "2025-01-16T23:30:00"}.items():
+        definitions = _windowed_definitions(
+            tmp_path,
+            start=start,
+            end="2025-02-10T00:00:00",
+            observation_end="2025-03-15T00:00:00",
+            day_boundary="UTC+12:00",
+            name=label,
+        )
+        _connection, native, context, store = _native(definitions=definitions)
+        native_experiment, native_resolver = native
+        reference = publish_unit_day_artifact(native_experiment, native_resolver, store)
+        adopted = from_unit_day_artifact(store, reference, expected_context=context)
+        try:
+            evidence[label] = _route_evidence(native, adopted, store, reference, context)
+        finally:
+            adopted[1].close()
+            native_resolver.close()
+    for label, routes in evidence.items():
+        _assert_rows_equal(routes["native_rows"], routes["adopted_rows"])
+        assert routes["adopted_lift"] == pytest.approx(routes["native_lift"], rel=1e-9), label
+    _assert_rows_equal(evidence["date"]["native_rows"], evidence["late_clock"]["native_rows"])
+    assert evidence["late_clock"]["native_lift"] == pytest.approx(
+        evidence["date"]["native_lift"], rel=1e-9
+    )
+
+
 pytestmark = pytest.mark.integration
