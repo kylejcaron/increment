@@ -246,6 +246,14 @@ def test_explicit_unadjusted_named_like_a_plugin_stays_crude_itt():
     assert_crude(crude_row())
 
 
+def test_explicit_unadjusted_named_like_a_plugin_is_not_the_observational_signal():
+    from increment._analysis_config import _roles_from_methods
+
+    decision, sensitivity = _roles_from_methods((Method.unadjusted(name="iptw"), Method.cuped()))
+    assert decision.name == "iptw"
+    assert [m.name for m in sensitivity] == ["cuped"]
+
+
 @pytest.mark.parametrize("decision_name", [None, "unadjusted"])
 def test_declared_and_call_time_methods_match_explicit_secondary_decision(decision_name):
 

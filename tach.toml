@@ -568,7 +568,7 @@ depends_on = [
 [[modules]]
 path = "increment._analysis_config"
 layer = "core"
-depends_on = ["increment.estimation.decision_types", "increment.semantics", "increment.errors", "increment.sequential_state", "increment.estimation.priors", "increment.estimation.engine", "increment.estimation.cuped.scalar", "increment.estimation.adjust"]
+depends_on = ["increment.estimation.decision_types", "increment.semantics", "increment.errors", "increment.sequential_state", "increment.estimation.priors", "increment.estimation.engine", "increment.estimation.cuped.scalar"]
 
 [[modules]]
 path = "increment._moment_plan"

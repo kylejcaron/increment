@@ -47,15 +47,12 @@ from increment._literals import Alternative, PreferredDirection
 from increment._literals import ConversionInference as ConversionInference
 from increment._moment_plan import CORE_SLOTS, OPTIONAL_SLOTS, X_ROLE_VARIABLES
 from increment.declarations import (
-    ADJUSTMENTS,
-    Method,
-)
-from increment.declarations import (
     VARIANCE_REDUCTION as VARIANCE_REDUCTION,
 )
 from increment.declarations import (
     CovariateArg as CovariateArg,
 )
+from increment.declarations import Method
 from increment.declarations import (
     _as_covariate as _as_covariate,
 )
@@ -757,7 +754,7 @@ def _validate_conversion_inference(
             continue
         if metric.type not in ("conversion", "retention"):
             refuse_finite_sample_metric_type(metric.type, metric=metric.name)
-        if any(method.name in ADJUSTMENTS for method in explicit):
+        if any(method.is_observational for method in explicit):
             refuse_finite_sample_unavailable(
                 metric.name,
                 "the method is an observational adjustment, which fits propensity or "

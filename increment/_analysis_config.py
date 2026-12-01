@@ -430,11 +430,9 @@ def _roles_from_methods(
     _validate_unique_method_names(methods, caller="methods")
     if not methods:
         return _DEFAULT_DECISION_METHOD, ()
-    from increment.estimation.adjust import ADJUSTMENTS
-
     prefer = (
         (lambda method: not _is_unadjusted_method(method))
-        if any(method.name in ADJUSTMENTS for method in methods)
+        if any(method.is_observational for method in methods)
         else _is_unadjusted_method
     )
     roles = resolve_method_roles(methods, prefer=prefer)
