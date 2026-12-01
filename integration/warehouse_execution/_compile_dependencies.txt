@@ -1,4 +1,4 @@
-# Traced on commit: 13c85b18944deb89b6d0a9729447c00f4870448b
+# Traced on commit: dc131db8b9d96c92df1362a4086f4c2c9def8700
 increment
 increment._analysis_config
 increment._artifact_identity
@@ -18,7 +18,6 @@ increment._evidence_scopes
 increment._evidence_types
 increment._execute
 increment._exploratory
-increment._fact_resolution_refusals
 increment._finite_sample_refusals
 increment._frame_moments
 increment._frame_panel
@@ -52,8 +51,6 @@ increment._source_sequential
 increment._source_types
 increment._source_workflows
 increment._study
-increment._switchback_metric_admission
-increment._switchback_refusals
 increment._trigger_integrity
 increment._unit_cycle
 increment._warehouse_namespace
@@ -176,7 +173,6 @@ increment.query._native_materialization
 increment.query._native_refusals
 increment.query._native_triggered
 increment.query._nonfinite
-increment.query._relation_resolver
 increment.query._summary_sql
 increment.query._workflows
 increment.query.artifact_contract
