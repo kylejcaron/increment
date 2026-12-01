@@ -514,7 +514,14 @@ def test_scalar_definition_covariate_applies_missing_policy(tmp_path, missing):
     assert warning.code == "frame.validation.metric_covariate_missing_imputed"
     assert warning.context["n_missing"] == 1
 
-    native_row = view_readout(experiment, resolver)[0]
+    with pytest.warns() as native_warnings:
+        native_row = view_readout(experiment, resolver)[0]
+    native_warning = next(
+        cast(IncrementWarning, record.message)
+        for record in native_warnings
+        if getattr(record.message, "code", None) == warning.code
+    )
+    assert native_warning.context == warning.context
     oracle_row = view_readout(*oracle)[0]
     assert isinstance(native_row, LiftEstimate)
     assert isinstance(oracle_row, LiftEstimate)

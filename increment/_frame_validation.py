@@ -317,6 +317,32 @@ _register_warning(
     ),
 )
 
+
+def warn_covariate_filled(
+    rows: Sequence[Mapping[str, Any]], *, metric: str, covariate: str, missing: str
+) -> None:
+    """Warn about filled covariate values from per-arm ``group_id``/``n_missing``/
+    ``n_units`` rows, as the dataframe loaders do; an all-missing mean fill is refused
+    elsewhere."""
+    n_missing_by_arm = {str(row["group_id"]): int(row["n_missing"] or 0) for row in rows}
+    n_units_by_arm = {str(row["group_id"]): int(row["n_units"]) for row in rows}
+    n_missing = sum(n_missing_by_arm.values())
+    if not n_missing or (missing == "impute" and n_missing == sum(n_units_by_arm.values())):
+        return
+    warn(
+        _WARNINGS["frame.validation.metric_covariate_missing_imputed"],
+        skip_file_prefixes=PACKAGE_FRAMES,
+        context={
+            "name": metric,
+            "covariate": covariate,
+            "n_missing": n_missing,
+            "n_missing_by_arm": n_missing_by_arm,
+            "n_units_by_arm": n_units_by_arm,
+            "filled": "the pooled mean of the observed values" if missing == "impute" else "zero",
+        },
+    )
+
+
 _register_warning(
     "analysis.cuped.covariate_unused",
     IncrementWarning,

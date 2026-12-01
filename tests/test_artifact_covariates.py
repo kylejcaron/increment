@@ -415,16 +415,28 @@ def test_artifact_scalar_missing_policy_matches_native_and_frame(tmp_path, missi
                     assert row.failure_code == "frame.validation.metric_covariate_column"
             return
 
-        with pytest.warns(IncrementWarning):
+        with pytest.warns(IncrementWarning) as frame_warnings:
             frame_experiment, frame_resolver = make_frame()
+        code = "frame.validation.metric_covariate_missing_imputed"
+        (expected_context,) = [
+            record.message.context
+            for record in frame_warnings
+            if isinstance(record.message, IncrementWarning) and record.message.code == code
+        ]
         with cast(Any, native_resolver), frame_resolver:
             (expected,) = view_readout(frame_experiment, frame_resolver)
             assert isinstance(expected, LiftEstimate)
-            for result in (
-                view_readout(native_experiment, native_resolver),
-                view_readout(artifact_experiment, artifact_resolver),
+            for experiment, resolver in (
+                (native_experiment, native_resolver),
+                (artifact_experiment, artifact_resolver),
             ):
-                (actual,) = result
+                with pytest.warns() as caught:
+                    (actual,) = view_readout(experiment, resolver)
+                assert [
+                    record.message.context
+                    for record in caught
+                    if isinstance(record.message, IncrementWarning) and record.message.code == code
+                ] == [expected_context]
                 assert isinstance(actual, LiftEstimate)
                 assert actual.require_lift().value == pytest.approx(
                     expected.require_lift().value, rel=1e-10

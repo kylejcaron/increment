@@ -228,9 +228,10 @@ rejects missing values. Such a refusal makes only that method's cell unavailable
 with `frame.validation.metric_covariate_column`; it does not impute that input
 or prevent sibling methods and metrics from returning. An all-missing
 `missing="impute"` input similarly yields
-`frame.validation.metric_covariate_impute_all_null`. These codes and cell-local
-semantics apply to frame, definitions, and artifact readouts in either method
-role. A requested column that does not exist is instead a request incompatibility
+`frame.validation.metric_covariate_impute_all_null`. These codes, the fill
+warning and the cell-local semantics apply to frame, definitions, and artifact
+readouts in either method role.
+A requested column that does not exist is instead a request incompatibility
 and is rejected before evidence acquisition.
 
 The adjustment subtracts the fitted coefficient times the filled covariate's

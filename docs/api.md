@@ -163,6 +163,12 @@ values.
 
 ### Current changes
 
+- Warehouse definitions and published unit-day artifacts now warn when a
+  scalar CUPED covariate with `missing="impute"` or `missing="zero"` has
+  missing values, as dataframes already did. The warning
+  (`frame.validation.metric_covariate_missing_imputed`) reports the missing
+  count in each arm. Estimates are unchanged.
+
 - DuckDB accumulates daily ratio statistics more accurately. A sparse day
   with valid data can now report an interval instead of refusing because
   of rounding. Invalid statistics and days without a usable denominator
