@@ -3504,4 +3504,66 @@ def test_local_start_day_spellings_agree_on_both_routes(tmp_path: Path) -> None:
     )
 
 
+@pytest.mark.slow
+def test_artifact_completed_scalar_censors_each_metric_on_its_own_feed(example_definitions):
+    import pyarrow as pa
+
+    from increment.artifacts import artifact_context
+    from increment.query.session import WarehouseArtifactStore
+    from tests.test_native_view_operations import (
+        _SCALAR_DAY0,
+        _assert_scalar_arms,
+        _completed_scalar_rows,
+        _scalar_arms,
+        _with_scalar_metrics,
+    )
+
+    _with_scalar_metrics(example_definitions)
+    con = ibis.duckdb.connect()
+    con.raw_sql("CREATE SCHEMA IF NOT EXISTS analytics")
+    con.raw_sql("CREATE SCHEMA IF NOT EXISTS artifacts")
+    con.create_table(
+        "event_log", obj=pa.Table.from_pylist(_completed_scalar_rows()), database="analytics"
+    )
+    experiment, resolver = from_definitions(
+        example_definitions, con, experiment_name="pricing_tier_test"
+    )
+    context = artifact_context(experiment, resolver)
+    store = WarehouseArtifactStore(con, schema_name="artifacts")
+    reference = publish_unit_day_artifact(experiment, resolver, store)
+    cast(Any, resolver).close()
+    adopted_experiment, adopted_resolver = from_unit_day_artifact(
+        store, reference, expected_context=context
+    )
+    try:
+        by_name = {m.name: m for m in metrics(adopted_experiment, adopted_resolver)}
+        purchase, sibling = by_name["purchase_3d"], by_name["session_3d"]
+        day6 = (_SCALAR_DAY0 + timedelta(days=6)).date()
+        source = bound_source(adopted_resolver)
+
+        batch = source.day_source(metrics=(purchase, sibling))
+        batched_completed = _scalar_arms(
+            _moments(batch, purchase, grain="asof", completed_windows_only=True), day6
+        )
+        batched_partial = _scalar_arms(_moments(batch, purchase, grain="asof"), day6)
+        batched_sibling = _scalar_arms(
+            _moments(batch, sibling, grain="asof", completed_windows_only=True), day6
+        )
+        solo = source.day_source(metrics=(purchase,))
+        solo_partial = _scalar_arms(_moments(solo, purchase, grain="asof"), day6)
+        solo_completed = _scalar_arms(
+            _moments(solo, purchase, grain="asof", completed_windows_only=True), day6
+        )
+
+        completed = {"control": (6, 2 / 6), "treatment": (6, 4 / 6)}
+        partial = {"control": (12, 3 / 12), "treatment": (12, 9 / 12)}
+        _assert_scalar_arms(batched_completed, completed)
+        _assert_scalar_arms(solo_completed, completed)
+        _assert_scalar_arms(batched_partial, partial)
+        _assert_scalar_arms(solo_partial, partial)
+        _assert_scalar_arms(batched_sibling, {"control": (12, 1.0), "treatment": (12, 1.0)})
+    finally:
+        adopted_resolver.close()
+
+
 pytestmark = pytest.mark.integration

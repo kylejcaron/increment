@@ -461,11 +461,16 @@ def _with_scalar_metrics(definitions: Path) -> None:
 
 
 def _scalar_arms(rows: Any, day: date) -> dict[str, tuple[int, float]]:
-    """(n, mean) per arm on ``day`` from centered-moment rows."""
+    """(n, mean) per arm as of ``day``: each arm's latest row on or before it."""
+    latest: dict[str, tuple[date, Any]] = {}
+    for row in rows:
+        ds = row["ds"].date() if isinstance(row["ds"], datetime) else row["ds"]
+        group = row["group_id"]
+        if ds <= day and (group not in latest or ds > latest[group][0]):
+            latest[group] = (ds, row)
     return {
-        row["group_id"]: (row["n"], (row["n"] * row["ref_y"] + row["cy1"]) / row["n"])
-        for row in rows
-        if row["ds"] == day
+        group: (row["n"], (row["n"] * row["ref_y"] + row["cy1"]) / row["n"])
+        for group, (_ds, row) in latest.items()
     }
 
 
