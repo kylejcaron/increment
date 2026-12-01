@@ -2,17 +2,22 @@
 
 from __future__ import annotations
 
+import math
 from abc import ABC, abstractmethod
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal, NoReturn
 
-from increment.errors import InvalidRequestError, RefusalSpec, refuse
+from increment.errors import InvalidRequestError, RefusalSpec, UnsupportedRequestError, refuse
 
 
 @dataclass(frozen=True, slots=True)
 class ComparisonResult:
-    """Value holder for a comparison result with optional finite values."""
+    """Value holder for a comparison result with optional finite values.
+
+    Construction checks types only: numeric fields accept float/int or None,
+    all values remain unchecked (business logic validation is in check_output).
+    """
 
     estimate: float | None = None
     p_value: float | None = None
@@ -20,12 +25,45 @@ class ComparisonResult:
     upper: float | None = None
     level: float | None = None
 
+    def __post_init__(self) -> None:
+        for field_name in ("estimate", "p_value", "lower", "upper", "level"):
+            value = getattr(self, field_name)
+            if value is not None and not isinstance(value, (int, float)):
+                raise TypeError(
+                    f"ComparisonResult.{field_name} must be float, int, or None, "
+                    f"got {type(value).__name__!r}"
+                )
+            if isinstance(value, bool):
+                raise TypeError(
+                    f"ComparisonResult.{field_name} must be float, int, or None, not bool"
+                )
+
 
 @dataclass(frozen=True, slots=True)
 class ComparisonUnavailable:
-    """Value holder for an unavailable comparison with an author-supplied reason."""
+    """Value holder for an unavailable comparison with an author-supplied reason.
+
+    Construction checks types only: reason must be a string.
+    """
 
     reason: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.reason, str):
+            raise TypeError(
+                f"ComparisonUnavailable.reason must be str, got {type(self.reason).__name__!r}"
+            )
+
+
+@dataclass(frozen=True, slots=True)
+class _UnavailableRow:
+    """Private type for a cell that became unavailable after check_output validation."""
+
+    reason: Literal[
+        "non_finite_result",
+        "author_unavailable",
+    ]
+    detail: str | None
 
 
 class UnitComparison(ABC):
@@ -68,19 +106,38 @@ _COMPARISON_REFUSALS = {
         "Comparison request is invalid: {reason}",
         ("item",),
     ),
+    "comparison.design_unsupported": (
+        "Comparison is not supported for this design: {reason}",
+        (),
+    ),
+    "comparison.metric_unsupported": (
+        "Comparison is not supported for this metric type: {reason}",
+        (),
+    ),
+    "comparison.sequential_unsupported": (
+        "Comparison is not supported for sequential runs: {reason}",
+        (),
+    ),
+    "comparison.no_runnable_view": (
+        "No selected view can run this comparison: {reason}",
+        (),
+    ),
     "comparison.result_invalid": (
         "Comparison result is invalid: {reason}",
         ("metric", "view_hash", "ds", "comparison", "treatment"),
     ),
-    "non_finite_result": (
-        "Comparison result contains non-finite values",
+    "comparison.evaluate_failed": (
+        "Comparison evaluate raised an exception: {reason}",
         ("metric", "view_hash", "ds", "comparison", "treatment"),
     ),
 }
 
 _REFUSALS = {
     spec_code: RefusalSpec(
-        spec_code, InvalidRequestError, template=template, keys=frozenset(extra_keys)
+        spec_code,
+        InvalidRequestError if "request" in spec_code else UnsupportedRequestError,
+        template=template,
+        keys=frozenset(extra_keys),
     )
     for spec_code, (template, extra_keys) in _COMPARISON_REFUSALS.items()
 }
@@ -149,10 +206,7 @@ class ComparisonRow:
 class ComparisonResults:
     """Container for comparison result rows with iteration and frame export."""
 
-    def __init__(
-        self, rows: Sequence[ComparisonRow | ComparisonResult | ComparisonUnavailable]
-    ) -> None:
-        # Coerce to ComparisonRow if needed; store as-is for now
+    def __init__(self, rows: Sequence[ComparisonRow]) -> None:
         self._rows = tuple(rows)
 
     def __iter__(self):
@@ -173,7 +227,7 @@ class ComparisonResults:
         import narwhals.stable.v2 as nw
         import pyarrow as pa
 
-        # Collect field values from rows
+        # Collect field values from rows in spec order
         fields = {
             "metric": [],
             "comparison": [],
@@ -198,27 +252,26 @@ class ComparisonResults:
         }
 
         for row in self._rows:
-            if isinstance(row, ComparisonRow):
-                fields["metric"].append(row.metric)
-                fields["comparison"].append(row.comparison)
-                fields["view_hash"].append(row.view_hash)
-                fields["view"].append(row.view)
-                fields["segment"].append(row.segment)
-                fields["population"].append(row.population)
-                fields["ds"].append(row.ds)
-                fields["control"].append(row.control)
-                fields["treatment"].append(row.treatment)
-                fields["n_control"].append(row.n_control)
-                fields["n_treatment"].append(row.n_treatment)
-                fields["estimate"].append(row.estimate)
-                fields["lower"].append(row.lower)
-                fields["upper"].append(row.upper)
-                fields["level"].append(row.level)
-                fields["p_value"].append(row.p_value)
-                fields["multiplicity_status"].append(row.multiplicity_status)
-                fields["notes"].append(row.notes)
-                fields["unavailable_reason"].append(row.unavailable_reason)
-                fields["detail"].append(row.detail)
+            fields["metric"].append(row.metric)
+            fields["comparison"].append(row.comparison)
+            fields["view_hash"].append(row.view_hash)
+            fields["view"].append(row.view)
+            fields["segment"].append(row.segment)
+            fields["population"].append(row.population)
+            fields["ds"].append(row.ds)
+            fields["control"].append(row.control)
+            fields["treatment"].append(row.treatment)
+            fields["n_control"].append(row.n_control)
+            fields["n_treatment"].append(row.n_treatment)
+            fields["estimate"].append(row.estimate)
+            fields["lower"].append(row.lower)
+            fields["upper"].append(row.upper)
+            fields["level"].append(row.level)
+            fields["p_value"].append(row.p_value)
+            fields["multiplicity_status"].append(row.multiplicity_status)
+            fields["notes"].append(row.notes)
+            fields["unavailable_reason"].append(row.unavailable_reason)
+            fields["detail"].append(row.detail)
 
         # Convert to PyArrow table
         table = pa.table(fields)
@@ -228,7 +281,10 @@ class ComparisonResults:
         return frame
 
     def __repr__(self) -> str:
-        return f"ComparisonResults({len(self._rows)} rows)"
+        return (
+            f"ComparisonResults({len(self._rows)} rows; nominal rows, "
+            "daily/as-of rows not valid under repeated looks)"
+        )
 
 
 def check_output(
@@ -236,7 +292,7 @@ def check_output(
     *,
     treatments: tuple[str, ...],
     context: Mapping[str, object],
-) -> dict[str, ComparisonResult | ComparisonUnavailable]:
+) -> dict[str, ComparisonResult | _UnavailableRow]:
     """Apply Behavior 4 output checks in order: (a) keys, (b) unavailable, (c) finite, (d) values.
 
     Args:
@@ -245,11 +301,13 @@ def check_output(
         context: Call context with metric, view_hash, ds, comparison, treatment.
 
     Returns:
-        A validated dict with the same entries.
+        A dict mapping each treatment to ComparisonResult or _UnavailableRow.
 
     Raises:
-        InvalidRequestError with code comparison.result_invalid or non_finite_result.
+        InvalidRequestError with code comparison.result_invalid or comparison.evaluate_failed.
     """
+    result: dict[str, ComparisonResult | _UnavailableRow] = {}
+
     # (a) Keys must equal treatments and each value must be one of the two result types
     if set(output.keys()) != set(treatments):
         refuse_comparison(
@@ -267,84 +325,87 @@ def check_output(
             )
 
     # (b) ComparisonUnavailable with empty reason is invalid
-    for _arm, value in output.items():
-        if isinstance(value, ComparisonUnavailable) and not value.reason:
+    for arm, value in output.items():
+        if isinstance(value, ComparisonUnavailable):
+            if not value.reason:
+                refuse_comparison(
+                    "comparison.result_invalid",
+                    reason="ComparisonUnavailable with empty reason",
+                    **context,
+                )
+            result[arm] = _UnavailableRow(reason="author_unavailable", detail=value.reason)
+            continue
+
+        # (c) Check for non-finite values (NaN, inf)
+        value_as_result = value
+        for field_name in ("estimate", "p_value", "lower", "upper", "level"):
+            field_val = getattr(value_as_result, field_name)
+            if field_val is not None:
+                if math.isnan(field_val) or math.isinf(field_val):
+                    result[arm] = _UnavailableRow(reason="non_finite_result", detail=None)
+                    continue
+
+        if arm in result:
+            continue  # Already marked unavailable by NaN/inf
+
+        # (d) Finite value validation
+        value_as_result = value
+        # At least one of estimate/p_value
+        if value_as_result.estimate is None and value_as_result.p_value is None:
             refuse_comparison(
                 "comparison.result_invalid",
-                reason="ComparisonUnavailable with empty reason",
+                reason="at least one of estimate/p_value must be set",
                 **context,
             )
 
-    # (c) Check for non-finite values (NaN, inf)
-    for _arm, value in output.items():
-        if isinstance(value, ComparisonResult):
-            for field_name in ("estimate", "p_value", "lower", "upper", "level"):
-                field_val = getattr(value, field_name)
-                if field_val is not None:
-                    import math
+        # 0 <= p_value <= 1
+        if value_as_result.p_value is not None and not (0 <= value_as_result.p_value <= 1):
+            refuse_comparison(
+                "comparison.result_invalid",
+                reason=f"p_value={value_as_result.p_value!r} not in [0, 1]",
+                **context,
+            )
 
-                    if math.isnan(field_val) or math.isinf(field_val):
-                        refuse_comparison(
-                            "non_finite_result",
-                            reason=f"{field_name}={field_val!r}",
-                            **context,
-                        )
+        # lower/upper/level all set or all None
+        has_lower = value_as_result.lower is not None
+        has_upper = value_as_result.upper is not None
+        has_level = value_as_result.level is not None
+        if (has_lower or has_upper or has_level) and not (has_lower and has_upper and has_level):
+            refuse_comparison(
+                "comparison.result_invalid",
+                reason="lower/upper/level must all be set or all None",
+                **context,
+            )
 
-    # (d) Finite value validation
-    for _arm, value in output.items():
-        if isinstance(value, ComparisonResult):
-            # At least one of estimate/p_value
-            if value.estimate is None and value.p_value is None:
-                refuse_comparison(
-                    "comparison.result_invalid",
-                    reason="at least one of estimate/p_value must be set",
-                    **context,
-                )
+        # lower <= upper
+        if has_lower and has_upper and value_as_result.lower > value_as_result.upper:
+            refuse_comparison(
+                "comparison.result_invalid",
+                reason=f"lower={value_as_result.lower!r} > upper={value_as_result.upper!r}",
+                **context,
+            )
 
-            # 0 <= p_value <= 1
-            if value.p_value is not None and not (0 <= value.p_value <= 1):
-                refuse_comparison(
-                    "comparison.result_invalid",
-                    reason=f"p_value={value.p_value!r} not in [0, 1]",
-                    **context,
-                )
+        # 0 < level < 1
+        if has_level and not (0 < value_as_result.level < 1):
+            refuse_comparison(
+                "comparison.result_invalid",
+                reason=f"level={value_as_result.level!r} not in (0, 1)",
+                **context,
+            )
 
-            # lower/upper/level all set or all None
-            has_lower = value.lower is not None
-            has_upper = value.upper is not None
-            has_level = value.level is not None
-            if (has_lower or has_upper or has_level) and not (
-                has_lower and has_upper and has_level
-            ):
-                refuse_comparison(
-                    "comparison.result_invalid",
-                    reason="lower/upper/level must all be set or all None",
-                    **context,
-                )
+        # When both estimate and interval, lower <= estimate <= upper
+        if (
+            value_as_result.estimate is not None
+            and has_lower
+            and has_upper
+            and not (value_as_result.lower <= value_as_result.estimate <= value_as_result.upper)
+        ):
+            refuse_comparison(
+                "comparison.result_invalid",
+                reason=f"estimate={value_as_result.estimate!r} not in [{value_as_result.lower!r}, {value_as_result.upper!r}]",
+                **context,
+            )
 
-            # lower <= upper
-            if has_lower and has_upper and value.lower > value.upper:
-                refuse_comparison(
-                    "comparison.result_invalid",
-                    reason=f"lower={value.lower!r} > upper={value.upper!r}",
-                    **context,
-                )
+        result[arm] = value_as_result
 
-            # 0 < level < 1
-            if has_level and not (0 < value.level < 1):
-                refuse_comparison(
-                    "comparison.result_invalid",
-                    reason=f"level={value.level!r} not in (0, 1)",
-                    **context,
-                )
-
-            # When both estimate and interval, lower <= estimate <= upper
-            if value.estimate is not None and has_lower and has_upper:
-                if not (value.lower <= value.estimate <= value.upper):
-                    refuse_comparison(
-                        "comparison.result_invalid",
-                        reason=f"estimate={value.estimate!r} not in [{value.lower!r}, {value.upper!r}]",
-                        **context,
-                    )
-
-    return dict(output)
+    return result

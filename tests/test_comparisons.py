@@ -11,8 +11,10 @@ import pytest
 from increment.comparisons import (
     ComparisonResult,
     ComparisonResults,
+    ComparisonRow,
     ComparisonUnavailable,
     UnitComparison,
+    _UnavailableRow,
     check_output,
     validate_comparison,
 )
@@ -24,13 +26,6 @@ class SimpleComparison(UnitComparison):
 
     def evaluate(self, units, *, control, treatments):
         return {arm: ComparisonResult(estimate=0.5, p_value=0.05) for arm in treatments}
-
-
-class UnavailableComparison(UnitComparison):
-    """Test comparison that returns unavailable."""
-
-    def evaluate(self, units, *, control, treatments):
-        return {arm: ComparisonUnavailable("test unavailable") for arm in treatments}
 
 
 def test_comparison_instance_validation() -> None:
@@ -97,6 +92,8 @@ def test_output_checks_run_in_order() -> None:
             {"arm_c": ComparisonResult(estimate=0.5)}, treatments=treatments, context=context
         )
     assert excinfo.value.code == "comparison.result_invalid"
+    assert excinfo.value.context.get("metric") == "test_metric"
+    assert excinfo.value.context.get("view_hash") == "hash123"
 
     # Non-result value
     with pytest.raises(CodedError) as excinfo:
@@ -108,42 +105,44 @@ def test_output_checks_run_in_order() -> None:
         check_output({"arm_b": ComparisonUnavailable("")}, treatments=treatments, context=context)
     assert excinfo.value.code == "comparison.result_invalid"
 
-    # ComparisonUnavailable with reason passes (returned as-is)
+    # ComparisonUnavailable with reason → author_unavailable
     result = check_output(
         {"arm_b": ComparisonUnavailable("insufficient data")},
         treatments=treatments,
         context=context,
     )
-    assert isinstance(result["arm_b"], ComparisonUnavailable)
-    assert result["arm_b"].reason == "insufficient data"
+    assert isinstance(result["arm_b"], _UnavailableRow)
+    assert result["arm_b"].reason == "author_unavailable"
+    assert result["arm_b"].detail == "insufficient data"
 
     # (c) NaN/infinite values
     # p_value = nan
-    with pytest.raises(CodedError) as excinfo:
-        check_output(
-            {"arm_b": ComparisonResult(estimate=0.5, p_value=float("nan"))},
-            treatments=treatments,
-            context=context,
-        )
-    assert excinfo.value.code == "non_finite_result"
+    result = check_output(
+        {"arm_b": ComparisonResult(estimate=0.5, p_value=float("nan"))},
+        treatments=treatments,
+        context=context,
+    )
+    assert isinstance(result["arm_b"], _UnavailableRow)
+    assert result["arm_b"].reason == "non_finite_result"
+    assert result["arm_b"].detail is None
 
     # lower = -inf
-    with pytest.raises(CodedError) as excinfo:
-        check_output(
-            {"arm_b": ComparisonResult(estimate=0.5, lower=float("-inf"), upper=1.0, level=0.95)},
-            treatments=treatments,
-            context=context,
-        )
-    assert excinfo.value.code == "non_finite_result"
+    result = check_output(
+        {"arm_b": ComparisonResult(estimate=0.5, lower=float("-inf"), upper=1.0, level=0.95)},
+        treatments=treatments,
+        context=context,
+    )
+    assert isinstance(result["arm_b"], _UnavailableRow)
+    assert result["arm_b"].reason == "non_finite_result"
 
     # estimate = inf
-    with pytest.raises(CodedError) as excinfo:
-        check_output(
-            {"arm_b": ComparisonResult(estimate=float("inf"))},
-            treatments=treatments,
-            context=context,
-        )
-    assert excinfo.value.code == "non_finite_result"
+    result = check_output(
+        {"arm_b": ComparisonResult(estimate=float("inf"))},
+        treatments=treatments,
+        context=context,
+    )
+    assert isinstance(result["arm_b"], _UnavailableRow)
+    assert result["arm_b"].reason == "non_finite_result"
 
     # (d) Finite value validation
     # At least one of estimate/p_value
@@ -211,16 +210,13 @@ def test_output_checks_run_in_order() -> None:
         treatments=treatments,
         context=context,
     )
-    res = result["arm_b"]
-    assert isinstance(res, ComparisonResult)
-    assert res.estimate == 0.5
-    assert res.p_value == 0.05
+    assert isinstance(result["arm_b"], ComparisonResult)
+    assert result["arm_b"].estimate == 0.5
+    assert result["arm_b"].p_value == 0.05
 
 
 def test_to_frame_rows_keep_identity_reasons_and_notes() -> None:
     """Test ComparisonResults.to_frame output format and content."""
-    from increment.comparisons import ComparisonRow
-
     # Create mock ComparisonRow objects with different view types
     rows = [
         ComparisonRow(
@@ -241,7 +237,7 @@ def test_to_frame_rows_keep_identity_reasons_and_notes() -> None:
             upper=None,
             level=None,
             multiplicity_status="exploratory_unadjusted",
-            notes=None,
+            notes=None,  # total rows have no notes
             unavailable_reason=None,
             detail=None,
         ),
@@ -263,7 +259,7 @@ def test_to_frame_rows_keep_identity_reasons_and_notes() -> None:
             upper=None,
             level=None,
             multiplicity_status="exploratory_unadjusted",
-            notes="monitoring readout: fixed-alpha, not valid under repeated looks",
+            notes="monitoring readout: fixed-alpha, not valid under repeated looks",  # daily/as-of only
             unavailable_reason=None,
             detail=None,
         ),
@@ -277,7 +273,7 @@ def test_to_frame_rows_keep_identity_reasons_and_notes() -> None:
             ds="2026-01-02",
             control="ctrl",
             treatment="arm_a",
-            n_control=None,
+            n_control=None,  # unavailable rows have null numeric fields
             n_treatment=None,
             estimate=None,
             p_value=None,
@@ -285,9 +281,9 @@ def test_to_frame_rows_keep_identity_reasons_and_notes() -> None:
             upper=None,
             level=None,
             multiplicity_status="exploratory_unadjusted",
-            notes=None,
-            unavailable_reason="empty_control",
-            detail=None,
+            notes="monitoring readout: fixed-alpha, not valid under repeated looks",
+            unavailable_reason="empty_control",  # reason kept
+            detail=None,  # detail only on author row
         ),
     ]
 
@@ -297,46 +293,52 @@ def test_to_frame_rows_keep_identity_reasons_and_notes() -> None:
     assert len(results) == 3
     assert list(results) == rows
 
+    # Test uniqueness: (metric, comparison, view_hash, ds, treatment) unique
+    keys = {(r.metric, r.comparison, r.view_hash, r.ds, r.treatment) for r in rows}
+    assert len(keys) == 3
+
     # Test to_frame
     frame = results.to_frame(backend="duckdb")
 
-    # Check it's a dataframe-like object
-    assert hasattr(frame, "shape") or hasattr(frame, "__len__")
-
-    # Check columns are present
+    # Check columns equal spec row fields IN ORDER
+    expected_columns = [
+        "metric",
+        "comparison",
+        "view_hash",
+        "view",
+        "segment",
+        "population",
+        "ds",
+        "control",
+        "treatment",
+        "n_control",
+        "n_treatment",
+        "estimate",
+        "lower",
+        "upper",
+        "level",
+        "p_value",
+        "multiplicity_status",
+        "notes",
+        "unavailable_reason",
+        "detail",
+    ]
     if hasattr(frame, "columns"):
-        columns = (
-            set(frame.columns) if isinstance(frame.columns, list) else set(frame.columns.tolist())
+        actual_columns = (
+            list(frame.columns) if isinstance(frame.columns, list) else frame.columns.tolist()
         )
-        expected_columns = {
-            "metric",
-            "comparison",
-            "view_hash",
-            "view",
-            "segment",
-            "population",
-            "ds",
-            "control",
-            "treatment",
-            "n_control",
-            "n_treatment",
-            "estimate",
-            "lower",
-            "upper",
-            "level",
-            "p_value",
-            "multiplicity_status",
-            "notes",
-            "unavailable_reason",
-            "detail",
-        }
-        assert columns == expected_columns
+        assert actual_columns == expected_columns, (
+            f"Column order mismatch: {actual_columns} != {expected_columns}"
+        )
+
+    # Repr states rows are nominal and daily/as-of not valid
+    repr_str = repr(results)
+    assert "nominal" in repr_str
+    assert "repeated looks" in repr_str
 
 
 def test_results_and_refusals_survive_pickle_and_deepcopy() -> None:
     """Test that results and refusals survive serialization."""
-    from increment.comparisons import ComparisonRow
-
     # Test ComparisonResult
     result = ComparisonResult(estimate=0.5, p_value=0.05, lower=0.3, upper=0.7, level=0.95)
     pickled = pickle.loads(pickle.dumps(result))
@@ -408,14 +410,13 @@ def test_results_and_refusals_survive_pickle_and_deepcopy() -> None:
     copied = copy.deepcopy(results)
     assert len(copied) == len(results)
 
-    # Test CodedError
-    error = CodedError(
-        "Test error",
-        code="comparison.request_invalid",
-        context={"item": "test_item"},
-    )
-    pickled = pickle.loads(pickle.dumps(error))
-    assert pickled.code == error.code
+    # Test CodedError from real raise path
+    try:
+        validate_comparison("not a comparison")
+    except CodedError as e:
+        # Pickle and deepcopy the real error
+        pickled = pickle.loads(pickle.dumps(e))
+        assert pickled.code == e.code
 
-    copied = copy.deepcopy(error)
-    assert copied.code == error.code
+        copied = copy.deepcopy(e)
+        assert copied.code == e.code
