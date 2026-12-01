@@ -7,6 +7,61 @@ covariate. This recipe is often called *control using predictions as covariates*
 outcomes to estimate the usual scalar CUPED adjustment, not to replace the
 observed outcomes with predictions.
 
+## Recommended workflow
+
+For production analyses, score units in your own pipeline and save the scores
+to a warehouse table with a score timestamp. Increment reads the stored score;
+it never loads or runs your model. Declare the score as a `pre_exposure`
+property:
+
+```yaml
+fact_sources:
+  - name: revenue_scores
+    sql: SELECT user_id, scored_at, predicted_revenue FROM ml.revenue_scores
+    timestamp_column: scored_at
+    entities: [user_id]
+    facts: []
+    properties:
+      - name: predicted_revenue
+        column: predicted_revenue
+        dtype: float
+        as_of: pre_exposure
+```
+
+Then name that property on the CUPED sensitivity method and read the
+experiment with `increment.from_definitions`:
+
+```yaml
+experiments:
+  - name: checkout_redesign
+    n_pre_periods: 0
+    plan:
+      primary:
+        metric: revenue
+        decision_method:
+          name: unadjusted
+        sensitivity_methods:
+          - name: cuped
+            variance_reduction: cuped
+            covariates:
+              - name: predicted_revenue
+                kind: continuous
+                missing: refuse
+                property: predicted_revenue
+                source: revenue_scores
+```
+
+For each unit, Increment uses the latest score timestamped strictly before
+the unit's first exposure. A unit with no earlier score is not dropped; its
+score is missing, and `missing: refuse` withholds the CUPED result. If units
+are assigned before they are exposed and your scores must predate assignment,
+filter the score table to that cutoff before Increment reads it. The join
+trusts `scored_at`: it cannot detect a backfilled score or a score built from
+later features.
+
+The dataframe example below is the quickest way to try the recipe with scores
+you already have in memory.
+
 ## Prepare the prediction
 
 Train on a separate historical sample, freeze the model and transformations,
