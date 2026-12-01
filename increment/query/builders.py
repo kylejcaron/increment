@@ -235,11 +235,10 @@ def _register_fixed_duration_end() -> None:
     """
     from ibis.backends.sql.compilers.base import SQLGlotCompiler
     from ibis.backends.sql.compilers.duckdb import DuckDBCompiler
+    from ibis.common.temporal import IntervalUnit
 
-    def portable(
-        _compiler: Any, _op: _FixedDurationEnd, *, arg: Any, seconds: int, **_: Any
-    ) -> Any:
-        interval = sge.Interval(this=sge.convert(seconds), unit=sge.var("SECOND"))
+    def portable(compiler: Any, _op: _FixedDurationEnd, *, arg: Any, seconds: int, **_: Any) -> Any:
+        interval = compiler._make_interval(sge.convert(seconds), IntervalUnit.SECOND)
         return sge.Add(this=arg, expression=interval)
 
     def duckdb(compiler: Any, op: _FixedDurationEnd, *, arg: Any, seconds: int, **_: Any) -> Any:

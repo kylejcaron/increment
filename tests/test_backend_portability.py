@@ -108,6 +108,16 @@ def test_elapsed_uptake_endpoint_translates_only_where_utc_conversion_does(diale
             ibis.to_sql(expr, dialect=dialect)
 
 
+@pytest.mark.parametrize("dialect", TRANSLATES)
+def test_elapsed_uptake_endpoint_renders_fixed_seconds_on_every_dialect(dialect):
+    """Naive event times add the fixed seconds in every dialect; Trino needs them quoted."""
+    events = ibis.table({"ts": dt.Timestamp()}, name="events")
+    sql = ibis.to_sql(_elapsed_uptake_end(events.ts, 7), dialect=dialect)
+    assert "604800" in sql
+    if dialect == "trino":
+        assert "INTERVAL '604800' SECOND" in sql
+
+
 _SINGLESTOREDB_PREVIEWS = """
 import json
 import sys
