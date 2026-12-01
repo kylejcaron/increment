@@ -159,7 +159,7 @@ def group_row(a: ArmStats, dimension_value: str) -> dict:
     }
 
 
-# Eight units. Relative to treatment, "slow" is +50% and "fast" is -6.25%.
+# Eight units. Relative to control, "slow" is +50% and "fast" is -6.25%.
 _EIGHT_UNIT_SEGMENTS = {
     "slow": ([99.0, 101.0], [149.0, 151.0]),
     "fast": ([159.0, 161.0], [149.0, 151.0]),
