@@ -4701,5 +4701,5 @@ def test_sensitivity_targets_stay_separate_in_combined_readout():
     html = readout_table(rows).gt().as_raw_html()
 
     assert len(rows) == 2
-    assert "1.0" in html
-    assert "3.0" in html
+    assert "(risk-ratio target 1.0)" in html
+    assert "(risk-ratio target 3.0)" in html

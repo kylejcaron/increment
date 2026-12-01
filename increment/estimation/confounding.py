@@ -84,6 +84,10 @@ class ConfoundingSensitivity(CodedModel, BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
+    def __hash__(self) -> int:
+        # The parent identity is a mapping, so hash the canonical JSON instead of field values.
+        return hash(self.model_dump_json())
+
     metric: str
     group_id: str
     method: str

@@ -394,6 +394,16 @@ def test_sensitivity_targets_derive_distinct_identities_from_one_parent():
         resolver.close()
 
 
+def test_sensitivity_result_stays_hashable():
+    experiment, resolver = _analysis(_witness_frame())
+    try:
+        (lift,) = view_readout(experiment, resolver, decision_method=Method(name="iptw"))
+        report = confounding_sensitivity(lift, threshold_risk_ratio=1.0)
+        assert hash(report) == hash(confounding_sensitivity(lift, threshold_risk_ratio=1.0))
+    finally:
+        resolver.close()
+
+
 def test_sensitivity_target_and_direction_survive_codecs_in_summaries():
     import json
 
@@ -416,6 +426,7 @@ def test_sensitivity_target_and_direction_survive_codecs_in_summaries():
                 qualification = candidate.summary.qualification
                 assert qualification is not None
                 assert repr(target) in qualification
+                assert "smallest bias factor" in qualification
                 assert direction in qualification
     finally:
         resolver.close()

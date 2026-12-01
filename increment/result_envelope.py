@@ -164,7 +164,7 @@ def _report_summary(row: BaseModel, identity: CellIdentity) -> EffectEstimate:
         qualification = (
             f"target risk ratio {sensitivity_row.threshold_risk_ratio!r}: "
             f"observed {sensitivity_row.direction} target; "
-            f"tipping factor {sensitivity_row.bias_factor_point:.4g}"
+            f"smallest bias factor {sensitivity_row.bias_factor_point:.4g} to reach target"
         )
     geometry = "interval" if lower is not None or upper is not None else None
     intervals = ((lower, upper),) if geometry is not None else ()
