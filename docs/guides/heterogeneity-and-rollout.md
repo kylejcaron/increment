@@ -140,6 +140,13 @@ cost is honored regardless of the estimates’ source. Costs are unweighted
 by exposure: small and large segments count equally. Read
 `RolloutRecommendation`’s field definitions before quoting a rollout value.
 
+Rollout pricing assumes an increase objective: a segment is recommended when its
+lift exceeds the cost. Each priced metric's direction comes from the breakout's
+retained rows, and an explicit `Metric` declaration in `metrics=` must agree with
+them. A metric whose rows or declarations are `"decrease"`, `"neutral"`, or
+inconsistent raises `breakout.price_rollout_metrics`, with or without `metrics=`.
+`metrics=` supplies costs; it is not needed to detect a decrease.
+
 ## Scale dependence
 
 Rollout has no absolute pass: its `tau_prior_scale` always uses log-RR units,

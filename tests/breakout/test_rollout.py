@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from typing import cast
+from typing import Literal, cast
 
 import numpy as np
 import pandas as pd
@@ -137,6 +137,35 @@ def _late_estimate(
     )
 
 
+def group_row(a: ArmStats, dimension_value: str) -> dict:
+    """One run_breakout input row for a single arm of one segment."""
+    return {
+        "experiment_id": a.study_id,
+        "metric": a.metric,
+        "group_id": a.group_id,
+        "country": dimension_value,
+        "n": float(a.n),
+        "ref_y": a.ref_y,
+        "cy1": a.cy1,
+        "cy2": a.cy2,
+        "ref_x": None,
+        "cx1": None,
+        "cx2": None,
+        "cxy": None,
+        "ref_den": None,
+        "cden1": None,
+        "cden2": None,
+        "cyden": None,
+    }
+
+
+# Eight units. Relative to treatment, "slow" is +50% and "fast" is -6.25%.
+_EIGHT_UNIT_SEGMENTS = {
+    "slow": ([99.0, 101.0], [149.0, 151.0]),
+    "fast": ([159.0, 161.0], [149.0, 151.0]),
+}
+
+
 class TestRealBreakoutRoundTrip:
     """The wiring run on real run_breakout output - every other test here
     hand-builds the log-scale moments this function reads."""
@@ -155,26 +184,6 @@ class TestRealBreakoutRoundTrip:
                 sum_y=float(y.sum()),
                 sum_y2=float((y**2).sum()),
             )
-
-        def group_row(a: ArmStats, dimension_value: str) -> dict:
-            return {
-                "experiment_id": a.study_id,
-                "metric": a.metric,
-                "group_id": a.group_id,
-                "country": dimension_value,
-                "n": float(a.n),
-                "ref_y": a.ref_y,
-                "cy1": a.cy1,
-                "cy2": a.cy2,
-                "ref_x": None,
-                "cx1": None,
-                "cx2": None,
-                "cxy": None,
-                "ref_den": None,
-                "cden1": None,
-                "cden2": None,
-                "cyden": None,
-            }
 
         rows = [
             group_row(arm("control", 4000, 10.0), "US"),
@@ -218,6 +227,51 @@ class TestRealBreakoutRoundTrip:
         assert rec.rollout_cost == pytest.approx(0.05)
         # CA's ~+0.7% lift no longer clears a 5% bar.
         assert {s.dimension_value for s in segments if s.selected} == {"US", "GB"}
+
+    @staticmethod
+    def _latency_breakout(
+        direction: Literal["increase", "decrease"],
+        segments: dict[str, tuple[list[float], list[float]]],
+    ) -> BreakoutEstimates:
+        """Real run_breakout output: one (control, treatment) unit list per segment."""
+        metric = MeanMetric(name="rev", entity="user", fact="rev", preferred_direction=direction)
+        rows = []
+        for dimension_value, (control, treatment) in segments.items():
+            for group_id, values in (("control", control), ("treatment", treatment)):
+                y = np.asarray(values, dtype=float)
+                arm = ArmStats.from_raw_sums(
+                    study_id="e1",
+                    metric="rev",
+                    group_id=group_id,
+                    n=y.size,
+                    sum_y=float(y.sum()),
+                    sum_y2=float((y**2).sum()),
+                )
+                rows.append(group_row(arm, dimension_value))
+        return run_breakout(
+            pd.DataFrame(rows), [metric], control_group="control", dimension="country"
+        )
+
+    @pytest.mark.parametrize("rollout_cost", [0.0, 0.10])
+    @pytest.mark.parametrize("with_metrics", [False, True])
+    def test_decrease_witness_refuses_on_both_routes(self, rollout_cost, with_metrics):
+        """The +50% segment would be kept as a gain. Both routes refuse with the same code and misdirected name."""
+        estimates = self._latency_breakout("decrease", _EIGHT_UNIT_SEGMENTS)
+        latency = MeanMetric(name="rev", entity="user", fact="rev", preferred_direction="decrease")
+        metrics = [latency] if with_metrics else None
+        with pytest.raises(InvalidRequestError) as exc_info:
+            segment_rollout_recommendation(estimates, metrics=metrics, rollout_cost=rollout_cost)
+        assert exc_info.value.code == "breakout.price_rollout_metrics"
+        assert exc_info.value.context["misdirected"] == ("rev",)
+
+    @pytest.mark.parametrize("rollout_cost", [0.0, 0.10])
+    def test_increase_witness_keeps_the_gaining_segment(self, rollout_cost):
+        """Read as an increase metric, the same units keep the +50% segment and drop the -6.25% one."""
+        estimates = self._latency_breakout("increase", _EIGHT_UNIT_SEGMENTS)
+        _, segments = segment_rollout_recommendation(estimates, rollout_cost=rollout_cost)
+        selected = {s.dimension_value for s in segments if s.selected}
+        assert "slow" in selected
+        assert "fast" not in selected
 
 
 class TestCostResolution:
@@ -301,11 +355,61 @@ class TestCostResolution:
         assert exc_info.value.code == "breakout.price_rollout_metrics"
         assert exc_info.value.context["misdirected"] == ("rev",)
 
-    def test_direction_is_unchecked_when_metrics_are_not_supplied(self):
-        """Without metrics= there is no declaration to read - breakout rows
-        carry no direction, so the call proceeds rather than guessing."""
+    @pytest.mark.parametrize("direction", ["decrease", "neutral"])
+    def test_retained_non_increase_rows_refuse_without_metrics(self, direction):
+        """Breakout rows carry their own direction, so no metrics= is needed to refuse."""
+        rows = [row.model_copy(update={"preferred_direction": direction}) for row in _priced_key()]
+        with pytest.raises(InvalidRequestError) as exc_info:
+            segment_rollout_recommendation(BreakoutEstimates(rows))
+        assert exc_info.value.code == "breakout.price_rollout_metrics"
+        assert exc_info.value.context["misdirected"] == ("rev",)
+
+    def test_unspecified_direction_keeps_the_increase_default(self):
+        """Undeclared rows and no metrics= carry no direction, so the increase default applies."""
         result, _ = segment_rollout_recommendation(BreakoutEstimates(_priced_key()))
         assert len(result) == 1
+
+    def test_increase_rows_price_without_metrics(self):
+        rows = [row.model_copy(update={"preferred_direction": "increase"}) for row in _priced_key()]
+        result, _ = segment_rollout_recommendation(BreakoutEstimates(rows))
+        assert result[0].rollout_cost == 0.0
+
+    def test_mixed_row_directions_refuse(self):
+        rows = _priced_key()
+        rows[0] = rows[0].model_copy(update={"preferred_direction": "increase"})
+        rows[1] = rows[1].model_copy(update={"preferred_direction": "decrease"})
+        with pytest.raises(InvalidRequestError) as exc_info:
+            segment_rollout_recommendation(BreakoutEstimates(rows))
+        assert exc_info.value.code == "breakout.price_rollout_metrics"
+        assert exc_info.value.context["misdirected"] == ("rev",)
+
+    def test_declaration_cannot_override_a_retained_decrease(self):
+        rows = [row.model_copy(update={"preferred_direction": "decrease"}) for row in _priced_key()]
+        increase = MeanMetric(name="rev", entity="user", fact="rev", preferred_direction="increase")
+        with pytest.raises(InvalidRequestError) as exc_info:
+            segment_rollout_recommendation(BreakoutEstimates(rows), metrics=[increase])
+        assert exc_info.value.code == "breakout.price_rollout_metrics"
+        assert exc_info.value.context["misdirected"] == ("rev",)
+
+    def test_conflicting_declarations_refuse(self):
+        increase = MeanMetric(name="rev", entity="user", fact="rev", preferred_direction="increase")
+        decrease = MeanMetric(name="rev", entity="user", fact="rev", preferred_direction="decrease")
+        with pytest.raises(InvalidRequestError) as exc_info:
+            segment_rollout_recommendation(
+                BreakoutEstimates(_priced_key()), metrics=[increase, decrease]
+            )
+        assert exc_info.value.code == "breakout.price_rollout_metrics"
+        assert exc_info.value.context["misdirected"] == ("rev",)
+
+    def test_misdirection_is_named_per_metric(self):
+        conv = [
+            row.model_copy(update={"preferred_direction": "decrease"})
+            for row in _priced_key(metric="conv")
+        ]
+        with pytest.raises(InvalidRequestError) as exc_info:
+            segment_rollout_recommendation(BreakoutEstimates(_priced_key() + conv))
+        assert exc_info.value.code == "breakout.price_rollout_metrics"
+        assert exc_info.value.context["misdirected"] == ("conv",)
 
 
 class TestExclusionAccounting:
