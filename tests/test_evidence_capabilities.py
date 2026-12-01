@@ -2176,6 +2176,29 @@ def test_unit_day_grains_empty_for_summary_source() -> None:
     assert grains == frozenset()
 
 
+def test_unit_day_grains_empty_for_moments_source(tmp_path) -> None:
+    import pyarrow.parquet as pq
+
+    from increment._evidence_refusals import unit_day_grains
+
+    producer, producer_reader = from_frame(
+        unit_summary_table(),
+        shape="summary",
+        unit="user_id",
+        group="variant",
+        control="control",
+        metrics={"revenue": "mean"},
+    )
+    path = tmp_path / "unit-day-capability-moments.parquet"
+    export_moments(producer, producer_reader, path)
+    rows = pq.read_table(path).to_pylist()
+    producer_reader.close()
+    analysis = from_moments(rows, metrics={"revenue": "mean"}, control="control")
+    source = held_source(analysis[1])
+    assert unit_day_grains(source) == frozenset()
+    analysis[1].close()
+
+
 @pytest.mark.integration
 def test_windowed_unit_rows_true_for_definitions(seeded_con, seeded_defs) -> None:
     """windowed_unit_rows returns True for definitions source."""
@@ -2191,6 +2214,9 @@ def test_windowed_unit_rows_true_for_definitions(seeded_con, seeded_defs) -> Non
         source = held_source(resolver)
         result = windowed_unit_rows(source)
         assert result is True
+        from increment._evidence_refusals import unit_day_grains
+
+        assert unit_day_grains(source) == frozenset()
     finally:
         resolver.close()
 
@@ -2214,6 +2240,8 @@ def test_windowed_unit_rows_false_for_frame() -> None:
 
     result = windowed_unit_rows(source)
     assert result is False
+    provider = _ForwardingProvider(source)
+    assert windowed_unit_rows(provider) is False
 
 
 @pytest.mark.integration
@@ -2224,4 +2252,7 @@ def test_windowed_unit_rows_true_for_artifact(tmp_path) -> None:
     analysis = unit_day_artifact_analysis(tmp_path)
     source = held_source(analysis[1])
     assert windowed_unit_rows(source) is True
+    from increment._evidence_refusals import unit_day_grains
+
+    assert unit_day_grains(source) == frozenset()
     analysis[1].close()

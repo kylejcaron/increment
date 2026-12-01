@@ -191,6 +191,33 @@ def test_asof_conversion_counts_a_unit_once(
     assert row_dict == {"c1": 1.0, "c2": 0.0, "c3": 1.0, "t1": 1.0, "t2": 0.0, "t3": 1.0, "L": 1.0}
 
 
+def test_asof_skips_days_without_eligible_units(
+    panel_with_exposure: pa.Table, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Dense and streaming slices omit dates before every unit is exposed."""
+    panel = panel_with_exposure.set_column(
+        panel_with_exposure.schema.get_field_index("exposed_on"),
+        "exposed_on",
+        pa.array([date(2026, 1, 4)] * panel_with_exposure.num_rows),
+    )
+    source = from_unit_panel(
+        panel,
+        unit="unit_id",
+        group="group_id",
+        date="ds",
+        control="control",
+        metrics={"orders": "mean"},
+        exposure_date="exposed_on",
+    )
+    metric = next(item for item in source.context.metrics if item.name == "orders")
+    sequences = []
+    for budget in (10**9, 0):
+        monkeypatch.setattr("increment.frame._DAY_PANEL_SCRATCH_BUDGET_BYTES", budget)
+        sequences.append([item.ds for item in load_unit_slices(source, metric, "asof")])
+    assert sequences[0] == sequences[1]
+    assert sequences[0] == []
+
+
 def test_total_slice_equals_unit_rows(panel_with_exposure: pa.Table) -> None:
     """Total orders = {c1:5, c2:0, c3:3, t1:7, t2:0, t3:1, L:2}."""
     source = from_unit_panel(
@@ -239,10 +266,53 @@ def test_slice_values_are_never_null(panel_with_exposure: pa.Table) -> None:
         exposure_date="exposed_on",
     )
     metric = next(item for item in source.context.metrics if item.name == "orders")
-    slices = load_unit_slices(source, metric, "daily")
+    slices = list(load_unit_slices(source, metric, "daily"))
     assert all(
         row["value"] is not None for item in slices for row in nw.to_native(item.units).to_pylist()
     )
+    experiment, reader = from_frame(
+        panel,
+        shape="panel",
+        unit="unit_id",
+        group="group_id",
+        date="ds",
+        control="control",
+        metrics=[MetricSpec(name="orders", missing="zero")],
+        exposure_date="exposed_on",
+    )
+    with reader:
+        readout = run(experiment, reader).readout(View.overall())
+    total = next(load_unit_slices(source, metric, "total"))
+    estimate = cast(Any, next(row for row in readout if row.metric == "orders"))
+    rows = nw.to_native(total.units).to_pylist()
+    assert estimate.n_control == sum(row["group_id"] == "control" for row in rows)
+    assert estimate.n_treat == sum(row["group_id"] == "treatment" for row in rows)
+
+    summary = pa.table(
+        {
+            "unit_id": ["c1", "c2", "c4", "t1", "t2"],
+            "group_id": ["control"] * 3 + ["treatment"] * 2,
+            "orders": [1.0, 2.0, None, 3.0, 4.0],
+        }
+    )
+    summary_experiment, summary_reader = from_frame(
+        summary,
+        shape="summary",
+        unit="unit_id",
+        group="group_id",
+        control="control",
+        metrics=[MetricSpec(name="orders", missing="skip")],
+    )
+    with summary_reader:
+        summary_source = cast(Any, held_source(summary_reader))
+        summary_readout = run(summary_experiment, summary_reader).readout(View.overall())
+        summary_metric = next(m for m in summary_source.context.metrics if m.name == "orders")
+        whole_window = next(load_unit_slices(summary_source, summary_metric, "total"))
+    summary_rows = nw.to_native(whole_window.units).to_pylist()
+    assert "c4" not in {row["unit_id"] for row in summary_rows}
+    estimate = cast(Any, next(row for row in summary_readout if row.metric == "orders"))
+    assert estimate.n_control == sum(row["group_id"] == "control" for row in summary_rows)
+    assert estimate.n_treat == sum(row["group_id"] == "treatment" for row in summary_rows)
 
 
 def test_slices_match_builtin_counts_means_and_dates(panel_with_exposure: pa.Table) -> None:

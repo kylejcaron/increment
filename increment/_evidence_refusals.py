@@ -481,7 +481,7 @@ def _request_requirements(  # noqa: PLR0915, C901
             refuse_grain(
                 src,
                 grain,
-                available_grains or ("daily", "asof"),
+                tuple(available_grains),
                 route="use a unit_panel source with an exposure_date and the requested grain",
             )
     elif isinstance(request, BreakoutSlicesRequest):

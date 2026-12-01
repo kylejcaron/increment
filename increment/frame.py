@@ -2348,6 +2348,7 @@ class FramePanelSource(SequentialSourceMixin):
         elif grain == "asof":
             spec = self._spec_for(metric)
             day_panel, bounded_dense = self._bounded_day_panel()
+            # Completion policy applies to windowed metrics, which comparisons refuse.
             settings = self._asof_settings(
                 bounded_dense=bounded_dense, by=(), completed_windows_only=False
             )
@@ -2373,9 +2374,12 @@ class FramePanelSource(SequentialSourceMixin):
                     identity_ordinal=settings.identity_ordinal,
                 )
                 for ds in labels:
+                    day_rows = rows.filter(nw.col("ds") == ds)
+                    if day_rows.is_empty():
+                        continue
                     yield (
                         ds,
-                        rows.filter(nw.col("ds") == ds).select(
+                        day_rows.select(
                             "ds",
                             "unit_id",
                             "group_id",

@@ -463,7 +463,7 @@ REFUSALS: dict[tuple[str, str], tuple[str, Mapping[str, object]]] = {
             {
                 "constructor": _CONSTRUCTORS[loader],
                 "requested": "daily",
-                "offered": ("daily", "asof"),
+                "offered": (),
                 "route": "use a unit_panel source with an exposure_date and the requested grain",
             },
         )
