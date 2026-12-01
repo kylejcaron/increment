@@ -196,18 +196,26 @@ def test_native_triggered_counts_follow_the_trigger_horizon():
         connection.disconnect()
 
 
-def _adopted_artifact_snapshot(connection, defs, design):
+def _adopted_artifact_snapshot(connection, defs, design, policy="error"):
     """Publish the native fixture as an artifact, adopt it, and capture it at the horizon."""
     from increment import from_unit_day_artifact
     from increment.artifacts import publish_unit_day_artifact
+    from increment.query.artifact_contract import unit_day_artifact_extension_catalog
     from increment.query.artifact_publish import artifact_context
     from increment.query.session import WarehouseArtifactStore
     from tests.analysis_factory import make_binding
 
-    analysis = make_binding(connection, defs, experiment=defs.experiments[0], design=design)
-    context = artifact_context(defs, defs.experiments[0], "error")
+    analysis = make_binding(
+        connection, defs, experiment=defs.experiments[0], design=design, on_mixed_assignment=policy
+    )
+    context = artifact_context(defs, defs.experiments[0], policy)
     store = WarehouseArtifactStore(connection, schema_name="artifacts")
-    reference = publish_unit_day_artifact(*analysis, store=store)
+    extensions = [
+        entry.request
+        for entry in unit_day_artifact_extension_catalog(context)
+        if entry.request.kind == "assignment_counts"
+    ]
+    reference = publish_unit_day_artifact(*analysis, store=store, extensions=extensions)
     adopted_experiment, adopted = from_unit_day_artifact(store, reference, expected_context=context)
     with adopted:
         return workflows.capture_sequential(
@@ -233,6 +241,79 @@ def test_artifact_arm_with_no_horizon_enrollment_stays_at_zero():
         )
         snapshot = _adopted_artifact_snapshot(connection, defs, design)
         assert snapshot.assignment_counts == {"control": expected_control, "treatment": 0}
+    finally:
+        connection.disconnect()
+
+
+def _mixed_policy_native_inputs(policy):
+    """The native fixture keyed to *policy*, plus a mixed and an unassigned unit enrolled late."""
+    import pandas as pd
+
+    from increment.estimators import SequentialRegistration
+    from increment.semantics.models import AnalysisPlan, InferenceSpec
+    from increment.sequential_source import native_observation_mapping, sequential_definition_id
+    from tests.test_sequential_public_sources import _native_inputs
+
+    connection, defs, design = _native_inputs("bernoulli")
+    experiment = defs.experiments[0]
+    registration = experiment.plan.inference.registration
+    mapping = native_observation_mapping(defs, experiment, on_mixed_assignment=policy)
+    keyed = SequentialRegistration.model_validate(
+        {
+            **registration.model_dump(),
+            "definitions_id": sequential_definition_id(
+                defs.metrics, design, source_mapping=mapping
+            ),
+        }
+    )
+    plan = AnalysisPlan(
+        primary=experiment.plan.primary,
+        inference=InferenceSpec(kind="always_valid", registration=keyed),
+    )
+    keyed_experiment = experiment.model_copy(update={"plan": plan})
+    defs = defs.model_copy(update={"experiments": (keyed_experiment,)})
+    late = pd.Timestamp("2025-01-17", tz="UTC")
+    enrolled = connection.table("enrolled").execute()
+    extra = pd.DataFrame(
+        [
+            {"unit_id": "mixed-unit", "group_id": "control", "ts": late},
+            {"unit_id": "mixed-unit", "group_id": "treatment", "ts": late},
+            {"unit_id": "unassigned-unit", "group_id": None, "ts": late},
+        ]
+    )
+    connection.create_table(
+        "enrolled", pd.concat([enrolled, extra], ignore_index=True), overwrite=True
+    )
+    return connection, defs, design
+
+
+def test_artifact_mixed_and_unassigned_totals_match_native_capture():
+    """Mixed and unassigned totals count the whole source, so an adopted artifact reports
+    the same totals as native capture, including units enrolled after the horizon."""
+    import warnings
+
+    from increment.errors import IncrementWarning
+    from tests.analysis_factory import make_binding
+
+    connection, defs, design = _mixed_policy_native_inputs("warn")
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", IncrementWarning)
+            analysis = make_binding(
+                connection,
+                defs,
+                experiment=defs.experiments[0],
+                design=design,
+                on_mixed_assignment="warn",
+            )
+            native = workflows.capture_sequential(
+                *analysis, finalized=True, as_of=date(2025, 1, 16)
+            )
+            adopted = _adopted_artifact_snapshot(connection, defs, design, policy="warn")
+        assert native.assignment_counts is not None
+        assert native.assignment_counts["(mixed assignment)"] == 1
+        assert native.assignment_counts["(unassigned)"] == 1
+        assert adopted.assignment_counts == native.assignment_counts
     finally:
         connection.disconnect()
 
