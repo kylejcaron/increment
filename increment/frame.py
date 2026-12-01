@@ -66,7 +66,6 @@ from increment._frame_panel import (
     _labels_through,
     _normalize_observation_end,
     _normalize_panel_day,
-    _partition_panel_days,
     _prepare_panel,
     _resolve_empty_panel_axis,
     _scratch_name,
@@ -1731,6 +1730,25 @@ class FramePanelSource(SequentialSourceMixin):
         assert self._exposure is not None
         return self._exposure
 
+    def _asof_settings(
+        self, *, bounded_dense: bool, by: Sequence[str], completed_windows_only: bool
+    ) -> _AsOfSettings:
+        """Build the shared as-of reducer settings for this panel."""
+        return _AsOfSettings(
+            identity=self._day_identity(),
+            identity_ordinal=self._identity_ordinal,
+            bounded_dense=bounded_dense,
+            synthesised=cast("Sequence[Metric]", self._context.metrics),
+            experiment_id=self._experiment_id,
+            uptake=self._uptake,
+            uptake_window_days=self._window_days,
+            exposure=self._declared_exposure(),
+            completed_windows_only=completed_windows_only,
+            observation_end=self._observation_end,
+            fact_max_ds=self._fact_max_ds,
+            by=by,
+        )
+
     def _observed_days_panel(self) -> nw.DataFrame[Any]:
         """The sparse rows dated on or before the declared observation end."""
         if self._observation_end is None:
@@ -1898,19 +1916,10 @@ class FramePanelSource(SequentialSourceMixin):
                     rows, failures = _asof_moment_rows(
                         day_panel,
                         self._specs,
-                        _AsOfSettings(
-                            identity=self._day_identity(),
-                            identity_ordinal=self._identity_ordinal,
+                        self._asof_settings(
                             bounded_dense=bounded_dense,
-                            synthesised=synthesised,
-                            experiment_id=self._experiment_id,
-                            uptake=self._uptake,
-                            uptake_window_days=self._window_days,
-                            exposure=self._declared_exposure(),
-                            completed_windows_only=completed_windows_only,
-                            observation_end=self._observation_end,
-                            fact_max_ds=self._fact_max_ds,
                             by=reducer_by,
+                            completed_windows_only=completed_windows_only,
                         ),
                     )
                 else:
@@ -2313,7 +2322,7 @@ class FramePanelSource(SequentialSourceMixin):
             )
         return per_unit.select(nw.col("unit_id"), nw.col(value_name).alias(column or name))
 
-    def unit_day_rows(self, request: Any) -> Any:
+    def unit_day_rows(self, request: Any) -> Iterator[tuple[object, IntoDataFrame]]:
         """Per-unit per-day rows for custom unit comparisons.
 
         Yields (ds, frame) tuples with per-unit rows for each day,
@@ -2324,11 +2333,11 @@ class FramePanelSource(SequentialSourceMixin):
 
         if grain == "daily":
             spec = self._spec_for(metric)
-            day_panel = self._observed_days_panel()
+            day_panel, bounded_dense = self._bounded_day_panel()
 
             yield from _daily_unit_frames(
                 day_panel,
-                bounded_dense=False,
+                bounded_dense=bounded_dense,
                 identity=self._day_identity(),
                 identity_ordinal=self._identity_ordinal,
                 spec=spec,
@@ -2339,47 +2348,53 @@ class FramePanelSource(SequentialSourceMixin):
         elif grain == "asof":
             spec = self._spec_for(metric)
             day_panel, bounded_dense = self._bounded_day_panel()
+            settings = self._asof_settings(
+                bounded_dense=bounded_dense, by=(), completed_windows_only=False
+            )
 
             if bounded_dense:
-                # Dense path: materialize full spine
+                from increment._frame_moments import _asof_metric_identity
+                from increment._frame_panel import _day_labels
+
+                labels = _day_labels(day_panel)
+                metric_identity = _asof_metric_identity(spec, metric, settings, labels)
+                metric_panel = day_panel.join(
+                    metric_identity.select("unit_id"), on="unit_id", how="semi"
+                )
                 rows = _asof_unit_rows(
-                    day_panel,
+                    metric_panel,
                     spec=spec,
                     metric=metric,
                     by=(),
-                    exposure=self._declared_exposure(),
-                    uptake=self._uptake,
-                    uptake_window_days=self._window_days,
-                    completed_windows_only=False,
-                    identity_ordinal=self._identity_ordinal,
+                    exposure=settings.exposure,
+                    uptake=settings.uptake,
+                    uptake_window_days=settings.uptake_window_days,
+                    completed_windows_only=settings.completed_windows_only,
+                    identity_ordinal=settings.identity_ordinal,
                 )
-                if rows.shape[0] > 0:
-                    for ds_val, day_rows in rows.group_by("ds"):
-                        yield ds_val[0], day_rows
+                for ds in labels:
+                    yield (
+                        ds,
+                        rows.filter(nw.col("ds") == ds).select(
+                            "ds",
+                            "unit_id",
+                            "group_id",
+                            "y",
+                            *(["y_den"] if spec.denominator is not None else []),
+                        ),
+                    )
             else:
                 # Streaming path: maintain state day-by-day
-                settings = _AsOfSettings(
-                    bounded_dense=False,
-                    by=(),
-                    identity=self._day_identity(),
-                    identity_ordinal=self._identity_ordinal,
-                    exposure=self._declared_exposure(),
-                    uptake=self._uptake,
-                    uptake_window_days=self._window_days,
-                    completed_windows_only=False,
-                    synthesised=(metric,),
-                    experiment_id=self._experiment_id,
-                    observation_end=None,
-                    fact_max_ds={},
+                settings = self._asof_settings(
+                    bounded_dense=False, by=(), completed_windows_only=False
                 )
-                day_slices = _partition_panel_days(day_panel)
                 yield from _asof_stream_frames(
                     day_panel,
                     identity=self._day_identity(),
                     spec=spec,
                     metric=metric,
                     settings=settings,
-                    day_slices=day_slices,
+                    day_slices=None,
                 )
 
     def unit_counts(self) -> dict[str, int]:

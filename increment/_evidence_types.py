@@ -25,6 +25,7 @@ from increment.semantics.models import Breakout, Metric, RetentionMetric
 if TYPE_CHECKING:
     from contextlib import AbstractContextManager
 
+    from narwhals.stable.v2 import DataFrame as StableDataFrame
     from narwhals.typing import IntoDataFrame
 
     from increment._analysis_config import ResolvedMetricConfig
@@ -487,7 +488,7 @@ class UnitDayRowsRequest:
     """Select per-unit per-day observations for custom unit comparisons."""
 
     metric: Metric
-    grain: Literal["total", "daily", "asof"]
+    grain: Literal["daily", "asof"]
     population: Literal["assigned"] = "assigned"
 
 
@@ -496,7 +497,7 @@ class UnitSlice:
     """One day's per-unit rows for a custom comparison, or None if skipped."""
 
     ds: object | None
-    units: IntoDataFrame
+    units: StableDataFrame[Any]
 
 
 @dataclass(frozen=True, slots=True)

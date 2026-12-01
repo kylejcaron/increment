@@ -1042,15 +1042,15 @@ def _daily_unit_frames(
 
     Each frame contains columns: ds, [by...], group_id, unit_id, y, [y_den].
     """
-    from increment._frame_panel import _day_population
+    from increment._frame_panel import _day_labels, _day_population
 
-    labels = panel.get_column("ds").unique().to_list()
+    labels = _day_labels(panel)
     day_slices = _partition_panel_days(panel) if not bounded_dense else None
     right_edge = _resolve_window_days(metric)
 
-    for ds in labels if not bounded_dense else [None]:
+    for ds in labels:
         if bounded_dense:
-            population = panel
+            population = panel.filter(nw.col("ds") == ds)
         else:
             assert day_slices is not None
             values = [spec.y_column]
@@ -1077,7 +1077,8 @@ def _daily_unit_frames(
             nw.col(spec.y_column).alias("y"),
             *([nw.col(spec.denominator).alias("y_den")] if spec.denominator is not None else []),
         )
-        yield ds, long
+        if not long.is_empty():
+            yield ds, long
 
 
 def _daily_moment_rows(
@@ -1511,6 +1512,7 @@ def _asof_stream_day(
             "ds",
             *settings.by,
             "group_id",
+            "unit_id",
             "y",
             *(["y_den"] if spec.denominator is not None else []),
             *(["d"] if settings.uptake is not None else []),

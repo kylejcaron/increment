@@ -476,17 +476,14 @@ def _request_requirements(  # noqa: PLR0915, C901
         population = request.population
         grain = request.grain
         unit_rows = True
-        if grain == "total":
-            pass  # total grain routes through load_unit_rows, no grain validation needed
-        else:
-            available_grains = unit_day_grains(src)
-            if grain not in available_grains:
-                refuse_grain(
-                    src,
-                    grain,
-                    available_grains or ("daily", "asof"),
-                    route="use a unit_panel source with an exposure_date and the requested grain",
-                )
+        available_grains = unit_day_grains(src)
+        if grain not in available_grains:
+            refuse_grain(
+                src,
+                grain,
+                available_grains or ("daily", "asof"),
+                route="use a unit_panel source with an exposure_date and the requested grain",
+            )
     elif isinstance(request, BreakoutSlicesRequest):
         population = request.population
         by = tuple(item.property for item in request.breakouts)

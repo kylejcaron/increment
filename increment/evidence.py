@@ -38,10 +38,11 @@ from increment._evidence_types import (
     SequentialCaptureRequest,
     SequentialSnapshotRequest,
     SourceContext,
-    UnitDayRowsRequest,
     UnitRows,
     UnitRowsRequest,
-    UnitSlice,
+)
+from increment._evidence_types import (
+    UnitDayRowsRequest as _UnitDayRowsRequest,
 )
 from increment._source_types import (
     BoundResolver,
@@ -125,7 +126,7 @@ def request_evidence(provider: EvidenceProvider, request: object) -> object:
         BreakoutMethodMomentsRequest: "breakout_method_moments",
         MomentsRequest: "moments",
         UnitRowsRequest: "unit_rows",
-        UnitDayRowsRequest: "unit_day_rows",
+        _UnitDayRowsRequest: "unit_day_rows",
         MethodFitRequest: "method_fit",
         ComplianceRequest: "compliance",
         ComplianceSeriesRequest: "compliance_series",
@@ -197,10 +198,8 @@ __all__ = [
     "SequentialSnapshotRequest",
     "SequentialCaptureRequest",
     "SourceContext",
-    "UnitDayRowsRequest",
     "UnitRows",
     "UnitRowsRequest",
-    "UnitSlice",
     "replay",
     "evidence_provider",
     "request_evidence",

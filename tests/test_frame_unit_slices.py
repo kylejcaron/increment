@@ -7,20 +7,29 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from datetime import date
-from typing import cast
+from typing import Any, cast
 
 import narwhals.stable.v2 as nw
 import pyarrow as pa
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
-from increment.evidence import UnitDayRowsRequest, evidence_provider, request_evidence
+from increment import MetricSpec, View, from_frame, run
+from increment._evidence_loaders import load_unit_rows, load_unit_slices
+from increment._evidence_types import UnitDayRowsRequest
+from increment.evidence import (
+    UnitRowsRequest,
+    evidence_provider,
+    request_evidence,
+)
 from increment.frame import from_unit_panel
+from tests.analysis_factory import held_source
 
 _DESIGN = {"control": "control", "treatments": ("treatment",)}
 
 
-@pytest.fixture
-def panel_with_exposure() -> pa.Table:
+def _panel_with_exposure_table() -> pa.Table:
     """Fixture per spec: dates 01-01..01-03, units c1-c3,t1-t3,L with exposure dates.
 
     Events: c1: 01-01=5, c3: 01-02=3, t1: 01-01=7, t3: 01-02=1, L: 01-02=4, 01-03=2.
@@ -79,8 +88,19 @@ def panel_with_exposure() -> pa.Table:
     return table.append_column("exposed_on", pa.array(exposure_dates))
 
 
-def test_daily_slice_keeps_inactive_eligible_units(panel_with_exposure: pa.Table) -> None:
+@pytest.fixture
+def panel_with_exposure() -> pa.Table:
+    return _panel_with_exposure_table()
+
+
+@pytest.mark.parametrize("budget", [10**9, 0])
+def test_daily_slice_keeps_inactive_eligible_units(
+    panel_with_exposure: pa.Table, monkeypatch: pytest.MonkeyPatch, budget: int
+) -> None:
     """01-02 daily orders = {c1:0, c2:0, c3:3, t1:0, t2:0, t3:1} (no L, pre-exposure)."""
+    import increment.frame as frame_module
+
+    monkeypatch.setattr(frame_module, "_DAY_PANEL_SCRATCH_BUDGET_BYTES", budget)
     source = from_unit_panel(
         panel_with_exposure,
         unit="unit_id",
@@ -104,8 +124,14 @@ def test_daily_slice_keeps_inactive_eligible_units(panel_with_exposure: pa.Table
     assert row_dict == {"c1": 0.0, "c2": 0.0, "c3": 3.0, "t1": 0.0, "t2": 0.0, "t3": 1.0}
 
 
-def test_asof_mean_slice_accumulates_after_exposure(panel_with_exposure: pa.Table) -> None:
+@pytest.mark.parametrize("budget", [10**9, 0])
+def test_asof_mean_slice_accumulates_after_exposure(
+    panel_with_exposure: pa.Table, monkeypatch: pytest.MonkeyPatch, budget: int
+) -> None:
     """01-02 as-of orders = {c1:5, c2:0, c3:3, t1:7, t2:0, t3:1}; 01-03 adds L:2."""
+    import increment.frame as frame_module
+
+    monkeypatch.setattr(frame_module, "_DAY_PANEL_SCRATCH_BUDGET_BYTES", budget)
     source = from_unit_panel(
         panel_with_exposure,
         unit="unit_id",
@@ -134,8 +160,14 @@ def test_asof_mean_slice_accumulates_after_exposure(panel_with_exposure: pa.Tabl
     assert dict_03 == {"c1": 5.0, "c2": 0.0, "c3": 3.0, "t1": 7.0, "t2": 0.0, "t3": 1.0, "L": 2.0}
 
 
-def test_asof_conversion_counts_a_unit_once(panel_with_exposure: pa.Table) -> None:
+@pytest.mark.parametrize("budget", [10**9, 0])
+def test_asof_conversion_counts_a_unit_once(
+    panel_with_exposure: pa.Table, monkeypatch: pytest.MonkeyPatch, budget: int
+) -> None:
     """Conversion counts a unit once: 01-03 as-of = {c1:1, c2:0, c3:1, t1:1, t2:0, t3:1, L:1}."""
+    import increment.frame as frame_module
+
+    monkeypatch.setattr(frame_module, "_DAY_PANEL_SCRATCH_BUDGET_BYTES", budget)
     source = from_unit_panel(
         panel_with_exposure,
         unit="unit_id",
@@ -159,7 +191,7 @@ def test_asof_conversion_counts_a_unit_once(panel_with_exposure: pa.Table) -> No
     assert row_dict == {"c1": 1.0, "c2": 0.0, "c3": 1.0, "t1": 1.0, "t2": 0.0, "t3": 1.0, "L": 1.0}
 
 
-def test_total_slice_aggregates_all_days(panel_with_exposure: pa.Table) -> None:
+def test_total_slice_equals_unit_rows(panel_with_exposure: pa.Table) -> None:
     """Total orders = {c1:5, c2:0, c3:3, t1:7, t2:0, t3:1, L:2}."""
     source = from_unit_panel(
         panel_with_exposure,
@@ -172,55 +204,164 @@ def test_total_slice_aggregates_all_days(panel_with_exposure: pa.Table) -> None:
     )
 
     metric = next(m for m in source.context.metrics if m.name == "orders")
-    request = UnitDayRowsRequest(metric=metric, grain="daily")
-    provider = evidence_provider(source)
-
-    slices = list(cast(Iterable, request_evidence(provider, request)))
-    slices_sorted = sorted(slices, key=lambda s: s.ds or date.min)
-    rows_01 = nw.to_native(slices_sorted[0].units).to_pylist()
-    rows_02 = nw.to_native(slices_sorted[1].units).to_pylist()
-    rows_03 = nw.to_native(slices_sorted[2].units).to_pylist()
-
-    total = {}
-    for rows in [rows_01, rows_02, rows_03]:
-        for r in rows:
-            u = r["unit_id"]
-            total[u] = total.get(u, 0.0) + r["value"]
-
-    assert total == {"c1": 5.0, "c2": 0.0, "c3": 3.0, "t1": 7.0, "t2": 0.0, "t3": 1.0, "L": 2.0}
+    total_slice = next(load_unit_slices(source, metric, "total"))
+    unit_rows = load_unit_rows(source, UnitRowsRequest(metric))
+    expected_rows = cast(Any, nw.to_native(nw.from_native(unit_rows, eager_only=True))).to_pylist()
+    expected = {row["unit_id"]: row["y"] for row in expected_rows}
+    actual = {row["unit_id"]: row["value"] for row in nw.to_native(total_slice.units).to_pylist()}
+    assert (
+        actual
+        == expected
+        == {"c1": 5.0, "c2": 0.0, "c3": 3.0, "t1": 7.0, "t2": 0.0, "t3": 1.0, "L": 2.0}
+    )
 
 
-def test_slice_type_is_narwhals_stable_v2_dataframe(panel_with_exposure: pa.Table) -> None:
-    """UnitSlice.units is narwhals.stable.v2.DataFrame, to_native() is pyarrow.Table."""
+def test_slice_values_are_never_null(panel_with_exposure: pa.Table) -> None:
+    """A null panel outcome is zero-filled before it reaches a per-unit slice."""
+    c4 = pa.table(
+        {
+            "unit_id": ["c4"] * 3,
+            "group_id": ["control"] * 3,
+            "ds": [date(2026, 1, 1), date(2026, 1, 2), date(2026, 1, 3)],
+            "orders": [0.0, None, 0.0],
+            "ordered": [0.0, 0.0, 0.0],
+            "exposed_on": [date(2026, 1, 1)] * 3,
+        }
+    )
+    panel = pa.concat_tables([panel_with_exposure, c4])
     source = from_unit_panel(
-        panel_with_exposure,
+        panel,
         unit="unit_id",
         group="group_id",
         date="ds",
         control="control",
-        metrics={"orders": "mean"},
+        metrics=[MetricSpec(name="orders", missing="zero")],
         exposure_date="exposed_on",
     )
-
-    metric = next(m for m in source.context.metrics if m.name == "orders")
-    request = UnitDayRowsRequest(metric=metric, grain="daily")
-    provider = evidence_provider(source)
-
-    slices = list(cast(Iterable, request_evidence(provider, request)))
-    slice_obj = slices[0]
-
-    assert isinstance(slice_obj.units, nw.DataFrame)
-    native = nw.to_native(slice_obj.units)
-    assert isinstance(native, pa.Table)
-
-    schema = native.schema
-    assert schema.field("unit_id").type == pa.string()
-    assert schema.field("group_id").type == pa.string()
-    assert schema.field("value").type == pa.float64()
+    metric = next(item for item in source.context.metrics if item.name == "orders")
+    slices = load_unit_slices(source, metric, "daily")
+    assert all(
+        row["value"] is not None for item in slices for row in nw.to_native(item.units).to_pylist()
+    )
 
 
-def test_slice_rows_are_order_invariant(panel_with_exposure: pa.Table) -> None:
+def test_slices_match_builtin_counts_means_and_dates(panel_with_exposure: pa.Table) -> None:
+    """Slices retain the same unit counts, means, and dates as public run readouts."""
+    specs = [
+        MetricSpec(name="orders", missing="zero"),
+        MetricSpec(name="ordered", type="conversion", missing="zero"),
+    ]
+    experiment, reader = from_frame(
+        panel_with_exposure,
+        shape="panel",
+        unit="unit_id",
+        group="group_id",
+        date="ds",
+        control="control",
+        metrics=specs,
+        exposure_date="exposed_on",
+    )
+    views = (
+        View.overall(),
+        View.daily(),
+        View.asof(),
+        View(view="asof", completion_policy=True),
+    )
+    experiment = experiment.with_views(*views[1:])
+    with reader:
+        source = cast(Any, held_source(reader))
+        result = run(experiment, reader)
+        for metric in source.context.metrics:
+            for view, grain in (
+                (views[0], "total"),
+                (views[1], "daily"),
+                (views[2], "asof"),
+                (views[3], "asof"),
+            ):
+                _assert_slice_readout_parity(source, result, metric, view, grain)
+
+
+def _assert_slice_readout_parity(
+    source: Any, result: Any, metric: Any, view: Any, grain: str
+) -> None:
+    slices = list(load_unit_slices(source, metric, grain))
+    readout = [row for row in result.readout(view) if row.metric == metric.name]
+    if grain == "total":
+        pairs = [(None, slices[0], readout[0])]
+    else:
+        by_date = {row.ds: row for row in readout}
+        pairs = [(item.ds, item, by_date[item.ds]) for item in slices]
+        assert {item.ds for item in slices} == set(by_date)
+    for ds, item, estimate in pairs:
+        _assert_one_slice_readout_parity(ds, item, estimate, grain)
+
+
+def _assert_one_slice_readout_parity(ds: Any, item: Any, estimate: Any, grain: str) -> None:
+    rows = nw.to_native(item.units).to_pylist()
+    by_arm = {
+        arm: [row["value"] for row in rows if row["group_id"] == arm]
+        for arm in ("control", "treatment")
+    }
+    if grain != "total":
+        assert estimate.ds == ds
+    if estimate.n_control is None:
+        assert estimate.unavailable == "nonpositive_mean"
+        assert sum(by_arm["control"]) / len(by_arm["control"]) == 0.0
+        return
+    assert estimate.n_control == len(by_arm["control"])
+    assert estimate.n_treat == len(by_arm["treatment"])
+    assert estimate.mean_control == pytest.approx(
+        sum(by_arm["control"]) / len(by_arm["control"]), abs=1e-12
+    )
+    assert estimate.mean_treat == pytest.approx(
+        sum(by_arm["treatment"]) / len(by_arm["treatment"]), abs=1e-12
+    )
+
+
+def test_slice_type_is_the_same_for_pandas_and_polars_input() -> None:
+    """Both dataframe backends normalize integer identities to a stable Arrow schema."""
+    import polars as pl
+
+    table = pa.table(
+        {
+            "uid": [1, 1, 2, 2],
+            "arm": [0, 0, 1, 1],
+            "day": [date(2026, 1, 1), date(2026, 1, 2)] * 2,
+            "outcome": [2.0, 3.0, 4.0, 5.0],
+            "exposure": [date(2026, 1, 1)] * 4,
+        }
+    )
+    outputs = []
+    for native in (table.to_pandas(), pl.from_arrow(table)):
+        source = from_unit_panel(
+            cast(Any, native),
+            unit="uid",
+            group="arm",
+            date="day",
+            control="0",
+            metrics={"outcome": "mean"},
+            exposure_date="exposure",
+        )
+        metric = next(item for item in source.context.metrics if item.name == "outcome")
+        item = next(load_unit_slices(source, metric, "daily"))
+        assert isinstance(item.units, nw.DataFrame)
+        result = nw.to_native(item.units)
+        assert isinstance(result, pa.Table)
+        assert result.schema.field("unit_id").type == pa.string()
+        assert result.schema.field("group_id").type == pa.string()
+        assert result.schema.field("value").type == pa.float64()
+        outputs.append(result.to_pylist())
+    assert sorted(outputs[0], key=lambda row: row["unit_id"]) == sorted(
+        outputs[1], key=lambda row: row["unit_id"]
+    )
+
+
+@given(order=st.permutations(tuple(range(21))))
+@settings(deadline=None)
+def test_slice_rows_are_order_invariant(order: tuple[int, ...]) -> None:
     """Permuting panel rows leaves each slice's sorted (unit_id, value) set unchanged."""
+    panel_with_exposure = _panel_with_exposure_table()
+    permuted_panel = panel_with_exposure.take(pa.array(order, type=pa.int64()))
 
     source = from_unit_panel(
         panel_with_exposure,
@@ -237,13 +378,6 @@ def test_slice_rows_are_order_invariant(panel_with_exposure: pa.Table) -> None:
     provider = evidence_provider(source)
 
     slices_1 = list(cast(Iterable, request_evidence(provider, request)))
-
-    permuted_rows = list(range(panel_with_exposure.shape[0]))
-    import random
-
-    random.seed(42)
-    random.shuffle(permuted_rows)
-    permuted_panel = panel_with_exposure.take(permuted_rows)
 
     source_2 = from_unit_panel(
         permuted_panel,
@@ -269,7 +403,9 @@ def test_slice_rows_are_order_invariant(panel_with_exposure: pa.Table) -> None:
 
 
 def test_undeclared_day_grain_refuses_before_read(panel_with_exposure: pa.Table) -> None:
-    """UnitDayRowsRequest with daily grain on frame panel source passes (exposure present)."""
+    """A panel without exposure refuses daily rows before acquiring them."""
+    from increment.errors import CodedError
+
     source = from_unit_panel(
         panel_with_exposure,
         unit="unit_id",
@@ -277,12 +413,21 @@ def test_undeclared_day_grain_refuses_before_read(panel_with_exposure: pa.Table)
         date="ds",
         control="control",
         metrics={"orders": "mean"},
-        exposure_date="exposed_on",
     )
 
     metric = next(m for m in source.context.metrics if m.name == "orders")
-    request = UnitDayRowsRequest(metric=metric, grain="daily")
-    provider = evidence_provider(source)
+    reads = []
+    original = type(source).unit_day_rows
 
-    slices = list(cast(Iterable, request_evidence(provider, request)))
-    assert len(slices) == 3
+    def spy(self, request):
+        reads.append(request)
+        return original(self, request)
+
+    import increment.frame as frame_module
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(frame_module.FramePanelSource, "unit_day_rows", spy)
+        with pytest.raises(CodedError) as failure:
+            list(load_unit_slices(source, metric, "daily"))
+    assert failure.value.code == "evidence.grain_unavailable"
+    assert reads == []

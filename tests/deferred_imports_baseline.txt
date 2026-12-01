@@ -380,6 +380,8 @@ increment.evidence -> increment.readouts._metric_rows
 increment.frame -> increment._analysis_config
 increment.frame -> increment._evidence_refusals
 increment.frame -> increment._evidence_types
+increment.frame -> increment._frame_moments
+increment.frame -> increment._frame_panel
 increment.frame -> increment._frame_sequential
 increment.frame -> increment._frame_validation
 increment.frame -> increment._identity
@@ -640,6 +642,7 @@ increment.readouts._passes -> increment.estimation.decision_types
 increment.readouts._passes -> increment.estimation.engine
 increment.readouts._passes -> increment.sources
 increment.readouts._passes -> increment.winsor
+increment.readouts._provider -> increment._evidence_loaders
 increment.readouts._provider -> increment._evidence_scopes
 increment.readouts._provider -> increment._source_types
 increment.readouts._provider -> increment.readouts

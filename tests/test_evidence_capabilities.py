@@ -2096,7 +2096,7 @@ def test_unit_day_grains_declared_for_panel_with_exposure() -> None:
     from increment._evidence_refusals import unit_day_grains
 
     table = exposed_unit_panel_table()
-    source = from_frame(
+    analysis = from_frame(
         table,
         shape="panel",
         unit="user_id",
@@ -2106,9 +2106,55 @@ def test_unit_day_grains_declared_for_panel_with_exposure() -> None:
         metrics={"revenue": "mean"},
         exposure_date="exposed_on",
     )
+    source = held_source(analysis[1])
 
     grains = unit_day_grains(source)
     assert grains == frozenset({"daily", "asof"})
+
+
+def test_unit_day_grains_empty_without_panel_exposure() -> None:
+    """A panel without exposure cannot provide assigned day rows."""
+    from increment._evidence_refusals import unit_day_grains
+
+    analysis = from_frame(
+        unit_panel_table(),
+        shape="panel",
+        unit="user_id",
+        group="variant",
+        date="ds",
+        control="control",
+        metrics={"revenue": "mean"},
+    )
+    source = held_source(analysis[1])
+    assert unit_day_grains(source) == frozenset()
+
+
+def test_unit_day_grains_empty_for_custom_provider_even_when_declared() -> None:
+    """Custom provider declarations do not enable built-in panel day rows."""
+    from dataclasses import replace
+
+    from increment._evidence_refusals import unit_day_grains
+
+    source_result = from_frame(
+        exposed_unit_panel_table(),
+        shape="panel",
+        unit="user_id",
+        group="variant",
+        date="ds",
+        control="control",
+        metrics={"revenue": "mean"},
+        exposure_date="exposed_on",
+    )
+    source = cast(Any, held_source(source_result[1]))
+    provider = _ForwardingProvider(
+        source,
+        evidence=replace(
+            source.evidence,
+            kind="unit_panel",
+            grains=frozenset({"total", "daily", "asof"}),
+        ),
+    )
+    assert unit_day_grains(provider) == frozenset()
 
 
 def test_unit_day_grains_empty_for_summary_source() -> None:
@@ -2116,7 +2162,7 @@ def test_unit_day_grains_empty_for_summary_source() -> None:
     from increment._evidence_refusals import unit_day_grains
 
     table = unit_summary_table()
-    source = from_frame(
+    analysis = from_frame(
         table,
         shape="summary",
         unit="user_id",
@@ -2124,6 +2170,7 @@ def test_unit_day_grains_empty_for_summary_source() -> None:
         control="control",
         metrics={"revenue": "mean"},
     )
+    source = held_source(analysis[1])
 
     grains = unit_day_grains(source)
     assert grains == frozenset()
@@ -2134,7 +2181,12 @@ def test_windowed_unit_rows_true_for_definitions(seeded_con, seeded_defs) -> Non
     """windowed_unit_rows returns True for definitions source."""
     from increment._evidence_refusals import windowed_unit_rows
 
-    experiment, resolver = from_definitions(seeded_defs, seeded_con, store="none")
+    experiment, resolver = from_definitions(
+        seeded_defs,
+        seeded_con,
+        experiment_name="new_onboarding_v2",
+        store="none",
+    )
     try:
         source = held_source(resolver)
         result = windowed_unit_rows(source)
@@ -2148,7 +2200,7 @@ def test_windowed_unit_rows_false_for_frame() -> None:
     from increment._evidence_refusals import windowed_unit_rows
 
     table = exposed_unit_panel_table()
-    source = from_frame(
+    analysis = from_frame(
         table,
         shape="panel",
         unit="user_id",
@@ -2158,6 +2210,18 @@ def test_windowed_unit_rows_false_for_frame() -> None:
         metrics={"revenue": "mean"},
         exposure_date="exposed_on",
     )
+    source = held_source(analysis[1])
 
     result = windowed_unit_rows(source)
     assert result is False
+
+
+@pytest.mark.integration
+def test_windowed_unit_rows_true_for_artifact(tmp_path) -> None:
+    """Artifact unit rows apply their declared window construction."""
+    from increment._evidence_refusals import windowed_unit_rows
+
+    analysis = unit_day_artifact_analysis(tmp_path)
+    source = held_source(analysis[1])
+    assert windowed_unit_rows(source) is True
+    analysis[1].close()
