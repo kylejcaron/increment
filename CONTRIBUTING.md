@@ -1163,6 +1163,19 @@ branch-protection endpoint reports the branch is not protected. These settings
 are not changed here; environment and ruleset configuration is distinct from
 the workflow's exact-candidate gate.
 
+#### Publish Increment Metrics separately
+
+`increment-metrics` has its own version in `packages/metric-definitions/pyproject.toml`.
+Run cross-consumer conformance on the release candidate and record the wheel
+digest in `packages/metric-definitions/conformance/versions.json`. A tag such
+as `v-increment-metrics-0.1.0a1` starts `release-increment-metrics.yml`, not the
+Increment release. The workflow checks the tag and digest and installs the
+built wheel before requesting approval from the `pypi` environment.
+
+For the first upload, configure a pending publisher on PyPI for project
+`increment-metrics`, owner `kylejcaron`, repository `increment`, workflow
+`release-increment-metrics.yml`, and environment `pypi`.
+
 #### Release qualification checklist
 
 Qualify a stable version on the exact candidate commit before dispatching
@@ -1196,11 +1209,11 @@ VERSION=1.0.0 SHA="$(git rev-parse origin/main)" scripts/release_gate.sh
 
 #### Website documentation sync
 
-After a stable release is on PyPI and GitHub, `release.yml` tells the
-[documentation website](https://incrementdocs.pages.dev/) the release tag and
-commit. The website then opens a draft PR with that release's docs for someone
-to review and merge. Prereleases never notify the website. If the notification
-fails, the package release is unaffected.
+After the exact version passes its PyPI smoke check and the GitHub release
+is published, `release.yml` sends the tag and commit to
+[`getincrement.io`](https://getincrement.io/). The website opens a draft
+docs PR for both stable releases and prereleases. Merging the website PR
+deploys the docs. If the notification fails, the package stays published.
 
 It is off by default. To turn it on, after the website side is set up (see its
 `CONTRIBUTING.md`):
