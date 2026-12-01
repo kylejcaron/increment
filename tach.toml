@@ -459,6 +459,13 @@ path = "increment._evidence_types"
 layer = "core"
 depends_on = ["increment._immutable", "increment._moment_plan", "increment.errors", "increment.semantics"]
 
+[[interfaces]]
+from = ["increment._evidence_types"]
+expose = [
+  "UnitDayRowsRequest",
+  "UnitSlice",
+]
+
 [[modules]]
 path = "increment.estimation"
 layer = "core"
