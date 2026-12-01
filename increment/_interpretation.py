@@ -691,7 +691,7 @@ _VIEW_NAMES = {"asof": "as-of"}
 
 
 def _cell_view(cell) -> str | None:
-    """Name the view a cell was read from, so same-date daily and as-of rows stay distinct."""
+    """Name the view a cell was read from, for the view qualifier on its readout line."""
     scope = cell.identity.scope
     if scope is None:
         return None
