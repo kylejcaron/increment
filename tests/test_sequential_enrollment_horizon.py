@@ -148,4 +148,52 @@ def test_artifact_enrollment_counts_follow_the_capture_horizon():
         connection.disconnect()
 
 
+def test_native_arm_with_no_horizon_enrollment_stays_at_zero():
+    """An arm with no unit enrolled by the horizon is reported at zero, not dropped."""
+    import pandas as pd
+
+    from tests.analysis_factory import make_binding
+    from tests.test_sequential_public_sources import _native_inputs
+
+    connection, defs, design = _native_inputs("bernoulli")
+    try:
+        enrolled = connection.table("enrolled").execute()
+        expected_control = int((enrolled["group_id"] == "control").sum())
+        late = enrolled["group_id"] == "treatment"
+        enrolled.loc[late, "ts"] = pd.Timestamp("2025-01-17", tz="UTC")
+        connection.create_table("enrolled", enrolled, overwrite=True)
+        analysis = make_binding(connection, defs, experiment=defs.experiments[0], design=design)
+        snapshot = workflows.capture_sequential(*analysis, finalized=True, as_of=date(2025, 1, 16))
+        assert snapshot.assignment_counts == {"control": expected_control, "treatment": 0}
+    finally:
+        connection.disconnect()
+
+
+def test_native_triggered_counts_follow_the_trigger_horizon():
+    """A unit counts as triggered once its trigger falls on or before the horizon."""
+    import pandas as pd
+
+    from tests.test_sequential_public_sources import _native_fixture
+
+    connection, _defs, analysis = _native_fixture("bernoulli", triggered=True)
+    try:
+        enrolled = connection.table("enrolled").execute()
+        events = connection.table("events").execute()
+        is_trigger = events["event"] == "triggered_event"
+        index = events["unit_id"].str[:8].astype(int)
+        events.loc[is_trigger & (index < 6), "ts"] = pd.Timestamp("2025-01-17", tz="UTC")
+        connection.create_table("events", events, overwrite=True)
+        horizon_end = pd.Timestamp("2025-01-16 23:59:59", tz="UTC")
+        triggered_units = events.loc[is_trigger & (events["ts"] <= horizon_end), "unit_id"]
+        groups = enrolled.set_index("unit_id")["group_id"]
+        expected = dict.fromkeys(groups.unique(), 0)
+        for group in groups[groups.index.isin(triggered_units)]:
+            expected[group] += 1
+        snapshot = workflows.capture_sequential(*analysis, finalized=True, as_of=date(2025, 1, 16))
+        assert snapshot.triggered is not None
+        assert snapshot.triggered.assignment_counts == expected
+    finally:
+        connection.disconnect()
+
+
 pytestmark = pytest.mark.integration

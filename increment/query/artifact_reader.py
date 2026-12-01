@@ -2359,9 +2359,13 @@ class ArtifactMomentSource(SequentialSourceMixin):
         """
         from increment.query.builders import _local_date
 
-        counts = self._group_unit_counts(
-            exposures.filter(
-                _local_date(exposures.first_exposure_ts, experiment) <= ibis.literal(as_of)
+        # Groups with no unit enrolled by the horizon stay in the result, at zero.
+        counts = dict.fromkeys(self._group_unit_counts(exposures), 0)
+        counts.update(
+            self._group_unit_counts(
+                exposures.filter(
+                    _local_date(exposures.first_exposure_ts, experiment) <= ibis.literal(as_of)
+                )
             )
         )
         for label in (MIXED_ASSIGNMENT_LABEL, UNASSIGNED_LABEL):

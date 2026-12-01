@@ -5795,12 +5795,15 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
             if population == "triggered"
             else self._get_exposures()
         )
+        zero_fill: dict[str, int] = {}
         if through is not None:
             anchor = (
                 exposures.first_trigger_ts
                 if population == "triggered"
                 else exposures.first_exposure_ts
             )
+            # Arms with no unit enrolled by the horizon stay in the result, at zero.
+            zero_fill = dict.fromkeys(self._arm_counts(exposures), 0)
             exposures = exposures.filter(
                 _local_date(anchor, self._experiment) <= ibis.literal(through)
             )
@@ -5817,6 +5820,7 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
             counts = {str(r["group_id"]): int(r["n_clusters"]) for r in rows}
             unit_counts = {str(r["group_id"]): int(r["n_units"]) for r in rows}
             grain = "cluster"
+        counts = {**zero_fill, **counts}
         if population == "assigned":
             mixed = self._mixed_assignment_units or 0
             unassigned = self._unassigned_assignment_units or 0
