@@ -622,3 +622,18 @@ def test_refusal_check_order():
     with pytest.raises(UnsupportedRequestError) as excinfo:
         confounding_sensitivity(_row(1.4, lift=Estimate(value=-1.0)), threshold_risk_ratio=5e-324)
     assert excinfo.value.code == "sensitivity.confounding.risk_ratio_unavailable"
+
+
+def test_result_without_parent_identity_refuses_cell():
+    result = confounding_sensitivity(_row(1.4)).model_copy(update={"parent_identity": None})
+    with pytest.raises(CodedError) as excinfo:
+        result.as_cell()
+    assert excinfo.value.code == "sensitivity.confounding.parent_identity_unavailable"
+    assert dict(excinfo.value.context) == {"metric": "conversion"}
+
+
+def test_sensitivity_cell_stores_parent_identity_once():
+    result = confounding_sensitivity(_row(1.4))
+    cell = result.as_cell()
+    assert "identity_context" not in cell.row_payload
+    assert cell.row_payload["data"]["parent_identity"] == result.parent_identity

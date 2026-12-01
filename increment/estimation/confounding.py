@@ -148,7 +148,6 @@ class ConfoundingSensitivity(CodedModel, BaseModel):
             row=self,
             source_snapshot_id=self.source_snapshot_id,
             created_at=created_at or datetime.now(UTC),
-            identity_context={"parent_identity": self.parent_identity},
         )
 
 
