@@ -16,6 +16,10 @@ Architecture:
 Change quality:
 - Usability: flag a new or changed public input that requires niche statistical
   knowledge, exposes an internal quantity, or lacks a defensible default.
+- Workflow: for a new or changed public workflow, flag a guide whose shortest
+  complete example exceeds about 30 lines, a fact the user must enter in more
+  than one public type, or an input the package already holds in a saved run
+  or definition. Name the fact and the type that could supply it.
 - Statistics: flag weakened guarantees, changed estimands or nulls, loosened
   tolerances, sample estimates presented as certificates, or replacement of a
   calibrated method with a less defensible one.
