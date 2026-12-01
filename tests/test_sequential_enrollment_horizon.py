@@ -93,6 +93,14 @@ def test_later_capture_counts_units_enrolled_by_its_horizon():
     assert snapshot.assignment_counts == {"control": 160, "treatment": 160}
 
 
+def test_frame_arm_with_no_horizon_enrollment_stays_at_zero():
+    """An arm with no unit enrolled by the horizon is reported at zero, not dropped."""
+    cohorts = [("control", 96, 0, 0), ("treatment", 96, 1, 2)]
+    analysis = _enrollment_analysis(_enrollment_frame(cohorts), window_days=1)
+    snapshot = workflows.capture_sequential(*analysis, finalized=True, as_of=_iso_day(0))
+    assert snapshot.assignment_counts == {"control": 96, "treatment": 0}
+
+
 def test_native_enrollment_counts_follow_the_capture_horizon():
     """Units first exposed after the horizon are not enrolled at it."""
     import pandas as pd
