@@ -2173,13 +2173,14 @@ class FramePanelSource(SequentialSourceMixin):
             value_columns=[name for name in (spec.y_column, spec.denominator) if name],
             observation_end=self._observation_end,
         )
-        collapsed = _collapse_to_unit_totals(
+        unit_totals = _collapse_to_unit_totals(
             admitted,
             [spec],
             uptake=self._uptake,
             window_days=self._window_days,
             exposure=self._exposure,
         )
+        collapsed = unit_totals.frame
         failures = _conversion_total_failures(collapsed, (spec,))
         if metric.name in failures:
             failure_spec, context = failures[metric.name]
@@ -2191,8 +2192,8 @@ class FramePanelSource(SequentialSourceMixin):
         ]
         if spec.denominator is not None:
             expressions.append(nw.col(spec.denominator).cast(nw.Float64).alias("y_den"))
-        if self._uptake is not None:
-            expressions.append(nw.col(self._uptake))
+        if unit_totals.uptake is not None:
+            expressions.append(nw.col(unit_totals.uptake))
         unit_data = collapsed.select(*expressions)
         for name, column in acquired_columns.items():
             unit_data = unit_data.join(
@@ -2213,7 +2214,7 @@ class FramePanelSource(SequentialSourceMixin):
             metrics=(method_spec,),
             group="group_id",
             experiment_id=self._experiment_id,
-            uptake=self._uptake,
+            uptake=unit_totals.uptake,
             covariates=_CovariateReduction(columns=acquired_columns),
             outcome_column="y",
             denominator_column="y_den",
@@ -2256,7 +2257,11 @@ class FramePanelSource(SequentialSourceMixin):
             value_columns=[c for c in (spec.y_column, spec.denominator) if c],
             observation_end=self._observation_end,
         )
-        collapsed = _collapse_to_unit_totals(admitted, [spec])
+        collapsed = _collapse_to_unit_totals(admitted, [spec]).frame
+        failures = _conversion_total_failures(collapsed, (spec,))
+        if metric.name in failures:
+            failure_spec, context = failures[metric.name]
+            refuse(failure_spec, **context)
         has_den = spec.denominator is not None
         exprs = [
             nw.col("unit_id"),

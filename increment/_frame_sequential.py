@@ -271,11 +271,27 @@ def _labels_observed_by(source, as_of):
     return [label for label in labels if order[label] <= order[horizon]], horizon
 
 
+def _uptake_unit_totals(indexed, source, exposure, dimensions):
+    """Per-unit uptake total, renamed to the ``__y__`` model column."""
+    from increment._frame_moments import _collapse_to_unit_totals
+
+    unit_totals = _collapse_to_unit_totals(
+        indexed,
+        (),
+        uptake=source._uptake,
+        window_days=source._window_days,
+        exposure=exposure,
+        by=dimensions,
+    )
+    assert unit_totals.uptake is not None
+    return unit_totals.frame.rename({unit_totals.uptake: "__y__"})
+
+
 def capture_frame_panel(source, *, as_of, finalized, previous=None):
     """Reveal every metric only for the common longest-window unit cohort."""
     import narwhals as nw
 
-    from increment._frame_moments import _collapse_to_unit_totals, _reduce_spec
+    from increment._frame_moments import _reduce_spec
     from increment._frame_panel import (
         _observable_end_index,
         _resolve_window_days,
@@ -322,14 +338,7 @@ def capture_frame_panel(source, *, as_of, finalized, previous=None):
     columns = {}
     for i, model in enumerate(registration.models):
         if model.observable == "uptake":
-            uptake_totals = _collapse_to_unit_totals(
-                indexed,
-                (),
-                uptake=source._uptake,
-                window_days=source._window_days,
-                exposure=exposure,
-                by=dimensions,
-            ).rename({source._uptake: "__y__"})
+            uptake_totals = _uptake_unit_totals(indexed, source, exposure, dimensions)
             totals = kept.join(uptake_totals, on=keys, how="left").with_columns(
                 nw.col("__y__").fill_null(0.0)
             )

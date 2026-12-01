@@ -1724,6 +1724,14 @@ def _asof_moment_rows(
     return rows, failures
 
 
+@dataclass(frozen=True, slots=True)
+class _UnitTotals:
+    """Per-unit totals; *uptake* names the collapsed uptake MAX column (None without uptake)."""
+
+    frame: nw.DataFrame[Any]
+    uptake: str | None
+
+
 def _collapse_to_unit_totals(
     panel: nw.DataFrame[Any],
     specs: Sequence[MetricSpec],
@@ -1732,21 +1740,26 @@ def _collapse_to_unit_totals(
     window_days: int | None = None,
     exposure: nw.DataFrame[Any] | None = None,
     by: Sequence[str] = (),
-) -> nw.DataFrame[Any]:
+) -> _UnitTotals:
     """Sum sparse or dense daily values; collapse uptake with MAX.
 
     With a declared *exposure*, uptake counts on ``[exposure, exposure +
     window_days)``, with no end if unbounded. Without one, every observed uptake
     row counts; a bounded uptake window always comes with its exposure anchor.
+
+    The window masks only the uptake expression, into its own scratch column, so
+    an outcome stored in the same physical column keeps its unwindowed sum.
     """
     sums = {c: c for c in sorted({c for s in specs for c in (s.y_column, s.denominator) if c})}
     unit_keys = _moment_group_cols("unit_id", "group_id", by=by)
 
     if uptake is None:
-        return _exact_totals(panel, unit_keys, sums)
+        return _UnitTotals(_exact_totals(panel, unit_keys, sums), None)
 
     assert window_days is None or exposure is not None
+    role = _scratch_name(panel, "__uptake__")
     scoped = panel
+    source = uptake
     if exposure is not None:
         anchor = _scratch_name(panel, "__exposure__")
         scoped = panel.join(
@@ -1760,11 +1773,10 @@ def _collapse_to_unit_totals(
         in_band = elapsed >= 0
         if window_days is not None:
             in_band = in_band & (elapsed < window_days)
-        scoped = scoped.with_columns(
-            nw.when(in_band).then(nw.col(uptake)).otherwise(0.0).alias(uptake)
-        )
-
-    return _exact_totals(scoped, unit_keys, sums, maxima={uptake: uptake})
+        masked = nw.when(in_band).then(nw.col(uptake)).otherwise(0.0)
+        scoped = scoped.with_columns(masked.alias(role))
+        source = role
+    return _UnitTotals(_exact_totals(scoped, unit_keys, sums, maxima={role: source}), role)
 
 
 def _reduce_spec(
@@ -1967,7 +1979,7 @@ def _total_moment_rows(
             ),
             observation_end=observation_end,
         )
-        collapsed = _collapse_to_unit_totals(
+        unit_totals = _collapse_to_unit_totals(
             admitted,
             plain,
             uptake=uptake,
@@ -1975,6 +1987,7 @@ def _total_moment_rows(
             exposure=exposure,
             by=by,
         )
+        collapsed = unit_totals.frame
         # Join caller-resolved per-unit covariates onto the collapsed totals that
         # `from_unit_summary` also uses, so one moment implementation serves both.
         covariate_aliases: dict[str, str] = {}
@@ -2036,7 +2049,7 @@ def _total_moment_rows(
             group="group_id",
             metrics=moment_specs,
             experiment_id=experiment_id,
-            uptake=uptake,
+            uptake=unit_totals.uptake,
             by=by,
             covariates=_CovariateReduction(
                 means=covariate_means,
@@ -2147,15 +2160,17 @@ def _compliance_arm_rows_panel(
         scoped = scoped.join(completed, on="unit_id", how="inner")
     if scoped.is_empty():
         return []
-    collapsed = _collapse_to_unit_totals(
+    unit_totals = _collapse_to_unit_totals(
         scoped,
         (),
         uptake=uptake,
         window_days=window_days,
         exposure=exposure,
     )
-    totals = collapsed.group_by("group_id").agg(
-        nw.len().alias("n_units"), nw.col(uptake).sum().alias("uptake_total")
+    role = unit_totals.uptake
+    assert role is not None
+    totals = unit_totals.frame.group_by("group_id").agg(
+        nw.len().alias("n_units"), nw.col(role).sum().alias("uptake_total")
     )
     return [
         {
