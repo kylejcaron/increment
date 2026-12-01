@@ -400,6 +400,13 @@ def test_sensitivity_result_stays_hashable():
         (lift,) = view_readout(experiment, resolver, decision_method=Method(name="iptw"))
         report = confounding_sensitivity(lift, threshold_risk_ratio=1.0)
         assert hash(report) == hash(confounding_sensitivity(lift, threshold_risk_ratio=1.0))
+        parent_identity = report.parent_identity
+        assert parent_identity is not None
+        payload = report.model_dump()
+        payload["parent_identity"] = dict(reversed(list(parent_identity.items())))
+        reordered = type(report).model_validate(payload)
+        assert reordered == report
+        assert hash(reordered) == hash(report)
     finally:
         resolver.close()
 

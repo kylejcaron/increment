@@ -16,6 +16,7 @@ read from the row's declared metric type, never asserted by the caller.
 
 from __future__ import annotations
 
+import json
 import math
 from collections.abc import Mapping
 from importlib import import_module
@@ -85,8 +86,8 @@ class ConfoundingSensitivity(CodedModel, BaseModel):
     model_config = ConfigDict(frozen=True)
 
     def __hash__(self) -> int:
-        # The parent identity is a mapping, so hash the canonical JSON instead of field values.
-        return hash(self.model_dump_json())
+        # Equality ignores mapping key order, so hash sorted JSON to match.
+        return hash(json.dumps(self.model_dump(mode="json"), sort_keys=True))
 
     metric: str
     group_id: str
