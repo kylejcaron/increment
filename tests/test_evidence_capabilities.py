@@ -2089,3 +2089,75 @@ def test_registered_selection_precedes_unsupported_quantile_window():
             resolver.close()
     finally:
         original.close()
+
+
+def test_unit_day_grains_declared_for_panel_with_exposure() -> None:
+    """unit_day_grains returns {daily, asof} for unit_panel with exposure."""
+    from increment._evidence_refusals import unit_day_grains
+
+    table = exposed_unit_panel_table()
+    source = from_frame(
+        table,
+        shape="panel",
+        unit="user_id",
+        group="variant",
+        date="ds",
+        control="control",
+        metrics={"revenue": "mean"},
+        exposure_date="exposed_on",
+    )
+
+    grains = unit_day_grains(source)
+    assert grains == frozenset({"daily", "asof"})
+
+
+def test_unit_day_grains_empty_for_summary_source() -> None:
+    """unit_day_grains returns empty set for unit_summary source."""
+    from increment._evidence_refusals import unit_day_grains
+
+    table = unit_summary_table()
+    source = from_frame(
+        table,
+        shape="summary",
+        unit="user_id",
+        group="variant",
+        control="control",
+        metrics={"revenue": "mean"},
+    )
+
+    grains = unit_day_grains(source)
+    assert grains == frozenset()
+
+
+@pytest.mark.integration
+def test_windowed_unit_rows_true_for_definitions(seeded_con, seeded_defs) -> None:
+    """windowed_unit_rows returns True for definitions source."""
+    from increment._evidence_refusals import windowed_unit_rows
+
+    experiment, resolver = from_definitions(seeded_defs, seeded_con, store="none")
+    try:
+        source = held_source(resolver)
+        result = windowed_unit_rows(source)
+        assert result is True
+    finally:
+        resolver.close()
+
+
+def test_windowed_unit_rows_false_for_frame() -> None:
+    """windowed_unit_rows returns False for frame panel source."""
+    from increment._evidence_refusals import windowed_unit_rows
+
+    table = exposed_unit_panel_table()
+    source = from_frame(
+        table,
+        shape="panel",
+        unit="user_id",
+        group="variant",
+        date="ds",
+        control="control",
+        metrics={"revenue": "mean"},
+        exposure_date="exposed_on",
+    )
+
+    result = windowed_unit_rows(source)
+    assert result is False

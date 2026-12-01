@@ -42,6 +42,8 @@ from increment._frame_moments import (
     _apply_spec_missing,
     _apply_winsorization,
     _asof_moment_rows,
+    _asof_stream_frames,
+    _asof_unit_rows,
     _AsOfSettings,
     _collapse_to_unit_totals,
     _compliance_arm_rows_panel,
@@ -49,6 +51,7 @@ from increment._frame_moments import (
     _conversion_total_failures,
     _CovariateReduction,
     _daily_moment_rows,
+    _daily_unit_frames,
     _DeferredRefusal,
     _exact_mean,
     _moment_rows,
@@ -63,6 +66,7 @@ from increment._frame_panel import (
     _labels_through,
     _normalize_observation_end,
     _normalize_panel_day,
+    _partition_panel_days,
     _prepare_panel,
     _resolve_empty_panel_axis,
     _scratch_name,
@@ -2313,23 +2317,18 @@ class FramePanelSource(SequentialSourceMixin):
         """Per-unit per-day rows for custom unit comparisons.
 
         Yields (ds, frame) tuples with per-unit rows for each day,
-        with columns unit_id, group_id, y (all normalized).
+        with columns unit_id, group_id, y.
         """
-        from increment._frame_moments import (
-            _asof_unit_rows,
-            _daily_unit_frames,
-        )
-
         metric = request.metric
         grain = request.grain
 
         if grain == "daily":
             spec = self._spec_for(metric)
-            day_panel, bounded_dense = self._bounded_day_panel()
+            day_panel = self._observed_days_panel()
 
             yield from _daily_unit_frames(
                 day_panel,
-                bounded_dense=bounded_dense,
+                bounded_dense=False,
                 identity=self._day_identity(),
                 identity_ordinal=self._identity_ordinal,
                 spec=spec,
@@ -2341,25 +2340,47 @@ class FramePanelSource(SequentialSourceMixin):
             spec = self._spec_for(metric)
             day_panel, bounded_dense = self._bounded_day_panel()
 
-            # Call _asof_unit_rows to get per-unit cumulative rows
-            rows = _asof_unit_rows(
-                day_panel,
-                spec=spec,
-                metric=metric,
-                by=(),
-                exposure=self._declared_exposure(),
-                uptake=self._uptake,
-                uptake_window_days=self._window_days,
-                completed_windows_only=False,
-                identity_ordinal=self._identity_ordinal,
-            )
-
-            # Group by ds and yield each day's slice
-            if rows.shape[0] > 0:
-                for ds_val, day_rows in rows.group_by("ds"):
-                    yield ds_val[0], day_rows
-        else:
-            return iter([])
+            if bounded_dense:
+                # Dense path: materialize full spine
+                rows = _asof_unit_rows(
+                    day_panel,
+                    spec=spec,
+                    metric=metric,
+                    by=(),
+                    exposure=self._declared_exposure(),
+                    uptake=self._uptake,
+                    uptake_window_days=self._window_days,
+                    completed_windows_only=False,
+                    identity_ordinal=self._identity_ordinal,
+                )
+                if rows.shape[0] > 0:
+                    for ds_val, day_rows in rows.group_by("ds"):
+                        yield ds_val[0], day_rows
+            else:
+                # Streaming path: maintain state day-by-day
+                settings = _AsOfSettings(
+                    bounded_dense=False,
+                    by=(),
+                    identity=self._day_identity(),
+                    identity_ordinal=self._identity_ordinal,
+                    exposure=self._declared_exposure(),
+                    uptake=self._uptake,
+                    uptake_window_days=self._window_days,
+                    completed_windows_only=False,
+                    synthesised=(metric,),
+                    experiment_id=self._experiment_id,
+                    observation_end=None,
+                    fact_max_ds={},
+                )
+                day_slices = _partition_panel_days(day_panel)
+                yield from _asof_stream_frames(
+                    day_panel,
+                    identity=self._day_identity(),
+                    spec=spec,
+                    metric=metric,
+                    settings=settings,
+                    day_slices=day_slices,
+                )
 
     def unit_counts(self) -> dict[str, int]:
         """Enrolled per-group unit counts.

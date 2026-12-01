@@ -276,8 +276,8 @@ SequentialCaptureRequest: Serve a sequential capture request from a custom provi
 SourceContext: Carry a custom provider's statistical construction state.
 UnitRows: Type the per-unit rows a custom provider returns.
 UnitRowsRequest: Serve a per-unit rows request from a custom provider.
-UnitDayRowsRequest: Request per-unit per-day rows from a frame panel source for custom comparisons.
-UnitSlice: Hold one day's per-unit rows with optional date.
+UnitDayRowsRequest: Request per-unit per-day rows from a frame panel source.
+UnitSlice: One day's normalized unit row data from a frame panel source.
 replay: Replay an assignment specification into an identity ledger.
 evidence_provider: Obtain the evidence provider behind a source.
 request_evidence: Request evidence with the shared capability checks.

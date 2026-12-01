@@ -19,8 +19,10 @@ from increment._evidence_types import (
     MomentsRequest,
     SequentialCaptureRequest,
     SourceContext,
+    UnitDayRowsRequest,
     UnitRows,
     UnitRowsRequest,
+    UnitSlice,
 )
 from increment._source_operations import (
     DashboardGroupDataOperation,
@@ -159,31 +161,6 @@ def day_axis_grains(src: object) -> frozenset[str]:
     if "day_source" not in evidence.operations:
         return frozenset(evidence.grains)
     return frozenset((*evidence.grains, "daily", "asof"))
-
-
-def unit_day_grains(src: object) -> frozenset[str]:
-    """Return per-day unit row grains a source supports.
-
-    For a built-in unit_panel source with exposure: daily and asof grains.
-    For other sources: empty.
-    """
-    if not is_builtin_source(src):
-        return frozenset()
-    evidence = declared_evidence(src)
-    if evidence.kind != "unit_panel" or not evidence.unit_rows:
-        return frozenset()
-    return evidence.grains & frozenset({"daily", "asof"})
-
-
-def windowed_unit_rows(src: object) -> bool:
-    """Return True if unit rows from this source apply window construction.
-
-    True for definitions and artifact loaders, False for frame loaders and custom providers.
-    """
-    if not is_builtin_source(src):
-        return False
-    evidence = declared_evidence(src)
-    return evidence.kind in {"definitions", "artifact"}
 
 
 def _validate_moments_request(src: EvidenceSource, request: MomentsRequest) -> None:
@@ -325,6 +302,23 @@ def breakout_readout_source(source: EvidenceSource) -> Any:
     """Select the panel's restricted summary reducer for whole-window breakouts."""
     summary = getattr(source, "summary_breakout_source", None)
     return source if summary is None else summary
+
+
+def load_unit_slices(src: Any, request: UnitDayRowsRequest) -> Any:
+    """Normalize and yield per-unit per-day slices with narwhals.stable.v2 DataFrames."""
+    import narwhals.stable.v2 as nw
+
+    unit_rows = src.unit_day_rows(request)
+    for ds, frame in unit_rows:
+        df = nw.from_native(frame, eager_only=True, allow_series=False)
+        normalized = df.select(
+            nw.col("unit_id").cast(nw.String).alias("unit_id"),
+            nw.col("group_id").cast(nw.String).alias("group_id"),
+            nw.col("y").cast(nw.Float64).alias("value"),
+        )
+        pa_table = nw.to_native(normalized)
+        result_df = nw.from_native(pa_table, eager_only=True, allow_series=False)
+        yield UnitSlice(ds=ds, units=result_df)
 
 
 def source_context_payload(source: Any) -> dict[str, Any]:

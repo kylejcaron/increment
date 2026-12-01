@@ -122,7 +122,9 @@ class _BuiltInEvidenceProvider(_OwnedLoaderAdapter):
 
     def unit_day_rows(self, request: Any) -> Any:
         _validate(self.source, request)
-        return self.source.unit_day_rows(request)
+        from increment.readouts._evidence import load_unit_slices
+
+        return load_unit_slices(self.source, request)
 
     def sequential_snapshot(self, request: SequentialSnapshotRequest) -> SequentialCapture:
         _validate(self.source, request)

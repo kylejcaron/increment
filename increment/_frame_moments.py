@@ -1593,6 +1593,80 @@ def _asof_dense_rows(
     return _asof_metric_rows(records, spec, settings)
 
 
+def _asof_metric_identity(
+    spec: MetricSpec,
+    metric: Metric,
+    settings: _AsOfSettings,
+    labels: Sequence[Any],
+) -> nw.DataFrame[Any]:
+    """Extract metric-specific identity filter per completion policy and maturity."""
+    metric_identity = settings.identity
+    maturity = _final_maturity_day(metric)
+    if settings.completed_windows_only and spec.denominator is not None and maturity is not None:
+        panel_order = _day_axis_label_order(labels)
+        panel_ds_max = max(labels, key=panel_order.__getitem__)
+        observable_end = _effective_observable_end(
+            spec,
+            panel_ds_max=panel_ds_max,
+            panel_order=panel_order,
+            observation_end=settings.observation_end,
+            fact_max_ds=settings.fact_max_ds,
+        )
+        if observable_end is not None:
+            observable = _observable_end_index(settings.exposure, observable_end)
+            eligible = observable.filter(nw.col("__observable_days__") >= maturity).select(
+                "unit_id"
+            )
+            metric_identity = settings.identity.join(eligible, on="unit_id", how="semi")
+    return metric_identity
+
+
+def _asof_stream_frames(
+    panel: nw.DataFrame[Any],
+    *,
+    identity: nw.DataFrame[Any],
+    spec: MetricSpec,
+    metric: Metric,
+    settings: _AsOfSettings,
+    day_slices: Mapping[Any, nw.DataFrame[Any]] | None,
+) -> Iterator[tuple[Any, nw.DataFrame[Any]]]:
+    """Yield (ds, long_frame) tuples streaming asof state day-by-day with unit_id."""
+    from increment._frame_panel import _day_labels
+
+    labels = _day_labels(panel)
+    if not labels:
+        return
+    day_slices = _partition_panel_days(panel) if not settings.bounded_dense else None
+    metric_identity = _asof_metric_identity(spec, metric, settings, labels)
+    state = _AsOfState(
+        np.zeros(metric_identity.shape[0], dtype=np.float64),
+        np.zeros(metric_identity.shape[0], dtype=np.float64),
+        np.zeros(metric_identity.shape[0], dtype=np.float64),
+    )
+    completion_days = _asof_completion_days(metric, settings)
+    for ds in labels:
+        records = _asof_stream_day(
+            panel,
+            metric_identity,
+            spec,
+            metric,
+            ds,
+            settings,
+            state,
+            completion_days,
+            day_slices or {},
+        )
+        if records.shape[0] > 0:
+            long = records.select(
+                nw.col("ds"),
+                nw.col("group_id"),
+                nw.col("unit_id"),
+                nw.col("y"),
+                *([nw.col("y_den")] if spec.denominator is not None else []),
+            )
+            yield ds, long
+
+
 def _asof_moment_rows(
     panel: nw.DataFrame[Any],
     specs: Sequence[MetricSpec],
@@ -1607,8 +1681,6 @@ def _asof_moment_rows(
     if not labels:
         return rows, failures
     day_slices = _partition_panel_days(panel) if not settings.bounded_dense else None
-    panel_order = _day_axis_label_order(labels)
-    panel_ds_max = max(labels, key=panel_order.__getitem__)
     for spec, metric in zip(specs, settings.synthesised, strict=True):
         if spec.type == "quantile" or (
             settings.completed_windows_only
@@ -1616,26 +1688,7 @@ def _asof_moment_rows(
             and metric.band[1] is None
         ):
             continue
-        metric_identity = settings.identity
-        maturity = _final_maturity_day(metric)
-        if (
-            settings.completed_windows_only
-            and spec.denominator is not None
-            and maturity is not None
-        ):
-            observable_end = _effective_observable_end(
-                spec,
-                panel_ds_max=panel_ds_max,
-                panel_order=panel_order,
-                observation_end=settings.observation_end,
-                fact_max_ds=settings.fact_max_ds,
-            )
-            if observable_end is not None:
-                observable = _observable_end_index(settings.exposure, observable_end)
-                eligible = observable.filter(nw.col("__observable_days__") >= maturity).select(
-                    "unit_id"
-                )
-                metric_identity = settings.identity.join(eligible, on="unit_id", how="semi")
+        metric_identity = _asof_metric_identity(spec, metric, settings, labels)
         try:
             if settings.bounded_dense:
                 metric_rows = _asof_dense_rows(panel, spec, metric, metric_identity, settings)
