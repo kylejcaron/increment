@@ -85,6 +85,7 @@ from increment.dashboard._format import (
     timestamp_label,
     without_advisory_notes,
 )
+from increment.dashboard._interaction_html import instant
 from increment.dashboard._native import (
     append_diagnostics,
     native_html,
@@ -2417,6 +2418,7 @@ def render_details(snapshot: DashboardSnapshot) -> mo.Html:
     reference = [
         ("Captured at", esc(snapshot.computed_at.isoformat())),
         *((label, esc(value)) for label, value in snapshot.config.provenance.items()),
+        *_interaction_provenance(snapshot),
     ]
     return _section(
         "details",
@@ -2427,6 +2429,31 @@ def render_details(snapshot: DashboardSnapshot) -> mo.Html:
         "The CSV retains unrounded headline results; this dashboard switches between captured "
         "views without rerunning the analysis.</p>",
     )
+
+
+def _interaction_provenance(snapshot: DashboardSnapshot) -> list[tuple[str, str]]:
+    """The interaction scan's source identity, kept out of the results sections."""
+    scan = snapshot.interactions
+    if scan is None:
+        return []
+    scope = scan.plan.scope
+    inventory = scan.plan.inventory
+    observed = scan.observed_inventory
+    versions = inventory.universe_id
+    if inventory.version is not None:
+        versions += f", version {inventory.version}"
+    if (
+        observed is not None
+        and (observed.source_id, observed.universe_id) == (scope.source_id, scope.universe_id)
+        and observed.version is not None
+        and observed.version != inventory.version
+    ):
+        versions += f" (observed version {observed.version})"
+    return [
+        ("Interaction source", esc(scope.source_id)),
+        ("Interaction inventory", esc(versions)),
+        ("Interaction cutoff", esc(instant(scope.cutoff))),
+    ]
 
 
 def _metric_definition(model: Any) -> str:

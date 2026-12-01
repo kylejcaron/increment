@@ -141,6 +141,7 @@ SourceOperation = Literal[
     "day_source",
     "exploratory_source",
     "artifact_experiment",
+    "interaction_history",
 ]
 
 

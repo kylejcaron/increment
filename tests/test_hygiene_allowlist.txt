@@ -81,6 +81,11 @@ tests/test_warehouse_cuped_qr.py 5
 # remain covered by the public evidence API contract.
 # Test-only evidence-fixture inspection of retired internal acquisition envelopes.
 tests/evidence_fixtures/capture.py 2
+# Owner-approved (6h8j): exact conformance oracles with no public equivalent.
+# Warehouse binary64 decomposition matched against the pinned float64 fixture.
+tests/query/test_overlap.py 1
+# Archived SDK replay program and draw checked against published v1 decision vectors.
+tests/test_allocation_sdk.py 2
 # Owner-approved: holdout has no public API until its readout ships with the
 # program-impact estimator. Remove these when holdout tests move to that API.
 tests/power/test_holdout_precision.py 3

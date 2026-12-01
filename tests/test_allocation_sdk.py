@@ -47,6 +47,34 @@ def test_allocation_matches_published_vectors(vectors) -> None:
 
 
 @pytest.mark.integration
+def test_archived_replay_program_matches_published_decision_vectors(vectors) -> None:
+    from increment.assignment._archive import describe_archived_program
+    from increment.assignment._hash import _draw
+
+    for case in vectors["cases"]:
+        if case["op"] != "decide" or "error" in case:
+            continue
+        evaluator = compile_allocation(vectors["configs"][case["config"]])
+        program = describe_archived_program(evaluator, case["target"])
+        assert not isinstance(program, str)
+        draws = tuple(_draw(prefix, case["unit_id"].encode("utf-8")) for prefix in program.prefixes)
+        actual = next(
+            (
+                branch.disposition
+                for branch in program.cases
+                if all(rule.start <= draws[rule.draw] < rule.stop for rule in branch.ranges)
+            ),
+            program.default,
+        )
+        assert (
+            actual.status,
+            actual.experiment,
+            actual.arm,
+            actual.arm_bps,
+        ) == tuple(case["expected"][field] for field in ("status", "experiment", "arm", "arm_bps"))
+
+
+@pytest.mark.integration
 def test_compiled_allocation_is_detached_from_inputs_and_outputs(vectors) -> None:
     cases = {case["id"]: case for case in vectors["cases"]}
     original = cases["range-start-inclusive"]

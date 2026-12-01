@@ -1608,6 +1608,27 @@ _INGRESS_ROWS: tuple[EntryRow, ...] = (
 
 
 _AUXILIARY_ROWS: tuple[EntryRow, ...] = (
+    _row(
+        "automatic-interaction-preparation",
+        "`prepare_interactions()` from original shared history",
+        {
+            D: (
+                _consumer("automatic-interaction-preparation", "definitions"),
+                _consumer("automatic-interaction-preparation", "definitions-other"),
+            ),
+            A: (_consumer("automatic-interaction-preparation", "artifact"),),
+            OTHER: tuple(
+                _consumer("automatic-interaction-preparation", ingress)
+                for ingress in ("summary", "panel", "switchback", "moments")
+            ),
+        },
+        table="triggered-auxiliary",
+        notes={
+            D: "Independent binary experiments, ordinary mean/conversion recipes, fixed UTC windows; configured-only discovery, not a registry of every running experiment.",
+            A: "Retained per-unit outcomes do not establish original joint eligibility or assignment decisions.",
+            OTHER: "Manual frame/archive overlap tools remain separate; this is a source operation, not another estimator mode.",
+        },
+    ),
     _triggered_auxiliary_row(
         "triggered-read-breakout",
         "breakout view / `breakout_summaries()` with a declared trigger",

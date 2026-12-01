@@ -137,6 +137,15 @@ a decision visible; it does not authorize extra work.
   file in `tests/consumer_jargon_baseline.txt`, and those counts may fall but
   never grow. A change to a promised export is an API cutover recorded in
   release notes; documentation imports only names in that manifest.
+- Dashboards and rendered reports show values, labels and short statuses.
+  A number cell holds only the number and its interval; the column heading,
+  or the row label when rows differ, names the unit once. Source, inventory
+  and version identifiers, digests and raw timestamps appear only in the
+  provenance disclosure; method and adjustment explanations appear only in
+  the methods disclosure or a guide. Instants render as `YYYY-MM-DD HH:MM UTC`.
+  `tests/test_dashboard_interaction_tables.py` and
+  `tests/js/dashboard_interaction_discovery.test.mjs` enforce this on rendered
+  interaction output; extend them when adding a rendered view.
 
 ## Numbers
 

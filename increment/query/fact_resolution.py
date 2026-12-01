@@ -465,7 +465,7 @@ def _rename_to_builder_cols(
     """
     import ibis
 
-    from increment.query.builders import _naive_utc_ts
+    from increment.query._timestamps import _naive_utc_ts
 
     entity_source = _resolve_entity_source(fs, unit)
     _reject_property_rename_collisions(fs, entity_source)

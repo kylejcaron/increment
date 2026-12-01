@@ -8670,6 +8670,7 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 
 | Read | Definitions | Unit-day artifact | Other entry points |
 |---|---|---|---|
+| `prepare_interactions()` from original shared history | [supported / refused (conditional)](#capability-triggered-auxiliary-automatic-interaction-preparation-from_definitions) | [refused (conditional)](#capability-triggered-auxiliary-automatic-interaction-preparation-from_unit_day_artifact) | [refused (conditional)](#capability-triggered-auxiliary-automatic-interaction-preparation-other_entry_points) |
 | breakout view / `breakout_summaries()` with a declared trigger | [supported (conditional)](#capability-triggered-auxiliary-triggered-read-breakout-from_definitions) | [supported / refused (conditional)](#capability-triggered-auxiliary-triggered-read-breakout-from_unit_day_artifact) | [refused (conditional)](#capability-triggered-auxiliary-triggered-read-breakout-other_entry_points) |
 | `factor_summaries()` with a declared trigger | [supported (conditional)](#capability-triggered-auxiliary-triggered-read-factor-summaries-from_definitions) | [supported / refused (conditional)](#capability-triggered-auxiliary-triggered-read-factor-summaries-from_unit_day_artifact) | [refused (conditional)](#capability-triggered-auxiliary-triggered-read-factor-summaries-other_entry_points) |
 | `prepare_dashboard()` group data per population | [supported (conditional)](#capability-triggered-auxiliary-triggered-read-dashboard-group-from_definitions) | [refused (conditional)](#capability-triggered-auxiliary-triggered-read-dashboard-group-from_unit_day_artifact) | [refused (conditional)](#capability-triggered-auxiliary-triggered-read-dashboard-group-other_entry_points) |
@@ -8678,6 +8679,115 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 | `sitewide(population='triggered')` with a declared trigger | [supported / refused (conditional)](#capability-triggered-auxiliary-triggered-read-sitewide-from_definitions) | [supported / refused (conditional)](#capability-triggered-auxiliary-triggered-read-sitewide-from_unit_day_artifact) | [refused (conditional)](#capability-triggered-auxiliary-triggered-read-sitewide-other_entry_points) |
 | `estimate_cate()`, `validate_cate()`, `targeting_rule()`, `select_targeting_rule()` with a declared trigger | [supported / refused (conditional)](#capability-triggered-auxiliary-triggered-read-cate-from_definitions) | [supported / refused (conditional)](#capability-triggered-auxiliary-triggered-read-cate-from_unit_day_artifact) | [not comparable (conditional)](#capability-triggered-auxiliary-triggered-read-cate-other_entry_points) |
 | `health_check()` source diagnostics | [supported (conditional)](#capability-triggered-auxiliary-callable-experiment-health-from_definitions) | [supported (conditional)](#capability-triggered-auxiliary-callable-experiment-health-from_unit_day_artifact) | [supported (conditional)](#capability-triggered-auxiliary-callable-experiment-health-other_entry_points) |
+
+<span id="capability-triggered-auxiliary-automatic-interaction-preparation"></span>
+
+### `prepare_interactions()` from original shared history
+
+<span id="capability-triggered-auxiliary-automatic-interaction-preparation-from_definitions"></span>
+
+#### `prepare_interactions()` from original shared history — Definitions
+
+**Recorded path:** `from_definitions`
+
+**Condition:** read-only file-backed DuckDB with original shared history and compatible fixed-date definitions
+
+**Status:** supported
+
+**Operation:** `prepare_interactions()`
+
+**Stage:** prepare
+
+**Condition:** a definitions reader without the original-history operation
+
+**Status:** refused
+
+**Codes:** `evidence.operation_unavailable`
+
+**Reason:** SOURCE: Use a read-only native DuckDB file with original shared history.
+
+**Operation:** `prepare_interactions()`
+
+**Stage:** prepare
+
+**Note:** Independent binary experiments, ordinary mean/conversion recipes, fixed UTC windows; configured-only discovery, not a registry of every running experiment.
+
+<span id="capability-triggered-auxiliary-automatic-interaction-preparation-from_unit_day_artifact"></span>
+
+#### `prepare_interactions()` from original shared history — Unit-day artifact
+
+**Recorded path:** `from_unit_day_artifact`
+
+**Condition:** a reader without original shared assignment history
+
+**Status:** refused
+
+**Codes:** `evidence.operation_unavailable`
+
+**Reason:** SOURCE: This source does not retain original shared history; use a read-only native DuckDB definitions reader.
+
+**Operation:** `prepare_interactions()`
+
+**Stage:** prepare
+
+**Note:** Retained per-unit outcomes do not establish original joint eligibility or assignment decisions.
+
+<span id="capability-triggered-auxiliary-automatic-interaction-preparation-other_entry_points"></span>
+
+#### `prepare_interactions()` from original shared history — Other entry points
+
+**Recorded path:** `other_entry_points`
+
+**Condition:** a reader without original shared assignment history
+
+**Status:** refused
+
+**Codes:** `evidence.operation_unavailable`
+
+**Reason:** SOURCE: This source does not retain original shared history; use a read-only native DuckDB definitions reader.
+
+**Operation:** `prepare_interactions()`
+
+**Stage:** prepare
+
+**Condition:** a reader without original shared assignment history
+
+**Status:** refused
+
+**Codes:** `evidence.operation_unavailable`
+
+**Reason:** SOURCE: This source does not retain original shared history; use a read-only native DuckDB definitions reader.
+
+**Operation:** `prepare_interactions()`
+
+**Stage:** prepare
+
+**Condition:** a reader without original shared assignment history
+
+**Status:** refused
+
+**Codes:** `evidence.operation_unavailable`
+
+**Reason:** SOURCE: This source does not retain original shared history; use a read-only native DuckDB definitions reader.
+
+**Operation:** `prepare_interactions()`
+
+**Stage:** prepare
+
+**Condition:** a reader without original shared assignment history
+
+**Status:** refused
+
+**Codes:** `evidence.operation_unavailable`
+
+**Reason:** SOURCE: This source does not retain original shared history; use a read-only native DuckDB definitions reader.
+
+**Operation:** `prepare_interactions()`
+
+**Stage:** prepare
+
+**Note:** Manual frame/archive overlap tools remain separate; this is a source operation, not another estimator mode.
+
 
 <span id="capability-triggered-auxiliary-triggered-read-breakout"></span>
 
