@@ -4582,6 +4582,33 @@ def test_unavailable_daily_arm_does_not_bring_back_lift_columns():
     assert "Lift" not in html
 
 
+def test_mixed_readout_keeps_lift_and_arm_mean_columns_when_a_row_omits_the_flag():
+    pytest.importorskip("coeftable")
+    from increment.breakout.estimates import DailyMetricValue, DailyMetricValues
+
+    # A lift row never carries the descriptive key, so mixing it with arm-mean rows
+    # leaves a NaN that pandas fills into the frame.
+    lift = _estimate("revenue", "treatment", "unadjusted", 2.0, lb=1.0, ub=3.0)
+    lift_row = estimates_to_readout([lift])[0]
+    values = DailyMetricValues(
+        [
+            DailyMetricValue(
+                ds=date(2025, 1, 1),
+                metric="revenue",
+                group_id="control",
+                value=Estimate(value=4.0, lb=3.0, ub=5.0, level=0.95),
+                n=3,
+            ),
+        ]
+    )
+    rows = [lift_row, *estimates_to_readout(values)]
+
+    html = readout_table(rows).gt().as_raw_html()
+
+    assert "Lift %" in html
+    assert "Arm mean" in html
+
+
 def test_genuine_zero_contrast_keeps_its_lift_and_decision():
     estimate = _estimate("revenue", "treatment", "unadjusted", 0.0, lb=-1.0, ub=1.0)
 

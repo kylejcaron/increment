@@ -1803,7 +1803,9 @@ def _prepare_readout_frame(
         )
 
     if "descriptive" in frame.columns:
-        descriptive = [bool(value) for value in frame["descriptive"].to_list()]
+        descriptive = [
+            not _is_missing(value) and bool(value) for value in frame["descriptive"].to_list()
+        ]
     else:
         descriptive = [False] * len(frame)
     has_mean_rows = any(descriptive)
