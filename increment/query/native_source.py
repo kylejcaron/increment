@@ -1491,6 +1491,20 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
                 captured_streams.update({identity: identity for identity in identities})
         return dict(sorted(captured_streams.items()))
 
+    def _capture_window_start(self) -> dt.datetime:
+        """UTC instant opening the calendar preperiod at the declared day boundary.
+
+        Builder windows still apply the exact rules. This only bounds the physical
+        capture, so no event that a builder could count is dropped.
+        """
+        preperiod_start_day = self._experiment.start_day - dt.timedelta(
+            days=self._experiment.n_pre_periods
+        )
+        return (
+            dt.datetime.combine(preperiod_start_day, dt.time(), tzinfo=dt.UTC)
+            - self._experiment.day_boundary_offset
+        )
+
     def _pinned_source(  # noqa: PLR0915, C901
         self,
         *,
@@ -1690,14 +1704,12 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
             self._session._require_snapshot_temp_privilege()
         # Scoping, preflight validation and the pin read one resolution of each live source.
         with self._session.resolving_each_source_once():
-            # The generous lower margin limits only the snapshot copy, not builder
-            # windows, and absorbs day-boundary edge cases. Add no upper ts bound:
-            # `_data_as_of` needs later events to prove freshness; a horizon cap would
-            # stop it at the last in-window event and censor every enrolled unit.
+            # Capture starts at the preperiod's opening midnight (no upper bound: `_data_as_of`
+            # needs later events). Builder windows still apply the exact rules.
+            window_start = self._capture_window_start()
             scope = SourceScope(
                 enrolled_units=self._scope_enrolled_units(),
-                window_start=self._experiment.start
-                - dt.timedelta(days=self._experiment.n_pre_periods + 1),
+                window_start=window_start,
             )
             for source in sources.values():
                 self._session.preflight_fact_source_schema(
