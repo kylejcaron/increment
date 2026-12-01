@@ -20,6 +20,9 @@ Change quality:
   complete example exceeds about 30 lines, a fact the user must enter in more
   than one public type, or an input the package already holds in a saved run
   or definition. Name the fact and the type that could supply it.
+- Docs: flag a guide that asks users to reconcile, keep in sync, or retype
+  something the package could do itself. Treat it as a design defect to fix
+  or file, not as accepted documentation.
 - Statistics: flag weakened guarantees, changed estimands or nulls, loosened
   tolerances, sample estimates presented as certificates, or replacement of a
   calibrated method with a less defensible one.
