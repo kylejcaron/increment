@@ -6,6 +6,7 @@ from fractions import Fraction
 
 import narwhals as nw
 
+from increment._labels import UNASSIGNED_LABEL
 from increment.sequential_source import frame_observation_mapping, sequential_definition_id
 from increment.sequential_state import (
     _observation,
@@ -271,6 +272,31 @@ def _labels_observed_by(source, as_of):
     return [label for label in labels if order[label] <= order[horizon]], horizon
 
 
+def _enrolled_counts_through(source, exposure, horizon):
+    """Per-group units enrolled by the capture horizon.
+
+    Enrollment follows the assignment anchor: a unit first exposed after the
+    horizon is not yet enrolled, whatever its outcome window. Unassigned units
+    remain a whole-source accounting entry.
+    """
+    import narwhals as nw
+
+    from increment._frame_panel import _observable_end_index
+
+    enrolled = (
+        source._day_identity()
+        .join(_observable_end_index(exposure, horizon), on="unit_id", how="left")
+        .filter(nw.col("__observable_days__") >= 0)
+        .group_by("group_id")
+        .agg(nw.len().alias("n"))
+    )
+    counts = dict.fromkeys(source._group_counts, 0)
+    counts.update({str(row["group_id"]): int(row["n"]) for row in enrolled.iter_rows(named=True)})
+    if source._unassigned:
+        counts[UNASSIGNED_LABEL] = source._unassigned
+    return counts
+
+
 def _uptake_unit_totals(indexed, source, exposure, dimensions):
     """Per-unit uptake total, renamed to the ``__y__`` model column."""
     from increment._frame_moments import _collapse_to_unit_totals
@@ -410,7 +436,7 @@ def capture_frame_panel(source, *, as_of, finalized, previous=None):
         finalized=finalized,
         previous=previous,
         reveal_cursor=horizon,
-        assignment_counts=source.unit_counts(),
+        assignment_counts=_enrolled_counts_through(source, exposure, horizon),
     )
     source._sequential_snapshot = snapshot
     return snapshot

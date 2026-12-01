@@ -41,8 +41,8 @@ def _assert_cross_source_readouts_equal(left, right):
     assert [row.source_snapshot_id for row in left] != [row.source_snapshot_id for row in right]
 
 
-def _plan(specs, law, *, cells=None, date=None, exposure_date="exposure"):
-    design = Randomized(control_group="control")
+def _plan(specs, law, *, cells=None, date=None, exposure_date="exposure", design=None):
+    design = design if design is not None else Randomized(control_group="control")
     base = registration(law, cells=cells)
     reg = SequentialRegistration.model_validate(
         {

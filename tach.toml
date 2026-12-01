@@ -1359,7 +1359,7 @@ depends_on = ["increment._evidence_types", "increment._labels", "increment._metr
 path = "increment._frame_sequential"
 layer = "core"
 depends_on = [
-  "increment._frame_moments", "increment._frame_panel",
+  "increment._frame_moments", "increment._frame_panel", "increment._labels",
   "increment.sequential_source", "increment.sequential_state",
 ]
 
