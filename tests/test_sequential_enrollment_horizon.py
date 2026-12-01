@@ -181,7 +181,15 @@ def test_native_triggered_counts_follow_the_trigger_horizon():
         connection.disconnect()
 
 
-def _adopted_artifact_snapshot(connection, defs, design, policy="error"):
+def _adopted_artifact_snapshot(
+    connection,
+    defs,
+    design,
+    *,
+    kinds=("assignment_counts",),
+    source_snapshot_evidence=None,
+    policy="error",
+):
     """Publish the native fixture as an artifact, adopt it, and capture it at the horizon."""
     from increment import from_unit_day_artifact
     from increment.artifacts import publish_unit_day_artifact
@@ -191,14 +199,19 @@ def _adopted_artifact_snapshot(connection, defs, design, policy="error"):
     from tests.analysis_factory import make_binding
 
     analysis = make_binding(
-        connection, defs, experiment=defs.experiments[0], design=design, on_mixed_assignment=policy
+        connection,
+        defs,
+        experiment=defs.experiments[0],
+        design=design,
+        on_mixed_assignment=policy,
+        source_snapshot_evidence=source_snapshot_evidence,
     )
     context = artifact_context(defs, defs.experiments[0], policy)
     store = WarehouseArtifactStore(connection, schema_name="artifacts")
     extensions = [
         entry.request
         for entry in unit_day_artifact_extension_catalog(context)
-        if entry.request.kind == "assignment_counts"
+        if entry.request.kind in kinds
     ]
     reference = publish_unit_day_artifact(*analysis, store=store, extensions=extensions)
     adopted_experiment, adopted = from_unit_day_artifact(store, reference, expected_context=context)
@@ -308,12 +321,6 @@ def test_artifact_triggered_counts_follow_the_trigger_horizon():
     the horizon, the same as native capture."""
     import pandas as pd
 
-    from increment import from_unit_day_artifact
-    from increment.artifacts import publish_unit_day_artifact
-    from increment.query.artifact_contract import unit_day_artifact_extension_catalog
-    from increment.query.artifact_publish import artifact_context
-    from increment.query.session import WarehouseArtifactStore
-    from tests.analysis_factory import make_binding
     from tests.test_sequential_public_sources import _certified_fixture_evidence, _native_inputs
 
     connection, defs, design = _native_inputs("bernoulli", triggered=True)
@@ -331,29 +338,13 @@ def test_artifact_triggered_counts_follow_the_trigger_horizon():
         for group in groups[groups.index.isin(triggered_units)]:
             expected[group] += 1
 
-        analysis = make_binding(
+        snapshot = _adopted_artifact_snapshot(
             connection,
             defs,
-            experiment=defs.experiments[0],
-            design=design,
+            design,
+            kinds={"trigger_population", "trigger_measure_stats", "assignment_counts"},
             source_snapshot_evidence=_certified_fixture_evidence(),
         )
-        context = artifact_context(defs, defs.experiments[0], "error")
-        extensions = [
-            entry.request
-            for entry in unit_day_artifact_extension_catalog(context)
-            if entry.request.kind
-            in {"trigger_population", "trigger_measure_stats", "assignment_counts"}
-        ]
-        store = WarehouseArtifactStore(connection, schema_name="artifacts")
-        reference = publish_unit_day_artifact(*analysis, store=store, extensions=extensions)
-        adopted_experiment, adopted = from_unit_day_artifact(
-            store, reference, expected_context=context
-        )
-        with adopted:
-            snapshot = workflows.capture_sequential(
-                adopted_experiment, adopted, finalized=True, as_of=date(2025, 1, 16)
-            )
         assert snapshot.triggered is not None
         assert snapshot.triggered.assignment_counts == expected
     finally:

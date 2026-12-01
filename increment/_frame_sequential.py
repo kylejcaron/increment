@@ -272,20 +272,16 @@ def _labels_observed_by(source, as_of):
     return [label for label in labels if order[label] <= order[horizon]], horizon
 
 
-def _enrolled_counts_through(source, exposure, horizon):
+def _enrolled_counts_through(source, observable):
     """Per-group units enrolled by the capture horizon.
 
     Enrollment follows the assignment anchor: a unit first exposed after the
     horizon is not yet enrolled, whatever its outcome window. Unassigned units
     remain a whole-source accounting entry.
     """
-    import narwhals as nw
-
-    from increment._frame_panel import _observable_end_index
-
     enrolled = (
         source._day_identity()
-        .join(_observable_end_index(exposure, horizon), on="unit_id", how="left")
+        .join(observable, on="unit_id", how="left")
         .filter(nw.col("__observable_days__") >= 0)
         .group_by("group_id")
         .agg(nw.len().alias("n"))
@@ -436,7 +432,7 @@ def capture_frame_panel(source, *, as_of, finalized, previous=None):
         finalized=finalized,
         previous=previous,
         reveal_cursor=horizon,
-        assignment_counts=_enrolled_counts_through(source, exposure, horizon),
+        assignment_counts=_enrolled_counts_through(source, observable),
     )
     source._sequential_snapshot = snapshot
     return snapshot
