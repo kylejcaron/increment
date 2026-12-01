@@ -1899,11 +1899,7 @@ class ArtifactMomentSource(SequentialSourceMixin):
                 ),
             )
         else:
-            if (
-                completed_windows_only
-                and (isinstance(metric, RatioMetric) or uptake_panel is not None)
-                and _final_maturity_day(metric) is not None
-            ):
+            if completed_windows_only and _final_maturity_day(metric) is not None:
                 panel = _censor_to_observable_window(
                     panel, metric, experiment, metric_edge, warn_on_censoring=False
                 )
