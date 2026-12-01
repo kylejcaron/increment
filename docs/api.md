@@ -332,7 +332,6 @@ values.
   `from_switchback_frame` also needs `MetricSpec(missing="zero")`.
   Variance-envelope references remain available only on
   `from_switchback_frame`.
-
 - [`from_switchback_frame`](guides/switchback.md) accepts unequal exposure
   when the scheduler uniformly draws a fixed number of treated positions
   per cycle. Declare `FixedCountOrder` and the matching arm allocation.
