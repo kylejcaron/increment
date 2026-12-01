@@ -51,6 +51,7 @@ from increment._frame_validation import (
 from increment._frame_validation import (
     COVARIATE_IMPUTE_ALL_NULL as _NATIVE_COVARIATE_IMPUTE_ALL_NULL,
 )
+from increment._frame_validation import warn_covariate_filled
 from increment._immutable import _FrozenMapping
 from increment._moment_plan import COMPLIANCE_ARM_FROM_CLUSTER_ROW, DAY_GRAIN
 from increment._source_operations import DashboardGroupData
@@ -2393,6 +2394,7 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
         value = values[covariate.name].cast("float64")
         normalized = ibis.ifelse(value.isnan(), ibis.null().cast("float64"), value)
         values = values.select("unit_id", **{covariate.name: normalized})
+        any_missing = True
         if covariate.missing in ("refuse", "impute"):
             population = values
             if breakout is not None:
@@ -2410,6 +2412,7 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
                 )
             ).to_pylist()
             all_missing = not any(row["n_observed"] for row in counts)
+            any_missing = any(row["n_missing"] for row in counts)
             for row in counts:
                 n_missing = int(row["n_missing"] or 0)
                 context: dict[str, object] = {"metric": metric.name, "covariate": covariate.name}
@@ -2430,7 +2433,23 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
                         _FrozenMapping(context),
                     )
                 )
+        if covariate.missing in ("impute", "zero") and any_missing:
+            self._warn_covariate_filled(covariate, values, exposures, metric)
         return values.select("unit_id", sum_value=values[covariate.name])
+
+    def _warn_covariate_filled(
+        self, covariate: Any, values: Table, exposures: Table, metric: Metric
+    ) -> None:
+        joined = values.join(exposures.select("unit_id", "group_id").distinct(), "unit_id")
+        rows = self._session.fetch_arrow(
+            joined.group_by("group_id").aggregate(
+                n_missing=joined[covariate.name].isnull().cast("int64").sum(),
+                n_units=joined.count(),
+            )
+        ).to_pylist()
+        warn_covariate_filled(
+            rows, metric=metric.name, covariate=covariate.name, missing=covariate.missing
+        )
 
     def _build_exposure_events_table(self) -> Table:
         """Build the raw exposure-events table from the experiment's exposure.

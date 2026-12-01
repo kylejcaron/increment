@@ -312,6 +312,12 @@ values.
 
 ### Current changes
 
+- Warehouse definitions and published unit-day artifacts now warn when a
+  scalar CUPED covariate with `missing="impute"` or `missing="zero"` has
+  missing values, as dataframes already did. The warning
+  (`frame.validation.metric_covariate_missing_imputed`) reports the missing
+  count in each arm. Estimates are unchanged.
+
 - Configured interaction reports can be prepared from shared original history
   with `prepare_interactions`; registered archive and launch tools remain
   separate. See the [combined repair notes](reference/release-history.md#interaction-preparation-and-related-corrections).

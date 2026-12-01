@@ -61,10 +61,8 @@ experiments:
 For each unit, Increment uses the latest score timestamped strictly before
 the unit's first exposure. A unit with no earlier score, such as a new user,
 is not dropped. `missing: impute` fills its score with the mean of the
-observed scores. A warehouse read does not report how many scores it filled,
-so compare scored and missing counts by arm yourself (see
-[Prepare the prediction](#prepare-the-prediction)). The fill is safe when
-scores go missing the same way in both arms; see
+observed scores and warns with the number of missing scores in each arm. The
+fill is safe when scores go missing the same way in both arms; see
 [When predictions are missing](#when-predictions-are-missing).
 Use `missing: refuse` to withhold the CUPED result whenever any score is
 missing; the unadjusted result is still reported. If units are
@@ -190,8 +188,8 @@ does not repair broken scoring: if high scores vanish selectively from
 one arm, replacing them with the observed mean can change the adjusted estimate
 even if the model was safely trained. The notebook demonstrates that failure
 mode with synthetic data; it does not measure the bias you would get in
-another experiment. With a dataframe, the imputation warning reports the
-missing counts by arm; check them before reading the adjusted result.
+another experiment. The imputation warning reports the missing counts by arm;
+check them before reading the adjusted result.
 
 ## Where to supply the score
 

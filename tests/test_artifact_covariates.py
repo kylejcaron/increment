@@ -17,6 +17,7 @@ from tests._evidence_requests import _unit_rows
 from tests._override_warnings import allow_declared_overrides
 from tests.analysis_factory import bound_source, view_readout
 from tests.covariate_cases import (
+    allow_filled_covariate,
     allow_tenure_imbalance,
     categorical_defs_and_con,
     covariate_defs_and_con,
@@ -415,16 +416,28 @@ def test_artifact_scalar_missing_policy_matches_native_and_frame(tmp_path, missi
                     assert row.failure_code == "frame.validation.metric_covariate_column"
             return
 
-        with pytest.warns(IncrementWarning):
+        with pytest.warns(IncrementWarning) as frame_warnings:
             frame_experiment, frame_resolver = make_frame()
+        code = "frame.validation.metric_covariate_missing_imputed"
+        (expected_context,) = [
+            record.message.context
+            for record in frame_warnings
+            if isinstance(record.message, IncrementWarning) and record.message.code == code
+        ]
         with cast(Any, native_resolver), frame_resolver:
             (expected,) = view_readout(frame_experiment, frame_resolver)
             assert isinstance(expected, LiftEstimate)
-            for result in (
-                view_readout(native_experiment, native_resolver),
-                view_readout(artifact_experiment, artifact_resolver),
+            for experiment, resolver in (
+                (native_experiment, native_resolver),
+                (artifact_experiment, artifact_resolver),
             ):
-                (actual,) = result
+                with pytest.warns() as caught:
+                    (actual,) = view_readout(experiment, resolver)
+                assert [
+                    record.message.context
+                    for record in caught
+                    if isinstance(record.message, IncrementWarning) and record.message.code == code
+                ] == [expected_context]
                 assert isinstance(actual, LiftEstimate)
                 assert actual.require_lift().value == pytest.approx(
                     expected.require_lift().value, rel=1e-10
@@ -571,6 +584,7 @@ def test_artifact_named_scalar_breakout_refuses_before_query(tmp_path, monkeypat
 @pytest.mark.parametrize("missing", ["zero", "impute", "refuse"])
 @allow_declared_overrides
 @allow_tenure_imbalance
+@allow_filled_covariate
 def test_artifact_scalar_override_applies_effective_missing_preparation(tmp_path, missing):
     from increment import Method
     from increment.estimation.results import LiftEstimate

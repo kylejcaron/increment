@@ -28,7 +28,7 @@ import ibis.expr.types as ir
 
 from increment._analysis_config import effective_methods
 from increment._compile_gaps import translating_compile_gaps
-from increment._frame_validation import _reject_windowed_specs
+from increment._frame_validation import _reject_windowed_specs, warn_covariate_filled
 from increment._metric_specs import MetricsArg, MetricSpec, coerce_metrics, synthesise_metric
 from increment.errors import CapabilityError, CodedError, refuse
 from increment.estimation._readout_refusals import refuse_observational_quantile
@@ -1775,6 +1775,23 @@ class _ArtifactFacadeSource(_ArtifactBase):
                 metric=metric.name,
                 covariate=covariate.name,
                 n_missing=missing_count,
+            )
+        if missing_count and missing_policy in ("impute", "zero"):
+            exposures = self._ensure("exposures")
+            arms = exposures.filter(exposures.group_id.notnull()).select(
+                "experiment_id", "unit_id", "group_id"
+            )
+            joined = covariate_relation.mutate(filled=is_missing).join(
+                arms, ["experiment_id", "unit_id"]
+            )
+            by_arm = joined.group_by("group_id").aggregate(
+                n_missing=joined.filled.cast("int64").sum(), n_units=joined.unit_id.count()
+            )
+            warn_covariate_filled(
+                _artifact_rows(self._snapshot.execute(by_arm)),
+                metric=metric.name,
+                covariate=covariate.name,
+                missing=missing_policy,
             )
         if missing_policy in ("impute", "impute-indicator"):
             if not stats["observed_count"]:
