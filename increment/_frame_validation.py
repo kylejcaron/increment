@@ -26,6 +26,7 @@ from increment.errors import (
     RefusalSpec,
     UnsupportedRequestError,
     WarningSpec,
+    _replay_advisories,
     _safe_error_value,
     raiser,
     refusals,
@@ -322,24 +323,31 @@ def warn_covariate_filled(
     rows: Sequence[Mapping[str, Any]], *, metric: str, covariate: str, missing: str
 ) -> None:
     """Warn about filled covariate values from per-arm ``group_id``/``n_missing``/
-    ``n_units`` rows, as the dataframe loaders do; an all-missing mean fill is refused
-    elsewhere."""
+    ``n_units`` rows, as the dataframe loaders do, once per run however many methods
+    or views read them; an all-missing mean fill is refused elsewhere."""
     n_missing_by_arm = {str(row["group_id"]): int(row["n_missing"] or 0) for row in rows}
     n_units_by_arm = {str(row["group_id"]): int(row["n_units"]) for row in rows}
     n_missing = sum(n_missing_by_arm.values())
     if not n_missing or (missing == "impute" and n_missing == sum(n_units_by_arm.values())):
         return
-    warn(
-        _WARNINGS["frame.validation.metric_covariate_missing_imputed"],
-        skip_file_prefixes=PACKAGE_FRAMES,
-        context={
-            "name": metric,
-            "covariate": covariate,
-            "n_missing": n_missing,
-            "n_missing_by_arm": n_missing_by_arm,
-            "n_units_by_arm": n_units_by_arm,
-            "filled": "the pooled mean of the observed values" if missing == "impute" else "zero",
-        },
+    context = {
+        "name": metric,
+        "covariate": covariate,
+        "n_missing": n_missing,
+        "n_missing_by_arm": n_missing_by_arm,
+        "n_units_by_arm": n_units_by_arm,
+        "filled": "the pooled mean of the observed values" if missing == "impute" else "zero",
+    }
+    identity = (
+        "frame.validation.metric_covariate_missing_imputed",
+        metric,
+        covariate,
+        missing,
+        tuple(sorted(n_missing_by_arm.items())),
+        tuple(sorted(n_units_by_arm.items())),
+    )
+    _replay_advisories(
+        identity, [(_WARNINGS["frame.validation.metric_covariate_missing_imputed"], context)]
     )
 
 

@@ -448,11 +448,22 @@ def test_scalar_definition_covariate_applies_missing_policy(tmp_path, missing):
         "        - {property: region, source: events}\n",
         "",
     )
+    covariates = (
+        "covariates: [{name: pre_tenure, kind: continuous, "
+        "property: tenure, source: events, missing: " + missing + "}]"
+    )
+    # A second method on the same covariate must not repeat the fill warning.
+    sensitivity = (
+        ""
+        if missing == "refuse"
+        else ", sensitivity_methods: [{name: scalar2, variance_reduction: cuped, "
+        + covariates
+        + "}]"
+    )
     text = text.replace(
         "plan: {primary: revenue}",
         "plan: {primary: {metric: revenue, decision_method: {name: scalar, "
-        "variance_reduction: cuped, covariates: [{name: pre_tenure, kind: continuous, "
-        "property: tenure, source: events, missing: " + missing + "}]}}}",
+        "variance_reduction: cuped, " + covariates + "}" + sensitivity + "}}",
     )
     defs_path.write_text(text)
     experiment, resolver = from_definitions(defs_path, con, experiment_name="cat_test")
@@ -516,12 +527,11 @@ def test_scalar_definition_covariate_applies_missing_policy(tmp_path, missing):
 
     with pytest.warns() as native_warnings:
         native_row = view_readout(experiment, resolver)[0]
-    native_warning = next(
-        cast(IncrementWarning, record.message)
+    assert [
+        record.message.context
         for record in native_warnings
-        if getattr(record.message, "code", None) == warning.code
-    )
-    assert native_warning.context == warning.context
+        if isinstance(record.message, IncrementWarning) and record.message.code == warning.code
+    ] == [warning.context]
     oracle_row = view_readout(*oracle)[0]
     assert isinstance(native_row, LiftEstimate)
     assert isinstance(oracle_row, LiftEstimate)

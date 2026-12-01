@@ -17,6 +17,7 @@ from tests._evidence_requests import _unit_rows
 from tests._override_warnings import allow_declared_overrides
 from tests.analysis_factory import bound_source, view_readout
 from tests.covariate_cases import (
+    allow_filled_covariate,
     allow_tenure_imbalance,
     categorical_defs_and_con,
     covariate_defs_and_con,
@@ -583,6 +584,7 @@ def test_artifact_named_scalar_breakout_refuses_before_query(tmp_path, monkeypat
 @pytest.mark.parametrize("missing", ["zero", "impute", "refuse"])
 @allow_declared_overrides
 @allow_tenure_imbalance
+@allow_filled_covariate
 def test_artifact_scalar_override_applies_effective_missing_preparation(tmp_path, missing):
     from increment import Method
     from increment.estimation.results import LiftEstimate

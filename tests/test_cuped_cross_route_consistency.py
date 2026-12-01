@@ -17,7 +17,7 @@ from increment import (
 from increment.errors import CodedError, IncrementWarning
 from increment.estimation.results import LiftEstimate
 from tests.analysis_factory import view_readout
-from tests.covariate_cases import allow_tenure_imbalance
+from tests.covariate_cases import allow_filled_covariate, allow_tenure_imbalance
 from tests.test_cuped_route_evidence import _records, _scalar
 from tests.warning_codes import allow_warning_codes
 
@@ -268,6 +268,7 @@ def test_artifact_multicovariate_override_refuses_unpublished_binding_before_rea
 
 @pytest.mark.slow
 @pytest.mark.integration
+@allow_filled_covariate
 def test_native_scalar_imputation_uses_population_before_window_censoring(tmp_path):
     import yaml
 
@@ -879,6 +880,7 @@ def _run_with_override_warning(analysis: tuple[Any, Any], **kwargs):
 
 @pytest.mark.slow
 @pytest.mark.integration
+@allow_filled_covariate
 def test_native_unadjusted_companion_uses_shared_declared_horizon(tmp_path, monkeypatch):
     from datetime import datetime
 

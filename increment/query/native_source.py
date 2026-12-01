@@ -2029,6 +2029,7 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
         value = values[covariate.name].cast("float64")
         normalized = ibis.ifelse(value.isnan(), ibis.null().cast("float64"), value)
         values = values.select("unit_id", **{covariate.name: normalized})
+        any_missing = True
         if covariate.missing in ("refuse", "impute"):
             population = values
             if breakout is not None:
@@ -2046,6 +2047,7 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
                 )
             ).to_pylist()
             all_missing = not any(row["n_observed"] for row in counts)
+            any_missing = any(row["n_missing"] for row in counts)
             for row in counts:
                 n_missing = int(row["n_missing"] or 0)
                 context: dict[str, object] = {"metric": metric.name, "covariate": covariate.name}
@@ -2066,7 +2068,7 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
                         _FrozenMapping(context),
                     )
                 )
-        if covariate.missing in ("impute", "zero"):
+        if covariate.missing in ("impute", "zero") and any_missing:
             self._warn_covariate_filled(covariate, values, exposures, metric)
         return values.select("unit_id", sum_value=values[covariate.name])
 
