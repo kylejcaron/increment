@@ -954,8 +954,9 @@ def _require_independent_assignment(design):
     if scheme not in (None, "independent"):
         sequential_refuse(
             "route.unsupported",
-            "sequential inference requires independent assignment; the declared allocation "
-            "scheme has no sequential construction",
+            "sequential inference requires independent fixed-probability assignment; the "
+            "declared allocation scheme has no sequential analysis, and fixed-horizon "
+            "analysis also reports it as an unsupported assignment",
             allocation_scheme=scheme,
         )
 

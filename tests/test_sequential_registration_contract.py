@@ -140,6 +140,7 @@ def _explicit_mean_plan(specs, design):
     )
 
 
+@pytest.mark.grid("each declared non-independent scheme on both laws and both registration routes")
 @pytest.mark.parametrize("law", ["bernoulli", "scalar_mean"])
 @pytest.mark.parametrize("scheme", ["blocked", "adaptive", "quota", "fixed_counts"])
 @pytest.mark.parametrize("registered", ["automatic", "explicit"])
