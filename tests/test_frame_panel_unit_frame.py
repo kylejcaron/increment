@@ -441,3 +441,45 @@ def test_unit_panel_unit_frame_refuses_covariate_null_on_some_rows_only():
     units_ctx = raised.value.context["units"]
     assert isinstance(units_ctx, (list, tuple))
     assert "u0" in units_ctx
+
+
+def test_unit_panel_unit_frame_refuses_a_multi_day_conversion_total():
+    """A conversion flag summed over days is a day count, not a 0/1 flag.
+
+    Two controls never convert; treated t0 flags on days 0, 1 and 2 (total 3);
+    treated t1 never converts. The moments refuse the total, so the unit rows
+    must refuse it with the same code.
+    """
+    from increment.frame import from_unit_panel
+
+    flags = {
+        "c0": ("control", (0, 0, 0)),
+        "c1": ("control", (0, 0, 0)),
+        "t0": ("treatment", (1, 1, 1)),
+        "t1": ("treatment", (0, 0, 0)),
+    }
+    df = pl.DataFrame(
+        [
+            {
+                "user_id": unit,
+                "variant": arm,
+                "date": f"2025-01-0{day + 1}",
+                "converted": float(flag),
+            }
+            for unit, (arm, days) in flags.items()
+            for day, flag in enumerate(days)
+        ]
+    )
+    source = from_unit_panel(
+        df,
+        unit="user_id",
+        group="variant",
+        date="date",
+        control="control",
+        metrics=[MetricSpec(name="converted", type="conversion")],
+    )
+    with pytest.raises(CodedError) as raised:
+        _unit_rows(source, source.context.metrics[0])
+    assert raised.value.code == "frame.moments.metric_type_conversion"
+    assert raised.value.context["metric"] == "converted"
+    assert raised.value.context["value"] == pytest.approx(3.0)

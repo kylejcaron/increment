@@ -476,6 +476,101 @@ def test_from_unit_panel_uptake_window() -> None:
     assert unwindowed_treatment["sum_d"] == pytest.approx(2.0)  # both u1 and u2 count
 
 
+def _shared_column_panel(rows: list[tuple[str, str, int, int, float]]) -> pa.Table:
+    cols = list(zip(*rows, strict=True))
+    return pa.table(
+        dict(zip(["user_id", "variant", "day", "exposed_on", "clicked"], cols, strict=True))
+    )
+
+
+def test_outcome_sharing_the_uptake_column_is_not_windowed() -> None:
+    """The outcome and the uptake flag are one physical column; the window restricts
+    the uptake expression alone.
+
+    Four literal units, all exposed on day 0. Outcome is the per-unit sum over
+    every day: control c0=1, c1=0; treatment t0=2 (days 0 and 1), t1=0. The
+    one-day window admits only day-0 clicks, which are c0 and t0, so each arm
+    has uptake 1 of 2.
+    """
+    from increment.semantics.design import Encouragement, ExclusionRestriction, UptakeSpec
+
+    rows = [
+        ("c0", "control", 0, 0, 1.0),
+        ("c0", "control", 1, 0, 0.0),
+        ("c1", "control", 0, 0, 0.0),
+        ("c1", "control", 1, 0, 0.0),
+        ("t0", "treatment", 0, 0, 1.0),
+        ("t0", "treatment", 1, 0, 1.0),
+        ("t1", "treatment", 0, 0, 0.0),
+        ("t1", "treatment", 1, 0, 0.0),
+    ]
+    design = Encouragement(
+        control_group="control",
+        uptake=UptakeSpec(fact="clicked", window_days=1),
+        exclusion_restriction=ExclusionRestriction(
+            justification="assignment only moves the outcome via uptake"
+        ),
+    )
+    src = from_unit_panel(
+        _shared_column_panel(rows),
+        unit="user_id",
+        group="variant",
+        date="day",
+        control="control",
+        metrics=[MetricSpec(name="clicked_total", type="mean", value_column="clicked")],
+        uptake="clicked",
+        design=design,
+        exposure_date="exposed_on",
+    )
+    by_group = {
+        r["group_id"]: r for r in _moments(src, _metric(src, "clicked_total"), grain="total")
+    }
+    assert by_group["control"]["ref_y"] == pytest.approx(0.5)
+    assert by_group["treatment"]["ref_y"] == pytest.approx(1.0)
+    assert by_group["control"]["sum_d"] == pytest.approx(1.0)
+    assert by_group["treatment"]["sum_d"] == pytest.approx(1.0)
+
+
+def test_outcome_sharing_the_uptake_column_sums_days_without_a_window() -> None:
+    """Eight literal units over two days, one shared column, no window.
+
+    Outcome is the per-unit sum over days: control 0, 1, 0, 1 (mean .5);
+    treatment 2, 1, 1, 2 (mean 1.5). Uptake is the per-unit ever-flag:
+    control 0, 1, 0, 1 (sum 2); treatment 1, 1, 1, 1 (sum 4).
+    """
+    daily = {
+        "c0": (0, 0),
+        "c1": (1, 0),
+        "c2": (0, 0),
+        "c3": (0, 1),
+        "t0": (1, 1),
+        "t1": (1, 0),
+        "t2": (0, 1),
+        "t3": (1, 1),
+    }
+    rows = [
+        (unit, "control" if unit[0] == "c" else "treatment", day, 0, float(value))
+        for unit, values in daily.items()
+        for day, value in enumerate(values)
+    ]
+    src = from_unit_panel(
+        _shared_column_panel(rows),
+        unit="user_id",
+        group="variant",
+        date="day",
+        control="control",
+        metrics=[MetricSpec(name="clicked_total", type="mean", value_column="clicked")],
+        uptake="clicked",
+    )
+    by_group = {
+        r["group_id"]: r for r in _moments(src, _metric(src, "clicked_total"), grain="total")
+    }
+    assert by_group["control"]["ref_y"] == pytest.approx(0.5)
+    assert by_group["treatment"]["ref_y"] == pytest.approx(1.5)
+    assert by_group["control"]["sum_d"] == pytest.approx(2.0)
+    assert by_group["treatment"]["sum_d"] == pytest.approx(4.0)
+
+
 def test_from_unit_panel_uptake_window_anchors_to_each_units_own_entry() -> None:
     """Staggered enrollment: the window anchors to each unit's OWN declared
     exposure date, never the panel's global earliest date.
