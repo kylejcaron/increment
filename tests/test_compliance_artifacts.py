@@ -2773,3 +2773,162 @@ def test_design_summary_rejects_incompatible_shape_identity_catalog_and_plans(tm
     finally:
         resolver.close()
         con.disconnect()
+
+
+def _elapsed_uptake_publication(*, start, treated_offsets, control_offsets, aware=True):
+    """Two-arm one-day uptake fixture; a `None` offset marks a unit that never clicks."""
+
+    def stamp(value):
+        return value if aware else value.replace(tzinfo=None)
+
+    events = []
+    for group, offsets in (("control", control_offsets), ("treatment", treated_offsets)):
+        for i, offset in enumerate(offsets):
+            unit = f"{group}_{i}"
+            base = {"user_id": unit, "experiment_id": "uptake_test", "group_id": group}
+            events.append(dict(base, event="exposed", ts=stamp(start), revenue=None))
+            events.append(
+                dict(base, event="full_event", ts=stamp(start + timedelta(days=2)), revenue=1.0)
+            )
+            if offset is not None:
+                events.append(dict(base, event="clicked", ts=stamp(start + offset), revenue=None))
+    con = ibis.duckdb.connect()
+    con.create_table("events", obj=pa.Table.from_pylist(events))
+    definitions = Definitions.model_validate(
+        {
+            "dialect": con.name,
+            "fact_sources": [
+                {
+                    "name": "events",
+                    "sql": "SELECT * FROM events",
+                    "timestamp_column": "ts",
+                    "entities": ["user_id"],
+                    "properties": [{"name": "revenue", "column": "revenue", "dtype": "float"}],
+                    "facts": [
+                        {"name": "exposed", "column": None},
+                        {"name": "clicked", "column": None},
+                        {"name": "full_event", "column": "revenue"},
+                    ],
+                }
+            ],
+            "exposures": [{"name": "enrolled", "fact": "exposed"}],
+            "metrics": [
+                {
+                    "name": "full",
+                    "type": "mean",
+                    "entity": "user_id",
+                    "fact": "full_event",
+                    "aggregation": "sum",
+                }
+            ],
+            "experiments": [
+                {
+                    "name": "uptake_test",
+                    "exposure": "enrolled",
+                    "unit": "user_id",
+                    "start": start,
+                    "end": start + timedelta(days=9),
+                    "control_group": "control",
+                    "plan": {"secondaries": ["full"]},
+                }
+            ],
+        }
+    )
+    supplied = design(window=1).model_copy(update={"one_sided": False})
+    analysis = make_binding(con, definitions, design=supplied, source_snapshot_evidence=None)
+    context = artifact_context(
+        definitions, definitions.experiments[0], "error", encouragement_uptake=supplied
+    )
+    store = WarehouseArtifactStore(con, schema_name="artifacts")
+    return con, analysis, context, store, supplied
+
+
+def _uptake_effect(summary):
+    treatment = summary.arm("treatment")
+    control = summary.arm("control")
+    assert treatment is not None and control is not None
+    return treatment.uptake_total / treatment.n_units - control.uptake_total / control.n_units
+
+
+def _assert_elapsed_generation(zones, *, start, treated, control, expected, aware=True):
+    """Publish once under a UTC session, then read the same generation under each zone."""
+    con, (experiment, resolver), context, store, supplied = _elapsed_uptake_publication(
+        start=start, treated_offsets=treated, control_offsets=control, aware=aware
+    )
+    try:
+        con.raw_sql("SET TimeZone = 'UTC'")
+        ref = publish_unit_day_artifact(experiment, resolver, store)
+        for zone in zones:
+            con.raw_sql(f"SET TimeZone = '{zone}'")
+            native = _compliance(bound_source(resolver), supplied)
+            with open_artifact(store, ref, expected_context=context) as artifact:
+                published = _compliance(artifact, supplied)
+            for summary in (native, published):
+                treatment = summary.arm("treatment")
+                control_arm = summary.arm("control")
+                assert treatment.uptake_total == pytest.approx(expected["treated"])
+                assert control_arm.uptake_total == pytest.approx(expected["control"])
+                assert _uptake_effect(summary) == pytest.approx(expected["effect"])
+            assert native.arms == published.arms
+    finally:
+        resolver.close()
+        con.disconnect()
+
+
+_SPRING_START = datetime(2025, 3, 8, 20, tzinfo=UTC)
+_FALL_START = datetime(2025, 11, 1, 16, tzinfo=UTC)
+_SESSION_ZONES = ["UTC", "America/Los_Angeles", "America/New_York"]
+
+
+@pytest.mark.parametrize("aware", [True, False])
+def test_elapsed_timestamp_boundary_dst_witness_matches_across_session_zones(aware):
+    """Spring: +23h30m uptake is inside the 24h elapsed window in every session zone."""
+    late = timedelta(hours=23, minutes=30)
+    _assert_elapsed_generation(
+        _SESSION_ZONES,
+        start=_SPRING_START,
+        treated=[late] * 6 + [None] * 2,
+        control=[late] * 2 + [None] * 6,
+        expected={"treated": 6.0, "control": 2.0, "effect": 0.5},
+        aware=aware,
+    )
+
+
+@pytest.mark.parametrize("aware", [True, False])
+def test_elapsed_timestamp_boundary_excludes_exact_and_late_uptake_across_fall_back(aware):
+    """Fall-back: +23h counts; exact +24h and +24.5h stay outside in every session zone."""
+    treated = [timedelta(hours=23)] * 4 + [timedelta(hours=24)] * 2
+    treated += [timedelta(hours=24, minutes=30)] * 2
+    _assert_elapsed_generation(
+        _SESSION_ZONES,
+        start=_FALL_START,
+        treated=treated,
+        control=[None] * 8,
+        expected={"treated": 4.0, "control": 0.0, "effect": 0.5},
+        aware=aware,
+    )
+
+
+def test_elapsed_timestamp_boundary_keeps_early_uptake_in_every_session_zone():
+    early = timedelta(hours=1)
+    _assert_elapsed_generation(
+        _SESSION_ZONES,
+        start=_SPRING_START,
+        treated=[early] * 2 + [None] * 2,
+        control=[early] + [None] * 3,
+        expected={"treated": 2.0, "control": 1.0, "effect": 0.25},
+    )
+
+
+@pytest.mark.parametrize("aware", [True, False])
+def test_uptake_session_zone_reopen_reads_same_generation(aware):
+    """A UTC generation reopened in New York reads like the UTC read: no invalid_state."""
+    late = timedelta(hours=23, minutes=30)
+    _assert_elapsed_generation(
+        ["UTC", "America/New_York"],
+        start=_SPRING_START,
+        treated=[timedelta(0), late],
+        control=[None, None],
+        expected={"treated": 2.0, "control": 0.0, "effect": 1.0},
+        aware=aware,
+    )
