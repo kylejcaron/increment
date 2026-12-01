@@ -161,6 +161,31 @@ def day_axis_grains(src: object) -> frozenset[str]:
     return frozenset((*evidence.grains, "daily", "asof"))
 
 
+def unit_day_grains(src: object) -> frozenset[str]:
+    """Return per-day unit row grains a source supports.
+
+    For a built-in unit_panel source with exposure: daily and asof grains.
+    For other sources: empty.
+    """
+    if not is_builtin_source(src):
+        return frozenset()
+    evidence = declared_evidence(src)
+    if evidence.kind != "unit_panel" or not evidence.unit_rows:
+        return frozenset()
+    return evidence.grains & frozenset({"daily", "asof"})
+
+
+def windowed_unit_rows(src: object) -> bool:
+    """Return True if unit rows from this source apply window construction.
+
+    True for definitions and artifact loaders, False for frame loaders and custom providers.
+    """
+    if not is_builtin_source(src):
+        return False
+    evidence = declared_evidence(src)
+    return evidence.kind in {"definitions", "artifact"}
+
+
 def _validate_moments_request(src: EvidenceSource, request: MomentsRequest) -> None:
     """Keep scalar and batch declaration/option refusals on the same boundary."""
     require_request_evidence(src, request)

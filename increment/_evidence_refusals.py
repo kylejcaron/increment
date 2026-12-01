@@ -394,7 +394,7 @@ def _compliance_route(declaration: EvidenceCapabilities) -> str:
     return "use a source with the requested compliance axis and population"
 
 
-def _request_requirements(  # noqa: PLR0915
+def _request_requirements(  # noqa: PLR0915, C901
     src: object, request: object
 ) -> tuple[Grain | None, Sequence[str], bool, bool, Sequence[str], str | None]:
     from increment._evidence_types import (
@@ -411,6 +411,7 @@ def _request_requirements(  # noqa: PLR0915
         MomentsRequest,
         SequentialCaptureRequest,
         SequentialSnapshotRequest,
+        UnitDayRowsRequest,
         UnitRowsRequest,
     )
     from increment._source_types import declared_evidence, is_builtin_source
@@ -449,6 +450,10 @@ def _request_requirements(  # noqa: PLR0915
         unit_rows = True
         raw_outcomes = request.outcome_stage == "raw"
         covariates = request.covariates
+    elif isinstance(request, UnitDayRowsRequest):
+        population = request.population
+        grain = request.grain
+        unit_rows = True
     elif isinstance(request, BreakoutSlicesRequest):
         population = request.population
         by = tuple(item.property for item in request.breakouts)
@@ -574,6 +579,7 @@ def _request_requirements(  # noqa: PLR0915
                     MomentsRequest,
                     SequentialCaptureRequest,
                     SequentialSnapshotRequest,
+                    UnitDayRowsRequest,
                     UnitRowsRequest,
                 )
             ),

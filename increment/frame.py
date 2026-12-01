@@ -2309,6 +2309,58 @@ class FramePanelSource(SequentialSourceMixin):
             )
         return per_unit.select(nw.col("unit_id"), nw.col(value_name).alias(column or name))
 
+    def unit_day_rows(self, request: Any) -> Any:
+        """Per-unit per-day rows for custom unit comparisons.
+
+        Yields (ds, frame) tuples with per-unit rows for each day,
+        with columns unit_id, group_id, y (all normalized).
+        """
+        from increment._frame_moments import (
+            _asof_unit_rows,
+            _daily_unit_frames,
+        )
+
+        metric = request.metric
+        grain = request.grain
+
+        if grain == "daily":
+            spec = self._spec_for(metric)
+            day_panel, bounded_dense = self._bounded_day_panel()
+
+            yield from _daily_unit_frames(
+                day_panel,
+                bounded_dense=bounded_dense,
+                identity=self._day_identity(),
+                identity_ordinal=self._identity_ordinal,
+                spec=spec,
+                metric=metric,
+                exposure=self._declared_exposure(),
+                by=(),
+            )
+        elif grain == "asof":
+            spec = self._spec_for(metric)
+            day_panel, bounded_dense = self._bounded_day_panel()
+
+            # Call _asof_unit_rows to get per-unit cumulative rows
+            rows = _asof_unit_rows(
+                day_panel,
+                spec=spec,
+                metric=metric,
+                by=(),
+                exposure=self._declared_exposure(),
+                uptake=self._uptake,
+                uptake_window_days=self._window_days,
+                completed_windows_only=False,
+                identity_ordinal=self._identity_ordinal,
+            )
+
+            # Group by ds and yield each day's slice
+            if rows.shape[0] > 0:
+                for ds_val, day_rows in rows.group_by("ds"):
+                    yield ds_val[0], day_rows
+        else:
+            return iter([])
+
     def unit_counts(self) -> dict[str, int]:
         """Enrolled per-group unit counts.
 

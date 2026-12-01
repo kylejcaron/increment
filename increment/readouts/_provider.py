@@ -120,6 +120,10 @@ class _BuiltInEvidenceProvider(_OwnedLoaderAdapter):
 
         return load_sequential_capture(self.source, request)
 
+    def unit_day_rows(self, request: Any) -> Any:
+        _validate(self.source, request)
+        return self.source.unit_day_rows(request)
+
     def sequential_snapshot(self, request: SequentialSnapshotRequest) -> SequentialCapture:
         _validate(self.source, request)
         from increment.readouts._evidence import loader_snapshot

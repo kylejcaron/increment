@@ -483,6 +483,23 @@ type UnitRows = IntoDataFrame
 
 
 @dataclass(frozen=True, slots=True)
+class UnitDayRowsRequest:
+    """Select per-unit per-day observations for custom unit comparisons."""
+
+    metric: Metric
+    grain: Literal["daily", "asof"]
+    population: Literal["assigned"] = "assigned"
+
+
+@dataclass(frozen=True, slots=True)
+class UnitSlice:
+    """One day's per-unit rows for a custom comparison, or None if skipped."""
+
+    ds: object | None
+    units: IntoDataFrame
+
+
+@dataclass(frozen=True, slots=True)
 class CountsRequest:
     """Select enrolled-unit, cluster, assignment, or triggered counts."""
 

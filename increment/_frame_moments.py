@@ -1027,6 +1027,59 @@ def _moment_rows(
     return rows
 
 
+def _daily_unit_frames(
+    panel: nw.DataFrame[Any],
+    *,
+    bounded_dense: bool,
+    identity: nw.DataFrame[Any],
+    identity_ordinal: str,
+    spec: MetricSpec,
+    metric: Metric,
+    exposure: nw.DataFrame[Any],
+    by: Sequence[str] = (),
+) -> Iterator[tuple[object, nw.DataFrame[Any]]]:
+    """Yield (ds, long_frame) tuples with per-unit rows, `unit_id` included.
+
+    Each frame contains columns: ds, [by...], group_id, unit_id, y, [y_den].
+    """
+    from increment._frame_panel import _day_population
+
+    labels = panel.get_column("ds").unique().to_list()
+    day_slices = _partition_panel_days(panel) if not bounded_dense else None
+    right_edge = _resolve_window_days(metric)
+
+    for ds in labels if not bounded_dense else [None]:
+        if bounded_dense:
+            population = panel
+        else:
+            assert day_slices is not None
+            values = [spec.y_column]
+            if spec.denominator is not None:
+                values.append(spec.denominator)
+            population = _day_population(
+                panel,
+                identity=identity,
+                ds=ds,
+                value_columns=values,
+                ordinal=identity_ordinal,
+                day_slices=day_slices,
+            )
+        indexed, day_index = _with_day_index(population, exposure)
+        population = indexed.filter(nw.col(day_index) >= 0)
+        if right_edge is not None:
+            population = population.filter(nw.col(day_index) < right_edge)
+
+        long = population.select(
+            nw.col("ds"),
+            *[nw.col(name) for name in by],
+            nw.col("group_id"),
+            nw.col("unit_id"),
+            nw.col(spec.y_column).alias("y"),
+            *([nw.col(spec.denominator).alias("y_den")] if spec.denominator is not None else []),
+        )
+        yield ds, long
+
+
 def _daily_moment_rows(
     panel: nw.DataFrame[Any],
     *,
@@ -1043,8 +1096,6 @@ def _daily_moment_rows(
 
     Each day's population is the units exposed by that day.
     """
-    from increment._frame_panel import _day_population
-
     labels = panel.get_column("ds").unique().to_list()
 
     axis_labels = (
@@ -1052,51 +1103,31 @@ def _daily_moment_rows(
         if isinstance(panel.schema["ds"], nw.String)
         else None
     )
-    day_slices = _partition_panel_days(panel) if not bounded_dense else None
     rows: list[dict[str, Any]] = []
     failures: dict[str, _DeferredRefusal] = {}
     for spec, metric in zip(metrics, synthesised, strict=True):
         if spec.type in ("retention", "quantile"):
             continue
         has_den = spec.denominator is not None
-        right_edge = _resolve_window_days(metric)
         spec_rows: list[dict[str, Any]] = []
         try:
             if axis_labels is not None:
                 _day_axis_label_order(axis_labels)
-            for ds in labels if not bounded_dense else [None]:
-                if bounded_dense:
-                    population = panel
-                else:
-                    assert day_slices is not None
-                    values = [spec.y_column]
-                    if spec.denominator is not None:
-                        values.append(spec.denominator)
-                    population = _day_population(
-                        panel,
-                        identity=identity,
-                        ds=ds,
-                        value_columns=values,
-                        ordinal=identity_ordinal,
-                        day_slices=day_slices,
-                    )
-                indexed, day_index = _with_day_index(population, exposure)
-                population = indexed.filter(nw.col(day_index) >= 0)
-                if right_edge is not None:
-                    population = population.filter(nw.col(day_index) < right_edge)
-                long = population.select(
-                    nw.col("ds"),
-                    *[nw.col(name) for name in by],
-                    nw.col("group_id"),
-                    nw.col(spec.y_column).alias("y"),
-                    *(
-                        [nw.col(spec.denominator).alias("y_den")]
-                        if spec.denominator is not None
-                        else []
-                    ),
-                )
+            for _ds, long in _daily_unit_frames(
+                panel,
+                bounded_dense=bounded_dense,
+                identity=identity,
+                identity_ordinal=identity_ordinal,
+                spec=spec,
+                metric=metric,
+                exposure=exposure,
+                by=by,
+            ):
+                # Drop unit_id from long before passing to _day_moment_records
+                # (moment records doesn't need it, only day/by/group_id matter for aggregation)
+                long_for_moments = long.drop("unit_id")
                 for record, winsor_metadata in _day_moment_records(
-                    long, spec, by=by, has_den=has_den, has_d=False
+                    long_for_moments, spec, by=by, has_den=has_den, has_d=False
                 ):
                     spec_rows.append(
                         {
