@@ -487,7 +487,7 @@ class UnitDayRowsRequest:
     """Select per-unit per-day observations for custom unit comparisons."""
 
     metric: Metric
-    grain: Literal["daily", "asof"]
+    grain: Literal["total", "daily", "asof"]
     population: Literal["assigned"] = "assigned"
 
 

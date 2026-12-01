@@ -304,13 +304,19 @@ def breakout_readout_source(source: EvidenceSource) -> Any:
     return source if summary is None else summary
 
 
-def load_unit_slices(src: Any, request: UnitDayRowsRequest) -> Any:
-    """Normalize and yield per-unit per-day slices with narwhals.stable.v2 DataFrames."""
+def load_unit_slices(src: Any, metric: Any, grain: str) -> Any:
+    """Normalize and yield per-unit slices: total via unit_rows, day grains via unit_day_rows.
+
+    Every slice is a UnitSlice(ds, units) where units is narwhals.stable.v2.DataFrame
+    over pyarrow.Table with columns: unit_id (string), group_id (string), value (float64).
+    """
     import narwhals.stable.v2 as nw
 
-    unit_rows = src.unit_day_rows(request)
-    for ds, frame in unit_rows:
-        df = nw.from_native(frame, eager_only=True, allow_series=False)
+    if grain == "total":
+        # Route through load_unit_rows for total grain
+        unit_frame_data = load_unit_rows(src, UnitRowsRequest(metric=metric))
+        # Wrap in narwhals and normalize
+        df = nw.from_native(unit_frame_data, eager_only=True, allow_series=False)
         normalized = df.select(
             nw.col("unit_id").cast(nw.String).alias("unit_id"),
             nw.col("group_id").cast(nw.String).alias("group_id"),
@@ -318,7 +324,24 @@ def load_unit_slices(src: Any, request: UnitDayRowsRequest) -> Any:
         )
         pa_table = nw.to_native(normalized)
         result_df = nw.from_native(pa_table, eager_only=True, allow_series=False)
-        yield UnitSlice(ds=ds, units=result_df)
+        yield UnitSlice(ds=None, units=result_df)
+    else:
+        # Route through unit_day_rows for daily/asof grains
+        from typing import Literal, cast
+
+        day_grain = cast(Literal["daily", "asof"], grain)
+        request = UnitDayRowsRequest(metric=metric, grain=day_grain)
+        unit_rows = src.unit_day_rows(request)
+        for ds, frame in unit_rows:
+            df = nw.from_native(frame, eager_only=True, allow_series=False)
+            normalized = df.select(
+                nw.col("unit_id").cast(nw.String).alias("unit_id"),
+                nw.col("group_id").cast(nw.String).alias("group_id"),
+                nw.col("y").cast(nw.Float64).alias("value"),
+            )
+            pa_table = nw.to_native(normalized)
+            result_df = nw.from_native(pa_table, eager_only=True, allow_series=False)
+            yield UnitSlice(ds=ds, units=result_df)
 
 
 def source_context_payload(source: Any) -> dict[str, Any]:
