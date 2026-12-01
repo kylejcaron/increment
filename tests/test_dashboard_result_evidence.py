@@ -1033,3 +1033,49 @@ def test_selected_early_result_retains_its_low_reliability_caution(storefront):
     (identity,) = references["views"][json.dumps(["explore", *key], separators=(",", ":"))]
     reading = references["results"][identity]["readingHtml"]
     assert re.search(r"low reliability|small.sample", reading.split("<details", 1)[0], re.I)
+
+
+def test_standalone_details_state_the_registered_absolute_boundary_and_alternative():
+    """Equal arms under two different absolute margins must not read alike."""
+    from increment._readout_html import _reading_evidence
+    from increment.estimation.inference import infer_lift
+
+    def evidence(null_abs: float) -> str:
+        estimate = infer_lift(
+            metric="revenue",
+            group_id="T",
+            method="unadjusted",
+            method_role="decision",
+            log_rr=0.0,
+            se_t=0.01,
+            se_c=0.01,
+            alternative="greater",
+            abs_diff=0.0,
+            abs_se=1.0,
+            null_abs=null_abs,
+        )
+        return _reading_evidence(estimates_to_readout([estimate])[0])
+
+    tight, loose = evidence(-3.0), evidence(-30.0)
+    assert "-3 absolute" in tight
+    assert "-30 absolute" in loose
+    assert "greater" in tight and "greater" in loose
+    assert tight != loose
+
+
+def test_one_sided_label_names_the_tested_boundary_not_a_direction_from_zero():
+    from increment.dashboard._format import tail_word
+
+    row = {
+        "alternative": "less",
+        "decision_scale": "relative",
+        "null_lift": 0.02,
+        "lift": 0.005,
+        "higher": 0.014,
+    }
+    assert tail_word(row) == "one-sided test for below +2% relative"
+    assert tail_word({**row, "null_lift": 0.0}) == "one-sided test for a decrease"
+    assert tail_word({**row, "alternative": "two-sided"}) == "two-sided test"
+    assert tail_word({**row, "alternative": "greater", "null_lift": -0.10}) == (
+        "one-sided test for above -10% relative"
+    )

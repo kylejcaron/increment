@@ -14,7 +14,13 @@ from html import escape
 from math import inf
 from typing import TYPE_CHECKING, Any, Literal
 
-from increment._display import _readout_interval, format_coverage, interval_text
+from increment._display import (
+    _readout_interval,
+    format_boundary,
+    format_coverage,
+    interval_text,
+    tested_boundary,
+)
 from increment.tables import (
     _decision_available,
     _display_confidence_set,
@@ -132,11 +138,17 @@ def inference_word(inference: str) -> str:
 
 def tail_word(row: Mapping[str, Any]) -> str:
     alternative = str(row.get("alternative", "two-sided"))
-    return {
-        "two-sided": "two-sided test",
-        "greater": "one-sided test for an increase",
-        "less": "one-sided test for a decrease",
-    }.get(alternative, f"{alternative} test")
+    if alternative not in ("greater", "less"):
+        return {"two-sided": "two-sided test"}.get(alternative, f"{alternative} test")
+    boundary, scale = tested_boundary(row)
+    if boundary is None or boundary == 0.0:
+        return (
+            "one-sided test for an increase"
+            if alternative == "greater"
+            else "one-sided test for a decrease"
+        )
+    side = "above" if alternative == "greater" else "below"
+    return f"one-sided test for {side} {format_boundary(boundary, scale)}"
 
 
 def population_label(snapshot: DashboardSnapshot) -> str:
