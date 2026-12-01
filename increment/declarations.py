@@ -752,7 +752,11 @@ class Method(CodedModel, BaseModel):
 
     @property
     def is_observational(self) -> bool:
-        """Whether the method name selects an observational adjustment."""
+        """Whether the method selects an observational adjustment by name.
+
+        An explicit ``procedure="unadjusted"`` method never does, even when its
+        name matches a registered selector.
+        """
         return self.procedure != "unadjusted" and is_observational_name(self.name)
 
     @classmethod
