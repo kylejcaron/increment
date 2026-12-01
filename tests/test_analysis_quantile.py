@@ -618,6 +618,41 @@ def test_quantile_family_discovery_is_independent_of_display_alpha():
             assert result.discovery is discovery
 
 
+def test_family_selection_switches_at_the_discrete_threshold_at_every_display_alpha():
+    """Family membership reads the stored inversion, so it flips where the median
+    bracket first becomes feasible: alpha = 2**(1-n) for n=600 per arm."""
+    import pyarrow as pa
+
+    n = 600
+    p_star = 2.0 ** (1 - n)
+    control = 10.0 + np.arange(n) / (100.0 * n)
+    frame = pa.table(
+        {
+            "unit": list(range(2 * n)),
+            "arm": ["C"] * n + ["T"] * n,
+            "outcome": np.concatenate([control, 2.0 * control]),
+        }
+    )
+    for alpha in (0.05, 0.005):
+        for q, discovery in ((p_star * (1.0 - 1e-9), False), (p_star * (1.0 + 1e-9), True)):
+            experiment, resolver = inc.from_frame(
+                frame,
+                shape="summary",
+                unit="unit",
+                group="arm",
+                control="C",
+                metrics=[
+                    inc.MetricSpec(
+                        name="median", type="quantile", value_column="outcome", quantile=0.5
+                    )
+                ],
+                plan=inc.AnalysisPlan(secondaries=["median"], alpha=alpha, q=q),
+            )
+            row = lift_rows(view_readout(experiment, resolver))[0]
+            assert row.p_value() == pytest.approx(p_star, rel=1e-12, abs=0.0)
+            assert row.discovery is discovery
+
+
 @pytest.mark.integration
 def test_quantile_joint_metric_arm_family_uses_inversion_at_every_display_alpha():
     import pyarrow as pa
