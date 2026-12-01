@@ -261,10 +261,17 @@ _register_fixed_duration_end()
 def _elapsed_uptake_end(anchor: ir.TimestampValue, days: int) -> ir.TimestampValue:
     """End of the raw uptake window ``[anchor, anchor + 24h*days)`` as naive UTC.
 
-    Fixed seconds, never a session-zone day: a calendar day shifts across DST.
+    Fixed seconds, never a session-zone day: a calendar day shifts across DST. A
+    nanosecond anchor is floored to the microsecond first, the grain the pre-W02
+    DuckDB interval add kept; event timestamps are still compared at their own
+    precision.
     """
-    naive = cast("ops.Value[ibis_dt.Timestamp]", _naive_utc(anchor).op())
-    return _FixedDurationEnd(naive, seconds=days * 86_400).to_expr()
+    naive = _naive_utc(anchor)
+    if cast("ibis_dt.Timestamp", naive.type()).scale == 9:
+        naive = naive.truncate("us")
+    return _FixedDurationEnd(
+        cast("ops.Value[ibis_dt.Timestamp]", naive.op()), seconds=days * 86_400
+    ).to_expr()
 
 
 def _local_date_at_offset(ts: ir.TimestampColumn, offset: dt.timedelta) -> ir.DateColumn:
