@@ -244,7 +244,8 @@ def _register_fixed_duration_end() -> None:
     def duckdb(compiler: Any, op: _FixedDurationEnd, *, arg: Any, seconds: int, **_: Any) -> Any:
         if cast("ibis_dt.Timestamp", op.dtype).scale != 9:
             return portable(compiler, op, arg=arg, seconds=seconds)
-        return compiler.f.make_timestamp_ns(compiler.f.epoch_ns(arg) + seconds * 10**9)
+        epoch_us = sge.IntDiv(this=compiler.f.epoch_ns(arg), expression=sge.convert(1000)) * 1000
+        return compiler.f.make_timestamp_ns(epoch_us + seconds * 10**9)
 
     SQLGlotCompiler.visit__FixedDurationEnd = portable  # ty: ignore[unresolved-attribute]
     pending = list(SQLGlotCompiler.__subclasses__())
@@ -261,16 +262,13 @@ _register_fixed_duration_end()
 def _elapsed_uptake_end(anchor: ir.TimestampValue, days: int) -> ir.TimestampValue:
     """End of the raw uptake window ``[anchor, anchor + 24h*days)`` as naive UTC.
 
-    Fixed seconds, never a session-zone day: a calendar day shifts across DST. A
-    nanosecond anchor is floored to the microsecond first, the grain the pre-W02
-    DuckDB interval add kept; event timestamps are still compared at their own
+    Fixed seconds, never a session-zone day: a calendar day shifts across DST. On
+    DuckDB a nanosecond anchor is floored to the microsecond first, the grain its
+    interval add always kept; event timestamps are still compared at their own
     precision.
     """
-    naive = _naive_utc(anchor)
-    if cast("ibis_dt.Timestamp", naive.type()).scale == 9:
-        naive = naive.truncate("us")
     return _FixedDurationEnd(
-        cast("ops.Value[ibis_dt.Timestamp]", naive.op()), seconds=days * 86_400
+        cast("ops.Value[ibis_dt.Timestamp]", _naive_utc(anchor).op()), seconds=days * 86_400
     ).to_expr()
 
 

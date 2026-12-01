@@ -108,10 +108,14 @@ def test_elapsed_uptake_endpoint_translates_only_where_utc_conversion_does(diale
             ibis.to_sql(expr, dialect=dialect)
 
 
+@pytest.mark.parametrize("scale", [None, 9], ids=["micro", "nano"])
 @pytest.mark.parametrize("dialect", TRANSLATES)
-def test_elapsed_uptake_endpoint_renders_fixed_seconds_on_every_dialect(dialect):
-    """Naive event times add the fixed seconds in every dialect; Trino needs them quoted."""
-    events = ibis.table({"ts": dt.Timestamp()}, name="events")
+def test_elapsed_uptake_endpoint_renders_fixed_seconds_on_every_dialect(dialect, scale):
+    """Naive event times add the fixed seconds in every dialect; Trino needs them quoted.
+
+    A nanosecond anchor must still compile on every translated dialect.
+    """
+    events = ibis.table({"ts": dt.Timestamp(scale=scale)}, name="events")
     sql = ibis.to_sql(_elapsed_uptake_end(events.ts, 7), dialect=dialect)
     assert "604800" in sql
     if dialect == "trino":
