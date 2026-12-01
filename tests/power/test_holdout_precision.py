@@ -11,7 +11,7 @@ import pytest
 from scipy.stats import nct, norm, t
 
 from increment._holdout_records import HoldoutStudy, HoldoutWindow
-from increment.errors import InvalidRequestError
+from increment.errors import CodedError, InvalidRequestError
 from increment.power.holdout import _plan_holdout_precision
 
 
@@ -285,7 +285,7 @@ def test_planning_cannot_offer_iid_precision_for_a_dependent_law(
 ) -> None:
     study, window = comparison
     study = HoldoutStudy.model_validate(study.model_dump() | {"allocation_scheme": "clustered"})
-    with pytest.raises(ValueError):
+    with pytest.raises(CodedError) as error:
         _plan_holdout_precision(
             study,
             window,
@@ -295,6 +295,8 @@ def test_planning_cannot_offer_iid_precision_for_a_dependent_law(
             variance_held_out=4,
             effect=0.5,
         )
+    assert error.value.code == "portfolio.impact.unsupported_design"
+    assert error.value.context == {"window_id": window.window_id}
 
 
 @pytest.mark.parametrize(

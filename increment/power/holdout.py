@@ -20,6 +20,7 @@ from increment.errors import (
     CodedModel,
     InvalidRequestError,
     RefusalSpec,
+    UnsupportedRequestError,
     refuse,
 )
 from increment.estimation._tails import student_t_isf, two_sided_critical_value
@@ -39,6 +40,15 @@ _PRECISION_UNREPRESENTABLE = RefusalSpec(
     "holdout.precision_unrepresentable",
     InvalidRequestError,
     template=f"Window {{window_id!r}} allows at most {_MAX_PROJECTED_UNITS:,} projected units.",
+)
+_UNSUPPORTED_DESIGN = RefusalSpec(
+    "portfolio.impact.unsupported_design",
+    UnsupportedRequestError,
+    template=(
+        "Window {window_id!r} cannot be planned: its holdout must be assigned independently"
+        " to each unit before first treatment, without interference, under a recorded design."
+        " Plan a window whose holdout meets these conditions."
+    ),
 )
 
 
@@ -93,9 +103,7 @@ def _plan_holdout_precision(
     """
     require_registration(study, window)
     if check_design(study) is not None:
-        raise ValueError(
-            "Holdout precision requires independent assignment and a supported design."
-        )
+        refuse(_UNSUPPORTED_DESIGN, window_id=window.window_id)
     projection = _HoldoutProjection(
         projected_assignments=projected_assignments,
         projected_by_freeze=projected_by_freeze,

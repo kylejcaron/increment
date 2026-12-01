@@ -768,20 +768,23 @@ class _SDKConfig(TypedDict):
     layers: list[_SDKLayer]
 
 
-def _unique_json_object(items: list[tuple[str, object]]) -> dict[str, object]:
-    result = dict(items)
-    if len(result) != len(items):
-        raise ValueError("duplicate object members")
-    return result
-
-
 def _compiled_archive(config: ConfigRevision) -> tuple[AllocationEvaluator, _SDKConfig]:
     raw: object = None
     if config.sdk_json is not None:
+        duplicate = False
+
+        def members(items: list[tuple[str, object]]) -> dict[str, object]:
+            nonlocal duplicate
+            result = dict(items)
+            duplicate |= len(result) != len(items)
+            return result
+
         try:
-            raw = json.loads(config.sdk_json, object_pairs_hook=_unique_json_object)
+            parsed = json.loads(config.sdk_json, object_pairs_hook=members)
         except (ValueError, RecursionError):
-            pass
+            parsed = None
+        # Duplicate members are ambiguous; leave them for compile_allocation to refuse.
+        raw = None if duplicate else parsed
     evaluator = compile_allocation(raw)
     return evaluator, cast("_SDKConfig", raw)
 
