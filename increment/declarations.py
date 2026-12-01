@@ -95,6 +95,7 @@ _REFUSALS = refusals(
         "estimation.estimator.ref.raw_rows_unsupported": "Observational estimator {estimator_id!r} declares raw unit rows, but observational estimators receive transformed rows; declare UnitRowsSpec(outcome_stage='transformed').",
         "estimation.estimator.ref.estimand_unsupported": "Observational estimator {estimator_id!r} declares estimand {estimand!r}; observational estimators report 'ate', 'plr_slope' or 'overlap_subpopulation_ate'.",
         "estimation.estimator.ref.already_registered": "Estimator {estimator_id!r} is already registered with a different declaration.",
+        "estimation.estimator.ref.mapping_conflict": "Estimator {attempted_id!r} for selector {attempted_selector!r} conflicts with registered estimator {incumbent_id!r} for selector {incumbent_selector!r}.",
         "estimation.estimator.implementation.missing_ref": "Implementation for estimator {estimator_id!r} has no declared estimator ref.",
         "estimation.estimator.adjustment.callback_contract": "Adjustment callback for {estimator_id!r} must accept AdjustmentInputs, Metric and Design, plus the shared adjustment keyword arguments.",
     },
@@ -527,6 +528,16 @@ def register(ref: EstimatorRef) -> None:
     existing = _ESTIMATORS.get(ref.estimator_id)
     if existing is not None and existing != ref:
         _refuse("estimation.estimator.ref.already_registered", estimator_id=ref.estimator_id)
+    if observational and ref.selector is not None:
+        incumbent_id = estimator_id_for_selector(ref.selector)
+        if incumbent_id is not None and incumbent_id != ref.estimator_id:
+            _refuse(
+                "estimation.estimator.ref.mapping_conflict",
+                attempted_id=ref.estimator_id,
+                attempted_selector=ref.selector,
+                incumbent_id=incumbent_id,
+                incumbent_selector=ref.selector,
+            )
     _ESTIMATORS[ref.estimator_id] = ref
 
 
@@ -561,7 +572,16 @@ class AdjustmentRegistry(Registry[AdjustmentFn]):
     def register(self, key: str, value: AdjustmentFn) -> None:
         estimator_id = estimator_id_for_selector(key) or f"observational.{key}"
         _validate_adjustment_callback(estimator_id, value)
-        if estimator_id not in _ESTIMATORS:
+        incumbent = _ESTIMATORS.get(estimator_id)
+        if incumbent is not None and incumbent.selector != key:
+            _refuse(
+                "estimation.estimator.ref.mapping_conflict",
+                attempted_id=estimator_id,
+                attempted_selector=key,
+                incumbent_id=estimator_id,
+                incumbent_selector=incumbent.selector,
+            )
+        if incumbent is None:
             register(
                 EstimatorRef(
                     estimator_id, "", "", "panel", "ate", key, ((_TOTAL_MOMENTS, _DESIGN_ROWS),)
@@ -733,7 +753,7 @@ class Method(CodedModel, BaseModel):
     @property
     def is_observational(self) -> bool:
         """Whether the method name selects an observational adjustment."""
-        return is_observational_name(self.name)
+        return self.procedure != "unadjusted" and is_observational_name(self.name)
 
     @classmethod
     def unadjusted(

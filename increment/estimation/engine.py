@@ -677,9 +677,7 @@ def _winsorization_result_fields(control: ArmStats, treatment: ArmStats) -> _Win
 def _is_unadjusted_method(method: Method) -> bool:
     """Whether a declared procedure or historical label selects unadjusted inference."""
     return method.variance_reduction == "none" and (
-        method.name in {"naive", "unadjusted"}
-        or method.procedure == "unadjusted"
-        and not method.is_observational
+        method.name in {"naive", "unadjusted"} or method.procedure == "unadjusted"
     )
 
 
@@ -739,7 +737,7 @@ def _validate_methods(methods: Sequence[Method]) -> None:
     """
     _validate_unique_method_names(methods, caller="estimate_lift")
     for m in methods:
-        if m.name in ADJUSTMENTS:
+        if m.is_observational:
             _refuse("estimation.engine.method_name_observational", m=m.name)
 
 
