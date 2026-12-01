@@ -12,6 +12,10 @@ instructions for the current API.
 
 ## Interaction preparation and related corrections
 
+- Interaction tables name a mean metric's unit from `DashboardConfig.metric_units`.
+  Reports prepared from shared history no longer show the outcome fact's name
+  as a unit; without a label they show none. Estimates and saved results are
+  unchanged.
 - `prepare_interactions` prepares exploratory reports from configured
   experiments, existing metric facts, and four shared original history tables.
   One `InteractionHistory` mapping serves every focal dashboard; explicit

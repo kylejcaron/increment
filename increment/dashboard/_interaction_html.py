@@ -101,6 +101,7 @@ def interaction_tables(
     theme: DashboardTheme = MIDNIGHT,
     relative: bool = False,
     neutral: bool = False,
+    units: Mapping[str, str] = MappingProxyType({}),
 ) -> InteractionTables:
     """Render the selected metric without refitting or changing the scan family."""
     metric = {item.name: item for item in scan.plan.metrics}[metric_key]
@@ -123,7 +124,8 @@ def interaction_tables(
         or 1.0
     )
     binary = metric.kind == "binary_mean"
-    unit = "percentage points" if binary else metric.unit
+    measured = metric.unit if binary else display_unit(scan.plan, metric, units)
+    unit = "percentage points" if binary else measured
     metric_name = escape(metric.name.replace("_", " "))
     focal = escape(scan.plan.scope.focal.entry.display_name)
     basis = "lift" if relative else f"effect on {metric_name}"
@@ -193,7 +195,9 @@ def interaction_tables(
             axis_number=axis_number,
             theme=theme,
         )
-        details[pair_id] = _pair_detail(scan.plan, metric, detail, pair_id, group, contrasts)
+        details[pair_id] = _pair_detail(
+            scan.plan, metric, measured, detail, pair_id, group, contrasts
+        )
 
     if summary:
         overview = interaction_native(
@@ -241,6 +245,14 @@ def _number(
 
 def _with_unit(text: str, unit: str) -> str:
     return f"{text} ({unit})" if unit else text
+
+
+def display_unit(plan: InteractionScanPlan, metric: OverlapMetric, units: Mapping[str, str]) -> str:
+    """The mean metric's unit as the analyst named it; empty when nothing names one."""
+    if metric.name in units:
+        return units[metric.name]
+    # Shared-history plans store the outcome fact's name, which is not a unit.
+    return "" if plan.configured_family is not None else metric.unit
 
 
 def instant(value: datetime) -> str:
@@ -356,6 +368,7 @@ def _experiment(entry: InventoryEntry) -> str:
 def _pair_detail(
     plan: InteractionScanPlan,
     metric: OverlapMetric,
+    unit: str,
     detail: PairDetail,
     pair_id: str,
     rows: tuple[ScanRow, ...],
@@ -396,7 +409,7 @@ def _pair_detail(
     context = (
         f"<dt>Focal experiment</dt><dd>{_experiment(scope.focal.entry)}</dd>"
         f"<dt>Other experiment</dt><dd>{other}</dd>"
-        f"<dt>Metric</dt><dd>{escape(metric.name)} ({escape(metric.unit)})</dd>"
+        f"<dt>Metric</dt><dd>{_with_unit(escape(metric.name), escape(unit))}</dd>"
         f"<dt>Entry opened</dt><dd>{entry_open}</dd>"
         f"<dt>Outcome window</dt><dd>{instant(scope.start)} to "
         f"{instant(scope.end)} (end excluded)</dd>"
@@ -404,7 +417,7 @@ def _pair_detail(
         f"<dt>Target</dt><dd>{target}</dd>"
     )
     general = _reason_list(tuple(reason for reason in reasons if reason.cell is None), detail)
-    assignments = _assignment_table(metric, detail, rows, reasons)
+    assignments = _assignment_table(metric, unit, detail, rows, reasons)
     return (
         f'<section class="inc-interaction-detail" data-inc-pair-detail="{pair_id}">'
         '<div class="inc-interaction-contrasts" role="region" aria-label="Pair estimates" '
@@ -425,6 +438,7 @@ def _reason_list(reasons: tuple[ScanReason, ...], detail: PairDetail) -> str:
 
 def _assignment_table(
     metric: OverlapMetric,
+    unit: str,
     detail: PairDetail,
     rows: tuple[ScanRow, ...],
     reasons: tuple[ScanReason, ...],
@@ -432,7 +446,7 @@ def _assignment_table(
     cells = {cell.cell: cell for cell in detail.cells if cell.metric == metric.name}
     counts = {cell.cell: cell for row in rows for cell in row.cells}
     binary = metric.kind == "binary_mean"
-    heading = "Observed events" if binary else f"Observed mean ({escape(metric.unit)})"
+    heading = "Observed events" if binary else _with_unit("Observed mean", escape(unit))
     source = _SWAPPED if detail.focal_side == "B" else _CELLS
     body = []
     for position, raw_cell in zip(_CELLS, source, strict=True):
@@ -521,6 +535,7 @@ def combination_packet(
     theme: DashboardTheme,
     *,
     neutral: bool = False,
+    units: Mapping[str, str] = MappingProxyType({}),
 ) -> dict[str, str]:
     """Render both questions from saved contrasts, without additional estimation."""
     family = scan.plan.configured_family
@@ -569,7 +584,7 @@ def combination_packet(
         else f"{order}-way interaction among {', '.join(component_names)}"
     )
     rate = result.metric.kind == "binary_mean"
-    unit = "pp" if rate else result.metric.unit
+    unit = "pp" if rate else display_unit(scan.plan, result.metric, units)
     better = None if neutral else result.metric.better
 
     def number(value: float) -> str:

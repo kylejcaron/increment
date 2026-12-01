@@ -281,6 +281,7 @@ def _interaction_packets(
     saved: bool = False,
     undeclared: bool = False,
     whole: bool = False,
+    units: dict[str, str] | None = None,
 ):
     from dataclasses import replace
 
@@ -322,10 +323,28 @@ def _interaction_packets(
         ),
         primary_metric=names[base.metrics[0].name],
         interactions=scan if saved else retain_relative_rows(scan),
+        **({"config": replace(base.config, metric_units=units)} if units else {}),
     )
     page = dashboard_html(experiment_for(snapshot), snapshot=snapshot)
     payload = _page_payload(page)
     return payload if whole else payload["interactions"]
+
+
+def test_shared_history_mean_metric_shows_its_display_unit_never_its_fact_name():
+    scan = _configured_scan(_history_family().plan_for("A"))
+    bare = _interaction_packets(scan, neutral=True)["metrics"]["spend"]
+    labelled = _interaction_packets(scan, neutral=True, units={"spend": "USD"})["metrics"]["spend"]
+    for packet in (bare, labelled):
+        assert all("(spend)" not in _text(markup) for markup in _rendered_fragments(packet))
+    assert "(USD)" in _text(labelled["overview"])
+    assert all("(USD)" in _text(markup) for markup in labelled["details"].values())
+
+
+def test_display_unit_replaces_a_registered_pairs_declared_unit(_scan):
+    packet = _interaction_packets(_scan, units={"revenue": "USD"})["metrics"]["revenue"]
+    text = " ".join(_text(markup) for markup in _rendered_fragments(packet))
+    assert "(USD)" in text
+    assert "USD/account" not in text
 
 
 def test_same_name_buttons_open_their_own_four_cell_evidence(_scan):

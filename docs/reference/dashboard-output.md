@@ -404,7 +404,10 @@ scale within the selected metric.
   a bounded relative comparison.
 - The option named for the metric shows effects and their difference in its
   own units. Cells show only numbers; the column heading names the unit, so
-  `(pp)` on a rate means percentage points of that rate, not of lift.
+  `(pp)` on a rate means percentage points of that rate, not of lift. A mean
+  metric's unit is its `metric_units` label. Without one, a registered pair
+  shows the unit it declared and a report prepared from shared history shows
+  no unit.
 - The cutoff and interval-adjustment notes are under **Scope and interval
   adjustment**. The scan's source and inventory are listed under
   **Reproduction settings** in the experiment details.

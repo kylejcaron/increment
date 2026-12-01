@@ -414,12 +414,18 @@ def _interaction_payload(
         neutral = definition.declared_preferred_direction == "neutral" or (
             configured and definition.declared_preferred_direction is None
         )
+        units = snapshot.config.metric_units
         fragments = interaction_tables(
-            scan, metric_key=metric, theme=snapshot.config.theme, neutral=neutral
+            scan, metric_key=metric, theme=snapshot.config.theme, neutral=neutral, units=units
         )
         relative = (
             interaction_tables(
-                scan, metric_key=metric, theme=snapshot.config.theme, relative=True, neutral=neutral
+                scan,
+                metric_key=metric,
+                theme=snapshot.config.theme,
+                relative=True,
+                neutral=neutral,
+                units=units,
             )
             if scan.relative_rows
             else None
@@ -450,10 +456,16 @@ def _interaction_payload(
             "defaultScale": "relative"
             if relative is not None and relative.has_interaction
             else "absolute",
-            "absoluteLabel": f"{_label(metric)} in {fragments.absolute_unit}",
+            "absoluteLabel": (
+                f"{_label(metric)} in {fragments.absolute_unit}"
+                if fragments.absolute_unit
+                else _label(metric)
+            ),
             "pairs": pairs,
             "combinations": [
-                combination_packet(result, scan, snapshot.config.theme, neutral=neutral)
+                combination_packet(
+                    result, scan, snapshot.config.theme, neutral=neutral, units=units
+                )
                 for result in scan.combinations
                 if result.metric.name == metric
             ],
