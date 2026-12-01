@@ -4996,6 +4996,80 @@ def test_asof_completed_windows_only_gates_a_windowed_mean() -> None:
     assert sorted(row["n"] for row in decision) == [1, 1]
 
 
+def test_asof_completed_scalar_censors_to_its_own_observed_feed() -> None:
+    """Completion needs both the elapsed window and the metric's own observed feed.
+
+    Early units are exposed on day 0 and the slow feed is observed through day 2,
+    so their 3-day window is complete. Late units are exposed on day 2: their
+    elapsed window closes on day 5, but the slow feed stops at day 2, so they are
+    immature. A sibling feed runs to day 6 and keeps all twelve units per arm.
+    """
+    base = date(2026, 1, 1)
+    early_control = [27, 30, 33, 36, 39, 33]  # mean 33
+    early_treatment = [33, 35, 36, 37, 39, 36]  # mean 36
+    late_control = [9, 10, 11, 12, 13, 11]  # mean 11
+    late_treatment = [48, 50, 51, 52, 54, 51]  # mean 51
+    cohorts = (
+        ("control", "e", 0, early_control),
+        ("treatment", "e", 0, early_treatment),
+        ("control", "l", 2, late_control),
+        ("treatment", "l", 2, late_treatment),
+    )
+    rows = []
+    for group, tag, exposure, values in cohorts:
+        for i, value in enumerate(values):
+            unit = f"{tag}{group}{i}"
+            for d in range(exposure, 7):
+                slow = None
+                if d == exposure:
+                    slow = float(value)
+                elif d < 3:
+                    slow = 0.0
+                rows.append(
+                    {
+                        "user_id": unit,
+                        "variant": group,
+                        "day": base + timedelta(days=d),
+                        "exposed_on": base + timedelta(days=exposure),
+                        "slow": slow,
+                        "fast": 1.0,
+                    }
+                )
+    source = from_unit_panel(
+        pa.Table.from_pylist(rows),
+        unit="user_id",
+        group="variant",
+        date="day",
+        control="control",
+        exposure_date="exposed_on",
+        metrics=[
+            MetricSpec(name="slow", window_days=3, missing="zero"),
+            MetricSpec(name="fast", window_days=3),
+        ],
+    )
+    day6 = base + timedelta(days=6)
+
+    def final(rows_: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+        return {r["group_id"]: r for r in rows_ if r["ds"] == day6}
+
+    completed = final(
+        _moments(source, _metric(source, "slow"), grain="asof", completed_windows_only=True)
+    )
+    assert {g: r["n"] for g, r in completed.items()} == {"control": 6, "treatment": 6}
+    assert _sum_y(completed["control"]) / 6 == pytest.approx(33.0)
+    assert _sum_y(completed["treatment"]) / 6 == pytest.approx(36.0)
+
+    partial = final(_moments(source, _metric(source, "slow"), grain="asof"))
+    assert {g: r["n"] for g, r in partial.items()} == {"control": 12, "treatment": 12}
+    assert _sum_y(partial["control"]) / 12 == pytest.approx(22.0)
+    assert _sum_y(partial["treatment"]) / 12 == pytest.approx(43.5)
+
+    sibling = final(
+        _moments(source, _metric(source, "fast"), grain="asof", completed_windows_only=True)
+    )
+    assert {g: r["n"] for g, r in sibling.items()} == {"control": 12, "treatment": 12}
+
+
 def test_frame_panel_source_snapshots_metrics_list_at_construction(panel_frame: pa.Table) -> None:
     """The first reduction must use construction-time metadata, not a warmed cache."""
     base = from_unit_panel(
