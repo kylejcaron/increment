@@ -169,6 +169,14 @@ read from (its `value_column`, or a ratio's numerator and denominator) as an
 `interact` or `adjust` covariate with `cate.covariate.is_outcome`, before any
 data is read. A column that only shares the metric's name is accepted.
 
+`targeting_rule` and `select_targeting_rule` fit a policy that maximises the
+lift of one metric, so they serve only metrics whose `preferred_direction` is
+`"increase"`, the default when a metric declares no direction. A
+`"decrease"` or `"neutral"` metric raises `cate.policy.direction` before any
+data is read. The raw effect is still available: `estimate_cate` and
+`validate_cate` do not depend on direction. Array-level targeting functions
+keep their own objective controls.
+
 The lower-level array functions also accept custom five-argument `psi_fn`
 callbacks, typed as `PsiFn`. Import `PsiFn` and `ScoreDesign` from
 `increment.estimation`; annotate the callback's third argument as
