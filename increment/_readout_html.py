@@ -147,7 +147,7 @@ def _evidence_label(row: Mapping[str, Any]) -> str:
     return " · ".join(parts)
 
 
-def _reading_evidence(row: Mapping[str, Any]) -> str:
+def _reading_evidence(row: Mapping[str, Any], *, with_test_rows: bool = True) -> str:
     level = row.get("level")
     alpha = row.get("coverage_alpha", row.get("alpha"))
     confidence = (
@@ -165,11 +165,11 @@ def _reading_evidence(row: Mapping[str, Any]) -> str:
     ]
     if row.get("role") is not None:
         fields.append(_evidence_pair("Declared role", row["role"]))
-    if row.get("alternative") is not None:
+    if with_test_rows and row.get("alternative") is not None:
         fields.append(_evidence_pair("Tested alternative", row["alternative"]))
-    boundary, scale = tested_boundary(row)
-    if boundary is not None:
-        fields.append(_evidence_pair("Tested boundary", format_boundary(boundary, scale)))
+        boundary, scale = tested_boundary(row)
+        if boundary is not None:
+            fields.append(_evidence_pair("Tested boundary", format_boundary(boundary, scale)))
     displayed = _readout_interval(row)
     if displayed.one_sided and displayed.level is not None:
         fields[0] = _evidence_pair("Stored confidence", confidence)

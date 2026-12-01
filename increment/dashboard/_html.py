@@ -2571,7 +2571,7 @@ def render_result_reference(
                     ("Inference", esc(inference_word(str(row.get("inference") or "not recorded")))),
                 ]
             )
-            + _reading_evidence(row),
+            + _reading_evidence(row, with_test_rows=False),
         )
     sources = {row.source_snapshot_id for row in snapshot.estimates}
     group_data = (

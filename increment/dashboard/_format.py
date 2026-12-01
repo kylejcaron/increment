@@ -310,23 +310,12 @@ def decision_scale(row: Mapping[str, Any]) -> str:
     return "relative" if is_missing(row.get("null_abs")) else "absolute"
 
 
-def _absolute_null(row: Mapping[str, Any]) -> Any:
-    null = row.get("null_abs")
-    if not is_missing(null):
-        return null
-    if row.get("value_scale") == "absolute":
-        return row.get("null_lift") or 0.0
-    return 0.0
-
-
 def null_text(row: Mapping[str, Any]) -> str:
-    """The tested null on the row's own decision scale."""
-    if decision_scale(row) == "absolute":
-        return f"{_absolute_null(row):+,.4g} absolute"
-    null_lift = row.get("null_lift")
-    if null_lift is None:
+    """The tested null on the row's own decision scale, in the same format as the test label."""
+    boundary, scale = tested_boundary(row)
+    if boundary is None:
         return missing_html("no null boundary reported")
-    return f"{float(null_lift):+.1%} relative"
+    return format_boundary(boundary, scale)
 
 
 def guardrail_text(row: Mapping[str, Any]) -> str:
@@ -334,8 +323,8 @@ def guardrail_text(row: Mapping[str, Any]) -> str:
     if row.get("role") != "guardrail":
         return ""
     absolute = decision_scale(row) == "absolute"
-    boundary = _absolute_null(row) if absolute else row.get("null_lift")
-    if boundary is None or is_missing(boundary):
+    boundary, _ = tested_boundary(row)
+    if boundary is None:
         return "Guardrail: threshold unavailable"
     boundary = float(boundary)
     amount = (

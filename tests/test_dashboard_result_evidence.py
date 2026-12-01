@@ -1079,3 +1079,35 @@ def test_one_sided_label_names_the_tested_boundary_not_a_direction_from_zero():
     assert tail_word({**row, "alternative": "greater", "null_lift": -0.10}) == (
         "one-sided test for above -10% relative"
     )
+
+
+def test_null_text_and_test_label_state_the_boundary_in_one_format():
+    """The details panel and the test label print the same boundary digits."""
+    from increment.dashboard._format import null_text, tail_word
+
+    row = {"alternative": "less", "decision_scale": "relative", "null_lift": 0.15, "lift": 0.1}
+    assert null_text(row) == "+15% relative"
+    assert tail_word(row) == "one-sided test for below +15% relative"
+
+
+def test_report_only_absolute_row_states_no_tested_boundary():
+    """A row that ran no test must not print a boundary as if one had been tested."""
+    from increment._readout_html import _reading_evidence
+
+    row = {"metric": "revenue", "value_scale": "absolute", "decision_scale": "absolute"}
+    assert "Tested boundary" not in _reading_evidence(row)
+
+
+def test_dashboard_details_do_not_repeat_the_test_rows():
+    """The details panel already shows the test line and boundary, so the evidence omits them."""
+    from increment._readout_html import _reading_evidence
+
+    row = {
+        "metric": "revenue",
+        "alternative": "less",
+        "decision_scale": "relative",
+        "null_lift": 0.15,
+        "lift": 0.1,
+    }
+    assert "Tested boundary" in _reading_evidence(row)
+    assert "Tested boundary" not in _reading_evidence(row, with_test_rows=False)
