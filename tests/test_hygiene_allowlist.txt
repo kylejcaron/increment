@@ -84,6 +84,13 @@ tests/evidence_fixtures/capture.py 2
 # Owner-approved (6h8j): exact conformance oracle with no public equivalent.
 # Warehouse binary64 decomposition matched against the pinned float64 fixture.
 tests/query/test_overlap.py 1
+# Owner-approved: holdout has no public API until its readout ships with the
+# program-impact estimator. Remove these when holdout tests move to that API.
+tests/power/test_holdout_precision.py 3
+tests/test_holdout_contract.py 14
+tests/test_holdout_exposure.py 13
+tests/test_holdout_look.py 4
+tests/test_holdout_roster.py 6
 # Captured declarations and genuine data-only family, alpha, identity and readout consumers.
 tests/test_evidence_level_parity.py 40
 # Pinned acquisition, genuine slice routes, qualified fit/frame receipts and source identity.
