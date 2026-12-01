@@ -202,6 +202,20 @@ def test_three_arm_rows_are_bounded_over_all_arms():
         resolver.close()
 
 
+def _parity_payload(result):
+    """Dump a sensitivity result with the ingress-specific source fields stripped.
+
+    The snapshot id and content digest identify the ingress, so they are excluded
+    both on the result and inside the inherited parent identity.
+    """
+    payload = result.model_dump(exclude={"source_snapshot_id", "parent_identity"})
+    parent = dict(result.parent_identity or {})
+    parent.pop("source_snapshot_id", None)
+    parent.pop("source_content_digest", None)
+    payload["parent_identity"] = parent
+    return payload
+
+
 @pytest.mark.integration
 @pytest.mark.slow
 @pytest.mark.parametrize("method", ["iptw", "aipw"])
@@ -234,7 +248,7 @@ def test_cross_ingress_sensitivity_parity(method):
                 )
                 assert result.analysis_population == row.analysis_population
                 assert result.source_snapshot_id == row.source_snapshot_id
-                dumps[ingress][row.group_id] = result.model_dump(exclude={"source_snapshot_id"})
+                dumps[ingress][row.group_id] = _parity_payload(result)
         finally:
             _close_parity_binding(bound)
     for ingress, actual in dumps.items():
@@ -348,12 +362,10 @@ def test_sensitivity_report_row_round_trips_as_report_only_cell():
 def test_sensitivity_targets_derive_distinct_identities_from_one_parent():
     from datetime import UTC, datetime
 
-    from increment.kernel.contracts import CellIdentity
-
     experiment, resolver = _analysis(_witness_frame())
     try:
         (lift,) = view_readout(experiment, resolver, decision_method=Method(name="iptw"))
-        parent = CellIdentity.from_row(lift)
+        parent = lift.as_cells()[0].identity
         one = confounding_sensitivity(lift, threshold_risk_ratio=1.0)
         three = confounding_sensitivity(lift, threshold_risk_ratio=3.0)
 

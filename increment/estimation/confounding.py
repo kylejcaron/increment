@@ -17,11 +17,13 @@ read from the row's declared metric type, never asserted by the caller.
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping
 from importlib import import_module
-from typing import Any, Literal
+from typing import Literal, cast
 
-from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
+from pydantic import BaseModel, ConfigDict, Field
 
+from increment._evidence_types import JsonValue
 from increment.errors import (
     CodedModel,
     InvalidRequestError,
@@ -104,16 +106,16 @@ class ConfoundingSensitivity(CodedModel, BaseModel):
     interval_unavailable_reason: Literal["interval_limit_unavailable"] | None
     assumptions: tuple[str, ...]
     robustness_not_identification: Literal[True] = True
-    _parent_identity: dict[str, Any] | None = PrivateAttr(default=None)
+    parent_identity: Mapping[str, JsonValue] | None = Field(default=None, repr=False)
 
     def as_cell(self, *, created_at=None):
         from datetime import UTC, datetime
 
         contracts = import_module("increment.kernel.contracts")
         ResultCell = import_module("increment.result_envelope").ResultCell
-        if self._parent_identity is None:
+        if self.parent_identity is None:
             _raise("sensitivity.confounding.parent_identity_unavailable", metric=self.metric)
-        parent = contracts.CellIdentity.from_payload(self._parent_identity)
+        parent = contracts.CellIdentity.from_payload(self.parent_identity)
         config_hash = contracts.contract_hash(
             "sensitivity_config",
             {
@@ -141,7 +143,7 @@ class ConfoundingSensitivity(CodedModel, BaseModel):
             row=self,
             source_snapshot_id=self.source_snapshot_id,
             created_at=created_at or datetime.now(UTC),
-            identity_context={"parent_identity": self._parent_identity},
+            identity_context={"parent_identity": self.parent_identity},
         )
 
 
@@ -280,6 +282,10 @@ def confounding_sensitivity(
     relative = estimate.relative_confidence_set
     if relative is not None and relative.geometry == "all_real":
         interval_level = math.fsum((1.0, -relative.alpha_eff))
+    contracts = import_module("increment.kernel.contracts")
+    parent_identity = cast(
+        "dict[str, JsonValue]", contracts.CellIdentity.from_row(estimate).canonical_payload()
+    )
     sensitivity = ConfoundingSensitivity(
         metric=estimate.metric,
         group_id=estimate.group_id,
@@ -304,8 +310,6 @@ def confounding_sensitivity(
         if bias_factor_interval is None
         else None,
         assumptions=_ASSUMPTIONS,
+        parent_identity=parent_identity,
     )
-    contracts = import_module("increment.kernel.contracts")
-    parent = contracts.CellIdentity.from_row(estimate)
-    sensitivity._parent_identity = parent.canonical_payload()  # ty: ignore[invalid-assignment]
     return sensitivity

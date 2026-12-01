@@ -567,10 +567,11 @@ def test_result_round_trips(analysis_population):
     result = confounding_sensitivity(row)
     assert result.analysis_population == analysis_population
     assert result.source_snapshot_id == row.source_snapshot_id
-    assert (
-        ConfoundingSensitivity.model_validate(result.model_dump()).model_dump()
-        == result.model_dump()
-    )
+    assert ConfoundingSensitivity.model_validate(result.model_dump()) == result
+    restored = ConfoundingSensitivity.model_validate_json(result.model_dump_json())
+    assert restored == result
+    assert restored.as_cell().identity == result.as_cell().identity
+    assert restored.as_cell().identity.hash() == result.as_cell().identity.hash()
     assert pickle.loads(pickle.dumps(result)) == result
     with pytest.raises(ValidationError) as frozen:
         cast(Any, result).e_value_point = 1.0
