@@ -192,6 +192,60 @@ def test_unadjusted_sensitivity_keeps_observational_design_default():
         assert actual.require_lift().ub == pytest.approx(expected.require_lift().ub)
 
 
+def _three_unit_table() -> pa.Table:
+    """Crude ITT is 11/314 here; a plugin named like the unadjusted label must not change it."""
+    return pa.table(
+        {
+            "user_id": [f"u{i}" for i in range(6)],
+            "variant": ["C", "C", "C", "T", "T", "T"],
+            "revenue": [102.0, 102.0, 110.0, 103.0, 111.0, 111.0],
+            "x": [0.0, 0.0, 1.0, 0.0, 1.0, 1.0],
+        }
+    )
+
+
+def test_explicit_unadjusted_named_like_a_plugin_stays_crude_itt():
+    from increment.estimation._adjust.iptw import iptw_estimate
+    from increment.kernel.contracts import method_estimator_id
+    from tests.estimation.registry_helpers import registered_estimand_alias
+
+    design = Observational(
+        control_group="C",
+        adjustment=AdjustmentSet(covariates=("x",)),
+        gate=IdentificationGate(overlap="trim"),
+    )
+    experiment, resolver = from_frame(
+        _three_unit_table(),
+        shape="summary",
+        unit="user_id",
+        group="variant",
+        metrics={"revenue": "mean"},
+        design=design,
+    )
+    crude_method = Method.unadjusted(name="comparison")
+
+    def crude_row():
+        (row,) = lift_rows(view_readout(experiment, resolver, decision_method=crude_method))
+        return row
+
+    def assert_crude(row):
+        assert row.require_lift().value == pytest.approx(11 / 314)
+        assert "confounded" in (row.note or "")
+        assert method_estimator_id(crude_method) == "randomized.unadjusted"
+
+    assert_crude(crude_row())
+    with registered_estimand_alias("comparison", "ate", base=iptw_estimate):
+        assert_crude(crude_row())
+        (plugin_row,) = lift_rows(
+            view_readout(experiment, resolver, decision_method=Method(name="comparison"))
+        )
+        (iptw_row,) = lift_rows(
+            view_readout(experiment, resolver, decision_method=Method(name="iptw"))
+        )
+        assert plugin_row.require_lift().value == pytest.approx(iptw_row.require_lift().value)
+    assert_crude(crude_row())
+
+
 @pytest.mark.parametrize("decision_name", [None, "unadjusted"])
 def test_declared_and_call_time_methods_match_explicit_secondary_decision(decision_name):
 

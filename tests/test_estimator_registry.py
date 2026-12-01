@@ -254,6 +254,95 @@ def test_replacing_registered_implementation_invalidates_adjustment_cache():
         unregister_estimator(estimator_id)
 
 
+def _shared_selector_ref(estimator_id: str, selector: str) -> EstimatorRef:
+    return EstimatorRef(
+        estimator_id,
+        "test_module",
+        "estimate",
+        "panel",
+        "ate",
+        selector,
+        ((MomentsSpec("total"), UnitRowsSpec(covariates="design")),),
+    )
+
+
+@pytest.mark.parametrize(
+    ("incumbent_id", "challenger_id"),
+    [
+        ("observational.shared_probe_a", "observational.shared_probe_b"),
+        ("observational.shared_probe_b", "observational.shared_probe_a"),
+    ],
+)
+def test_second_id_cannot_claim_a_selector_owned_by_another_id(incumbent_id, challenger_id):
+    from increment.declarations import (
+        estimator_id_for_selector,
+        estimator_refs,
+        unregister_estimator,
+    )
+
+    selector = "shared_selector_probe"
+    register(_shared_selector_ref(incumbent_id, selector))
+    try:
+        register(_shared_selector_ref(incumbent_id, selector))
+        with pytest.raises(CodedError) as exc_info:
+            register(_shared_selector_ref(challenger_id, selector))
+        assert exc_info.value.code == "estimation.estimator.ref.mapping_conflict"
+        assert challenger_id not in estimator_refs()
+        assert estimator_id_for_selector(selector) == incumbent_id
+    finally:
+        unregister_estimator(incumbent_id)
+        unregister_estimator(challenger_id)
+
+
+def test_convenience_registration_refuses_an_implicit_id_owned_by_another_selector():
+    from increment.declarations import register_implementation, unregister_estimator
+
+    estimator_id = "observational.pzpk_probe"
+    selector = "pzpk_probe_selector"
+
+    def incumbent(inputs, metric, design, **kwargs):
+        return None
+
+    def challenger(inputs, metric, design, **kwargs):
+        return None
+
+    register(_shared_selector_ref(estimator_id, selector))
+    register_implementation(estimator_id, incumbent)
+    try:
+        with pytest.raises(CodedError) as exc_info:
+            ADJUSTMENTS.register("pzpk_probe", challenger)
+        assert exc_info.value.code == "estimation.estimator.ref.mapping_conflict"
+        assert load(estimator_id) is incumbent
+        assert ADJUSTMENTS.get(selector) is incumbent
+        assert "pzpk_probe" not in ADJUSTMENTS
+    finally:
+        unregister_estimator(estimator_id)
+        ADJUSTMENTS.unregister("pzpk_probe")
+
+
+def test_non_colliding_convenience_registrations_coexist_and_same_key_replaces():
+    def first(inputs, metric, design, **kwargs):
+        return None
+
+    def second(inputs, metric, design, **kwargs):
+        return None
+
+    def replacement(inputs, metric, design, **kwargs):
+        return None
+
+    ADJUSTMENTS.register("pzpk_control_first", first)
+    ADJUSTMENTS.register("pzpk_control_second", second)
+    try:
+        assert ADJUSTMENTS.get("pzpk_control_first") is first
+        assert ADJUSTMENTS.get("pzpk_control_second") is second
+        ADJUSTMENTS.register("pzpk_control_first", replacement)
+        assert ADJUSTMENTS.get("pzpk_control_first") is replacement
+        assert ADJUSTMENTS.get("pzpk_control_second") is second
+    finally:
+        ADJUSTMENTS.unregister("pzpk_control_first")
+        ADJUSTMENTS.unregister("pzpk_control_second")
+
+
 def test_direct_observational_registration_validates_callback_contract():
     from increment.declarations import register_implementation, unregister_estimator
 
