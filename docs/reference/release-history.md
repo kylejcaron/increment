@@ -13,6 +13,12 @@ instructions for the current API.
 
 ## Earlier release notes
 
+- The research-only harm input adapter accepts correctly rounded complete
+  allocation ratios, including 100 treated units out of 300 declared as
+  `1/3`. Mismatched counts or a neighboring probability still fail the design
+  check, and trials must respect the registered unblinding date and fixed arm
+  counts. This changes neither the harm construction nor its research-only
+  status, and does not establish operational usefulness or owner clearance.
 - Original holdout membership retains a later contradictory claim about an
   already included identity, even when it refers to another entry, and flags
   impossible assignment clocks without dropping evidence. The first
