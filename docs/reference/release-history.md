@@ -81,6 +81,18 @@ instructions for the current API.
 - Invalid exact overlap moment inputs now refuse with `overlap.numeric.range`,
   naming the affected metric and quantity, instead of an uncoded `ValueError`.
   Exact estimates and saved evidence are unchanged.
+- The research-only harm input adapter accepts correctly rounded complete
+  allocation ratios, including 100 treated units out of 300 declared as
+  `1/3`. Mismatched counts or a neighboring probability still fail the design
+  check, and trials must respect the registered unblinding date and fixed arm
+  counts. This changes neither the harm construction nor its research-only
+  status, and does not establish operational usefulness or owner clearance.
+- Original holdout membership retains a later contradictory claim about an
+  already included identity, even when it refers to another entry, and flags
+  impossible assignment clocks without dropping evidence. The first
+  assignment and denominators remain fixed; new late entrants remain excluded
+  and unresolved originals carry `holdout.original_assignment_unresolved`.
+  This does not release a standalone public holdout analysis.
 - Release note (performance): dashboard preparation shares eager Explore lift
   reads across metric selections and applies each selection's own correction
   to its captured evidence. Each distinct runtime warning is shown once per
