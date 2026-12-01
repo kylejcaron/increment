@@ -45,6 +45,7 @@ core = [
   "increment.errors",
   "increment.assignment*",
   "increment.compatibility",
+  "increment.comparisons",
   "increment.sequential*",
   "increment.metric*",
   "increment.absorption",

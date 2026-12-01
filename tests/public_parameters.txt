@@ -74,6 +74,7 @@ fractions: Candidate shares of units selected for targeting.
 frame: Eager dataframe supplied as analysis input.
 freeze: Metrics to stop monitoring at the current checkpoint.
 grain: Unit at which observations or counts are represented; View derives it from its view when omitted.
+grains: Unit levels for a user comparison's grain selection.
 group: Column containing arm labels.
 horizon_metrics: Metrics defined at the analysis horizon.
 identification: Randomized design used for switchback identification.
@@ -82,6 +83,8 @@ inference: Inference procedure or declared inference assumptions.
 interact: Pre-exposure covariates used to model effect heterogeneity.
 intervention_grain: Declared level where intervention is applied.
 kind: Kind or category of the requested value.
+level: Confidence or credible level as a numeric probability in (0, 1).
+lower: Lower bound of a confidence or credible interval.
 manifest: Artifact manifest describing source contents.
 max_workers: Maximum parallel workers to use.
 model: Model specification for sequential inference.
@@ -105,6 +108,7 @@ previous: Prior sequential checkpoint.
 run_id: Immutable identifier for one execution of an analysis.
 primary_key: Columns uniquely identifying relation rows.
 prior: Prior distribution or prior parameter values.
+p_value: Probability value from a statistical test.
 procedure: Statistical procedure used for planning.
 records: Sequential observation records.
 ref: Artifact reference.
@@ -113,6 +117,7 @@ refresh_of: Generation that a refreshed artifact replaces.
 registration: Sequential model and data contract registered before outcomes are read.
 relative_lift: Relative effect used for sample-size planning.
 request: Portable request describing desired evidence.
+reason: Explanation for a refusal or unavailable result.
 reveal_cursor: Position of the next sequential reveal.
 role: Semantic role of an artifact relation or metric.
 rollout_cost: Cost used to compare rollout recommendations.
@@ -147,12 +152,14 @@ through_day: Last observation day included in a temporal view.
 time_basis: Calendar or cohort basis for a temporal view.
 trace: Logged policy decisions and outcomes.
 transformations: Declared transformations applied to the source.
+treatments: Treatment arms to compare against the control.
 triggered: Whether the sequential analysis has triggered.
 unit: Column identifying experimental units.
 unit_id: Stable identifier for the assignment unit.
 unit_counts: Counts of units by arm.
 units_per_week: Weekly unit volume used for planning.
 uptake: Column recording encouragement uptake.
+upper: Upper bound of a confidence or credible interval.
 value: Value to encode or report.
 value_scale: Scale used for a treatment-effect value.
 verification: Verification evidence supplied for the request.

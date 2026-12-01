@@ -175,6 +175,11 @@ layer = "core"
 depends_on = ["increment.errors"]
 
 [[modules]]
+path = "increment.comparisons"
+layer = "core"
+depends_on = ["increment.errors"]
+
+[[modules]]
 path = "increment.results"
 layer = "core"
 depends_on = []
