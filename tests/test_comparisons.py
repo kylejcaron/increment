@@ -94,6 +94,9 @@ def test_output_checks_run_in_order() -> None:
     assert excinfo.value.code == "comparison.result_invalid"
     assert excinfo.value.context.get("metric") == "test_metric"
     assert excinfo.value.context.get("view_hash") == "hash123"
+    assert excinfo.value.context.get("ds") == "2026-01-01"
+    assert excinfo.value.context.get("comparison") == "test_comp"
+    assert excinfo.value.context.get("treatment") == "arm_b"
 
     # Non-result value
     with pytest.raises(CodedError) as excinfo:
@@ -282,20 +285,51 @@ def test_to_frame_rows_keep_identity_reasons_and_notes() -> None:
             level=None,
             multiplicity_status="exploratory_unadjusted",
             notes="monitoring readout: fixed-alpha, not valid under repeated looks",
-            unavailable_reason="empty_control",  # reason kept
-            detail=None,  # detail only on author row
+            unavailable_reason="author_unavailable",
+            detail="insufficient data",  # detail only on author row
+        ),
+        ComparisonRow(
+            metric="orders",
+            comparison="test_comp",
+            view_hash="hash_breakout",
+            view="breakout",
+            segment="US",  # breakout view has segment
+            population="assigned",
+            ds=None,
+            control="ctrl",
+            treatment="arm_a",
+            n_control=75,
+            n_treatment=75,
+            estimate=0.55,
+            p_value=0.04,
+            lower=None,
+            upper=None,
+            level=None,
+            multiplicity_status="exploratory_unadjusted",
+            notes=None,  # breakout views have no monitoring note
+            unavailable_reason=None,
+            detail=None,
         ),
     ]
 
     results = ComparisonResults(rows)
 
     # Test iteration
-    assert len(results) == 3
+    assert len(results) == 4
     assert list(results) == rows
 
-    # Test uniqueness: (metric, comparison, view_hash, ds, treatment) unique
+    # Test uniqueness: (metric, comparison, view_hash, ds, treatment) unique across total, daily, breakout
     keys = {(r.metric, r.comparison, r.view_hash, r.ds, r.treatment) for r in rows}
-    assert len(keys) == 3
+    assert len(keys) == 4
+
+    # Verify detail field only on author_unavailable row
+    for row in rows:
+        if row.unavailable_reason == "author_unavailable":
+            assert row.detail is not None, "author_unavailable row must have detail"
+        else:
+            assert row.detail is None, (
+                f"row with unavailable_reason {row.unavailable_reason} should have detail=None"
+            )
 
     # Test to_frame
     frame = results.to_frame(backend="duckdb")
@@ -411,12 +445,14 @@ def test_results_and_refusals_survive_pickle_and_deepcopy() -> None:
     assert len(copied) == len(results)
 
     # Test CodedError from real raise path
-    try:
+    with pytest.raises(CodedError) as excinfo:
         validate_comparison("not a comparison")
-    except CodedError as e:
-        # Pickle and deepcopy the real error
-        pickled = pickle.loads(pickle.dumps(e))
-        assert pickled.code == e.code
 
-        copied = copy.deepcopy(e)
-        assert copied.code == e.code
+    # Pickle and deepcopy the real error
+    pickled = pickle.loads(pickle.dumps(excinfo.value))
+    assert pickled.code == excinfo.value.code
+    assert pickled.context == excinfo.value.context
+
+    copied = copy.deepcopy(excinfo.value)
+    assert copied.code == excinfo.value.code
+    assert copied.context == excinfo.value.context

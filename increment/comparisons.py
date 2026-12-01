@@ -101,45 +101,45 @@ class UnitComparison(ABC):
         """
 
 
-_COMPARISON_REFUSALS = {
-    "comparison.request_invalid": (
-        "Comparison request is invalid: {reason}",
-        ("item",),
-    ),
-    "comparison.design_unsupported": (
-        "Comparison is not supported for this design: {reason}",
-        (),
-    ),
-    "comparison.metric_unsupported": (
-        "Comparison is not supported for this metric type: {reason}",
-        (),
-    ),
-    "comparison.sequential_unsupported": (
-        "Comparison is not supported for sequential runs: {reason}",
-        (),
-    ),
-    "comparison.no_runnable_view": (
-        "No selected view can run this comparison: {reason}",
-        (),
-    ),
-    "comparison.result_invalid": (
-        "Comparison result is invalid: {reason}",
-        ("metric", "view_hash", "ds", "comparison", "treatment"),
-    ),
-    "comparison.evaluate_failed": (
-        "Comparison evaluate raised an exception: {reason}",
-        ("metric", "view_hash", "ds", "comparison", "treatment"),
-    ),
-}
-
 _REFUSALS = {
-    spec_code: RefusalSpec(
-        spec_code,
-        InvalidRequestError if "request" in spec_code else UnsupportedRequestError,
-        template=template,
-        keys=frozenset(extra_keys),
-    )
-    for spec_code, (template, extra_keys) in _COMPARISON_REFUSALS.items()
+    "comparison.request_invalid": RefusalSpec(
+        "comparison.request_invalid",
+        InvalidRequestError,
+        template="Comparison request is invalid: {reason}",
+        keys=frozenset(("item",)),
+    ),
+    "comparison.design_unsupported": RefusalSpec(
+        "comparison.design_unsupported",
+        UnsupportedRequestError,
+        template="Comparison is not supported for this design: {reason}",
+    ),
+    "comparison.metric_unsupported": RefusalSpec(
+        "comparison.metric_unsupported",
+        UnsupportedRequestError,
+        template="Comparison is not supported for this metric type: {reason}",
+    ),
+    "comparison.sequential_unsupported": RefusalSpec(
+        "comparison.sequential_unsupported",
+        UnsupportedRequestError,
+        template="Comparison is not supported for sequential runs: {reason}",
+    ),
+    "comparison.no_runnable_view": RefusalSpec(
+        "comparison.no_runnable_view",
+        UnsupportedRequestError,
+        template="No selected view can run this comparison: {reason}",
+    ),
+    "comparison.result_invalid": RefusalSpec(
+        "comparison.result_invalid",
+        InvalidRequestError,
+        template="Comparison result is invalid: {reason}",
+        keys=frozenset(("metric", "view_hash", "ds", "comparison", "treatment")),
+    ),
+    "comparison.evaluate_failed": RefusalSpec(
+        "comparison.evaluate_failed",
+        InvalidRequestError,
+        template="Comparison evaluate raised an exception: {reason}",
+        keys=frozenset(("metric", "view_hash", "ds", "comparison", "treatment")),
+    ),
 }
 
 
