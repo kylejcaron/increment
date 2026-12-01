@@ -41,6 +41,7 @@ from increment.semantics.models import (
     Definitions,
     FactSource,
     MeanMetric,
+    Metric,
     RatioMetric,
     TotalMetric,
 )
@@ -75,6 +76,27 @@ _REPORT_REFUSAL = RefusalSpec(
     CapabilityError,
     lambda *, errors: "report cannot serve:\n  - " + "\n  - ".join(errors),
 )
+
+
+def _entity_admission_errors(name: str, m: Metric, defs: Definitions) -> list[str]:
+    """Entity-scoped report metrics need their entity declared by each fact source they read."""
+    if isinstance(m, RatioMetric):
+        operands = (("numerator ", m.numerator.fact), ("denominator ", m.denominator.fact))
+    elif isinstance(m, (MeanMetric, ConversionMetric, ActiveMetric)):
+        operands = (("", m.fact),)
+    else:
+        return []
+    errors: list[str] = []
+    for role, fact in operands:
+        fs = _find_fact_source(defs, fact)[0]
+        if m.entity not in fs.entities:
+            errors.append(
+                f"'{name}': the {role}fact source '{fs.name}' does not declare entity "
+                f"'{m.entity}' (declares {sorted(fs.entities)}); the metric cannot be "
+                "reported at that grain"
+            )
+    return errors
+
 
 # Aggregations whose "no events" value is a true zero for a population unit.
 _ZERO_FILL_AGGS = frozenset({"conversion", "sum", "count", "count_distinct", "avg_calendar_day"})
@@ -350,6 +372,13 @@ class MetricTrends:
             if m.type in _REFUSED_TYPES:
                 errors.append(f"'{name}': {_REFUSED_TYPES[m.type]}")
                 continue
+            if isinstance(m, MeanMetric) and m.winsorization is not None:
+                errors.append(
+                    f"'{name}': winsorized means are not reported from raw values; the cap "
+                    "is a fixed-horizon experiment rule, so read it through captured "
+                    "experiment reads in from_definitions"
+                )
+            errors.extend(_entity_admission_errors(name, m, self._defs))
             if by:
                 if m.type == "ratio":
                     errors.append(

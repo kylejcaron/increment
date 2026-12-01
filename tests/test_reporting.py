@@ -1350,3 +1350,326 @@ print(f"{type(result).__module__}.{type(result).__name__}")
     )
     assert completed.returncode == 0, completed.stderr
     assert completed.stdout.strip() == "polars.dataframe.frame.DataFrame"
+
+
+CAP_ROWS = [
+    # Unit u1 totals 2; unit u2 totals 100, formed by two same-day events (40 + 60).
+    {
+        "user_id": "u1",
+        "ts": dt.datetime(2026, 1, 5, 10),
+        "event": "purchase",
+        "revenue": 2.0,
+        "country_code": "US",
+    },
+    {
+        "user_id": "u2",
+        "ts": dt.datetime(2026, 1, 5, 9),
+        "event": "purchase",
+        "revenue": 40.0,
+        "country_code": "DE",
+    },
+    {
+        "user_id": "u2",
+        "ts": dt.datetime(2026, 1, 5, 15),
+        "event": "purchase",
+        "revenue": 60.0,
+        "country_code": "DE",
+    },
+]
+
+
+def _mean_metric(name: str, winsorization: dict[str, float] | None = None) -> dict[str, Any]:
+    metric: dict[str, Any] = {
+        "type": "mean",
+        "name": name,
+        "entity": "user_id",
+        "fact": "purchase",
+        "aggregation": "sum",
+    }
+    if winsorization is not None:
+        metric["winsorization"] = winsorization
+    return metric
+
+
+def _record_executions(monkeypatch: pytest.MonkeyPatch, con) -> list[str]:
+    executed: list[str] = []
+    original_execute = con.execute
+
+    def record_execute(expression, *args, **kwargs):
+        executed.append(ibis.to_sql(expression))
+        return original_execute(expression, *args, **kwargs)
+
+    monkeypatch.setattr(con, "execute", record_execute)
+    return executed
+
+
+def _capped_report(metrics: list[dict[str, Any]], con=None) -> MetricTrends:
+    con = con or ibis.duckdb.connect()
+    con.create_table("raw_events", ibis.memtable(CAP_ROWS))
+    con.create_table("raw_orders", ibis.memtable(ORDER_ROWS))
+    return MetricTrends.from_definitions(
+        Definitions.model_validate({**DEFS, "metrics": metrics}), con
+    )
+
+
+@pytest.mark.integration
+def test_uncapped_mean_over_multi_event_unit_keeps_raw_totals():
+    report = _capped_report([_mean_metric("revenue")])
+    frame = report.metric("revenue", **KW).to_frame(backend="pandas")
+    wk = frame[frame.period == dt.date(2026, 1, 5)].iloc[0]
+    # Unit totals 2 and 100: mean 51, sample variance 4802, se = sqrt(4802 / 2) = 49.
+    assert wk.n == 2
+    assert wk.value == pytest.approx(51.0)
+    z = 1.9599639845400545  # norm.ppf(0.975), alpha=0.05 default
+    assert wk.ci_lb == pytest.approx(51.0 - z * 49.0)
+    assert wk.ci_ub == pytest.approx(51.0 + z * 49.0)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "winsorization",
+    [
+        {"upper_value": 10.0},
+        {"lower_value": 1.0},
+        {"lower_value": 1.0, "upper_value": 10.0},
+        {"upper_percentile": 0.9},
+        {"lower_percentile": 0.1, "upper_percentile": 0.9},
+    ],
+)
+def test_capped_mean_metric_is_refused_before_any_read(
+    winsorization: dict[str, float], monkeypatch: pytest.MonkeyPatch
+):
+    con = ibis.duckdb.connect()
+    executed = _record_executions(monkeypatch, con)
+    report = _capped_report([_mean_metric("revenue_capped", winsorization)], con=con)
+
+    with pytest.raises(CapabilityError) as raised:
+        report.metric("revenue_capped", **KW)
+    assert raised.value.code == "report.metric.unsupported"
+    errors = cast("tuple[str, ...]", raised.value.context["errors"])
+    assert len(errors) == 1
+    assert "revenue_capped" in errors[0]
+    assert executed == []
+
+
+@pytest.mark.integration
+def test_capped_metric_in_batch_refuses_before_horizon_execution(monkeypatch: pytest.MonkeyPatch):
+    con = ibis.duckdb.connect()
+    executed = _record_executions(monkeypatch, con)
+    report = _capped_report(
+        [_mean_metric("revenue"), _mean_metric("revenue_capped", {"upper_value": 10.0})], con=con
+    )
+
+    with pytest.raises(CapabilityError) as raised:
+        report.metrics(
+            ["nope", "revenue", "revenue_capped"], grain="day", start=dt.date(2026, 1, 5)
+        )
+    assert raised.value.code == "report.metric.unsupported"
+    errors = cast("tuple[str, ...]", raised.value.context["errors"])
+    assert len(errors) == 2
+    assert sum("nope" in message for message in errors) == 1
+    assert sum("revenue_capped" in message for message in errors) == 1
+    assert executed == []
+
+
+SESSION_ROWS = [
+    {
+        "session_id": "s1",
+        "user_id": "u1",
+        "ts": dt.datetime(2026, 1, 5, 10),
+        "event": "purchase",
+        "amount": 10.0,
+    },
+    {
+        "session_id": "s2",
+        "user_id": "u1",
+        "ts": dt.datetime(2026, 1, 5, 11),
+        "event": "purchase",
+        "amount": 20.0,
+    },
+]
+
+
+def _session_defs(entities: list[str]) -> dict[str, Any]:
+    return {
+        "fact_sources": [
+            {
+                "name": "sessions",
+                "sql": "SELECT * FROM raw_sessions",
+                "timestamp_column": "ts",
+                "entities": entities,
+                "facts": [
+                    {"name": "purchase", "column": "amount"},
+                    {"name": "page_view", "column": None},
+                ],
+            }
+        ],
+        "metrics": [
+            {
+                "type": "mean",
+                "name": "spend_per_user",
+                "entity": "user_id",
+                "fact": "purchase",
+                "aggregation": "sum",
+            },
+            {"type": "active", "name": "buyers", "entity": "user_id", "fact": "purchase"},
+            {"type": "conversion", "name": "buy_rate", "entity": "user_id", "fact": "purchase"},
+            {"type": "total", "name": "spend_total", "fact": "purchase", "aggregation": "sum"},
+        ],
+    }
+
+
+def _session_report(entities: list[str], con=None) -> MetricTrends:
+    con = con or ibis.duckdb.connect()
+    con.create_table("raw_sessions", ibis.memtable(SESSION_ROWS))
+    return MetricTrends.from_definitions(Definitions.model_validate(_session_defs(entities)), con)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("metric", ["spend_per_user", "buyers", "buy_rate"])
+def test_entity_not_declared_by_source_is_refused(metric: str, monkeypatch: pytest.MonkeyPatch):
+    con = ibis.duckdb.connect()
+    executed = _record_executions(monkeypatch, con)
+    report = _session_report(["session_id"], con=con)
+
+    with pytest.raises(CapabilityError) as raised:
+        report.metric(metric, **KW)
+    assert raised.value.code == "report.metric.unsupported"
+    errors = cast("tuple[str, ...]", raised.value.context["errors"])
+    assert len(errors) == 1
+    assert metric in errors[0] and "sessions" in errors[0] and "user_id" in errors[0]
+    assert executed == []
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("entities", [["session_id", "user_id"], ["user_id", "session_id"]])
+def test_declared_user_entity_reports_user_grain(entities: list[str]):
+    report = _session_report(entities)
+    frame = report.metric("spend_per_user", **KW).to_frame(backend="pandas")
+    wk = frame[frame.period == dt.date(2026, 1, 5)].iloc[0]
+    assert wk.n == 1
+    assert wk.value == pytest.approx(30.0)
+
+    buyers = report.metric("buyers", **KW).to_frame(backend="pandas")
+    assert buyers[buyers.period == dt.date(2026, 1, 5)].iloc[0].value == pytest.approx(1.0)
+
+    rate = report.metric("buy_rate", **KW).to_frame(backend="pandas")
+    assert rate[rate.period == dt.date(2026, 1, 5)].iloc[0].value == pytest.approx(1.0)
+
+
+@pytest.mark.integration
+def test_entity_less_total_still_uses_first_source_entity():
+    report = _session_report(["session_id"])
+    frame = report.metric("spend_total", **KW).to_frame(backend="pandas")
+    assert frame[frame.period == dt.date(2026, 1, 5)].iloc[0].value == pytest.approx(30.0)
+
+
+@pytest.mark.integration
+def test_batch_collects_every_undeclared_entity_before_execution(monkeypatch: pytest.MonkeyPatch):
+    con = ibis.duckdb.connect()
+    con.create_table("raw_sessions", ibis.memtable(SESSION_ROWS))
+    executed = _record_executions(monkeypatch, con)
+    report = MetricTrends.from_definitions(
+        Definitions.model_validate(_session_defs(["session_id"])), con
+    )
+
+    with pytest.raises(CapabilityError) as raised:
+        report.metrics(
+            ["spend_total", "spend_per_user", "buyers"], grain="day", start=dt.date(2026, 1, 5)
+        )
+    assert raised.value.code == "report.metric.unsupported"
+    errors = cast("tuple[str, ...]", raised.value.context["errors"])
+    assert len(errors) == 2
+    assert executed == []
+
+
+RATIO_PURCHASE_ROWS = [
+    {"user_id": "u1", "ts": dt.datetime(2026, 1, 5, 10), "event": "purchase", "amount": 10.0},
+    {"user_id": "u1", "ts": dt.datetime(2026, 1, 5, 12), "event": "purchase", "amount": 20.0},
+]
+RATIO_SESSION_ROWS = [
+    {
+        "session_id": "s1",
+        "user_id": "u1",
+        "ts": dt.datetime(2026, 1, 5, 9),
+        "event": "session_start",
+    },
+    {
+        "session_id": "s2",
+        "user_id": "u1",
+        "ts": dt.datetime(2026, 1, 5, 11),
+        "event": "session_start",
+    },
+]
+
+
+def _ratio_defs(session_entities: list[str], numerator: str, denominator: str) -> dict[str, Any]:
+    return {
+        "fact_sources": [
+            {
+                "name": "purchases",
+                "sql": "SELECT * FROM raw_purchases",
+                "timestamp_column": "ts",
+                "entities": ["user_id"],
+                "facts": [{"name": "purchase", "column": "amount"}],
+            },
+            {
+                "name": "sessions",
+                "sql": "SELECT * FROM raw_sessions",
+                "timestamp_column": "ts",
+                "entities": session_entities,
+                "facts": [{"name": "session_start", "column": None}],
+            },
+        ],
+        "metrics": [
+            {
+                "type": "ratio",
+                "name": "purchases_per_session",
+                "entity": "user_id",
+                "numerator": {"fact": numerator, "aggregation": "count"},
+                "denominator": {"fact": denominator, "aggregation": "count"},
+            }
+        ],
+    }
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("numerator", "denominator", "operand"),
+    [("purchase", "session_start", "denominator"), ("session_start", "purchase", "numerator")],
+)
+def test_ratio_operand_missing_entity_is_refused(
+    numerator: str, denominator: str, operand: str, monkeypatch: pytest.MonkeyPatch
+):
+    con = ibis.duckdb.connect()
+    con.create_table("raw_purchases", ibis.memtable(RATIO_PURCHASE_ROWS))
+    con.create_table("raw_sessions", ibis.memtable(RATIO_SESSION_ROWS))
+    executed = _record_executions(monkeypatch, con)
+    report = MetricTrends.from_definitions(
+        Definitions.model_validate(_ratio_defs(["session_id"], numerator, denominator)), con
+    )
+
+    with pytest.raises(CapabilityError) as raised:
+        report.metric("purchases_per_session", **KW)
+    assert raised.value.code == "report.metric.unsupported"
+    errors = cast("tuple[str, ...]", raised.value.context["errors"])
+    assert len(errors) == 1
+    assert operand in errors[0] and "sessions" in errors[0]
+    assert executed == []
+
+
+@pytest.mark.integration
+def test_ratio_with_both_operands_declaring_entity_reports():
+    con = ibis.duckdb.connect()
+    con.create_table("raw_purchases", ibis.memtable(RATIO_PURCHASE_ROWS))
+    con.create_table("raw_sessions", ibis.memtable(RATIO_SESSION_ROWS))
+    report = MetricTrends.from_definitions(
+        Definitions.model_validate(
+            _ratio_defs(["session_id", "user_id"], "purchase", "session_start")
+        ),
+        con,
+    )
+    frame = report.metric("purchases_per_session", **KW).to_frame(backend="pandas")
+    wk = frame[frame.period == dt.date(2026, 1, 5)].iloc[0]
+    assert wk.n == 1
+    assert wk.value == pytest.approx(1.0)  # 2 purchases / 2 session starts
