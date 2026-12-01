@@ -2170,10 +2170,12 @@ def readout_table[V](
     ``nest_by="segment"``), as a narwhals-wrappable frame or
     ``estimates_to_readout`` row dicts. Optional columns change the
     render: ``estimand`` labels a non-"itt" row so colliding
-    estimand/metric pairs stay distinct; ``value_scale="absolute"`` rows
-    render under "Lift (absolute)" instead of "Lift %" with a blank
-    forest cell; ``preferred_direction`` colors a row by the metric's
-    declared favorability. ``estimates_to_readout`` emits explicitly
+    estimand/metric pairs stay distinct; ``value_scale="absolute"`` lift rows
+    render under "Lift (absolute)" instead of "Lift %" with a blank forest
+    cell; descriptive arm-mean rows (``DailyMetricValue``) render under
+    "Arm mean" instead, and the "Lift %" and "Lift Plot" columns are omitted
+    when every row is an arm mean; ``preferred_direction`` colors a row by the
+    metric's declared favorability. ``estimates_to_readout`` emits explicitly
     posterior-qualified values which are rendered only when
     ``advisory=True``; a shifted ``null_lift`` also draws a dashed forest
     reference line. Row notes and reliability/numerical caveats are shown
