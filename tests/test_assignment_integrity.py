@@ -81,6 +81,14 @@ def test_declaration_precedence_even_without_counts(scheme, status, code):
     assert result.construction == "none"
 
 
+def test_favorable_fixed_horizon_adaptive_still_blocks_as_unsupported_assignment():
+    from increment.estimation.assignment_integrity import assignment_integrity
+
+    result = assignment_integrity(_design("adaptive"), {"control": 500, "treatment": 500})
+    assert result.status == "unsupported_assignment"
+    assert result.code == "integrity.allocation_scheme_unsupported"
+
+
 @pytest.mark.parametrize("kwargs", [{}, {"constant_allocation": False}])
 def test_missing_or_nonconstant_allocation_is_not_inferred(kwargs):
     from increment.estimation.assignment_integrity import assignment_integrity
