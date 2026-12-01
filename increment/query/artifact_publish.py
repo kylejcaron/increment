@@ -14,6 +14,7 @@ import ibis.expr.datatypes as ibis_dt
 
 from increment.errors import CapabilityError
 from increment.errors import refuse as _refuse
+from increment.query._timestamps import _utc_timestamp_literal
 from increment.query.artifact_contract import (
     REFUSALS as _ARTIFACT_REFUSALS,
 )
@@ -29,7 +30,6 @@ from increment.query.artifact_contract import (
 from increment.query.artifact_digest import canonical_json, manifest_sha256
 from increment.query.builders import (
     _local_date,
-    _utc_timestamp_literal,
     canonical_dimension_value,
     compliance_event_horizon,
     metric_events,

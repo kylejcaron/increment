@@ -155,7 +155,7 @@ printing always uses light mode. To customize fonts, colors, or sizes, see
 | Tab | Use it to |
 |---|---|
 | **Readout** | Read the declared primary, secondary, and guardrail results |
-| **Explore** | Compare segments, added metrics, and changes over time |
+| **Explore** | Compare segments, added metrics, time series, and [interactions](#check-for-interactions-with-other-experiments) |
 | **Health** | Inspect allocation, enrollment, and diagnostic warnings |
 | **Report** | Export the full captured readout or print a summary |
 
@@ -252,6 +252,100 @@ read the separate allocation check. See
 
 No segment selector is expected when no breakouts were declared; this is a
 [supported case](../reference/dashboard-output.md#no-breakout-experiments).
+
+### Check for interactions with other experiments
+
+Use **Explore → Interactions** to ask whether any concurrent experiment changed
+the effect of the experiment you opened (the *focal* experiment). If you named
+the pair and registered comparisons to guide a rollout, use the
+[registered overlap workflow](overlapping-experiments.md#analyze-a-registered-two-experiment-launch) instead. To estimate
+detection chances for that specified pair before launch, see
+[interaction power planning](overlapping-experiments.md#plan-for-detecting-an-interaction-before-launch).
+
+From a repository checkout, run this synthetic example (`demo` supplies the
+warehouse dependencies and DuckDB):
+
+```bash
+uv run --extra demo --extra dashboard python examples/interaction_discovery.py interaction_discovery.html
+```
+
+Open `interaction_discovery.html` in your browser. It works offline, after the
+example closes the database.
+
+1. Select **Possible interaction** next to the experiment name to open a
+   comparison where the adjusted interval for the change in absolute effect
+   excludes zero. It opens in **% lift vs. control** if that view also detects a
+   change. The badge doesn't change the primary result. If it isn't shown,
+   the interaction check may be inconclusive or unavailable.
+2. In **Interactions**, choose a **Metric**. Open a row by name or use
+   **Go to experiment**. Under **Show effects as**, **% lift vs. control**
+   divides each effect by its baseline: the group with the focal experiment
+   off and the other experiment at the same setting. The difference between
+   those lifts uses percentage points (`pp`). The other option uses the
+   metric’s units: **Save rate in percentage points**, for example.
+   Green and red mark effects in or against the metric's desired direction
+   when the adjusted interval supports that conclusion. The change between
+   effects uses an accent color when a change is detected; the color isn't a
+   rollout recommendation. Open **Scope and interval adjustment** for details.
+3. Open a row that couldn't be estimated. **Outcomes by assignment** shows
+   which groups were measured. An empty group prevents comparisons that need
+   it; a baseline that is zero, negative, or too uncertain can prevent a
+   relative estimate even when the result in the metric’s units is available.
+   An empty group or a detected change is not a Health warning; Health flags
+   verified missing or invalid inputs, such as a missing feed or broken
+   assignment.
+
+To prepare your own dashboard, map the original eligibility, decision,
+delivery, and allocator archive tables once with `InteractionHistory`.
+Build each focal reader with the saved definitions and
+`SourceSnapshotEvidence`; call `prepare_interactions(experiment, reader,
+history=history, cutoff=cutoff)` and pass its return value as `interactions=`
+to `prepare_dashboard`. The [complete setup](../reference/overlap-warehouse.md#prepare-reports-from-shared-history)
+includes imports, exact coverage keys, source creation, and all four focal
+views. Outcomes come from your existing metric recipes and raw facts, not
+caller-built pair tables. Automatic preparation requires native, file-backed,
+read-only DuckDB and compatible independent binary, fixed-date experiments.
+
+Choose the configured family without analyzed outcomes. Its coverage does not
+certify experiments outside those definitions. Missing original history stays
+unavailable; restore it from the original archive and reprepare at the same
+cutoff, without inventing control assignments. Do not substitute later
+outcomes or choose pairs because of their results. A new cutoff is a new look.
+With only the focal reader and no interaction attachment, overlap remains
+not checked.
+
+The [output reference](../reference/dashboard-output.md#interaction-family-and-intervals)
+explains the shared correction, including hidden and unavailable comparisons.
+Existing registered pair captures and their saved JSON remain usable through
+the [manual archive route](../api.md#replay-a-manually-archived-scan).
+
+#### Compare a combination
+
+Open **Explore → Interactions → Compare a combination** for an explicitly
+requested joint study. Choose a set of three to five experiments.
+**Effect by combination** shows what happens when you add the dashboard
+experiment to each setting. Filled dots mean on; hollow dots mean off.
+Focus or hover over an estimate to read its exact interval.
+
+**Change in interaction** asks how one interaction changes when the last
+listed experiment turns on. With three experiments, it compares the
+interaction between the first two. With four or five, it compares the
+three-way or four-way interaction among the others—not all pair interactions.
+The heading names the question. An interval that includes zero leaves this
+particular change uncertain; it does not establish that all interactions
+are absent.
+
+```bash
+uv run --extra demo --extra dashboard python examples/interaction_discovery.py interaction_combinations.html --combinations
+```
+
+Inspect **Assignment groups** to see which joint settings were measured.
+Missing groups leave the comparisons that need them unavailable. Pass
+`combinations=` to `prepare_interactions` for automatic preparation; each
+ordered tuple starts with its focal experiment. These joint results use the
+same original history, not an extrapolation from pair analyses. See the
+[four-factor example](../reference/overlap-warehouse.md#complete-synthetic-example)
+or the distinct [manual joint-input contract](../api.md#register-comparisons-of-three-to-five-experiments).
 
 ## 5. Export the captured result
 

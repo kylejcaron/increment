@@ -445,6 +445,51 @@ for _key, _operation, _evidence in _TRIGGER_READS:
         )
 
 CONSUMER_CONTRACTS: tuple[ConsumerContract, ...] = (
+    ConsumerContract(
+        "automatic-interaction-preparation",
+        (
+            _expectation(
+                "definitions",
+                "prepare_interactions()",
+                "from_definitions",
+                "read-only file-backed DuckDB with original shared history and compatible fixed-date definitions",
+                "supported",
+                "tests.test_interaction_dashboard_binding::test_prepare_interactions_uses_one_configured_family_for_all_focal_dashboards",
+                stage="prepare",
+            ),
+            _expectation(
+                "definitions-other",
+                "prepare_interactions()",
+                "from_definitions",
+                "a definitions reader without the original-history operation",
+                "refused",
+                "tests.test_evidence_capabilities::test_definitions_and_pinned_sources_match_baseline",
+                codes=("evidence.operation_unavailable",),
+                reason="SOURCE: Use a read-only native DuckDB file with original shared history.",
+                stage="prepare",
+            ),
+            *(
+                _expectation(
+                    name,
+                    "prepare_interactions()",
+                    ingress,
+                    "a reader without original shared assignment history",
+                    "refused",
+                    "tests.test_interaction_dashboard_binding::test_prepare_interactions_refuses_sources_without_original_history",
+                    codes=("evidence.operation_unavailable",),
+                    reason="SOURCE: This source does not retain original shared history; use a read-only native DuckDB definitions reader.",
+                    stage="prepare",
+                )
+                for name, ingress in (
+                    ("summary", "from_unit_summary"),
+                    ("panel", "from_unit_panel"),
+                    ("switchback", "from_switchback_panel"),
+                    ("moments", "from_moments"),
+                    ("artifact", "from_unit_day_artifact"),
+                )
+            ),
+        ),
+    ),
     ConsumerContract("triggered_auxiliary_reads", tuple(_TRIGGER_AUXILIARY_OUTCOMES)),
     ConsumerContract(
         "triggered-sequential-boundary",

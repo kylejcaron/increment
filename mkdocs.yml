@@ -78,6 +78,7 @@ nav:
       - CUPED: guides/cuped.md
       - CUPAC: guides/cupac.md
       - Switchback Contrasts: guides/switchback.md
+      - Overlapping Experiments: guides/overlapping-experiments.md
       - Observational Comparisons: guides/observational.md
       - Encouragement Designs: guides/encouragement.md
       - Power Analysis: guides/power-analysis.md
@@ -109,6 +110,7 @@ nav:
       - Validation Evidence: reference/validation-evidence.md
       - Release History: reference/release-history.md
       - Warehouse Definitions: reference/warehouse-definitions.md
+      - Overlap Warehouse Inputs: reference/overlap-warehouse.md
       - Saved Data and Replay: reference/artifacts-and-replay.md
       - Assignment Protocol v1: reference/assignment-protocol-v1.md
       - Saved Formats: reference/saved-formats.md

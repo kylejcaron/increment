@@ -3,6 +3,8 @@
 import copy
 import dataclasses
 import pickle
+import re
+from html.parser import HTMLParser
 
 import pytest
 
@@ -77,3 +79,80 @@ def test_standalone_styles_refuse_unstructured_theme():
     with pytest.raises(InvalidRequestError) as caught:
         dashboard_styles(theme={})  # ty: ignore[invalid-argument-type]
     assert caught.value.code == "dashboard.invalid_theme"
+
+
+class _BodyPalette(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.stack: list[tuple[str, str | None, str | None, bool]] = [("", None, None, False)]
+        self.cells: list[tuple[str | None, str | None]] = []
+
+    def handle_starttag(self, tag, attrs):
+        _, foreground, background, in_body = self.stack[-1]
+        attributes = dict(attrs)
+        declarations = {}
+        fill = None
+        fill_important = False
+        for declaration in (attributes.get("style") or "").split(";"):
+            name, separator, value = declaration.partition(":")
+            if separator:
+                name, value = name.strip(), value.strip()
+                declarations[name] = value
+                if name in {"background", "background-color"}:
+                    important = value.endswith("!important")
+                    if important or not fill_important:
+                        fill, fill_important = value, important
+        ink = declarations.get("color")
+        if ink and ink != "inherit":
+            foreground = ink
+        if fill and fill.removesuffix("!important").strip() not in {"transparent", "inherit"}:
+            background = fill
+        in_body = in_body or tag == "tbody"
+        self.stack.append((tag, foreground, background, in_body))
+        if tag == "td" and in_body:
+            self.cells.append((foreground, background))
+
+    def handle_endtag(self, tag):
+        while len(self.stack) > 1:
+            if self.stack.pop()[0] == tag:
+                break
+
+
+@pytest.mark.integration
+def test_dashboard_tables_retain_light_and_dark_theme_bands():
+    from css_inline import inline
+
+    from increment.dashboard import MIDNIGHT, dashboard_styles, render_results
+    from tests.dashboard_snapshots import snapshot as make_snapshot
+
+    light = dataclasses.replace(MIDNIGHT.light, text="#f0f1f2", panel="#101112", band="#202122")
+    dark = dataclasses.replace(MIDNIGHT.dark, text="#e1e8ed", panel="#0f1317", band="#20282f")
+    theme = dataclasses.replace(MIDNIGHT, light=light, dark=dark)
+    base = make_snapshot()
+    configured = dataclasses.replace(base, config=dataclasses.replace(base.config, theme=theme))
+    tables = render_results(configured).text
+    styles = dashboard_styles(theme=theme).text
+
+    for mode, palette in (("light", light), ("dark", dark)):
+        markup = inline(
+            f'<html data-theme="{mode}"><head>{styles}</head>'
+            f'<body><main class="inc-dashboard-root">{tables}</main></body></html>',
+            media_type="screen",
+            resolve_css_variables=True,
+        )
+        native_tables = re.findall(
+            r'<table\b[^>]*\bclass="[^"]*\bgt_table\b.*?</table>', markup, re.S
+        )
+        assert native_tables
+        parsed = _BodyPalette()
+        parsed.feed(" ".join(native_tables))
+
+        def effective(value):
+            return value.removesuffix("!important").strip() if value is not None else None
+
+        assert parsed.cells
+        assert {effective(foreground) for foreground, _ in parsed.cells} == {palette.text}
+        assert {effective(background) for _, background in parsed.cells} == {
+            palette.panel,
+            palette.band,
+        }

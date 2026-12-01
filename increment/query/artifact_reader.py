@@ -44,6 +44,7 @@ from increment.errors import (
     refuse,
 )
 from increment.estimation._readout_refusals import refuse_observational_quantile
+from increment.query._timestamps import _utc_timestamp_literal
 from increment.query.artifact_contract import (
     REFUSALS,
     ArtifactSnapshot,
@@ -56,7 +57,6 @@ from increment.query.builders import (
     _censor_to_observable_window,
     _final_maturity_day,
     _local_date_at_offset,
-    _utc_timestamp_literal,
     asof_group_summary,
     cohort_group_summary,
     compliance_event_horizon,

@@ -596,7 +596,10 @@ _INGRESS_ROWS: tuple[EntryRow, ...] = (
         "mean-cuped-fixed-horizon",
         "Mean CUPED, fixed horizon",
         "mean_ratio_conversion_cuped_fixed_horizon",
-        from_switchback_panel=(_matrix("mean-run-cuped-utc-error", SB),),
+        from_switchback_panel=(
+            _matrix("mean-run-cuped-utc-error", SB, condition="separate pre-assignment forecasts"),
+            _consumer("switchback-scalar-forecast", "missing-forecast"),
+        ),
     ),
     _case_row(
         "ratio-cuped-fixed-horizon",
@@ -629,9 +632,23 @@ _INGRESS_ROWS: tuple[EntryRow, ...] = (
             SB: (_consumer("mixed-cuped-fixed-horizon", "switchback_source_limited"),),
         },
     ),
+    _matrix_row(
+        "ratio-fixed-horizon",
+        "Unadjusted ratio, fixed horizon",
+        "ratio-run-none-utc-error",
+        from_switchback_panel=(
+            _matrix("ratio-run-none-utc-error", SB, condition="treatment rate minus control rate"),
+        ),
+    ),
+    _case_row(
+        "fixed-horizon-decision-multiplicity",
+        "Fixed-horizon decisions with an explicit multiplicity policy",
+        "multiplicity_primary_secondaries_guardrail",
+        from_switchback_panel=(_consumer("switchback-plan", "explicit-correction"),),
+    ),
     _row(
         "ratio-denominator-advisory-fixed-horizon",
-        "Ratio denominator-precision advisory, fixed horizon",
+        "Ratio denominator precision, fixed horizon",
         {
             **{
                 ingress: (
@@ -639,7 +656,11 @@ _INGRESS_ROWS: tuple[EntryRow, ...] = (
                 )
                 for ingress in (S, P, D, A, M)
             },
-            SB: (_matrix("ratio-run-none-utc-error", SB),),
+            SB: (
+                _consumer(
+                    "ratio-denominator-advisory-fixed-horizon", "switchback-weak-denominator"
+                ),
+            ),
         },
     ),
     _conditional_case_row(
@@ -722,7 +743,7 @@ _INGRESS_ROWS: tuple[EntryRow, ...] = (
             ("overlapping arm denominators", "audit-adjusted-ratio-anchor"),
             ("separated arm denominators", "audit-adjusted-ratio-anchor-resolved"),
         ),
-        from_switchback_panel=(_matrix("ratio-run-cuped-utc-error", SB),),
+        from_switchback_panel=(_consumer("switchback-plan", "sequential-ratio-cuped"),),
         notes={
             S: "asymptotic route",
             D: "asymptotic route",
@@ -1597,6 +1618,27 @@ _INGRESS_ROWS: tuple[EntryRow, ...] = (
 
 
 _AUXILIARY_ROWS: tuple[EntryRow, ...] = (
+    _row(
+        "automatic-interaction-preparation",
+        "`prepare_interactions()` from original shared history",
+        {
+            D: (
+                _consumer("automatic-interaction-preparation", "definitions"),
+                _consumer("automatic-interaction-preparation", "definitions-other"),
+            ),
+            A: (_consumer("automatic-interaction-preparation", "artifact"),),
+            OTHER: tuple(
+                _consumer("automatic-interaction-preparation", ingress)
+                for ingress in ("summary", "panel", "switchback", "moments")
+            ),
+        },
+        table="triggered-auxiliary",
+        notes={
+            D: "Independent binary experiments, ordinary mean/conversion recipes, fixed UTC windows; configured-only discovery, not a registry of every running experiment.",
+            A: "Retained per-unit outcomes do not establish original joint eligibility or assignment decisions.",
+            OTHER: "Manual frame/archive overlap tools remain separate; this is a source operation, not another estimator mode.",
+        },
+    ),
     _triggered_auxiliary_row(
         "triggered-read-breakout",
         "breakout view / `breakout_summaries()` with a declared trigger",
