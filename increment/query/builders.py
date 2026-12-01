@@ -228,10 +228,11 @@ class _FixedDurationEnd(ops.Value):
 
 
 def _register_fixed_duration_end() -> None:
-    """Compile :class:`_FixedDurationEnd` as one plain SQL interval add in every dialect.
+    """Compile :class:`_FixedDurationEnd` as a plain SQL interval add, except on DuckDB.
 
-    DuckDB's interval add drops nanoseconds, so nanosecond timestamps add in epoch
-    nanoseconds there. The subclass walk follows :func:`_register_naive_utc`.
+    On DuckDB a nanosecond anchor is floored to the microsecond, the grain its interval add
+    always kept, then rebuilt with ``make_timestamp_ns`` so the column stays nanosecond
+    typed. The subclass walk follows :func:`_register_naive_utc`.
     """
     from ibis.backends.sql.compilers.base import SQLGlotCompiler
     from ibis.backends.sql.compilers.duckdb import DuckDBCompiler
