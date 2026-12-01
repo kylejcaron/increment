@@ -4678,3 +4678,28 @@ def test_genuine_zero_contrast_keeps_its_lift_and_decision():
     assert row["lift"] == 0.0
     assert row["decision_available"] is True
     assert row["decision_scale"] == "relative"
+
+
+def test_sensitivity_targets_stay_separate_in_combined_readout():
+    pytest.importorskip("coeftable")
+    from increment import Method
+    from increment.estimators import confounding_sensitivity
+    from increment.result_envelope import result_rows
+    from tests.analysis_factory import view_readout
+    from tests.test_confounding_sensitivity_public import _analysis, _witness_frame
+
+    experiment, resolver = _analysis(_witness_frame())
+    try:
+        (lift,) = view_readout(experiment, resolver, decision_method=Method(name="iptw"))
+        cells = [
+            confounding_sensitivity(lift, threshold_risk_ratio=t).as_cell() for t in (1.0, 3.0)
+        ]
+    finally:
+        resolver.close()
+
+    rows = estimates_to_readout(result_rows(cells))
+    html = readout_table(rows).gt().as_raw_html()
+
+    assert len(rows) == 2
+    assert "1.0" in html
+    assert "3.0" in html

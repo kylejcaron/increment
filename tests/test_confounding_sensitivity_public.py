@@ -78,6 +78,29 @@ def _analysis(df, *, trimmed=False, clustered=False, metric_type="conversion"):
     )
 
 
+def _witness_frame():
+    """Twelve units in two balanced strata: one control and two treatment conversions.
+
+    Each arm holds six units, so the IPTW risk ratio is exactly (2/6) / (1/6) = 2.
+    """
+    conversions = {("control", 0, 0), ("treatment", 0, 0), ("treatment", 1, 0)}
+    rows = [
+        {
+            "unit": unit,
+            "arm": arm,
+            "segment": segment,
+            "converted": int((arm, segment, k) in conversions),
+        }
+        for unit, (segment, arm, k) in enumerate(
+            (segment, arm, k)
+            for segment in (0, 1)
+            for arm in ("control", "treatment")
+            for k in range(3)
+        )
+    ]
+    return pl.DataFrame(rows)
+
+
 def _assert_rr_scale(row: LiftEstimate, expected_rr):
     assert row.metric_type == "conversion"
     result = confounding_sensitivity(row, threshold_risk_ratio=1.05)
@@ -318,6 +341,70 @@ def test_sensitivity_report_row_round_trips_as_report_only_cell():
             case _:
                 pytest.fail(f"sensitivity payload has no retained data: {restored.row_payload!r}")
         assert ResultCell.from_arrow(ResultCell.to_arrow([cell]))[0].row_payload == cell.row_payload
+    finally:
+        resolver.close()
+
+
+def test_sensitivity_targets_derive_distinct_identities_from_one_parent():
+    from datetime import UTC, datetime
+
+    from increment.kernel.contracts import CellIdentity
+
+    experiment, resolver = _analysis(_witness_frame())
+    try:
+        (lift,) = view_readout(experiment, resolver, decision_method=Method(name="iptw"))
+        parent = CellIdentity.from_row(lift)
+        one = confounding_sensitivity(lift, threshold_risk_ratio=1.0)
+        three = confounding_sensitivity(lift, threshold_risk_ratio=3.0)
+
+        # Independent oracle: observed RR = 2, tipping factor sqrt(RR / target).
+        assert one.observed_risk_ratio == pytest.approx(2.0)
+        assert one.bias_factor_point == pytest.approx(math.sqrt(2))
+        assert three.bias_factor_point == pytest.approx(math.sqrt(3 / 2))
+
+        cell_one, cell_three = one.as_cell(), three.as_cell()
+        assert cell_one.identity != cell_three.identity
+        assert cell_one.identity.hash() != cell_three.identity.hash()
+        for cell in (cell_one, cell_three):
+            # The derived identity keeps every parent coordinate except the role.
+            assert cell.identity.key.model_copy(update={"method_role": parent.key.method_role}) == (
+                parent.key
+            )
+            assert cell.identity.source_snapshot_id == parent.source_snapshot_id
+            assert cell.identity.experiment_id == parent.experiment_id
+
+        # Control: the same target keeps its identity, including across timestamps.
+        repeated = confounding_sensitivity(lift, threshold_risk_ratio=1.0).as_cell(
+            created_at=datetime(2031, 1, 1, tzinfo=UTC)
+        )
+        assert repeated.identity == cell_one.identity
+    finally:
+        resolver.close()
+
+
+def test_sensitivity_target_and_direction_survive_codecs_in_summaries():
+    import json
+
+    from increment.result_envelope import ResultCell
+
+    experiment, resolver = _analysis(_witness_frame())
+    try:
+        (lift,) = view_readout(experiment, resolver, decision_method=Method(name="iptw"))
+        expected = {1.0: "above", 3.0: "below"}
+        cells = [confounding_sensitivity(lift, threshold_risk_ratio=t).as_cell() for t in expected]
+        restored_json = [
+            ResultCell.from_payload(json.loads(json.dumps(cell.to_payload()))) for cell in cells
+        ]
+        restored_arrow = ResultCell.from_arrow(ResultCell.to_arrow(cells))
+        for (target, direction), cell, from_json, from_arrow in zip(
+            expected.items(), cells, restored_json, restored_arrow, strict=True
+        ):
+            for candidate in (cell, from_json, from_arrow):
+                assert candidate.summary is not None
+                qualification = candidate.summary.qualification
+                assert qualification is not None
+                assert repr(target) in qualification
+                assert direction in qualification
     finally:
         resolver.close()
 

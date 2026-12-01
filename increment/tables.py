@@ -540,6 +540,8 @@ def _report_projection_to_readout(est: Any) -> dict[str, ReadoutValue]:
         "dimension": getattr(est, "dimension", None),
         "source": getattr(est, "source", None),
         "note": getattr(est, "note", None) or reason or qualification,
+        "sensitivity_target": getattr(est, "sensitivity_target", None),
+        "sensitivity_direction": getattr(est, "sensitivity_direction", None),
         "unavailable": reason,
         "relative_unavailable_reason": reason,
         "sampling_available": sampling_available,
@@ -1630,6 +1632,12 @@ def _readout_labels(
         labels = [
             f"{label} ({day})" if not _is_missing(day) else label
             for label, day in zip(labels, dates, strict=True)
+        ]
+    if "sensitivity_target" in frame.columns:
+        targets = frame["sensitivity_target"].to_list()
+        labels = [
+            f"{label} (risk-ratio target {target!r})" if not _is_missing(target) else label
+            for label, target in zip(labels, targets, strict=True)
         ]
     nests = frame[nest_column].to_list()
     splits = frame[split_column].to_list() if split_columns else [None] * len(labels)

@@ -17,9 +17,10 @@ read from the row's declared metric type, never asserted by the caller.
 from __future__ import annotations
 
 import math
-from typing import Literal
+from importlib import import_module
+from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 
 from increment.errors import (
     CodedModel,
@@ -50,6 +51,7 @@ _REFUSALS.update(
         {
             "sensitivity.confounding.threshold_invalid": "threshold_risk_ratio={threshold_risk_ratio!r} must be finite and strictly positive.",
             "sensitivity.confounding.ratio_not_representable": "The sensitivity ratio or equal-strength value is not representable for observed_risk_ratio={observed_risk_ratio!r} and threshold_risk_ratio={threshold_risk_ratio!r}.",
+            "sensitivity.confounding.parent_identity_unavailable": "Confounding sensitivity needs the parent estimate's cell identity for metric={metric!r}; build it with confounding_sensitivity() rather than constructing the model directly.",
         },
     )
 )
@@ -102,29 +104,35 @@ class ConfoundingSensitivity(CodedModel, BaseModel):
     interval_unavailable_reason: Literal["interval_limit_unavailable"] | None
     assumptions: tuple[str, ...]
     robustness_not_identification: Literal[True] = True
+    _parent_identity: dict[str, Any] | None = PrivateAttr(default=None)
 
     def as_cell(self, *, created_at=None):
         from datetime import UTC, datetime
-        from importlib import import_module
 
-        declarations = import_module("increment.declarations")
         contracts = import_module("increment.kernel.contracts")
         ResultCell = import_module("increment.result_envelope").ResultCell
-
-        identity = contracts.CellIdentity(
-            key=declarations.CellKey(
-                kind="arm",
-                metric=self.metric,
-                method=self.method,
-                method_role="sensitivity",
-                estimand=self.estimand,
-                analysis_population=self.analysis_population,
-                value_scale="relative",
-                inference="fixed",
-                alternative="two-sided",
-                group_id=self.group_id,
-            ),
-            source_snapshot_id=self.source_snapshot_id,
+        if self._parent_identity is None:
+            _raise("sensitivity.confounding.parent_identity_unavailable", metric=self.metric)
+        parent = contracts.CellIdentity.from_payload(self._parent_identity)
+        config_hash = contracts.contract_hash(
+            "sensitivity_config",
+            {
+                "report_kind": "sensitivity",
+                "bound": self.bound,
+                "metric_type": self.metric_type,
+                "threshold_risk_ratio": self.threshold_risk_ratio,
+                "interval_level": self.interval_level,
+            },
+        )
+        identity = parent.model_copy(
+            update={
+                "key": parent.key.model_copy(update={"method_role": "sensitivity"}),
+                "method_config_hash": config_hash,
+                "method_instance_id": contracts.contract_hash(
+                    "sensitivity_instance",
+                    {"parent": parent.hash(), "method_config_hash": config_hash},
+                ),
+            }
         )
         return ResultCell.from_report_payload(
             row_kind="sensitivity",
@@ -133,6 +141,7 @@ class ConfoundingSensitivity(CodedModel, BaseModel):
             row=self,
             source_snapshot_id=self.source_snapshot_id,
             created_at=created_at or datetime.now(UTC),
+            identity_context={"parent_identity": self._parent_identity},
         )
 
 
@@ -271,7 +280,7 @@ def confounding_sensitivity(
     relative = estimate.relative_confidence_set
     if relative is not None and relative.geometry == "all_real":
         interval_level = math.fsum((1.0, -relative.alpha_eff))
-    return ConfoundingSensitivity(
+    sensitivity = ConfoundingSensitivity(
         metric=estimate.metric,
         group_id=estimate.group_id,
         method=estimate.method,
@@ -296,3 +305,7 @@ def confounding_sensitivity(
         else None,
         assumptions=_ASSUMPTIONS,
     )
+    contracts = import_module("increment.kernel.contracts")
+    parent = contracts.CellIdentity.from_row(estimate)
+    sensitivity._parent_identity = parent.canonical_payload()  # ty: ignore[invalid-assignment]
+    return sensitivity
