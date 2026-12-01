@@ -14,7 +14,10 @@ from typing import Any, Literal, Never, assert_never, cast
 import ibis
 import ibis.expr.datatypes as ibis_dt
 import ibis.expr.operations as ops
+import ibis.expr.rules as rlz
 import ibis.expr.types as ir
+import sqlglot.expressions as sge
+from ibis.common.annotations import attribute
 
 from increment._frame_validation import CENSORING_DROPPED_UNITS
 from increment._moment_plan import (
@@ -209,6 +212,60 @@ def _register_daily_ratio_moment_sum() -> None:
 
 
 _register_daily_ratio_moment_sum()
+
+
+class _FixedDurationEnd(ops.Value):
+    """A timestamp moved by a fixed number of seconds: no calendar day, no session zone."""
+
+    arg: ops.Value[ibis_dt.Timestamp]
+    seconds: int
+
+    shape = rlz.shape_like("arg")
+
+    @attribute
+    def dtype(self) -> ibis_dt.Timestamp:
+        return self.arg.dtype
+
+
+def _register_fixed_duration_end() -> None:
+    """Compile :class:`_FixedDurationEnd` as one plain SQL interval add in every dialect.
+
+    DuckDB's interval add drops nanoseconds, so nanosecond timestamps add in epoch
+    nanoseconds there. The subclass walk follows :func:`_register_naive_utc`.
+    """
+    from ibis.backends.sql.compilers.base import SQLGlotCompiler
+    from ibis.backends.sql.compilers.duckdb import DuckDBCompiler
+
+    def portable(
+        _compiler: Any, _op: _FixedDurationEnd, *, arg: Any, seconds: int, **_: Any
+    ) -> Any:
+        interval = sge.Interval(this=sge.convert(seconds), unit=sge.var("SECOND"))
+        return sge.Add(this=arg, expression=interval)
+
+    def duckdb(compiler: Any, op: _FixedDurationEnd, *, arg: Any, seconds: int, **_: Any) -> Any:
+        if cast("ibis_dt.Timestamp", op.dtype).scale != 9:
+            return portable(compiler, op, arg=arg, seconds=seconds)
+        return compiler.f.make_timestamp_ns(compiler.f.epoch_ns(arg) + seconds * 10**9)
+
+    SQLGlotCompiler.visit__FixedDurationEnd = portable  # ty: ignore[unresolved-attribute]
+    pending = list(SQLGlotCompiler.__subclasses__())
+    while pending:
+        compiler = pending.pop()
+        pending.extend(compiler.__subclasses__())
+        visit = duckdb if issubclass(compiler, DuckDBCompiler) else portable
+        compiler.visit__FixedDurationEnd = visit  # ty: ignore[unresolved-attribute]
+
+
+_register_fixed_duration_end()
+
+
+def _elapsed_uptake_end(anchor: ir.TimestampValue, days: int) -> ir.TimestampValue:
+    """End of the raw uptake window ``[anchor, anchor + 24h*days)`` as naive UTC.
+
+    Fixed seconds, never a session-zone day: a calendar day shifts across DST.
+    """
+    naive = cast("ops.Value[ibis_dt.Timestamp]", _naive_utc(anchor).op())
+    return _FixedDurationEnd(naive, seconds=days * 86_400).to_expr()
 
 
 def _local_date_at_offset(ts: ir.TimestampColumn, offset: dt.timedelta) -> ir.DateColumn:
@@ -1981,10 +2038,11 @@ def _uptake_events_in_elapsed_window(
     )
     joined = joined.filter(joined.ts >= joined.first_exposure_ts)
     if uptake_window_days is not None:
-        end = joined.first_exposure_ts + _days_literal(uptake_window_days).as_interval("D")
-        within_window = joined.ts < end
+        end = _elapsed_uptake_end(joined.first_exposure_ts, uptake_window_days)
+        ts = _naive_utc(joined.ts)
+        within_window = ts < end
         if "_certified_uptake_member" in joined.columns:
-            within_window = within_window | ((joined.ts == end) & joined._certified_uptake_member)
+            within_window = within_window | ((ts == end) & joined._certified_uptake_member)
         joined = joined.filter(within_window)
     return joined
 

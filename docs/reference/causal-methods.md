@@ -1030,6 +1030,8 @@ hours later qualifies, but exactly 24 hours later does not. Frame panels
 contain day-reduced flags; use elapsed exposure days when reducing the same
 events for cross-source comparisons.
 
+The elapsed window is the fixed UTC interval `[assignment, assignment + 24h × window_days)`. A daylight-saving transition does not change its length; calendar-day scheduling of outcomes is unchanged.
+
 Qualifying uptake after the last outcome day remains visible as-of. It does not
 add outcome-observation days, change calendar averages or admit newer outcome
 cohorts; completed outcomes still need their last required observation day.
