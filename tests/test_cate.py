@@ -975,6 +975,101 @@ def test_aliased_outcome_column_as_covariate_refuses(monkeypatch):
     assert abs(fit.ate - 9.0) < 3.0 * fit.se
 
 
+@pytest.mark.parametrize("direction", ["decrease", "neutral"])
+@pytest.mark.parametrize(
+    "entry",
+    [
+        "targeting_rule",
+        "select_fixed_cost_free",
+        "select_nested_with_cost",
+    ],
+)
+def test_policy_refuses_a_non_increase_metric_before_any_unit_read(entry, direction, monkeypatch):
+    """A targeting policy maximises a lift; a decrease or neutral objective cannot be served."""
+    from increment.errors import UnsupportedRequestError
+
+    experiment, reader = from_frame(
+        _frame(),
+        shape="summary",
+        unit="user_id",
+        group="variant",
+        control="control",
+        metrics=[MetricSpec(name="revenue", preferred_direction=direction)],
+    )
+    reads = _count_unit_frame_reads(monkeypatch, reader)
+    calls = {
+        "targeting_rule": (
+            "targeting_rule",
+            lambda: targeting_rule(
+                experiment, reader, "revenue", control="control", interact=["spend"], fraction=0.25
+            ),
+        ),
+        "select_fixed_cost_free": (
+            "select_targeting_rule",
+            lambda: select_targeting_rule(
+                experiment,
+                reader,
+                "revenue",
+                control="control",
+                interact=["spend"],
+                fractions=(0.25,),
+                seed=11,
+            ),
+        ),
+        "select_nested_with_cost": (
+            "select_targeting_rule",
+            lambda: select_targeting_rule(
+                experiment,
+                reader,
+                "revenue",
+                control="control",
+                interact=["spend"],
+                fractions=(0.1, 0.25, 0.5),
+                cost_per_treated=0.1,
+                seed=11,
+            ),
+        ),
+    }
+    caller, call = calls[entry]
+    with pytest.raises(UnsupportedRequestError) as exc_info:
+        call()
+    assert exc_info.value.code == "cate.policy.direction"
+    assert dict(exc_info.value.context) == {
+        "caller": caller,
+        "metric": "revenue",
+        "direction": direction,
+    }
+    assert reads == []
+
+
+@pytest.mark.parametrize("caller", ["targeting_rule", "select_targeting_rule"])
+def test_policy_accepts_an_explicit_increase_metric(caller):
+    experiment, reader = from_frame(
+        _frame(),
+        shape="summary",
+        unit="user_id",
+        group="variant",
+        control="control",
+        metrics=[MetricSpec(name="revenue", preferred_direction="increase")],
+    )
+    if caller == "targeting_rule":
+        rule = targeting_rule(
+            experiment, reader, "revenue", control="control", interact=["spend"], fraction=0.25
+        )
+        assert isinstance(rule, TargetingRule)
+    else:
+        selection = select_targeting_rule(
+            experiment,
+            reader,
+            "revenue",
+            control="control",
+            interact=["spend"],
+            fractions=(0.25,),
+            seed=11,
+        )
+        assert isinstance(selection, TargetingSelection)
+
+
 def test_estimate_cate_refuses_non_randomized_source():
     from increment.errors import InvalidRequestError
     from increment.semantics.design import AdjustmentSet, Observational
