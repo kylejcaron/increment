@@ -318,4 +318,61 @@ def test_artifact_mixed_and_unassigned_totals_match_native_capture():
         connection.disconnect()
 
 
+def test_artifact_triggered_counts_follow_the_trigger_horizon():
+    """An adopted artifact counts a unit as triggered once its trigger falls on or before
+    the horizon, the same as native capture."""
+    import pandas as pd
+
+    from increment import from_unit_day_artifact
+    from increment.artifacts import publish_unit_day_artifact
+    from increment.query.artifact_contract import unit_day_artifact_extension_catalog
+    from increment.query.artifact_publish import artifact_context
+    from increment.query.session import WarehouseArtifactStore
+    from tests.analysis_factory import make_binding
+    from tests.test_sequential_public_sources import _certified_fixture_evidence, _native_inputs
+
+    connection, defs, design = _native_inputs("bernoulli", triggered=True)
+    try:
+        enrolled = connection.table("enrolled").execute()
+        events = connection.table("events").execute()
+        is_trigger = events["event"] == "triggered_event"
+        index = events["unit_id"].str[:8].astype(int)
+        events.loc[is_trigger & (index < 6), "ts"] = pd.Timestamp("2025-01-17", tz="UTC")
+        connection.create_table("events", events, overwrite=True)
+        horizon_end = pd.Timestamp("2025-01-16 23:59:59", tz="UTC")
+        triggered_units = events.loc[is_trigger & (events["ts"] <= horizon_end), "unit_id"]
+        groups = enrolled.set_index("unit_id")["group_id"]
+        expected = dict.fromkeys(groups.unique(), 0)
+        for group in groups[groups.index.isin(triggered_units)]:
+            expected[group] += 1
+
+        analysis = make_binding(
+            connection,
+            defs,
+            experiment=defs.experiments[0],
+            design=design,
+            source_snapshot_evidence=_certified_fixture_evidence(),
+        )
+        context = artifact_context(defs, defs.experiments[0], "error")
+        extensions = [
+            entry.request
+            for entry in unit_day_artifact_extension_catalog(context)
+            if entry.request.kind
+            in {"trigger_population", "trigger_measure_stats", "assignment_counts"}
+        ]
+        store = WarehouseArtifactStore(connection, schema_name="artifacts")
+        reference = publish_unit_day_artifact(*analysis, store=store, extensions=extensions)
+        adopted_experiment, adopted = from_unit_day_artifact(
+            store, reference, expected_context=context
+        )
+        with adopted:
+            snapshot = workflows.capture_sequential(
+                adopted_experiment, adopted, finalized=True, as_of=date(2025, 1, 16)
+            )
+        assert snapshot.triggered is not None
+        assert snapshot.triggered.assignment_counts == expected
+    finally:
+        connection.disconnect()
+
+
 pytestmark = pytest.mark.integration
