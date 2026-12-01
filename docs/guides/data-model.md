@@ -117,6 +117,11 @@ shows how to join dimension tables.
     analysis arms; see [Multiplicity](multiplicity.md) for populations and
     statuses.
 
+    A completed view needs two separate conditions: the metric's window has
+    elapsed, and that metric's own facts are observed through the window end.
+    Each metric is censored on its own facts, so a sibling metric with later
+    data does not complete it.
+
 ## Metrics
 
 Install `increment[metric-definitions]` alongside `increment[warehouse]` to
