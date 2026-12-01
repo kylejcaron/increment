@@ -34,6 +34,11 @@ experiment with `increment.from_definitions`:
 ```yaml
 experiments:
   - name: checkout_redesign
+    exposure: first_page_view
+    unit: user_id
+    start: 2025-01-15
+    end: 2025-02-15
+    control_group: control
     n_pre_periods: 0
     plan:
       primary:
@@ -53,8 +58,9 @@ experiments:
 
 For each unit, Increment uses the latest score timestamped strictly before
 the unit's first exposure. A unit with no earlier score is not dropped; its
-score is missing, and `missing: refuse` withholds the CUPED result. If units
-are assigned before they are exposed and your scores must predate assignment,
+score is missing. With `missing: refuse`, one missing score withholds the
+whole CUPED result; the unadjusted result is still reported. If units are
+assigned before they are exposed and your scores must predate assignment,
 filter the score table to that cutoff before Increment reads it. The join
 trusts `scored_at`: it cannot detect a backfilled score or a score built from
 later features.
