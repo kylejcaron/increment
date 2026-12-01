@@ -30,6 +30,7 @@ from increment._evidence_types import (
     validate_compliance_design_match,
 )
 from increment._frame_validation import FRAME_UNIT_FRAME_PANEL
+from increment._labels import MIXED_ASSIGNMENT_LABEL, UNASSIGNED_LABEL
 from increment._metric_specs import MetricSpec, coerce_metrics, synthesise_metric
 from increment._moment_plan import COMPLIANCE_ARM_FROM_CLUSTER_ROW
 from increment._source_types import EvidenceCapabilities, _BuiltinMomentSource
@@ -2237,14 +2238,8 @@ class ArtifactMomentSource(SequentialSourceMixin):
                     pre_stats=self._cuped_pre_stats(metric) if metric.name in adjusted else None,
                 )
 
-            # The published triggered counts are checked against trigger membership.
-            # Cluster grain has no dated counts in the artifact, so it keeps them.
-            published = facade.triggered_counts()[1]
-            trigger_counts = (
-                published
-                if self.context.cluster is not None
-                else self._enrolled_unit_counts(inputs.exposures, experiment, as_of)
-            )
+            # triggered_counts() also checks the published counts against trigger membership.
+            published_triggered = facade.triggered_counts()[1]
             triggered = capture_relations(
                 self,
                 trigger_outcome,
@@ -2256,7 +2251,9 @@ class ArtifactMomentSource(SequentialSourceMixin):
                 previous=None if previous is None else previous.triggered,
                 covariate=covariate,
                 population="triggered",
-                assignment_counts=trigger_counts,
+                assignment_counts=self._enrolled_unit_counts(
+                    inputs.exposures, experiment, as_of, published=published_triggered
+                ),
                 final_day=final_day,
             )
 
@@ -2281,7 +2278,12 @@ class ArtifactMomentSource(SequentialSourceMixin):
             as_of=as_of,
             previous=previous,
             covariate=covariate,
-            assignment_counts=self._enrolled_unit_counts(exposures, experiment, as_of),
+            assignment_counts=self._enrolled_unit_counts(
+                exposures,
+                experiment,
+                as_of,
+                published=self.assignment_counts(population="assigned"),
+            ),
             triggered=triggered,
             final_day=final_day if monitor_triggered else None,
         )
@@ -2347,15 +2349,25 @@ class ArtifactMomentSource(SequentialSourceMixin):
             if row["group_id"] is not None
         }
 
-    def _enrolled_unit_counts(self, exposures, experiment, as_of) -> dict[str, int]:
-        """Per-group units first exposed on or before the capture horizon."""
+    def _enrolled_unit_counts(
+        self, exposures, experiment, as_of, *, published: dict[str, int]
+    ) -> dict[str, int]:
+        """Per-group units first exposed on or before the capture horizon.
+
+        Mixed and unassigned accounting has no dated counterpart, so those
+        source-wide entries carry over from ``published`` unchanged.
+        """
         from increment.query.builders import _local_date
 
-        return self._group_unit_counts(
+        counts = self._group_unit_counts(
             exposures.filter(
                 _local_date(exposures.first_exposure_ts, experiment) <= ibis.literal(as_of)
             )
         )
+        for label in (MIXED_ASSIGNMENT_LABEL, UNASSIGNED_LABEL):
+            if label in published:
+                counts[label] = published[label]
+        return counts
 
     def cluster_counts(self) -> dict[str, int]:
         """This reader carries no cluster extension -- only the facade's

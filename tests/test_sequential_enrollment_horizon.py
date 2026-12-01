@@ -114,4 +114,38 @@ def test_native_enrollment_counts_follow_the_capture_horizon():
         connection.disconnect()
 
 
+def test_artifact_enrollment_counts_follow_the_capture_horizon():
+    """An adopted artifact counts units first exposed by the horizon, as native capture does."""
+    import pandas as pd
+
+    from increment import from_unit_day_artifact
+    from increment.artifacts import publish_unit_day_artifact
+    from increment.query.artifact_publish import artifact_context
+    from increment.query.session import WarehouseArtifactStore
+    from tests.analysis_factory import make_binding
+    from tests.test_sequential_public_sources import _native_inputs
+
+    connection, defs, design = _native_inputs("bernoulli")
+    try:
+        enrolled = connection.table("enrolled").execute()
+        index = enrolled["unit_id"].str[:8].astype(int)
+        late = index >= 48
+        enrolled.loc[late, "ts"] = pd.Timestamp("2025-01-17", tz="UTC")
+        connection.create_table("enrolled", enrolled, overwrite=True)
+        analysis = make_binding(connection, defs, experiment=defs.experiments[0], design=design)
+        context = artifact_context(defs, defs.experiments[0], "error")
+        store = WarehouseArtifactStore(connection, schema_name="artifacts")
+        reference = publish_unit_day_artifact(*analysis, store=store)
+        adopted_experiment, adopted = from_unit_day_artifact(
+            store, reference, expected_context=context
+        )
+        with adopted:
+            snapshot = workflows.capture_sequential(
+                adopted_experiment, adopted, finalized=True, as_of=date(2025, 1, 16)
+            )
+        assert snapshot.assignment_counts == {"control": 48, "treatment": 48}
+    finally:
+        connection.disconnect()
+
+
 pytestmark = pytest.mark.integration
