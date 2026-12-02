@@ -1392,6 +1392,7 @@ depends_on = [
   "increment.decision", "increment.errors", "increment.power.switchback", "increment.semantics",
   "increment._unit_cycle", "increment._frame_ledger", "increment.estimation.contrast_results", "increment.estimation.contrast",
   "increment._switchback_refusals", "increment.estimation.switchback_windows",
+  "increment.power.switchback_windows",
   "increment._switchback_metric_admission",
 ]
 
@@ -1658,7 +1659,8 @@ layer = "core"
 depends_on = [
   "increment._unit_cycle", "increment.errors", "increment.estimation.decision_types",
   "increment.power._validation", "increment.power._switchback_guards", "increment.semantics",
-  "increment.power._search",
+  "increment.power._search", "increment.power.core", "increment.estimation.contrast",
+  "increment.estimation.switchback_windows",
 ]
 
 [[modules]]

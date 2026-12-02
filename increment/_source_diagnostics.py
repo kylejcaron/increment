@@ -38,6 +38,7 @@ if TYPE_CHECKING:
         SwitchbackConversionBaseline,
         SwitchbackTrajectoryBaseline,
     )
+    from increment.power.switchback_windows import SwitchbackWindowBaseline
     from increment.sources import _BuiltinMomentSource
     from increment.switchback import SwitchbackAssignmentDiagnostic
 
@@ -269,7 +270,13 @@ def _assignment_diagnostic_binding(binding: SourceBinding) -> SwitchbackAssignme
 
 def planning_baseline(
     experiment: Experiment, reader: ExperimentReader, metric: str
-) -> Baseline | SwitchbackBaseline | SwitchbackTrajectoryBaseline | SwitchbackConversionBaseline:
+) -> (
+    Baseline
+    | SwitchbackBaseline
+    | SwitchbackTrajectoryBaseline
+    | SwitchbackConversionBaseline
+    | SwitchbackWindowBaseline
+):
     """The planning input a power solver needs, computed from this experiment's data.
 
     The experiment is a prior or pilot experiment (or an in-flight experiment's
@@ -301,6 +308,10 @@ def planning_baseline(
     each candidate size. ``Baseline.model_validate_json(baseline.model_dump_json())``
     restores an arm baseline as the class it was, a quantile baseline included.
 
+    A per-window coin-flip pilot returns a ``SwitchbackWindowBaseline`` for
+    ``switchback_window_power``, ``switchback_window_minimum_detectable_effect`` and
+    ``switchback_window_required_size``. Its SDs are 80% upper bounds on the pooled window spread.
+
     A paired switchback mean returns a ``SwitchbackBaseline`` for the moment-based
     solvers. A fixed-count mean returns whole pilot trajectories. A conversion
     metric returns retained-window control risk. Use ``switchback_profile_plan``
@@ -315,7 +326,13 @@ def planning_baseline(
 
 def _planning_baseline_binding(
     binding: SourceBinding, metric: str
-) -> Baseline | SwitchbackBaseline | SwitchbackTrajectoryBaseline | SwitchbackConversionBaseline:
+) -> (
+    Baseline
+    | SwitchbackBaseline
+    | SwitchbackTrajectoryBaseline
+    | SwitchbackConversionBaseline
+    | SwitchbackWindowBaseline
+):
     source = binding.source
     if binding.state.family == "contrast":
         context = cast("ContrastContext", binding.context)

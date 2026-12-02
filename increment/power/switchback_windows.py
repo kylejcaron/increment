@@ -9,15 +9,19 @@ that at least one series is kept.
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Literal
+from fractions import Fraction
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from scipy.stats import norm, t
 
 from increment._unit_cycle import window_admission_rule
 from increment.errors import CodedModel
+from increment.estimation.contrast import WindowContrastStats
 from increment.estimation.decision_types import ContrastDecisionProcedure
+from increment.estimation.switchback_windows import window_arm_spread
 from increment.power._search import bisect_first_true
 from increment.power._switchback_guards import (
     _check_delta,
@@ -27,6 +31,7 @@ from increment.power._switchback_guards import (
     _search_sign,
 )
 from increment.power._validation import _as_count
+from increment.power.core import _pilot_variance_bound
 from increment.semantics.assignment import BernoulliWindowOrder, SwitchbackAssignment
 
 WindowUnavailableReason = Literal[
@@ -55,6 +60,13 @@ def _check_window_count(n: object, *, minimum: int, field: str = "n") -> int:
     return count
 
 
+def _pooled_sd(arms: Sequence[tuple[int, Fraction]]) -> float:
+    """Pooled SD of one arm's per-series spreads ``(n, s²)``, at its 80% upper bound."""
+    df = sum(n - 1 for n, _ in arms)
+    variance = sum(((n - 1) * s2 for n, s2 in arms), Fraction(0)) / df
+    return math.sqrt(_pilot_variance_bound(float(variance), df))
+
+
 class SwitchbackWindowBaseline(CodedModel, BaseModel):
     """Per-window planning inputs: window SDs by arm and the windows per unit.
 
@@ -65,6 +77,7 @@ class SwitchbackWindowBaseline(CodedModel, BaseModel):
     The SD is the spread the variance uses at each grain: at unit grain, the spread of
     window values within one unit; at shared grain, the spread of the roster-mean window
     value; for a ratio metric, the linearized contribution.
+    A pilot's SDs (``from_pilot``) are 80% upper bounds on the pooled spread, not point estimates.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -110,6 +123,44 @@ class SwitchbackWindowBaseline(CodedModel, BaseModel):
                 value=self.treatment_group,
             )
         return self
+
+    @model_validator(mode="before")
+    @classmethod
+    def _sd_treated_defaults_to_control(cls, data: Any) -> Any:
+        if isinstance(data, dict) and "sd_control" in data and data.get("sd_treated") is None:
+            return {**data, "sd_treated": data["sd_control"]}
+        return data
+
+    @classmethod
+    def from_pilot(
+        cls, stats: WindowContrastStats, assignment: SwitchbackAssignment
+    ) -> SwitchbackWindowBaseline:
+        """Planning SDs from a pilot's window spreads, each at its 80% upper bound.
+
+        Each arm pools its series' spreads by degrees of freedom. The spreads are the ones
+        the runtime variance uses; a ratio pilot with a zero mean denominator must be
+        refused before this call.
+        """
+        if stats.forecast_column is not None:
+            _invalid(
+                "procedure",
+                "A forecast-adjusted metric has no per-window planning model.",
+                field="forecast_column",
+                value=stats.forecast_column,
+                route="Plan the unadjusted metric.",
+            )
+        spreads = window_arm_spread(stats.series, ratio=stats.aggregation == "ratio")
+        return cls(
+            assignment=assignment,
+            metric=stats.metric,
+            control_group=stats.control_group,
+            treatment_group=stats.treatment_group,
+            windows_per_unit=None
+            if stats.independence_grain == "shared_block"
+            else stats.n_cycles // stats.n_units,
+            sd_treated=_pooled_sd([(n1, s1) for n1, s1, _, _ in spreads]),
+            sd_control=_pooled_sd([(n0, s0) for _, _, n0, s0 in spreads]),
+        )
 
     @property
     def planning_grain(self) -> Literal["unit", "shared_block"]:

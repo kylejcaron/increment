@@ -153,6 +153,7 @@ if TYPE_CHECKING:
         SwitchbackConversionBaseline,
         SwitchbackTrajectoryBaseline,
     )
+    from increment.power.switchback_windows import SwitchbackWindowBaseline
     from increment.query.session import WarehouseSession
 
 
@@ -536,7 +537,12 @@ class ContrastSource(Protocol):
 
     def planning_baseline(
         self, metric: Metric
-    ) -> SwitchbackBaseline | SwitchbackTrajectoryBaseline | SwitchbackConversionBaseline: ...
+    ) -> (
+        SwitchbackBaseline
+        | SwitchbackTrajectoryBaseline
+        | SwitchbackConversionBaseline
+        | SwitchbackWindowBaseline
+    ): ...
 
 
 @dataclass(frozen=True, slots=True)

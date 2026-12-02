@@ -24,6 +24,7 @@ from increment.semantics.assignment import (
 from increment.semantics.design import Randomized
 from increment.semantics.models import InferenceSpec, MultiplicitySpec, Winsorization
 from increment.semantics.unit_cycle import UnitCycleTApproximation
+from increment.workflows import planning_baseline
 from tests.analysis_factory import view_readout
 
 # Arms per window (True = treated) and outcomes per window.
@@ -182,6 +183,14 @@ def _run_window_frame_outcome(**options) -> _Outcome:
         return _Outcome(row=_frame_route(**options))
     except CodedError as error:
         return _Outcome(code=error.code, context=dict(error.context))
+
+
+def _window_pilot_baseline(*, units, independence_unit, metric="orders"):
+    """The planning baseline a per-window coin-flip pilot of *units* returns for *metric*."""
+    experiment, reader = _frame_experiment(
+        units, independence_unit=independence_unit, metrics=(metric,)
+    )
+    return planning_baseline(experiment, reader, metric)
 
 
 def test_frame_route_reports_hand_derived_two_store_estimate():

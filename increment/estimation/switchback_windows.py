@@ -208,7 +208,8 @@ def _dof(terms: Sequence[tuple[Fraction, Fraction, int]]) -> float:
     return float(variance * variance / denominator)
 
 
-def _zero_denominator(series: Sequence[SeriesMoments]) -> SwitchbackMetricFit | None:
+def zero_denominator(series: Sequence[SeriesMoments]) -> SwitchbackMetricFit | None:
+    """The first series whose treated or control mean denominator is zero, if any."""
     for s in series:
         if not _den(s.treated).mean:
             return SwitchbackMetricFit(reason="zero_denominator", arm="treatment")
@@ -255,7 +256,7 @@ def window_ratio(series: Sequence[SeriesMoments], *, alpha: float) -> Switchback
         return SwitchbackMetricFit(reason="invalid_input")
     if not _replicated(series):
         return SwitchbackMetricFit(reason="insufficient_replicates")
-    zero = _zero_denominator(series)
+    zero = zero_denominator(series)
     if zero is not None:
         return zero
     weights = _weights(series)

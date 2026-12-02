@@ -14,8 +14,14 @@ from scipy.stats import norm, t
 from increment._unit_cycle import window_admission_rule
 from increment.errors import CodedError, InvalidRequestError
 from increment.estimation.decision_types import ContrastDecisionProcedure
-from increment.estimation.switchback_windows import series_moments, window_difference, window_ratio
+from increment.estimation.switchback_windows import (
+    series_moments,
+    window_arm_spread,
+    window_difference,
+    window_ratio,
+)
 from increment.power._switchback_guards import _ROUTES
+from increment.power.core import _pilot_variance_bound
 from increment.power.switchback import (
     SwitchbackBaseline,
     switchback_achieved_power,
@@ -40,6 +46,7 @@ from increment.semantics.assignment import (
     SwitchbackAssignment,
     SwitchbackWindow,
 )
+from tests.test_switchback_window_frame import A6, B6, _window_pilot_baseline
 
 
 def _assignment(p, independence_unit):
@@ -229,6 +236,71 @@ def test_planner_ratio_variance_matches_runtime_at_matched_inputs():
         (math.sqrt(closed_variance), closed_df), rel=1e-12
     )
     assert (runtime.se, runtime.dof) == pytest.approx((math.sqrt(5 / 8), 500 / 29), rel=1e-12)
+
+
+# Task 6's asymmetric matched case: 6 treated and 2 control windows per unit.
+MATCHED = ((True,) * 6 + (False,) * 2, (14.5, 5.5, 11.5, 8.5, 10, 10, 9, 11))
+
+
+def test_pilot_baseline_pools_within_unit_window_spread():
+    baseline = _window_pilot_baseline(units={"a": A6, "b": B6}, independence_unit="unit_cycle")
+    assert isinstance(baseline, SwitchbackWindowBaseline)
+    assert baseline.windows_per_unit == 6
+    # Pooled spreads 10/3 (df 3) and 4/5 (df 5), each at its 80% upper bound.
+    assert (baseline.sd_treated, baseline.sd_control) == pytest.approx(
+        (
+            math.sqrt(_pilot_variance_bound(10 / 3, 3)),
+            math.sqrt(_pilot_variance_bound(4 / 5, 5)),
+        ),
+        rel=1e-12,
+    )
+
+
+def test_pilot_baseline_is_on_the_roster_mean_scale_at_shared_grain():
+    baseline = _window_pilot_baseline(units={"a": A6, "a2": A6}, independence_unit="shared_block")
+    assert baseline.windows_per_unit is None
+    # The roster mean is one series (A6): df 1 treated, df 3 control.
+    assert (baseline.sd_treated, baseline.sd_control) == pytest.approx(
+        (
+            math.sqrt(_pilot_variance_bound(2.0, 1)),
+            math.sqrt(_pilot_variance_bound(2 / 3, 3)),
+        ),
+        rel=1e-12,
+    )
+
+
+@pytest.mark.parametrize("ratio", [False, True])
+def test_pilot_spread_is_the_runtime_spread_before_the_bound(ratio):
+    # Four identical units; ratio contributions use unit denominators of 1.
+    outcomes = [Fraction(x) for x in MATCHED[1]]
+    unit = series_moments(MATCHED[0], outcomes, (1,) * 8 if ratio else None)
+    assert window_arm_spread((unit,) * 4, ratio=ratio) == ((6, 9, 2, 2),) * 4
+
+
+def test_pilot_baseline_applies_the_80_percent_bound_to_the_matched_spread():
+    baseline = _window_pilot_baseline(
+        units=dict.fromkeys("abcd", MATCHED), independence_unit="unit_cycle"
+    )
+    # Pooled df: treated 4 * 5 = 20, control 4 * 1 = 4.
+    assert (baseline.sd_treated, baseline.sd_control) == pytest.approx(
+        (
+            math.sqrt(_pilot_variance_bound(9.0, 20)),
+            math.sqrt(_pilot_variance_bound(2.0, 4)),
+        ),
+        rel=1e-12,
+    )
+
+
+def test_sd_treated_defaults_to_sd_control():
+    assert _baseline(p=0.5, T=48, sd=2.0).sd_treated == 2.0
+
+
+def test_pilot_baseline_refuses_a_forecast_adjusted_metric():
+    with pytest.raises(CodedError) as caught:
+        _window_pilot_baseline(
+            units={"a": B6, "b": B6}, independence_unit="unit_cycle", metric="orders_adj"
+        )
+    assert caught.value.code == "power.switchback.procedure"
 
 
 @given(

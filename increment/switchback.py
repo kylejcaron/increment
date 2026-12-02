@@ -99,11 +99,12 @@ from increment.estimation.contrast_results import (
     _validate_replication_counts,
     _validate_retained_window,
 )
-from increment.estimation.switchback_windows import series_moments
+from increment.estimation.switchback_windows import series_moments, zero_denominator
 from increment.power.switchback_profiles import (
     SwitchbackConversionBaseline,
     SwitchbackTrajectoryBaseline,
 )
+from increment.power.switchback_windows import SwitchbackWindowBaseline
 from increment.semantics.assignment import (
     BernoulliWindowOrder,
     FixedCountOrder,
@@ -450,7 +451,12 @@ class FrameSwitchbackSource:
 
     def planning_baseline(
         self, metric: Metric, *, delta_ref: float | None = None
-    ) -> SwitchbackBaseline | SwitchbackTrajectoryBaseline | SwitchbackConversionBaseline:
+    ) -> (
+        SwitchbackBaseline
+        | SwitchbackTrajectoryBaseline
+        | SwitchbackConversionBaseline
+        | SwitchbackWindowBaseline
+    ):
         """Fit the planning model corresponding to the observed metric and schedule."""
         from increment.power.switchback import SwitchbackBaseline
 
@@ -465,7 +471,21 @@ class FrameSwitchbackSource:
                 ),
                 **stats.failure_context,
             )
-        if isinstance(stats, (SwitchbackMetricStats, WindowContrastStats)):
+        if isinstance(stats, WindowContrastStats):
+            if stats.aggregation == "ratio":
+                zero = zero_denominator(stats.series)
+                if zero is not None:
+                    _reject_metric(
+                        message=(
+                            f"Metric {metric.name!r} has a zero mean denominator in the pilot "
+                            f"({zero.arm} arm); a ratio has no planning spread."
+                        ),
+                        metric=metric.name,
+                        reason=zero.reason,
+                        arm=zero.arm,
+                    )
+            return SwitchbackWindowBaseline.from_pilot(stats, self.context.study.assignment)
+        if isinstance(stats, SwitchbackMetricStats):
             _reject_metric(
                 message="Sizing this metric needs a model for its joint measurements; use a design-matched simulation.",
                 metric=metric.name,
