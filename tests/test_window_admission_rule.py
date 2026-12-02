@@ -68,3 +68,11 @@ def test_window_refusal_is_certain_below_four_windows():
     rule = window_admission_rule(3, 0.5)
     assert rule.refusal_probability == 1.0
     assert rule.log_refusal == 0.0
+
+
+def test_refused_tail_past_float_underflow_keeps_its_log():
+    # 2(T+1)/2**T underflows to zero near T=1087 at p = 1/2; its log must not.
+    rule = window_admission_rule(1200, 0.5)
+    expected = math.log(2 * 1201) - 1200 * math.log(2)
+    assert rule.log_refusal == pytest.approx(expected, rel=1e-12, abs=0.0)
+    assert rule.refusal_probability == 0.0

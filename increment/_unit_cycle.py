@@ -373,6 +373,7 @@ def window_admission_rule(windows: int, probability_treated: float) -> WindowAdm
     P(Bin <= 1) + P(Bin >= windows - 1) is summed from its own tails so that it keeps its
     precision when p is near zero or one.
     """
+    from scipy.special import logsumexp
     from scipy.stats import binom
 
     _positive_int(windows, "windows")
@@ -382,14 +383,11 @@ def window_admission_rule(windows: int, probability_treated: float) -> WindowAdm
     if not admitted:
         return WindowAdmissionRule(windows, 0.0, 1.0, 0.0)
     probability = float(binom.pmf(admitted, windows, probability_treated).sum())
-    refused = min(
-        1.0,
-        float(
-            binom.cdf(1, windows, probability_treated)
-            + binom.sf(windows - 2, windows, probability_treated)
-        ),
+    log_refused = float(
+        logsumexp(binom.logpmf([0, 1, windows - 1, windows], windows, probability_treated))
     )
-    log_refusal = math.log1p(-probability) if refused > 0.5 else math.log(refused)
+    refused = min(1.0, math.exp(log_refused))
+    log_refusal = math.log1p(-probability) if refused > 0.5 else log_refused
     return WindowAdmissionRule(windows, probability, refused, log_refusal)
 
 
