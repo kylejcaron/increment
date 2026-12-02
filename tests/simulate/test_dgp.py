@@ -964,7 +964,7 @@ def _zspace_clipped_rate(mu: float, sigma: float) -> float:
         return expit(x) * math.exp(-0.5 * z * z) / math.sqrt(2.0 * math.pi)
 
     total = 0.0
-    for lo, hi in zip(points, points[1:], strict=True):
+    for lo, hi in zip(points[:-1], points[1:], strict=True):
         total += quad(integrand, lo, hi, epsabs=1e-14, epsrel=1e-13, limit=500)[0]
     return total
 
