@@ -10087,6 +10087,14 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 
 **Stage:** read
 
+**Condition:** per-window switchback assignment counts tested against the readout's window law
+
+**Status:** supported
+
+**Operation:** `health_check()`
+
+**Stage:** read
+
 **Condition:** moments replay retains no declared trigger membership
 
 **Status:** supported

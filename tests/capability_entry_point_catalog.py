@@ -1805,6 +1805,7 @@ _AUXILIARY_ROWS: tuple[EntryRow, ...] = (
                 _consumer("callable_experiment_health", "health_unit_summary"),
                 _consumer("callable_experiment_health", "health_unit_panel"),
                 _consumer("callable_experiment_health", "health_switchback"),
+                _consumer("callable_experiment_health", "health_switchback_window_law"),
                 _consumer("callable_experiment_health", "health_moments"),
             ),
         },
