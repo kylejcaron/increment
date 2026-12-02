@@ -12,7 +12,7 @@ from hypothesis import strategies as st
 from scipy.stats import norm, t
 
 from increment._unit_cycle import window_admission_rule
-from increment.errors import CodedError
+from increment.errors import CodedError, InvalidRequestError
 from increment.estimation.decision_types import ContrastDecisionProcedure
 from increment.estimation.switchback_windows import series_moments, window_difference, window_ratio
 from increment.power.switchback import SwitchbackBaseline
@@ -23,6 +23,7 @@ from increment.power.switchback_profiles import (
 from increment.power.switchback_schedule import switchback_schedule_refusal_probability
 from increment.power.switchback_windows import (
     SwitchbackWindowBaseline,
+    SwitchbackWindowPowerResult,
     _closed_form_variance,
     switchback_window_power,
 )
@@ -115,10 +116,10 @@ def test_window_refusal_probability(independence, n, T, expected):
 
 def test_refusal_probability_many_short_window_units():
     # T=14, p=.5: a unit is left out when Bin(14,.5) is in {0,1,13,14}: 15/8192.
-    # Refusal needs every unit left out: (15/8192)^500.
+    # Refusal needs every unit left out: (15/8192)^20, representable where 500 units underflow.
     assert switchback_schedule_refusal_probability(
-        _assignment(0.5, "unit_cycle"), 500, cycles_per_unit=14
-    ) == pytest.approx((15 / 8192) ** 500, abs=1e-12)
+        _assignment(0.5, "unit_cycle"), 20, cycles_per_unit=14
+    ) == pytest.approx((15 / 8192) ** 20, rel=1e-12)
 
 
 def test_shared_window_refusal_probability_needs_one_cycle_per_unit():
@@ -316,6 +317,40 @@ def test_admission_that_underflows_to_zero_is_refused():
     with pytest.raises(CodedError) as caught:
         switchback_window_power(2, 1.0, _baseline(1e-200, 4), _procedure())
     assert caught.value.code == "power.switchback.n"
+    assert caught.value.context["field"] == "probability_treated"
+
+
+@pytest.mark.parametrize("field", ["forecast_column", "reference"])
+def test_adjusted_procedure_refusals_route_to_the_unadjusted_metric(field):
+    procedure = (
+        _procedure(forecast_column="forecast")
+        if field == "forecast_column"
+        else _procedure().model_copy(update={"reference": "unit-cycle reference"})
+    )
+    with pytest.raises(CodedError) as caught:
+        switchback_window_power(4, 1.0, _baseline(0.5, 48), procedure)
+    assert caught.value.context["field"] == field
+    assert caught.value.context["route"] == "Plan the unadjusted metric."
+
+
+def test_window_result_names_a_null_without_its_reason():
+    with pytest.raises(InvalidRequestError) as caught:
+        SwitchbackWindowPowerResult(
+            baseline=_baseline(0.5, 48),
+            procedure=_procedure(),
+            n=4,
+            delta=1.0,
+            df=10.0,
+            standard_error=0.5,
+            power=None,
+            admission_probability=0.5,
+        )
+    assert caught.value.context["field"] == "power"
+
+
+def test_admission_probability_at_huge_window_count_is_exact():
+    # Refused mass at p = 1/2 is 2(T+1)/2**T, far below float resolution, so admission is 1.
+    assert window_admission_rule(2**40, 0.5).probability == 1.0
 
 
 def test_zero_window_variance_is_unavailable():

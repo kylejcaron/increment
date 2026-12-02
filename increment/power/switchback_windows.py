@@ -170,6 +170,7 @@ def _check_procedure(
             "Plan the unadjusted metric; forecast columns are not modeled.",
             field="forecast_column",
             value=procedure.forecast_column,
+            route="Plan the unadjusted metric.",
         )
     if procedure.reference is not None:
         _invalid(
@@ -177,6 +178,7 @@ def _check_procedure(
             "Plan the unadjusted metric; references are not modeled.",
             field="reference",
             value=procedure.reference,
+            route="Plan the unadjusted metric.",
         )
 
 
@@ -198,8 +200,8 @@ def _series_plan(n: int, baseline: SwitchbackWindowBaseline) -> tuple[float, flo
         _invalid(
             "n",
             "The admission probability underflows to zero for this design.",
-            field="n",
-            value=n,
+            field="probability_treated",
+            value=sequence.probability_treated,
         )
     return admission, series * rule.probability / admission, windows
 

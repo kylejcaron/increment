@@ -368,10 +368,10 @@ class WindowAdmissionRule:
 def window_admission_rule(windows: int, probability_treated: float) -> WindowAdmissionRule:
     """Admit a series with at least two windows in each arm.
 
-    `probability` is P(2 <= Bin(windows, p) <= windows - 2), summed from the admitted
-    binomial terms so that it keeps its precision when p is near one. The refused mass
-    P(Bin <= 1) + P(Bin >= windows - 1) is summed from its own tails so that it keeps its
-    precision when p is near zero or one.
+    `probability` is P(2 <= Bin(windows, p) <= windows - 2), differenced from the tail that
+    holds the admitted mass (upper tail for p <= 1/2, lower tail otherwise) so no term list
+    is built. The refused mass P(Bin <= 1) + P(Bin >= windows - 1) is summed from its own
+    tails so that it keeps its precision when p is near zero or one.
     """
     from scipy.special import logsumexp
     from scipy.stats import binom
@@ -379,10 +379,13 @@ def window_admission_rule(windows: int, probability_treated: float) -> WindowAdm
     _positive_int(windows, "windows")
     if not math.isfinite(probability_treated) or not 0 < probability_treated < 1:
         _refuse("unit_cycle.invalid_design", reason="probability_treated must be in (0,1)")
-    admitted = list(range(2, windows - 1))
-    if not admitted:
+    if windows < 4:
         return WindowAdmissionRule(windows, 0.0, 1.0, 0.0)
-    probability = float(binom.pmf(admitted, windows, probability_treated).sum())
+    p = probability_treated
+    if p <= 0.5:
+        probability = float(binom.sf(1, windows, p) - binom.sf(windows - 2, windows, p))
+    else:
+        probability = float(binom.cdf(windows - 2, windows, p) - binom.cdf(1, windows, p))
     log_refused = float(
         logsumexp(binom.logpmf([0, 1, windows - 1, windows], windows, probability_treated))
     )
