@@ -61,11 +61,7 @@ roster = ReplicationSet(
     model="exchangeable",
     scale="difference",
     target_settings="markets eligible for this checkout change",
-    inclusion_rule="all three markets registered before reading results",
     selection="outcome_independent",
-    dependence="independent",
-    independence_basis="separate markets with no shared or reassigned accounts",
-    model_rationale="equally representative markets, regardless of sample size",
     setting_effects="approximately_normal",
     setting_effects_rationale="similar market conditions with no distinct groups of effects",
     new_setting_independent_draw=True,
@@ -123,6 +119,13 @@ except CapabilityError as error:
 else:
     raise AssertionError("Experiments sharing a group must not be combined")
 ```
+
+Leaving `dependence` at its default `"independent"` states that the
+experiments share no assigned units or controls. Give experiments that share
+either the same `independence_group`: synthesis refuses a shared group
+(`synthesis.dependent`) but cannot detect sharing that was not recorded.
+`inclusion_rule`, `independence_basis` and `model_rationale` are optional
+notes saved with the set for reviewers.
 
 The mean is about −$0.33 per account. Leaving out the loss in the west moves
 it to +$0.50. That change shows how much the conclusion depends on the west

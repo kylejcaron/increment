@@ -154,6 +154,7 @@ values.
 
 - Combined replication results flag differences in saved metric hashes. Matching hashes do not establish that the experiments measured the same outcome.
 - [Reuse saved experiments](guides/reuse-experiment-history.md) for replication estimates, cross-metric relationships and a prior for a new experiment.
+- `ReplicationSet`'s `inclusion_rule`, `independence_basis` and `model_rationale` are optional, and `dependence` defaults to `"independent"`.
 
 - Correct small relative mean effects that rounded to zero, paired effects that
   depended on row order, delayed-outcome differences that lost small gaps, and
