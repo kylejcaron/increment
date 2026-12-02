@@ -10,6 +10,127 @@ The notes describe behavior at the time each change was made. Later changes may
 supersede them; old names and call forms below are historical, not runnable
 instructions for the current API.
 
+## November audit repairs
+
+Corrections from the November package audit. Each item names what changed for
+users; refusal codes are listed on the [error-code page](error-codes.md).
+
+### Installation and saved formats
+
+- `increment[warehouse]` and `increment[demo]` require Ibis 12.0.0 or newer on
+  every supported Python. Ibis 10.1–11.1 cannot be installed with the pandas
+  3.0.5 floor. `increment[demo]` requires DuckDB 1.3.1 or newer on Python
+  3.12–3.13 (1.4.3 on 3.14) and PyYAML 6.0.3 or newer. The documented core
+  floors are Pydantic 2.14.2 and Narwhals 2.28.0.
+- Warehouse and artifact sequential checkpoints are written as version 3, with
+  exposure proofs in one canonical UTC form. Continuing a version 2 checkpoint
+  from a warehouse or artifact source refuses with
+  `sequential.continuation.legacy`; keep the writing release to continue it,
+  or register a new protocol. Never restart monitoring on the same data.
+  Dataframe checkpoints are unchanged.
+- Decision logs recorded with the old 0.05 family budget no longer replay
+  against a plan with a different registered budget; this supersedes the
+  earlier note that existing decision logs replay unchanged.
+- Unit-day manifests can record an `observation_cutoff_ts`; outcome statistics
+  exclude exposures after it. Releases before this one reject a manifest that
+  records a cutoff.
+- Experiment JSON and artifact contexts accept a finite float written as an
+  integer (`1e16` as `10000000000000000`). Other integers of magnitude 2^53 or
+  more refuse (`kernel.request.invalid`, `definition.artifact_json_values`).
+- Encouragement-uptake artifacts publish `experiment_id` and `unit_id` as
+  strings, and artifact integer periods serialize as strings; publication
+  refuses relations whose column types are not the canonical artifact types.
+- `ConfoundingSensitivity` dumps include `parent_identity`;
+  `DailyMetricValue.interval_unavailable_reason` is omitted from dumps when
+  empty.
+
+### Deprecations
+
+- `HistorySelector.contrast` takes an ordered `(control, treatment)` pair.
+  Joined `"control:treatment"` strings warn
+  (`store.history.contrast_string_deprecated`), refuse with
+  `store.history.ambiguous` when saved runs name more than one pair, and are
+  removed in 1.0.0.
+
+### New refusals
+
+These requests previously returned a value that depended on an accident of the
+input (arm order, rounding, a silently dropped row) and now refuse before
+reading data:
+
+- Planning: heterogeneous multi-arm pilot first stages
+  (`analysis.planning_baseline.ambiguous_compliance`; restrict the pilot to
+  control and the targeted arm); directional percentile-winsorized metrics
+  (`readout.metric.percentile_winsorization`); segment alternatives that imply
+  a rate above one, and segment contrasts whose cells cannot reach the dense
+  reference; non-integer `n_per_arm` (`power.core.n_per_arm_int`).
+  `power.solved_too_small` is retired in favour of
+  `power.segment_pairwise_contrast_range`.
+- Ratio metrics whose numerator and denominator windows differ
+  (`definition.ratio.window_mismatch`); covariances that break the
+  Cauchy-Schwarz bound, on either sign
+  (`estimation.variance.ratio_variance.correlation_not_representable`).
+- Encouragement requests that pair compliance with ITT or LATE but select no
+  outcome metric, on run and as-of views
+  (`readout.encouragement.outcome_required`).
+- Observational selectors registered for two estimators
+  (`estimation.estimator.ref.mapping_conflict`); `Method` labels that name a
+  different estimator than they run, such as `Method(name="cuped_multicovariate")`
+  without the multicovariate reduction.
+- Custom evidence providers asked for a population they do not declare; a
+  request that names no population still names `assigned`.
+- Sequential registration of blocked, adaptive, quota or fixed-count
+  assignment (`sequential.route.unsupported`), and grafted or rewritten
+  checkpoints (`sequential.continuation.rewrite`).
+- Moments exports of a metric with no rows (`evidence.operation_unavailable`);
+  calendar trends of winsorized means, entity-less facts and `count_distinct`
+  means or ratio parts (`report.metric.unsupported`); rollout pricing of
+  metrics that are not increase-oriented (`breakout.price_rollout_metrics`);
+  open raw segment-contrast rows without persisted moments
+  (`breakout.segment_contrast_raw_evidence_unavailable`); warehouse periods of
+  timestamp, float, boolean or decimal type (`unsupported_period_type`).
+- `simulate_raw_logs` refuses unresolvable conversion calibration
+  (`simulate.dgp.conversion_calibration_unresolved`) instead of crashing; the
+  widened search refuses fewer lifts than before.
+
+### Corrected numbers
+
+- Additive mean, ratio, CUPED and LATE contrasts are formed from exact arm
+  values and rounded once, so a small contrast at a large metric offset is no
+  longer lost; daily and whole-window rows report the same p-value.
+- Ratio, log-ratio, CUPED residual and planning variances are exact rational
+  quadratics; standard errors at subnormal scale no longer underflow to missing.
+- Quantile p-values below about 1e-150 resolve toward their true value.
+- Joint-Q fixed power centres on an observed anchor; shifted-null MDEs replay
+  to a powered alternative; exact-binomial sizing seeds from the two rates;
+  segment allocation splits each arm budget into whole units, so required sizes
+  and companion MDEs can shift; shared-schedule switchback planning uses the
+  exact admission probability, and an exhausted size search reports
+  `search_budget_exhausted`.
+- Registered sequential e-BH families select at the exact rational `q` of the
+  population's registration; decisions use the metric-side direction under a
+  negative control; unavailable sequential and relative rows are
+  `not_evaluated` with their cause, and an empty arm abstains for every law.
+- Sequential capture counts enrollment at the capture date, not outcome
+  maturity.
+
+### Warehouse and time handling
+
+- Uptake windows, version validity bounds and weekly periods no longer depend
+  on the session time zone or Snowflake `WEEK_START`; pinned capture starts at
+  the local midnight that opens the preperiod; freshness survives pruning of
+  old outcome rows; NULL dimension segments stay separate from the label
+  `'<missing>'`; `count_distinct` compares exact raw values.
+- Dataframe readers copy Arrow inputs, so later edits to the backing arrays do
+  not change results.
+
+### Readout text
+
+- Confidence labels use the shortest exact form (`95%`, `99.99%`). One-sided
+  labels name a nonzero tested boundary; rows that ran no test say "no test
+  recorded". Trend lines draw only for matching segment rows, and a segment
+  headline skips empty periods.
+
 ## Interaction preparation and related corrections
 
 - Interaction tables name a mean metric's unit from `DashboardConfig.metric_units`.
