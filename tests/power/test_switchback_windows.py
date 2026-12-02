@@ -3,7 +3,8 @@
 import math
 from collections.abc import Iterator
 from fractions import Fraction
-from itertools import product
+from itertools import combinations, product
+from statistics import mean, variance
 
 import numpy as np
 import pytest
@@ -717,6 +718,21 @@ def _history(observed, *, independence_unit="unit_cycle", denominators=None, win
 
 
 def test_history_spread_is_the_average_over_admitted_splits():
+    # Admitted splits have 2 to 6 treated of 8 windows. A random subset's sample variance is
+    # unbiased for S² = 47/7, so both arms' averages over the splits equal S².
+    splits = [s for n in range(2, 7) for s in combinations(range(8), n)]
+    assert mean(variance([MATCHED_Y[i] for i in s]) for s in splits) == pytest.approx(
+        47 / 7, rel=1e-12
+    )
+    controls = [[MATCHED_Y[i] for i in range(8) if i not in s] for s in splits]
+    assert mean(variance(c) for c in controls) == pytest.approx(47 / 7, rel=1e-12)
+    baseline = _history((MATCHED_Y,), windows_per_unit=8)
+    assert baseline.sd_control == pytest.approx(
+        math.sqrt(_pilot_variance_bound(47 / 7, 7)), rel=1e-12
+    )
+
+
+def test_history_stretches_of_four_pool_by_degrees_of_freedom():
     # Two stretches of four windows: sample variances 15 and 2/3, equal df, so the pool is 47/6.
     baseline = _history((MATCHED_Y,), windows_per_unit=4)
     assert baseline.windows_per_unit == 4
@@ -748,8 +764,42 @@ def test_shared_history_duplicated_roster_gives_the_same_spread():
 def test_ratio_history_with_unit_denominators_matches_the_mean_history():
     # Unit denominators of one make the ratio r = mean(y); the linearized contributions are y - r.
     ratio = _history((MATCHED_Y,) * 2, denominators=((1.0,) * 8,) * 2)
-    mean = _history((MATCHED_Y,) * 2)
-    assert ratio.sd_control == pytest.approx(mean.sd_control)
+    unit_mean = _history((MATCHED_Y,) * 2)
+    assert ratio.sd_control == pytest.approx(unit_mean.sd_control)
+
+
+def test_ratio_history_linearizes_each_stretch_at_its_own_ratio():
+    # Denominators alternate 1, 2. Stretch 1: r = 80/12 = 20/3, D̄ = 3/2, SS_yy = 47,
+    # SS_yd = -5, SS_dd = 2, so its spread is (47 + 200/3 + 800/9) / ((9/4)·7) = 7292/567.
+    # Stretch 2 is the same plus 5 to every outcome: r = 120/12 = 10 and the spread is 1388/63.
+    # Pooled over df 14: (7292/567 + 12492/567) / 2 = 9892/567.
+    shifted = tuple(y + 5 for y in MATCHED_Y)
+    baseline = _history((MATCHED_Y + shifted,), denominators=((1.0, 2.0) * 8,), windows_per_unit=8)
+    assert baseline.sd_control == pytest.approx(
+        math.sqrt(_pilot_variance_bound(9892 / 567, 14)), rel=1e-12
+    )
+
+
+def test_shared_ratio_history_plans_from_the_roster_mean():
+    # Roster-mean denominators are 3/2 in every window, so the mean ratio is 80/12 and the
+    # linearized contributions are y / (3/2) - r: spread (47/7) / (3/2)^2 = 188/63.
+    baseline = _history(
+        (MATCHED_Y, MATCHED_Y),
+        independence_unit="shared_block",
+        denominators=((1.0, 2.0) * 4, (2.0, 1.0) * 4),
+    )
+    assert baseline.windows_per_unit is None
+    assert baseline.sd_control == pytest.approx(
+        math.sqrt(_pilot_variance_bound(188 / 63, 7)), rel=1e-12
+    )
+
+
+def test_history_accepts_numpy_scalars_from_a_frame():
+    # Dataframe reads arrive as NumPy scalars; every value here is exact in float32.
+    recorded = np.array([MATCHED_Y, MATCHED_Y], dtype=np.float32)
+    assert _history(recorded).sd_control == pytest.approx(
+        _history((MATCHED_Y, MATCHED_Y)).sd_control, rel=1e-12
+    )
 
 
 @pytest.mark.parametrize(
@@ -761,6 +811,17 @@ def test_ratio_history_with_unit_denominators_matches_the_mean_history():
             "zero_denominator",
             {"observed": ((1.0,) * 8,), "denominators": ((0.0,) * 8,), "windows_per_unit": 8},
         ),
+        ("history_shape", {"observed": ((1.0,) * 8, (1.0,) * 7)}),
+        ("history_shape", {"observed": ((1.0,) * 8,), "denominators": ((1.0,) * 7,)}),
+        ("history_shape", {"observed": ()}),
+        ("invalid_plan_length", {"observed": ((1.0,) * 8,), "windows_per_unit": 8.0}),
+        ("invalid_plan_length", {"observed": ((1.0,) * 8,), "windows_per_unit": True}),
+        ("invalid_history_value", {"observed": ((math.nan,) * 8,)}),
+        ("invalid_history_value", {"observed": ((math.inf,) * 8,)}),
+        ("invalid_history_value", {"observed": ((1.0,) * 8,), "denominators": ((math.nan,) * 8,)}),
+        ("invalid_history_value", {"observed": ((1.0, "x") + (3.0,) * 6,)}),
+        ("invalid_history_value", {"observed": (1.0, 2.0)}),
+        ("invalid_history_value", {"observed": ("12345678",)}),
     ],
 )
 def test_history_refusal_names_the_reason(reason, kwargs):

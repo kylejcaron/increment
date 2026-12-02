@@ -78,11 +78,30 @@ def _pooled_sd(arms: Sequence[tuple[int, Fraction]]) -> float:
 _Series = tuple[tuple[Fraction, ...], tuple[Fraction, ...] | None]
 
 
+def _exact_rows(rows: Sequence[Sequence[float]], field: str) -> list[tuple[Fraction, ...]]:
+    """Each recorded row as exact fractions; a non-numeric or non-finite cell is a coded refusal."""
+
+    def exact(value: float) -> Fraction:
+        if isinstance(value, (str, bytes)):
+            raise TypeError("recorded values must be numbers")
+        return Fraction(value)
+
+    try:
+        return [tuple(exact(v) for v in row) for row in rows]
+    except (ValueError, TypeError, OverflowError):
+        _invalid(
+            "baseline",
+            "Recorded history must hold finite numbers.",
+            field=field,
+            reason="invalid_history_value",
+        )
+
+
 def _recorded_series(
     observed: Sequence[Sequence[float]], denominators: Sequence[Sequence[float]] | None
 ) -> list[_Series]:
     """Each unit's recorded windows as an exact ``(Y, D)`` series; ``D`` is None without denominators."""
-    rows = [tuple(Fraction(v) for v in unit) for unit in observed]
+    rows = _exact_rows(observed, "observed")
     width = len(rows[0]) if rows else 0
     if not width or any(len(row) != width for row in rows):
         _invalid(
@@ -93,7 +112,7 @@ def _recorded_series(
         )
     if denominators is None:
         return [(row, None) for row in rows]
-    dens = [tuple(Fraction(v) for v in unit) for unit in denominators]
+    dens = _exact_rows(denominators, "denominators")
     if [len(d) for d in dens] != [width] * len(rows):
         _invalid(
             "baseline",
