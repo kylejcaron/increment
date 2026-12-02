@@ -147,7 +147,7 @@ from increment.estimation.sequential import (
     MixedFamily,
 )
 from increment.estimation.sequential_result import SequentialResult
-from increment.estimation.variance import VARIANCE_MODELS
+from increment.estimation.variance import VARIANCE_MODELS, log_mean_interval
 from increment.semantics.design import Encouragement, Observational, Randomized
 from increment.semantics.models import Metric, RetentionMetric
 from increment.semantics.sequential import ASYMPTOTIC_LAWS
@@ -1345,9 +1345,11 @@ class DailyMetricValue(CodedModel, BaseModel):
     ds: date
     metric: str
     group_id: str
-    value: Estimate | None  # absolute mean; Wald CI: mean +/- z * sqrt(var / n)
+    value: Estimate | None  # absolute mean; CI: exp of the log-scale Wald interval
     value_scale: Literal["absolute"] = "absolute"
     unavailable: ExclusionReason | None = None
+    # Set when the log-scale interval has an endpoint outside float range; ``value`` is kept.
+    interval_unavailable_reason: Literal["log_interval_not_representable"] | None = None
     n: int
     ds_basis: Literal["calendar", "cohort"] = "calendar"
     dimension: str | None = None  # the breakout column name, e.g. "country"
@@ -1377,8 +1379,11 @@ class DailyMetricValue(CodedModel, BaseModel):
         return self
 
     def __setstate__(self, state: dict[str, object]) -> None:
-        # A value pickled before ``value_scale`` was a field has no entry for it.
-        cast("dict[str, object]", state["__dict__"]).setdefault("value_scale", "absolute")
+        # A value pickled before ``value_scale`` or ``interval_unavailable_reason`` existed
+        # has no entry for it.
+        dict_state = cast("dict[str, object]", state["__dict__"])
+        dict_state.setdefault("value_scale", "absolute")
+        dict_state.setdefault("interval_unavailable_reason", None)
         super().__setstate__(state)
 
 
@@ -5112,17 +5117,25 @@ def run_daily(
         metric_type = metric_types[metric]
         variance_model = VARIANCE_MODELS.get(metric_type)
         log_mean, se = variance_model.log_mean_se(arm)
+        interval = log_mean_interval(log_mean, se, z)
+        if interval is None:
+            estimate = Estimate(value=math.exp(log_mean), lb=None, ub=None, level=None, alpha=None)
+        else:
+            estimate = Estimate(
+                value=math.exp(log_mean),
+                lb=interval[0],
+                ub=interval[1],
+                level=math.fsum((1.0, -alpha)),
+                alpha=alpha,
+            )
         results.append(
             DailyMetricValue(
                 ds=_coerce_date(row["ds"]),
                 metric=metric,
                 group_id=group_id,
-                value=Estimate(
-                    value=math.exp(log_mean),
-                    lb=math.exp(log_mean - z * se),
-                    ub=math.exp(log_mean + z * se),
-                    level=math.fsum((1.0, -alpha)),
-                    alpha=alpha,
+                value=estimate,
+                interval_unavailable_reason=(
+                    None if interval is not None else "log_interval_not_representable"
                 ),
                 n=n,
                 ds_basis=ds_basis,

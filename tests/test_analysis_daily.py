@@ -2646,4 +2646,115 @@ def test_daily_values_pickled_without_value_scale_load_as_absolute():
     assert restored.to_frame(backend="polars").equals(values.to_frame(backend="polars"))
 
 
+def test_daily_values_pickled_without_interval_reason_load_with_none():
+    """A row pickled before ``interval_unavailable_reason`` was a field loads with no reason."""
+    import io
+    import pickle
+
+    result, (_lift, values_view) = _daily_revenue_run()
+    row = next(iter(result.readout(values_view)))
+
+    class EarlierRelease(pickle.Pickler):
+        """Writes what a release before ``interval_unavailable_reason`` wrote for the row."""
+
+        def reducer_override(self, obj):
+            if isinstance(obj, DailyMetricValue):
+                restore, arguments, state, *rest = obj.__reduce_ex__(pickle.DEFAULT_PROTOCOL)
+                fields = {
+                    k: v for k, v in state["__dict__"].items() if k != "interval_unavailable_reason"
+                }
+                fields_set = state["__pydantic_fields_set__"] - {"interval_unavailable_reason"}
+                earlier = {**state, "__dict__": fields, "__pydantic_fields_set__": fields_set}
+                return restore, arguments, earlier, *rest
+            return NotImplemented
+
+    saved = io.BytesIO()
+    EarlierRelease(saved).dump(row)
+    restored = pickle.loads(saved.getvalue())
+    assert restored.interval_unavailable_reason is None
+    assert restored.value == row.value
+
+
+def _unrepresentable_interval_run(*, overall: bool):
+    """One day, two metrics. Control ``rev`` has mean 0.001 with spread wide enough that
+    its log-scale interval leaves float range; ``healthy`` is the same ``[4..9]`` in both arms.
+    Returns the result and the experiment's views (overall first when requested)."""
+    import dataclasses
+
+    import polars as pl
+
+    from increment import MetricSpec, Randomized, from_frame, run
+
+    day = date(2026, 2, 1)
+    control_rev = [-1.0, 1.002] * 3
+    treatment = [4.0, 5.0, 6.0, 7.0, 8.0, 9.0]
+    rows = [
+        {
+            "user_id": f"{arm[0]}{unit}",
+            "variant": arm,
+            "day": day,
+            "exposed": day,
+            "rev": rev,
+            "healthy": healthy,
+        }
+        for arm, revs in (("control", control_rev), ("treatment", treatment))
+        for unit, (rev, healthy) in enumerate(zip(revs, treatment, strict=True))
+    ]
+    experiment, reader = from_frame(
+        pl.DataFrame(rows),
+        shape="panel",
+        unit="user_id",
+        group="variant",
+        date="day",
+        exposure_date="exposed",
+        design=Randomized(
+            control_group="control",
+            allocation=dict.fromkeys(("control", "treatment"), 0.5),
+            allocation_scheme="independent",
+        ),
+        metrics=[MetricSpec(name="rev"), MetricSpec(name="healthy")],
+        plan=AnalysisPlan(primary="rev"),
+    )
+    values_view = View.daily(values=True)
+    if overall:
+        experiment = experiment.with_views(values_view)
+    else:
+        experiment = dataclasses.replace(experiment, views=(values_view,))
+    with reader:
+        result = run(experiment, reader)
+    return result, experiment.views
+
+
+def test_unrepresentable_log_interval_keeps_point_and_nulls_interval():
+    result, (values_view,) = _unrepresentable_interval_run(overall=False)
+    by_key = {(row.metric, row.group_id): row for row in result.readout(values_view)}
+
+    control = by_key[("rev", "control")]
+    assert control.value.value == pytest.approx(0.001)
+    assert control.value.lb is None and control.value.ub is None
+    assert control.interval_unavailable_reason == "log_interval_not_representable"
+    assert "interval unavailable (log_interval_not_representable)" in str(
+        result.readout(values_view)
+    )
+
+    healthy = by_key[("healthy", "control")]
+    assert healthy.value.lb is not None and healthy.value.ub is not None
+    assert healthy.interval_unavailable_reason is None
+
+
+def test_combined_run_with_unrepresentable_log_interval_completes():
+    """The overall additive net is the arm-mean difference 6.5 - 0.001 = 6.499 and is
+    unaffected by the daily log interval, which the combined run still emits."""
+    result, (overall_view, values_view) = _unrepresentable_interval_run(overall=True)
+    by_key = {(row.metric, row.group_id): row for row in result.readout(values_view)}
+    assert by_key[("rev", "control")].value.value == pytest.approx(0.001)
+    assert by_key[("rev", "control")].value.lb is None
+    overall = next(
+        row
+        for row in result.readout(overall_view)
+        if row.metric == "rev" and row.group_id == "treatment"
+    )
+    assert overall.abs_diff == pytest.approx(6.5 - 0.001)
+
+
 pytestmark = pytest.mark.integration

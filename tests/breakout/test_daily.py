@@ -466,6 +466,45 @@ class TestRunDailyUnavailableRows:
         by_arm = {r.group_id: r for r in result}
         assert by_arm["treatment"].value is None
 
+    def test_log_interval_past_float_range_keeps_point_and_nulls_interval(self):
+        """A near-zero mean with wide spread has a log-scale interval whose
+        endpoints fall outside float range: exp(log mean + z*se) overflows and
+        exp(log mean - z*se) underflows to 0.0. The point stays, the interval is
+        null with its reason, and the healthy arm keeps its finite interval."""
+        control = _make_daily_row(
+            n=6, mean=0.001, var=1.2024012, ds=date(2025, 1, 1), group_id="control"
+        )
+        treatment = _make_daily_row(
+            n=6, mean=6.5, var=3.5, ds=date(2025, 1, 1), group_id="treatment"
+        )
+
+        result = run_daily([control, treatment], [_mean_metric()])
+
+        z = norm.isf(0.025)
+        log_mean = math.log(0.001)
+        se = math.sqrt(1.2024012 / (6 * 0.001**2))
+        assert log_mean + z * se > math.log(np.finfo(float).max)
+        assert log_mean - z * se < math.log(np.nextafter(0.0, 1.0))
+
+        by_arm = {r.group_id: r for r in result}
+        affected = by_arm["control"]
+        assert affected.value is not None
+        assert affected.value.value == pytest.approx(0.001)
+        assert affected.value.lb is None and affected.value.ub is None
+        assert affected.interval_unavailable_reason == "log_interval_not_representable"
+        assert affected.unavailable is None
+
+        healthy = by_arm["treatment"]
+        assert healthy.value is not None
+        se_treatment = math.sqrt(3.5 / (6 * 6.5**2))
+        assert healthy.value.lb == pytest.approx(
+            math.exp(math.log(6.5) - z * se_treatment), rel=1e-12
+        )
+        assert healthy.value.ub == pytest.approx(
+            math.exp(math.log(6.5) + z * se_treatment), rel=1e-12
+        )
+        assert healthy.interval_unavailable_reason is None
+
     def test_estimable_rows_are_completely_unaffected(self):
         """Anti-drift: a fully estimable input returns exactly what it did
         before NaN rows existed - same count, same values, no NaN."""
