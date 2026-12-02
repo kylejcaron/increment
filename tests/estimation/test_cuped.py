@@ -2346,6 +2346,45 @@ class TestRatioCupedSignedAdjustedNumerators:
             assert row.relative_unavailable_reason == "nonpositive_arm_mean"
 
     @staticmethod
+    def _unequal_arms(shift: float = 0.0):
+        """Control has four units and treatment eight, both balanced on x with denominator
+        8 + x. The treatment numerator is 2x + e over the duplicated pattern, so its adjusted
+        mean is exactly zero; the control numerator is 2 + 2x + e. Each is optionally shifted
+        by shift * denominator."""
+        x = np.array([-1.0, -1.0, 1.0, 1.0])
+        e = np.array([-1.0, 1.0, -1.0, 1.0])
+        x_t, e_t = np.tile(x, 2), np.tile(e, 2)
+        den_c, den_t = 8.0 + x, 8.0 + x_t
+        return [
+            _ratio_arm("control", 2.0 + 2.0 * x + e + shift * den_c, den_c, x),
+            _ratio_arm("treatment", 2.0 * x_t + e_t + shift * den_t, den_t, x_t),
+        ]
+
+    def test_unequal_arm_sizes_keep_the_anchored_se_equal_to_the_projected_path(self):
+        """The +denominator shift keeps positive numerators and so goes through
+        _projected; the zero-numerator row must report the same additive SE. Equal arm
+        sizes cannot tell the anchor weights apart, so the arms here differ in size."""
+
+        def additive_row(shift):
+            computation = estimate_lift(
+                metrics=[_ratio_metric()],
+                summary=_summary_df(self._unequal_arms(shift)),
+                control_group="control",
+                methods=[Method(name="cuped", variance_reduction="cuped")],
+            )
+            assert computation.failures == {}
+            (row,) = computation.results
+            return row
+
+        anchored = additive_row(0.0)
+        projected = additive_row(1.0)
+        assert anchored.relative_unavailable_reason == "nonpositive_arm_mean"
+        assert anchored.abs_diff == pytest.approx(-0.25)
+        assert projected.relative_unavailable_reason is None
+        assert anchored.abs_se == pytest.approx(projected.abs_se, rel=1e-12)
+        assert anchored.abs_reference_df == pytest.approx(projected.abs_reference_df)
+
+    @staticmethod
     def _expansion_arms():
         """Two units per arm, unit denominator. Control (X, N) = (4, 1), (6, 3);
         treatment (X, N) = (0, 1), (2, 5). A healthy sibling metric rides along."""
