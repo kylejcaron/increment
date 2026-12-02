@@ -3725,8 +3725,8 @@ def _rebind_source_descriptor(expected, actual, source_id):
 
 
 def _captured_metadata(scenario_id, ingress):
-    """A frozen outcome's metadata, migrated by its case's recorded family scope and cell-key
-    differences."""
+    """A frozen outcome's metadata, migrated by its case's recorded family scope, checkpoint
+    prefix and cell-key differences."""
     from tests.parity_harness.expected_differences import (
         CELL_KEY_DIFFERENCES,
         with_expected_difference,
