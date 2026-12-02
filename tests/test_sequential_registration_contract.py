@@ -2373,7 +2373,7 @@ def test_sub_microsecond_exposure_refuses_capture_before_truncation():
     with pytest.raises(CodedError) as refused:
         _capture_with_exposure_at("2025-01-01 00:00:00.000000001")
     assert refused.value.code == "sequential.source.invalid"
-    assert "exact to the microsecond" in str(refused.value)
+    assert refused.value.context["hazard"] == "sub_microsecond_instant"
 
 
 @pytest.mark.slow
@@ -2402,5 +2402,8 @@ def test_frozen_writer_text_prefix_refuses_new_release_continuation():
                 experiment, resolver, finalized=True, as_of=date(2025, 1, 3), previous=legacy
             )
         assert refused.value.code == "sequential.continuation.rewrite"
+        assert refused.value.context["position"] == 0
+        assert refused.value.context["unit_id"] == "u000"
+        assert refused.value.context["changed"] == "values_or_definitions"
     finally:
         connection.disconnect()

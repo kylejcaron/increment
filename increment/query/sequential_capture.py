@@ -292,6 +292,7 @@ def capture_relations(  # noqa: PLR0913
                     "source.invalid",
                     "exposure instants must be exact to the microsecond; a sub-microsecond "
                     "or null instant cannot be proved without rounding it",
+                    hazard="sub_microsecond_instant",
                 )
             for row in batch.to_pylist():
                 if horizon is not None and position >= retained and row["final_day"] <= horizon:
