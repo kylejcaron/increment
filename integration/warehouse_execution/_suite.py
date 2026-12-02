@@ -265,11 +265,12 @@ fact_sources:
     facts:
       - {{name: enrolled, column: null}}
       - {{name: outcome, column: value}}
+      - {{name: converted, column: converted}}
 exposures:
   - {{name: enrollment, fact: enrolled}}
 metrics:
   - {{name: windowed_mean, type: mean, entity: user_id, fact: outcome, aggregation: sum, window_days: 2}}
-  - {{name: windowed_conversion, type: conversion, entity: user_id, fact: outcome, window_days: 2}}
+  - {{name: windowed_conversion, type: conversion, entity: user_id, fact: converted, window_days: 2}}
 experiments:
   - name: comparison_exp
     exposure: enrollment
@@ -314,6 +315,7 @@ experiments:
                     "experiment_id": None,
                     "group_id": None,
                     "value": float(index) + offset,
+                    "converted": int(index < (4 if arm == "control" else 6)),
                 }
             )
     con.create_table("events_comparison_smoke", obj=rows, overwrite=True)
@@ -350,6 +352,17 @@ experiments:
                 mean_builtin = builtin["windowed_mean"]
                 assert (
                     abs(mean_row.estimate - (mean_builtin.mean_treat - mean_builtin.mean_control))
+                    < 1e-9
+                )
+                conversion_row = next(
+                    row for row in comparison_rows if row.metric == "windowed_conversion"
+                )
+                conversion_builtin = builtin["windowed_conversion"]
+                assert (
+                    abs(
+                        conversion_row.estimate
+                        - (conversion_builtin.mean_treat - conversion_builtin.mean_control)
+                    )
                     < 1e-9
                 )
             finally:

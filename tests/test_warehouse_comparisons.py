@@ -68,11 +68,10 @@ def test_definitions_comparison_counts_match_builtin_overall(seeded_defs, seeded
             expected = builtin[metric]
             assert row.n_control == expected.n_control
             assert row.n_treatment == expected.n_treat
-            if metric == "avg_session_duration":
-                assert expected.mean_treat is not None and expected.mean_control is not None
-                assert row.estimate == pytest.approx(
-                    expected.mean_treat - expected.mean_control, abs=1e-9
-                )
+            assert expected.mean_treat is not None and expected.mean_control is not None
+            assert row.estimate == pytest.approx(
+                expected.mean_treat - expected.mean_control, abs=1e-9
+            )
     finally:
         reader.close()
 
@@ -105,11 +104,10 @@ def test_artifact_comparison_counts_match_builtin_overall(seeded_defs, seeded_co
             expected = builtin[metric]
             assert row.n_control == expected.n_control
             assert row.n_treatment == expected.n_treat
-            if metric == "avg_session_duration":
-                assert expected.mean_treat is not None and expected.mean_control is not None
-                assert row.estimate == pytest.approx(
-                    expected.mean_treat - expected.mean_control, abs=1e-9
-                )
+            assert expected.mean_treat is not None and expected.mean_control is not None
+            assert row.estimate == pytest.approx(
+                expected.mean_treat - expected.mean_control, abs=1e-9
+            )
     finally:
         if reader is not None:
             reader.close()
