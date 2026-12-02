@@ -135,3 +135,13 @@ def test_undeclared_budget_is_refused_rather_than_defaulted():
     with pytest.raises(CodedError) as refusal:
         family_alpha_budget(plan, family, "bh")
     assert refusal.value.code == "store.decision.reference_invalid"
+
+
+def test_registered_budget_is_refused_when_no_member_occupies_a_roster_cell():
+    roster = (_cell(0.05, group_id="control"),)
+    registration = SimpleNamespace(roster=roster, q=0.99)
+    plan = _plan(0.20, _procedure(0.05, registration=registration))
+    family = _family("bonferroni", q=0.99, regime="finite_sample", members=(_member(),))
+    with pytest.raises(CodedError) as refusal:
+        family_alpha_budget(plan, family, "bonferroni")
+    assert refusal.value.code == "store.decision.reference_invalid"

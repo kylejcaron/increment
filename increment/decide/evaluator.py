@@ -5,6 +5,7 @@ from dataclasses import dataclass, replace
 from fractions import Fraction
 from typing import TYPE_CHECKING, Any, Literal, NoReturn, Protocol, cast
 
+from increment._multiplicity import registered_cell, registered_member_cell
 from increment.errors import CodedError
 from increment.kernel.contracts import CompiledPlanBinding, Registration, contract_hash
 from increment.kernel.ports import RunHandlePort, RunRecord
@@ -182,12 +183,12 @@ def family_alpha_budget(plan: _DecisionPlan, family: Any, procedure: str) -> flo
     if registration is not None:
         if multiplicity.validity_regime == "asymptotic_sequential":
             return float(multiplicity.q)
-        members = {_member_coordinate(member) for member in family.members}
-        allocations = (
-            cell.alpha
-            for cell in registration.roster
-            if (cell.metric, cell.group_id, cell.estimand, tuple(cell.segment)) in members
-        )
+        members = {registered_member_cell(member) for member in family.members}
+        allocations = [
+            cell.alpha for cell in registration.roster if registered_cell(cell) in members
+        ]
+        if not allocations:
+            _refuse_undeclared_budget(family)
         return float(sum(allocations))
     if family.view == "breakout":
         return float(plan.alpha)
@@ -201,13 +202,6 @@ def _family_registration(plan: _DecisionPlan, family: Any, metric: str) -> Any:
     if str(family.analysis_population) == "triggered":
         return getattr(inference, "triggered_registration", None)
     return getattr(inference, "registration", None)
-
-
-def _member_coordinate(member: Any) -> tuple[Any, ...]:
-    segment = ()
-    if member.dimension is not None and member.dimension_value is not None:
-        segment = ((member.dimension, member.dimension_value),)
-    return (member.metric, member.group_id, member.estimand, segment)
 
 
 def _refuse_undeclared_budget(family: Any) -> NoReturn:
