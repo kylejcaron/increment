@@ -122,6 +122,20 @@ def test_lin_two_series_pools_hc2_variance_and_dof():
     assert fit.dof == pytest.approx(54 / 19, rel=1e-12)
 
 
+def test_lin_centers_arm_intercepts_at_pooled_forecast_mean():
+    # Arm forecast means 1 and 2 sit either side of the pooled mean 3/2, with slopes 3/2 and 1.
+    # Intercepts at 3/2: treated 7/3 + (3/2)(1/2) = 37/12, control 4/3 - 1/2 = 5/6.
+    # HC2 variances 11/144 and 11/36 give se sqrt(55/144) and Satterthwaite dof 25/17.
+    arms = ((True,) * 3 + (False,) * 3,)
+    outcomes = ((1, 2, 4, 0, 2, 2),)
+    forecasts = ((0, 1, 2, 1, 2, 3),)
+    fit = window_forecast_adjusted(arms, outcomes, forecasts)
+    assert fit.reason is None
+    assert fit.center == Fraction(9, 4)
+    assert fit.se == pytest.approx(math.sqrt(55 / 144), rel=1e-12)
+    assert fit.dof == pytest.approx(25 / 17, rel=1e-12)
+
+
 def test_ratio_of_retained_totals_per_arm():
     series = series_moments((True, True, False, False), (4, 6, 2, 2), (2, 2, 2, 2))
     fit = window_ratio((series,), alpha=0.05)
