@@ -802,6 +802,13 @@ def test_history_accepts_numpy_scalars_from_a_frame():
     )
 
 
+def test_history_of_int64_counts_matches_python_ints():
+    # Squared deviations of counts near 4e9 overflow int64; the exact path keeps Python ints.
+    row = (4_000_000_000, 0, 4_000_000_000, 1, 0, 4_000_000_000, 2, 3)
+    from_numpy = _history(np.array([row], dtype=np.int64)).sd_control
+    assert from_numpy == _history((row,)).sd_control
+
+
 @pytest.mark.parametrize(
     ("reason", "kwargs"),
     [

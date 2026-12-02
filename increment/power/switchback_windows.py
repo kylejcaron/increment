@@ -13,8 +13,9 @@ import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
 from fractions import Fraction
-from typing import Literal
+from typing import Any, Literal
 
+import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from scipy.stats import norm, t
 
@@ -81,10 +82,11 @@ _Series = tuple[tuple[Fraction, ...], tuple[Fraction, ...] | None]
 def _exact_rows(rows: Sequence[Sequence[float]], field: str) -> list[tuple[Fraction, ...]]:
     """Each recorded row as exact fractions; a non-numeric or non-finite cell is a coded refusal."""
 
-    def exact(value: float) -> Fraction:
+    def exact(value: Any) -> Fraction:
         if isinstance(value, (str, bytes)):
             raise TypeError("recorded values must be numbers")
-        return Fraction(value)
+        # Fraction keeps a NumPy integer's fixed-width numerator; convert before exact arithmetic.
+        return Fraction(value.item() if isinstance(value, np.generic) else value)
 
     try:
         return [tuple(exact(v) for v in row) for row in rows]
