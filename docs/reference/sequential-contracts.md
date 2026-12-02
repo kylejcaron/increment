@@ -106,8 +106,8 @@ not just continuation. Bind a manual registration with
 Warehouse and artifact exposure instants are each proved as one UTC text with microseconds,
 such as `2025-01-01T00:00:00.000000Z`. A naive source timestamp is read as UTC, so naive and
 aware forms of the same instant prove identically. An instant with sub-microsecond precision
-cannot be proved without rounding, so capture refuses it with `sequential.source.invalid`. A
-checkpoint whose stored proofs use the earlier backend timestamp text refuses continuation with
+cannot be proved without rounding, so capture refuses it with `sequential.source.invalid`. Every
+warehouse or artifact checkpoint written before this release refuses continuation with
 `sequential.continuation.rewrite`; start a new registered process rather than rewriting it.
 
 ## Capture and continuation
