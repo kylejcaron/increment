@@ -637,7 +637,7 @@ refuses with `source.frame.switchback.metric` and one of these reasons:
 - `forecast_clock_dtype`: `forecast_at` and `assigned_at` are not both DATE,
   or both TIMESTAMP in one time zone.
 - `forecast_not_pre_assignment`: some `forecast_at` is not strictly before
-  every `assigned_at`, or either date is NULL.
+  every `assigned_at`, or either clock is NULL.
 - `nonnumeric_forecast`: the forecast column named in `covariates` is not numeric.
 - `nonfinite_forecast`: a NUMERIC forecast column holds NaN, or a value is infinite.
 

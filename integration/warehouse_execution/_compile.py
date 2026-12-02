@@ -528,14 +528,18 @@ def _capture_switchback_expressions():
     con.raw_sql("INSERT INTO sb_forecasts VALUES " + ", ".join(forecasts))
     expressions = []
     backend_type = type(con)
-    original_execute = backend_type.execute
+    originals = {name: getattr(backend_type, name) for name in ("execute", "to_pyarrow")}
 
-    def capture_execute(backend, expression, *args, **kwargs):
-        if backend is con and isinstance(expression, ir.Expr):
-            expressions.append(expression)
-        return original_execute(backend, expression, *args, **kwargs)
+    def capturing(original):
+        def capture(backend, expression, *args, **kwargs):
+            if backend is con and isinstance(expression, ir.Expr):
+                expressions.append(expression)
+            return original(backend, expression, *args, **kwargs)
 
-    backend_type.execute = capture_execute
+        return capture
+
+    for name, original in originals.items():
+        setattr(backend_type, name, capturing(original))
     try:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "switchback.yaml"
@@ -548,7 +552,8 @@ def _capture_switchback_expressions():
             finally:
                 reader.close()
     finally:
-        backend_type.execute = original_execute
+        for name, original in originals.items():
+            setattr(backend_type, name, original)
         con.disconnect()
     unique = {
         str(ibis.to_sql(expression, dialect="duckdb")): expression for expression in expressions
