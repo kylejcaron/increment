@@ -82,7 +82,10 @@ depends_on = [
 [[modules]]
 path = "increment.portfolio.archive"
 layer = "program"
-depends_on = ["increment._canonical", "increment.errors"]
+depends_on = [
+  "increment._canonical", "increment.errors", "increment.kernel.ports",
+  "increment.portfolio.corpus", "increment.portfolio.joint", "increment.store",
+]
 
 [[modules]]
 path = "increment.portfolio.corpus"

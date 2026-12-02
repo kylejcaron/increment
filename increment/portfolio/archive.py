@@ -9,7 +9,7 @@ import tempfile
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated, Self
+from typing import Annotated, Self, cast
 
 from pydantic import (
     AfterValidator,
@@ -32,6 +32,10 @@ from increment.errors import (
     WireFormatError,
     refuse,
 )
+from increment.kernel.ports import RunRecord
+from increment.portfolio.corpus import _RUN, TrialEvidence, TrialRegistration
+from increment.portfolio.joint import _REPLAY, JointCapture
+from increment.store import ResultsStore, RunHandle
 
 _VERSION = 1
 
@@ -209,6 +213,17 @@ def _require_name(model: str, field: str, value: object) -> None:
         )
 
 
+def _require_aware(model: str, field: str, value: object) -> None:
+    if not isinstance(value, datetime) or value.utcoffset() is None:
+        refuse(
+            MODEL_FIELD_REFUSALS["model.field.type"],
+            model=model,
+            field=field,
+            value=value,
+            constraint="a timezone-aware datetime",
+        )
+
+
 class ExperimentArchive:
     """Programs and experiments recorded once, saved as deterministic JSON.
 
@@ -342,18 +357,9 @@ class ExperimentArchive:
         no recorded run and keeps its removed runs.
         """
         _require_name("ExperimentArchive.register", "experiment_id", experiment_id)
-        for field, value in (
-            ("registered_at", registered_at),
-            ("enrollment_start", enrollment_start),
-        ):
-            if value is not None and (not isinstance(value, datetime) or value.utcoffset() is None):
-                refuse(
-                    MODEL_FIELD_REFUSALS["model.field.type"],
-                    model="ExperimentArchive.register",
-                    field=field,
-                    value=value,
-                    constraint="a timezone-aware datetime",
-                )
+        _require_aware("ExperimentArchive.register", "registered_at", registered_at)
+        if enrollment_start is not None:
+            _require_aware("ExperimentArchive.register", "enrollment_start", enrollment_start)
         current = self._entries.get(experiment_id)
         entry = _Entry(
             program=program,
@@ -386,6 +392,157 @@ class ExperimentArchive:
             if current.run is not None:
                 refuse(_DUPLICATE, kind="experiment", name=experiment_id, action=_REPLACE_WITH_RUN)
         self._entries[experiment_id] = entry
+
+    def add_run(
+        self, store: ResultsStore, run: RunRecord, *, paired: JointCapture | None = None
+    ) -> None:
+        """Check a saved run against its experiment and record it, pinned now.
+
+        The run is reopened from ``store`` by its key, so it must be saved there; the
+        reopened run is the one checked and recorded. Pass ``paired`` exactly when the
+        run was saved from a ``JointCapture``; its summary is written to ``paired_dir``.
+        """
+        experiment_id = run.experiment_id
+        entry = self._entries.get(experiment_id)
+        if entry is None:
+            refuse(_MISSING, kind="experiment", name=experiment_id, action="register it first")
+        if entry.run is not None:
+            refuse(
+                _DUPLICATE,
+                kind="a run for experiment",
+                name=experiment_id,
+                action="remove it with remove_run before adding another",
+            )
+        handle = store.open_run(experiment_id, run.analysis_spec_hash, run.run_id)
+        reopened = handle.run
+        if (paired is None) != (reopened.joint_evidence_sha256 is None):
+            reason = (
+                "the run was saved with paired outcomes; pass the JointCapture it was saved "
+                "from as paired="
+                if paired is None
+                else "the run was saved without paired outcomes; omit paired="
+            )
+            refuse(_RUN, experiment_id=experiment_id, reason=reason)
+        payload = None if paired is None else paired.to_payload()
+        joint = None if payload is None else JointCapture.replay(payload, run=handle)
+        registration = self._registration(experiment_id, entry.program, reopened.manifest_hash)
+        TrialEvidence.capture(registration, reopened, joint=joint)
+        if payload is not None:
+            self._write_paired(payload, reopened.manifest_hash)
+        row = _RunRow(
+            analysis_spec_hash=reopened.analysis_spec_hash,
+            run_id=reopened.run_id,
+            manifest_hash=reopened.manifest_hash,
+            pinned_at=datetime.now(UTC),
+        )
+        self._entries[experiment_id] = entry.model_copy(update={"run": row})
+
+    def remove_run(self, experiment_id: str, *, at: datetime, note: str) -> None:
+        """Move an experiment's run to its removed runs; the experiment stays, without a run.
+
+        ``at`` and ``note`` record when and why. A run removed by mistake can be added
+        again and removed later; the same run cannot be removed twice at one ``at``.
+        """
+        _require_aware("ExperimentArchive.remove_run", "at", at)
+        _require_name("ExperimentArchive.remove_run", "note", note)
+        entry = self._entries.get(experiment_id)
+        if entry is None:
+            refuse(_MISSING, kind="experiment", name=experiment_id, action="register it first")
+        if entry.run is None:
+            refuse(
+                _MISSING,
+                kind="run for experiment",
+                name=experiment_id,
+                action="add it with add_run first",
+            )
+        removed = _RemovedRun(**dict(entry.run), removed_at=at, note=note)
+        if any(
+            (row.removed_at, row.run_id) == (removed.removed_at, removed.run_id)
+            for row in entry.removed_runs
+        ):
+            refuse(
+                _DUPLICATE,
+                kind="removed run",
+                name=removed.run_id,
+                action="it was already removed at that time; pass a different at=",
+            )
+        self._entries[experiment_id] = _Entry.model_validate(
+            dict(entry) | {"run": None, "removed_runs": (*entry.removed_runs, removed)}
+        )
+
+    def _registration(
+        self, experiment_id: str, program: str, expected_manifest: str | None
+    ) -> TrialRegistration:
+        entry, declared = self._entries[experiment_id], self._programs[program]
+        return TrialRegistration(
+            experiment_id=experiment_id,
+            definition_version=program,
+            expected_manifest=expected_manifest,
+            intervention_class=declared.intervention_class,
+            population=declared.population,
+            observation_window=declared.observation_window,
+            independence_group=entry.independence_group,
+            control=declared.control if entry.control is None else entry.control,
+            treatment=declared.treatment if entry.treatment is None else entry.treatment,
+        )
+
+    def _open_checked(
+        self, store: ResultsStore, experiment_id: str, program: str, *, paired: bool
+    ) -> tuple[RunHandle, TrialEvidence]:
+        """Open an experiment's recorded run and check it as ``TrialEvidence.capture`` does.
+
+        With ``paired``, a run saved with paired outcomes is replayed against its summary.
+        """
+        row = self._entries[experiment_id].run
+        if row is None:
+            refuse(
+                _MISSING,
+                kind="run for experiment",
+                name=experiment_id,
+                action="add it with add_run first",
+            )
+        handle = store.open_run(experiment_id, row.analysis_spec_hash, row.run_id)
+        if handle.run.manifest_hash != row.manifest_hash:
+            refuse(
+                _RUN,
+                experiment_id=experiment_id,
+                reason=(
+                    "the stored run no longer has the manifest hash the archive recorded; "
+                    "remove the run with remove_run and add the stored one"
+                ),
+            )
+        joint = None
+        if paired and handle.run.joint_evidence_sha256 is not None:
+            path = self._paired_path(row.manifest_hash)
+            try:
+                payload = canonical_json_loads(path.read_bytes().decode("utf-8"))
+            except FileNotFoundError:
+                refuse(
+                    _MISSING,
+                    kind="paired summary for experiment",
+                    name=experiment_id,
+                    action=f"restore {path} from backup, or capture it again and replace the run",
+                )
+            except (OSError, ValueError):
+                refuse(_REPLAY, reason=f"the paired summary {path} cannot be read as JSON")
+            # replay refuses a payload that is not a paired summary object.
+            joint = JointCapture.replay(cast("Mapping[str, object]", payload), run=handle)
+        registration = self._registration(experiment_id, program, row.manifest_hash)
+        return handle, TrialEvidence.capture(registration, handle.run, joint=joint)
+
+    def _paired_path(self, manifest_hash: str) -> Path:
+        return self._paired_dir / f"{manifest_hash.removeprefix('sha256:')}.json"
+
+    def _write_paired(self, payload: Mapping[str, object], manifest_hash: str) -> None:
+        """Write a replayed paired summary; the manifest hash fixes its only valid content."""
+        path = self._paired_path(manifest_hash)
+        content = (json.dumps(payload, sort_keys=True, allow_nan=False) + "\n").encode("utf-8")
+        try:
+            if path.read_bytes() == content:
+                return
+        except FileNotFoundError:
+            path.parent.mkdir(parents=True, exist_ok=True)
+        _write_atomic(path, content)
 
     def save(self) -> None:
         """Write the archive, refusing if the file changed since it was opened or saved."""

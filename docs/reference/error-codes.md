@@ -20244,7 +20244,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `experiment_id`, `reason`
 
-**Registering modules:** `increment.portfolio.corpus`, `increment.portfolio.program_report`
+**Registering modules:** `increment.portfolio.archive`, `increment.portfolio.corpus`, `increment.portfolio.program_report`
 
 <span id="portfolio.decision.conflicting_terminal"></span>
 
@@ -20724,7 +20724,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `reason`
 
-**Registering modules:** `increment.portfolio.joint`
+**Registering modules:** `increment.portfolio.archive`, `increment.portfolio.joint`
 
 <span id="portfolio.joint.run_unsupported"></span>
 
