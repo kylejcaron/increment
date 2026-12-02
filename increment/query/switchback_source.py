@@ -1079,13 +1079,25 @@ class SwitchbackWarehouseSource:
             _assigned,
             expected_keys,
         ) = prepared_schedule
+        decimal_columns = tuple(
+            column for column in columns if forecasts.schema()[column].is_decimal()
+        )
+        non_finite = {}
+        for column in decimal_columns:
+            as_float = forecasts[column].cast("float64")
+            non_finite[column] = as_float.isnan() | as_float.isinf()
         summary = (
             forecasts.aggregate(
                 rows=forecasts.count(),
                 unclocked=(forecasts["forecast_at"].isnull() | forecasts["assigned_at"].isnull())
+                .ifelse(1, 0)
                 .cast("int64")
                 .sum(),
                 ordered=forecasts["forecast_at"].max() < forecasts["assigned_at"].min(),
+                **{
+                    f"nonfinite_{index}": non_finite[column].ifelse(1, 0).cast("int64").sum()
+                    for index, column in enumerate(decimal_columns)
+                },
             )
             .to_pyarrow()
             .to_pylist()[0]
@@ -1136,6 +1148,20 @@ class SwitchbackWarehouseSource:
                 first_missing_key=min(expected - seen),
                 reason="forecast_keys",
             )
+        for index, column in enumerate(decimal_columns):
+            if summary[f"nonfinite_{index}"]:
+                offending = (
+                    forecasts.filter(non_finite[column]).select(unit, cycle, period).to_pyarrow()
+                )
+                key = min(
+                    (row[unit], int(row[cycle]), int(row[period])) for row in offending.to_pylist()
+                )
+                self._refuse_forecast(
+                    message=f"Forecast column {column!r} must be finite.",
+                    column=column,
+                    key=key,
+                    reason="nonfinite_forecast",
+                )
         rows = forecasts.select(unit, cycle, period, *columns).to_pyarrow().to_pylist()
         by_key = {(row[unit], int(row[cycle]), int(row[period])): row for row in rows}
         shape = (len(units), len(cycles), periods)

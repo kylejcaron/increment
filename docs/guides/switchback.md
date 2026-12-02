@@ -545,6 +545,105 @@ but the interval averages each store's cycles and uses the variation
 between the 6 stores: 5 degrees of freedom. More orders per day do not add
 independent draws; more stores or more cycles per store do.
 
+### Forecast-adjusted orders from the warehouse
+
+A forecast reduces the variance of a mean only if it was fixed before anyone
+knows each store's arm. Declare it in a `forecasts` relation with one row
+per store, cycle and period, keyed by the same `unit`, `cycle` and `period`
+columns as the schedule. Its columns are:
+
+- `forecast_at` and `assigned_at`: both DATE, or both TIMESTAMP in one time
+  zone. Every `forecast_at` must be strictly earlier than every
+  `assigned_at`. Increment compares the two columns; it cannot check them
+  against the scheduler.
+- `forecast`: a numeric forecast of the metric's total for that step.
+
+The example forecasts each store's orders from its size and the period of
+the day, on 27 February, before the study starts. The forecast misses by a
+few orders at random, as real forecasts do.
+
+```python
+from datetime import date
+
+error = Random(3)
+forecast_rows = [
+    {
+        "store_id": store,
+        "cycle": cycle,
+        "period": period,
+        "forecast_at": date(2026, 2, 27),
+        "assigned_at": (launch + timedelta(days=2 * cycle + period)).date(),
+        "forecast": 20 + 2 * rank + period + error.randrange(-3, 4),
+    }
+    for rank, store in enumerate(store_ids)
+    for cycle in range(4)
+    for period in range(2)
+]
+warehouse.create_table(
+    "order_forecasts", pl.DataFrame(forecast_rows).to_arrow(), database="analytics"
+)
+
+ADJUSTED_DEFINITIONS = DEFINITIONS.replace(
+    "    plan: {primary: orders}\n",
+    """    plan:
+      primary:
+        metric: orders
+        decision_method:
+          name: cuped
+          variance_reduction: cuped
+          covariates: [{name: forecast, kind: continuous}]
+""",
+).replace(
+    "      complete_event_metrics: [orders]\n",
+    "      forecasts: analytics.order_forecasts\n      complete_event_metrics: [orders]\n",
+)
+
+
+def read_adjusted_orders():
+    with TemporaryDirectory() as definitions:
+        Path(definitions, "delivery_fee.yaml").write_text(ADJUSTED_DEFINITIONS)
+        experiment, reader = from_definitions(
+            definitions, warehouse, experiment_name="delivery_fee"
+        )
+        with reader:
+            readout = run(experiment, reader).readout()
+    return readout.to_frame(backend="polars").row(0, named=True)
+
+
+adjusted = read_adjusted_orders()
+print(
+    f"{adjusted['estimate']:+.2f} orders [{adjusted['lb']:.2f}, {adjusted['ub']:.2f}]; "
+    f"{adjusted['n_units']} stores, {adjusted['n_cycles']} store-cycles, dof {adjusted['dof']:.0f}"
+)
+```
+
+<!-- output -->
+```text
++2.73 orders [1.91, 3.55]; 6 stores, 24 store-cycles, dof 4
+```
+
+The adjusted estimate is +2.73 against +2.67 unadjusted, and the interval is
+slightly narrower. The forecast only removes the part of each store's orders
+that it predicts, and the adjustment uses one more parameter, which is why
+the degrees of freedom drop from 5 to 4.
+
+The forecast relation is checked before any metric is read. A failure
+refuses with `source.frame.switchback.metric` and one of these reasons:
+
+- `forecast_columns`: a required column is missing or a name repeats.
+- `forecast_keys`: a key is missing, repeated or outside the schedule, or a
+  store-cycle-period has no row.
+- `forecast_clock_dtype`: `forecast_at` and `assigned_at` are not both DATE,
+  or both TIMESTAMP in one time zone.
+- `forecast_not_pre_assignment`: some `forecast_at` is not strictly before
+  every `assigned_at`.
+- `nonnumeric_forecast`: the `forecast` column is not numeric.
+
+A NULL `forecast` at a valid key makes only the metrics that use it
+unavailable (`missing_forecast`); other metrics keep their results.
+Pre-period CUPED (`n_pre_periods`) refuses on load with
+`source.frame.switchback.plan`.
+
 ### No orders or no measurement?
 
 Suppose store `s3` sold nothing on 4 March (cycle 1, period 0). With
@@ -619,9 +718,10 @@ is different: it invalidates the whole study
   consistent extract to `from_switchback_frame(..., contrast_references=...)`.
 - **Other methods.** Clustering, sequential monitoring, winsorization,
   breakouts and an explicit multiplicity policy refuse before any read.
-  Forecast adjustment (CUPED) runs when the definitions declare a forecasts
-  relation; without one it refuses before any read. See the
-  [capability reference](../reference/capabilities-by-entry-point.md#switchback-contrast-by-method-dataframe-and-warehouse-definitions)
+  Forecast adjustment (CUPED) needs a `forecasts` relation; without one it
+  refuses before any read. See
+  [forecast-adjusted orders](#forecast-adjusted-orders-from-the-warehouse).
+  See the [capability reference](../reference/capabilities-by-entry-point.md#switchback-contrast-by-method-dataframe-and-warehouse-definitions)
   for each code.
 
 ## When it refuses

@@ -263,9 +263,8 @@ def test_plan_decision_method_refuses_with_plan_code_before_outcome_read(tmp_pat
     [
         ("trigger", "assignment", "source.frame.switchback.plan"),
         ("factors", [{"property": "region"}], "source.frame.switchback.plan"),
-        ("n_pre_periods", 1, "source.frame.switchback.plan"),
     ],
-    ids=("trigger", "factors", "n_pre_periods"),
+    ids=("trigger", "factors"),
 )
 def test_unsupported_switchback_options_refuse_on_load_before_outcome_read(
     tmp_path, field, value, code
@@ -282,6 +281,22 @@ def test_unsupported_switchback_options_refuse_on_load_before_outcome_read(
     with pytest.raises(CodedError) as raised:
         _load(path, con)
     assert raised.value.code == code
+    con.disconnect()
+
+
+def test_pre_period_cuped_still_refuses_on_warehouse_switchback(tmp_path):
+    ibis = pytest.importorskip("ibis")
+    con = ibis.duckdb.connect()
+    definitions: Any = _definitions()
+    _experiment_of(definitions)["n_pre_periods"] = 1
+    path = tmp_path / "definitions.yaml"
+    import yaml
+
+    path.write_text(yaml.safe_dump(definitions), encoding="utf-8")
+    with pytest.raises(CodedError) as raised:
+        _load(path, con)
+    assert raised.value.code == "source.frame.switchback.plan"
+    assert raised.value.context["reason"] == "unsupported_design_options"
     con.disconnect()
 
 

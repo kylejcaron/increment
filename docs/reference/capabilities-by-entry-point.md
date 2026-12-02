@@ -8097,7 +8097,7 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 
 **Status:** supported
 
-**Reason:** forecast-adjusted means reduce on the dataframe route's joint path
+**Reason:** one continuous covariate from the forecasts relation; pre-period and measure-bound CUPED still refuse
 
 **Stage:** request
 

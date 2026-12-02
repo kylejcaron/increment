@@ -439,6 +439,7 @@ fact_sources:
 exposures: [{name: assignment, fact: exposure}]
 metrics:
   - {type: mean, name: orders, entity: store_id, fact: purchase, aggregation: sum}
+  - {type: mean, name: adjusted_orders, entity: store_id, fact: purchase, aggregation: sum}
   - {type: mean, name: revenue, entity: store_id, fact: revenue, aggregation: sum}
   - {type: conversion, name: converted, entity: store_id, fact: converted}
   - type: ratio
@@ -454,7 +455,7 @@ experiments:
     end: "2026-01-07"
     control_group: control
     allocation: {control: 0.5, treatment: 0.5}
-    plan: {primary: [orders, revenue, converted, orders_per_session]}
+    plan: {primary: [orders, revenue, converted, orders_per_session, {metric: adjusted_orders, decision_method: {name: cuped, variance_reduction: cuped, covariates: [{name: forecast, kind: continuous}]}}]}
     design:
       mechanism: switchback
       assignment:
@@ -464,6 +465,7 @@ experiments:
       roster: main.sb_roster
       schedule: main.sb_assignments
       observations: main.sb_observations
+      forecasts: main.sb_forecasts
       columns: {unit: store_id, cycle: cycle, period: period, step: step, group: arm}
 """
 
@@ -476,6 +478,7 @@ def _capture_switchback_expressions():
     """
     import tempfile
     import warnings
+    from datetime import date, timedelta
     from pathlib import Path
 
     import ibis.expr.types as ir
@@ -493,6 +496,10 @@ def _capture_switchback_expressions():
         "CREATE TABLE sb_observations (store_id VARCHAR, cycle INTEGER, period INTEGER, "
         "step INTEGER, purchase BIGINT, revenue DECIMAL(12, 2), session BIGINT, converted BIGINT)"
     )
+    con.raw_sql(
+        "CREATE TABLE sb_forecasts (store_id VARCHAR, cycle INTEGER, period INTEGER, "
+        "forecast_at DATE, assigned_at DATE, forecast DOUBLE)"
+    )
     assignments, observations = [], []
     for unit_index, unit in enumerate(("a", "b", "c")):
         for cycle in range(2):
@@ -509,6 +516,16 @@ def _capture_switchback_expressions():
                     )
     con.raw_sql("INSERT INTO sb_assignments VALUES " + ", ".join(assignments))
     con.raw_sql("INSERT INTO sb_observations VALUES " + ", ".join(observations))
+    forecasts = []
+    for unit_index, unit in enumerate(("a", "b", "c")):
+        for cycle in range(2):
+            for period in range(2):
+                assigned_at = date(2026, 1, 1) + timedelta(days=2 * cycle + period)
+                forecasts.append(
+                    f"('{unit}', {cycle}, {period}, DATE '2025-12-31', DATE '{assigned_at}', "
+                    f"{1.0 + unit_index + 0.5 * cycle + 0.25 * period})"
+                )
+    con.raw_sql("INSERT INTO sb_forecasts VALUES " + ", ".join(forecasts))
     expressions = []
     backend_type = type(con)
     original_execute = backend_type.execute

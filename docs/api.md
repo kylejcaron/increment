@@ -338,6 +338,11 @@ values.
   `from_switchback_frame` also needs `MetricSpec(missing="zero")`.
   Variance-envelope references remain available only on
   `from_switchback_frame`.
+  Forecast-adjusted (CUPED) means run when the definitions declare a
+  `forecasts` relation, and report the same estimate and interval as
+  `from_switchback_frame(..., pre_assignment_forecasts=...)` on the same
+  data; see the
+  [forecast-adjusted section](guides/switchback.md#forecast-adjusted-orders-from-the-warehouse).
 - [`from_switchback_frame`](guides/switchback.md) accepts unequal exposure
   when the scheduler uniformly draws a fixed number of treated positions
   per cycle. Declare `FixedCountOrder` and the matching arm allocation.
