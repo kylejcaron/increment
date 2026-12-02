@@ -1638,7 +1638,6 @@ depends_on = [
   "increment.comparisons", "increment._evidence_loaders", "increment._evidence_refusals",
   "increment._evidence_types", "increment._interpretation", "increment._source_types",
   "increment.errors", "increment.readouts",
-  "increment.semantics",
 ]
 
 [[modules]]

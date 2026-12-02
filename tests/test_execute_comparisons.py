@@ -13,7 +13,7 @@ from increment.readouts._comparisons import ComparisonRequest
 from increment.semantics.design import Randomized
 
 
-def _experiment(*, views=None, empty_a=False, empty_c=False, window_days=None):
+def _experiment(*, views=None, empty_a=False, empty_c=False, window_days=None, extra_metric=False):
     if views is None:
         views = (View.overall(),)
     rows = []
@@ -50,6 +50,7 @@ def _experiment(*, views=None, empty_a=False, empty_c=False, window_days=None):
             "arm": [r[1] for r in rows],
             "ds": [r[2] for r in rows],
             "orders": [r[3] for r in rows],
+            **({"revenue": [r[3] * 2 for r in rows]} if extra_metric else {}),
             "exposed_on": [date(2026, 1, 1)] * len(rows),
             "region": ["east"] * len(rows),
         }
@@ -61,7 +62,10 @@ def _experiment(*, views=None, empty_a=False, empty_c=False, window_days=None):
         group="arm",
         date="ds",
         design=Randomized(control_group="C", allocation={"C": 1, "B": 1, "A": 1}),
-        metrics=[MetricSpec(name="orders", missing="zero", window_days=window_days)],
+        metrics=[
+            MetricSpec(name="orders", missing="zero", window_days=window_days),
+            *([MetricSpec(name="revenue", missing="zero")] if extra_metric else []),
+        ],
         exposure_date="exposed_on",
         breakouts=("region",),
     )
@@ -211,6 +215,42 @@ def test_invalid_output_raises_result_invalid():
     assert {"metric", "view_hash", "ds", "comparison", "treatment"} <= set(caught.value.context)
 
 
+def test_invalid_output_names_the_offending_treatment():
+    class InvalidSecondTreatment(UnitComparison):
+        def evaluate(self, units, *, control, treatments):
+            return {arm: ComparisonResult(p_value=1.2 if arm == "A" else 0.2) for arm in treatments}
+
+    from increment.errors import CodedError
+
+    experiment, reader = _experiment()
+    with reader, pytest.raises(CodedError) as caught:
+        _run_with_comparisons(
+            experiment, reader, ComparisonRequest({"orders": (InvalidSecondTreatment(),)})
+        )
+    assert caught.value.code == "comparison.result_invalid"
+    assert caught.value.context["treatment"] == "A"
+
+
+def test_one_unrunnable_metric_pair_refuses_even_when_another_pair_runs():
+    class DailyOnly(_Const):
+        def __init__(self):
+            super().__init__()
+            self.grains = frozenset({"daily"})
+
+    from increment.errors import CodedError
+
+    experiment, reader = _experiment(extra_metric=True)
+    with reader, pytest.raises(CodedError) as caught:
+        _run_with_comparisons(
+            experiment,
+            reader,
+            ComparisonRequest({"orders": (_Const(),), "revenue": (DailyOnly(),)}),
+        )
+    assert caught.value.code == "comparison.no_runnable_view"
+    assert "revenue" in str(caught.value.context["reason"])
+    assert "DailyOnly" in str(caught.value.context["reason"])
+
+
 def test_non_finite_result_is_one_unavailable_row():
     class SometimesNonFinite(UnitComparison):
         calls = 0
@@ -356,6 +396,7 @@ def test_views_that_cannot_run_yield_unavailable_rows():
     segmented_hashes = {View.breakout(segment).hash(), View.daily(segment=segment).hash()}
     segments = [row for row in rows if row.view_hash in segmented_hashes]
     assert segments and {row.unavailable_reason for row in segments} == {"segment_view"}
+    assert {row.segment for row in segments} == {"region"}
     assert len(
         {(row.metric, row.comparison, row.view_hash, row.ds, row.treatment) for row in rows}
     ) == len(rows)
@@ -407,22 +448,38 @@ def test_supplied_context_single_view_builtins_identical():
     assert len(rows) == 2
 
 
-def test_supplied_context_without_comparison_stream_refuses_before_read():
+def test_supplied_context_without_comparison_stream_refuses_before_read(monkeypatch):
+    from typing import Any, cast
+
+    import increment._execute as execute
     from increment.errors import CodedError
     from increment.evidence import EvidenceScope, evidence_provider
     from increment.kernel.context import EvidenceExecutionContext
 
     experiment, reader = _experiment()
+    expected_metric = reader._source.context.metrics[0]
     reads = 0
-    original = reader._source.unit_day_rows
+    borrowed_scopes = []
+    original_borrowed = execute._borrowed
 
-    def counted(request):
-        nonlocal reads
-        reads += 1
-        return original(request)
+    def counted_borrowed(context, source, scopes):
+        borrowed_scopes.extend(scopes)
+        return original_borrowed(context, source, scopes)
 
-    reader._source.unit_day_rows = counted
+    monkeypatch.setattr(execute, "_borrowed", counted_borrowed)
     provider = evidence_provider(reader._source)
+
+    def counted_read(method):
+        def read(self, request):
+            nonlocal reads
+            reads += 1
+            return method(self, request)
+
+        return read
+
+    provider_type = cast(Any, type(provider))
+    monkeypatch.setattr(provider_type, "unit_rows", counted_read(provider_type.unit_rows))
+    monkeypatch.setattr(provider_type, "unit_day_rows", counted_read(provider_type.unit_day_rows))
     context = EvidenceExecutionContext(
         provider,
         EvidenceScope(metrics=(), execution=True),
@@ -431,6 +488,8 @@ def test_supplied_context_without_comparison_stream_refuses_before_read():
     with reader, pytest.raises(CodedError) as caught:
         _run_with_comparisons(experiment, reader, _request(), execution_context=context)
     assert caught.value.code == "kernel.context.undeclared_stream"
+    assert len(borrowed_scopes) == 1
+    assert borrowed_scopes[0].metrics == (expected_metric,)
     assert reads == 0
 
 
@@ -451,3 +510,128 @@ def test_windowed_metric_on_frame_refuses():
         _run_with_comparisons(experiment, reader, _request())
     assert caught.value.code == "comparison.no_runnable_view"
     assert reads == 0
+
+
+def test_custom_provider_whole_window():
+    from contextlib import nullcontext
+    from dataclasses import replace
+
+    from increment._evidence_types import EvidenceScopeResult
+    from increment.errors import CodedError
+    from increment.evidence import EvidenceProvider, EvidenceScope, evidence_provider
+    from increment.kernel.context import EvidenceExecutionContext
+    from increment.readouts._comparisons import evaluate_comparisons, plan_views
+
+    class CustomProvider(EvidenceProvider):
+        def __init__(self, source, *, kind=None):
+            self.context = source.context
+            self.evidence = (
+                source.evidence
+                if kind is None
+                else replace(
+                    source.evidence,
+                    kind=kind,
+                    grains=frozenset({"total", "daily", "asof"}),
+                )
+            )
+            self.adapter = evidence_provider(source)
+
+        def moments(self, request):
+            return self.adapter.moments(request)
+
+        def breakout_method_moments(self, request):
+            return self.adapter.breakout_method_moments(request)
+
+        def unit_rows(self, request):
+            return self.adapter.unit_rows(request)
+
+        def method_fit(self, request):
+            return self.adapter.method_fit(request)
+
+        def compliance(self, request):
+            return self.adapter.compliance(request)
+
+        def compliance_series(self, request):
+            return self.adapter.compliance_series(request)
+
+        def counts(self, request):
+            return self.adapter.counts(request)
+
+        def capture_sequential(self, request):
+            return self.adapter.capture_sequential(request)
+
+        def scope(self, request):
+            return EvidenceScopeResult(nullcontext(self), request)
+
+    class RequestView(_Const):
+        pass
+
+    comparison = RequestView()
+    experiment, reader = _experiment(views=(View.overall(), View.daily()))
+    metric = reader._source.context.metrics[0]
+
+    def evaluate_provider(provider, experiment):
+        pair_scopes = tuple(
+            (view, EvidenceScope(metrics=(metric,), execution=True)) for view in experiment.views
+        )
+        request = ComparisonRequest({"orders": (comparison,)})
+        context = EvidenceExecutionContext(
+            provider,
+            EvidenceScope(
+                metrics=tuple(provider.context.metrics),
+                configs=tuple(provider.context.configs),
+                execution=True,
+            ),
+            run_id="custom-provider-comparison",
+        )
+        context.open()
+        try:
+            plan = plan_views(request, provider, pair_scopes)
+            return evaluate_comparisons(context, provider, plan)
+        finally:
+            context.close()
+
+    # This frame fixture has three declared units in control and each treatment,
+    # matching the built-in overall readout's arm counts.
+    provider = CustomProvider(reader._source)
+    rows = evaluate_provider(provider, experiment)
+    total = [row for row in rows if row.view == "total"]
+    builtin_units = reader._source.unit_frame(metric).to_pylist()
+    builtin_counts = {
+        arm: sum(row["group_id"] == arm for row in builtin_units) for arm in ("C", "B", "A")
+    }
+    assert [(row.n_control, row.n_treatment) for row in total] == [
+        (builtin_counts["C"], builtin_counts[row.treatment]) for row in total
+    ]
+    assert builtin_counts == {"C": 3, "B": 3, "A": 3}
+    daily = [row for row in rows if row.view == "daily"]
+    assert len(daily) == 2
+    assert {row.unavailable_reason for row in daily} == {"not_built"}
+
+    panel_provider = CustomProvider(reader._source, kind="unit_panel")
+    panel_rows = evaluate_provider(panel_provider, experiment)
+    assert {row.unavailable_reason for row in panel_rows if row.view == "daily"} == {"not_built"}
+
+    windowed_experiment, windowed_reader = _experiment(window_days=2)
+    windowed_provider = CustomProvider(windowed_reader._source, kind="unit_panel")
+    windowed_metric = windowed_reader._source.context.metrics[0]
+    context = EvidenceExecutionContext(
+        windowed_provider,
+        EvidenceScope(
+            metrics=(windowed_metric,),
+            configs=tuple(windowed_provider.context.configs),
+            execution=True,
+        ),
+        run_id="custom-windowed-comparison",
+    )
+    context.open()
+    try:
+        with pytest.raises(CodedError) as caught:
+            plan_views(
+                ComparisonRequest({"orders": (comparison,)}),
+                windowed_provider,
+                ((View.overall(), EvidenceScope(metrics=(windowed_metric,), execution=True)),),
+            )
+    finally:
+        context.close()
+    assert caught.value.code == "comparison.no_runnable_view"

@@ -317,21 +317,21 @@ def check_output(
         )
 
     for arm, value in output.items():
+        arm_context = {**context, "treatment": arm}
         if not isinstance(value, (ComparisonResult, ComparisonUnavailable)):
             refuse_comparison(
                 "comparison.result_invalid",
                 reason=f"output value for arm {arm!r} is not ComparisonResult or ComparisonUnavailable: {type(value).__name__!r}",
-                **context,
+                **arm_context,
             )
 
-    # (b) ComparisonUnavailable with empty reason is invalid
-    for arm, value in output.items():
+        # (b) ComparisonUnavailable with empty reason is invalid
         if isinstance(value, ComparisonUnavailable):
             if not value.reason:
                 refuse_comparison(
                     "comparison.result_invalid",
                     reason="ComparisonUnavailable with empty reason",
-                    **context,
+                    **arm_context,
                 )
             result[arm] = _UnavailableRow(reason="author_unavailable", detail=value.reason)
             continue
@@ -355,7 +355,7 @@ def check_output(
             refuse_comparison(
                 "comparison.result_invalid",
                 reason="at least one of estimate/p_value must be set",
-                **context,
+                **arm_context,
             )
 
         # 0 <= p_value <= 1
@@ -363,7 +363,7 @@ def check_output(
             refuse_comparison(
                 "comparison.result_invalid",
                 reason=f"p_value={value_as_result.p_value!r} not in [0, 1]",
-                **context,
+                **arm_context,
             )
 
         # lower/upper/level all set or all None
@@ -374,7 +374,7 @@ def check_output(
             refuse_comparison(
                 "comparison.result_invalid",
                 reason="lower/upper/level must all be set or all None",
-                **context,
+                **arm_context,
             )
 
         # lower <= upper
@@ -382,7 +382,7 @@ def check_output(
             refuse_comparison(
                 "comparison.result_invalid",
                 reason=f"lower={value_as_result.lower!r} > upper={value_as_result.upper!r}",
-                **context,
+                **arm_context,
             )
 
         # 0 < level < 1
@@ -390,7 +390,7 @@ def check_output(
             refuse_comparison(
                 "comparison.result_invalid",
                 reason=f"level={value_as_result.level!r} not in (0, 1)",
-                **context,
+                **arm_context,
             )
 
         # When both estimate and interval, lower <= estimate <= upper
@@ -403,7 +403,7 @@ def check_output(
             refuse_comparison(
                 "comparison.result_invalid",
                 reason=f"estimate={value_as_result.estimate!r} not in [{value_as_result.lower!r}, {value_as_result.upper!r}]",
-                **context,
+                **arm_context,
             )
 
         result[arm] = value_as_result

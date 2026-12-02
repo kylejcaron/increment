@@ -86,21 +86,14 @@ def plan_views(
     """Decide runnable views using declarations after built-in view validation."""
     from increment._evidence_refusals import unit_day_grains, windowed_unit_rows
     from increment._source_types import declared_evidence
-    from increment.semantics.design import Encouragement, Observational
-    from increment.semantics.models import ConversionMetric, MeanMetric
 
     declaration = declared_evidence(source)
     context = cast(Any, source).context
-    design = getattr(context, "design", None)
-    if isinstance(design, (Observational, Encouragement)) or "cluster" in declaration.count_grains:
-        refuse_comparison(
-            "comparison.design_unsupported",
-            reason="the design does not provide independent randomized units",
-        )
+
     by_view: dict[str, tuple[tuple[Metric, UnitComparison], ...]] = {}
     unavailable: dict[str, tuple[tuple[Metric, UnitComparison, str], ...]] = {}
     metrics: dict[str, Metric] = {}
-    any_runnable = False
+    runnable_pairs: dict[tuple[str, str], bool] = {}
     day_grains = unit_day_grains(source)
     if not declaration.unit_rows:
         from increment._evidence_refusals import require_evidence_declaration
@@ -123,15 +116,9 @@ def plan_views(
                 else next(m for m in context.metrics if m.name == metric_name)
             )
             metrics[metric_name] = metric
-            if (
-                not isinstance(metric, (MeanMetric, ConversionMetric))
-                or getattr(metric, "winsorization", None) is not None
-            ):
-                refuse_comparison(
-                    "comparison.metric_unsupported",
-                    reason=f"metric {metric_name!r} is not an unadjusted mean or conversion",
-                )
             for comparison in comparisons:
+                pair = (metric_name, comparison.name)
+                runnable_pairs.setdefault(pair, False)
                 reason = None
                 if view.view == "breakout" or view.segment:
                     reason = "segment_view"
@@ -154,14 +141,20 @@ def plan_views(
                     reason = "windowed_metric"
                 if reason is None:
                     runnable.append((metric, comparison))
-                    any_runnable = True
+                    runnable_pairs[pair] = True
                 else:
                     unavailable_view.append((metric, comparison, reason))
         by_view[view_hash] = tuple(runnable)
         unavailable[view_hash] = tuple(unavailable_view)
-    if not any_runnable:
+    for metric_name in metric_order:
+        for comparison in request.by_metric[metric_name]:
+            runnable_pairs.setdefault((metric_name, comparison.name), False)
+    unrunnable = next((pair for pair, runnable in runnable_pairs.items() if not runnable), None)
+    if unrunnable is not None:
+        metric_name, comparison_name = unrunnable
         refuse_comparison(
-            "comparison.no_runnable_view", reason="no selected view has supported unit slices"
+            "comparison.no_runnable_view",
+            reason=f"metric {metric_name!r}, comparison {comparison_name!r} has no runnable view",
         )
     return ComparisonPlan(
         MappingProxyType(by_view),
@@ -184,9 +177,6 @@ def evaluate_comparisons(
     result: list[ComparisonRow] = []
     with context.borrow(source=source, metrics=plan.metrics) as scoped:
         loader = RunAcquisitionOwner.loader_for(scoped)
-        design = cast(Any, loader.context).design
-        control = str(design.control_group)
-        allocation = getattr(design, "allocation", None)
         for view, _scope in plan.pairs:
             view_hash = view.hash()
             design = cast(Any, loader.context).design
@@ -202,7 +192,7 @@ def evaluate_comparisons(
                             comparison=comparison.name,
                             view_hash=view_hash,
                             view="breakout" if view.view == "breakout" else view.grain,
-                            segment=None,
+                            segment=_segment_label(view),
                             population=view.population,
                             ds=None,
                             control=control,
@@ -242,7 +232,7 @@ def evaluate_comparisons(
                         "comparison": comparison.name,
                         "view_hash": view_hash,
                         "view": "breakout" if view.view == "breakout" else view.grain,
-                        "segment": None,
+                        "segment": _segment_label(view),
                         "population": view.population,
                         "ds": ds,
                         "control": control,
@@ -297,21 +287,8 @@ def evaluate_comparisons(
                                 "view_hash": view_hash,
                                 "ds": ds,
                                 "comparison": comparison.name,
-                                "treatment": available_treatments[0],
                             },
                         )
-                        for arm in available_treatments:
-                            check_output(
-                                {arm: output[arm]},
-                                treatments=(arm,),
-                                context={
-                                    "metric": metric.name,
-                                    "view_hash": view_hash,
-                                    "ds": ds,
-                                    "comparison": comparison.name,
-                                    "treatment": arm,
-                                },
-                            )
                     except CodedError:
                         raise
                     except Exception as error:
@@ -399,3 +376,8 @@ def _ordered_rows(
         )
     )
     return tuple(result)
+
+
+def _segment_label(view: View) -> str | None:
+    """Encode the declared segment properties on rows for segmented views."""
+    return ",".join(item.property for item in view.segment) or None
