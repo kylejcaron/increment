@@ -2389,18 +2389,25 @@ def _assert_daily_consumer_inputs(coordinate):
 
 @cache
 def _captured_outcome(scenario_id, ingress):
-    """A frozen outcome, migrated by its case's recorded family scope differences."""
+    """A frozen outcome, migrated by its case's recorded family scope and checkpoint prefix differences."""
     from tests.parity_harness.expected_differences import (
+        CHECKPOINT_PREFIX_DIFFERENCES,
         FAMILY_SCOPE_DIFFERENCES,
         with_expected_difference,
     )
     from tests.test_evidence_identity_parity import _capture
 
-    return with_expected_difference(
+    outcome = with_expected_difference(
         scenario_id,
         ingress,
         _capture()["scenarios"][scenario_id][ingress],
         differences=FAMILY_SCOPE_DIFFERENCES,
+    )
+    return with_expected_difference(
+        scenario_id,
+        ingress,
+        outcome,
+        differences=CHECKPOINT_PREFIX_DIFFERENCES,
     )
 
 
