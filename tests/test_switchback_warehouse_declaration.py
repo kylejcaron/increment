@@ -3721,6 +3721,21 @@ def test_categorical_cuped_covariate_refuses_at_parse(tmp_path):
     assert error.code == "definition.method.covariates"
 
 
+def test_source_bound_covariate_refuses_at_parse(tmp_path):
+    covariate = {
+        "name": "forecast",
+        "kind": "continuous",
+        "missing": "refuse",
+        "source": "other.forecasts",
+    }
+    definitions = _definitions(
+        switchback=_switchback(forecasts=_FORECASTS),
+        primary=_cuped_primary(covariate=covariate),
+    )
+    error = _load_error(tmp_path, definitions)
+    assert error.code == "definition.experiment.covariate_binding_exactly_one"
+
+
 def test_multicovariate_cuped_still_refuses(tmp_path):
     covariates = [
         {"name": "forecast", "kind": "continuous", "missing": "refuse"},
