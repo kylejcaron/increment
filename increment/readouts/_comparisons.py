@@ -20,8 +20,11 @@ from increment.comparisons import (
 from increment.errors import CodedError
 
 if TYPE_CHECKING:
+    from increment._evidence_types import SequentialCaptureRequest
+    from increment._source_types import EvidenceCapabilities
     from increment.kernel.context import EvidenceExecutionContext
     from increment.kernel.contracts import View
+    from increment.kernel.experiment import Experiment
     from increment.semantics.models import Metric
 
 
@@ -68,6 +71,80 @@ class ComparisonRequest:
                 names.add(item.name)
             copied[metric] = values
         object.__setattr__(self, "by_metric", MappingProxyType(copied))
+
+
+def check_comparison_request(
+    experiment: Experiment,
+    comparisons: Mapping[str, Sequence[UnitComparison]],
+    *,
+    overrides: Mapping[str, object],
+    declared: EvidenceCapabilities,
+    capture: SequentialCaptureRequest | None,
+) -> ComparisonRequest:
+    """Validate a public request and refuse unsupported comparisons before reads."""
+    request = ComparisonRequest(comparisons)
+    declared_metrics = experiment.metrics
+    effective = overrides.get("metrics")
+    selected = (
+        set(declared_metrics)
+        if effective is None
+        else {str(getattr(metric, "name", metric)) for metric in cast(Sequence[object], effective)}
+    )
+    exploratory = set(cast(Sequence[str], overrides.get("exploratory_metrics", ())))
+    for name in request.by_metric:
+        if name not in declared_metrics or name not in selected or name in exploratory:
+            refuse_comparison(
+                "comparison.request_invalid",
+                item=name,
+                reason="metric is unknown, exploratory, or outside the effective metric set",
+            )
+
+    mechanism = experiment.design.get("mechanism")
+    if (
+        mechanism in ("observational", "encouragement")
+        or "cluster" in declared.count_grains
+        or declared.kind == "switchback"
+    ):
+        refuse_comparison(
+            "comparison.design_unsupported",
+            reason="the design does not provide independent randomized units",
+        )
+    for name in request.by_metric:
+        metric = cast(Mapping[str, object], declared_metrics[name])
+        if (
+            metric.get("type") not in ("mean", "conversion")
+            or metric.get("winsorization") is not None
+        ):
+            refuse_comparison(
+                "comparison.metric_unsupported",
+                reason=f"metric {name!r} is not an unadjusted mean or conversion",
+            )
+
+    plan = experiment.analysis_context.get("plan", {})
+    inference = plan.get("inference") if isinstance(plan, Mapping) else None
+    inference_kind = (
+        inference.get("kind")
+        if isinstance(inference, Mapping)
+        else getattr(inference, "kind", None)
+    )
+    selected_decision = overrides.get("decision_method")
+    sequential_policy = (
+        selected_decision.get("sequential_policy")
+        if isinstance(selected_decision, Mapping)
+        else getattr(selected_decision, "sequential_policy", None)
+    )
+    sequential_kind = (
+        sequential_policy.get("kind")
+        if isinstance(sequential_policy, Mapping)
+        else getattr(sequential_policy, "kind", None)
+    )
+    sequential_method = sequential_kind == "always_valid"
+    if capture is not None or inference_kind == "always_valid" or sequential_method:
+        refuse_comparison(
+            "comparison.sequential_unsupported",
+            reason="fixed-look comparisons are unavailable for sequential runs",
+        )
+    return request
 
 
 @dataclass(frozen=True, slots=True)

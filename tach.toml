@@ -2116,6 +2116,7 @@ depends_on = [
   "increment._runnability",
   "increment._source_types",
   "increment.comparisons",
+  "increment.readouts._comparisons",
   "increment.semantics",
   "increment.errors",
   "increment.kernel.contracts",
