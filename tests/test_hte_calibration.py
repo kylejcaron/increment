@@ -348,8 +348,8 @@ def test_pairwise_power_non_partition_shares():
     not 1) - the case that discriminates the correct 1/q_a+1/q_b formula
     from the old, wrong 1/(q(1-q)) one.
 
-    The closed-form recomputation below (using the solver's own
-    per-segment arm-size ceiling) is exact to floating point, but only a
+    The closed-form recomputation below (using the joint Jefferson split
+    of each arm's margin) is exact to floating point, but only a
     CONSISTENCY check: it re-derives from whatever n_total the solver
     returned, so it would pass even with a wrong sizing formula. The
     actual discriminator is the second assertion, which pins achieved

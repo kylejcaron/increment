@@ -1819,6 +1819,30 @@ class TestSegmentPairwise:
         )
         assert with_default == with_explicit
 
+    def test_pairwise_required_size_refuses_a_variance_that_underflows_to_zero(self):
+        b = Baseline(mean=1e10, var=1e-310)
+        p = make_procedure(alpha=0.05)
+        d = PowerDesign(power=0.8, allocation=0.5)
+        with pytest.raises(InvalidRequestError) as exc_info:
+            segment_pairwise_required_sample_size(0.2, 0.05, 0.5, 0.5, b, procedure=p, design=d)
+        assert exc_info.value.code == "power.segment_pairwise_contrast_range"
+
+    def test_pairwise_achieved_power_refuses_a_variance_that_underflows_to_zero(self):
+        b = Baseline(mean=1e10, var=1e-310)
+        p = make_procedure(alpha=0.05)
+        d = PowerDesign(power=0.8, allocation=0.5)
+        with pytest.raises(InvalidRequestError) as exc_info:
+            segment_pairwise_achieved_power(100, 0.2, 0.05, 0.5, 0.5, b, p, design=d)
+        assert exc_info.value.code == "power.segment_pairwise_contrast_range"
+
+    def test_pairwise_mde_refuses_a_variance_that_underflows_to_zero(self):
+        b = Baseline(mean=1e10, var=1e-310)
+        p = make_procedure(alpha=0.05)
+        d = PowerDesign(power=0.8, allocation=0.5)
+        with pytest.raises(InvalidRequestError) as exc_info:
+            segment_pairwise_minimum_detectable_effect(100, 0.5, 0.5, b, p, design=d)
+        assert exc_info.value.code == "power.segment_pairwise_variance_underflow"
+
     def test_reported_budget_uses_the_best_feasible_split(self):
         # eppw: a 5/5 margin cannot hold four cells of three; every feasible
         # split puts the two segments on 3+2 units in each arm.
