@@ -19300,7 +19300,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `constraint`, `field`, `model`, `value`
 
-**Registering modules:** `increment.errors`, `increment.semantics.models`, `increment.winsor`
+**Registering modules:** `increment.errors`, `increment.portfolio.archive`, `increment.semantics.models`, `increment.winsor`
 
 <span id="model.field.literal"></span>
 
@@ -19316,7 +19316,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `constraint`, `field`, `model`, `value`
 
-**Registering modules:** `increment.errors`, `increment.semantics.models`, `increment.winsor`
+**Registering modules:** `increment.errors`, `increment.portfolio.archive`, `increment.semantics.models`, `increment.winsor`
 
 <span id="model.field.missing"></span>
 
@@ -19332,7 +19332,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `field`, `model`
 
-**Registering modules:** `increment.errors`, `increment.semantics.models`, `increment.winsor`
+**Registering modules:** `increment.errors`, `increment.portfolio.archive`, `increment.semantics.models`, `increment.winsor`
 
 <span id="model.field.nonfinite"></span>
 
@@ -19348,7 +19348,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `field`, `model`, `value`
 
-**Registering modules:** `increment.errors`, `increment.semantics.models`, `increment.winsor`
+**Registering modules:** `increment.errors`, `increment.portfolio.archive`, `increment.semantics.models`, `increment.winsor`
 
 <span id="model.field.pattern"></span>
 
@@ -19364,7 +19364,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `constraint`, `field`, `model`, `value`
 
-**Registering modules:** `increment.errors`, `increment.semantics.models`, `increment.winsor`
+**Registering modules:** `increment.errors`, `increment.portfolio.archive`, `increment.semantics.models`, `increment.winsor`
 
 <span id="model.field.range"></span>
 
@@ -19380,7 +19380,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `constraint`, `field`, `model`, `value`
 
-**Registering modules:** `increment.errors`, `increment.semantics.models`, `increment.winsor`
+**Registering modules:** `increment.errors`, `increment.portfolio.archive`, `increment.semantics.models`, `increment.winsor`
 
 <span id="model.field.type"></span>
 
@@ -19396,7 +19396,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `constraint`, `field`, `model`, `value`
 
-**Registering modules:** `increment.errors`, `increment.semantics.models`, `increment.winsor`
+**Registering modules:** `increment.errors`, `increment.portfolio.archive`, `increment.semantics.models`, `increment.winsor`
 
 <span id="model.field.unknown"></span>
 
@@ -19412,7 +19412,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `field`, `model`
 
-**Registering modules:** `increment.errors`, `increment.semantics.models`, `increment.winsor`
+**Registering modules:** `increment.errors`, `increment.portfolio.archive`, `increment.semantics.models`, `increment.winsor`
 
 <span id="family-moments"></span>
 
@@ -20133,6 +20133,86 @@ The cause depends on the supplied context; read the raised message. [Message rul
 <span id="family-portfolio"></span>
 
 ## `portfolio.*`
+
+<span id="portfolio.archive.changed_on_disk"></span>
+
+### `portfolio.archive.changed_on_disk`
+
+**Cause and message:**
+
+<p>The experiment archive {path} changed on disk after it was opened; open it again, repeat your change and save.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `path`
+
+**Registering modules:** `increment.portfolio.archive`
+
+<span id="portfolio.archive.duplicate_entry"></span>
+
+### `portfolio.archive.duplicate_entry`
+
+**Cause and message:**
+
+<p>The experiment archive already has {kind} {name!r}; {action}.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `action`, `kind`, `name`
+
+**Registering modules:** `increment.portfolio.archive`
+
+<span id="portfolio.archive.missing_entry"></span>
+
+### `portfolio.archive.missing_entry`
+
+**Cause and message:**
+
+<p>The experiment archive has no {kind} {name!r}; {action}.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `action`, `kind`, `name`
+
+**Registering modules:** `increment.portfolio.archive`
+
+<span id="portfolio.archive.replication_set_mismatch"></span>
+
+### `portfolio.archive.replication_set_mismatch`
+
+**Cause and message:**
+
+<p>The replication set does not match the archive: {reason}. Build the set with ExperimentArchive.replication_set.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `reason`
+
+**Registering modules:** `increment.portfolio.archive`
+
+<span id="portfolio.archive.unsupported_schema"></span>
+
+### `portfolio.archive.unsupported_schema`
+
+**Cause and message:**
+
+<p>Cannot read the experiment archive {path}: {reason}. A file from a newer version needs a newer Increment; restore a damaged file from version control.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `WireFormatError`
+
+**Context keys:** `path`, `reason`
+
+**Registering modules:** `increment.portfolio.archive`
 
 <span id="portfolio.corpus.invalid_evidence"></span>
 
