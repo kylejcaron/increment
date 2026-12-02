@@ -53,7 +53,7 @@ Applies to `ResultCell` and `AnalysisEnvelope`, including cells in a saved run.
 
 **Support window**: Version 2 only. Any other version refuses with `sequential.continuation.legacy`. Every warehouse or artifact checkpoint written before this release refuses continuation with `sequential.continuation.rewrite`, because its stored exposure proofs use the earlier backend timestamp text and the recomputed canonical UTC proofs disagree with it.
 
-**Migration**: None. Keep the release that wrote the checkpoint, or start a new registered process by capturing without `previous=`. Nothing rewrites or resets a stored checkpoint automatically.
+**Migration**: None. Keep the release that wrote the checkpoint, or replay its stored records without continuing; a new registration is a new experiment and spends its own alpha. Nothing rewrites or resets a stored checkpoint automatically.
 
 ## CUPED evidence in moments cubes
 

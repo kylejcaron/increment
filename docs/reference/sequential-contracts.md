@@ -108,7 +108,7 @@ such as `2025-01-01T00:00:00.000000Z`. A naive source timestamp is read as UTC, 
 aware forms of the same instant prove identically. An instant with sub-microsecond precision
 cannot be proved without rounding, so capture refuses it with `sequential.source.invalid`. Every
 warehouse or artifact checkpoint written before this release refuses continuation with
-`sequential.continuation.rewrite`; start a new registered process rather than rewriting it.
+`sequential.continuation.rewrite`. This is the upgrade boundary, not evidence that the source changed. Continue the checkpoint only on the release that wrote it; otherwise replay its stored records without continuing and stop monitoring that registration. A new registration is a new experiment and spends its own alpha.
 
 ## Capture and continuation
 
