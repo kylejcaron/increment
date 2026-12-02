@@ -455,14 +455,18 @@ def test_results_and_refusals_survive_pickle_and_deepcopy() -> None:
 
 
 def test_local_comparison_refusal_is_picklable_and_names_the_item() -> None:
+    from increment.readouts._comparisons import ComparisonRequest
+
     class LocalComparison(UnitComparison):
         def evaluate(self, units, *, control, treatments):
             return {}
 
     comparison = LocalComparison()
-    comparison.name = ""
+    comparison.name = "duplicate"
+    duplicate = LocalComparison()
+    duplicate.name = "duplicate"
     with pytest.raises(CodedError) as caught:
-        validate_comparison(comparison)
+        ComparisonRequest({"metric": (comparison, duplicate)})
     restored = pickle.loads(pickle.dumps(caught.value))
     assert restored.code == "comparison.request_invalid"
     assert restored.context["item"].endswith("LocalComparison")

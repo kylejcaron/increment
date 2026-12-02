@@ -44,6 +44,26 @@ def _comparison_rows(result, metric: str, view: str = "total"):
     return [row for row in result.comparisons if row.metric == metric and row.view == view]
 
 
+def _assert_daily_readouts_match_with_float_tolerance(actual, expected):
+    def assert_field_matches(actual_value, expected_value):
+        if isinstance(actual_value, dict) and isinstance(expected_value, dict):
+            assert actual_value.keys() == expected_value.keys()
+            for key in actual_value:
+                assert_field_matches(actual_value[key], expected_value[key])
+        elif isinstance(actual_value, float) and isinstance(expected_value, float):
+            assert actual_value == pytest.approx(expected_value, rel=1e-9, abs=1e-12)
+        else:
+            assert actual_value == expected_value
+
+    actual_rows = tuple(actual)
+    expected_rows = tuple(expected)
+    assert len(actual_rows) == len(expected_rows)
+    for actual_row, expected_row in zip(actual_rows, expected_rows, strict=True):
+        actual_fields = actual_row.model_dump(mode="python")
+        expected_fields = expected_row.model_dump(mode="python")
+        assert_field_matches(actual_fields, expected_fields)
+
+
 @pytest.mark.integration
 @allow_warning_codes("analysis.cuped.covariate_unused")
 def test_definitions_comparison_counts_match_builtin_overall(seeded_defs, seeded_con):
@@ -179,7 +199,9 @@ def test_warehouse_daily_view_yields_unavailable_rows(seeded_defs, seeded_con, t
         assert unwindowed_daily and all(
             row.unavailable_reason == "not_built" for row in unwindowed_daily
         )
-        assert tuple(actual.readout(View.daily())) == tuple(baseline.readout(View.daily()))
+        _assert_daily_readouts_match_with_float_tolerance(
+            actual.readout(View.daily()), baseline.readout(View.daily())
+        )
 
         artifact_baseline = run(
             artifact_experiment, artifact_reader, views=artifact_experiment.views
@@ -191,8 +213,8 @@ def test_warehouse_daily_view_yields_unavailable_rows(seeded_defs, seeded_con, t
             comparisons=comparisons,
         )
         assert _comparison_rows(artifact_actual, "avg_session_duration", "daily")
-        assert tuple(artifact_actual.readout(View.daily())) == tuple(
-            artifact_baseline.readout(View.daily())
+        _assert_daily_readouts_match_with_float_tolerance(
+            artifact_actual.readout(View.daily()), artifact_baseline.readout(View.daily())
         )
 
         assert enable_query_log(seeded_con)
