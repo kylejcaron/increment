@@ -512,8 +512,8 @@ experiments:
 ### 3. Run and read the contrast
 
 Each run copies the roster, schedule and observations into warehouse TEMP
-tables once, together with the forecasts relation when one is declared, and
-computes every metric from that copy. The connection therefore needs TEMP
+tables once, together with the forecasts relation when a metric adjusts by it,
+and computes every metric from that copy. The connection therefore needs TEMP
 privilege.
 
 ```python
@@ -629,9 +629,10 @@ slightly narrower. The forecast only removes the part of each store's orders
 that it predicts, and the adjustment uses one more parameter, which is why
 the degrees of freedom drop from 5 to 4.
 
-The forecast relation is copied into the same run snapshot as the other
-relations, and the checks below run on that copy before any metric is read.
-A failure refuses with `source.frame.switchback.metric` and one of these reasons:
+When a metric adjusts by it, the forecast relation is copied into the same run
+snapshot as the other relations, and the checks below run on that copy before
+any metric is read. A failure refuses with `source.frame.switchback.metric` and
+one of these reasons:
 
 - `forecast_columns`: a required column is missing or a name repeats.
 - `forecast_keys`: a key is missing, repeated or outside the schedule, a key

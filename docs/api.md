@@ -330,8 +330,8 @@ values.
   Unadjusted means, conversions and ratios are supported under independent,
   shared and fixed-count orders; see the
   [switchback guide](guides/switchback.md#analyze-a-switchback-from-warehouse-definitions).
-  Each run captures the three relations, plus `forecasts` when declared, once
-  in TEMP tables; live reads
+  Each run captures the three relations, plus `forecasts` when a metric adjusts
+  by it, once in TEMP tables; live reads
   refuse with `source.switchback.capture_required`. Floating-point fact
   columns refuse with `source.switchback.float_fact`; cast them to DECIMAL
   or an integer type. Listing a metric in the design's
@@ -340,8 +340,9 @@ values.
   Variance-envelope references remain available only on
   `from_switchback_frame`.
   Forecast-adjusted (CUPED) means run when the definitions declare a
-  `forecasts` relation, copied into the same run snapshot as the other
-  relations, and report the same estimate and interval as
+  `forecasts` relation and a metric adjusts by it. The relation is copied into
+  the same run snapshot as the other relations, and the run reports the same
+  estimate and interval as
   `from_switchback_frame(..., pre_assignment_forecasts=...)` on the same
   data; see the
   [forecast-adjusted section](guides/switchback.md#forecast-adjusted-orders-from-the-warehouse).
