@@ -1390,24 +1390,24 @@ def _contrast_from_parts(
 
 def _augmented_arm_mean(
     m_hat: np.ndarray, weight: np.ndarray, u: np.ndarray
-) -> tuple[tuple[float, float, float], np.ndarray]:
+) -> tuple[tuple[float, float, float, float], np.ndarray]:
     """Normalized augmented mean of one arm over the cohort, relative to the
-    outcome origin, as its parts (mean(m), anchor, shift), plus its centered
-    influence.
+    outcome origin, as its parts plus its centered influence.
 
-    With w = I_a / p_a, W = sum(w), residual r = u - m and r's weighted mean
-    anchor + shift (see `_centered_weighted_mean`), the arm mean relative to
-    the origin is the exact sum of the parts. The influence (m - mean(m)) +
-    (N w / W)(r - anchor - shift) sums to zero over the cohort, so it carries
-    no outcome origin. At m == 0 it is the Hajek mean.
+    The parts are the anchor and shift of mean(m) and then of the weighted
+    residual mean. With w = I_a / p_a, W = sum(w), residual r = u - m, the arm
+    mean relative to the origin is the exact sum of the parts. The influence
+    (m - mean(m)) + (N w / W)(r - anchor - shift) sums to zero over the cohort,
+    so it carries no outcome origin. At m == 0 it is the Hajek mean.
     """
     n = u.shape[0]
     big_w = float(weight.sum())
     r = u - m_hat
+    m_anchor, m_shift = _centered_weighted_mean(np.ones(n), m_hat)
     anchor, shift = _centered_weighted_mean(weight, r)
-    mean_m = float(m_hat.mean())
+    mean_m = m_anchor + m_shift
     psi = (m_hat - mean_m) + (n * weight / big_w) * ((r - anchor) - shift)
-    return (mean_m, anchor, shift), psi
+    return (m_anchor, m_shift, anchor, shift), psi
 
 
 def _centered_totals(

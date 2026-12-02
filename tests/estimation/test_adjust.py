@@ -287,6 +287,46 @@ def test_iptw_and_zero_model_aipw_are_origin_invariant(origin):
         assert est.abs_se == pytest.approx(_WITNESS_SE, rel=1e-12)
 
 
+class _ShiftedOutcome:
+    """Outcome model that moves with the outcome level: origin plus half the
+    covariate. Its residual against the outcome is origin-free, so AIPW's
+    regression term must not depend on where the level sits."""
+
+    def __init__(self, origin: float):
+        self.origin = origin
+
+    def fit(self, X, y):
+        pass
+
+    def predict(self, X):
+        return self.origin + 0.5 * X[:, 0]
+
+
+@pytest.mark.parametrize("origin", [0.0, 2.0**50])
+def test_aipw_nonzero_outcome_model_is_origin_invariant(origin):
+    src = _two_arm_witness(origin)
+
+    def stub():
+        return _PropensityByZ()
+
+    (aipw,) = estimate_ate(
+        src,
+        _DESIGN,
+        methods=[
+            Method(
+                name="aipw",
+                propensity_learner=stub,
+                outcome_learner=lambda: _ShiftedOutcome(origin),
+            )
+        ],
+    ).results
+    # The outcome model is the same in both arms, so its mean cancels in the
+    # contrast. Residual Hajek means are 10.75 and 11.25, giving 1/2; the
+    # influence sum of squares 7616/3 over 192² gives SE sqrt(119/1728).
+    assert aipw.abs_diff == pytest.approx(0.5, rel=1e-12)
+    assert aipw.abs_se == pytest.approx(float(np.sqrt(119 / 1728)), rel=1e-12)
+
+
 def test_control_absent_raises_and_lists_available_groups():
     def stub():
         return StubLearner([0.5, 0.5, 0.8, 0.5, 0.5, 0.2])
