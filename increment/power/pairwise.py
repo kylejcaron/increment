@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import math
 import sys
+from fractions import Fraction
 from typing import cast
 
 from increment._finite_sample_refusals import refuse_finite_sample_metric_type
@@ -59,6 +60,7 @@ from increment.power.core import (
     PowerResult,
     QuantileBaseline,
     _bounded_preflight,
+    _distance_from_null,
     _is_bounded_metric,
     _refuse_cuped_linear_planning,
     _refuse_rate_above_one,
@@ -80,7 +82,7 @@ _PAIRWISE_N_PER_ARM_TOO_SMALL = RefusalSpec(
 _PAIRWISE_REFUSALS = refusals(
     InvalidRequestError,
     {
-        "power.segment_share_n": "segment share q={q} of n_total={n_total} implies only {n_total_seg:.3g} units, too few for a 2-arm design at allocation={allocation} (need >= {min_n_total_seg:.3g} total at this allocation); increase n_total or the segment's share",
+        "power.segment_share_n": "segment {segment}'s {arm} group holds {cell} of the {margin} units in that arm, too few for a 2-arm split (need at least 2); increase n_per_arm or the segment's share",
         "power.q_a": "q_a must be in (0, 1)",
         "power.q_b": "q_b must be in (0, 1)",
         "power.q_a_q": "q_a + q_b must be <= 1, got {q_a_plus_q_b}",
@@ -98,6 +100,7 @@ _PAIRWISE_REFUSALS = refusals(
         "power.r_a_below": "r_a ({r_a}) is below r_b ({r_b}) (theta={theta:.6g}) but alternative='greater'; no sample size gives this design more than alpha power; flip the alternative or the order of r_a and r_b",
         "power.r_a_above": "r_a ({r_a}) is above r_b ({r_b}) (theta={theta:.6g}) but alternative='less'; no sample size gives this design more than alpha power; flip the alternative or the order of r_a and r_b",
         "power.r_a_r": "r_a ({r_a}) and r_b ({r_b}) give the same relative lift (theta=0); no finite sample size can distinguish segment A from segment B in this design",
+        "power.segment_pairwise_contrast_range": "segment comparison planning: the log contrast between r_a ({r_a}) and r_b ({r_b}) is {theta:.6g}, which is real but too small to size in float64 at this variance; no sample size is reported",
         "power.solved_too_small": "the solved-for N ({n_total}) is too small to split segments A (q={q_a}) and B (q={q_b}) into 2-arm designs ({exc}); this can happen when the contrast between r_a and r_b is large relative to the smaller segment's share, needing more of the solved-for N per segment than a 2-arm split allows; narrow the contrast, raise the smaller segment's share, or accept that an easy-to-detect contrast needs a manually-chosen larger N",
         "power.segment_pairwise_required": "segment_pairwise_required_sample_size does not support a shifted null (null_lift={null_lift}): the underlying formula has no theta0 term, so a nonzero null is not well-defined here",
         "power.segment_pairwise_achieved": "segment_pairwise_achieved_power does not support a shifted null (null_lift={null_lift}): the underlying formula has no theta0 term, so a nonzero null is not well-defined here",
@@ -129,6 +132,20 @@ def _se_sq(n_T: float, n_C: float, baseline: Baseline) -> float:
     return baseline.effective_var / (baseline.mean**2) * (1.0 / n_T + 1.0 / n_C)
 
 
+def _replayed_relative(
+    theta: float, se2: float, design: PowerDesign, procedure: ArmPlanningProcedure
+) -> float:
+    """Relative effect ``expm1(theta)`` whose own ``log1p`` replay at the same
+    variance still reaches the target. Rounding through ``expm1`` can drop a few
+    ulps of the log contrast, so the emitted value moves outward by representable
+    floats, in the sign of ``theta``, until the replay powers to the target."""
+    relative = math.expm1(theta)
+    step = math.copysign(math.inf, theta)
+    while _power_at(math.log1p(relative), se2, design, procedure) < design.power:
+        relative = math.nextafter(relative, step)
+    return relative
+
+
 def _companion_mde(
     se2: float, design: PowerDesign, procedure: ArmPlanningProcedure
 ) -> tuple[float | None, MdeUnavailableReason | None]:
@@ -139,41 +156,59 @@ def _companion_mde(
     theta = _mde_theta(se2, design, procedure)
     if theta == 0.0:
         return None, "at_or_below_null_power"
-    return math.expm1(theta), None
+    return _replayed_relative(theta, se2, design, procedure), None
 
 
 # Pairwise segment-difference solvers - detect a difference between two
 # segments' lifts; see segment_pairwise_required_sample_size for the formula.
 
 
-def _segment_arm_sizes(q: float, n_total: float, design: PowerDesign) -> tuple[int, int]:
-    """Split a segment share into treatment/control arms.
+def _apportion(total: int, weights: tuple[Fraction, ...]) -> tuple[int, ...]:
+    """Split ``total`` units across ``weights`` by Jefferson highest averages.
 
-    Every derived arm holds at least two units, so the allocation-aware
-    segment threshold is ``2 / min(allocation, 1 - allocation)``; below it,
-    flooring the arms would fabricate units not present in the segment.
+    Each weight starts at its floor quota ``floor(total * w / sum(w))``. The
+    fewer than ``len(weights)`` units left over go one at a time to the weight
+    with the largest ``w / (count + 1)``; ties go to the earlier weight. Exact
+    rationals keep the split deterministic and conserve ``total``.
     """
-    n_total_seg = q * n_total
-    min_alloc = min(design.allocation, 1.0 - design.allocation)
-    min_n_total_seg = 2 / min_alloc
-    if n_total_seg < min_n_total_seg:
-        _raise(
-            "power.segment_share_n",
-            q=q,
-            n_total=n_total,
-            n_total_seg=n_total_seg,
-            allocation=design.allocation,
-            min_n_total_seg=min_n_total_seg,
-        )
-    n_t = max(2, math.ceil(n_total_seg * design.allocation))
-    n_c = max(2, math.ceil(n_total_seg * (1.0 - design.allocation)))
-    return n_t, n_c
+    weight_sum = sum(weights)
+    counts = [math.floor(total * w / weight_sum) for w in weights]
+    for _ in range(total - sum(counts)):
+        best = max(range(len(weights)), key=lambda i: (weights[i] / (counts[i] + 1), -i))
+        counts[best] += 1
+    return tuple(counts)
+
+
+def _segment_cells(
+    q_a: float, q_b: float, n_t: int, n_c: int
+) -> tuple[tuple[int, int], tuple[int, int]]:
+    """Jointly split each arm's margin into segment A, segment B and the unselected rest.
+
+    Returns ``((a_t, a_c), (b_t, b_c))``. The unselected remainder
+    ``1 - q_a - q_b`` takes the units the two segments do not, so the cells of
+    A and B partition each arm exactly.
+    """
+    weights = (
+        Fraction(q_a),
+        Fraction(q_b),
+        max(Fraction(0), 1 - Fraction(q_a) - Fraction(q_b)),
+    )
+    a_t, b_t, _ = _apportion(n_t, weights)
+    a_c, b_c, _ = _apportion(n_c, weights)
+    return (a_t, a_c), (b_t, b_c)
+
+
+def _require_segment_cells(cells: tuple[int, int], *, segment: str, n_t: int, n_c: int) -> None:
+    """Require each arm of a segment to hold two actual units; never top a cell up."""
+    for arm, cell, margin in (("treatment", cells[0], n_t), ("control", cells[1], n_c)):
+        if cell < 2:
+            _raise("power.segment_share_n", segment=segment, arm=arm, cell=cell, margin=margin)
 
 
 def _pairwise_theta(r_a: float, r_b: float) -> float:
     _validate_relative_lift(r_a)
     _validate_relative_lift(r_b)
-    return math.log1p(r_a) - math.log1p(r_b)
+    return _distance_from_null(r_a, r_b)
 
 
 def _validate_segment_shares(q_a: float, q_b: float) -> None:
@@ -331,24 +366,28 @@ def _validate_pairwise_reference_floor(n_t: int, n_c: int, *, segment: str, tail
 
 
 def _pairwise_se_sq(
-    n_total: float,
+    n_t: int,
+    n_c: int,
     q_a: float,
     q_b: float,
     baseline_a: Baseline,
     baseline_b: Baseline,
-    design: PowerDesign,
     procedure: ArmPlanningProcedure,
 ) -> float:
-    """Variance of the segment-A-minus-segment-B log-lift contrast at total N."""
-    n_a_t, n_a_c = _segment_arm_sizes(q_a, n_total, design)
-    n_b_t, n_b_c = _segment_arm_sizes(q_b, n_total, design)
-    _validate_pairwise_cluster_floor(n_a_t, n_a_c, baseline_a, segment="A")
-    _validate_pairwise_cluster_floor(n_b_t, n_b_c, baseline_b, segment="B")
+    """Variance of the segment-A-minus-segment-B log-lift contrast at arm sizes ``n_t`` and ``n_c``.
+
+    Each margin is split jointly, so every cell is an actual unit count.
+    """
+    (a_t, a_c), (b_t, b_c) = _segment_cells(q_a, q_b, n_t, n_c)
+    _require_segment_cells((a_t, a_c), segment="A", n_t=n_t, n_c=n_c)
+    _require_segment_cells((b_t, b_c), segment="B", n_t=n_t, n_c=n_c)
+    _validate_pairwise_cluster_floor(a_t, a_c, baseline_a, segment="A")
+    _validate_pairwise_cluster_floor(b_t, b_c, baseline_b, segment="B")
     if _pairwise_count_routed(procedure):
         tail = procedure.compiled_tail_alpha
-        _validate_pairwise_reference_floor(n_a_t, n_a_c, segment="A", tail=tail)
-        _validate_pairwise_reference_floor(n_b_t, n_b_c, segment="B", tail=tail)
-    return _se_sq(n_a_t, n_a_c, baseline_a) + _se_sq(n_b_t, n_b_c, baseline_b)
+        _validate_pairwise_reference_floor(a_t, a_c, segment="A", tail=tail)
+        _validate_pairwise_reference_floor(b_t, b_c, segment="B", tail=tail)
+    return _se_sq(a_t, a_c, baseline_a) + _se_sq(b_t, b_c, baseline_b)
 
 
 def _prepare_pairwise(
@@ -422,34 +461,6 @@ _SPLIT_FLOORS = frozenset(
         "power.segment_pairwise_reference_floor",
     }
 )
-
-
-def _smallest_splittable(
-    q_a: float,
-    q_b: float,
-    baseline_a: Baseline,
-    baseline_b: Baseline,
-    design: PowerDesign,
-    procedure: ArmPlanningProcedure,
-) -> int:
-    """Smallest experiment-wide treatment size whose two segments both hold a
-    two-arm split (and, clustered, two clusters per arm, and, on the count route,
-    the reference floor); two when no float64 size does, so the caller's own
-    refusal names the shortfall."""
-
-    def splits(n_t: int) -> bool:
-        n_t, n_c = _compute_arms(n_t, design)
-        try:
-            _pairwise_se_sq(n_t + n_c, q_a, q_b, baseline_a, baseline_b, design, procedure)
-        except InvalidRequestError as exc:
-            if exc.code not in _SPLIT_FLOORS:
-                raise
-            return False
-        return True
-
-    # The control arm, n_T (1 - a) / a, stays within float64 up to this size.
-    ceiling = math.floor(sys.float_info.max * min(design.allocation, 1.0 - design.allocation))
-    return _smallest_admissible_size(2, 2, ceiling, splits) or 2
 
 
 def _refuse_segment_bounded_baselines(
@@ -543,12 +554,13 @@ def segment_pairwise_required_sample_size(
         If ``r_a`` and ``r_b`` give the same relative lift (theta=0), the
         same refusal ``required_sample_size`` makes for a lift exactly
         at its null boundary. Also raised if the solved-for N is too
-        small for either segment's 2-arm split (see ``_segment_arm_sizes``).
+        small for either segment's 2-arm split (see ``_segment_cells``).
 
     InvalidRequestError
         Coded refusals for structural admission: ``power.segment_pairwise_reference_floor``
         (a segment-by-arm cell below the floor; required sizing raises the size instead),
         ``power.segment_pairwise_reference_degenerate`` (a treatment rate of exactly one),
+        ``power.segment_pairwise_contrast_range`` (a log contrast too small to size in float64),
         and ``breakout.segment_contrast_reference_fixed_horizon`` (a forced finite-sample plan).
     """
     procedure, baseline_a, baseline_b, design, decision = _prepare_pairwise(
@@ -570,34 +582,52 @@ def segment_pairwise_required_sample_size(
     if alternative == "less" and theta > 0.0:
         _raise("power.r_a_above", r_a=r_a, r_b=r_b, theta=theta)
 
-    if abs(theta) < 1e-15:
+    if r_a == r_b:
         _raise("power.r_a_r", r_a=r_a, r_b=r_b)
-    if _mde_theta(1.0, design, procedure) == 0.0:
+    ceiling = math.floor(sys.float_info.max * min(design.allocation, 1.0 - design.allocation))
+    nc = abs(_mde_theta(1.0, design, procedure))
+    if nc == 0.0:
         # Zero distance already reaches a target at or below the null's own
-        # power, so every size does: the answer is the smallest one that splits.
-        n_t = _smallest_splittable(q_a, q_b, baseline_a, baseline_b, design, procedure)
+        # power, so the smallest split-feasible size is the answer.
+        seed = 2
     else:
-        k = 1.0 / design.allocation + 1.0 / (1.0 - design.allocation)
-        term_a = baseline_a.effective_var / (baseline_a.mean**2 * q_a)
-        term_b = baseline_b.effective_var / (baseline_b.mean**2 * q_b)
-        from scipy.stats import norm as _norm
+        # Two-tail Normal seed for the margin, in log scale so that a tiny
+        # representable contrast neither underflows theta**2 nor overflows.
+        cell_variance = baseline_a.effective_var / (baseline_a.mean**2 * q_a) + (
+            baseline_b.effective_var / (baseline_b.mean**2 * q_b)
+        )
+        log_seed = (
+            math.log(1.0 + design.allocation / (1.0 - design.allocation))
+            + 2.0 * math.log(nc)
+            + math.log(cell_variance)
+            - 2.0 * math.log(abs(theta))
+        )
+        if log_seed >= math.log(ceiling):
+            _raise("power.segment_pairwise_contrast_range", r_a=r_a, r_b=r_b, theta=theta)
+        seed = max(2, math.ceil(math.exp(log_seed)))
 
-        z_sum = float(_norm.isf(procedure.compiled_tail_alpha)) + float(_norm.ppf(design.power))
-        n_total_float = k * z_sum**2 * (term_a + term_b) / theta**2
-        n_t = max(2, math.ceil(n_total_float * design.allocation))
-        if _pairwise_count_routed(procedure):
-            # The count route's reference floor is not in the Normal solve: start
-            # from the smallest size whose every cell clears it.
-            n_t = max(
-                n_t, _smallest_splittable(q_a, q_b, baseline_a, baseline_b, design, procedure)
-            )
+    def meets_target(n_t: int) -> bool:
+        """A split-feasible margin whose Normal power reaches the target."""
+        n_t_arm, n_c_arm = _compute_arms(n_t, design)
+        try:
+            se2 = _pairwise_se_sq(n_t_arm, n_c_arm, q_a, q_b, baseline_a, baseline_b, procedure)
+        except InvalidRequestError as exc:
+            if exc.code not in _SPLIT_FLOORS:
+                raise
+            return False
+        return _power_at(theta, se2, design, procedure) >= design.power
+
+    n_t = _smallest_admissible_size(seed, 2, ceiling, meets_target)
+    if n_t is None:
+        _raise(
+            "power.solved_too_small",
+            n_total=ceiling,
+            q_a=q_a,
+            q_b=q_b,
+            exc="no finite size reaches the target",
+        )
     n_t, n_c = _compute_arms(n_t, design)
-
-    try:
-        se2 = _pairwise_se_sq(n_t + n_c, q_a, q_b, baseline_a, baseline_b, design, procedure)
-    except ValueError as exc:
-        _reraise_structural_refusal(exc)
-        _raise("power.solved_too_small", n_total=n_t + n_c, q_a=q_a, q_b=q_b, exc=str(exc))
+    se2 = _pairwise_se_sq(n_t, n_c, q_a, q_b, baseline_a, baseline_b, procedure)
     mde_relative, mde_unavailable_reason = _companion_mde(se2, design, procedure)
     return PowerResult(
         n_per_arm=n_t,
@@ -632,7 +662,7 @@ def segment_pairwise_achieved_power(
     ------
     ValueError
         If ``n_per_arm`` implies too few units in either segment's share
-        for a 2-arm split (see ``_segment_arm_sizes``); increase
+        for a 2-arm split (see ``_segment_cells``); increase
         ``n_per_arm`` or the smaller segment's share.
 
     InvalidRequestError
@@ -657,7 +687,7 @@ def segment_pairwise_achieved_power(
 
     n_t, n_c = _compute_arms(n_per_arm, design)
     try:
-        se2 = _pairwise_se_sq(n_t + n_c, q_a, q_b, baseline_a, baseline_b, design, procedure)
+        se2 = _pairwise_se_sq(n_t, n_c, q_a, q_b, baseline_a, baseline_b, procedure)
     except ValueError as exc:
         _reraise_structural_refusal(exc)
         _raise(
@@ -707,7 +737,7 @@ def segment_pairwise_minimum_detectable_effect(
     ------
     ValueError
         If ``n_per_arm`` implies too few units in either segment's share
-        for a 2-arm split (see ``_segment_arm_sizes``); increase
+        for a 2-arm split (see ``_segment_cells``); increase
         ``n_per_arm`` or the smaller segment's share.
 
     InvalidRequestError
@@ -730,7 +760,7 @@ def segment_pairwise_minimum_detectable_effect(
 
     n_t, n_c = _compute_arms(n_per_arm, design)
     try:
-        se2 = _pairwise_se_sq(n_t + n_c, q_a, q_b, baseline_a, baseline_b, design, procedure)
+        se2 = _pairwise_se_sq(n_t, n_c, q_a, q_b, baseline_a, baseline_b, procedure)
     except ValueError as exc:
         _reraise_structural_refusal(exc)
         _raise(
@@ -747,11 +777,12 @@ def segment_pairwise_minimum_detectable_effect(
             estimate=_power_at(0.0, se2, design, procedure),
             target=design.power,
         )
+    mde_relative = _replayed_relative(mde_theta, se2, design, procedure)
     return PowerResult(
         n_per_arm=n_t,
         n_total=n_t + n_c,
-        power=min(_power_at(mde_theta, se2, design, procedure), 1.0),
+        power=min(_power_at(math.log1p(mde_relative), se2, design, procedure), 1.0),
         power_basis="asymptotic",
-        mde_relative=math.expm1(mde_theta),
+        mde_relative=mde_relative,
         effective_var=baseline_a.effective_var,
     )

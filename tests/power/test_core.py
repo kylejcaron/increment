@@ -20,6 +20,7 @@ from typing import Any, Literal, cast
 import numpy as np
 import pandas as pd
 import pytest
+from scipy.optimize import brentq
 from scipy.stats import chi2 as scipy_chi2
 from scipy.stats import norm
 
@@ -64,7 +65,6 @@ from increment.power.core import (
     minimum_detectable_effect,
     required_sample_size,
 )
-from increment.power.pairwise import _segment_arm_sizes
 from increment.semantics.design import Randomized
 from increment.semantics.models import InferenceSpec, MethodSpec, QuantileMetric
 from increment.workflows import planning_baseline
@@ -1737,18 +1737,36 @@ class TestCompliance:
 # Step 4: Pairwise segment-difference power
 
 
+def _independent_pairwise_power(
+    theta: float, cells: tuple[int, int, int, int], mean: float, var: float, alpha: float = 0.05
+) -> float:
+    """Two-tail Normal power of a segment contrast at explicit integer cells.
+
+    ``cells`` is ``(a_t, a_c, b_t, b_c)``. Both segments share ``mean`` and ``var``,
+    so the contrast variance is ``var / mean^2`` times the sum of inverse cell sizes.
+    """
+    a_t, a_c, b_t, b_c = cells
+    se2 = var / mean**2 * (1 / a_t + 1 / a_c + 1 / b_t + 1 / b_c)
+    nc = theta / math.sqrt(se2)
+    z = float(norm.isf(alpha / 2))
+    return float(norm.cdf(nc - z) + norm.cdf(-nc - z))
+
+
 def _baseline_only_ate_total(
     theta: float, baseline: Baseline, procedure: Any, design: PowerDesign
 ) -> float:
     """Independent closed form of the segment-pairwise model's building
     block: total N detecting log-contrast ``theta`` when EVERY arm is
-    evaluated at its segment's baseline, ``k * v / m^2 * z_sum^2 / theta^2``
-    with ``k = 1/a + 1/(1-a)``. The arm trio is not the oracle here: its
-    treatment arm moves with the alternative, this model's does not."""
+    evaluated at its segment's baseline, ``k * v / m^2 * nc^2 / theta^2``
+    with ``k = 1/a + 1/(1-a)``. ``nc`` solves the two-tail Normal law
+    ``Phi(nc - z) + Phi(-nc - z) = power`` at the survival-tail critical
+    value ``z``. The arm trio is not the oracle here: its treatment arm
+    moves with the alternative, this model's does not."""
     a = design.allocation
     k = 1.0 / a + 1.0 / (1.0 - a)
-    z_sum = float(norm.isf(procedure.compiled_tail_alpha)) + float(norm.ppf(design.power))
-    return k * baseline.effective_var / baseline.mean**2 * z_sum**2 / theta**2
+    z = float(norm.isf(procedure.compiled_tail_alpha))
+    nc = brentq(lambda x: norm.cdf(x - z) + norm.cdf(-x - z) - design.power, 0.0, 50.0)
+    return k * baseline.effective_var / baseline.mean**2 * nc**2 / theta**2
 
 
 class TestSegmentPairwise:
@@ -1800,6 +1818,89 @@ class TestSegmentPairwise:
             0.2, 0.05, 0.3, 0.3, b, procedure=procedure, baseline_b=b, design=d
         )
         assert with_default == with_explicit
+
+    def test_reported_budget_uses_the_best_feasible_split(self):
+        # eppw: a 5/5 margin cannot hold four cells of three; every feasible
+        # split puts the two segments on 3+2 units in each arm.
+        baseline = Baseline(mean=10.0, var=1.0)
+        forward = segment_pairwise_achieved_power(
+            5,
+            0.43,
+            0.0,
+            0.5,
+            0.5,
+            baseline,
+            make_procedure(),
+            design=PowerDesign(allocation=0.5),
+        )
+        theta = math.log1p(0.43)
+        feasible = [(a_t, a_c, 5 - a_t, 5 - a_c) for a_t in (2, 3) for a_c in (2, 3)]
+        best = max(_independent_pairwise_power(theta, c, 10.0, 1.0) for c in feasible)
+        assert forward.power == pytest.approx(best, rel=1e-9)
+
+    def test_required_size_is_the_smallest_feasible_size_reaching_target(self):
+        # eppw: at lift .43, five per arm reaches only .7912 under the best split,
+        # and six per arm (cells of three) is the smallest size reaching .8.
+        baseline = Baseline(mean=10.0, var=1.0)
+        theta = math.log1p(0.43)
+        best_at_5 = max(
+            _independent_pairwise_power(theta, (a_t, a_c, 5 - a_t, 5 - a_c), 10.0, 1.0)
+            for a_t in (2, 3)
+            for a_c in (2, 3)
+        )
+        assert best_at_5 < 0.8
+        assert _independent_pairwise_power(theta, (3, 3, 3, 3), 10.0, 1.0) >= 0.8
+        required = segment_pairwise_required_sample_size(
+            0.43,
+            0.0,
+            0.5,
+            0.5,
+            baseline,
+            procedure=make_procedure(),
+            design=PowerDesign(power=0.8, allocation=0.5),
+        )
+        assert required.n_per_arm == 6
+
+    def test_two_tail_required_size_is_the_smallest_reaching_target(self):
+        # a3e3: four cells of 350 reach the two-tail target .05001 at 700 per arm,
+        # so the required size is no larger, and its predecessor misses the target.
+        baseline = Baseline(mean=10.0, var=1.0)
+        procedure = make_procedure(alpha=0.05)
+        design = PowerDesign(power=0.05001, allocation=0.5)
+        theta = math.log1p(0.0001)
+        oracle = _independent_pairwise_power(theta, (350, 350, 350, 350), 10.0, 1.0)
+        assert oracle == pytest.approx(0.0500100222, abs=1e-9)
+        required = segment_pairwise_required_sample_size(
+            0.0001, 0.0, 0.5, 0.5, baseline, procedure=procedure, design=design
+        )
+        assert required.n_per_arm <= 700
+        assert required.power >= 0.05001
+        predecessor = segment_pairwise_achieved_power(
+            required.n_per_arm - 1, 0.0001, 0.0, 0.5, 0.5, baseline, procedure, design=design
+        )
+        assert predecessor.power < 0.05001
+
+    def test_representable_signal_below_old_cutoff_is_sized(self):
+        # ypny: a 5e-16 log contrast at variance 1e-30 is a real signal, not an
+        # equality; four cells of 200 reach .94243754 at 400 per arm under two tails.
+        baseline = Baseline(mean=1.0, var=1e-30)
+        procedure = make_procedure()
+        design = PowerDesign(power=0.8, allocation=0.5)
+        theta = math.log1p(5e-16)
+        oracle = _independent_pairwise_power(theta, (200, 200, 200, 200), 1.0, 1e-30)
+        assert oracle == pytest.approx(0.94243754, abs=1e-8)
+        forward = segment_pairwise_achieved_power(
+            400, 5e-16, 0.0, 0.5, 0.5, baseline, procedure, design=design
+        )
+        assert forward.power == pytest.approx(0.94243754, abs=1e-8)
+        required = segment_pairwise_required_sample_size(
+            5e-16, 0.0, 0.5, 0.5, baseline, procedure=procedure, design=design
+        )
+        assert required.power >= 0.8
+        predecessor = segment_pairwise_achieved_power(
+            required.n_per_arm - 1, 5e-16, 0.0, 0.5, 0.5, baseline, procedure, design=design
+        )
+        assert predecessor.power < 0.8
 
     @pytest.mark.parametrize("solver", ["required", "achieved", "mde"])
     @pytest.mark.parametrize("baseline_side", ["a", "b"])
@@ -2118,7 +2219,7 @@ class TestSegmentPairwise:
 
     def test_imbalanced_allocation_round_trip(self):
         """design.allocation != 0.5 is the only way the asymmetric per-segment
-        split in _segment_arm_sizes differs from _compute_arms's symmetric case.
+        split in _segment_cells differs from _compute_arms's symmetric case.
         """
         b = Baseline(mean=1.0, var=1.0)
         procedure = make_procedure(alpha=0.05)
@@ -2193,27 +2294,35 @@ class TestSegmentPairwise:
         assert exc_info.value.context["n_per_arm"] == 16
         assert exc_info.value.context["q_a"] == 0.3
 
-    def test_required_sample_size_tiny_share_error_is_solver_specific(self):
-        """segment_pairwise_required_sample_size derives n_total internally
-        and never takes it as a parameter, so the underlying 2-arm-split
-        guard surfaces under this solver's own code rather than the
-        achieved-power one."""
+    def test_required_sample_size_tiny_share_searches_up_to_a_feasible_split(self):
+        """Required sizing searches upward until both segments hold a two-arm
+        split: the returned margin reaches the target, and the margin one below
+        either fails to split or falls short of the target."""
         b = Baseline(mean=1.0, var=1.0)
-        with pytest.raises(InvalidRequestError) as exc_info:
-            segment_pairwise_required_sample_size(
-                procedure=make_procedure(),
-                r_a=20,
-                r_b=0,
-                q_a=0.9,
-                q_b=0.05,
-                baseline_a=b,
-                design=PowerDesign(allocation=0.5),
+        procedure = make_procedure()
+        design = PowerDesign(allocation=0.5)
+        result = segment_pairwise_required_sample_size(
+            procedure=procedure,
+            r_a=20,
+            r_b=0,
+            q_a=0.9,
+            q_b=0.05,
+            baseline_a=b,
+            design=design,
+        )
+        assert result.power >= design.power
+        try:
+            below = segment_pairwise_achieved_power(
+                result.n_per_arm - 1, 20, 0, 0.9, 0.05, b, procedure=procedure, design=design
             )
-        assert exc_info.value.code == "power.solved_too_small"
+        except InvalidRequestError as exc:
+            assert exc.code == "power.segment_pairwise_achieved_n_per_arm_too_small"
+        else:
+            assert below.power < design.power
 
     def test_achieved_power_tiny_share_error_names_n_per_arm_not_n_total(self):
         """segment_pairwise_achieved_power takes n_per_arm, not n_total, so the
-        underlying _segment_arm_sizes guard surfaces under this solver's own
+        underlying _segment_cells cell guard surfaces under this solver's own
         code. Also a genuine no-imbalance trigger: q_a == q_b == 0.5, so
         there is no imbalance to shrink."""
         b = Baseline(mean=1.0, var=1.0)
@@ -2318,23 +2427,33 @@ class TestSegmentPairwise:
             )
         assert exc_info.value.code == "power.segment_pairwise_minimum"
 
-    def test_refuses_clustered_baseline_below_the_cluster_floor(self):
+    def test_required_sample_size_clears_the_cluster_floor(self):
         """A clustered baseline's design-effect inflation flows through
-        effective_var, but nothing floored the solved-for arm split at a
-        sane cluster count -- an extreme lift could solve to well under
-        one cluster per arm and still report a plausible-looking power,
-        while the primary solver refuses the same baseline below its
-        10-cluster floor."""
+        effective_var, and the solved-for arm split must clear the primary
+        solver's cluster floor: the margin one below the required size is
+        refused on that floor."""
         b = Baseline(mean=1.0, var=1.0, cluster_icc=0.2, avg_cluster_size=50.0)
+        procedure = make_procedure(dependence="cluster")
+        design = PowerDesign(power=0.8)
+        result = segment_pairwise_required_sample_size(
+            r_a=1_000_000.0,
+            r_b=0.0,
+            q_a=0.5,
+            q_b=0.5,
+            baseline_a=b,
+            procedure=procedure,
+            design=design,
+        )
         with pytest.raises(InvalidRequestError) as exc_info:
-            segment_pairwise_required_sample_size(
-                r_a=1_000_000.0,
-                r_b=0.0,
-                q_a=0.5,
-                q_b=0.5,
-                baseline_a=b,
-                procedure=make_procedure(dependence="cluster"),
-                design=PowerDesign(power=0.8),
+            segment_pairwise_achieved_power(
+                result.n_per_arm - 1,
+                1_000_000.0,
+                0.0,
+                0.5,
+                0.5,
+                b,
+                procedure=procedure,
+                design=design,
             )
         assert exc_info.value.code == "power.segment_clustered_baseline"
 
@@ -4699,12 +4818,7 @@ class TestCodedRefusals:
     def test_segment_share_too_small_for_a_2_arm_split(self):
         b = Baseline(mean=1.0, var=1.0)
         # The public solvers re-raise this refusal under their own
-        # ``*_n_per_arm_too_small`` code, so the allocation-aware
-        # ``2 / min(allocation, 1 - allocation)`` floor is asserted directly.
-        with pytest.raises(InvalidRequestError) as exc_info:
-            _segment_arm_sizes(0.01, 100, PowerDesign())
-        assert exc_info.value.code == "power.segment_share_n"
-        assert exc_info.value.context["q"] == 0.01
+        # ``*_n_per_arm_too_small`` code, which the assertions below pin.
         with pytest.raises(InvalidRequestError) as exc_info:
             segment_pairwise_achieved_power(
                 100, 0.3, 0.05, 0.01, 0.99, b, procedure=make_procedure(), design=PowerDesign()
