@@ -80,6 +80,7 @@ _TYPED_REPORT_MODELS = {
     "switchback_unit_variance_envelope": "ContrastResult",
     "switchback_ratio_delta_t": "ContrastResult",
     "switchback_cuped_jackknife_t": "ContrastResult",
+    "switchback_window_welch_t": "ContrastResult",
 }
 
 

@@ -80,6 +80,7 @@ from increment.estimation.contrast import (
     ContrastStats,
     SwitchbackMetricStats,
     UnavailableContrastStats,
+    WindowContrastStats,
     _exact_sum,
     reduce_contrast_partitions,
 )
@@ -456,7 +457,7 @@ class FrameSwitchbackSource:
                 ),
                 **stats.failure_context,
             )
-        if isinstance(stats, SwitchbackMetricStats):
+        if isinstance(stats, (SwitchbackMetricStats, WindowContrastStats)):
             _reject_metric(
                 message="Sizing this metric needs a model for its joint measurements; use a design-matched simulation.",
                 metric=metric.name,

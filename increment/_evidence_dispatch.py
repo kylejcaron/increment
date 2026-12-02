@@ -20,6 +20,7 @@ from increment.errors import refuse as _refuse
 from increment.estimation.contrast import (
     SwitchbackMetricStats,
     UnavailableContrastStats,
+    WindowContrastStats,
     compute_contrast,
     unavailable_contrast,
 )
@@ -165,7 +166,10 @@ class ContrastHandler:
             computation = compute_contrast(evidence, procedure)
             results.extend(computation.results)
             if not computation.results:
-                assert isinstance(evidence, (SwitchbackMetricStats, UnavailableContrastStats))
+                assert isinstance(
+                    evidence,
+                    (SwitchbackMetricStats, WindowContrastStats, UnavailableContrastStats),
+                )
                 (failure,) = computation.failures.values()
                 results.append(unavailable_contrast(evidence, procedure, failure))
         rows = scope_contrast_results(

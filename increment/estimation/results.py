@@ -2748,7 +2748,12 @@ def _contrast_residual_p_value(result: ContrastResult) -> float | None:
     if result.method == "switchback_unit_variance_envelope" or (
         result.residual_side is not None
         and (
-            result.method in ("switchback_ratio_delta_t", "switchback_cuped_jackknife_t")
+            result.method
+            in (
+                "switchback_ratio_delta_t",
+                "switchback_cuped_jackknife_t",
+                "switchback_window_welch_t",
+            )
             or (
                 result.randomization_law == "fixed_count"
                 and result.method in ("switchback_block_t", "switchback_unit_t_approximation")
@@ -2777,7 +2782,11 @@ def contrast_stat_sig(result: ContrastResult) -> bool | None:
     """Return the contrast's table/readout decision verdict."""
     if not result.sampling_available:
         return None
-    if result.method in ("switchback_ratio_delta_t", "switchback_cuped_jackknife_t"):
+    if result.method in (
+        "switchback_ratio_delta_t",
+        "switchback_cuped_jackknife_t",
+        "switchback_window_welch_t",
+    ):
         p = contrast_p_value(result)
         return None if p is None else p < result.alpha
     if not contrast_evidence_available(result):

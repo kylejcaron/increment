@@ -25,6 +25,7 @@ from increment._unit_cycle import (
     unit_cycle_admission_outcome,
     unit_cycle_envelope_cutoff,
     unit_cycle_report,
+    window_admission_rule,
 )
 from increment._unit_cycle import (
     _refuse as _unit_refuse,
@@ -78,6 +79,12 @@ from increment.estimation.switchback_metrics import (
     SwitchbackMetricFit,
     switchback_cuped,
     switchback_ratio,
+)
+from increment.estimation.switchback_windows import (
+    SeriesMoments,
+    window_difference,
+    window_forecast_adjusted,
+    window_ratio,
 )
 from increment.semantics.unit_cycle import UnitCycleVarianceEnvelope
 
@@ -464,6 +471,44 @@ class SwitchbackMetricStats(_MetricDesign):
         return self
 
 
+class WindowContrastStats(_MetricDesign):
+    """Per-window series of one metric: one series per unit, or one shared schedule."""
+
+    series: tuple[SeriesMoments, ...]
+    window_rows: tuple[tuple[tuple[bool, Fraction, Fraction], ...], ...] = ()
+
+    @model_validator(mode="after")
+    def _admitted_series(self):
+        n = self.n_units if self.independence_grain == "unit_cycle" else 1
+        denominators = [
+            s.treated.den is not None and s.control.den is not None for s in self.series
+        ]
+        valid = len(self.series) == n and (
+            all(denominators) if self.aggregation == "ratio" else not any(denominators)
+        )
+        probability = self.treatment_probability
+        assert probability is not None  # the exposure validator requires it for this law
+        admitted = all(
+            s.treated.n + s.control.n >= 1
+            and window_admission_rule(s.treated.n + s.control.n, probability).admits(s.treated.n)
+            for s in self.series
+        )
+        if self.forecast_column is None:
+            rows_valid = not self.window_rows
+        else:
+            rows_valid = (
+                self.aggregation == "sum"
+                and len(self.window_rows) == len(self.series)
+                and all(
+                    len(rows) == s.treated.n + s.control.n
+                    for rows, s in zip(self.window_rows, self.series, strict=True)
+                )
+            )
+        if not (valid and admitted and rows_valid):
+            _raise("estimation.contrast.metric_components", metric=self.metric)
+        return self
+
+
 class UnavailableContrastStats(_MetricDesign):
     """Complete assignment evidence with missing measurements for this metric only."""
 
@@ -490,7 +535,9 @@ class UnavailableContrastStats(_MetricDesign):
         return thaw(value)
 
 
-type ContrastEvidenceStats = ContrastStats | SwitchbackMetricStats | UnavailableContrastStats
+type ContrastEvidenceStats = (
+    ContrastStats | SwitchbackMetricStats | WindowContrastStats | UnavailableContrastStats
+)
 
 
 def _unit_centered_moments(values: Any) -> tuple[Any, Any, Any]:
@@ -849,7 +896,9 @@ def _envelope_result(
 def _validated_inputs(
     stats: ContrastEvidenceStats, procedure: ContrastDecisionProcedure
 ) -> tuple[ContrastEvidenceStats, ContrastDecisionProcedure]:
-    if not isinstance(stats, (ContrastStats, SwitchbackMetricStats, UnavailableContrastStats)):
+    if not isinstance(
+        stats, (ContrastStats, SwitchbackMetricStats, WindowContrastStats, UnavailableContrastStats)
+    ):
         _raise("estimation.contrast.stats_contraststats", stats=type(stats).__name__)
     if not isinstance(procedure, ContrastDecisionProcedure):
         _raise(
@@ -884,8 +933,13 @@ def _validated_inputs(
     stats = type(stats).model_validate(stats)
     procedure = ContrastDecisionProcedure.model_validate(procedure)
     shared = stats.independence_grain == "shared_block"
+    window = isinstance(stats, WindowContrastStats)
     forecast = None if isinstance(stats, ContrastStats) else stats.forecast_column
     fitted = stats.aggregation == "ratio" or forecast is not None
+    if window and procedure.reference is not None:
+        _unit_refuse(
+            "unit_cycle.reference_mismatch", metric=stats.metric, reason="window_law_reference"
+        )
     if fitted and procedure.reference is not None:
         _unit_refuse(
             "unit_cycle.reference_mismatch",
@@ -894,7 +948,7 @@ def _validated_inputs(
         )
     if forecast != procedure.forecast_column:
         _unit_refuse("unit_cycle.reference_mismatch", metric=stats.metric, reason="forecast_column")
-    if not shared and not fitted and procedure.reference is None:
+    if not shared and not fitted and not window and procedure.reference is None:
         _unit_refuse(
             "unit_cycle.envelope_required",
             reason="unit_cycle_reference_required",
@@ -1073,6 +1127,7 @@ def _metric_row(
     failure: DecisionFailure | None = None,
 ) -> ContrastResult:
     method, reference, estimand = _contrast_identity(
+        stats.randomization_law,
         stats.aggregation,
         stats.forecast_column,
         stats.independence_grain,
@@ -1101,7 +1156,7 @@ def _metric_row(
 
 
 def unavailable_contrast(
-    stats: SwitchbackMetricStats | UnavailableContrastStats,
+    stats: SwitchbackMetricStats | WindowContrastStats | UnavailableContrastStats,
     procedure: ContrastDecisionProcedure,
     failure: DecisionFailure,
 ) -> ContrastResult:
@@ -1147,8 +1202,23 @@ def _metric_interval(
     )
 
 
+def _window_fit(
+    stats: WindowContrastStats, procedure: ContrastDecisionProcedure
+) -> SwitchbackMetricFit:
+    if stats.aggregation == "ratio":
+        return window_ratio(stats.series, alpha=procedure.alpha)
+    if stats.forecast_column is None:
+        return window_difference(stats.series)
+    windows = stats.window_rows
+    return window_forecast_adjusted(
+        [[arm for arm, _, _ in series] for series in windows],
+        [[y for _, y, _ in series] for series in windows],
+        [[f for _, _, f in series] for series in windows],
+    )
+
+
 def _metric_computation(
-    stats: SwitchbackMetricStats | UnavailableContrastStats,
+    stats: SwitchbackMetricStats | WindowContrastStats | UnavailableContrastStats,
     procedure: ContrastDecisionProcedure,
 ) -> DecisionComputation[ContrastResult]:
     key = ContrastHypothesisKey(stats.metric, stats.control_group, stats.treatment_group)
@@ -1156,7 +1226,9 @@ def _metric_computation(
         failure = DecisionFailure(key, stats.failure_code, stats.failure_context)
         return DecisionComputation(results=(), evidence={}, failures={key: failure})
     fit = (
-        switchback_ratio(stats.ratio_components, alpha=procedure.alpha)
+        _window_fit(stats, procedure)
+        if isinstance(stats, WindowContrastStats)
+        else switchback_ratio(stats.ratio_components, alpha=procedure.alpha)
         if stats.aggregation == "ratio"
         else switchback_cuped(stats.cuped_outcomes, stats.cuped_predictors)
     )
@@ -1187,10 +1259,11 @@ def _metric_computation(
     if fit.arm is not None:
         context["arm"] = stats.treatment_group if fit.arm == "treatment" else stats.control_group
     failure = DecisionFailure(key, "evidence.p_value.unavailable", context)
+    row_se = fit.se if fit.reason == "zero_standard_error" else None
     rows = (
         ()
         if fit.point is None
-        else (_metric_row(stats, procedure, Estimate(value=fit.point), failure=failure),)
+        else (_metric_row(stats, procedure, Estimate(value=fit.point), se=row_se, failure=failure),)
     )
     return DecisionComputation(results=rows, evidence={}, failures={key: failure})
 

@@ -886,6 +886,7 @@ depends_on = [
   "increment.estimation.contrast_results",
   "increment.estimation.decision_types",
   "increment.estimation.switchback_metrics",
+  "increment.estimation.switchback_windows",
   "increment.estimation.results",
   "increment.semantics",
 ]

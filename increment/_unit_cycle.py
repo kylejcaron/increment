@@ -345,9 +345,42 @@ def unit_cycle_envelope_cutoff(
     return UnitCycleEnvelopeCutoff(_sqrt_upper(squared), effective, rule.refusal_probability_upper)
 
 
+@dataclass(frozen=True, slots=True)
+class WindowAdmissionRule:
+    """Treated-window counts a per-window series must hold, with its admission probability."""
+
+    windows: int
+    probability: float
+    minimum_per_arm: int = 2
+
+    def admits(self, treated: int) -> bool:
+        return self.minimum_per_arm <= treated <= self.windows - self.minimum_per_arm
+
+
+@lru_cache(maxsize=4096, typed=True)
+def window_admission_rule(windows: int, probability_treated: float) -> WindowAdmissionRule:
+    """Admit a series with at least two windows in each arm.
+
+    `probability` is P(2 <= Bin(windows, p) <= windows - 2), summed from the admitted
+    binomial terms so that it keeps its precision when p is near one.
+    """
+    from scipy.stats import binom
+
+    _positive_int(windows, "windows")
+    if not math.isfinite(probability_treated) or not 0 < probability_treated < 1:
+        _refuse("unit_cycle.invalid_design", reason="probability_treated must be in (0,1)")
+    admitted = list(range(2, windows - 1))
+    if not admitted:
+        return WindowAdmissionRule(windows, 0.0)
+    probability = float(binom.pmf(admitted, windows, probability_treated).sum())
+    return WindowAdmissionRule(windows, probability)
+
+
 __all__ = [
     "UnitCycleAdmissionRule",
     "UnitCycleEnvelopeCutoff",
+    "WindowAdmissionRule",
     "unit_cycle_admission_rule",
     "unit_cycle_envelope_cutoff",
+    "window_admission_rule",
 ]

@@ -51,7 +51,9 @@ if TYPE_CHECKING:
 
 
 # Independent units and shared blocks have different replication grains.
-RandomizationLaw = Literal["independent_bernoulli_order", "shared_schedule", "fixed_count"]
+RandomizationLaw = Literal[
+    "independent_bernoulli_order", "shared_schedule", "fixed_count", "bernoulli_window"
+]
 IndependenceGrain = Literal["unit_cycle", "shared_block"]
 
 ContrastAggregation = Literal["sum", "any", "ratio"]
@@ -61,6 +63,7 @@ ContrastMethod = Literal[
     "switchback_unit_variance_envelope",
     "switchback_ratio_delta_t",
     "switchback_cuped_jackknife_t",
+    "switchback_window_welch_t",
 ]
 ContrastReference = Literal[
     "unit_t_approximation",
@@ -69,6 +72,7 @@ ContrastReference = Literal[
     "residual_cantelli",
     "switchback_ratio_delta_t",
     "switchback_cuped_jackknife_t",
+    "window_welch_t",
 ]
 ContrastEstimand = Literal[
     "retained_window_total_difference",
@@ -79,12 +83,20 @@ ContrastEstimand = Literal[
 
 
 def _contrast_identity(
+    law: RandomizationLaw,
     aggregation: ContrastAggregation,
     forecast_column: str | None,
     grain: IndependenceGrain,
     reference: UnitCycleReference | None,
     alternative: Alternative,
 ) -> tuple[ContrastMethod, ContrastReference, ContrastEstimand]:
+    if law == "bernoulli_window":
+        window_estimands: dict[ContrastAggregation, ContrastEstimand] = {
+            "sum": "retained_window_total_difference",
+            "any": "retained_window_conversion_difference",
+            "ratio": "retained_window_ratio_difference",
+        }
+        return "switchback_window_welch_t", "window_welch_t", window_estimands[aggregation]
     if aggregation == "ratio":
         return (
             "switchback_ratio_delta_t",
@@ -205,7 +217,7 @@ def _validate_retained_window(
 
 
 def _validate_assignment_metadata(law: RandomizationLaw, grain: IndependenceGrain) -> None:
-    if law == "fixed_count":
+    if law in ("fixed_count", "bernoulli_window"):
         return
     expected = "unit_cycle" if law == "independent_bernoulli_order" else "shared_block"
     if grain != expected:
@@ -270,6 +282,21 @@ class _FixedCountMetadata(CodedModel, BaseModel):
     periods_per_cycle: int | None = Field(default=None, strict=True, exclude_if=lambda x: x is None)
     treated_periods: int | None = Field(default=None, strict=True, exclude_if=lambda x: x is None)
     treatment_probability: float | None = Field(default=None, exclude_if=lambda x: x is None)
+    assigned_treated_windows: int | None = Field(
+        default=None, ge=0, strict=True, exclude_if=lambda x: x is None
+    )
+    assigned_control_windows: int | None = Field(
+        default=None, ge=0, strict=True, exclude_if=lambda x: x is None
+    )
+    treated_windows: int | None = Field(
+        default=None, ge=0, strict=True, exclude_if=lambda x: x is None
+    )
+    control_windows: int | None = Field(
+        default=None, ge=0, strict=True, exclude_if=lambda x: x is None
+    )
+    excluded_units: int | None = Field(
+        default=None, ge=0, strict=True, exclude_if=lambda x: x is None
+    )
 
     def _validate_exposure(self, law: RandomizationLaw, probability_ct: float | None) -> None:
         k, m, p = self.periods_per_cycle, self.treated_periods, self.treatment_probability
@@ -282,6 +309,9 @@ class _FixedCountMetadata(CodedModel, BaseModel):
                 and p == m / k
                 and probability_ct is None
             ):
+                return
+        elif law == "bernoulli_window":
+            if k == 1 and m is None and p is not None and 0 < p < 1 and probability_ct is None:
                 return
         elif k is None and m is None and p is None and probability_ct is not None:
             return
@@ -438,9 +468,11 @@ class ContrastResult(_FixedCountMetadata):
         reason = None if self.failure_context is None else self.failure_context.get("reason")
         adjusted = self.forecast_column is not None
         ratio = self.aggregation == "ratio"
+        window = self.randomization_law == "bernoulli_window"
         if (
             (self.method, self.reference, self.estimand)
             != _contrast_identity(
+                self.randomization_law,
                 self.aggregation,
                 self.forecast_column,
                 self.independence_grain,
@@ -450,7 +482,7 @@ class ContrastResult(_FixedCountMetadata):
             or (adjusted and self.aggregation != "sum")
             or (
                 (self.reference_spec is not None)
-                != (not (ratio or adjusted) and self.independence_grain == "unit_cycle")
+                != (not (ratio or adjusted or window) and self.independence_grain == "unit_cycle")
             )
             or any(
                 value is not None
@@ -472,13 +504,17 @@ class ContrastResult(_FixedCountMetadata):
             return False
         if self.failure_code is None:
             return (
-                (ratio or adjusted)
+                (ratio or adjusted or window)
                 and self._valid_t_residual()
                 and self.failure_context is None
                 and estimate is not None
                 and self.standard_error is not None
                 and self.standard_error > 0
-                and self.dof == replicates - (2 if adjusted else 1)
+                and (
+                    self.dof is not None and self.dof > 0
+                    if window
+                    else self.dof == replicates - (2 if adjusted else 1)
+                )
                 and estimate.alpha == self.alpha
                 and estimate.open_side
                 == (
@@ -492,6 +528,16 @@ class ContrastResult(_FixedCountMetadata):
         if self.residual_p_value is not None or self.residual_side is not None:
             return False
         if reason == "zero_standard_error":
+            if window:
+                return (
+                    self.failure_code == "evidence.p_value.unavailable"
+                    and self.failure_context == {"metric": self.metric, "reason": reason}
+                    and estimate is not None
+                    and estimate.lb is None
+                    and estimate.ub is None
+                    and self.standard_error == 0
+                    and self.dof is None
+                )
             return (
                 not (ratio or adjusted)
                 and self.method in ("switchback_unit_t_approximation", "switchback_block_t")
@@ -559,6 +605,7 @@ class ContrastResult(_FixedCountMetadata):
         if (
             self.aggregation == "ratio"
             or self.forecast_column is not None
+            or self.randomization_law == "bernoulli_window"
             or self.method in ("switchback_ratio_delta_t", "switchback_cuped_jackknife_t")
             or self.failure_code is not None
             or self.failure_context is not None
