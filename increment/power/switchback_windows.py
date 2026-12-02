@@ -204,6 +204,7 @@ def _series_plan(n: int, baseline: SwitchbackWindowBaseline) -> tuple[float, flo
             "The admission probability underflows to zero for this design.",
             field="probability_treated",
             value=sequence.probability_treated,
+            route="Use a treatment probability further from 0 and 1, or more windows per series.",
         )
     return admission, series * rule.probability / admission, windows
 

@@ -15,6 +15,7 @@ from increment._unit_cycle import window_admission_rule
 from increment.errors import CodedError, InvalidRequestError
 from increment.estimation.decision_types import ContrastDecisionProcedure
 from increment.estimation.switchback_windows import series_moments, window_difference, window_ratio
+from increment.power._switchback_guards import _ROUTES
 from increment.power.switchback import (
     SwitchbackBaseline,
     switchback_achieved_power,
@@ -325,6 +326,7 @@ def test_admission_that_underflows_to_zero_is_refused():
         switchback_window_power(2, 1.0, _baseline(1e-200, 4), _procedure())
     assert caught.value.code == "power.switchback.n"
     assert caught.value.context["field"] == "probability_treated"
+    assert caught.value.context["route"] != _ROUTES["n"]
 
 
 @pytest.mark.parametrize("field", ["forecast_column", "reference"])
