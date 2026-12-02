@@ -42,9 +42,9 @@ def _canonical(data):
     return json.dumps(data, sort_keys=True, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
 
 
-def _add_program(archive):
+def _add_program(archive, name="checkout-v1"):
     archive.add_program(
-        "checkout-v1",
+        name,
         intervention_class="checkout",
         intervention="new checkout",
         comparator="current checkout",
@@ -179,6 +179,33 @@ def test_registration_time_must_be_aware(tmp_path):
     _add_program(archive)
     with pytest.raises(InvalidRequestError):
         _register(archive, "east", registered_at=datetime(2026, 1, 5))
+
+
+@pytest.mark.parametrize(("name", "code"), [("", "model.field.length"), (7, "model.field.type")])
+def test_unusable_program_name_or_experiment_id_refuses_before_recording(tmp_path, name, code):
+    path = tmp_path / "archive.json"
+    archive = ExperimentArchive.create(path)
+    _add_program(archive)
+    _register(archive, "east")
+
+    with pytest.raises(InvalidRequestError) as excinfo:
+        _add_program(archive, name)
+    assert (_code(excinfo), excinfo.value.context["model"]) == (
+        code,
+        "ExperimentArchive.add_program",
+    )
+    with pytest.raises(InvalidRequestError) as excinfo:
+        _register(archive, name, setting="east", independence_group="east")
+    assert (_code(excinfo), excinfo.value.context["model"]) == (code, "ExperimentArchive.register")
+
+    archive.save()
+    assert path.read_text() == _canonical(
+        {
+            "schema_version": 1,
+            "programs": {"checkout-v1": PROGRAM_FILE},
+            "experiments": {"east": _entry_file("east")},
+        }
+    )
 
 
 def _with_version(version):

@@ -189,6 +189,26 @@ def _read(path: Path) -> tuple[_File, str]:
     return archive, _digest(payload)
 
 
+def _require_name(model: str, field: str, value: object) -> None:
+    """Refuse a program name or experiment ID the file cannot store, before any change."""
+    if not isinstance(value, str):
+        refuse(
+            MODEL_FIELD_REFUSALS["model.field.type"],
+            model=model,
+            field=field,
+            value=value,
+            constraint="a string",
+        )
+    if not value:
+        refuse(
+            MODEL_FIELD_REFUSALS["model.field.length"],
+            model=model,
+            field=field,
+            value=value,
+            constraint="at least one character",
+        )
+
+
 class ExperimentArchive:
     """Programs and experiments recorded once, saved as deterministic JSON.
 
@@ -262,6 +282,7 @@ class ExperimentArchive:
         ``replace=True`` corrects a program none of whose experiments has a run; with a
         run recorded, it may only add metrics.
         """
+        _require_name("ExperimentArchive.add_program", "name", name)
         program = _Program(
             intervention_class=intervention_class,
             intervention=intervention,
@@ -320,6 +341,7 @@ class ExperimentArchive:
         Arms default to the program's. ``replace=True`` corrects an experiment that has
         no recorded run and keeps its removed runs.
         """
+        _require_name("ExperimentArchive.register", "experiment_id", experiment_id)
         for field, value in (
             ("registered_at", registered_at),
             ("enrollment_start", enrollment_start),
