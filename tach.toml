@@ -1479,6 +1479,7 @@ path = "increment.query.switchback_source"
 layer = "core"
 depends_on = [
   "increment._evidence_refusals",
+  "increment._frame_validation",
   "increment._metric_specs",
   "increment._source_types",
   "increment._switchback_refusals",

@@ -5,7 +5,7 @@ from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from types import MappingProxyType
-from typing import Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 from increment._evidence_loaders import (
     acquire_contrast_stats,
@@ -35,6 +35,9 @@ from increment._source_types import (
     refuse_switchback_live_read,
 )
 from increment.errors import InvalidRequestError
+
+if TYPE_CHECKING:
+    from increment.query.switchback_source import PreparedSwitchback, SwitchbackRelations
 
 
 @dataclass(frozen=True, slots=True)
@@ -406,7 +409,7 @@ def _switchback_scope_source(source: object, scope: EvidenceScope) -> Iterator[A
     _validate_switchback_scope(source, scope)
     pinned_session = None
     pinned: dict[str, Any] | None = None
-    relations: tuple[Any, Any, Any] | None = None
+    relations: SwitchbackRelations | None = None
     if is_warehouse_switchback_capture(source):
         pinned_session, relations = cast(Any, source).pin_sources(scope.metrics)
     elif scope.snapshot and is_builtin_source(source):
@@ -422,22 +425,22 @@ def _switchback_scope_source(source: object, scope: EvidenceScope) -> Iterator[A
 
 
 class _SwitchbackScopedSource(_OwnedLoaderAdapter):
-    __slots__ = ("source", "scope", "_pinned", "_relations", "_prepared_schedule")
+    __slots__ = ("source", "scope", "_pinned", "_relations", "_prepared")
 
     def __init__(
         self,
         source: object,
         scope: EvidenceScope,
         pinned: dict[str, Any] | None,
-        relations: tuple[Any, Any, Any] | None,
+        relations: SwitchbackRelations | None,
     ) -> None:
         self.source = source
         self.scope = scope
         self._pinned = pinned
         self._relations = relations
-        self._prepared_schedule: tuple[Any, ...] | None = None
+        self._prepared: PreparedSwitchback | None = None
 
-    def resolve_relations(self) -> tuple[Any, Any, Any]:
+    def resolve_relations(self) -> SwitchbackRelations:
         assert self._relations is not None
         return self._relations
 
@@ -457,13 +460,9 @@ class _SwitchbackScopedSource(_OwnedLoaderAdapter):
             return self._pinned[metric.name]
         if is_warehouse_switchback_capture(self.source):
             relations = self.resolve_relations()
-            if self._prepared_schedule is None:
-                prepared_schedule = self.source.prepare_schedule_for_relations(relations)
-                self.source.validate_observations_for_relations(relations, prepared_schedule)
-                self._prepared_schedule = prepared_schedule
-            return self.source.contrast_stats_for_relations(
-                metric, relations, prepared_schedule=self._prepared_schedule
-            )
+            if self._prepared is None:
+                self._prepared = self.source.prepare_relations(relations, self.scope.metrics)
+            return self.source.contrast_stats_for_relations(metric, self._prepared)
         return acquire_contrast_stats(self.source, request)
 
 

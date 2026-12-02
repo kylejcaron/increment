@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
 from decimal import Decimal
 from fractions import Fraction
 from functools import cache
@@ -15,8 +14,11 @@ import narwhals as nw
 import numpy as np
 
 from increment._frame_validation import (
+    MissingForecast,
+    _finite,
     _is_missing,
     _missing_count,
+    classify_forecast_values,
     eager_frame,
     require_eager_frame,
 )
@@ -87,14 +89,6 @@ def validate_metric_columns(
                     )
 
 
-def _finite(value: Any) -> bool:
-    if isinstance(value, Integral | Fraction):
-        return True
-    if isinstance(value, Decimal):
-        return value.is_finite()
-    return math.isfinite(value)
-
-
 def _forecast_clock(frame: nw.DataFrame[Any], reject: _Reject) -> None:
     schema = frame.schema
     before, after = schema["forecast_at"], schema["assigned_at"]
@@ -136,41 +130,30 @@ def _forecast_clock(frame: nw.DataFrame[Any], reject: _Reject) -> None:
     )
 
 
-@dataclass(frozen=True, slots=True)
-class _MissingForecast:
-    count: int
-    first_key: tuple[str, int, int]
-
-
 def _forecast_values(
     table: nw.DataFrame[Any],
     column: str,
-    keys: tuple[str, str, str],
+    schedule_keys: Sequence[tuple[object, int, int]],
     ordered: list[int],
     shape: tuple[int, int, int],
     reject: _Reject,
-) -> np.ndarray | _MissingForecast:
+) -> np.ndarray | MissingForecast:
     series = table[column]
     missing = table.select(_is_missing(table, column))[column]
-    count = int(missing.sum())
-    observed = series.filter(~missing) if count else series
+    observed = series.filter(~missing)
     if len(observed) and not _numeric_values(observed):
         reject(
             message=f"Forecast column {column!r} must be numeric.",
             column=column,
             reason="nonnumeric_forecast",
         )
-    values = observed.to_list()
-    if not all(map(_finite, values)):
-        reject(
-            message=f"Forecast column {column!r} must be finite.",
-            column=column,
-            reason="nonfinite_forecast",
-        )
-    if count:
-        u, c, p = min(table.select(*keys).filter(missing).iter_rows())
-        return _MissingForecast(count, (u, int(c), int(p)))
-    return np.asarray([values[i] for i in ordered], dtype=object).reshape(shape)
+    values = [
+        None if gap else value
+        for value, gap in zip(series.to_list(), missing.to_list(), strict=True)
+    ]
+    return classify_forecast_values(
+        column, schedule_keys, [values[row] for row in ordered], shape, reject
+    )
 
 
 def _forecast_data(
@@ -182,7 +165,7 @@ def _forecast_data(
     cycles: Sequence[int],
     periods: int,
     reject: _Reject,
-) -> dict[str, np.ndarray | _MissingForecast]:
+) -> dict[str, np.ndarray | MissingForecast]:
     if not forecasts:
         return {}
     if frame is None:
@@ -205,6 +188,9 @@ def _forecast_data(
         )
     _forecast_clock(table, reject)
     shape = (len(units), len(cycles), periods)
+    schedule_keys = tuple(
+        (u, int(c), int(p)) for u in units for c in cycles for p in range(periods)
+    )
     if len(table) != math.prod(shape):
         reject(
             message="Supply one forecast per scheduled unit, cycle and period.",
@@ -241,7 +227,9 @@ def _forecast_data(
                 reason="forecast_keys",
             )
         ordered[i] = row
-    return {col: _forecast_values(table, col, keys, ordered, shape, reject) for col in columns}
+    return {
+        col: _forecast_values(table, col, schedule_keys, ordered, shape, reject) for col in columns
+    }
 
 
 def _arm_averages(
@@ -309,9 +297,9 @@ def reduce_joint_metrics(
         return _arm_averages(totals[column].reshape(treated.shape), treated, assignment)
 
     @cache
-    def signed_forecast(column: str) -> tuple[Fraction, ...] | _MissingForecast:
+    def signed_forecast(column: str) -> tuple[Fraction, ...] | MissingForecast:
         data = forecasts[column]
-        if isinstance(data, _MissingForecast):
+        if isinstance(data, MissingForecast):
             return data
         return tuple(t - c for t, c in _arm_averages(data, treated, assignment))
 
@@ -333,7 +321,7 @@ def reduce_joint_metrics(
         else:
             col = forecast_columns[spec.name]
             predictor = signed_forecast(col)
-            if isinstance(predictor, _MissingForecast):
+            if isinstance(predictor, MissingForecast):
                 results[spec.name] = UnavailableContrastStats(
                     metric=spec.name,
                     aggregation="sum",
