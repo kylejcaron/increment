@@ -465,6 +465,26 @@ about every future data-generating process. Bounded baselines, nulls,
 and alternatives must imply rates in `(0, 1]`; a requested rate above 1
 is refused. Every such result reports `power_basis="asymptotic"`.
 
+## Segment heterogeneity (fixed effects)
+
+`joint_q_power_fixed(theta, var, alpha)` gives the exact power of Cochran's Q
+for K named segments with independent Normal estimates `theta_k` and known
+variances `var_k`. Its noncentrality is the precision-weighted spread
+`lambda = sum_k w_k (theta_k - theta_bar_w)^2`, with `w_k = 1/var_k` and
+`theta_bar_w = sum_k w_k theta_k / sum_k w_k`. Power is `P(Q > chi2_crit(K-1, alpha))`
+under the noncentral chi-square with `K-1` degrees of freedom and noncentrality
+`lambda`. For two segments this reduces to `lambda = (theta_1 - theta_2)^2 / (var_1 + var_2)`.
+
+Power depends only on contrasts between segments. A common shift of every
+`theta_k`, or a reordering of the segments, leaves it unchanged, even when the
+shift is large enough that the absolute effects are not representable in
+float64. The solver centres on the minimum-variance segment and never forms the
+absolute weighted mean. When the noncentrality leaves float64 range, the result
+is `1.0`, its value to float precision.
+
+These are numerical guarantees for the stated model. They do not establish that
+the segment estimates are Normal, independent, or have the stated variances.
+
 ## Quantile planning
 
 `QuantileBaseline` carries the pilot's real per-unit control values, not a
