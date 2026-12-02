@@ -107,6 +107,19 @@ def row_metric_side(row: object) -> str | None:
         return None
 
 
+_UNREPRESENTABLE_INTERVAL = "log_interval_not_representable"
+
+
+def unrepresentable_interval_code(row: object) -> str | None:
+    """Return the code a daily mean carries when its log-scale interval is unrepresentable.
+
+    Other rows may set ``interval_unavailable_reason`` to codes of their own, so only this
+    code counts.
+    """
+    code = getattr(row, "interval_unavailable_reason", None)
+    return code if code == _UNREPRESENTABLE_INTERVAL else None
+
+
 _REFUSALS = refusals(
     InvalidRequestError,
     {

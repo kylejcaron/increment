@@ -16,6 +16,7 @@ from increment.estimation.readout_types import (
     ReadoutMetadata,
     render_readout_failure,
     row_metric_side,
+    unrepresentable_interval_code,
 )
 from increment.estimation.results import (
     _FAMILY_PROCEDURE_LABELS,
@@ -150,8 +151,9 @@ def _unscoped_cell(row) -> InterpretedCell:
     if failure_code is None and getattr(row, "sampling_available", None) is False:
         failure_code = getattr(row, "sampling_reason_code", None)
         failure_context = getattr(row, "sampling_reason_context", None)
-    if failure_code is None and getattr(row, "interval_unavailable_reason", None) is not None:
-        failure_code = row.interval_unavailable_reason
+    interval_code = unrepresentable_interval_code(row)
+    if failure_code is None and interval_code is not None:
+        failure_code = interval_code
     failure_message = _failure_message(
         failure_code, failure_context, getattr(row, "metric", None), row
     )
@@ -251,8 +253,8 @@ def _failure_and_availability(row, record):
         failure_context = getattr(row, "failure_context", None) or getattr(
             row, "sampling_reason_context", None
         )
-    elif row is not None and getattr(row, "interval_unavailable_reason", None) is not None:
-        failure_code, failure_context = row.interval_unavailable_reason, None
+    elif (interval := unrepresentable_interval_code(row)) is not None:
+        failure_code, failure_context = interval, None
     elif sampling is not None and not sampling.available:
         failure_code, failure_context = sampling.reason_code, sampling.reason_context
     elif row is not None:
@@ -1993,7 +1995,7 @@ def _has_sampling_result(row) -> bool:
         or getattr(row, "sampling_available", None) is False
     ):
         return False
-    if getattr(row, "interval_unavailable_reason", None) is not None:
+    if unrepresentable_interval_code(row) is not None:
         return False
     if _has_point(row):
         return True
@@ -2048,7 +2050,7 @@ def _render_effect(row, *, qualify_method: bool = False):
                 effect += f", set {_bounds_text(value.lb, value.ub)}"
                 if value.level is not None:
                     effect += f" at {format_coverage(value.level, value.alpha)} confidence"
-            elif getattr(row, "interval_unavailable_reason", None) is not None:
+            elif unrepresentable_interval_code(row) is not None:
                 effect += ", interval unavailable: its bounds are too extreme to represent"
             lines.append(effect + ".")
         return lines

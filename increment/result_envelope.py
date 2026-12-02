@@ -25,7 +25,11 @@ from increment._interpretation import (
 from increment._posterior_projection import _PosteriorQueryProjection
 from increment.errors import CodedError
 from increment.estimation._fcr_reinterval import Construction, classify
-from increment.estimation.readout_types import FamilyScope, ReadoutMetadata
+from increment.estimation.readout_types import (
+    FamilyScope,
+    ReadoutMetadata,
+    unrepresentable_interval_code,
+)
 from increment.estimation.readout_types import cell_order as _readout_cell_order
 from increment.estimation.results import LiftEstimate, _RowIdentity, reinterval_selected
 from increment.kernel.contracts import CellIdentity
@@ -674,7 +678,7 @@ class ResultCell:
                 reason=_failure_text(code, context, metric),
                 context=context,
             )
-        elif (interval := getattr(row, "interval_unavailable_reason", None)) is not None:
+        elif (interval := unrepresentable_interval_code(row)) is not None:
             code = interval
             sampling = ComponentStatus(
                 "unavailable",

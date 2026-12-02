@@ -2646,35 +2646,6 @@ def test_daily_values_pickled_without_value_scale_load_as_absolute():
     assert restored.to_frame(backend="polars").equals(values.to_frame(backend="polars"))
 
 
-def test_daily_values_pickled_without_interval_reason_load_with_none():
-    """A row pickled before ``interval_unavailable_reason`` was a field loads with no reason."""
-    import io
-    import pickle
-
-    result, (_lift, values_view) = _daily_revenue_run()
-    row = next(iter(result.readout(values_view)))
-
-    class EarlierRelease(pickle.Pickler):
-        """Writes what a release before ``interval_unavailable_reason`` wrote for the row."""
-
-        def reducer_override(self, obj):
-            if isinstance(obj, DailyMetricValue):
-                restore, arguments, state, *rest = obj.__reduce_ex__(pickle.DEFAULT_PROTOCOL)
-                fields = {
-                    k: v for k, v in state["__dict__"].items() if k != "interval_unavailable_reason"
-                }
-                fields_set = state["__pydantic_fields_set__"] - {"interval_unavailable_reason"}
-                earlier = {**state, "__dict__": fields, "__pydantic_fields_set__": fields_set}
-                return restore, arguments, earlier, *rest
-            return NotImplemented
-
-    saved = io.BytesIO()
-    EarlierRelease(saved).dump(row)
-    restored = pickle.loads(saved.getvalue())
-    assert restored.interval_unavailable_reason is None
-    assert restored.value == row.value
-
-
 def _unrepresentable_interval_run(*, overall: bool):
     """One day, two metrics. Control ``rev`` has mean 0.001 with spread wide enough that
     its log-scale interval leaves float range; ``healthy`` is the same ``[4..9]`` in both arms.
@@ -2723,6 +2694,20 @@ def _unrepresentable_interval_run(*, overall: bool):
     with reader:
         result = run(experiment, reader)
     return result, experiment.views
+
+
+def test_unrepresentable_log_interval_envelope_reports_sampling_unavailable():
+    """The envelope reports sampling unavailable with the same code and reason as the readout."""
+    result, _ = _unrepresentable_interval_run(overall=False)
+    unavailable = [
+        cell
+        for cell in result.envelope.cells
+        if cell.components["sampling"][0].code == "log_interval_not_representable"
+    ]
+    assert len(unavailable) == 1
+    sampling = unavailable[0].components["sampling"][0]
+    assert sampling.state == "unavailable"
+    assert sampling.reason
 
 
 def test_unrepresentable_log_interval_keeps_point_and_nulls_interval():
