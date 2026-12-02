@@ -1362,7 +1362,9 @@ class DailyMetricValue(CodedModel, BaseModel):
     dimension_value: str | None = None  # the segment, e.g. "US"
     source: str | None = None  # resolved FactSource name, when known
     #: The refusal code for a present mean whose log-scale interval has no bounds.
-    interval_unavailable_reason: Literal["readout.cell.interval_not_representable"] | None = None
+    interval_unavailable_reason: Literal["readout.cell.interval_not_representable"] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @model_validator(mode="after")
     def _value_or_unavailable(self):

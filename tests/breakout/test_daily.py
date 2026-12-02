@@ -512,6 +512,23 @@ class TestRunDailyUnavailableRows:
         )
         assert pd.isna(frame.loc["treatment", "interval_unavailable_reason"])
 
+    def test_estimable_arm_mean_dump_omits_the_reason_key(self):
+        """An arm mean with a log-scale interval serializes exactly as it did before the
+        reason was a field; the key appears only on a mean whose interval is unrepresentable."""
+        healthy_row = _make_daily_row(
+            n=100, mean=5.0, var=4.0, ds=date(2025, 1, 1), group_id="control"
+        )
+        healthy = next(r for r in run_daily([healthy_row], [_mean_metric()]))
+        assert "interval_unavailable_reason" not in healthy.model_dump(mode="json")
+
+        affected_row = _make_daily_row(
+            n=6, mean=0.001, var=1.2024012, ds=date(2025, 1, 1), group_id="control"
+        )
+        affected = next(r for r in run_daily([affected_row], [_mean_metric()]))
+        assert affected.model_dump(mode="json")["interval_unavailable_reason"] == (
+            "readout.cell.interval_not_representable"
+        )
+
     def test_pickle_without_the_reason_field_rederives_it(self):
         """A row pickled before the reason was stored still reports its interval reason."""
         control = _make_daily_row(
