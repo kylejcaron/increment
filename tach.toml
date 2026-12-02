@@ -177,7 +177,7 @@ depends_on = ["increment.errors"]
 [[modules]]
 path = "increment.comparisons"
 layer = "core"
-depends_on = ["increment.errors"]
+depends_on = ["increment.errors", "increment._literals"]
 
 [[modules]]
 path = "increment.results"

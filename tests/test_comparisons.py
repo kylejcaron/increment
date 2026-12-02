@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import copy
 import pickle
-from typing import cast
+from datetime import datetime
+from typing import Any, cast
 
 import pytest
 
@@ -251,7 +252,7 @@ def test_to_frame_rows_keep_identity_reasons_and_notes() -> None:
             view="daily",
             segment=None,
             population="assigned",
-            ds="2026-01-01",  # daily views have ds
+            ds=datetime(2026, 1, 1),  # daily views have ds
             control="ctrl",
             treatment="arm_a",
             n_control=50,
@@ -273,7 +274,7 @@ def test_to_frame_rows_keep_identity_reasons_and_notes() -> None:
             view="daily",
             segment=None,
             population="assigned",
-            ds="2026-01-02",
+            ds=datetime(2026, 1, 2),
             control="ctrl",
             treatment="arm_a",
             n_control=None,  # unavailable rows have null numeric fields
@@ -332,7 +333,7 @@ def test_to_frame_rows_keep_identity_reasons_and_notes() -> None:
             )
 
     # Test to_frame
-    frame = results.to_frame(backend="duckdb")
+    frame = results.to_frame(backend="pyarrow")
 
     # Check columns equal spec row fields IN ORDER
     expected_columns = [
@@ -357,13 +358,8 @@ def test_to_frame_rows_keep_identity_reasons_and_notes() -> None:
         "unavailable_reason",
         "detail",
     ]
-    if hasattr(frame, "columns"):
-        actual_columns = (
-            list(frame.columns) if isinstance(frame.columns, list) else frame.columns.tolist()
-        )
-        assert actual_columns == expected_columns, (
-            f"Column order mismatch: {actual_columns} != {expected_columns}"
-        )
+    assert frame.column_names == expected_columns
+    assert frame.schema.field("ds").type == __import__("pyarrow").timestamp("us")
 
     # Repr states rows are nominal and daily/as-of not valid
     repr_str = repr(results)
@@ -456,3 +452,37 @@ def test_results_and_refusals_survive_pickle_and_deepcopy() -> None:
     copied = copy.deepcopy(excinfo.value)
     assert copied.code == excinfo.value.code
     assert copied.context == excinfo.value.context
+
+
+def test_local_comparison_refusal_is_picklable_and_names_the_item() -> None:
+    class LocalComparison(UnitComparison):
+        def evaluate(self, units, *, control, treatments):
+            return {}
+
+    comparison = LocalComparison()
+    comparison.name = ""
+    with pytest.raises(CodedError) as caught:
+        validate_comparison(comparison)
+    restored = pickle.loads(pickle.dumps(caught.value))
+    assert restored.code == "comparison.request_invalid"
+    assert restored.context["item"].endswith("LocalComparison")
+    assert "LocalComparison" in str(restored)
+
+
+def test_comparison_result_coerces_real_numeric_scalars() -> None:
+    import numpy as np
+
+    result = ComparisonResult(estimate=cast(Any, np.float32(1.25)), p_value=cast(Any, np.int64(1)))
+    assert result.estimate == 1.25
+    assert type(result.estimate) is float
+    assert result.p_value == 1.0
+
+
+def test_empty_comparison_frame_keeps_typed_columns() -> None:
+    import pyarrow as pa
+
+    frame = ComparisonResults([]).to_frame(backend="pyarrow")
+    assert frame.num_rows == 0
+    assert frame.schema.field("metric").type == pa.string()
+    assert frame.schema.field("ds").type == pa.timestamp("us")
+    assert frame.schema.field("estimate").type == pa.float64()

@@ -756,7 +756,13 @@ def execute_views_with_comparisons(
         )
         for scope in scopes
     ]
-    if comparisons is not None and execution_context is not None and len(planned) == 1:
+    if (
+        comparisons is not None
+        and execution_context is not None
+        and len(planned) == 1
+        and capture is None
+        and (coherence == "captured" or "coherence" in planned[0][2])
+    ):
         scope, operation, kwargs, scope_binding = planned[0]
         from increment.readouts._comparisons import evaluate_comparisons, plan_views
 

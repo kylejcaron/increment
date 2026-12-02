@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import date
+from typing import cast
 
 import narwhals.stable.v2 as nw
 import pyarrow as pa
@@ -13,7 +14,15 @@ from increment.readouts._comparisons import ComparisonRequest
 from increment.semantics.design import Randomized
 
 
-def _experiment(*, views=None, empty_a=False, empty_c=False, window_days=None, extra_metric=False):
+def _experiment(
+    *,
+    views=None,
+    empty_a=False,
+    empty_c=False,
+    window_days=None,
+    extra_metric=False,
+    allocation=True,
+):
     if views is None:
         views = (View.overall(),)
     rows = []
@@ -61,7 +70,9 @@ def _experiment(*, views=None, empty_a=False, empty_c=False, window_days=None, e
         unit="unit",
         group="arm",
         date="ds",
-        design=Randomized(control_group="C", allocation={"C": 1, "B": 1, "A": 1}),
+        design=Randomized(
+            control_group="C", allocation={"C": 1, "B": 1, "A": 1} if allocation else None
+        ),
         metrics=[
             MetricSpec(name="orders", missing="zero", window_days=window_days),
             *([MetricSpec(name="revenue", missing="zero")] if extra_metric else []),
@@ -163,13 +174,18 @@ def test_mann_whitney_daily_and_asof_values():
     experiment, reader = _experiment(views=(View.overall(), View.daily(), View.asof()))
     request = ComparisonRequest({"orders": (MannWhitney(),)})
     with reader:
-        _, rows = _run_with_comparisons(experiment, reader, request)
+        actual, rows = _run_with_comparisons(experiment, reader, request)
+    from pyarrow import Table
+
+    daily_frame = cast(Table, actual.readout(View.daily()).to_frame(backend="pyarrow"))
+    builtin_days = set(daily_frame.column("ds").to_pylist())
+    assert all(row.ds in builtin_days for row in rows if row.view == "daily" and row.ds is not None)
     daily = next(
         row
         for row in rows
         if row.view == "daily"
         and row.ds is not None
-        and row.ds.endswith("02")
+        and cast(date, row.ds).day == 2
         and row.treatment == "B"
     )
     asof = next(
@@ -177,7 +193,7 @@ def test_mann_whitney_daily_and_asof_values():
         for row in rows
         if row.view == "asof"
         and row.ds is not None
-        and row.ds.endswith("02")
+        and cast(date, row.ds).day == 2
         and row.treatment == "B"
     )
     assert daily.estimate == pytest.approx(4 / 9)
@@ -213,6 +229,62 @@ def test_invalid_output_raises_result_invalid():
         _run_with_comparisons(experiment, reader, ComparisonRequest({"orders": (Invalid(),)}))
     assert caught.value.code == "comparison.result_invalid"
     assert {"metric", "view_hash", "ds", "comparison", "treatment"} <= set(caught.value.context)
+
+
+def test_wrong_output_keys_and_non_mapping_are_result_invalid():
+    from increment.errors import CodedError
+
+    for output in ({}, None):
+
+        class Invalid(UnitComparison):
+            output: object = None
+
+            def evaluate(self, units, *, control, treatments):
+                return type(self).output
+
+        Invalid.output = output
+        experiment, reader = _experiment()
+        with reader, pytest.raises(CodedError) as caught:
+            _run_with_comparisons(experiment, reader, ComparisonRequest({"orders": (Invalid(),)}))
+        assert caught.value.code == "comparison.result_invalid"
+        assert {"metric", "view_hash", "ds", "comparison", "treatment"} <= set(caught.value.context)
+
+
+def test_no_allocation_uses_one_stable_roster_for_each_slice():
+    experiment, reader = _experiment(views=(View.overall(), View.daily()), allocation=False)
+    with reader:
+        _, rows = _run_with_comparisons(experiment, reader, _request())
+    assert {row.treatment for row in rows} == {"A", "B"}
+    assert [row.treatment for row in rows[:2]] == ["A", "B"]
+    for day in {row.ds for row in rows if row.view == "daily"}:
+        assert [row.treatment for row in rows if row.view == "daily" and row.ds == day] == [
+            "A",
+            "B",
+        ]
+
+
+def test_class_attributes_work_without_base_initializer():
+    class ClassConfigured(UnitComparison):
+        name = "configured"
+        grains = frozenset({"total"})
+
+        def __init__(self):
+            self.called = True
+
+        def evaluate(self, units, *, control, treatments):
+            return {arm: ComparisonResult(estimate=0.1) for arm in treatments}
+
+    comparison = ClassConfigured()
+    experiment, reader = _experiment(views=(View.overall(), View.daily()))
+    with reader:
+        _, rows = _run_with_comparisons(
+            experiment, reader, ComparisonRequest({"orders": (comparison,)})
+        )
+    assert comparison.name == "configured"
+    assert {row.view for row in rows} == {"total", "daily"}
+    assert {row.unavailable_reason for row in rows if row.view == "daily"} == {
+        "grain_not_requested"
+    }
 
 
 def test_invalid_output_names_the_offending_treatment():
@@ -287,7 +359,7 @@ def test_rows_are_ordered_and_stable():
     assert [row.comparison for row in rows[:4]] == ["first", "first", "second", "second"]
     assert [row.treatment for row in rows[:2]] == ["B", "A"]
     daily = [row for row in rows if row.view == "daily"]
-    days = [row.ds for row in daily if row.ds is not None]
+    days = [cast(date, row.ds) for row in daily if row.ds is not None]
     assert len(days) == len(daily)
     assert days == sorted(days)
     for day in sorted(set(days)):
@@ -370,6 +442,31 @@ def test_empty_arms(monkeypatch):
         )
     assert EmptyControl.calls == 0
     assert {row.unavailable_reason for row in empty_control_rows} == {"empty_control"}
+    assert {row.n_treatment for row in empty_control_rows} == {3}
+
+
+def test_comparisons_load_each_metric_view_slice_once(monkeypatch):
+    import increment._evidence_loaders as loaders
+
+    original = loaders.load_unit_slices
+    calls = []
+
+    def counted(source, metric, grain):
+        calls.append((metric.name, grain))
+        yield from original(source, metric, grain)
+
+    class Second(_Const):
+        name = "second"
+
+    monkeypatch.setattr(loaders, "load_unit_slices", counted)
+    experiment, reader = _experiment(views=(View.overall(), View.daily()))
+    with reader:
+        _run_with_comparisons(
+            experiment,
+            reader,
+            ComparisonRequest({"orders": (_Const(), Second())}),
+        )
+    assert calls == [("orders", "total"), ("orders", "daily")]
 
 
 def test_views_that_cannot_run_yield_unavailable_rows():
@@ -479,7 +576,6 @@ def test_supplied_context_without_comparison_stream_refuses_before_read(monkeypa
 
     provider_type = cast(Any, type(provider))
     monkeypatch.setattr(provider_type, "unit_rows", counted_read(provider_type.unit_rows))
-    monkeypatch.setattr(provider_type, "unit_day_rows", counted_read(provider_type.unit_day_rows))
     context = EvidenceExecutionContext(
         provider,
         EvidenceScope(metrics=(), execution=True),

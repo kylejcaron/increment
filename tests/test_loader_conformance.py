@@ -778,7 +778,7 @@ def _unit_day_rows(source: Any) -> object:
         ),
     )
     return tuple(
-        str(item.ds) for item in _ask(source, UnitDayRowsRequest(metric=metric, grain="daily"))
+        str(ds) for ds, _frame in _ask(source, UnitDayRowsRequest(metric=metric, grain="daily"))
     )
 
 

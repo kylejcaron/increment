@@ -2335,7 +2335,7 @@ class FramePanelSource(SequentialSourceMixin):
             spec = self._spec_for(metric)
             day_panel, bounded_dense = self._bounded_day_panel()
 
-            yield from _daily_unit_frames(
+            daily_frames = _daily_unit_frames(
                 day_panel,
                 bounded_dense=bounded_dense,
                 identity=self._day_identity(),
@@ -2345,6 +2345,16 @@ class FramePanelSource(SequentialSourceMixin):
                 exposure=self._declared_exposure(),
                 by=(),
             )
+            for ds, frame in daily_frames:
+                if ds is None and bounded_dense:
+                    grouped = {key[0]: part for key, part in frame.group_by("ds")}
+                    from increment._frame_panel import _day_labels
+
+                    for day in _day_labels(day_panel):
+                        if day in grouped:
+                            yield day, grouped[day]
+                else:
+                    yield ds, frame
         elif grain == "asof":
             spec = self._spec_for(metric)
             day_panel, bounded_dense = self._bounded_day_panel()
@@ -2394,11 +2404,9 @@ class FramePanelSource(SequentialSourceMixin):
                 )
                 yield from _asof_stream_frames(
                     day_panel,
-                    identity=self._day_identity(),
                     spec=spec,
                     metric=metric,
                     settings=settings,
-                    day_slices=None,
                 )
 
     def unit_counts(self) -> dict[str, int]:

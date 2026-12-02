@@ -5,7 +5,6 @@ Task 1: Per-day unit rows for the frame panel, and slice normalization.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
 from datetime import date
 from typing import Any, cast
 
@@ -18,15 +17,32 @@ from hypothesis import strategies as st
 from increment import MetricSpec, View, from_frame, run
 from increment._evidence_loaders import load_unit_rows, load_unit_slices
 from increment._evidence_types import UnitDayRowsRequest
-from increment.evidence import (
-    UnitRowsRequest,
-    evidence_provider,
-    request_evidence,
-)
+from increment.evidence import UnitRowsRequest, evidence_provider, request_evidence
 from increment.frame import from_unit_panel
 from tests.analysis_factory import held_source
 
 _DESIGN = {"control": "control", "treatments": ("treatment",)}
+
+
+def test_builtin_day_provider_keeps_the_loader_tuple_contract(
+    panel_with_exposure: pa.Table,
+) -> None:
+    source = from_unit_panel(
+        panel_with_exposure,
+        unit="unit_id",
+        group="group_id",
+        date="ds",
+        control="control",
+        metrics={"orders": "mean"},
+        exposure_date="exposed_on",
+    )
+    metric = next(metric for metric in source.context.metrics if metric.name == "orders")
+    rows = request_evidence(
+        evidence_provider(source), UnitDayRowsRequest(metric=metric, grain="daily")
+    )
+    ds, frame = next(cast(Any, rows))
+    assert ds == date(2026, 1, 1)
+    assert set(nw.from_native(frame, eager_only=True).columns) == {"ds", "unit_id", "group_id", "y"}
 
 
 def _panel_with_exposure_table() -> pa.Table:
@@ -112,10 +128,7 @@ def test_daily_slice_keeps_inactive_eligible_units(
     )
 
     metric = next(m for m in source.context.metrics if m.name == "orders")
-    request = UnitDayRowsRequest(metric=metric, grain="daily")
-    provider = evidence_provider(source)
-
-    slices = list(cast(Iterable, request_evidence(provider, request)))
+    slices = list(load_unit_slices(source, metric, "daily"))
     assert len(slices) == 3
 
     slice_02 = next(s for s in slices if s.ds == date(2026, 1, 2))
@@ -143,10 +156,7 @@ def test_asof_mean_slice_accumulates_after_exposure(
     )
 
     metric = next(m for m in source.context.metrics if m.name == "orders")
-    request = UnitDayRowsRequest(metric=metric, grain="asof")
-    provider = evidence_provider(source)
-
-    slices = list(cast(Iterable, request_evidence(provider, request)))
+    slices = list(load_unit_slices(source, metric, "asof"))
     assert len(slices) == 3
 
     slice_02 = next(s for s in slices if s.ds == date(2026, 1, 2))
@@ -179,10 +189,7 @@ def test_asof_conversion_counts_a_unit_once(
     )
 
     metric = next(m for m in source.context.metrics if m.name == "ordered")
-    request = UnitDayRowsRequest(metric=metric, grain="asof")
-    provider = evidence_provider(source)
-
-    slices = list(cast(Iterable, request_evidence(provider, request)))
+    slices = list(load_unit_slices(source, metric, "asof"))
     assert len(slices) == 3
 
     slice_03 = next(s for s in slices if s.ds == date(2026, 1, 3))
@@ -444,10 +451,7 @@ def test_slice_rows_are_order_invariant(order: tuple[int, ...]) -> None:
     )
 
     metric = next(m for m in source.context.metrics if m.name == "orders")
-    request = UnitDayRowsRequest(metric=metric, grain="daily")
-    provider = evidence_provider(source)
-
-    slices_1 = list(cast(Iterable, request_evidence(provider, request)))
+    slices_1 = list(load_unit_slices(source, metric, "daily"))
 
     source_2 = from_unit_panel(
         permuted_panel,
@@ -459,11 +463,10 @@ def test_slice_rows_are_order_invariant(order: tuple[int, ...]) -> None:
         exposure_date="exposed_on",
     )
 
-    provider_2 = evidence_provider(source_2)
-    slices_2 = list(cast(Iterable, request_evidence(provider_2, request)))
+    slices_2 = list(load_unit_slices(source_2, metric, "daily"))
 
-    slices_1_sorted = sorted(slices_1, key=lambda s: s.ds or date.min)
-    slices_2_sorted = sorted(slices_2, key=lambda s: s.ds or date.min)
+    slices_1_sorted = sorted(slices_1, key=lambda s: str(s.ds or date.min))
+    slices_2_sorted = sorted(slices_2, key=lambda s: str(s.ds or date.min))
 
     for s1, s2 in zip(slices_1_sorted, slices_2_sorted, strict=True):
         assert s1.ds == s2.ds

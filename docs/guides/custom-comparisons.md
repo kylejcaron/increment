@@ -10,6 +10,9 @@ experiments.
 `evaluate` receives an eager Narwhals frame with `unit_id`, `group_id`, and
 `value`. Check the class directly with a small PyArrow table. Include empty
 input and a one-unit arm so degenerate slices are handled explicitly.
+`name` defaults to the class name and can be set on the class or instance.
+`grains` defaults to `{"total", "daily", "asof"}`; set it to the views the
+comparison supports, for example `frozenset({"total"})`.
 
 ```python
 import narwhals.stable.v2 as nw
@@ -49,27 +52,20 @@ assert (
     == 1.0
 )
 control, treatments = "control", ("treatment",)
-
-
-def f(treatment_values, control_values):
-    return mannwhitneyu(treatment_values, control_values).pvalue
-
-
-units = single
+control_values = single.filter(nw.col("group_id") == control)["value"].to_numpy()
+treatment_values = single.filter(nw.col("group_id") == treatments[0])["value"].to_numpy()
+assert mannwhitneyu(treatment_values, control_values).pvalue >= 0
 ```
 
 To adapt an existing pairwise function `f`, convert each arm to a NumPy array
 and call it once per treatment:
 
 ```python
-import narwhals.stable.v2 as nw
-from increment.estimators import ComparisonResult
-
-native_units = units.to_native()
-arms = {
-    g: units.filter(nw.col("group_id") == g)["value"].to_numpy() for g in (control, *treatments)
-}
-results = {t: ComparisonResult(p_value=float(f(arms[t], arms[control]))) for t in treatments}
+def compare_pairwise(f, units, *, control, treatments):
+    arms = {
+        g: units.filter(nw.col("group_id") == g)["value"].to_numpy() for g in (control, *treatments)
+    }
+    return {t: ComparisonResult(p_value=float(f(arms[t], arms[control]))) for t in treatments}
 ```
 
 The function must return a finite p-value in `[0, 1]`; include an estimate,
@@ -137,6 +133,11 @@ rows = result.comparisons.to_frame()
 print(rows)
 ```
 
+For a single selected view, Increment records one shared run capture for the
+built-in readout and comparison. Stores and decision logs receive built-in
+readouts only. Save `result.comparisons.to_frame()` yourself when you want to
+persist comparison rows.
+
 The same class instance can be passed with warehouse experiments. Supply an
 experiment and reader created from definitions or a unit-day artifact:
 
@@ -165,7 +166,8 @@ comparisons = {metric: [MannWhitney()] for metric in ("orders", "revenue")}
 Rows retain metric, comparison name, view, date, control, treatment, sample
 sizes, statistic fields, and any unavailable reason. Total rows summarize the
 whole observation window; daily and as-of rows describe monitoring looks.
-Their p-values are nominal. Repeated daily or as-of looks do not provide a
+Their p-values are *nominal*: they are reported without an adjustment for
+repeated looks. Repeated daily or as-of looks do not provide a
 valid stopping rule, and custom results never change Increment's decisions.
 Multiplicity is left to you. For example, adjust total-row p-values across the
 family you planned to report:

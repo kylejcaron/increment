@@ -1048,9 +1048,9 @@ def _daily_unit_frames(
     day_slices = _partition_panel_days(panel) if not bounded_dense else None
     right_edge = _resolve_window_days(metric)
 
-    for ds in labels:
+    for ds in labels if not bounded_dense else [None]:
         if bounded_dense:
-            population = panel.filter(nw.col("ds") == ds)
+            population = panel
         else:
             assert day_slices is not None
             values = [spec.y_column]
@@ -1111,9 +1111,10 @@ def _daily_moment_rows(
             continue
         has_den = spec.denominator is not None
         spec_rows: list[dict[str, Any]] = []
+        axis_order: Mapping[Any, tuple[Any, ...]] = {}
         try:
             if axis_labels is not None:
-                _day_axis_label_order(axis_labels)
+                axis_order = _day_axis_label_order(axis_labels)
             for _ds, long in _daily_unit_frames(
                 panel,
                 bounded_dense=bounded_dense,
@@ -1146,6 +1147,13 @@ def _daily_moment_rows(
                 raise
             failures[spec.name] = (_WINSOR_COLLAPSED_BOUND, exc.context)
             continue
+        spec_rows.sort(
+            key=lambda row: (
+                axis_order.get(row["ds"], 0) if axis_order else str(row["ds"]),
+                *(str(row[name]) for name in by),
+                str(row["group_id"]),
+            )
+        )
         rows.extend(spec_rows)
     return rows, failures
 
@@ -1626,11 +1634,9 @@ def _asof_metric_identity(
 def _asof_stream_frames(
     panel: nw.DataFrame[Any],
     *,
-    identity: nw.DataFrame[Any],
     spec: MetricSpec,
     metric: Metric,
     settings: _AsOfSettings,
-    day_slices: Mapping[Any, nw.DataFrame[Any]] | None,
 ) -> Iterator[tuple[Any, nw.DataFrame[Any]]]:
     """Yield (ds, long_frame) tuples streaming asof state day-by-day with unit_id."""
     from increment._frame_panel import _day_labels

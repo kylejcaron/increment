@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import date, datetime, time
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, cast
 
@@ -64,11 +65,12 @@ class ComparisonRequest:
             names: set[str] = set()
             for item in values:
                 validate_comparison(item)
-                if item.name in names:
+                item_name = cast(str, item.name)
+                if item_name in names:
                     refuse_comparison(
                         "comparison.request_invalid", item=item, reason="duplicate comparison name"
                     )
-                names.add(item.name)
+                names.add(item_name)
             copied[metric] = values
         object.__setattr__(self, "by_metric", MappingProxyType(copied))
 
@@ -100,14 +102,20 @@ def check_comparison_request(
             )
 
     mechanism = experiment.design.get("mechanism")
-    if (
-        mechanism in ("observational", "encouragement")
-        or "cluster" in declared.count_grains
-        or declared.kind == "switchback"
-    ):
+    unsupported = (
+        "switchback"
+        if declared.kind == "switchback"
+        else "clustered"
+        if "cluster" in declared.count_grains
+        else str(mechanism)
+        if mechanism in ("observational", "encouragement")
+        else None
+    )
+    if unsupported is not None:
         refuse_comparison(
             "comparison.design_unsupported",
-            reason="the design does not provide independent randomized units",
+            reason=f"design {experiment.design.get('type', unsupported)!r} is not supported for independent-unit comparisons",
+            design=str(experiment.design.get("type", unsupported)),
         )
     for name in request.by_metric:
         metric = cast(Mapping[str, object], declared_metrics[name])
@@ -196,7 +204,7 @@ def plan_views(
             )
             metrics[metric_name] = metric
             for comparison in comparisons:
-                pair = (metric_name, comparison.name)
+                pair = (metric_name, cast(str, comparison.name))
                 runnable_pairs.setdefault(pair, False)
                 reason = None
                 if view.view == "breakout" or view.segment:
@@ -227,7 +235,7 @@ def plan_views(
         unavailable[view_hash] = tuple(unavailable_view)
     for metric_name in metric_order:
         for comparison in request.by_metric[metric_name]:
-            runnable_pairs.setdefault((metric_name, comparison.name), False)
+            runnable_pairs.setdefault((metric_name, cast(str, comparison.name)), False)
     unrunnable = next((pair for pair, runnable in runnable_pairs.items() if not runnable), None)
     if unrunnable is not None:
         metric_name, comparison_name = unrunnable
@@ -243,7 +251,7 @@ def plan_views(
     )
 
 
-def evaluate_comparisons(
+def evaluate_comparisons(  # noqa: PLR0915
     context: EvidenceExecutionContext,
     source: object,
     plan: ComparisonPlan,
@@ -258,154 +266,172 @@ def evaluate_comparisons(
     result: list[ComparisonRow] = []
     with context.borrow(source=source, metrics=plan.metrics) as scoped:
         loader = RunAcquisitionOwner.loader_for(scoped)
-        for view, _scope in plan.pairs:
-            view_hash = view.hash()
-            design = cast(Any, loader.context).design
-            control = str(design.control_group)
-            allocation = getattr(design, "allocation", None)
-            roster = tuple(allocation) if allocation is not None else ()
-            if not roster and plan.unavailable[view_hash]:
-                roster = tuple(
+        design = cast(Any, loader.context).design
+        control = str(design.control_group)
+        allocation = getattr(design, "allocation", None)
+        roster = tuple(str(arm) for arm in allocation) if allocation is not None else ()
+        if not roster:
+            roster = tuple(
+                sorted(
                     str(arm)
                     for arm in load_counts(loader, CountsRequest(kind="assignment")).counts
                     if arm is not None
                 )
-            roster = roster or (control,)
+            )
+        if control not in roster:
+            roster = (control, *roster)
+        treatments = tuple(arm for arm in roster if arm != control)
+        for view, _scope in plan.pairs:
+            view_hash = view.hash()
             for metric, comparison, reason in plan.unavailable[view_hash]:
-                for treatment in (arm for arm in roster if arm != control):
-                    result.append(
-                        ComparisonRow(
-                            metric=metric.name,
-                            comparison=comparison.name,
-                            view_hash=view_hash,
-                            view="breakout" if view.view == "breakout" else view.grain,
-                            segment=_segment_label(view),
-                            population=view.population,
-                            ds=None,
-                            control=control,
-                            treatment=treatment,
-                            n_control=None,
-                            n_treatment=None,
-                            estimate=None,
-                            lower=None,
-                            upper=None,
-                            level=None,
-                            p_value=None,
-                            multiplicity_status="exploratory_unadjusted",
-                            notes=REPEATED_LOOKS_NOTE if view.grain in ("daily", "asof") else None,
-                            unavailable_reason=reason,
-                            detail=None,
-                        )
+                result.extend(
+                    ComparisonRow(
+                        metric=metric.name,
+                        comparison=cast(str, comparison.name),
+                        view_hash=view_hash,
+                        view="breakout" if view.view == "breakout" else view.grain,
+                        segment=_segment_label(view),
+                        population=view.population,
+                        ds=None,
+                        control=control,
+                        treatment=arm,
+                        n_control=None,
+                        n_treatment=None,
+                        estimate=None,
+                        lower=None,
+                        upper=None,
+                        level=None,
+                        p_value=None,
+                        multiplicity_status="exploratory_unadjusted",
+                        notes=REPEATED_LOOKS_NOTE if view.grain in ("daily", "asof") else None,
+                        unavailable_reason=reason,
+                        detail=None,
                     )
+                    for arm in treatments
+                )
+            metric_comparisons: dict[str, tuple[Metric, list[UnitComparison]]] = {}
             for metric, comparison in plan.by_view[view_hash]:
-                slices = load_unit_slices(loader, metric, view.grain)
+                metric_comparisons.setdefault(metric.name, (metric, []))[1].append(comparison)
+            for metric, comparisons in metric_comparisons.values():
+                slices = tuple(load_unit_slices(loader, metric, view.grain))
                 for unit_slice in slices:
                     rows = unit_slice.units
                     groups = rows.get_column("group_id").to_list()
-                    present = {str(group) for group in groups}
-                    arms = (
-                        tuple(allocation)
-                        if allocation is not None
-                        else tuple(dict.fromkeys(str(group) for group in groups))
-                    )
-                    if control not in arms:
-                        arms = (control, *arms)
-                    treatments = tuple(arm for arm in arms if arm != control)
-                    n_control = sum(group == control for group in groups)
-                    available_treatments = tuple(arm for arm in treatments if arm in present)
-                    ds = None if unit_slice.ds is None else str(unit_slice.ds)
-                    common = {
-                        "metric": metric.name,
-                        "comparison": comparison.name,
-                        "view_hash": view_hash,
-                        "view": "breakout" if view.view == "breakout" else view.grain,
-                        "segment": _segment_label(view),
-                        "population": view.population,
-                        "ds": ds,
-                        "control": control,
-                        "multiplicity_status": "exploratory_unadjusted",
-                        "notes": REPEATED_LOOKS_NOTE if view.grain in ("daily", "asof") else None,
-                    }
-                    if not n_control:
-                        result.extend(
-                            ComparisonRow(
-                                **cast(Any, common),
-                                treatment=arm,
-                                n_control=0,
-                                n_treatment=0,
-                                estimate=None,
-                                lower=None,
-                                upper=None,
-                                level=None,
-                                p_value=None,
-                                unavailable_reason="empty_control",
-                                detail=None,
+                    counts = {arm: sum(group == arm for group in groups) for arm in roster}
+                    n_control = counts.get(control, 0)
+                    available = tuple(arm for arm in treatments if counts.get(arm, 0))
+                    ds = unit_slice.ds
+                    if isinstance(ds, str):
+                        try:
+                            ds = datetime.fromisoformat(ds)
+                        except ValueError:
+                            pass
+                    elif isinstance(ds, date) and not isinstance(ds, datetime):
+                        ds = datetime.combine(ds, time.min)
+                    for comparison in comparisons:
+                        common = {
+                            "metric": metric.name,
+                            "comparison": comparison.name,
+                            "view_hash": view_hash,
+                            "view": "breakout" if view.view == "breakout" else view.grain,
+                            "segment": _segment_label(view),
+                            "population": view.population,
+                            "ds": ds,
+                            "control": control,
+                            "multiplicity_status": "exploratory_unadjusted",
+                            "notes": REPEATED_LOOKS_NOTE
+                            if view.grain in ("daily", "asof")
+                            else None,
+                        }
+                        if not n_control:
+                            result.extend(
+                                ComparisonRow(
+                                    **cast(Any, common),
+                                    treatment=arm,
+                                    n_control=0,
+                                    n_treatment=counts.get(arm, 0),
+                                    estimate=None,
+                                    lower=None,
+                                    upper=None,
+                                    level=None,
+                                    p_value=None,
+                                    unavailable_reason="empty_control",
+                                    detail=None,
+                                )
+                                for arm in treatments
                             )
-                            for arm in treatments
-                        )
-                        continue
-                    if not available_treatments:
-                        result.extend(
-                            ComparisonRow(
-                                **cast(Any, common),
-                                treatment=arm,
-                                n_control=n_control,
-                                n_treatment=0,
-                                estimate=None,
-                                lower=None,
-                                upper=None,
-                                level=None,
-                                p_value=None,
-                                unavailable_reason="empty_arm",
-                                detail=None,
+                            continue
+                        if not available:
+                            result.extend(
+                                ComparisonRow(
+                                    **cast(Any, common),
+                                    treatment=arm,
+                                    n_control=n_control,
+                                    n_treatment=0,
+                                    estimate=None,
+                                    lower=None,
+                                    upper=None,
+                                    level=None,
+                                    p_value=None,
+                                    unavailable_reason="empty_arm",
+                                    detail=None,
+                                )
+                                for arm in treatments
                             )
-                            for arm in treatments
-                        )
-                        continue
-                    try:
-                        output = comparison.evaluate(
-                            rows, control=control, treatments=available_treatments
-                        )
+                            continue
+                        call_context = {
+                            "metric": metric.name,
+                            "view_hash": view_hash,
+                            "ds": ds,
+                            "comparison": comparison.name,
+                        }
+                        try:
+                            output = comparison.evaluate(
+                                rows, control=control, treatments=available
+                            )
+                        except CodedError:
+                            raise
+                        except Exception as error:
+                            try:
+                                refuse_comparison(
+                                    "comparison.evaluate_failed",
+                                    reason=type(error).__name__,
+                                    **call_context,
+                                    treatment=available,
+                                )
+                            except CodedError as refusal:
+                                raise refusal from error
+                        if not isinstance(output, Mapping):
+                            refuse_comparison(
+                                "comparison.result_invalid",
+                                reason="evaluate must return a mapping",
+                                **call_context,
+                                treatment=None,
+                            )
                         checked = check_output(
                             output,
-                            treatments=available_treatments,
+                            treatments=available,
                             context={
-                                "metric": metric.name,
-                                "view_hash": view_hash,
-                                "ds": ds,
-                                "comparison": comparison.name,
+                                **call_context,
+                                "treatment": tuple(
+                                    key if isinstance(key, str) else type(key).__qualname__
+                                    for key in output
+                                ),
                             },
                         )
-                    except CodedError:
-                        raise
-                    except Exception as error:
-                        try:
-                            refuse_comparison(
-                                "comparison.evaluate_failed",
-                                reason=type(error).__name__,
-                                metric=metric.name,
-                                view_hash=view_hash,
-                                ds=ds,
-                                comparison=comparison.name,
-                                treatment=available_treatments[0],
-                            )
-                        except CodedError as refusal:
-                            raise refusal from error
-                    for arm in treatments:
-                        n_treatment = sum(group == arm for group in groups)
-                        if arm not in checked:
-                            values = {
-                                "estimate": None,
-                                "lower": None,
-                                "upper": None,
-                                "level": None,
-                                "p_value": None,
-                                "unavailable_reason": "empty_arm",
-                                "detail": None,
-                            }
-                        else:
-                            item = checked[arm]
-                            if isinstance(item, _UnavailableRow):
+                        for arm in treatments:
+                            item = checked.get(arm)
+                            if item is None:
+                                values = {
+                                    "estimate": None,
+                                    "lower": None,
+                                    "upper": None,
+                                    "level": None,
+                                    "p_value": None,
+                                    "unavailable_reason": "empty_arm",
+                                    "detail": None,
+                                }
+                            elif isinstance(item, _UnavailableRow):
                                 values = {
                                     "estimate": None,
                                     "lower": None,
@@ -425,15 +451,15 @@ def evaluate_comparisons(
                                     "unavailable_reason": None,
                                     "detail": None,
                                 }
-                        result.append(
-                            ComparisonRow(
-                                **cast(Any, common),
-                                treatment=arm,
-                                n_control=n_control,
-                                n_treatment=n_treatment,
-                                **values,
+                            result.append(
+                                ComparisonRow(
+                                    **cast(Any, common),
+                                    treatment=arm,
+                                    n_control=n_control,
+                                    n_treatment=counts.get(arm, 0),
+                                    **values,
+                                )
                             )
-                        )
     return _ordered_rows(result, plan, roster)
 
 
@@ -447,17 +473,17 @@ def _ordered_rows(
     for view, _scope in plan.pairs:
         view_hash = view.hash()
         for metric, comparison in plan.by_view[view_hash]:
-            key = (view_hash, metric.name, comparison.name)
+            key = (view_hash, metric.name, cast(str, comparison.name))
             comparison_order.setdefault(key, len(comparison_order))
         for metric, comparison, _reason in plan.unavailable[view_hash]:
-            key = (view_hash, metric.name, comparison.name)
+            key = (view_hash, metric.name, cast(str, comparison.name))
             comparison_order.setdefault(key, len(comparison_order))
     treatment_order = {str(arm): index for index, arm in enumerate(roster)}
     result.sort(
         key=lambda row: (
             view_order[row.view_hash],
             metric_order[row.metric],
-            row.ds or "",
+            "" if row.ds is None else str(row.ds),
             comparison_order[(row.view_hash, row.metric, row.comparison)],
             treatment_order.get(row.treatment, len(treatment_order)),
         )

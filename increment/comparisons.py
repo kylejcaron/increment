@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import math
+import numbers
 from abc import ABC, abstractmethod
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal, NoReturn
 
+from increment._literals import Backend, default_frame_backend
 from increment.errors import InvalidRequestError, RefusalSpec, UnsupportedRequestError, refuse
 
 
@@ -28,7 +30,7 @@ class ComparisonResult:
     def __post_init__(self) -> None:
         for field_name in ("estimate", "p_value", "lower", "upper", "level"):
             value = getattr(self, field_name)
-            if value is not None and not isinstance(value, (int, float)):
+            if value is not None and not isinstance(value, numbers.Real):
                 raise TypeError(
                     f"ComparisonResult.{field_name} must be float, int, or None, "
                     f"got {type(value).__name__!r}"
@@ -37,6 +39,8 @@ class ComparisonResult:
                 raise TypeError(
                     f"ComparisonResult.{field_name} must be float, int, or None, not bool"
                 )
+            if value is not None:
+                object.__setattr__(self, field_name, float(value))
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,12 +79,17 @@ class UnitComparison(ABC):
     comparison runs.
     """
 
-    name: str
-    grains: frozenset[Literal["total", "daily", "asof"]]
+    name: str | None = None
+    grains: frozenset[Literal["total", "daily", "asof"]] = frozenset({"total", "daily", "asof"})
 
-    def __init__(self) -> None:
-        self.name = type(self).__name__
-        self.grains = frozenset({"total", "daily", "asof"})
+    def __getattribute__(self, name: str):
+        if name == "name":
+            attributes = object.__getattribute__(self, "__dict__")
+            if "name" in attributes:
+                return attributes["name"]
+            declared = type(self).__dict__.get("name")
+            return declared if isinstance(declared, str) else type(self).__name__
+        return object.__getattribute__(self, name)
 
     @abstractmethod
     def evaluate(
@@ -105,7 +114,7 @@ _REFUSALS = {
     "comparison.request_invalid": RefusalSpec(
         "comparison.request_invalid",
         InvalidRequestError,
-        template="Comparison request is invalid: {reason}",
+        template="Comparison request {item} is invalid: {reason}",
         keys=frozenset(("item",)),
     ),
     "comparison.design_unsupported": RefusalSpec(
@@ -131,13 +140,13 @@ _REFUSALS = {
     "comparison.result_invalid": RefusalSpec(
         "comparison.result_invalid",
         InvalidRequestError,
-        template="Comparison result is invalid: {reason}",
+        template="Comparison result for {metric}/{comparison} is invalid: {reason}",
         keys=frozenset(("metric", "view_hash", "ds", "comparison", "treatment")),
     ),
     "comparison.evaluate_failed": RefusalSpec(
         "comparison.evaluate_failed",
         InvalidRequestError,
-        template="Comparison evaluate raised an exception: {reason}",
+        template="Comparison evaluate raised an exception for {metric}/{comparison}: {reason}",
         keys=frozenset(("metric", "view_hash", "ds", "comparison", "treatment")),
     ),
 }
@@ -145,6 +154,8 @@ _REFUSALS = {
 
 def refuse_comparison(code: str, /, **context: object) -> NoReturn:
     """Raise a comparison refusal with the given code and context."""
+    if "item" in context and not isinstance(context["item"], (str, int, float, bool, type(None))):
+        context["item"] = type(context["item"]).__qualname__
     refuse(_REFUSALS[code], **context)
 
 
@@ -159,22 +170,28 @@ def validate_comparison(item: object) -> None:
     """
     if not isinstance(item, UnitComparison):
         refuse_comparison(
-            "comparison.request_invalid", reason="not a UnitComparison subclass", item=item
+            "comparison.request_invalid",
+            reason="not a UnitComparison subclass",
+            item=type(item).__qualname__,
         )
 
     if not item.name:
-        refuse_comparison("comparison.request_invalid", reason="empty name", item=item)
+        refuse_comparison(
+            "comparison.request_invalid", reason="empty name", item=type(item).__qualname__
+        )
 
     invalid_grains = item.grains - {"total", "daily", "asof"}
     if invalid_grains:
         refuse_comparison(
             "comparison.request_invalid",
             reason=f"invalid grains: {invalid_grains!r}",
-            item=item,
+            item=type(item).__qualname__,
         )
 
     if not item.grains:
-        refuse_comparison("comparison.request_invalid", reason="empty grains", item=item)
+        refuse_comparison(
+            "comparison.request_invalid", reason="empty grains", item=type(item).__qualname__
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -187,7 +204,7 @@ class ComparisonRow:
     view: Literal["total", "daily", "asof", "breakout"]
     segment: str | None
     population: str
-    ds: str | None
+    ds: object | None
     control: str
     treatment: str
     n_control: int | None
@@ -215,16 +232,15 @@ class ComparisonResults:
     def __len__(self) -> int:
         return len(self._rows)
 
-    def to_frame(self, *, backend: str | None = None):
+    def to_frame(self, *, backend: Backend | None = None):
         """Convert rows to a dataframe.
 
         Args:
-            backend: Optional warehouse SQL dialect or execution backend.
+            backend: Optional native dataframe backend (pandas, polars, or pyarrow).
 
         Returns:
             A dataframe-like object with one row per comparison result.
         """
-        import narwhals.stable.v2 as nw
         import pyarrow as pa
 
         # Collect field values from rows in spec order
@@ -273,12 +289,53 @@ class ComparisonResults:
             fields["unavailable_reason"].append(row.unavailable_reason)
             fields["detail"].append(row.detail)
 
-        # Convert to PyArrow table
-        table = pa.table(fields)
+        ds_values = [row.ds for row in self._rows if row.ds is not None]
+        ds_type = (
+            pa.string()
+            if ds_values and all(isinstance(value, str) for value in ds_values)
+            else pa.timestamp("us")
+        )
 
-        # Convert to narwhals frame
-        frame = nw.from_native(table, eager_only=True)
-        return frame
+        # Convert to PyArrow table
+        schema = pa.schema(
+            [
+                ("metric", pa.string()),
+                ("comparison", pa.string()),
+                ("view_hash", pa.string()),
+                ("view", pa.string()),
+                ("segment", pa.string()),
+                ("population", pa.string()),
+                ("ds", ds_type),
+                ("control", pa.string()),
+                ("treatment", pa.string()),
+                ("n_control", pa.int64()),
+                ("n_treatment", pa.int64()),
+                ("estimate", pa.float64()),
+                ("lower", pa.float64()),
+                ("upper", pa.float64()),
+                ("level", pa.float64()),
+                ("p_value", pa.float64()),
+                ("multiplicity_status", pa.string()),
+                ("notes", pa.string()),
+                ("unavailable_reason", pa.string()),
+                ("detail", pa.string()),
+            ]
+        )
+        table = pa.Table.from_pylist(
+            [
+                dict(zip(fields, values, strict=True))
+                for values in zip(*fields.values(), strict=True)
+            ],
+            schema=schema,
+        )
+        selected_backend = default_frame_backend(backend)
+        if selected_backend == "pyarrow":
+            return table
+        if selected_backend == "pandas":
+            return table.to_pandas()
+        import polars as pl
+
+        return pl.from_arrow(table)
 
     def __repr__(self) -> str:
         return (
@@ -343,7 +400,7 @@ def check_output(
             if field_val is not None:
                 if math.isnan(field_val) or math.isinf(field_val):
                     result[arm] = _UnavailableRow(reason="non_finite_result", detail=None)
-                    continue
+                    break
 
         if arm in result:
             continue  # Already marked unavailable by NaN/inf

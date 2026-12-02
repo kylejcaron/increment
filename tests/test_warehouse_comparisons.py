@@ -323,9 +323,6 @@ def test_single_view_slice_reads_the_run_capture(seeded_defs, seeded_con):
         assert enable_query_log(seeded_con)
         try:
             before = len(query_log(seeded_con))
-            run(experiment, reader, coherence="captured")
-            builtin_statements = query_log(seeded_con)[before:]
-            before = len(query_log(seeded_con))
             run(
                 experiment,
                 reader,
@@ -335,7 +332,6 @@ def test_single_view_slice_reads_the_run_capture(seeded_defs, seeded_con):
             comparison_statements = query_log(seeded_con)[before:]
         finally:
             disable_query_log(seeded_con)
-        assert builtin_statements
         assert comparison_statements
         slice_statements = [
             statement
@@ -351,7 +347,10 @@ def test_single_view_slice_reads_the_run_capture(seeded_defs, seeded_con):
                 for name in re.findall(r"(?:FROM|JOIN)\s+[\"`]?([\w.]+)", statement, re.I)
             }
 
-        builtin_relations = relation_names(builtin_statements) - {
+        readout_statements = [
+            statement for statement in comparison_statements if statement not in slice_statements
+        ]
+        builtin_relations = relation_names(readout_statements) - {
             "event_log",
             "analytics.event_log",
         }

@@ -134,7 +134,7 @@ def test_run_returns_comparisons():
     assert all(row.multiplicity_status == "exploratory_unadjusted" for row in result.comparisons)
     assert f"Custom comparisons: {len(result.comparisons)} exploratory rows" in repr(result)
     frame = result.comparisons.to_frame(backend="pyarrow")
-    assert frame.columns == [
+    assert frame.column_names == [
         "metric",
         "comparison",
         "view_hash",

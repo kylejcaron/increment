@@ -320,19 +320,14 @@ def load_unit_slices(src: Any, metric: Any, grain: str) -> Iterator[UnitSlice]:
             nw.col("group_id").cast(nw.String).alias("group_id"),
             nw.col("y").cast(nw.Float64).alias("value"),
         )
-        table = pa.table(
-            {
-                "unit_id": selected.get_column("unit_id").to_list(),
-                "group_id": selected.get_column("group_id").to_list(),
-                "value": selected.get_column("value").to_list(),
-            },
-            schema=pa.schema(
-                [
-                    ("unit_id", pa.string()),
-                    ("group_id", pa.string()),
-                    ("value", pa.float64()),
-                ]
-            ),
+        table = (
+            selected.to_arrow()
+            .select(["unit_id", "group_id", "value"])
+            .cast(
+                pa.schema(
+                    [("unit_id", pa.string()), ("group_id", pa.string()), ("value", pa.float64())]
+                )
+            )
         )
         return nw.from_native(table, eager_only=True, allow_series=False)
 
