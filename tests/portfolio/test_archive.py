@@ -1139,7 +1139,7 @@ def test_corpus_replays_after_a_run_is_replaced(saved):
     archive = _with_runs(saved)
     east, rerun = saved.runs["east"], saved.runs["east-paired-rerun"]
     assert rerun.manifest_hash != east.manifest_hash
-    archive.remove_run("east", at=datetime(2026, 2, 1, tzinfo=UTC), note="window misconfigured")
+    archive.remove_run("east", at=LATER, note="window misconfigured")
     archive.add_run(saved.store, rerun, paired=saved.paired["east-paired-rerun"])
     _summary_path(saved, east).unlink()
     east_trial = _corpus(archive, saved.store).trials[0]

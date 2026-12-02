@@ -259,10 +259,11 @@ not a reason to discard an experiment.
 ## Bring existing saved runs into an archive
 
 If you kept a catalog of saved runs by hand, as an earlier version of this guide
-did, bring each run into an archive once. First create the archive at
-`history/archive.json` with `ExperimentArchive.create`, declare the program with
-`add_program` as in the first example, and save it; the code below opens that
-file. Register each experiment with the `registered_at` recorded where
+did, bring each run into an archive once. First create the `history/` directory
+and the archive in it with `ExperimentArchive.create("history/archive.json")`,
+declare the program with `add_program` as in the first example, and save it; the
+code below opens that file.
+Register each experiment with the `registered_at` recorded where
 it was registered: your protocol registry, or `PortfolioExperiment.registered_at`
 if you follow the [decisions guide](portfolio-decisions.md). Never use the
 migration time. Open each catalogued run and check its manifest hash against the
