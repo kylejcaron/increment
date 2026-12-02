@@ -397,8 +397,11 @@ forward and MDE refuse a budget below it. A forced finite-sample plan refuses
 with `breakout.segment_contrast_reference_fixed_horizon` at every size, because
 the segment contrast cannot be formed from binomial rows. A treatment rate of
 exactly one refuses with `power.segment_pairwise_reference_degenerate`.
-Clearing these checks admits the plan; it does not make the Normal
-approximation's power an unconditional guarantee.
+The floor is a structural check: it says a count realization can supply the reference, not
+that the runtime will route each segment to the delta-method route at its planned rates.
+Clearing the checks admits the plan as structurally possible; the power it reports is
+conditional Normal-model power, the approximation's power given that the reference applies,
+not an unconditional guarantee.
 
 ### Secondary metrics and guardrails
 

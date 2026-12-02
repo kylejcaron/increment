@@ -273,7 +273,7 @@ def _require_pairwise_finite_sample_plannable(procedure: ArmPlanningProcedure) -
         return
     if _pairwise_count_routed(procedure):
         # A forced finite-sample route has no Normal reference for a segment
-        # contrast at any size: the same refusal segment_contrast raises.
+        # contrast at any size; planning names the routing choice instead.
         refuse(
             SEGMENT_CONTRAST_REFERENCE_FIXED_HORIZON,
             dimension_value="planned segment pair",
@@ -281,6 +281,7 @@ def _require_pairwise_finite_sample_plannable(procedure: ArmPlanningProcedure) -
             inference="fixed",
             reference_kind="binomial",
             reference_df=None,
+            planning=True,
         )
     if procedure.metric.metric_type not in ("conversion", "retention"):
         refuse_finite_sample_metric_type(procedure.metric.metric_type)
@@ -527,6 +528,12 @@ def segment_pairwise_required_sample_size(
         same refusal ``required_sample_size`` makes for a lift exactly
         at its null boundary. Also raised if the solved-for N is too
         small for either segment's 2-arm split (see ``_segment_arm_sizes``).
+
+    InvalidRequestError
+        Coded refusals for structural admission: ``power.segment_pairwise_reference_floor``
+        (a segment-by-arm cell below the floor; required sizing raises the size instead),
+        ``power.segment_pairwise_reference_degenerate`` (a treatment rate of exactly one),
+        and ``breakout.segment_contrast_reference_fixed_horizon`` (a forced finite-sample plan).
     """
     procedure, baseline_a, baseline_b, design, decision = _prepare_pairwise(
         procedure,
@@ -611,6 +618,12 @@ def segment_pairwise_achieved_power(
         If ``n_per_arm`` implies too few units in either segment's share
         for a 2-arm split (see ``_segment_arm_sizes``); increase
         ``n_per_arm`` or the smaller segment's share.
+
+    InvalidRequestError
+        Coded refusals for structural admission: ``power.segment_pairwise_reference_floor``
+        (a segment-by-arm cell below the floor) and ``power.segment_pairwise_reference_degenerate``
+        (a treatment rate of exactly one); a forced finite-sample plan refuses with
+        ``breakout.segment_contrast_reference_fixed_horizon``.
     """
     procedure, baseline_a, baseline_b, design, decision = _prepare_pairwise(
         procedure,
@@ -680,6 +693,11 @@ def segment_pairwise_minimum_detectable_effect(
         If ``n_per_arm`` implies too few units in either segment's share
         for a 2-arm split (see ``_segment_arm_sizes``); increase
         ``n_per_arm`` or the smaller segment's share.
+
+    InvalidRequestError
+        Coded refusals for structural admission: ``power.segment_pairwise_reference_floor``
+        (a segment-by-arm cell below the floor) and a forced finite-sample plan
+        (``breakout.segment_contrast_reference_fixed_horizon``).
     """
     procedure, baseline_a, baseline_b, design, decision = _prepare_pairwise(
         procedure,
