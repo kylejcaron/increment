@@ -203,16 +203,53 @@ def test_existing_law_json_is_unchanged():
         assert dumped == _BASE_DUMPS[law.scheme]
 
 
-def test_non_window_exposure_metadata_rejects_window_counts():
-    from increment.estimation.contrast_results import _FixedCountMetadata
+def _exposure_result(*, law, grain, probability_ct, **exposure):
+    from increment.estimation.contrast_results import ContrastResult
+    from increment.estimation.results import Estimate
 
-    base = _FixedCountMetadata(periods_per_cycle=3, treated_periods=1, treatment_probability=1 / 3)
-    base._validate_exposure("fixed_count", None)
+    return ContrastResult(
+        metric="revenue",
+        control_group="control",
+        treatment_group="treatment",
+        estimand="retained_window_total_difference",
+        aggregation="sum",
+        probability_ct=probability_ct,
+        randomization_law=law,
+        independence_grain=grain,
+        carryover_order=0,
+        observation_steps=1,
+        retained_steps=1,
+        estimate=Estimate(value=1.0, lb=0.5, ub=1.5, level=0.95),
+        standard_error=0.25,
+        alternative="two-sided",
+        null_abs=0.0,
+        alpha=0.05,
+        n_units=2,
+        n_cycles=2,
+        ct_cycles=1,
+        tc_cycles=1,
+        dof=1.0,
+        **exposure,
+    )
+
+
+def test_window_counts_are_refused_outside_the_window_law():
     with pytest.raises(CodedError) as caught:
-        base.model_copy(update={"treated_windows": 2})._validate_exposure("fixed_count", None)
+        _exposure_result(
+            law="fixed_count",
+            grain="unit_cycle",
+            probability_ct=None,
+            periods_per_cycle=3,
+            treated_periods=1,
+            treatment_probability=1 / 3,
+            treated_windows=2,
+        )
     assert caught.value.code == "estimation.contrast.exposure"
     with pytest.raises(CodedError) as caught:
-        _FixedCountMetadata(assigned_control_windows=2)._validate_exposure(
-            "independent_bernoulli_order", 0.5
+        _exposure_result(
+            law="independent_bernoulli_order",
+            grain="unit_cycle",
+            probability_ct=0.5,
+            assigned_control_windows=2,
         )
     assert caught.value.code == "estimation.contrast.exposure"
