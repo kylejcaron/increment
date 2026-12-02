@@ -116,9 +116,10 @@ capture refuses it with `sequential.source.invalid`. Every warehouse or artifact
 written before this release is version 2 and refuses continuation with
 `sequential.continuation.legacy`. This is the upgrade boundary, not evidence that the source
 changed. Continue the checkpoint only on the release that wrote it. Otherwise replay its
-stored records without continuing: export the checkpoint and reload it with `from_moments`
-(no `previous=`), as described in [checkpoint encoding](#checkpoint-encoding), then stop
-monitoring that registration. A new registration is a new experiment with its own alpha and
+stored records without continuing: export the checkpoint, reload it with `from_moments`, and
+do not pass it as `previous=` to `capture_sequential`; see
+[checkpoint encoding](#checkpoint-encoding). Then stop monitoring that registration. A new
+registration is a new experiment with its own alpha and
 must not re-test outcomes that the old registration already inspected. A version 3
 checkpoint from warehouse or artifact data that continues from a frame source refuses with
 `sequential.continuation.rewrite`.

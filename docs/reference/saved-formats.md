@@ -53,7 +53,7 @@ Applies to `ResultCell` and `AnalysisEnvelope`, including cells in a saved run.
 
 **Support window**: Versions 2 and 3. Any other version refuses with `sequential.continuation.legacy`. A version 2 checkpoint written from warehouse or artifact data refuses continuation with `sequential.continuation.legacy`, because its stored exposure proofs use the earlier backend timestamp text and the recomputed canonical UTC proofs disagree with it. A version 3 checkpoint continued from a frame source refuses with `sequential.continuation.rewrite`.
 
-**Migration**: None. Keep the release that wrote the checkpoint, or replay its stored records without continuing with `from_moments` (no `previous=`); see [checkpoint encoding](sequential-contracts.md#checkpoint-encoding). A new registration is a new experiment with its own alpha and must not re-test outcomes that the old registration already inspected. Nothing rewrites or resets a stored checkpoint automatically.
+**Migration**: None. Keep the release that wrote the checkpoint, or replay its stored records without continuing: reload the exported checkpoint with `from_moments` and do not pass it as `previous=` to `capture_sequential`; see [checkpoint encoding](sequential-contracts.md#checkpoint-encoding). A new registration is a new experiment with its own alpha and must not re-test outcomes that the old registration already inspected. Nothing rewrites or resets a stored checkpoint automatically.
 
 ## CUPED evidence in moments cubes
 
