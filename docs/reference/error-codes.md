@@ -1550,6 +1550,22 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Registering modules:** `increment.breakout.estimates`
 
+<span id="breakout.daily_metric.interval_reason_mismatch"></span>
+
+### `breakout.daily_metric.interval_reason_mismatch`
+
+**Cause and message:**
+
+<p>interval_unavailable_reason must be the not-representable code exactly when a present value has no interval bounds, and None otherwise</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** —
+
+**Registering modules:** `increment.breakout.estimates`
+
 <span id="breakout.metric_found_group"></span>
 
 ### `breakout.metric_found_group`

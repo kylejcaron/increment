@@ -189,6 +189,7 @@ _REFUSALS = refusals(
         ),
         "breakout.breakout.point_unavailable": "a finite point estimate is unavailable for this breakout row",
         "breakout.daily_metric.exactly_one_value": "exactly one of value or unavailable must be set",
+        "breakout.daily_metric.interval_reason_mismatch": "interval_unavailable_reason must be the not-representable code exactly when a present value has no interval bounds, and None otherwise",
         "breakout.daily_lift.exactly_one_unavailable": "exactly one of lift or unavailable must be set",
         "breakout.daily_lift.point_unavailable": "a finite point estimate is unavailable for this daily lift row",
         "breakout.run_breakout_duplicate": "run_breakout: duplicate summary row for segment {dimension}={value!r}, metric={metric!r}, group_id={group_id!r}; each (segment, metric, arm) cell's moments must arrive as one pre-aggregated row; duplicates would silently discard one row's units (duplicate control: last row wins the control lookup) or double-count the segment downstream (duplicate treatment: two output rows for one cell inflate segment_heterogeneity's k).",
@@ -1360,8 +1361,8 @@ class DailyMetricValue(CodedModel, BaseModel):
     dimension: str | None = None  # the breakout column name, e.g. "country"
     dimension_value: str | None = None  # the segment, e.g. "US"
     source: str | None = None  # resolved FactSource name, when known
-    #: Derived from ``value``: the refusal code when a present mean keeps no interval.
-    interval_unavailable_reason: str | None = None
+    #: The refusal code for a present mean whose log-scale interval has no bounds.
+    interval_unavailable_reason: Literal["readout.cell.interval_not_representable"] | None = None
 
     @model_validator(mode="after")
     def _value_or_unavailable(self):
@@ -1383,9 +1384,8 @@ class DailyMetricValue(CodedModel, BaseModel):
             object.__setattr__(
                 self, "decision_scope_reason_context", freeze(self.decision_scope_reason_context)
             )
-        object.__setattr__(
-            self, "interval_unavailable_reason", _unavailable_interval_reason(self.value)
-        )
+        if self.interval_unavailable_reason != _unavailable_interval_reason(self.value):
+            _refuse("breakout.daily_metric.interval_reason_mismatch")
         return self
 
     def __setstate__(self, state: dict[str, object]) -> None:
@@ -5132,6 +5132,7 @@ def run_daily(
         interval = log_mean_interval(log_mean, se, z)
         if interval is None:
             estimate = Estimate(value=math.exp(log_mean), lb=None, ub=None, level=None, alpha=None)
+            interval_reason = "readout.cell.interval_not_representable"
         else:
             estimate = Estimate(
                 value=math.exp(log_mean),
@@ -5140,6 +5141,7 @@ def run_daily(
                 level=math.fsum((1.0, -alpha)),
                 alpha=alpha,
             )
+            interval_reason = None
         results.append(
             DailyMetricValue(
                 ds=_coerce_date(row["ds"]),
@@ -5148,6 +5150,7 @@ def run_daily(
                 value=estimate,
                 n=n,
                 ds_basis=ds_basis,
+                interval_unavailable_reason=interval_reason,
                 dimension=dimension,
                 dimension_value=str(row[dimension]) if dimension is not None else None,
                 source=source,

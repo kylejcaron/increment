@@ -699,6 +699,28 @@ class TestDailyMetricValue:
             )  # ty: ignore[missing-argument]  # proving `ds`/`n` are required
         assert raised.value.code == "model.field.missing"
 
+    def test_interval_reason_must_match_the_value_bounds(self):
+        with pytest.raises(InvalidRequestError) as raised:
+            DailyMetricValue(
+                ds=date(2025, 1, 1),
+                metric="rev",
+                group_id="control",
+                value=Estimate(value=10.0),
+                n=100,
+            )
+        assert raised.value.code == "breakout.daily_metric.interval_reason_mismatch"
+
+        with pytest.raises(InvalidRequestError) as raised:
+            DailyMetricValue(
+                ds=date(2025, 1, 1),
+                metric="rev",
+                group_id="control",
+                value=Estimate(value=10.0, lb=9.0, ub=11.0, level=0.95),
+                n=100,
+                interval_unavailable_reason="readout.cell.interval_not_representable",
+            )
+        assert raised.value.code == "breakout.daily_metric.interval_reason_mismatch"
+
     def test_dimension_fields_default_to_none(self):
         val = DailyMetricValue(
             ds=date(2025, 1, 1),
