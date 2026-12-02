@@ -1057,7 +1057,7 @@ def _refuse_version_mismatch(previous: SequentialSnapshot | None, version: int) 
     if previous.version == 3 and version == 2:
         sequential_refuse(
             "continuation.rewrite",
-            "a checkpoint with canonical exposure proofs cannot continue from data written with the earlier proof format",
+            "a checkpoint with canonical exposure proofs cannot continue from data using the earlier proof format (a dataframe source or a checkpoint saved before canonical proofs); continue on the warehouse or artifact source that wrote it",
             stored_version=previous.version,
             continuing_version=version,
         )
