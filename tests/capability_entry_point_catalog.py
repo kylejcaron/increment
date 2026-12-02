@@ -1865,14 +1865,34 @@ ENTRY_ROWS: tuple[EntryRow, ...] = (
             "Custom unit comparisons",
             "ingresses",
             {
-                "from_unit_summary": (_consumer("custom-comparisons", "summary-total"),),
-                "from_unit_panel": (_consumer("custom-comparisons", "panel-daily-asof"),),
+                "from_unit_summary": (
+                    _case(
+                        "custom-comparisons-whole-window",
+                        "from_unit_summary",
+                        "whole-window parity",
+                    ),
+                    _consumer("custom-comparisons", "summary-total"),
+                ),
+                "from_unit_panel": (
+                    _case(
+                        "custom-comparisons-whole-window", "from_unit_panel", "whole-window parity"
+                    ),
+                    _consumer("custom-comparisons", "panel-daily-asof"),
+                ),
                 "from_switchback_panel": (_consumer("custom-comparisons", "switchback-design"),),
                 "from_definitions": (
+                    _case(
+                        "custom-comparisons-whole-window", "from_definitions", "whole-window parity"
+                    ),
                     _consumer("custom-comparisons", "definitions-total", "total rows"),
                     _consumer("custom-comparisons", "warehouse-daily-asof", "daily/as-of rows"),
                 ),
                 "from_unit_day_artifact": (
+                    _case(
+                        "custom-comparisons-whole-window",
+                        "from_unit_day_artifact",
+                        "whole-window parity",
+                    ),
                     _consumer("custom-comparisons", "artifact-total", "total rows"),
                     _consumer("custom-comparisons", "artifact-daily-asof", "daily/as-of rows"),
                 ),

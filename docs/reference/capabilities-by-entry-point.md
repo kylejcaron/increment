@@ -8497,6 +8497,10 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 
 **Recorded path:** `from_unit_summary`
 
+**Condition:** whole-window parity
+
+**Status:** supported
+
 **Condition:** whole-window total
 
 **Status:** supported
@@ -8510,6 +8514,10 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 #### Custom unit comparisons — Unit panel
 
 **Recorded path:** `from_unit_panel`
+
+**Condition:** whole-window parity
+
+**Status:** supported
 
 **Condition:** total, daily and as-of views
 
@@ -8543,6 +8551,10 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 
 **Recorded path:** `from_definitions`
 
+**Condition:** whole-window parity
+
+**Status:** supported
+
 **Condition:** total rows
 
 **Status:** supported
@@ -8568,6 +8580,10 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 #### Custom unit comparisons — Unit-day artifact
 
 **Recorded path:** `from_unit_day_artifact`
+
+**Condition:** whole-window parity
+
+**Status:** supported
 
 **Condition:** total rows
 
