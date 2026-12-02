@@ -235,8 +235,9 @@ cluster-grain inference remains fixed-horizon.
 ## Checkpoint encoding
 
 `increment.workflows.export_moments(experiment, reader, path)` writes a format-10
-sequential envelope containing version-2 registration/snapshot/checkpoint,
-version-3 compiled plan and originating source identity. Use the reader that
+sequential envelope containing a version-2 registration and checkpoint, a snapshot (version
+2 from dataframe sources, version 3 from warehouse or artifact sources), and a version-3
+compiled plan and originating source identity. Use the reader that
 captured or adopted the checkpoint; a fresh `from_definitions(...)` pair does
 not own it. Reload with `from_moments`.
 
