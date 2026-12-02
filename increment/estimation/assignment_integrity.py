@@ -14,6 +14,7 @@ from increment.semantics.design import Encouragement, Observational, Randomized
 
 if TYPE_CHECKING:
     from increment.estimation.readout_types import IntegrityResult
+    from increment.semantics.assignment import BernoulliWindowOrder
 
 ALLOCATION_SCHEME_MISSING_REFUSAL = RefusalSpec(
     "integrity.allocation_scheme_missing",
@@ -62,6 +63,77 @@ def fixed_count_integrity(
     )
 
 
+def _window_law_integrity(
+    sequence: BernoulliWindowOrder,
+    counts: Mapping[str, int] | None,
+    *,
+    population: Literal["assigned", "triggered"],
+    cumulative: bool,
+    constant_allocation: bool,
+) -> IntegrityResult:
+    """Check the per-window law's assigned window counts against its declared probability.
+
+    Each window is an independent draw, so the counts are taken over the whole
+    assigned schedule, including units the estimate leaves out.
+    """
+    from increment.estimation.readout_types import IntegrityResult
+
+    probabilities = {
+        "control": 1.0 - sequence.probability_treated,
+        "treatment": sequence.probability_treated,
+    }
+    base = {
+        "analysis_population": population,
+        "construction": "none",
+        "alpha": None,
+        "observed": None,
+        "expected": probabilities,
+        "randomization_grain": sequence.independence_unit,
+        "context": {"randomization_law": sequence.scheme},
+    }
+    if not constant_allocation:
+        return IntegrityResult(
+            **base,
+            status="not_checked_missing_declaration",
+            code="integrity.allocation_missing_or_nonconstant",
+        )
+    if population == "triggered":
+        return IntegrityResult(
+            **base,
+            status="not_checked_missing_counts",
+            code="integrity.triggered_population_not_checked",
+        )
+    if not cumulative or counts is None:
+        return IntegrityResult(
+            **base,
+            status="not_checked_missing_counts",
+            code="integrity.counts_missing",
+        )
+    result = sample_ratio_mismatch(
+        counts,
+        expected=probabilities,
+        inference="always_valid",
+        alpha=0.001,
+        grain="unit",
+    )
+    return IntegrityResult(
+        status="failed" if result.is_srm else "not_rejected",
+        analysis_population=population,
+        construction="always_valid",
+        alpha=result.alpha,
+        observed=result.observed,
+        expected=result.expected,
+        randomization_grain=sequence.independence_unit,
+        code=None,
+        context={
+            **base["context"],
+            "log_e_value": result.log_e_value,
+            "unassigned_units": result.unassigned_units,
+            "mixed_assignment_units": result.mixed_assignment_units,
+        },
+    )
+
+
 def assignment_integrity(
     design: object,
     counts: Mapping[str, int] | None,
@@ -92,10 +164,25 @@ def assignment_integrity(
         SwitchbackAssignment,
     )
 
+    if isinstance(design, BernoulliWindowOrder):
+        return _window_law_integrity(
+            design,
+            counts,
+            population=population,
+            cumulative=cumulative,
+            constant_allocation=constant_allocation,
+        )
+
     if isinstance(design, SwitchbackAssignment):
         sequence = design.sequence
         if isinstance(sequence, BernoulliWindowOrder):
-            raise AssertionError("per-window law is handled by its own path")
+            return _window_law_integrity(
+                sequence,
+                counts,
+                population=population,
+                cumulative=cumulative,
+                constant_allocation=constant_allocation,
+            )
         probabilities = (
             None
             if isinstance(sequence, FixedCountOrder)

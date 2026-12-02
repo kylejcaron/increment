@@ -35,6 +35,9 @@ from tests.test_switchback_window_frame import (
     _window_rows,
 )
 
+# Frame fixtures are small; the thin-arm warning is tested in test_readouts_switchback.py.
+pytestmark = pytest.mark.filterwarnings("ignore::increment.errors.IncrementWarning")
+
 _REQUIRED_FIELDS: dict[str, object] = {
     "cycles": 2,
     "roster": "analytics.roster",

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import warnings
+
 import pandas as pd
 import pytest
 
@@ -37,6 +39,7 @@ from increment.workflows import (
 )
 from tests.analysis_factory import view_readout
 from tests.sequential_cases import registered_spec
+from tests.test_switchback_window_frame import _frame_route
 
 
 def _assignment() -> SwitchbackAssignment:
@@ -1140,3 +1143,75 @@ def test_public_envelope_plan_result_frame_and_readout_roundtrip(backend):  # no
     assert readout["dof"] is None and row["mean_slope"] > 0
     assert readout["stat_sig"] == (result.residual_p_value < result.alpha)
     _assert_switchback_readout_interpretation(readout)
+
+
+def _window_units(treated_per_unit, *, excluded=0):
+    """Six-window units; unit ``i`` has ``treated_per_unit[i]`` treated windows.
+
+    ``excluded`` extra units carry one control window, below the admission floor.
+    """
+    units = {}
+    for i, treated in enumerate(treated_per_unit):
+        arms = (True,) * treated + (False,) * (6 - treated)
+        orders = tuple(float(5 + (i * 3 + j * 5) % 7) for j in range(6))
+        units[f"u{i}"] = (arms, orders)
+    for k in range(excluded):
+        units[f"x{k}"] = ((True,) * 5 + (False,), (10.0, 12.0, 7.0, 9.0, 8.0, 8.0))
+    return units
+
+
+def _window_readout(units, **options):
+    """Run the readout, returning it with the warning codes it emitted."""
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        readout = _frame_route(units, **options)
+    return readout, [getattr(item.message, "code", None) for item in caught]
+
+
+@pytest.mark.parametrize(
+    ("treated_per_unit", "warns"),
+    [
+        pytest.param([3] * 13, True, id="minority-39"),
+        pytest.param([3] * 12 + [2] * 2, False, id="minority-40"),
+    ],
+)
+def test_few_minority_windows_warning_threshold(treated_per_unit, warns):
+    _, codes = _window_readout(_window_units(treated_per_unit))
+    assert ("readouts.switchback.few_minority_windows" in codes) == warns
+
+
+@pytest.mark.parametrize(("excluded", "warns"), [(0, False), (1, True)])
+def test_excluded_units_warning_threshold(excluded, warns):
+    _, codes = _window_readout(_window_units([3] * 6, excluded=excluded))
+    assert ("readouts.switchback.excluded_units" in codes) == warns
+
+
+def _window_integrity(readout):
+    (integrity,) = next(iter(readout.metadata.scope.by_source.values())).integrity
+    return integrity
+
+
+def test_window_law_integrity_checks_the_assigned_window_counts():
+    units = _window_units([3] * 6, excluded=1)
+    readout, _ = _window_readout(units)
+    integrity = _window_integrity(readout)
+    assigned_treated = sum(sum(arms) for arms, _ in units.values())
+    assigned_control = sum(len(arms) - sum(arms) for arms, _ in units.values())
+    assert integrity.status == "not_rejected"
+    assert integrity.observed == {"control": assigned_control, "treatment": assigned_treated}
+    assert integrity.expected == {"control": 0.5, "treatment": 0.5}
+
+
+def test_window_law_integrity_ignores_a_missing_first_metric():
+    units = _window_units([3] * 6, excluded=1)
+    baseline, _ = _window_readout(units, metrics=("revenue", "orders"))
+    missing_first, _ = _window_readout(
+        units,
+        metrics=("orders_per_session", "revenue"),
+        sessions_zero=tuple((unit, True) for unit in units),
+    )
+    assert any(
+        row.metric == "orders_per_session" and not row.sampling_available for row in missing_first
+    )
+    assert _window_integrity(missing_first).observed == _window_integrity(baseline).observed
+    assert _window_integrity(missing_first).expected == _window_integrity(baseline).expected

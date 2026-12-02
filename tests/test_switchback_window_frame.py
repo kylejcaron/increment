@@ -26,6 +26,9 @@ from increment.semantics.models import InferenceSpec, MultiplicitySpec, Winsoriz
 from increment.semantics.unit_cycle import UnitCycleTApproximation
 from tests.analysis_factory import view_readout
 
+# Frame fixtures are small; the thin-arm warning is tested in test_readouts_switchback.py.
+pytestmark = pytest.mark.filterwarnings("ignore::increment.errors.IncrementWarning")
+
 # Arms per window (True = treated) and outcomes per window.
 A = ((True, True, False, False), (10, 12, 7, 9))
 B = ((True, True, True, False, False), (5, 9, 7, 4, 6))

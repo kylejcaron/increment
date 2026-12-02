@@ -467,3 +467,34 @@ def test_nonconstant_design_allocation_is_not_inferred():
     )
     assert result.status == "not_checked_missing_declaration"
     assert result.code == "integrity.allocation_missing_or_nonconstant"
+
+
+def _window_law():
+    from increment.semantics.assignment import BernoulliWindowOrder
+
+    return BernoulliWindowOrder(probability_treated=0.5, independence_unit="unit_cycle")
+
+
+def test_window_law_integrity_checks_assigned_window_counts_against_probability():
+    from increment.estimation.assignment_integrity import assignment_integrity
+
+    result = assignment_integrity(_window_law(), {"control": 40, "treatment": 40})
+    assert result.status == "not_rejected"
+    assert result.construction == "always_valid"
+    assert result.observed == {"control": 40, "treatment": 40}
+    assert result.expected == {"control": 0.5, "treatment": 0.5}
+
+
+def test_window_law_integrity_fails_on_imbalanced_window_counts():
+    from increment.estimation.assignment_integrity import assignment_integrity
+
+    result = assignment_integrity(_window_law(), {"control": 900, "treatment": 100})
+    assert result.status == "failed"
+
+
+def test_window_law_integrity_without_counts_is_not_checked():
+    from increment.estimation.assignment_integrity import assignment_integrity
+
+    result = assignment_integrity(_window_law(), None)
+    assert result.status == "not_checked_missing_counts"
+    assert result.code == "integrity.counts_missing"
