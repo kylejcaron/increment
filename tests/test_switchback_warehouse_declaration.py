@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import warnings
+from collections.abc import Sequence
+from decimal import Decimal
 from typing import Any
 
 import pytest
@@ -45,7 +47,7 @@ def _definitions(
     *,
     switchback: dict[str, object] | None = None,
     metrics: list[dict[str, object]] | None = None,
-    primary: str | list[str] | dict[str, Any] | None = None,
+    primary: str | Sequence[str | dict[str, Any]] | dict[str, Any] | None = None,
     allocation: dict[str, float] | None = None,
     fact_column: str | None = None,
 ) -> dict[str, object]:
@@ -114,7 +116,7 @@ def _bind(
     declaration: dict[str, object],
     *,
     metrics: list[dict[str, Any]] | None = None,
-    primary: str | list[str] | dict[str, Any] | None = None,
+    primary: str | Sequence[str | dict[str, Any]] | dict[str, Any] | None = None,
     allocation: dict[str, float] | None = None,
     fact_column: str | None = None,
 ):
@@ -4160,3 +4162,295 @@ def test_forecast_column_named_like_a_role_or_clock_column_is_refused(tmp_path, 
     )
     assert temp_tables == []
     assert not any("switchback:forecasts" in pin for pin in pins)
+
+
+_CUPED_UNITS = tuple("abcdefghijkl")
+_CUPED_CYCLES = 3
+
+
+def _cuped_law(law: str) -> dict[str, Any]:
+    """One randomization law, spelled for the warehouse declaration and the dataframe route."""
+    from increment.semantics.assignment import (
+        FixedCountOrder,
+        IndependentBernoulliOrder,
+        SharedScheduleOrder,
+    )
+
+    if law == "fixed_count":
+        return {
+            "periods": 3,
+            "declared": {
+                "scheme": "fixed_count",
+                "treated_periods": 1,
+                "independence_unit": "shared_block",
+            },
+            "frame": FixedCountOrder(treated_periods=1, independence_unit="shared_block"),
+            "allocation": {"control": 2 / 3, "treatment": 1 / 3},
+            "treated": lambda unit, cycle, period: period == cycle % 3,
+        }
+    if law == "shared_schedule":
+        return {
+            "periods": 2,
+            "declared": {"scheme": "shared_schedule", "probability_ct": 0.5},
+            "frame": SharedScheduleOrder(probability_ct=0.5),
+            "allocation": {"control": 0.5, "treatment": 0.5},
+            "treated": lambda unit, cycle, period: (cycle + period) % 2 == 1,
+        }
+    return {
+        "periods": 2,
+        "declared": {"scheme": "independent_bernoulli_order", "probability_ct": 0.5},
+        "frame": IndependentBernoulliOrder(probability_ct=0.5),
+        "allocation": {"control": 0.5, "treatment": 0.5},
+        "treated": lambda unit, cycle, period: (unit + cycle + period) % 2 == 1,
+    }
+
+
+def _cuped_forecast(unit: int, cycle: int, period: int, forecast_type: str):
+    level = 10 + (unit * 37 + cycle * 17 + period * 11) % 23
+    if forecast_type == "BIGINT":
+        return level
+    if forecast_type == "DECIMAL(12,2)":
+        return Decimal(f"{level}.{period}5")
+    return float(f"{level}.{period + 1}")
+
+
+def _sql_literal(value: object) -> str:
+    import math
+
+    if value is None:
+        return "NULL"
+    if isinstance(value, float) and math.isnan(value):
+        return "'NaN'::DOUBLE"
+    return str(value)
+
+
+def _cuped_routes(
+    tmp_path,
+    *,
+    law: str,
+    forecast_type: str,
+    forecast_missing: tuple[tuple[str, int, int], str] | None = None,
+    response_missing: tuple[str, int, int] | None = None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Run one CUPED design through the warehouse and dataframe routes.
+
+    ``forecast_missing`` is ``(key, "null" | "nan")``; ``response_missing`` is the key whose
+    purchase is unobserved. Returns each route's readout keyed by metric name.
+    """
+    from datetime import date
+
+    import polars as pl
+
+    from increment import MetricSpec, from_switchback_frame, run
+    from increment.declarations import Method
+    from increment.semantics.assignment import SwitchbackAssignment, SwitchbackWindow
+    from increment.semantics.design import Randomized
+
+    ibis = pytest.importorskip("ibis")
+    design = _cuped_law(law)
+    observations: list[dict[str, object]] = []
+    forecasts: list[dict[str, object]] = []
+    for unit, cycle in ((u, c) for u in range(len(_CUPED_UNITS)) for c in range(_CUPED_CYCLES)):
+        for period in range(design["periods"]):
+            store = _CUPED_UNITS[unit]
+            key = (store, cycle, period)
+            treated = int(design["treated"](unit, cycle, period))
+            observations.append(
+                {
+                    "store_id": store,
+                    "cycle": cycle,
+                    "period": period,
+                    "step": 0,
+                    "arm": "treatment" if treated else "control",
+                    "purchase": None
+                    if response_missing == key
+                    else 20 + 2 * unit + cycle + period + 5 * treated,
+                    "session": 7 + unit + 2 * period + 3 * treated,
+                }
+            )
+            forecast: object = _cuped_forecast(unit, cycle, period, forecast_type)
+            if forecast_missing is not None and forecast_missing[0] == key:
+                forecast = None if forecast_missing[1] == "null" else float("nan")
+            forecasts.append(
+                {
+                    "store_id": store,
+                    "cycle": cycle,
+                    "period": period,
+                    "forecast_at": date(2025, 12, 31),
+                    "assigned_at": date(2026, 1, 1),
+                    "forecast": forecast,
+                }
+            )
+
+    con = ibis.duckdb.connect()
+    declaration = _switchback(
+        cycles=_CUPED_CYCLES,
+        assignment={
+            "periods_per_cycle": design["periods"],
+            "sequence": design["declared"],
+            "window": {"washout_steps": 0, "observation_steps": 1},
+        },
+        columns={
+            "unit": "store_id",
+            "cycle": "cycle",
+            "period": "period",
+            "step": "step",
+            "group": "arm",
+        },
+        forecasts=_FORECASTS,
+    )
+    metrics = [
+        {"type": "mean", "name": name, "entity": "store_id", "fact": fact, "aggregation": "sum"}
+        for name, fact in (
+            ("orders", "purchase"),
+            ("orders_adj", "purchase"),
+            ("sessions_adj", "session"),
+        )
+    ]
+    experiment, reader = _bind(
+        tmp_path,
+        con,
+        declaration,
+        metrics=metrics,
+        primary=[
+            "orders",
+            _cuped_primary("orders_adj"),
+            _cuped_primary("sessions_adj"),
+        ],
+        allocation=design["allocation"],
+    )
+    con.raw_sql("CREATE SCHEMA analytics")
+    con.raw_sql("CREATE TABLE analytics.roster (store_id VARCHAR)")
+    con.raw_sql(
+        "INSERT INTO analytics.roster VALUES " + ", ".join(f"('{u}')" for u in _CUPED_UNITS)
+    )
+    con.raw_sql(
+        "CREATE TABLE analytics.assignments "
+        "(store_id VARCHAR, cycle INTEGER, period INTEGER, arm VARCHAR)"
+    )
+    con.raw_sql(
+        "INSERT INTO analytics.assignments VALUES "
+        + ", ".join(
+            f"('{r['store_id']}', {r['cycle']}, {r['period']}, '{r['arm']}')" for r in observations
+        )
+    )
+    con.raw_sql(
+        "CREATE TABLE analytics.absent_outcomes (store_id VARCHAR, cycle INTEGER, "
+        "period INTEGER, step INTEGER, purchase BIGINT, session BIGINT)"
+    )
+    con.raw_sql(
+        "INSERT INTO analytics.absent_outcomes VALUES "
+        + ", ".join(
+            f"('{r['store_id']}', {r['cycle']}, {r['period']}, 0, "
+            f"{_sql_literal(r['purchase'])}, {r['session']})"
+            for r in observations
+        )
+    )
+    con.raw_sql(
+        "CREATE TABLE analytics.forecasts (store_id VARCHAR, cycle INTEGER, period INTEGER, "
+        f"forecast_at DATE, assigned_at DATE, forecast {forecast_type})"
+    )
+    con.raw_sql(
+        "INSERT INTO analytics.forecasts VALUES "
+        + ", ".join(
+            f"('{r['store_id']}', {r['cycle']}, {r['period']}, DATE '2025-12-31', "
+            f"DATE '2026-01-01', {_sql_literal(r['forecast'])})"
+            for r in forecasts
+        )
+    )
+
+    cuped = Method.cuped(covariates="forecast")
+    frame_assignment = SwitchbackAssignment(
+        periods_per_cycle=design["periods"],
+        sequence=design["frame"],
+        window=SwitchbackWindow(washout_steps=0, observation_steps=1),
+    )
+    if response_missing is not None:
+        # The dataframe route refuses null outcomes outright, so only the warehouse route runs.
+        try:
+            warehouse = {item.metric: item for item in run(experiment, reader).readout()}
+        finally:
+            reader.close()
+            con.disconnect()
+        return warehouse, {}
+    frame_experiment, frame_reader = from_switchback_frame(
+        pl.DataFrame(observations),
+        unit="store_id",
+        cycle="cycle",
+        period="period",
+        step="step",
+        group="arm",
+        metrics=(
+            MetricSpec(name="orders", value_column="purchase"),
+            MetricSpec(name="orders_adj", value_column="purchase", decision_method=cuped),
+            MetricSpec(name="sessions_adj", value_column="session", decision_method=cuped),
+        ),
+        identification=Randomized(control_group="control", allocation=design["allocation"]),
+        assignment=frame_assignment,
+        pre_assignment_forecasts=pl.DataFrame(forecasts),
+    )
+    try:
+        warehouse = {item.metric: item for item in run(experiment, reader).readout()}
+        frame = {item.metric: item for item in run(frame_experiment, frame_reader).readout()}
+        return warehouse, frame
+    finally:
+        frame_reader.close()
+        reader.close()
+        con.disconnect()
+
+
+def _cuped_both_routes(tmp_path, *, law: str, forecast_type: str):
+    warehouse, frame = _cuped_routes(tmp_path, law=law, forecast_type=forecast_type)
+    return warehouse["orders_adj"], frame["orders_adj"]
+
+
+def _run_with_missing_forecast(tmp_path, missing: str, *, key: tuple[str, int, int]):
+    return _cuped_routes(
+        tmp_path,
+        law="fixed_count",
+        forecast_type="DOUBLE",
+        forecast_missing=(key, missing),
+    )
+
+
+def _run_with_missing_response(tmp_path):
+    return _cuped_routes(
+        tmp_path,
+        law="fixed_count",
+        forecast_type="BIGINT",
+        response_missing=("a", 0, 1),
+    )
+
+
+@pytest.mark.parametrize("law", ["independent_bernoulli_order", "shared_schedule", "fixed_count"])
+@pytest.mark.parametrize("forecast_type", ["BIGINT", "DECIMAL(12,2)", "DOUBLE"])
+def test_warehouse_forecast_adjusted_mean_matches_frame_route(tmp_path, law, forecast_type):
+    warehouse, frame = _cuped_both_routes(tmp_path, law=law, forecast_type=forecast_type)
+    assert warehouse.estimate.value == frame.estimate.value
+    assert warehouse.standard_error == frame.standard_error
+    assert warehouse.dof == frame.dof
+    assert warehouse.failure_code == frame.failure_code
+    # Warehouse reports at a family-adjusted level; compare interval availability only.
+    assert (warehouse.estimate.lb is None) == (frame.estimate.lb is None)
+    assert warehouse.method == frame.method == "switchback_cuped_jackknife_t"
+
+
+@pytest.mark.parametrize("missing", ["null", "nan"])
+def test_missing_forecast_makes_only_cuped_metrics_unavailable(tmp_path, missing):
+    warehouse, frame = _run_with_missing_forecast(tmp_path, missing, key=("b", 1, 0))
+    for rows in (warehouse, frame):
+        for name in ("orders_adj", "sessions_adj"):
+            assert rows[name].failure_code == "source.frame.switchback.metric"
+            assert rows[name].failure_context["reason"] == "missing_forecast"
+            assert rows[name].failure_context["first_missing_key"] == ("b", 1, 0)
+            assert rows[name].failure_context["missing_count"] == 1
+        assert rows["orders"].estimate is not None and rows["orders"].failure_code is None
+
+
+def test_cuped_metric_with_missing_response_is_unavailable_with_its_forecast_column(tmp_path):
+    warehouse, _ = _run_with_missing_response(tmp_path)
+    row = warehouse["orders_adj"]
+    assert row.failure_code == "source.frame.switchback.response_unobserved"
+    assert dict(row.failure_context)["missing_count"] == 1
+    assert row.forecast_column == "forecast"
+    assert row.estimate is None

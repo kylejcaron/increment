@@ -156,7 +156,7 @@ def _forecast_values(
     )
 
 
-def _forecast_data(
+def forecast_data(
     frame: IntoDataFrame | None,
     forecasts: Mapping[str, str],
     *,
@@ -275,22 +275,9 @@ def reduce_joint_metrics(
     totals: Mapping[str, np.ndarray],
     treated: np.ndarray,
     forecast_columns: Mapping[str, str],
-    forecast_frame: IntoDataFrame | None,
-    keys: tuple[str, str, str],
-    units: Sequence[object],
-    cycles: Sequence[int],
+    forecasts: Mapping[str, np.ndarray | MissingForecast],
     metadata: Mapping[str, Any],
-    reject: _Reject,
 ) -> dict[str, SwitchbackMetricStats | UnavailableContrastStats]:
-    forecasts = _forecast_data(
-        forecast_frame,
-        forecast_columns,
-        keys=keys,
-        units=units,
-        cycles=cycles,
-        periods=assignment.periods_per_cycle,
-        reject=reject,
-    )
 
     @cache
     def arm_levels(column: str) -> list[tuple[Fraction, Fraction]]:

@@ -283,6 +283,8 @@ class SwitchbackWarehouseSource:
         )
         ratio_columns = cast(tuple[str, str], measure_columns) if ratio else None
         schedule_values = prepared.schedule
+        forecast_columns = self._forecast_columns((metric,))
+        forecast_column = forecast_columns.get(metric.name)
         (
             units,
             assignment,
@@ -353,6 +355,7 @@ class SwitchbackWarehouseSource:
             return UnavailableContrastStats(
                 metric=metric.name,
                 aggregation=aggregation,
+                forecast_column=forecast_column,
                 failure_code="source.frame.switchback.response_unobserved",
                 failure_context={
                     "metric": metric.name,
@@ -371,6 +374,7 @@ class SwitchbackWarehouseSource:
             return UnavailableContrastStats(
                 metric=metric.name,
                 aggregation=aggregation,
+                forecast_column=forecast_column,
                 failure_code="source.frame.switchback.response_unobserved",
                 failure_context={
                     "metric": metric.name,
@@ -391,10 +395,22 @@ class SwitchbackWarehouseSource:
             assignment,
         )
         summaries, spec = self._transfer_period_summaries(
-            metric, expected_keys, observed, measure_columns, ratio_columns, schedule_values
+            metric,
+            expected_keys,
+            observed,
+            measure_columns,
+            ratio_columns,
+            schedule_values,
+            prepared.forecasts,
         )
         stats, _ = reduce_switchback_period_summaries(
-            (spec,), sequence, assignment, summaries, (unit, cycle, period), design_metadata
+            (spec,),
+            sequence,
+            assignment,
+            summaries,
+            (unit, cycle, period),
+            design_metadata,
+            forecast_columns=forecast_columns,
         )
         return stats[metric.name]
 
@@ -662,6 +678,7 @@ class SwitchbackWarehouseSource:
         measure_columns: tuple[str, ...],
         ratio_columns: tuple[str, str] | None,
         schedule_values: tuple[Any, ...],
+        forecasts: Mapping[str, np.ndarray | MissingForecast],
     ) -> tuple[RetainedPeriodSummaries, MetricSpec]:
         units, cycles, periods, assigned, control, treatment, assignment = schedule_values
         ratio = metric.type == "ratio"
@@ -706,6 +723,7 @@ class SwitchbackWarehouseSource:
             treatment_group=treatment,
             values=values,
             window=assignment.window,
+            forecasts=forecasts,
         )
         spec = MetricSpec(
             name=metric.name,
