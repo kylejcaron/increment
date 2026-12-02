@@ -87,6 +87,7 @@ def _integrity_by_scope(metadata: object, source_id: str | None) -> tuple[str, .
 
 class _DecisionPlan(Protocol):
     alpha: float
+    inference: Any
     procedures: Mapping[str, Any]
 
 
@@ -148,14 +149,9 @@ def _selection_level(plan: _DecisionPlan, family: Any) -> float | Fraction | Non
         return None
     if multiplicity.correction != "e_bh" or family.view not in {"run", "breakout"}:
         return multiplicity.q
-    member = next(iter(family.members), None)
-    if member is None:
+    if not family.members:
         return multiplicity.q
-    inference = plan.procedures[member.metric].inference
-    if str(family.analysis_population) == "triggered":
-        registration = getattr(inference, "triggered_registration", None)
-    else:
-        registration = getattr(inference, "registration", None)
+    registration = _family_registration(plan, family)
     return multiplicity.q if registration is None else registration.q
 
 
@@ -177,9 +173,7 @@ def family_alpha_budget(plan: _DecisionPlan, family: Any, procedure: str) -> flo
         return float(multiplicity.q)
     if procedure != "bonferroni" or multiplicity is None or not family.members:
         _refuse_undeclared_budget(family)
-    metric = family.members[0].metric
-    cell_procedure = plan.procedures[metric]
-    registration = _family_registration(plan, family, metric)
+    registration = _family_registration(plan, family)
     if registration is not None:
         if multiplicity.validity_regime == "asymptotic_sequential":
             return float(multiplicity.q)
@@ -192,16 +186,21 @@ def family_alpha_budget(plan: _DecisionPlan, family: Any, procedure: str) -> flo
         return float(sum(allocations))
     if family.view == "breakout":
         return float(plan.alpha)
+    cell_procedure = plan.procedures[family.members[0].metric]
     if cell_procedure.role == "secondary":
         return float(plan.alpha)
     return float(cell_procedure.alpha)
 
 
-def _family_registration(plan: _DecisionPlan, family: Any, metric: str) -> Any:
-    inference = plan.procedures[metric].inference
+def _family_registration(plan: _DecisionPlan, family: Any) -> Any:
+    """The registration a family's population carries, read from the plan's inference.
+
+    Every procedure shares the plan's inference, and a registered uptake cell has no procedure
+    of its own, so the registration is not looked up by metric.
+    """
     if str(family.analysis_population) == "triggered":
-        return getattr(inference, "triggered_registration", None)
-    return getattr(inference, "registration", None)
+        return getattr(plan.inference, "triggered_registration", None)
+    return getattr(plan.inference, "registration", None)
 
 
 def _refuse_undeclared_budget(family: Any) -> NoReturn:
