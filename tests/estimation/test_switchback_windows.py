@@ -84,6 +84,30 @@ def test_lin_with_two_windows_in_an_arm_is_insufficient():
     assert fit.reason == "insufficient_replicates"
 
 
+def test_lin_leverage_one_keeps_point_and_reason():
+    # Treated forecast (0, 0, 1) has within-arm leverage 1 at its third window.
+    arms, y, f = (True,) * 3 + (False,) * 3, (1, 2, 4, 0, 2, 2), (0, 0, 1, 0, 1, 2)
+    fit = window_forecast_adjusted((arms,), (y,), (f,))
+    assert fit.reason == "high_leverage"
+    assert fit.point is not None
+    assert fit.center is not None
+    assert fit.se is None
+
+
+def test_lin_two_series_uncorrelated_forecast_matches_difference_center():
+    # Within-arm cov(f, y) = 0 in both series, so each Lin intercept is its arm mean.
+    rows = (
+        ((True,) * 3 + (False,) * 3, (10, 12, 11, 7, 9, 8), (1, 1, 2, 1, 1, 2)),
+        ((True,) * 4 + (False,) * 3, (5, 6, 7, 4, 7, 9, 8), (1, 1, 2, 2, 1, 1, 2)),
+    )
+    fit = window_forecast_adjusted(
+        tuple(r[0] for r in rows), tuple(r[1] for r in rows), tuple(r[2] for r in rows)
+    )
+    diff = window_difference(tuple(series_moments(arms, y) for arms, y, _ in rows))
+    assert fit.reason == "high_leverage"
+    assert fit.center == diff.center
+
+
 def test_ratio_of_retained_totals_per_arm():
     series = series_moments((True, True, False, False), (4, 6, 2, 2), (2, 2, 2, 2))
     fit = window_ratio((series,), alpha=0.05)
@@ -113,6 +137,65 @@ def test_ratio_rejects_weak_denominator_arm():
     fit = window_ratio((series,), alpha=0.05)
     assert fit.reason == "weak_denominator"
     assert fit.arm == "treatment"
+
+
+def _ratio_reference(series):
+    """Linearised ratio per arm: contributions (y - r d) / dbar, Satterthwaite dof."""
+    total = sum(len(ys) for _, ys, _ in series)
+    center = Fraction(0)
+    terms = []
+    for flags, ys, ds in series:
+        weight = Fraction(len(ys), total)
+        for arm, sign in ((True, 1), (False, -1)):
+            ids = [i for i, flag in enumerate(flags) if flag == arm]
+            y = [Fraction(ys[i]) for i in ids]
+            d = [Fraction(ds[i]) for i in ids]
+            n = len(y)
+            rate = sum(y) / sum(d)
+            dbar = sum(d) / n
+            contrib = [(a - rate * b) / dbar for a, b in zip(y, d, strict=True)]
+            mean = sum(contrib) / n
+            spread = sum((c - mean) ** 2 for c in contrib) / (n - 1)
+            center += sign * weight * rate
+            terms.append((weight, spread / n, n - 1))
+    variance = sum(w * w * v for w, v, _ in terms)
+    dof = variance**2 / sum(w**4 * v * v / df for w, v, df in terms)
+    return center, variance, float(dof)
+
+
+def test_ratio_matches_linearised_reference_across_series():
+    rows = (
+        (
+            (True, True, True, False, False, False),
+            (101, 103, 104, 99, 101, 100),
+            (100, 101, 102, 100, 101, 102),
+        ),
+        (
+            (True, True, False, False, False),
+            (100, 103, 99, 101, 100),
+            (100, 101, 100, 101, 102),
+        ),
+    )
+    center, variance, dof = _ratio_reference(rows)
+    fit = window_ratio(tuple(series_moments(*row) for row in rows), alpha=0.05)
+    assert fit.reason is None
+    assert fit.center == center
+    assert fit.se == pytest.approx(math.sqrt(variance), rel=1e-12)
+    assert fit.dof == pytest.approx(dof, rel=1e-12)
+
+
+def test_ratio_guard_uses_each_arms_own_replicates():
+    # Treated (n=2) has squared CV about 2.5e-5, which passes t_{0.975, 1}².
+    # Control (n=4) has squared CV 1/60: t_{0.975, 3}²/60 < 1 passes, while
+    # t_{0.975, 1}²/60 >= 1 would refuse it.
+    series = series_moments(
+        (True, True, False, False, False, False),
+        (100, 100, 14, 18, 22, 27),
+        (100, 101, 7, 9, 11, 13),
+    )
+    fit = window_ratio((series,), alpha=0.05)
+    assert fit.reason is None
+    assert fit.se is not None
 
 
 @pytest.mark.parametrize("alpha", [0.0, 1.0])
