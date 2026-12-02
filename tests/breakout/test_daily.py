@@ -467,10 +467,10 @@ class TestRunDailyUnavailableRows:
         assert by_arm["treatment"].value is None
 
     def test_log_interval_past_float_range_keeps_point_and_nulls_interval(self):
-        """A near-zero mean with wide spread has a log-scale interval whose
-        endpoints fall outside float range: exp(log mean + z*se) overflows and
-        exp(log mean - z*se) underflows to 0.0. The point stays, the interval is
-        null with its reason, and the healthy arm keeps its finite interval."""
+        """A near-zero mean with wide spread has a log-scale interval whose upper
+        endpoint overflows the float range: exp(log mean + z*se) overflows. The point
+        stays, the interval is null with its reason, and the healthy arm keeps its
+        finite interval."""
         control = _make_daily_row(
             n=6, mean=0.001, var=1.2024012, ds=date(2025, 1, 1), group_id="control"
         )
