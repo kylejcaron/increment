@@ -8,8 +8,8 @@ from decimal import Decimal, InvalidOperation
 from typing import TYPE_CHECKING, Any, Literal, cast, overload
 
 from increment._analysis_config import overlay_configs, resolve_configs
+from increment._evidence_loaders import day_axis_grains as _declared_day_axis_grains
 from increment._evidence_loaders import (
-    acquire_contrast_stats,
     load_assignment_diagnostic,
     load_moments,
     load_moments_batch,
@@ -17,7 +17,6 @@ from increment._evidence_loaders import (
     require_request_evidence,
     source_for_population,
 )
-from increment._evidence_loaders import day_axis_grains as _declared_day_axis_grains
 from increment._evidence_loaders import load_native_trigger_rates as _load_native_trigger_rates
 from increment._evidence_loaders import (
     load_triggered_observation_edge as _load_triggered_observation_edge,
@@ -25,7 +24,6 @@ from increment._evidence_loaders import (
 from increment._evidence_loaders import route_provider_request as _route_provider_request
 from increment._evidence_loaders import view_population as _view_population
 from increment._evidence_refusals import (
-    is_warehouse_switchback_capture,
     refuse_assignment_invalid,
     refuse_joint_grouping,
     require_evidence,
@@ -48,7 +46,6 @@ from increment._evidence_types import (
     ComplianceRequest,
     ComplianceSeriesRequest,
     ComplianceSummary,
-    ContrastStatsRequest,
     CountEvidence,
     CountsRequest,
     DayAxisRequest,
@@ -563,15 +560,9 @@ def has_window_assignment_law(state: ContrastAnalysisState) -> bool:
     return isinstance(state.source.context.study.assignment.sequence, BernoulliWindowOrder)
 
 
-def window_law_counts(src: EvidenceSource, metric: Any) -> Any:
-    """Acquire the per-window law's assigned window counts without reading outcomes.
-
-    A warehouse capture keeps its counts in the assignment-only diagnostic; other sources
-    serve them through the metric's contrast stats.
-    """
-    if is_warehouse_switchback_capture(src):
-        return load_assignment_diagnostic(src)
-    return acquire_contrast_stats(src, ContrastStatsRequest(metric))
+def window_law_counts(src: EvidenceSource) -> Any:
+    """Acquire the per-window law's assigned window counts without reading outcomes."""
+    return load_assignment_diagnostic(src)
 
 
 def load_health_diagnostics(

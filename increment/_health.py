@@ -230,9 +230,8 @@ def _allocation_check(
 
     check_name = "assigned_allocation" if population == "assigned" else "triggered_balance"
     if population == "assigned" and isinstance(binding.state, ContrastAnalysisState):
-        metric = binding.metrics[0] if binding.metrics else None
-        if metric is not None and has_window_assignment_law(binding.state):
-            return _window_law_check(population, window_law_counts(binding.source, metric))
+        if binding.metrics and has_window_assignment_law(binding.state):
+            return _window_law_check(population, window_law_counts(binding.source))
         return HealthCheck(
             check=check_name,
             analysis_population=population,
