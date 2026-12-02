@@ -219,15 +219,18 @@ def _conversion_logit_shift(
 
     Raises ``simulate.dgp.conversion_lift_unattainable`` when the treated rate would reach
     the clipping ceiling, and ``simulate.dgp.conversion_calibration_unresolved`` when the
-    combined heterogeneity spread is not finite, the root lies outside the clip bracket, the
-    root search or quadrature does not converge, or the calibration cannot meet the
+    combined heterogeneity spread is not finite, the root lies outside the search bracket,
+    the root search or quadrature does not converge, or the calibration cannot meet the
     acceptance bound.
     """
     if lift == 0.0 and treat_extra_var == 0.0:
         return 0.0
     mu0 = _logit(p0)
     treat_sd = math.hypot(het_sd, math.sqrt(treat_extra_var))
-    if not math.isfinite(treat_sd):
+    # Beyond half_width the treated logit mean lies 12 treated spreads past the clip, so the
+    # rate sits within Phi(-12) of its floor or ceiling. Every target above the floor is bracketed.
+    half_width = _INV_LOGIT_MAX + 12.0 * treat_sd + abs(mu0)
+    if not math.isfinite(half_width):
         _raise("simulate.dgp.conversion_calibration_unresolved", reason="representability")
     p_control, control_err = _clipped_logistic_normal_rate(mu0, het_sd)
     target = (1.0 + lift) * p_control
@@ -246,14 +249,14 @@ def _conversion_logit_shift(
         rate, rate_err = _clipped_logistic_normal_rate(mu0 + delta, treat_sd)
         return rate - target, rate_err + scale
 
-    lo_value, lo_err = residual(-_INV_LOGIT_MAX)
-    hi_value, hi_err = residual(_INV_LOGIT_MAX)
+    lo_value, lo_err = residual(-half_width)
+    hi_value, hi_err = residual(half_width)
     if not lo_value + lo_err < 0.0 < hi_value - hi_err:
         _raise("simulate.dgp.conversion_calibration_unresolved", reason="bracket")
     delta, info = brentq(
         lambda d: residual(d)[0],
-        -_INV_LOGIT_MAX,
-        _INV_LOGIT_MAX,
+        -half_width,
+        half_width,
         xtol=_ROOT_XTOL,
         full_output=True,
         disp=False,
