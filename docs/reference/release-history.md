@@ -88,7 +88,8 @@ reading data:
   metrics that are not increase-oriented (`breakout.price_rollout_metrics`);
   open raw segment-contrast rows without persisted moments
   (`breakout.segment_contrast_raw_evidence_unavailable`); warehouse periods of
-  timestamp, float, boolean or decimal type (`unsupported_period_type`).
+  timestamp, float, boolean or decimal type (`evidence.assignment.invalid`,
+  reason `unsupported_period_type`).
 - `simulate_raw_logs` refuses unresolvable conversion calibration
   (`simulate.dgp.conversion_calibration_unresolved`) instead of crashing; the
   widened search refuses fewer lifts than before.
