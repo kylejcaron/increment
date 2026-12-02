@@ -37,8 +37,16 @@ def refuse_switchback_metric(*, message: str, **context: object) -> NoReturn:
     refuse(SWITCHBACK_METRIC, message=message, **context)
 
 
+_WAREHOUSE_CUPED_FORM = (
+    "decision_method: {name: cuped, variance_reduction: cuped, "
+    "covariates: [{name: <column>, kind: continuous}]}"
+)
+
+
 def _warehouse_reject(*, message: str, field: str, **context: object) -> NoReturn:
-    """Reject on the warehouse route, where the forecast covariate lives under decision_method."""
+    """Reject on the warehouse route, where CUPED is declared as YAML under decision_method."""
+    if context.get("reason") != "cuped_requires_mean":
+        message = f"Declare the switchback adjustment as {_WAREHOUSE_CUPED_FORM}."
     refuse_switchback_metric(
         message=message,
         field="decision_method.covariates" if field == "covariates" else field,
