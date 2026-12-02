@@ -356,9 +356,6 @@ class ExperimentArchive:
                 experiment_id=name,
                 reason=f"program {name} declares the same treatment and control",
             )
-        for experiment_id, entry in self._entries.items():
-            if entry.program == name and len(set(_arms(program, entry))) == 1:
-                refuse(_TARGET, experiment_id=experiment_id, reason=_SAME_ARMS)
         current = self._programs.get(name)
         if current is not None:
             if not replace:
@@ -381,6 +378,9 @@ class ExperimentArchive:
                         "remove_run first, or change only by adding metrics"
                     ),
                 )
+        for experiment_id, entry in self._entries.items():
+            if entry.program == name and len(set(_arms(program, entry))) == 1:
+                refuse(_TARGET, experiment_id=experiment_id, reason=_SAME_ARMS)
         self._programs[name] = program
 
     def register(
