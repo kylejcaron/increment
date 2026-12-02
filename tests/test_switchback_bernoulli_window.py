@@ -117,15 +117,13 @@ def test_allocation_must_equal_probability_treated(p, allocation, accepted):
 def _window_declaration(
     *,
     probability_treated: float = 0.8,
-    allocation: dict[str, float] | None = None,
     window: dict[str, int] | None = None,
     columns: dict[str, object] | None = None,
     **overrides: object,
 ) -> dict[str, object]:
     """Definitions-shaped window-law declaration.
 
-    ``window`` and ``sequence`` sit under ``assignment``. ``window`` defaults to
-    one-step windows. ``allocation`` and ``columns`` omit their keys when None.
+    ``window`` defaults to one-step windows. ``columns`` omits its key when None.
     """
     decl: dict[str, object] = {
         "assignment": {
@@ -139,17 +137,13 @@ def _window_declaration(
         **_REQUIRED_FIELDS,
         **overrides,
     }
-    if allocation is not None:
-        decl["allocation"] = allocation
     if columns is not None:
         decl["columns"] = columns
     return decl
 
 
 def test_declaration_accepts_window_law_without_allocation():
-    d = SwitchbackDeclaration.model_validate(
-        _window_declaration(probability_treated=0.8, allocation=None)
-    )
+    d = SwitchbackDeclaration.model_validate(_window_declaration(probability_treated=0.8))
     assert d.assignment.sequence.scheme == "bernoulli_window"
 
 
