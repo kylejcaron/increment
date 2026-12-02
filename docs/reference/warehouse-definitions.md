@@ -350,8 +350,9 @@ still decided by the metric definitions, not by capture.
 
 ### Calendar weeks
 
-The top-level `week_start` key sets the first day of every weekly period in
-reports and trends: `monday` (the default) or `sunday`.
+The top-level `week_start` key sets the default first day of weekly periods in
+reports and trends: `monday` (the default) or `sunday`. A report or trend call
+can override it with its own `week_start` argument.
 
 A weekly period's first day depends only on the declared start and the
 calendar date. The warehouse session setting that Snowflake calls `WEEK_START`
