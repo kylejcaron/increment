@@ -66,6 +66,7 @@ def _baseline(
     metric="orders",
     independence="unit_cycle",
 ):
+    control = sd if sd_control is None else sd_control
     shared = independence == "shared_block"
     return SwitchbackWindowBaseline(
         assignment=_assignment(p, independence),
@@ -73,8 +74,8 @@ def _baseline(
         control_group="control",
         treatment_group="treatment",
         windows_per_unit=None if shared else T,
-        sd_control=sd if sd_control is None else sd_control,
-        sd_treated=sd_treated,
+        sd_control=control,
+        sd_treated=control if sd_treated is None else sd_treated,
     )
 
 
@@ -292,7 +293,17 @@ def test_pilot_baseline_applies_the_80_percent_bound_to_the_matched_spread():
 
 
 def test_sd_treated_defaults_to_sd_control():
-    assert _baseline(p=0.5, T=48, sd=2.0).sd_treated == 2.0
+    baseline = SwitchbackWindowBaseline.model_validate(
+        {
+            "assignment": _assignment(0.5, "unit_cycle"),
+            "metric": "orders",
+            "control_group": "control",
+            "treatment_group": "treatment",
+            "windows_per_unit": 48,
+            "sd_control": 2.0,
+        }
+    )
+    assert baseline.sd_treated == 2.0
 
 
 def test_pilot_baseline_refuses_a_forecast_adjusted_metric():
@@ -303,8 +314,17 @@ def test_pilot_baseline_refuses_a_forecast_adjusted_metric():
     assert caught.value.code == "power.switchback.procedure"
 
 
-def test_pilot_baseline_refuses_a_spread_beyond_the_float_range():
-    huge = (MATCHED[0], tuple(x * 1e160 for x in MATCHED[1]))
+@pytest.mark.parametrize(
+    "scale",
+    [
+        # The spread itself overflows.
+        1e160,
+        # The spread stays finite, but its 80% bound overflows.
+        4e153,
+    ],
+)
+def test_pilot_baseline_refuses_a_spread_beyond_the_float_range(scale):
+    huge = (MATCHED[0], tuple(x * scale for x in MATCHED[1]))
     with pytest.raises(CodedError) as caught:
         _window_pilot_baseline(units=dict.fromkeys("abcd", huge), independence_unit="unit_cycle")
     assert caught.value.code == "power.switchback.baseline"

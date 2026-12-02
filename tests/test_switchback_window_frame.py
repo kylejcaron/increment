@@ -16,6 +16,7 @@ from increment.declarations import Method
 from increment.errors import CodedError
 from increment.estimation.multiplicity import row_multiplicity_status
 from increment.estimation.results import contrast_p_value
+from increment.power.switchback_windows import SwitchbackWindowBaseline
 from increment.semantics.assignment import (
     BernoulliWindowOrder,
     SwitchbackAssignment,
@@ -528,3 +529,38 @@ def test_declared_allocation_defect_refuses_before_the_group_column_is_read(monk
         "source.frame.switchback.identification",
         "unequal_allocation",
     )
+
+
+def test_ratio_pilot_with_a_zero_treated_denominator_is_refused_for_planning():
+    experiment, reader = _frame_experiment(
+        {"a": A6, "b": B6},
+        independence_unit="unit_cycle",
+        metrics=("orders_per_session",),
+        sessions_zero=(("a", True),),
+    )
+    with pytest.raises(CodedError) as caught:
+        planning_baseline(experiment, reader, "orders_per_session")
+    assert (caught.value.code, caught.value.context["reason"]) == (
+        "source.frame.switchback.metric",
+        "zero_denominator",
+    )
+
+
+def test_ratio_pilot_plans_from_its_window_spreads():
+    baseline = _window_pilot_baseline(
+        units={"a": A6, "b": B6}, independence_unit="unit_cycle", metric="orders_per_session"
+    )
+    assert isinstance(baseline, SwitchbackWindowBaseline)
+    assert baseline.windows_per_unit == 6
+    assert baseline.sd_treated > 0 and baseline.sd_control > 0
+
+
+def test_unit_left_out_of_the_pilot_leaves_the_spreads_unchanged():
+    with_excluded = _window_pilot_baseline(
+        units={"a": A6, "b": B_ONE}, independence_unit="unit_cycle"
+    )
+    alone = _window_pilot_baseline(units={"a": A6}, independence_unit="unit_cycle")
+    assert (with_excluded.sd_treated, with_excluded.sd_control) == pytest.approx(
+        (alone.sd_treated, alone.sd_control), rel=1e-12
+    )
+    assert with_excluded.windows_per_unit == 6

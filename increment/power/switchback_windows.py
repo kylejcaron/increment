@@ -65,12 +65,14 @@ def _pooled_sd(arms: Sequence[tuple[int, Fraction]]) -> float:
     """Pooled SD of one arm's per-series spreads ``(n, s²)``, at its 80% upper bound."""
     df = sum(n - 1 for n, _ in arms)
     variance = sum(((n - 1) * s2 for n, s2 in arms), Fraction(0)) / df
-    if variance > sys.float_info.max:
+    # The bound is linear in the variance: bound the exact value, then check the float range.
+    bounded = variance * Fraction(_pilot_variance_bound(1.0, df))
+    if bounded > sys.float_info.max:
         _invalid(
             "baseline",
             "The pilot's window spread is beyond the range a planning SD can represent.",
         )
-    return math.sqrt(_pilot_variance_bound(float(variance), df))
+    return math.sqrt(float(bounded))
 
 
 class SwitchbackWindowBaseline(CodedModel, BaseModel):
@@ -94,7 +96,7 @@ class SwitchbackWindowBaseline(CodedModel, BaseModel):
     treatment_group: str = Field(min_length=1)
     windows_per_unit: int | None = Field(default=None, ge=4, strict=True)
     sd_control: float = Field(ge=0, allow_inf_nan=False)
-    sd_treated: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    sd_treated: float = Field(ge=0, allow_inf_nan=False)
 
     @model_validator(mode="after")
     def _consistent(self) -> SwitchbackWindowBaseline:
@@ -172,10 +174,6 @@ class SwitchbackWindowBaseline(CodedModel, BaseModel):
     def planning_grain(self) -> Literal["unit", "shared_block"]:
         sequence = self.assignment.sequence
         return "shared_block" if sequence.independence_unit == "shared_block" else "unit"
-
-    @property
-    def treated_sd(self) -> float:
-        return self.sd_control if self.sd_treated is None else self.sd_treated
 
 
 class SwitchbackWindowPowerResult(CodedModel, BaseModel):
@@ -281,7 +279,7 @@ def _closed_form_variance(
     p = sequence.probability_treated
     T = baseline.windows_per_unit if windows is None else windows
     assert T is not None
-    a = baseline.treated_sd**2 / (p * T)
+    a = baseline.sd_treated**2 / (p * T)
     b = baseline.sd_control**2 / ((1 - p) * T)
     scale = a + b
     squares = a**2 / (p * T - 1) + b**2 / ((1 - p) * T - 1)
@@ -348,7 +346,7 @@ def _zero_variance(baseline: SwitchbackWindowBaseline) -> bool:
     The test is the same at every count and treatment probability, so it is decided
     before the expected-window bound.
     """
-    return baseline.treated_sd == 0 and baseline.sd_control == 0
+    return baseline.sd_treated == 0 and baseline.sd_control == 0
 
 
 def _closed(

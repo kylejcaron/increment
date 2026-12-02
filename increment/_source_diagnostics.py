@@ -309,8 +309,9 @@ def planning_baseline(
     restores an arm baseline as the class it was, a quantile baseline included.
 
     A per-window coin-flip pilot returns a ``SwitchbackWindowBaseline`` for
-    ``switchback_window_power``, ``switchback_window_minimum_detectable_effect`` and
-    ``switchback_window_required_size``. Its SDs are 80% upper bounds on the pooled window spread.
+    ``switchback_achieved_power``, ``switchback_minimum_detectable_effect`` and
+    ``switchback_required_blocks_or_units``. Its SDs are 80% upper bounds on the
+    pooled window spread.
 
     A paired switchback mean returns a ``SwitchbackBaseline`` for the moment-based
     solvers. A fixed-count mean returns whole pilot trajectories. A conversion
