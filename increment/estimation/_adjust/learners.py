@@ -170,6 +170,8 @@ class RidgeOutcome:
         self._mean: np.ndarray | None = None
         self._sd: np.ndarray | None = None
         self._coef: np.ndarray | None = None
+        # The training-row response mean the centered fit is relative to.
+        self._origin = 0.0
 
     def fit(self, X: np.ndarray, d: np.ndarray) -> None:
         X = np.asarray(X, dtype=float)
@@ -182,14 +184,24 @@ class RidgeOutcome:
         design = np.column_stack([np.ones(n), Xs])
         penalty = 2.0 * self._l2 * np.eye(k + 1)
         penalty[0, 0] = 0.0  # unpenalized intercept
-        self._coef = np.linalg.solve(design.T @ design + penalty, design.T @ y)
+        # The standardized design is centered, so shifting the response by a
+        # constant moves only the unpenalized intercept: the fit is unchanged
+        # while the residual it solves for stays small at a large level.
+        origin = float(y.mean())
+        self._coef = np.linalg.solve(design.T @ design + penalty, design.T @ (y - origin))
+        self._origin = origin
         self._mean = mean
         self._sd = sd
 
     def predict(self, X: np.ndarray) -> np.ndarray:
+        return self._predict_relative(X, 0.0)
+
+    def _predict_relative(self, X: np.ndarray, origin: float) -> np.ndarray:
+        """Predictions minus *origin*, the fit's own origin entering as a
+        difference: a large response level never rounds the residual."""
         if self._coef is None or self._mean is None or self._sd is None:
             _raise("estimation.adjust_learners.ridge_outcome.ridgeoutcome_predict_called")
         X = np.asarray(X, dtype=float)
         Xs = (X - self._mean) / self._sd
         design = np.column_stack([np.ones(Xs.shape[0]), Xs])
-        return design @ self._coef
+        return design @ self._coef + (self._origin - origin)

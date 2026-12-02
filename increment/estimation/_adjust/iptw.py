@@ -313,7 +313,8 @@ def _iptw_cohort(cohort: AdjustmentCohort, factory: Callable[[], Learner]) -> li
     definition = "unclipped inverse marginal propensity I(A=a)/p_a(X), retained cohort"
     grain = "cluster" if clusters.inv is not None else "unit"
     contrasts = {
-        a: _contrast_from_parts(centers[a], centers[0]) for a in range(1, data.n_treatments + 1)
+        a: _contrast_from_parts(centers[a], centers[0], 0.0)
+        for a in range(1, data.n_treatments + 1)
     }
     return [
         _iptw_contrast(

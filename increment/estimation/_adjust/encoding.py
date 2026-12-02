@@ -30,7 +30,7 @@ from typing import Literal
 import numpy as np
 
 from increment.errors import InvalidRequestError, raiser, refusals
-from increment.estimation._adjust.learners import Learner
+from increment.estimation._adjust.learners import Learner, RidgeOutcome
 
 _REFUSALS = refusals(
     InvalidRequestError,
@@ -364,6 +364,19 @@ def restricted(learner: Learner, columns: np.ndarray) -> Learner:
 def fitted_design(learner: Learner, X: np.ndarray) -> np.ndarray:
     """The matrix *learner* was actually fitted on for the rows of *X*."""
     return learner.design(X) if isinstance(learner, EncodedLearner) else X
+
+
+def predictions(learner: Learner, X: np.ndarray, origin: float | None = None) -> np.ndarray:
+    """The learner's predictions for the rows of `X`: raw values, or with an
+    `origin`, values minus it. A ridge outcome forms that difference inside
+    its own centered fit, so a large response level never rounds a residual.
+    """
+    if origin is None:
+        return learner.predict(X)
+    inner = unwrap(learner)
+    if isinstance(inner, RidgeOutcome):
+        return inner._predict_relative(fitted_design(learner, X), origin)
+    return np.asarray(learner.predict(X), dtype=float) - origin
 
 
 class UnseenLevels:

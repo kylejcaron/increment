@@ -19,7 +19,7 @@ from increment.estimation._adjust.common import (
     NuisanceFoldSpec,
     OutcomeRole,
     _apply_overlap_gate,
-    _centered_weighted_mean,
+    _augmented_arm_mean,
     _cohort_clusters,
     _contrast_from_parts,
     _crossfit_nuisances,
@@ -41,27 +41,6 @@ if TYPE_CHECKING:
     from increment.estimation.results import LiftEstimate
     from increment.semantics.design import Observational
     from increment.semantics.models import Metric
-
-
-def _augmented_arm_mean(
-    m_hat: np.ndarray, weight: np.ndarray, y: np.ndarray
-) -> tuple[tuple[float, float, float], np.ndarray]:
-    """Normalized augmented mean of one arm over the cohort, as its parts
-    (mean(m), anchor, shift), plus its centered influence.
-
-    With w = I_a / p_a, W = sum(w), residual r = y - m and r's weighted mean
-    anchor + shift (see `_centered_weighted_mean`), the arm mean is the exact
-    sum of the parts. The influence (m - mean(m)) + (N w / W)(r - anchor -
-    shift) sums to zero over the cohort, so it carries no outcome origin. At
-    m == 0 it is the Hajek mean.
-    """
-    n = y.shape[0]
-    big_w = float(weight.sum())
-    r = y - m_hat
-    anchor, shift = _centered_weighted_mean(weight, r)
-    mean_m = float(m_hat.mean())
-    psi = (m_hat - mean_m) + (n * weight / big_w) * ((r - anchor) - shift)
-    return (mean_m, anchor, shift), psi
 
 
 def _aipw_contrast(
@@ -152,12 +131,13 @@ def _aipw_cohort(
     for a in range(1, data.n_treatments + 1):
         _validate_contrast(cohort, data, a, weights[a] + weights[0], clusters)
     means = [
-        _augmented_arm_mean(nuisance.outcomes[OutcomeRole("arm", t)], weights[t], data.y)
+        _augmented_arm_mean(nuisance.outcomes[OutcomeRole("arm", t)], weights[t], data.u)
         for t in arms
     ]
     parts0, psi0 = means[0]
     contrasts = {
-        a: _contrast_from_parts(means[a][0], parts0) for a in range(1, data.n_treatments + 1)
+        a: _contrast_from_parts(means[a][0], parts0, data.origin)
+        for a in range(1, data.n_treatments + 1)
     }
     summary = [
         _weight_summary(w, clusters.inv, clusters.k)

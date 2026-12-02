@@ -854,3 +854,39 @@ def test_dml_pooled_outcome_and_propensity_fits_share_each_split_encoding():
     assert widths["outcome"][:3] == widths["propensity"]
     assert len(widths["outcome"]) == 6
     assert all(width in (3, 4) for width in widths["outcome"][3:])
+
+
+def _dml_origin_src(origin: float):
+    """3072 units with a binary covariate and exactly representable outcomes
+    `origin + increment`: the origin moves every outcome and no contrast."""
+    k = np.arange(3072)
+    treated = k >= 1536
+    increment = (((k // 2) % 32) < np.where(treated, 3, 1)).astype(float)
+    tbl = pa.table(
+        {
+            "user_id": [f"u{i}" for i in k],
+            "variant": np.where(treated, "T", "C"),
+            "revenue": origin + increment,
+            "x": (k % 2).astype(float),
+        }
+    )
+    return from_unit_summary(
+        tbl, unit="user_id", group="variant", control="C", metrics={"revenue": "mean"}
+    )
+
+
+@pytest.mark.parametrize("method_name", ["dml", "aipw"])
+def test_estimate_is_invariant_to_outcome_origin(method_name):
+    """The outcome origin shifts every nuisance fit and no contrast: the
+    point and its sandwich SE must not depend on it."""
+    fits = [
+        estimate_ate(
+            _dml_origin_src(origin),
+            _DML_DESIGN,
+            methods=[Method(name=method_name)],
+        ).results[0]
+        for origin in (10.0, 1.7e15)
+    ]
+    small, large = fits
+    assert small.abs_diff == pytest.approx(large.abs_diff, rel=1e-9)
+    assert small.abs_se == pytest.approx(large.abs_se, rel=1e-9)
