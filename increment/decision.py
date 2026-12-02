@@ -636,7 +636,8 @@ def compile_contrast_procedures(
             if isinstance(entry, str):
                 continue
             unsupported: list[str] = []
-            if entry.decision_method is not None:
+            has_forecast = forecast_columns is not None and entry.metric in forecast_columns
+            if entry.decision_method is not None and not has_forecast:
                 unsupported.append("decision_method")
             if entry.sensitivity_methods:
                 unsupported.append("sensitivity_methods")

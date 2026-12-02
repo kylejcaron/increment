@@ -36,6 +36,7 @@ if TYPE_CHECKING:
 from increment._analysis_config import UNSET, _Unset
 from increment._binding import ExperimentReader, SourceBinding, resolver_for
 from increment._optional import require_warehouse
+from increment._switchback_metric_admission import validate_switchback_metric_admission
 from increment.errors import InvalidRequestError, RefusalSpec, raiser, refusals
 from increment.kernel.contracts import _refuse
 from increment.kernel.experiment import Experiment
@@ -199,9 +200,20 @@ def _bind_definitions(
         from increment.switchback import default_unit_cycle_references
 
         sequence = experiment.design.assignment.sequence
-        references = default_unit_cycle_references(metrics, sequence)
+        forecast_columns = validate_switchback_metric_admission(
+            metrics,
+            experiment.plan,
+            warehouse_forecasts=experiment.design.forecasts is not None,
+        )
+        references = default_unit_cycle_references(
+            [metric for metric in metrics if metric.name not in forecast_columns], sequence
+        )
         procedures = compile_contrast_procedures(
-            experiment.plan, metrics, path="frame", contrast_references=references
+            experiment.plan,
+            metrics,
+            path="frame",
+            contrast_references=references,
+            forecast_columns=forecast_columns,
         )
         context = ContrastContext(
             study_id=experiment.name,

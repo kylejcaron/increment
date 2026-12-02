@@ -45,7 +45,7 @@ def _definitions(
     *,
     switchback: dict[str, object] | None = None,
     metrics: list[dict[str, object]] | None = None,
-    primary: str | list[str] | None = None,
+    primary: str | list[str] | dict[str, Any] | None = None,
     allocation: dict[str, float] | None = None,
     fact_column: str | None = None,
 ) -> dict[str, object]:
@@ -114,7 +114,7 @@ def _bind(
     declaration: dict[str, object],
     *,
     metrics: list[dict[str, Any]] | None = None,
-    primary: str | list[str] | None = None,
+    primary: str | list[str] | dict[str, Any] | None = None,
     allocation: dict[str, float] | None = None,
     fact_column: str | None = None,
 ):
@@ -3595,3 +3595,179 @@ def test_direct_warehouse_contrast_refusal_points_to_supported_run_route(tmp_pat
     finally:
         reader.close()
         con.disconnect()
+
+
+_FORECASTS = "analytics.forecasts"
+_CONTINUOUS_FORECAST: dict[str, object] = {
+    "name": "forecast",
+    "kind": "continuous",
+    "missing": "refuse",
+}
+_RATIO_RATE: dict[str, object] = {
+    "type": "ratio",
+    "name": "rate",
+    "entity": "store_id",
+    "numerator": {"fact": "purchase", "aggregation": "sum"},
+    "denominator": {"fact": "session", "aggregation": "sum"},
+}
+
+
+def _cuped_primary(
+    metric: str = "orders", covariate: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    return {
+        "metric": metric,
+        "decision_method": {
+            "name": "cuped",
+            "variance_reduction": "cuped",
+            "covariates": [covariate or _CONTINUOUS_FORECAST],
+        },
+    }
+
+
+def _load_error(tmp_path, definitions: dict[str, object]) -> CodedError:
+    import yaml
+
+    ibis = pytest.importorskip("ibis")
+    con = ibis.duckdb.connect()
+    path = tmp_path / "definitions.yaml"
+    path.write_text(yaml.safe_dump(definitions), encoding="utf-8")
+    try:
+        with pytest.raises(CodedError) as raised:
+            _load(path, con)
+        temp_tables = con.raw_sql(
+            "SELECT table_name FROM duckdb_tables() WHERE temporary"
+        ).fetchall()
+        assert temp_tables == []
+        return raised.value
+    finally:
+        con.disconnect()
+
+
+@pytest.mark.parametrize(
+    ("case", "primary", "forecasts", "reason", "field"),
+    [
+        (
+            "cuped_without_relation",
+            _cuped_primary(),
+            None,
+            "pre_assignment_forecasts_required",
+            "design.forecasts",
+        ),
+        ("relation_without_cuped", "orders", _FORECASTS, "unused_forecasts", "design.forecasts"),
+        (
+            "property_bound_covariate",
+            _cuped_primary(
+                covariate={
+                    "name": "forecast",
+                    "kind": "continuous",
+                    "missing": "refuse",
+                    "property": "region",
+                }
+            ),
+            _FORECASTS,
+            "invalid_forecast_declaration",
+            "decision_method.covariates",
+        ),
+        (
+            "impute_missing",
+            _cuped_primary(
+                covariate={"name": "forecast", "kind": "continuous", "missing": "impute"}
+            ),
+            _FORECASTS,
+            "invalid_forecast_declaration",
+            "decision_method.covariates",
+        ),
+        (
+            "ratio_metric",
+            _cuped_primary(metric="rate"),
+            _FORECASTS,
+            "cuped_requires_mean",
+            "decision_method",
+        ),
+    ],
+)
+def test_warehouse_forecast_refusals_name_declaration_keys(
+    tmp_path, case, primary, forecasts, reason, field
+):
+    metrics: list[dict[str, object]] = [
+        {
+            "type": "mean",
+            "name": "orders",
+            "entity": "store_id",
+            "fact": "purchase",
+            "aggregation": "sum",
+        },
+        _RATIO_RATE,
+    ]
+    definitions = _definitions(
+        switchback=_switchback(forecasts=forecasts) if forecasts else _switchback(),
+        metrics=metrics,
+        primary=primary,
+    )
+    error = _load_error(tmp_path, definitions)
+    assert error.code == "source.frame.switchback.metric", case
+    assert error.context["reason"] == reason
+    assert error.context["field"] == field
+
+
+def test_categorical_cuped_covariate_refuses_at_parse(tmp_path):
+    covariate = {"name": "tier", "kind": "categorical", "missing": "refuse"}
+    definitions = _definitions(
+        switchback=_switchback(forecasts=_FORECASTS),
+        primary=_cuped_primary(covariate=covariate),
+    )
+    error = _load_error(tmp_path, definitions)
+    assert error.code == "definition.method.covariates"
+
+
+def test_multicovariate_cuped_still_refuses(tmp_path):
+    covariates = [
+        {"name": "forecast", "kind": "continuous", "missing": "refuse"},
+        {"name": "prior", "kind": "continuous", "missing": "refuse"},
+    ]
+    primary = {
+        "metric": "orders",
+        "decision_method": {
+            "name": "linear",
+            "variance_reduction": "cuped_multicovariate",
+            "covariates": covariates,
+        },
+    }
+    definitions = _definitions(switchback=_switchback(forecasts=_FORECASTS), primary=primary)
+    error = _load_error(tmp_path, definitions)
+    assert error.context["reason"] == "cuped_linear_construction_unsupported"
+
+
+def test_cuped_metric_gets_no_default_unit_cycle_reference(tmp_path):
+    ibis = pytest.importorskip("ibis")
+    con = ibis.duckdb.connect()
+    _, reader = _bind(
+        tmp_path,
+        con,
+        _switchback(forecasts=_FORECASTS),
+        metrics=[
+            {
+                "type": "mean",
+                "name": "orders",
+                "entity": "store_id",
+                "fact": "purchase",
+                "aggregation": "sum",
+            }
+        ],
+        primary=_cuped_primary(),
+    )
+    try:
+        procedure = reader._source.context.procedures["orders"]
+        assert procedure.forecast_column == "forecast"
+        assert procedure.reference is None
+    finally:
+        reader.close()
+        con.disconnect()
+
+
+def test_forecasts_omitted_keeps_declaration_json_unchanged():
+    dumped = SwitchbackDeclaration.model_validate(_switchback()).model_dump(mode="json")
+    assert "forecasts" not in dumped
+    declared = SwitchbackDeclaration.model_validate(_switchback(forecasts=_FORECASTS))
+    assert declared.forecasts == RelationLocator(schema="analytics", name="forecasts")

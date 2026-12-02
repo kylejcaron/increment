@@ -20,13 +20,13 @@ from increment._frame_validation import (
     eager_frame,
     require_eager_frame,
 )
+from increment._switchback_metric_admission import forecast_column_for
 from increment.estimation.contrast import (
     SwitchbackMetricStats,
     UnavailableContrastStats,
     _exact_sum,
 )
 from increment.semantics.assignment import FixedCountOrder, SwitchbackAssignment
-from increment.semantics.models import CupedCovariateBinding
 
 if TYPE_CHECKING:
     from narwhals.typing import IntoDataFrame
@@ -38,45 +38,9 @@ type _Reject = Callable[..., NoReturn]
 
 
 def forecast_column(spec: MetricSpec, reject: _Reject) -> str | None:
-    method = spec.decision_method
-    if method is None or method.variance_reduction != "cuped":
-        return None
-    if spec.type != "mean":
-        reject(
-            message=f"CUPED on this switchback requires a mean, not {spec.type!r}.",
-            metric=spec.name,
-            field="decision_method",
-            reason="cuped_requires_mean",
-        )
-    if (
-        method.name != "cuped"
-        or method.conversion_inference != "auto"
-        or method.propensity_learner is not None
-        or method.outcome_learner is not None
-        or method.folds is not None
-        or method.procedure is not None
-    ):
-        reject(
-            message="Declare the switchback adjustment with Method.cuped(covariates='column').",
-            metric=spec.name,
-            field="decision_method",
-            reason="ignored_metric_option",
-        )
-    covariates = method.covariates
-    if (
-        not covariates
-        or len(covariates) != 1
-        or covariates[0].kind != "continuous"
-        or covariates[0].missing != "refuse"
-        or isinstance(covariates[0], CupedCovariateBinding)
-    ):
-        reject(
-            message="Declare one complete numeric forecast column for switchback CUPED.",
-            metric=spec.name,
-            field="covariates",
-            reason="invalid_forecast_declaration",
-        )
-    return covariates[0].name
+    return forecast_column_for(
+        spec.name, spec.type, spec.decision_method, reject, covariates_field="covariates"
+    )
 
 
 def _numeric_values(series: nw.Series[Any]) -> bool:
