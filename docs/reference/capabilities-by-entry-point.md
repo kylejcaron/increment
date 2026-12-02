@@ -107,7 +107,7 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 | Triggered clustered daily/as-of outcome readouts | [refused (conditional)](#capability-ingresses-triggered-clustered-day-axis-from_unit_summary) | [refused (conditional)](#capability-ingresses-triggered-clustered-day-axis-from_unit_panel) | [refused (conditional)](#capability-ingresses-triggered-clustered-day-axis-from_switchback_panel) | [refused / supported (conditional)](#capability-ingresses-triggered-clustered-day-axis-from_definitions) | [refused / supported (conditional)](#capability-ingresses-triggered-clustered-day-axis-from_unit_day_artifact) | [refused (conditional)](#capability-ingresses-triggered-clustered-day-axis-from_moments) |
 | Logged-policy contrast | [not expressible (conditional)](#capability-ingresses-logged-policy-contrast-from_unit_summary) | [not expressible (conditional)](#capability-ingresses-logged-policy-contrast-from_unit_panel) | [not expressible (conditional)](#capability-ingresses-logged-policy-contrast-from_switchback_panel) | [not expressible (conditional)](#capability-ingresses-logged-policy-contrast-from_definitions) | [not expressible (conditional)](#capability-ingresses-logged-policy-contrast-from_unit_day_artifact) | [not expressible (conditional)](#capability-ingresses-logged-policy-contrast-from_moments) |
 | TabularPolicy persistence (JSON dump and validate) | [not comparable (conditional)](#capability-ingresses-tabular-policy-persistence-from_unit_summary) | [not comparable (conditional)](#capability-ingresses-tabular-policy-persistence-from_unit_panel) | [not comparable (conditional)](#capability-ingresses-tabular-policy-persistence-from_switchback_panel) | [not comparable (conditional)](#capability-ingresses-tabular-policy-persistence-from_definitions) | [not comparable (conditional)](#capability-ingresses-tabular-policy-persistence-from_unit_day_artifact) | [not comparable (conditional)](#capability-ingresses-tabular-policy-persistence-from_moments) |
-| Switchback contrast by method, dataframe and warehouse definitions | [not measured](#capability-ingresses-switchback-warehouse-interactions-from_unit_summary) | [not measured](#capability-ingresses-switchback-warehouse-interactions-from_unit_panel) | [supported / not expressible / refused (conditional)](#capability-ingresses-switchback-warehouse-interactions-from_switchback_panel) | [supported / refused (conditional)](#capability-ingresses-switchback-warehouse-interactions-from_definitions) | [not measured](#capability-ingresses-switchback-warehouse-interactions-from_unit_day_artifact) | [not measured](#capability-ingresses-switchback-warehouse-interactions-from_moments) |
+| Switchback contrast by method, dataframe and warehouse definitions | [not measured](#capability-ingresses-switchback-warehouse-interactions-from_unit_summary) | [not measured](#capability-ingresses-switchback-warehouse-interactions-from_unit_panel) | [supported / refused / not expressible (conditional)](#capability-ingresses-switchback-warehouse-interactions-from_switchback_panel) | [supported / refused (conditional)](#capability-ingresses-switchback-warehouse-interactions-from_definitions) | [not measured](#capability-ingresses-switchback-warehouse-interactions-from_unit_day_artifact) | [not measured](#capability-ingresses-switchback-warehouse-interactions-from_moments) |
 | Mixed-covariate CUPED × scalar cuped | [supported](#capability-ingresses-cuped-linear-interaction-scalar_cuped-from_unit_summary) | [supported](#capability-ingresses-cuped-linear-interaction-scalar_cuped-from_unit_panel) | [source limited](#capability-ingresses-cuped-linear-interaction-scalar_cuped-from_switchback_panel) | [supported](#capability-ingresses-cuped-linear-interaction-scalar_cuped-from_definitions) | [supported](#capability-ingresses-cuped-linear-interaction-scalar_cuped-from_unit_day_artifact) | [supported](#capability-ingresses-cuped-linear-interaction-scalar_cuped-from_moments) |
 | Mixed-covariate CUPED × ratio | [supported](#capability-ingresses-cuped-linear-interaction-ratio-from_unit_summary) | [supported](#capability-ingresses-cuped-linear-interaction-ratio-from_unit_panel) | [source limited](#capability-ingresses-cuped-linear-interaction-ratio-from_switchback_panel) | [supported](#capability-ingresses-cuped-linear-interaction-ratio-from_definitions) | [supported](#capability-ingresses-cuped-linear-interaction-ratio-from_unit_day_artifact) | [supported](#capability-ingresses-cuped-linear-interaction-ratio-from_moments) |
 | Mixed-covariate CUPED × clustering | [unfinished](#capability-ingresses-cuped-linear-interaction-clustering-from_unit_summary) | [source limited](#capability-ingresses-cuped-linear-interaction-clustering-from_unit_panel) | [source limited](#capability-ingresses-cuped-linear-interaction-clustering-from_switchback_panel) | [unfinished](#capability-ingresses-cuped-linear-interaction-clustering-from_definitions) | [unfinished](#capability-ingresses-cuped-linear-interaction-clustering-from_unit_day_artifact) | [source limited](#capability-ingresses-cuped-linear-interaction-clustering-from_moments) |
@@ -7987,6 +7987,18 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 
 **Stage:** request
 
+**Condition:** Forecast adjustment without a forecasts relation
+
+**Status:** refused
+
+**Classification:** SOURCE
+
+**Codes:** `source.frame.switchback.metric`
+
+**Reason:** a CUPED mean on a switchback frame needs a separate pre-assignment forecast table
+
+**Stage:** declaration
+
 **Condition:** Clustered assignment
 
 **Status:** not expressible
@@ -8083,17 +8095,23 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 
 **Condition:** Forecast adjustment (CUPED)
 
+**Status:** supported
+
+**Reason:** one continuous covariate from the declared forecasts relation adjusts a mean as on the dataframe route; pre-period CUPED still refuses
+
+**Stage:** request
+
+**Condition:** Forecast adjustment without a forecasts relation
+
 **Status:** refused
 
-**Classification:** UNFINISHED
+**Classification:** SOURCE
 
-**Codes:** `source.frame.switchback.plan`
+**Codes:** `source.frame.switchback.metric`
 
-**Reason:** definitions declare no pre-assignment forecast relation for a switchback
+**Reason:** a CUPED metric on a warehouse switchback needs a pre-assignment forecasts relation
 
 **Stage:** declaration
-
-**Tracked issue:** `w4az`
 
 **Condition:** Clustered assignment
 

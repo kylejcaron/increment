@@ -8,6 +8,7 @@ from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
+from fractions import Fraction
 from numbers import Integral, Real
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Literal, NoReturn
@@ -1443,6 +1444,47 @@ def _is_missing(frame: nw.DataFrame[Any], col: str) -> nw.Expr:
 
 def _missing_count(frame: nw.DataFrame[Any], col: str) -> int:
     return int(frame.select(_is_missing(frame, col).cast(nw.Int64).sum()).item())
+
+
+@dataclass(frozen=True, slots=True)
+class MissingForecast:
+    count: int
+    first_key: tuple[object, int, int]
+
+
+def _is_missing_value(value: object) -> bool:
+    return value is None or (isinstance(value, float) and math.isnan(value))
+
+
+def classify_forecast_values(
+    column: str,
+    schedule_keys: Sequence[tuple[object, int, int]],
+    values: Sequence[object],
+    shape: tuple[int, int, int],
+    reject: Callable[..., NoReturn],
+) -> np.ndarray | MissingForecast:
+    """Return forecasts in schedule order, or the first scheduled key without one."""
+    observed = [value for value in values if not _is_missing_value(value)]
+    if not all(map(_finite, observed)):
+        reject(
+            message=f"Forecast column {column!r} must be finite.",
+            column=column,
+            reason="nonfinite_forecast",
+        )
+    missing = [
+        key for key, value in zip(schedule_keys, values, strict=True) if _is_missing_value(value)
+    ]
+    if missing:
+        return MissingForecast(len(missing), min(missing))
+    return np.asarray(values, dtype=object).reshape(shape)
+
+
+def _finite(value: Any) -> bool:
+    if isinstance(value, Integral | Fraction):
+        return True
+    if isinstance(value, Decimal):
+        return value.is_finite()
+    return math.isfinite(value)
 
 
 def _reject_null_identity(frame: nw.DataFrame[Any], col: str, *, role: str) -> None:

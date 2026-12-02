@@ -180,6 +180,7 @@ class SwitchbackInteraction:
 
 
 _WAREHOUSE_SWITCHBACK_TESTS = "tests/test_switchback_warehouse_declaration.py"
+_SWITCHBACK_METRIC_TESTS = "tests/test_switchback_metric_inputs.py"
 _WAREHOUSE_SWITCHBACK_REFUSALS = (
     f"{_WAREHOUSE_SWITCHBACK_TESTS}::test_warehouse_switchback_method_interactions_refuse"
 )
@@ -212,13 +213,28 @@ WAREHOUSE_SWITCHBACK_INTERACTIONS: Mapping[str, SwitchbackInteraction] = {
     "cuped": SwitchbackInteraction(
         "Forecast adjustment (CUPED)",
         SwitchbackVerdict(
-            "unfinished",
-            "source.frame.switchback.plan",
-            "definitions declare no pre-assignment forecast relation for a switchback",
-            _WAREHOUSE_SWITCHBACK_REFUSALS,
-            tracker=_T_WAREHOUSE_SWITCHBACK,
+            "supported",
+            None,
+            "one continuous covariate from the declared forecasts relation adjusts a mean as on the dataframe route; pre-period CUPED still refuses",
+            f"{_WAREHOUSE_SWITCHBACK_TESTS}::test_warehouse_forecast_adjusted_mean_matches_frame_route",
+            "request",
         ),
         frame_cell="mean-run-cuped-utc-error",
+    ),
+    "cuped_without_forecasts": SwitchbackInteraction(
+        "Forecast adjustment without a forecasts relation",
+        SwitchbackVerdict(
+            "source_limited",
+            "source.frame.switchback.metric",
+            "a CUPED metric on a warehouse switchback needs a pre-assignment forecasts relation",
+            _WAREHOUSE_SWITCHBACK_REFUSALS,
+        ),
+        frame=SwitchbackVerdict(
+            "source_limited",
+            "source.frame.switchback.metric",
+            "a CUPED mean on a switchback frame needs a separate pre-assignment forecast table",
+            f"{_SWITCHBACK_METRIC_TESTS}::test_only_complete_pre_assignment_measurements_can_adjust_a_mean",
+        ),
     ),
     "clustering": SwitchbackInteraction(
         "Clustered assignment",

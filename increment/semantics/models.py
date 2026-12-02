@@ -2007,6 +2007,7 @@ class SwitchbackDeclaration(_Base):
     roster: RelationLocator
     schedule: RelationLocator
     observations: RelationLocator
+    forecasts: RelationLocator | None = Field(default=None, exclude_if=lambda value: value is None)
     columns: SwitchbackColumns | None = Field(default=None, exclude_if=lambda value: value is None)
     complete_event_metrics: tuple[str, ...] = Field(default=(), exclude_if=lambda value: not value)
 
@@ -2045,6 +2046,11 @@ class SwitchbackDeclaration(_Base):
     @classmethod
     def _parse_relation_locator(cls, value: object) -> object:
         return _switchback_relation(value)
+
+    @field_validator("forecasts", mode="before")
+    @classmethod
+    def _parse_forecasts_locator(cls, value: object) -> object:
+        return None if value is None else _switchback_relation(value)
 
     @field_validator("complete_event_metrics")
     @classmethod
@@ -3669,7 +3675,9 @@ class Definitions(_Base):
             for name in experiment.metric_names
             if name in index.metric_by_name
         )
-        validate_switchback_metric_admission(metrics, experiment.plan, warehouse=True)
+        validate_switchback_metric_admission(
+            metrics, experiment.plan, warehouse_forecasts=declaration.forecasts is not None
+        )
         declared_metrics = {metric.name for metric in metrics}
         undeclared_complete = tuple(
             name for name in declaration.complete_event_metrics if name not in declared_metrics

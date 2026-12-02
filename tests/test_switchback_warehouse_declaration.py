@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import warnings
+from collections.abc import Sequence
+from decimal import Decimal
 from typing import Any
 
 import pytest
@@ -45,7 +47,7 @@ def _definitions(
     *,
     switchback: dict[str, object] | None = None,
     metrics: list[dict[str, object]] | None = None,
-    primary: str | list[str] | None = None,
+    primary: str | Sequence[str | dict[str, Any]] | dict[str, Any] | None = None,
     allocation: dict[str, float] | None = None,
     fact_column: str | None = None,
 ) -> dict[str, object]:
@@ -114,7 +116,7 @@ def _bind(
     declaration: dict[str, object],
     *,
     metrics: list[dict[str, Any]] | None = None,
-    primary: str | list[str] | None = None,
+    primary: str | Sequence[str | dict[str, Any]] | dict[str, Any] | None = None,
     allocation: dict[str, float] | None = None,
     fact_column: str | None = None,
 ):
@@ -282,13 +284,29 @@ def test_unsupported_switchback_options_refuse_on_load_before_outcome_read(
     con.disconnect()
 
 
+def test_pre_period_cuped_still_refuses_on_warehouse_switchback(tmp_path):
+    ibis = pytest.importorskip("ibis")
+    con = ibis.duckdb.connect()
+    definitions: Any = _definitions()
+    _experiment_of(definitions)["n_pre_periods"] = 1
+    path = tmp_path / "definitions.yaml"
+    import yaml
+
+    path.write_text(yaml.safe_dump(definitions), encoding="utf-8")
+    with pytest.raises(CodedError) as raised:
+        _load(path, con)
+    assert raised.value.code == "source.frame.switchback.plan"
+    assert raised.value.context["reason"] == "unsupported_design_options"
+    con.disconnect()
+
+
 def _experiment_of(definitions: dict[str, Any]) -> dict[str, Any]:
     return definitions["experiments"][0]
 
 
 # One warehouse declaration per refusing interaction recorded in the parity matrix.
 _INTERACTION_REQUESTS: dict[str, Any] = {
-    "cuped": lambda d: _experiment_of(d).update(n_pre_periods=1),
+    "cuped_without_forecasts": lambda d: _experiment_of(d)["plan"].update(primary=_cuped_primary()),
     "clustering": lambda d: _experiment_of(d).update(cluster="randomization_id"),
     "sequential": lambda d: _experiment_of(d)["plan"].update(inference={"kind": "always_valid"}),
     "winsorization": lambda d: d["metrics"][0].update(winsorization={"upper_value": 10}),
@@ -701,7 +719,12 @@ def test_switchback_capture_pins_all_relations_across_connections(tmp_path):
         before_tables = set(con.list_tables())
         with _switchback_scope_source(source, scope) as captured:
             assert set(con.list_tables()) != before_tables
-            roster, schedule, observations = captured.resolve_relations()
+            relations = captured.resolve_relations()
+            roster, schedule, observations = (
+                relations.roster,
+                relations.schedule,
+                relations.observations,
+            )
             assert con.to_pyarrow(roster).to_pylist() == [{"unit": "a"}, {"unit": "b"}]
             assert con.to_pyarrow(schedule).num_rows == 2
             before = con.to_pyarrow(observations).to_pylist()
@@ -711,7 +734,7 @@ def test_switchback_capture_pins_all_relations_across_connections(tmp_path):
                 "UPDATE analytics.absent_outcomes "
                 "SET metric_a = metric_a + 1, metric_b = metric_b + 10"
             )
-            during = con.to_pyarrow(captured.resolve_relations()[2]).to_pylist()
+            during = con.to_pyarrow(captured.resolve_relations().observations).to_pylist()
             assert [row["metric_a"] for row in during] == [10, 20]
             assert [row["metric_b"] for row in during] == [100, 200]
         after_normal_exit = set(con.list_tables())
@@ -719,7 +742,7 @@ def test_switchback_capture_pins_all_relations_across_connections(tmp_path):
 
         with pytest.raises(CodedError) as refusal:
             with _switchback_scope_source(source, scope) as captured:
-                updated = con.to_pyarrow(captured.resolve_relations()[2]).to_pylist()
+                updated = con.to_pyarrow(captured.resolve_relations().observations).to_pylist()
                 assert [row["metric_a"] for row in updated] == [11, 21]
                 assert [row["metric_b"] for row in updated] == [110, 210]
                 raise CodedError(
@@ -771,7 +794,12 @@ def test_switchback_capture_projects_role_and_required_fact_columns(tmp_path):
     )
     try:
         with _switchback_scope_source(reader._source, scope) as captured:
-            roster, schedule, observations = captured.resolve_relations()
+            relations = captured.resolve_relations()
+            roster, schedule, observations = (
+                relations.roster,
+                relations.schedule,
+                relations.observations,
+            )
             assert set(roster.columns) == {"unit"}
             assert set(schedule.columns) == {"unit", "cycle", "period", "arm"}
             assert set(observations.columns) == {
@@ -1131,9 +1159,9 @@ def test_warehouse_switchback_run_uses_one_snapshot_for_all_metrics(  # noqa: PL
             observation_validations += 1
             return original_validate(source, relations, prepared_schedule)
 
-        def update_after_first_metric(source, metric, relations, **kwargs):
+        def update_after_first_metric(source, metric, prepared):
             nonlocal writes
-            evidence = original(source, metric, relations, **kwargs)
+            evidence = original(source, metric, prepared)
             writes += 1
             if writes == 1:
                 writer.raw_sql("BEGIN TRANSACTION")
@@ -3595,3 +3623,882 @@ def test_direct_warehouse_contrast_refusal_points_to_supported_run_route(tmp_pat
     finally:
         reader.close()
         con.disconnect()
+
+
+_FORECASTS = "analytics.forecasts"
+_CONTINUOUS_FORECAST: dict[str, object] = {
+    "name": "forecast",
+    "kind": "continuous",
+    "missing": "refuse",
+}
+_RATIO_RATE: dict[str, object] = {
+    "type": "ratio",
+    "name": "rate",
+    "entity": "store_id",
+    "numerator": {"fact": "purchase", "aggregation": "sum"},
+    "denominator": {"fact": "session", "aggregation": "sum"},
+}
+
+
+def _cuped_primary(
+    metric: str = "orders", covariate: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    return {
+        "metric": metric,
+        "decision_method": {
+            "name": "cuped",
+            "variance_reduction": "cuped",
+            "covariates": [covariate or _CONTINUOUS_FORECAST],
+        },
+    }
+
+
+def _load_error(tmp_path, definitions: dict[str, object]) -> CodedError:
+    import yaml
+
+    ibis = pytest.importorskip("ibis")
+    con = ibis.duckdb.connect()
+    path = tmp_path / "definitions.yaml"
+    path.write_text(yaml.safe_dump(definitions), encoding="utf-8")
+    try:
+        with pytest.raises(CodedError) as raised:
+            _load(path, con)
+        temp_tables = con.raw_sql(
+            "SELECT table_name FROM duckdb_tables() WHERE temporary"
+        ).fetchall()
+        assert temp_tables == []
+        return raised.value
+    finally:
+        con.disconnect()
+
+
+@pytest.mark.parametrize(
+    ("case", "primary", "forecasts", "reason", "field"),
+    [
+        (
+            "cuped_without_relation",
+            _cuped_primary(),
+            None,
+            "pre_assignment_forecasts_required",
+            "design.forecasts",
+        ),
+        ("relation_without_cuped", "orders", _FORECASTS, "unused_forecasts", "design.forecasts"),
+        (
+            "property_bound_covariate",
+            _cuped_primary(
+                covariate={
+                    "name": "forecast",
+                    "kind": "continuous",
+                    "missing": "refuse",
+                    "property": "region",
+                }
+            ),
+            _FORECASTS,
+            "invalid_forecast_declaration",
+            "decision_method.covariates",
+        ),
+        (
+            "impute_missing",
+            _cuped_primary(
+                covariate={"name": "forecast", "kind": "continuous", "missing": "impute"}
+            ),
+            _FORECASTS,
+            "invalid_forecast_declaration",
+            "decision_method.covariates",
+        ),
+        (
+            "ratio_metric",
+            _cuped_primary(metric="rate"),
+            _FORECASTS,
+            "cuped_requires_mean",
+            "decision_method",
+        ),
+    ],
+)
+def test_warehouse_forecast_refusals_name_declaration_keys(
+    tmp_path, case, primary, forecasts, reason, field
+):
+    metrics: list[dict[str, object]] = [
+        {
+            "type": "mean",
+            "name": "orders",
+            "entity": "store_id",
+            "fact": "purchase",
+            "aggregation": "sum",
+        },
+        _RATIO_RATE,
+    ]
+    definitions = _definitions(
+        switchback=_switchback(forecasts=forecasts) if forecasts else _switchback(),
+        metrics=metrics,
+        primary=primary,
+    )
+    error = _load_error(tmp_path, definitions)
+    assert error.code == "source.frame.switchback.metric", case
+    assert error.context["reason"] == reason
+    assert error.context["field"] == field
+
+
+def test_categorical_cuped_covariate_refuses_at_parse(tmp_path):
+    covariate = {"name": "tier", "kind": "categorical", "missing": "refuse"}
+    definitions = _definitions(
+        switchback=_switchback(forecasts=_FORECASTS),
+        primary=_cuped_primary(covariate=covariate),
+    )
+    error = _load_error(tmp_path, definitions)
+    assert error.code == "definition.method.covariates"
+
+
+def test_source_bound_covariate_refuses_at_parse(tmp_path):
+    covariate = {
+        "name": "forecast",
+        "kind": "continuous",
+        "missing": "refuse",
+        "source": "other.forecasts",
+    }
+    definitions = _definitions(
+        switchback=_switchback(forecasts=_FORECASTS),
+        primary=_cuped_primary(covariate=covariate),
+    )
+    error = _load_error(tmp_path, definitions)
+    assert error.code == "definition.experiment.covariate_binding_exactly_one"
+
+
+def test_multicovariate_cuped_still_refuses(tmp_path):
+    covariates = [
+        {"name": "forecast", "kind": "continuous", "missing": "refuse"},
+        {"name": "prior", "kind": "continuous", "missing": "refuse"},
+    ]
+    primary = {
+        "metric": "orders",
+        "decision_method": {
+            "name": "linear",
+            "variance_reduction": "cuped_multicovariate",
+            "covariates": covariates,
+        },
+    }
+    definitions = _definitions(switchback=_switchback(forecasts=_FORECASTS), primary=primary)
+    error = _load_error(tmp_path, definitions)
+    assert error.context["reason"] == "cuped_linear_construction_unsupported"
+
+
+def test_cuped_metric_gets_no_default_unit_cycle_reference(tmp_path):
+    ibis = pytest.importorskip("ibis")
+    con = ibis.duckdb.connect()
+    _, reader = _bind(
+        tmp_path,
+        con,
+        _switchback(forecasts=_FORECASTS),
+        metrics=[
+            {
+                "type": "mean",
+                "name": "orders",
+                "entity": "store_id",
+                "fact": "purchase",
+                "aggregation": "sum",
+            }
+        ],
+        primary=_cuped_primary(),
+    )
+    try:
+        procedure = reader._source.context.procedures["orders"]
+        assert procedure.forecast_column == "forecast"
+        assert procedure.reference is None
+    finally:
+        reader.close()
+        con.disconnect()
+
+
+def test_forecasts_omitted_keeps_declaration_json_unchanged():
+    dumped = SwitchbackDeclaration.model_validate(_switchback()).model_dump(mode="json")
+    assert "forecasts" not in dumped
+    declared = SwitchbackDeclaration.model_validate(_switchback(forecasts=_FORECASTS))
+    assert declared.forecasts == RelationLocator(schema="analytics", name="forecasts")
+
+
+_FORECAST_COLUMNS = (
+    "store_id VARCHAR, cycle INTEGER, period INTEGER, "
+    "forecast_at DATE, assigned_at DATE, forecast DOUBLE"
+)
+_FORECAST_COLUMNS_WITHOUT_FORECAST = (
+    "store_id VARCHAR, cycle INTEGER, period INTEGER, forecast_at DATE, assigned_at DATE"
+)
+
+
+def _forecast_row(
+    store: str,
+    cycle: int,
+    period: int,
+    *,
+    forecast_at: str = "DATE '2025-12-31'",
+    assigned_at: str = "DATE '2026-01-01'",
+    forecast: str = "1.5",
+    tail: str = "",
+) -> str:
+    values = f"'{store}', {cycle}, {period}, {forecast_at}, {assigned_at}, {forecast}"
+    return f"({values}, {tail})" if tail else f"({values})"
+
+
+def _all_forecast_rows(
+    *,
+    forecast_at: str = "DATE '2025-12-31'",
+    assigned_at: str = "DATE '2026-01-01'",
+    tail: str = "",
+) -> list[str]:
+    return [
+        _forecast_row(
+            store, cycle, period, forecast_at=forecast_at, assigned_at=assigned_at, tail=tail
+        )
+        for store in ("a", "b")
+        for cycle in range(2)
+        for period in range(2)
+    ]
+
+
+def _forecast_rows_for(case: str) -> list[str]:
+    rows = _all_forecast_rows()
+    match case:
+        case "empty_forecasts":
+            return []
+        case "tie_forecast_at_equals_first_assigned_at":
+            return _all_forecast_rows(forecast_at="DATE '2026-01-01'")
+        case "one_null_forecast_at":
+            return [_forecast_row("a", 0, 0, forecast_at="NULL"), *rows[1:]]
+        case "one_null_assigned_at":
+            return [_forecast_row("a", 0, 0, assigned_at="NULL"), *rows[1:]]
+        case "extra_row_for_unknown_store":
+            return [*rows, _forecast_row("c", 0, 0)]
+        case "duplicate_key":
+            return [*rows, _forecast_row("a", 0, 0)]
+        case "missing_key":
+            return rows[:-1]
+        case "period_outside_range":
+            return [_forecast_row("a", 0, 2), *rows[1:]]
+        case "infinite_float_forecast":
+            return [_forecast_row("a", 0, 0, forecast="'Infinity'::DOUBLE"), *rows[1:]]
+    raise AssertionError(case)
+
+
+def _cuped_warehouse(
+    tmp_path,
+    con,
+    *,
+    columns: str,
+    rows: list[str],
+    metrics=None,
+    primary: Any = None,
+    forecasts: str | None = _FORECASTS,
+):
+    declaration = _switchback(
+        columns={
+            "unit": "store_id",
+            "cycle": "cycle",
+            "period": "period",
+            "step": "step",
+            "group": "arm",
+        },
+    )
+    if forecasts is not None:
+        declaration["forecasts"] = forecasts
+    experiment, reader = _bind(
+        tmp_path, con, declaration, metrics=metrics, primary=primary or _cuped_primary()
+    )
+    con.raw_sql("CREATE SCHEMA analytics")
+    con.raw_sql("CREATE TABLE analytics.roster (store_id VARCHAR)")
+    con.raw_sql("INSERT INTO analytics.roster VALUES ('a'), ('b')")
+    con.raw_sql(
+        "CREATE TABLE analytics.assignments (store_id VARCHAR, cycle INTEGER, period INTEGER, arm VARCHAR)"
+    )
+    con.raw_sql(
+        "INSERT INTO analytics.assignments VALUES "
+        "('a', 0, 0, 'control'), ('a', 0, 1, 'treatment'), "
+        "('a', 1, 0, 'treatment'), ('a', 1, 1, 'control'), "
+        "('b', 0, 0, 'control'), ('b', 0, 1, 'treatment'), "
+        "('b', 1, 0, 'treatment'), ('b', 1, 1, 'control')"
+    )
+    con.raw_sql(
+        "CREATE TABLE analytics.absent_outcomes (store_id VARCHAR, cycle INTEGER, period INTEGER, step INTEGER, purchase BIGINT)"
+    )
+    con.raw_sql(
+        "INSERT INTO analytics.absent_outcomes VALUES "
+        "('a', 0, 0, 0, 0), ('a', 0, 1, 0, 4), ('a', 1, 0, 0, 10), ('a', 1, 1, 0, 2), "
+        "('b', 0, 0, 0, 0), ('b', 0, 1, 0, 6), ('b', 1, 0, 0, 8), ('b', 1, 1, 0, 0)"
+    )
+    con.raw_sql(f"CREATE TABLE analytics.forecasts ({columns})")
+    if rows:
+        con.raw_sql("INSERT INTO analytics.forecasts VALUES " + ", ".join(rows))
+    return experiment, reader
+
+
+def _run_cuped_error(
+    tmp_path,
+    *,
+    columns: str,
+    rows: list[str],
+    covariate: dict[str, Any] | None = None,
+    extra_outcome_rows: str | None = None,
+) -> tuple[CodedError, list, list[str]]:
+    """Run the CUPED warehouse switchback; return the refusal, the temp tables left behind,
+    and the SQL of each temporary snapshot the run created."""
+    from increment import run
+
+    ibis = pytest.importorskip("ibis")
+    con = ibis.duckdb.connect()
+    experiment, reader = _cuped_warehouse(
+        tmp_path, con, columns=columns, rows=rows, primary=_cuped_primary(covariate=covariate)
+    )
+    if extra_outcome_rows is not None:
+        con.raw_sql(f"INSERT INTO analytics.absent_outcomes VALUES {extra_outcome_rows}")
+    snapshots: list[str] = []
+    create_table = con.create_table
+
+    def record_snapshot(name, obj=None, **kwargs):
+        if kwargs.get("temp") and obj is not None:
+            snapshots.append(str(con.compile(obj)))
+        return create_table(name, obj, **kwargs)
+
+    con.create_table = record_snapshot
+    try:
+        with pytest.raises(CodedError) as raised:
+            run(experiment, reader)
+        temp_tables = con.raw_sql(
+            "SELECT table_name FROM duckdb_tables() WHERE temporary"
+        ).fetchall()
+        return raised.value, temp_tables, snapshots
+    finally:
+        reader.close()
+        con.disconnect()
+
+
+@pytest.mark.parametrize(
+    ("columns", "reason"),
+    [
+        pytest.param(_FORECAST_COLUMNS_WITHOUT_FORECAST, "forecast_columns", id="drop_forecast"),
+        pytest.param(
+            _FORECAST_COLUMNS.replace("forecast DOUBLE", "forecast_value DOUBLE"),
+            "forecast_columns",
+            id="renamed_forecast",
+        ),
+        pytest.param(
+            _FORECAST_COLUMNS.replace("assigned_at DATE", "assigned_at TIMESTAMPTZ"),
+            "forecast_clock_dtype",
+            id="mixed_clock_types",
+        ),
+        pytest.param(
+            _FORECAST_COLUMNS.replace("forecast DOUBLE", "forecast VARCHAR"),
+            "nonnumeric_forecast",
+            id="varchar_forecast",
+        ),
+        pytest.param(
+            _FORECAST_COLUMNS.replace("forecast DOUBLE", "forecast BOOLEAN"),
+            "nonnumeric_forecast",
+            id="boolean_forecast",
+        ),
+        pytest.param(
+            _FORECAST_COLUMNS.replace("period INTEGER", "period DOUBLE"),
+            "forecast_keys",
+            id="double_period",
+        ),
+        pytest.param(
+            _FORECAST_COLUMNS.replace("cycle INTEGER", "cycle VARCHAR"),
+            "forecast_keys",
+            id="varchar_cycle",
+        ),
+        pytest.param(
+            _FORECAST_COLUMNS.replace("store_id VARCHAR", "store_id INTEGER"),
+            "forecast_keys",
+            id="integer_unit",
+        ),
+    ],
+)
+def test_forecast_schema_refusals_precede_capture(tmp_path, columns, reason):
+    err, temp_tables, snapshots = _run_cuped_error(tmp_path, columns=columns, rows=[])
+    assert (err.code, err.context["reason"]) == ("source.frame.switchback.metric", reason)
+    assert temp_tables == []
+    assert not any("forecasts" in sql for sql in snapshots)
+
+
+@pytest.mark.parametrize(
+    ("case", "reason"),
+    [
+        ("empty_forecasts", "forecast_not_pre_assignment"),
+        ("tie_forecast_at_equals_first_assigned_at", "forecast_not_pre_assignment"),
+        ("one_null_forecast_at", "forecast_not_pre_assignment"),
+        ("one_null_assigned_at", "forecast_not_pre_assignment"),
+        ("extra_row_for_unknown_store", "forecast_keys"),
+        ("duplicate_key", "forecast_keys"),
+        ("missing_key", "forecast_keys"),
+        ("period_outside_range", "forecast_keys"),
+        ("infinite_float_forecast", "nonfinite_forecast"),
+    ],
+)
+def test_forecast_row_refusals_precede_outcome_reads(tmp_path, case, reason):
+    # The seeded outcome row is off-schedule. Its own refusal appears only if observation
+    # keys are checked before forecast rows, so the forecast reason proves the ordering.
+    err, _, _ = _run_cuped_error(
+        tmp_path,
+        columns=_FORECAST_COLUMNS,
+        rows=_forecast_rows_for(case),
+        extra_outcome_rows="('ghost', 0, 0, 0, 1)",
+    )
+    assert (err.code, err.context["reason"]) == ("source.frame.switchback.metric", reason)
+
+
+def test_capture_projects_only_role_clock_and_requested_forecast_columns(tmp_path):
+    ibis = pytest.importorskip("ibis")
+    con = ibis.duckdb.connect()
+    columns = f"{_FORECAST_COLUMNS}, unused_col DOUBLE"
+    _, reader = _cuped_warehouse(
+        tmp_path, con, columns=columns, rows=_all_forecast_rows(tail="7.0")
+    )
+    try:
+        source = reader._source
+        pinned, relations = source.pin_sources(tuple(source.context.metrics))
+        try:
+            assert tuple(relations.forecasts.columns) == (
+                "store_id",
+                "cycle",
+                "period",
+                "forecast_at",
+                "assigned_at",
+                "forecast",
+            )
+        finally:
+            pinned.drop_materialized()
+    finally:
+        reader.close()
+        con.disconnect()
+
+
+def test_scoped_forecast_capture_ignores_forecast_columns_of_other_metrics(tmp_path):
+    ibis = pytest.importorskip("ibis")
+    con = ibis.duckdb.connect()
+    metrics = [
+        {
+            "type": "mean",
+            "name": "orders",
+            "entity": "store_id",
+            "fact": "purchase",
+            "aggregation": "sum",
+        },
+        {
+            "type": "mean",
+            "name": "revenue",
+            "entity": "store_id",
+            "fact": "purchase",
+            "aggregation": "sum",
+        },
+    ]
+    primary = [
+        _cuped_primary("orders"),
+        _cuped_primary(
+            "revenue",
+            covariate={"name": "forecast_rev", "kind": "continuous", "missing": "refuse"},
+        ),
+    ]
+    columns = f"{_FORECAST_COLUMNS}, forecast_rev VARCHAR"
+    _, reader = _cuped_warehouse(
+        tmp_path,
+        con,
+        columns=columns,
+        rows=_all_forecast_rows(tail="'x'"),
+        metrics=metrics,
+        primary=primary,
+    )
+    try:
+        source = reader._source
+        orders = next(metric for metric in source.context.metrics if metric.name == "orders")
+        pinned, relations = source.pin_sources((orders,))
+        try:
+            prepared = source.prepare_relations(relations, (orders,))
+            assert tuple(relations.forecasts.columns)[-1:] == ("forecast",)
+            assert "forecast_rev" not in relations.forecasts.columns
+            assert set(prepared.forecasts) == {"forecast"}
+        finally:
+            pinned.drop_materialized()
+    finally:
+        reader.close()
+        con.disconnect()
+
+
+def test_prepare_relations_without_forecasts_maps_to_no_columns(tmp_path):
+    ibis = pytest.importorskip("ibis")
+    con = ibis.duckdb.connect()
+    _, reader = _cuped_warehouse(
+        tmp_path, con, columns=_FORECAST_COLUMNS, rows=[], primary="orders", forecasts=None
+    )
+    try:
+        source = reader._source
+        orders = next(metric for metric in source.context.metrics if metric.name == "orders")
+        pinned, relations = source.pin_sources((orders,))
+        try:
+            assert source.prepare_relations(relations, (orders,)).forecasts == {}
+        finally:
+            pinned.drop_materialized()
+    finally:
+        reader.close()
+        con.disconnect()
+
+
+@pytest.mark.parametrize(
+    ("extra_rows", "key"),
+    [
+        pytest.param(
+            [_forecast_row("z", 0, 0), _forecast_row("c", 0, 0)], ("c", 0, 0), id="outside"
+        ),
+        pytest.param(
+            [_forecast_row("b", 1, 1), _forecast_row("a", 0, 0)], ("a", 0, 0), id="repeated"
+        ),
+    ],
+)
+def test_forecast_key_refusal_names_least_offending_key(tmp_path, extra_rows, key):
+    err, _, _ = _run_cuped_error(
+        tmp_path, columns=_FORECAST_COLUMNS, rows=[*_all_forecast_rows(), *extra_rows]
+    )
+    assert (err.code, err.context["reason"], err.context["key"]) == (
+        "source.frame.switchback.metric",
+        "forecast_keys",
+        key,
+    )
+
+
+@pytest.mark.parametrize("name", ["store_id", "cycle", "period", "forecast_at", "assigned_at"])
+def test_forecast_column_named_like_a_role_or_clock_column_is_refused(tmp_path, name):
+    covariate = {"name": name, "kind": "continuous", "missing": "refuse"}
+    err, temp_tables, snapshots = _run_cuped_error(
+        tmp_path, columns=_FORECAST_COLUMNS, rows=[], covariate=covariate
+    )
+    assert (err.code, err.context["reason"]) == (
+        "source.frame.switchback.metric",
+        "forecast_columns",
+    )
+    assert temp_tables == []
+    assert not any("forecasts" in sql for sql in snapshots)
+
+
+_CUPED_UNITS = tuple("abcdefghijkl")
+_CUPED_CYCLES = 3
+
+
+def _cuped_law(law: str) -> dict[str, Any]:
+    """One randomization law, spelled for the warehouse declaration and the dataframe route."""
+    from increment.semantics.assignment import (
+        FixedCountOrder,
+        IndependentBernoulliOrder,
+        SharedScheduleOrder,
+    )
+
+    if law == "fixed_count":
+        return {
+            "periods": 3,
+            "declared": {
+                "scheme": "fixed_count",
+                "treated_periods": 1,
+                "independence_unit": "shared_block",
+            },
+            "frame": FixedCountOrder(treated_periods=1, independence_unit="shared_block"),
+            "allocation": {"control": 2 / 3, "treatment": 1 / 3},
+            "treated": lambda unit, cycle, period: period == cycle % 3,
+        }
+    if law == "shared_schedule":
+        return {
+            "periods": 2,
+            "declared": {"scheme": "shared_schedule", "probability_ct": 0.5},
+            "frame": SharedScheduleOrder(probability_ct=0.5),
+            "allocation": {"control": 0.5, "treatment": 0.5},
+            "treated": lambda unit, cycle, period: (cycle + period) % 2 == 1,
+        }
+    return {
+        "periods": 2,
+        "declared": {"scheme": "independent_bernoulli_order", "probability_ct": 0.5},
+        "frame": IndependentBernoulliOrder(probability_ct=0.5),
+        "allocation": {"control": 0.5, "treatment": 0.5},
+        "treated": lambda unit, cycle, period: (unit + cycle + period) % 2 == 1,
+    }
+
+
+def _cuped_forecast(unit: int, cycle: int, period: int, forecast_type: str):
+    level = 10 + (unit * 37 + cycle * 17 + period * 11) % 23
+    if forecast_type == "BIGINT":
+        return level
+    if forecast_type == "DECIMAL(12,2)":
+        return Decimal(f"{level}.{period}5")
+    return float(f"{level}.{period + 1}")
+
+
+def _sql_literal(value: object) -> str:
+    import math
+
+    if value is None:
+        return "NULL"
+    if isinstance(value, float) and math.isnan(value):
+        return "'NaN'::DOUBLE"
+    return str(value)
+
+
+def _cuped_outcome(unit: int, cycle: int, period: int, treated: int) -> tuple[int, int]:
+    """Purchase and session counts; the ``unit * cycle`` terms are non-additive so spread is real."""
+    purchase = 20 + 2 * unit + cycle + period + 5 * treated + 3 * ((unit * cycle + period) % 4)
+    session = 7 + unit + 2 * period + 3 * treated + (unit * cycle) % 3
+    return purchase, session
+
+
+def _cuped_routes(
+    tmp_path,
+    *,
+    law: str,
+    forecast_type: str,
+    forecast_missing: tuple[tuple[str, int, int], str] | None = None,
+    response_missing: tuple[tuple[str, int, int], str] | None = None,
+    complete_event_metrics: tuple[str, ...] = (),
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Run one CUPED design through the warehouse and dataframe routes.
+
+    ``forecast_missing`` is ``(key, "null" | "nan")``; ``response_missing`` is ``(key, "absent" |
+    "null")``: the key's outcome row is either absent from both routes' data or recorded with a
+    NULL purchase. ``complete_event_metrics`` names the metrics whose feed covers every step on
+    both routes. Returns each route's readout keyed by metric.
+    """
+    from datetime import date
+
+    import polars as pl
+
+    from increment import (
+        MetricSpec,
+        SwitchbackObservationSchedule,
+        from_switchback_frame,
+        run,
+    )
+    from increment.declarations import Method
+    from increment.semantics.assignment import SwitchbackAssignment, SwitchbackWindow
+    from increment.semantics.design import Randomized
+    from increment.semantics.models import AnalysisPlan
+
+    ibis = pytest.importorskip("ibis")
+    design = _cuped_law(law)
+    schedule_rows: list[dict[str, object]] = []
+    observations: list[dict[str, object]] = []
+    forecasts: list[dict[str, object]] = []
+    for unit, cycle in ((u, c) for u in range(len(_CUPED_UNITS)) for c in range(_CUPED_CYCLES)):
+        for period in range(design["periods"]):
+            store = _CUPED_UNITS[unit]
+            key = (store, cycle, period)
+            treated = int(design["treated"](unit, cycle, period))
+            arm = "treatment" if treated else "control"
+            schedule_rows.append({"store_id": store, "cycle": cycle, "period": period, "arm": arm})
+            response = None
+            if response_missing is not None and response_missing[0] == key:
+                response = response_missing[1]
+            if response != "absent":
+                purchase, session = _cuped_outcome(unit, cycle, period, treated)
+                observations.append(
+                    {
+                        "store_id": store,
+                        "cycle": cycle,
+                        "period": period,
+                        "step": 0,
+                        "arm": arm,
+                        "purchase": None if response == "null" else purchase,
+                        "session": session,
+                    }
+                )
+            forecast: object = _cuped_forecast(unit, cycle, period, forecast_type)
+            if forecast_missing is not None and forecast_missing[0] == key:
+                forecast = None if forecast_missing[1] == "null" else float("nan")
+            forecasts.append(
+                {
+                    "store_id": store,
+                    "cycle": cycle,
+                    "period": period,
+                    "forecast_at": date(2025, 12, 31),
+                    "assigned_at": date(2026, 1, 1),
+                    "forecast": forecast,
+                }
+            )
+
+    con = ibis.duckdb.connect()
+    declaration = _switchback(
+        cycles=_CUPED_CYCLES,
+        assignment={
+            "periods_per_cycle": design["periods"],
+            "sequence": design["declared"],
+            "window": {"washout_steps": 0, "observation_steps": 1},
+        },
+        columns={
+            "unit": "store_id",
+            "cycle": "cycle",
+            "period": "period",
+            "step": "step",
+            "group": "arm",
+        },
+        forecasts=_FORECASTS,
+        complete_event_metrics=list(complete_event_metrics),
+    )
+    metrics = [
+        {"type": "mean", "name": name, "entity": "store_id", "fact": fact, "aggregation": "sum"}
+        for name, fact in (
+            ("orders", "purchase"),
+            ("orders_adj", "purchase"),
+            ("sessions_adj", "session"),
+        )
+    ]
+    experiment, reader = _bind(
+        tmp_path,
+        con,
+        declaration,
+        metrics=metrics,
+        primary=[
+            "orders",
+            _cuped_primary("orders_adj"),
+            _cuped_primary("sessions_adj"),
+        ],
+        allocation=design["allocation"],
+    )
+    con.raw_sql("CREATE SCHEMA analytics")
+    con.raw_sql("CREATE TABLE analytics.roster (store_id VARCHAR)")
+    con.raw_sql(
+        "INSERT INTO analytics.roster VALUES " + ", ".join(f"('{u}')" for u in _CUPED_UNITS)
+    )
+    con.raw_sql(
+        "CREATE TABLE analytics.assignments "
+        "(store_id VARCHAR, cycle INTEGER, period INTEGER, arm VARCHAR)"
+    )
+    con.raw_sql(
+        "INSERT INTO analytics.assignments VALUES "
+        + ", ".join(
+            f"('{r['store_id']}', {r['cycle']}, {r['period']}, '{r['arm']}')" for r in schedule_rows
+        )
+    )
+    con.raw_sql(
+        "CREATE TABLE analytics.absent_outcomes (store_id VARCHAR, cycle INTEGER, "
+        "period INTEGER, step INTEGER, purchase BIGINT, session BIGINT)"
+    )
+    con.raw_sql(
+        "INSERT INTO analytics.absent_outcomes VALUES "
+        + ", ".join(
+            f"('{r['store_id']}', {r['cycle']}, {r['period']}, 0, "
+            f"{_sql_literal(r['purchase'])}, {r['session']})"
+            for r in observations
+        )
+    )
+    con.raw_sql(
+        "CREATE TABLE analytics.forecasts (store_id VARCHAR, cycle INTEGER, period INTEGER, "
+        f"forecast_at DATE, assigned_at DATE, forecast {forecast_type})"
+    )
+    con.raw_sql(
+        "INSERT INTO analytics.forecasts VALUES "
+        + ", ".join(
+            f"('{r['store_id']}', {r['cycle']}, {r['period']}, DATE '2025-12-31', "
+            f"DATE '2026-01-01', {_sql_literal(r['forecast'])})"
+            for r in forecasts
+        )
+    )
+
+    cuped = Method.cuped(covariates="forecast")
+    frame_assignment = SwitchbackAssignment(
+        periods_per_cycle=design["periods"],
+        sequence=design["frame"],
+        window=SwitchbackWindow(washout_steps=0, observation_steps=1),
+    )
+    frame_experiment, frame_reader = from_switchback_frame(
+        pl.DataFrame(observations),
+        unit="store_id",
+        cycle="cycle",
+        period="period",
+        step="step",
+        group="arm",
+        metrics=(
+            MetricSpec(name="orders", value_column="purchase"),
+            MetricSpec(
+                name="orders_adj",
+                value_column="purchase",
+                decision_method=cuped,
+                missing="zero" if "orders_adj" in complete_event_metrics else "error",
+            ),
+            MetricSpec(name="sessions_adj", value_column="session", decision_method=cuped),
+        ),
+        identification=Randomized(control_group="control", allocation=design["allocation"]),
+        assignment=frame_assignment,
+        plan=AnalysisPlan(primary=("orders", "orders_adj", "sessions_adj")),
+        schedule=SwitchbackObservationSchedule(
+            assignments=pl.DataFrame(schedule_rows),
+            units=_CUPED_UNITS,
+            cycles=_CUPED_CYCLES,
+            complete_event_metrics=complete_event_metrics,
+        ),
+        pre_assignment_forecasts=pl.DataFrame(forecasts),
+    )
+    try:
+        warehouse = {item.metric: item for item in run(experiment, reader).readout()}
+        frame = {item.metric: item for item in run(frame_experiment, frame_reader).readout()}
+        return warehouse, frame
+    finally:
+        frame_reader.close()
+        reader.close()
+        con.disconnect()
+
+
+def _cuped_both_routes(tmp_path, *, law: str, forecast_type: str):
+    warehouse, frame = _cuped_routes(tmp_path, law=law, forecast_type=forecast_type)
+    return warehouse["orders_adj"], frame["orders_adj"]
+
+
+def _run_with_missing_forecast(tmp_path, missing: str, *, key: tuple[str, int, int]):
+    return _cuped_routes(
+        tmp_path,
+        law="fixed_count",
+        forecast_type="DOUBLE",
+        forecast_missing=(key, missing),
+    )
+
+
+def _run_with_missing_response(tmp_path, missing: str):
+    # A recorded NULL reaches the recorded-NULL branch only for a complete-event metric.
+    return _cuped_routes(
+        tmp_path,
+        law="fixed_count",
+        forecast_type="BIGINT",
+        response_missing=(("a", 0, 1), missing),
+        complete_event_metrics=("orders_adj",) if missing == "null" else (),
+    )
+
+
+@pytest.mark.parametrize("law", ["independent_bernoulli_order", "shared_schedule", "fixed_count"])
+@pytest.mark.parametrize("forecast_type", ["BIGINT", "DECIMAL(12,2)", "DOUBLE"])
+def test_warehouse_forecast_adjusted_mean_matches_frame_route(tmp_path, law, forecast_type):
+    warehouse, frame = _cuped_both_routes(tmp_path, law=law, forecast_type=forecast_type)
+    assert warehouse.estimate.value == frame.estimate.value
+    assert warehouse.standard_error == pytest.approx(frame.standard_error, rel=1e-12)
+    assert warehouse.dof == frame.dof
+    assert warehouse.failure_code == frame.failure_code
+    assert warehouse.standard_error is not None and warehouse.standard_error > 0
+    assert (warehouse.estimate.lb, warehouse.estimate.ub) == pytest.approx(
+        (frame.estimate.lb, frame.estimate.ub), rel=1e-12
+    )
+    assert warehouse.method == frame.method == "switchback_cuped_jackknife_t"
+
+
+@pytest.mark.parametrize("missing", ["null", "nan"])
+def test_missing_forecast_makes_only_cuped_metrics_unavailable(tmp_path, missing):
+    warehouse, frame = _run_with_missing_forecast(tmp_path, missing, key=("b", 1, 0))
+    for rows in (warehouse, frame):
+        for name in ("orders_adj", "sessions_adj"):
+            assert rows[name].failure_code == "source.frame.switchback.metric"
+            assert rows[name].failure_context["reason"] == "missing_forecast"
+            assert rows[name].failure_context["first_missing_key"] == ("b", 1, 0)
+            assert rows[name].failure_context["missing_count"] == 1
+        assert rows["orders"].estimate is not None and rows["orders"].failure_code is None
+
+
+@pytest.mark.parametrize("missing", ["absent", "null"])
+def test_cuped_metric_with_missing_response_has_same_unavailable_row_on_both_routes(
+    tmp_path, missing
+):
+    warehouse, frame = _run_with_missing_response(tmp_path, missing)
+    for field in ("failure_code", "failure_context", "forecast_column"):
+        assert getattr(warehouse["orders_adj"], field) == getattr(frame["orders_adj"], field)
+    row = warehouse["orders_adj"]
+    assert row.failure_code == "source.frame.switchback.response_unobserved"
+    assert dict(row.failure_context)["missing_count"] == 1
+    assert row.forecast_column == "forecast"
+    assert row.estimate is None

@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import math
 from collections import Counter
-from dataclasses import replace
+from collections.abc import Mapping
+from dataclasses import dataclass, replace
 from numbers import Integral
-from typing import Any, cast
+from typing import Any, NoReturn, cast
 
 import numpy as np
 
@@ -32,10 +33,12 @@ from increment.query._relation_resolver import resolve_relation_table
 from increment.semantics.assignment import FixedCountOrder
 from increment.semantics.models import Metric, SwitchbackDeclaration
 from increment.switchback import (
+    MissingForecast,
     RetainedPeriodSummaries,
     SwitchbackAssignmentDiagnostic,
     _reduce_switchback_assignment_schedule,
     admit_switchback_assignment,
+    classify_forecast_values,
     reduce_switchback_period_summaries,
 )
 
@@ -83,10 +86,27 @@ def _numeric_overflow_limit(dtype: Any) -> float:
     return float(10**38)
 
 
+@dataclass(frozen=True, slots=True)
+class SwitchbackRelations:
+    """Resolved or pinned relations; forecasts exist only when a metric adjusts by them."""
+
+    roster: Any
+    schedule: Any
+    observations: Any | None
+    forecasts: Any | None
+
+
+@dataclass(frozen=True, slots=True)
+class PreparedSwitchback:
+    """Relations checked once per scope: schedule evidence and forecasts by column."""
+
+    relations: SwitchbackRelations
+    schedule: tuple[Any, ...]
+    forecasts: dict[str, np.ndarray | MissingForecast]
+
+
 class SwitchbackWarehouseSource:
     """Switchback relation owner with a run-wide warehouse capture."""
-
-    _RELATION_KEYS = ("switchback:roster", "switchback:schedule", "switchback:observations")
 
     def __init__(self, session: Any, declaration: SwitchbackDeclaration, context: Any) -> None:
         self._session = session
@@ -174,17 +194,24 @@ class SwitchbackWarehouseSource:
         metadata.update(control_group=control, treatment_group=treatment)
         return metadata
 
-    def resolve_relations(self) -> tuple[Any, Any, Any]:
+    def resolve_relations(self) -> SwitchbackRelations:
         """Resolve the declared names through Ibis' identifier-aware table API."""
-        return (
-            resolve_relation_table(self._session.con, self._declaration.roster),
-            resolve_relation_table(self._session.con, self._declaration.schedule),
-            resolve_relation_table(self._session.con, self._declaration.observations),
+        con = self._session.con
+        declaration = self._declaration
+        return SwitchbackRelations(
+            roster=resolve_relation_table(con, declaration.roster),
+            schedule=resolve_relation_table(con, declaration.schedule),
+            observations=resolve_relation_table(con, declaration.observations),
+            forecasts=(
+                None
+                if declaration.forecasts is None
+                else resolve_relation_table(con, declaration.forecasts)
+            ),
         )
 
-    def prepare_schedule_for_relations(self, relations: tuple[Any, Any, Any]) -> tuple[Any, ...]:
+    def prepare_schedule_for_relations(self, relations: SwitchbackRelations) -> tuple[Any, ...]:
         """Validate assignment evidence once for a pinned relation scope."""
-        roster, schedule, _observations = relations
+        roster, schedule = relations.roster, relations.schedule
         unit, cycle, period, _step, group = self._role_columns()
         self._require_relation_columns(roster, (unit,), "roster")
         self._require_relation_columns(schedule, (unit, cycle, period, group), "schedule")
@@ -236,11 +263,13 @@ class SwitchbackWarehouseSource:
     def contrast_stats_for_relations(
         self,
         metric: Metric,
-        relations: tuple[Any, Any, Any],
-        prepared_schedule: tuple[Any, ...],
+        prepared: PreparedSwitchback,
     ) -> Any:
         """Reduce captured warehouse inputs to keyed period evidence."""
-        roster, schedule, observations = relations
+        relations = prepared.relations
+        roster, schedule = relations.roster, relations.schedule
+        observations = relations.observations
+        assert observations is not None
         unit, cycle, period, step, group = self._role_columns()
         conversion = metric.type == "conversion"
         ratio = metric.type == "ratio"
@@ -253,7 +282,9 @@ class SwitchbackWarehouseSource:
             else (self._fact_column(metric.fact),)
         )
         ratio_columns = cast(tuple[str, str], measure_columns) if ratio else None
-        schedule_values = prepared_schedule
+        schedule_values = prepared.schedule
+        forecast_columns = self._forecast_columns((metric,))
+        forecast_column = forecast_columns.get(metric.name)
         (
             units,
             assignment,
@@ -324,6 +355,7 @@ class SwitchbackWarehouseSource:
             return UnavailableContrastStats(
                 metric=metric.name,
                 aggregation=aggregation,
+                forecast_column=forecast_column,
                 failure_code="source.frame.switchback.response_unobserved",
                 failure_context={
                     "metric": metric.name,
@@ -342,6 +374,7 @@ class SwitchbackWarehouseSource:
             return UnavailableContrastStats(
                 metric=metric.name,
                 aggregation=aggregation,
+                forecast_column=forecast_column,
                 failure_code="source.frame.switchback.response_unobserved",
                 failure_context={
                     "metric": metric.name,
@@ -362,20 +395,33 @@ class SwitchbackWarehouseSource:
             assignment,
         )
         summaries, spec = self._transfer_period_summaries(
-            metric, expected_keys, observed, measure_columns, ratio_columns, schedule_values
+            metric,
+            expected_keys,
+            observed,
+            measure_columns,
+            ratio_columns,
+            schedule_values,
+            prepared.forecasts,
         )
         stats, _ = reduce_switchback_period_summaries(
-            (spec,), sequence, assignment, summaries, (unit, cycle, period), design_metadata
+            (spec,),
+            sequence,
+            assignment,
+            summaries,
+            (unit, cycle, period),
+            design_metadata,
+            forecast_columns=forecast_columns,
         )
         return stats[metric.name]
 
     def validate_observations_for_relations(
         self,
-        relations: tuple[Any, Any, Any],
+        relations: SwitchbackRelations,
         prepared_schedule: tuple[Any, ...],
     ) -> None:
         """Validate metric-independent observation keys for a captured schedule."""
-        _, schedule, observations = relations
+        schedule, observations = relations.schedule, relations.observations
+        assert observations is not None
         unit, cycle, period, step, _ = self._role_columns()
         self._validate_observations(
             observations.select(unit, cycle, period, step),
@@ -632,6 +678,7 @@ class SwitchbackWarehouseSource:
         measure_columns: tuple[str, ...],
         ratio_columns: tuple[str, str] | None,
         schedule_values: tuple[Any, ...],
+        forecasts: Mapping[str, np.ndarray | MissingForecast],
     ) -> tuple[RetainedPeriodSummaries, MetricSpec]:
         units, cycles, periods, assigned, control, treatment, assignment = schedule_values
         ratio = metric.type == "ratio"
@@ -676,6 +723,7 @@ class SwitchbackWarehouseSource:
             treatment_group=treatment,
             values=values,
             window=assignment.window,
+            forecasts=forecasts,
         )
         spec = MetricSpec(
             name=metric.name,
@@ -937,24 +985,218 @@ class SwitchbackWarehouseSource:
             ),
         )
 
+    def _forecast_columns(self, metrics: tuple[Metric, ...]) -> dict[str, str]:
+        """Forecast column per CUPED metric, as admission resolved it for this declaration."""
+        columns: dict[str, str] = {}
+        for metric in metrics:
+            procedure = self.context.procedures.get(metric.name)
+            if procedure is not None and procedure.forecast_column is not None:
+                columns[metric.name] = procedure.forecast_column
+        return columns
+
+    @staticmethod
+    def _refuse_forecast(**context: object) -> NoReturn:
+        refuse(SWITCHBACK_METRIC, **context)
+
+    def _require_forecast_schema(
+        self,
+        forecasts: Any,
+        unit: str,
+        cycle: str,
+        period: str,
+        columns: tuple[str, ...],
+    ) -> None:
+        """Refuse forecast names, key types and clocks before any relation is pinned."""
+        required = (unit, cycle, period, "forecast_at", "assigned_at", *columns)
+        if len(set(required)) != len(required) or not set(required) <= set(forecasts.columns):
+            self._refuse_forecast(
+                message=(
+                    "Provide distinct unit, cycle, period, forecast_at, assigned_at and "
+                    "forecast columns in the forecasts relation."
+                ),
+                required=required,
+                reason="forecast_columns",
+            )
+        schema = forecasts.schema()
+        if not schema[unit].is_string():
+            self._refuse_forecast(
+                message=f"Forecast unit column {unit!r} must be a string.",
+                column=unit,
+                reason="forecast_keys",
+            )
+        for key in (cycle, period):
+            if not schema[key].is_integer() or schema[key].is_boolean():
+                self._refuse_forecast(
+                    message=f"Forecast column {key!r} must be an integer.",
+                    column=key,
+                    reason="forecast_keys",
+                )
+        before, after = schema["forecast_at"], schema["assigned_at"]
+        same_dates = before.is_date() and after.is_date()
+        same_zone = (
+            before.is_timestamp() and after.is_timestamp() and before.timezone == after.timezone
+        )
+        if not (same_dates or same_zone):
+            self._refuse_forecast(
+                message=(
+                    "Cast forecast_at and assigned_at to DATE in the view, or both to "
+                    "TIMESTAMP with one time zone."
+                ),
+                forecast_at_dtype=str(before),
+                assigned_at_dtype=str(after),
+                reason="forecast_clock_dtype",
+            )
+        for column in columns:
+            dtype = schema[column]
+            if not dtype.is_numeric() or dtype.is_boolean():
+                self._refuse_forecast(
+                    message=f"Forecast column {column!r} must be numeric.",
+                    column=column,
+                    reason="nonnumeric_forecast",
+                )
+
+    def check_forecasts_for_relations(
+        self,
+        relations: SwitchbackRelations,
+        prepared_schedule: tuple[Any, ...],
+        forecast_columns: Mapping[str, str],
+    ) -> dict[str, np.ndarray | MissingForecast]:
+        """Check forecast timing and keys in SQL, then freeze each column in schedule order."""
+        columns = tuple(dict.fromkeys(forecast_columns.values()))
+        if not columns:
+            return {}
+        forecasts = relations.forecasts
+        assert forecasts is not None
+        unit, cycle, period, _step, _group = self._role_columns()
+        (
+            units,
+            _assignment,
+            _sequence,
+            cycles,
+            periods,
+            _control,
+            _treatment,
+            _assigned,
+            expected_keys,
+        ) = prepared_schedule
+        decimal_columns = tuple(
+            column for column in columns if forecasts.schema()[column].is_decimal()
+        )
+        non_finite = {}
+        for column in decimal_columns:
+            as_float = forecasts[column].cast("float64")
+            non_finite[column] = as_float.isnan() | as_float.isinf()
+        summary = (
+            forecasts.aggregate(
+                rows=forecasts.count(),
+                unclocked=(forecasts["forecast_at"].isnull() | forecasts["assigned_at"].isnull())
+                .ifelse(1, 0)
+                .cast("int64")
+                .sum(),
+                ordered=forecasts["forecast_at"].max() < forecasts["assigned_at"].min(),
+                **{
+                    f"nonfinite_{index}": non_finite[column].ifelse(1, 0).cast("int64").sum()
+                    for index, column in enumerate(decimal_columns)
+                },
+            )
+            .to_pyarrow()
+            .to_pylist()[0]
+        )
+        if summary["rows"] == 0 or summary["unclocked"] or not summary["ordered"]:
+            self._refuse_forecast(
+                message="Every forecast_at must be present and strictly before every assigned_at.",
+                reason="forecast_not_pre_assignment",
+            )
+        counts = (
+            forecasts.group_by([unit, cycle, period]).agg(n=forecasts.count()).to_pyarrow()
+        ).to_pylist()
+        expected = set(expected_keys)
+        seen: set[tuple[object, int, int]] = set()
+        outside: list[tuple[object, int, int]] = []
+        repeated: list[tuple[object, int, int]] = []
+        for row in counts:
+            raw = (row[unit], row[cycle], row[period])
+            if None in raw:
+                self._refuse_forecast(
+                    message="Forecast unit, cycle and period must not be null.",
+                    reason="forecast_keys",
+                )
+            key = (raw[0], int(raw[1]), int(raw[2]))
+            if key not in expected:
+                outside.append(key)
+                continue
+            if row["n"] > 1:
+                repeated.append(key)
+            seen.add(key)
+        if outside:
+            key = min(outside)
+            self._refuse_forecast(
+                message=f"Forecast row {key!r} is outside the scheduled units and periods.",
+                key=key,
+                reason="forecast_keys",
+            )
+        if repeated:
+            key = min(repeated)
+            self._refuse_forecast(
+                message=f"Forecast key {key!r} has more than one row.",
+                key=key,
+                reason="forecast_keys",
+            )
+        if len(seen) != len(expected):
+            self._refuse_forecast(
+                message="Every scheduled unit, cycle and period needs exactly one forecast row.",
+                first_missing_key=min(expected - seen),
+                reason="forecast_keys",
+            )
+        for index, column in enumerate(decimal_columns):
+            if summary[f"nonfinite_{index}"]:
+                self._refuse_forecast(
+                    message=f"Forecast column {column!r} must be finite.",
+                    column=column,
+                    reason="nonfinite_forecast",
+                )
+        rows = forecasts.select(unit, cycle, period, *columns).to_pyarrow().to_pylist()
+        by_key = {(row[unit], int(row[cycle]), int(row[period])): row for row in rows}
+        shape = (len(units), len(cycles), periods)
+        return {
+            column: classify_forecast_values(
+                column,
+                expected_keys,
+                [by_key[key][column] for key in expected_keys],
+                shape,
+                self._refuse_forecast,
+            )
+            for column in columns
+        }
+
+    def prepare_relations(
+        self, relations: SwitchbackRelations, metrics: tuple[Metric, ...]
+    ) -> PreparedSwitchback:
+        """Check schedule, forecasts and observation keys once, before any outcome read."""
+        schedule = self.prepare_schedule_for_relations(relations)
+        forecasts = self.check_forecasts_for_relations(
+            relations, schedule, self._forecast_columns(metrics)
+        )
+        self.validate_observations_for_relations(relations, schedule)
+        return PreparedSwitchback(relations=relations, schedule=schedule, forecasts=forecasts)
+
     def pin_sources(
         self, metrics: tuple[Metric, ...] = (), *, assignment_only: bool = False
-    ) -> tuple[Any, tuple[Any, Any, Any]]:
+    ) -> tuple[Any, SwitchbackRelations]:
         """Capture only roles and requested outcomes; assignment checks omit outcomes."""
         relations = self.resolve_relations()
         unit, cycle, period, step, group = self._role_columns()
-        projected = list(relations)
-        keys = self._RELATION_KEYS
+        projected: dict[str, Any] = {}
         if assignment_only:
-            self._require_relation_columns(relations[0], (unit,), "roster")
-            self._require_relation_columns(relations[1], (unit, cycle, period, group), "schedule")
-            projected = [
-                relations[0].select(unit),
-                relations[1].select(unit, cycle, period, group),
-            ]
-            keys = self._RELATION_KEYS[:2]
+            self._require_relation_columns(relations.roster, (unit,), "roster")
+            self._require_relation_columns(
+                relations.schedule, (unit, cycle, period, group), "schedule"
+            )
+            projected = {
+                "switchback:roster": relations.roster.select(unit),
+                "switchback:schedule": relations.schedule.select(unit, cycle, period, group),
+            }
         elif metrics:
-            role_columns = ((unit,), (unit, cycle, period, group), (unit, cycle, period, step))
             fact_columns = tuple(
                 dict.fromkeys(
                     self._fact_column(fact)
@@ -966,27 +1208,57 @@ class SwitchbackWarehouseSource:
                     )
                 )
             )
-            projected = []
-            for index, (relation, roles) in enumerate(zip(relations, role_columns, strict=True)):
-                required = roles + (fact_columns if index == 2 else ())
-                field = ("roster", "schedule", "observations")[index]
-                self._require_relation_columns(relation, required, field)
-                projected.append(relation.select(*required))
-            self.validate_fact_types(metrics, relations[2])
-        try:
-            pinned = self._session.pin_sources(
-                (),
-                extra_relations=dict(zip(keys, projected, strict=True)),
+            observations = relations.observations
+            assert observations is not None
+            self._require_relation_columns(relations.roster, (unit,), "roster")
+            self._require_relation_columns(
+                relations.schedule, (unit, cycle, period, group), "schedule"
             )
+            self._require_relation_columns(
+                observations, (unit, cycle, period, step, *fact_columns), "observations"
+            )
+            self.validate_fact_types(metrics, observations)
+            projected = {
+                "switchback:roster": relations.roster.select(unit),
+                "switchback:schedule": relations.schedule.select(unit, cycle, period, group),
+                "switchback:observations": observations.select(
+                    unit, cycle, period, step, *fact_columns
+                ),
+            }
+            forecast_map = self._forecast_columns(metrics)
+            if forecast_map:
+                forecasts = relations.forecasts
+                assert forecasts is not None
+                columns = tuple(dict.fromkeys(forecast_map.values()))
+                self._require_forecast_schema(forecasts, unit, cycle, period, columns)
+                projected["switchback:forecasts"] = forecasts.select(
+                    unit, cycle, period, "forecast_at", "assigned_at", *columns
+                )
+        else:
+            observations = relations.observations
+            assert observations is not None
+            projected = {
+                "switchback:roster": relations.roster,
+                "switchback:schedule": relations.schedule,
+                "switchback:observations": observations,
+            }
+        try:
+            pinned = self._session.pin_sources((), extra_relations=projected)
         except CodedError as error:
             if error.code == "query.session.snapshot.materialization_failed":
                 refuse_switchback_live_read()
             raise
+
+        def captured(key: str) -> Any:
+            return pinned.source_sql(key) if key in projected else None
+
         try:
-            captured = tuple(pinned.source_sql(key) for key in keys)
-            if assignment_only:
-                captured += (None,)
-            return pinned, captured
+            return pinned, SwitchbackRelations(
+                roster=captured("switchback:roster"),
+                schedule=captured("switchback:schedule"),
+                observations=captured("switchback:observations"),
+                forecasts=captured("switchback:forecasts"),
+            )
         except BaseException:
             pinned.drop_materialized()
             raise

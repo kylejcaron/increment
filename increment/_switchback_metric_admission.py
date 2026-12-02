@@ -2,15 +2,166 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
-from typing import Any, NoReturn
+from collections.abc import Callable, Iterable, Sequence
+from typing import TYPE_CHECKING, Any, NoReturn, Protocol
 
 from increment._switchback_refusals import SWITCHBACK_METRIC
 from increment.errors import refuse
 
+if TYPE_CHECKING:
+    from increment._metric_specs import MetricSpec
+
+type Reject = Callable[..., NoReturn]
+
+
+class CupedMethodFields(Protocol):
+    """The CUPED fields that both declarations.Method and semantics.MethodSpec carry."""
+
+    @property
+    def name(self) -> str: ...
+
+    @property
+    def variance_reduction(self) -> str: ...
+
+    @property
+    def conversion_inference(self) -> str: ...
+
+    @property
+    def covariates(self) -> Sequence[Any] | None: ...
+
+    @property
+    def procedure(self) -> object: ...
+
 
 def refuse_switchback_metric(*, message: str, **context: object) -> NoReturn:
     refuse(SWITCHBACK_METRIC, message=message, **context)
+
+
+_WAREHOUSE_CUPED_FORM = (
+    "decision_method: {name: cuped, variance_reduction: cuped, "
+    "covariates: [{name: <column>, kind: continuous}]}"
+)
+
+
+def _warehouse_reject(*, message: str, field: str, **context: object) -> NoReturn:
+    """Reject on the warehouse route, where CUPED is declared as YAML under decision_method."""
+    if context.get("reason") != "cuped_requires_mean":
+        message = f"Declare the switchback adjustment as {_WAREHOUSE_CUPED_FORM}."
+    refuse_switchback_metric(
+        message=message,
+        field="decision_method.covariates" if field == "covariates" else field,
+        **context,
+    )
+
+
+def _is_binding(covariate: Any) -> bool:
+    """Only CupedCovariateBinding declares a property field, so its presence marks a binding."""
+    return "property" in type(covariate).model_fields
+
+
+def forecast_column_for(
+    metric_name: str,
+    metric_type: str | None,
+    method: CupedMethodFields | None,
+    reject: Reject,
+) -> str | None:
+    """Return the forecast column a CUPED method adjusts by, or None when not CUPED.
+
+    Shared by the dataframe and warehouse routes so both admit the same forecast contract.
+    ``reject`` receives the shared field name ``covariates`` and maps it to its route's key.
+    """
+    if method is None or method.variance_reduction != "cuped":
+        return None
+    if metric_type != "mean":
+        reject(
+            message=f"CUPED on this switchback requires a mean, not {metric_type!r}.",
+            metric=metric_name,
+            field="decision_method",
+            reason="cuped_requires_mean",
+        )
+    if (
+        method.name != "cuped"
+        or method.conversion_inference != "auto"
+        or method.procedure is not None
+    ):
+        reject(
+            message="Declare the switchback adjustment with Method.cuped(covariates='column').",
+            metric=metric_name,
+            field="decision_method",
+            reason="ignored_metric_option",
+        )
+    covariates = method.covariates
+    if (
+        not covariates
+        or len(covariates) != 1
+        or covariates[0].kind != "continuous"
+        or covariates[0].missing != "refuse"
+        or _is_binding(covariates[0])
+    ):
+        reject(
+            message="Declare one complete numeric forecast column for switchback CUPED.",
+            metric=metric_name,
+            field="covariates",
+            reason="invalid_forecast_declaration",
+        )
+    return covariates[0].name
+
+
+def forecast_column(spec: MetricSpec, reject: Reject) -> str | None:
+    """Dataframe route: refuse learner options on mean CUPED, then apply the shared contract."""
+    method = spec.decision_method
+    if (
+        method is not None
+        and method.variance_reduction == "cuped"
+        and spec.type == "mean"
+        and (
+            method.propensity_learner is not None
+            or method.outcome_learner is not None
+            or method.folds is not None
+        )
+    ):
+        reject(
+            message="Declare the switchback adjustment with Method.cuped(covariates='column').",
+            metric=spec.name,
+            field="decision_method",
+            reason="ignored_metric_option",
+        )
+    return forecast_column_for(spec.name, spec.type, method, reject)
+
+
+def _warehouse_forecast_columns(
+    entries: tuple[Any, ...], metrics: tuple[Any, ...], *, warehouse_forecasts: bool
+) -> dict[str, str]:
+    """Return CUPED forecast columns read from plan entries on the warehouse route.
+
+    The declaration's ``forecasts`` relation must exist exactly when a plan entry uses CUPED.
+    """
+    metric_types = {metric.name: metric.type for metric in metrics}
+    forecasts: dict[str, str] = {}
+    for entry in entries:
+        if isinstance(entry, str) or getattr(entry, "decision_method", None) is None:
+            continue
+        column = forecast_column_for(
+            entry.metric,
+            metric_types.get(entry.metric),
+            entry.decision_method,
+            _warehouse_reject,
+        )
+        if column is not None:
+            forecasts[entry.metric] = column
+    if forecasts and not warehouse_forecasts:
+        refuse_switchback_metric(
+            message="CUPED on this warehouse switchback requires a forecasts relation on the design",
+            field="design.forecasts",
+            reason="pre_assignment_forecasts_required",
+        )
+    if warehouse_forecasts and not forecasts:
+        refuse_switchback_metric(
+            message=f"a forecasts relation requires a plan entry with {_WAREHOUSE_CUPED_FORM}",
+            field="design.forecasts",
+            reason="unused_forecasts",
+        )
+    return forecasts
 
 
 def validate_switchback_metric_admission(
@@ -19,10 +170,13 @@ def validate_switchback_metric_admission(
     *,
     schedule: Any = None,
     pre_assignment_forecasts: Any = None,
-    forecast_column: Callable[[Any, Any], str | None] | None = None,
-    warehouse: bool = False,
+    warehouse_forecasts: bool | None = None,
 ) -> dict[str, str]:
-    """Reject unsupported metric, plan, and forecast declarations for switchbacks."""
+    """Reject unsupported metric, plan, and forecast declarations for switchbacks.
+
+    ``warehouse_forecasts`` is None on the dataframe route. On the warehouse route it says
+    whether the declaration carries a ``forecasts`` relation, and CUPED is read from plan entries.
+    """
     metrics = tuple(metrics)
     unsupported = [
         metric.name for metric in metrics if metric.type not in ("mean", "conversion", "ratio")
@@ -109,13 +263,13 @@ def validate_switchback_metric_admission(
             )
         column = (
             None
-            if warehouse or forecast_column is None
+            if warehouse_forecasts is not None
             else forecast_column(metric, refuse_switchback_metric)
         )
         if column is not None:
             forecasts[metric.name] = column
         unsupported_method = getattr(metric, "decision_method", None) is not None and column is None
-        if warehouse and getattr(metric, "decision_method", None) is not None:
+        if warehouse_forecasts is not None and getattr(metric, "decision_method", None) is not None:
             unsupported_method = True
         if unsupported_method or getattr(metric, "sensitivity_methods", ()):
             field = "decision_method" if unsupported_method else "sensitivity_methods"
@@ -132,7 +286,11 @@ def validate_switchback_metric_admission(
                 field="prior",
                 reason="ignored_metric_option",
             )
-    if pre_assignment_forecasts is not None and not forecasts:
+    if warehouse_forecasts is not None:
+        forecasts.update(
+            _warehouse_forecast_columns(entries, metrics, warehouse_forecasts=warehouse_forecasts)
+        )
+    elif pre_assignment_forecasts is not None and not forecasts:
         refuse_switchback_metric(
             message="A forecast frame requires a mean with Method.cuped(covariates='column').",
             field="pre_assignment_forecasts",
