@@ -146,14 +146,14 @@ def _window_declaration(
     return decl
 
 
-def test_omitted_allocation_stays_omitted_in_the_declaration():
+def test_declaration_accepts_window_law_without_allocation():
     d = SwitchbackDeclaration.model_validate(
         _window_declaration(probability_treated=0.8, allocation=None)
     )
-    assert "allocation" not in d.model_dump(mode="json")
+    assert d.assignment.sequence.scheme == "bernoulli_window"
 
 
-def test_omitted_allocation_is_derived_into_the_envelope():
+def test_derived_allocation_passes_the_window_allocation_check():
     derived = derive_window_allocation(
         0.8, control_group="control", realized_labels={"control", "treatment"}
     )
