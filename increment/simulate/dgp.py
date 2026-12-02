@@ -257,7 +257,7 @@ def _conversion_logit_shift(
         disp=False,
     )
     if not info.converged:
-        _raise("simulate.dgp.conversion_calibration_unresolved", reason="bracket")
+        _raise("simulate.dgp.conversion_calibration_unresolved", reason="convergence")
     rate, rate_err = _clipped_logistic_normal_rate(mu0 + delta, treat_sd)
     floor = p_control - control_err
     if floor <= 0.0 or abs(rate - target) + rate_err + scale > _LIFT_ACCEPTANCE * floor:

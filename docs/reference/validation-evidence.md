@@ -557,6 +557,7 @@ means the full stated campaign has not run; `none_found` records no matched refe
 | [Positivity and weight diagnostics](#positivity-and-weight-diagnostics) | `none_found` |
 | [Total, active and retention metrics](#total-active-and-retention-metrics) | `none_found` |
 | [CATE and targeting](#cate-and-targeting) | `calibration_only` |
+| [Simulator conversion calibration](#simulator-conversion-calibration) | `calibration_only` |
 
 Finite-sample binomial confidence sets distinguish their statistical construction from the
 arithmetic qualification: new rows record `scipy_special_function_error_model_conditional_v1`,
@@ -903,14 +904,13 @@ computed enclosure resolves to absolute error at most `1e-6` conditional on that
 
 **Method:** Conversion logit shift that makes the generated marginal conversion lift equal the declared `true_lift` (`increment/simulate/dgp.py::_conversion_logit_shift`, used by `simulate_raw_logs`)
 
-**Guarantee:** numerical, not statistical: the marginal rate of the clipped logistic-normal law is evaluated by adaptive quadrature at absolute and relative tolerance 1e-13, and a root is accepted only when the realized lift is within 1e-10 of the declared lift; otherwise generation refuses with `simulate.dgp.conversion_calibration_unresolved` and a `reason` of `bracket` or `representability`. Lifts at or above the clipping ceiling are refused as unattainable ([`conversion_lift_unattainable`](error-codes.md)).
+**Guarantee:** numerical, not statistical: the marginal rate of the clipped logistic-normal law is evaluated by adaptive quadrature at absolute and relative tolerance 1e-13, and a root is accepted only when the realized lift is within 1e-10 of the declared lift; otherwise generation refuses with `simulate.dgp.conversion_calibration_unresolved` and a `reason` of `integration` (quadrature did not meet tolerance), `bracket` (no sign change within the search range), `convergence` (root search did not converge) or `representability` (the realized lift misses the target). Lifts at or above the clipping ceiling are refused as unattainable ([`conversion_lift_unattainable`](error-codes.md)).
 
 **Evidence status:** `calibration_only`
 
 **Basis and evidence limits:** `tests/simulate/test_dgp.py::test_conversion_logit_shift_realizes_the_declared_marginal_lift` compares the realized lift with an independent quadrature of the clipped normal law in z-space, for covariate interactions 0.8, 8, 12 and 20 crossed with lifts -0.2, 0 and 0.2. The bracket and representability refusals are pinned in `tests/simulate/test_dgp.py`, and the bounded public-generation and runner cases in `tests/simulate/test_end_to_end.py`. These are checks of the simulator's own declared law, not certified bounds or campaign evidence.
 
 **Entry points and parity:** no matrix row (simulator truth, not an estimator)
-
 
 ## Ordinary-user journey contracts and current evidence
 
