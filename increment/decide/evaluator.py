@@ -163,10 +163,11 @@ def family_alpha_budget(plan: _DecisionPlan, family: Any, procedure: str) -> flo
 
     Benjamini-Hochberg and e-BH families spend the level their selection runs at, the
     family's ``q``. A Bonferroni family spends, in order: its registration's own
-    allocation (``q`` when asymptotic, otherwise the sum of the metric's registered cell
-    allocations); the plan's alpha for a breakout, which the eligible-cell split divides
-    per cell; the procedure's alpha for a primary or exploratory metric, and the plan's
-    alpha for a secondary one. No family falls back to a fixed level.
+    allocation (``q`` when asymptotic, otherwise the sum of the registered cell
+    allocations its members occupy); the plan's alpha for a breakout, which the
+    eligible-cell split divides per cell; the procedure's alpha for a primary or
+    exploratory metric, and the plan's alpha for a secondary one. No family falls
+    back to a fixed level.
     """
     multiplicity = family.family
     if procedure in {"bh", "e_bh"}:
@@ -181,7 +182,13 @@ def family_alpha_budget(plan: _DecisionPlan, family: Any, procedure: str) -> flo
     if registration is not None:
         if multiplicity.validity_regime == "asymptotic_sequential":
             return float(multiplicity.q)
-        return float(sum(cell.alpha for cell in registration.roster if cell.metric == metric))
+        members = {_member_coordinate(member) for member in family.members}
+        allocations = (
+            cell.alpha
+            for cell in registration.roster
+            if (cell.metric, cell.group_id, cell.estimand, tuple(cell.segment)) in members
+        )
+        return float(sum(allocations))
     if family.view == "breakout":
         return float(plan.alpha)
     if cell_procedure.role == "secondary":
@@ -194,6 +201,13 @@ def _family_registration(plan: _DecisionPlan, family: Any, metric: str) -> Any:
     if str(family.analysis_population) == "triggered":
         return getattr(inference, "triggered_registration", None)
     return getattr(inference, "registration", None)
+
+
+def _member_coordinate(member: Any) -> tuple[Any, ...]:
+    segment = ()
+    if member.dimension is not None:
+        segment = ((member.dimension, member.dimension_value),)
+    return (member.metric, member.group_id, member.estimand, segment)
 
 
 def _refuse_undeclared_budget(family: Any) -> NoReturn:

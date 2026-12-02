@@ -13,6 +13,38 @@ def test_decision_evaluator_is_a_public_package_api():
     assert callable(decide)
 
 
+def _member(
+    metric: str = "outcome",
+    group_id: str = "treatment",
+    estimand: str = "ate",
+    dimension: str | None = None,
+    dimension_value: str | None = None,
+) -> Any:
+    return SimpleNamespace(
+        metric=metric,
+        group_id=group_id,
+        estimand=estimand,
+        dimension=dimension,
+        dimension_value=dimension_value,
+    )
+
+
+def _cell(
+    alpha: float,
+    metric: str = "outcome",
+    segment: tuple = (),
+    group_id: str = "treatment",
+) -> Any:
+    return SimpleNamespace(
+        metric=metric,
+        group_id=group_id,
+        estimand="ate",
+        segment=segment,
+        alpha=alpha,
+        family=True,
+    )
+
+
 def _procedure(alpha: float, role: str = "primary", registration: object = None) -> Any:
     inference = SimpleNamespace(registration=registration, triggered_registration=None)
     return SimpleNamespace(alpha=alpha, role=role, inference=inference)
@@ -23,6 +55,7 @@ def _family(
     view: str = "asof",
     q: float | None = None,
     regime: str = "finite_sample",
+    members: tuple[Any, ...] | None = None,
 ) -> Any:
     multiplicity = SimpleNamespace(q=q, validity_regime=regime)
     return SimpleNamespace(
@@ -31,7 +64,7 @@ def _family(
         analysis_population="all",
         procedure=procedure,
         family=multiplicity,
-        members=[SimpleNamespace(metric="outcome")],
+        members=members if members is not None else (_member(),),
     )
 
 
@@ -63,18 +96,30 @@ def test_benjamini_hochberg_budget_is_the_family_q():
     assert family_alpha_budget(plan, family, "bh") == pytest.approx(0.13)
 
 
-def test_finite_sample_registered_budget_sums_the_metrics_cell_allocations():
-    registration = SimpleNamespace(
-        roster=(
-            SimpleNamespace(metric="outcome", alpha=0.01),
-            SimpleNamespace(metric="outcome", alpha=0.02),
-            SimpleNamespace(metric="other", alpha=0.50),
-        ),
-        q=0.99,
+def test_finite_sample_registered_budget_sums_only_the_members_cell_allocations():
+    roster = (
+        _cell(0.01),
+        _cell(0.02, group_id="control"),
+        _cell(0.50, metric="other"),
     )
+    registration = SimpleNamespace(roster=roster, q=0.99)
     plan = _plan(0.20, _procedure(0.05, registration=registration))
     family = _family("bonferroni", q=0.99, regime="finite_sample")
-    assert family_alpha_budget(plan, family, "bonferroni") == pytest.approx(0.03)
+    assert family_alpha_budget(plan, family, "bonferroni") == pytest.approx(0.01)
+
+
+def test_registered_breakout_budget_excludes_a_whole_window_cell_it_does_not_test():
+    north = _member(dimension="region", dimension_value="north")
+    south = _member(dimension="region", dimension_value="south")
+    roster = (
+        _cell(0.05),
+        _cell(0.025, segment=(("region", "north"),)),
+        _cell(0.025, segment=(("region", "south"),)),
+    )
+    registration = SimpleNamespace(roster=roster, q=0.99)
+    plan = _plan(0.20, _procedure(0.05, registration=registration))
+    family = _family("bonferroni", view="breakout", q=0.99, members=(north, south))
+    assert family_alpha_budget(plan, family, "bonferroni") == pytest.approx(0.05)
 
 
 def test_asymptotic_registered_budget_is_the_registered_q():
