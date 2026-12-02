@@ -36,7 +36,11 @@ SEGMENT_CONTRAST_REFERENCE_FIXED_HORIZON = RefusalSpec(
     "breakout.segment_contrast_reference_fixed_horizon",
     InvalidRequestError,
     lambda *, dimension_value, dof, inference, reference_kind, reference_df, planning=False: (
-        f"{'segment_pairwise' if planning else 'segment_contrast'}: dimension_value={dimension_value!r} has "
+        "Planning a segment comparison: conversion_inference='finite_sample' gives a segment "
+        "contrast no Normal variance to compare at any size; plan with the default "
+        "conversion_inference='auto' and a design whose segment cells are dense"
+        if planning
+        else f"segment_contrast: dimension_value={dimension_value!r} has "
         f"dof={dof!r}, inference={inference!r}, "
         f"reference_kind={reference_kind!r}, reference_df={reference_df!r}; "
         + (
@@ -46,14 +50,9 @@ SEGMENT_CONTRAST_REFERENCE_FIXED_HORIZON = RefusalSpec(
             "default conversion_inference='auto' and can be contrasted; this one "
             "took the finite-sample route (sparse counts, or "
             "conversion_inference='finite_sample'). "
-            + (
-                "Plan with the default conversion_inference='auto' and a design "
-                "whose segment cells are dense before calling the segment_pairwise solvers."
-                if planning
-                else "Re-run run_breakout with a fixed-horizon Normal-reference method "
-                "(for example, CUPED with valid covariate moments) before calling "
-                "segment_contrast."
-            )
+            "Re-run run_breakout with a fixed-horizon Normal-reference method "
+            "(for example, CUPED with valid covariate moments) before calling "
+            "segment_contrast."
             if reference_kind == "binomial"
             else "a sequential width is a boundary crossing, not a critical value "
             "times a standard error, so no variance can be recovered from it. "

@@ -104,16 +104,15 @@ _PAIRWISE_REFUSALS = refusals(
         "power.segment_pairwise_minimum": "segment_pairwise_minimum_detectable_effect does not support a shifted null (null_lift={null_lift}): the underlying formula has no theta0 term, so a nonzero null is not well-defined here",
         "power.segment_pairwise_achieved_n_per_arm_too_small": _PAIRWISE_N_PER_ARM_TOO_SMALL,
         "power.segment_pairwise_reference_floor": (
-            "segment_pairwise: the {segment} segment's {arm} cell holds {cell} units, below the "
-            "structural floor of {floor} (two dense_min_count values at the allocated tail "
-            "{tail}); the asymptotic reference needs both a success minimum and a failure "
-            "minimum in every segment-by-arm cell, so this budget has no count realization "
-            "for the contrast; increase n_per_arm or the smaller segment's share"
+            "segment comparison planning: the {segment} segment's {arm} group holds {cell} units, "
+            "below the {floor} needed for each segment-by-arm group to show enough successes and "
+            "non-successes at the planned error tail {tail}; increase n_per_arm or the smaller "
+            "segment's share"
         ),
         "power.segment_pairwise_reference_degenerate": (
-            "segment_pairwise: segment {segment}'s treatment rate is {rate}, exactly one, so "
-            "every realization in that arm is a success and no realization supplies the "
-            "asymptotic reference at any size; use a lift that keeps the rate below one"
+            "segment comparison planning: segment {segment}'s treatment rate is {rate}, so every "
+            "treated unit converts and there is no non-conversion to compare; use a lift that "
+            "keeps the rate below one"
         ),
     },
 )
@@ -479,7 +478,11 @@ def _refuse_segment_rates_above_one(
                 procedure, baseline, rate, role="alternative", relative_lift=lift
             )
         if rate == 1.0 and _pairwise_count_routed(procedure):
-            _raise("power.segment_pairwise_reference_degenerate", segment=segment, rate=rate)
+            _raise(
+                "power.segment_pairwise_reference_degenerate",
+                segment=segment,
+                rate=float(rate),
+            )
 
 
 def segment_pairwise_required_sample_size(
