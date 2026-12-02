@@ -980,9 +980,20 @@ def test_conversion_logit_shift_realizes_the_declared_marginal_lift(interaction,
     assert abs(treated / control - 1.0 - lift) <= 1e-10
 
 
-def test_conversion_logit_shift_refuses_an_unresolvable_bracket():
+@pytest.mark.parametrize("lift", [-0.8, -0.99])
+def test_conversion_logit_shift_realizes_lift_beyond_the_old_search_bracket(lift):
+    p0, het_sd, interaction = 0.15, 0.5, 20.0
+    shift = _conversion_logit_shift(lift, p0, het_sd, interaction**2)
+    mu0 = math.log(p0 / (1.0 - p0))
+    control = _zspace_clipped_rate(mu0, het_sd)
+    treated = _zspace_clipped_rate(mu0 + shift, math.hypot(het_sd, interaction))
+    assert abs(treated / control - 1.0 - lift) <= 1e-10
+
+
+def test_conversion_logit_shift_refuses_a_target_below_the_clip_floor():
+    # The treated logit is clipped at +-35, so no shift takes the rate below expit(-35).
     with pytest.raises(InvalidRequestError) as exc_info:
-        _conversion_logit_shift(-0.99, 0.15, 0.5, 20.0**2)
+        _conversion_logit_shift(-0.5, 1e-20, 0.5, 400.0)
     assert exc_info.value.code == "simulate.dgp.conversion_calibration_unresolved"
     assert exc_info.value.context["reason"] == "bracket"
 

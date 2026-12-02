@@ -264,9 +264,9 @@ def test_conversion_calibration_refusal_is_counted_as_failed_by_the_runner():
     scenario = Scenario(
         n_units=500,
         n_days=7,
-        true_lift={"conversion": -0.99},
+        true_lift={"conversion": 0.2},
         covariate_sd=1.0,
-        covariate_interaction=20.0,
+        covariate_interaction=1e200,
         seed=5,
     )
     result = run_end_to_end(scenario, replications=2)
@@ -280,16 +280,20 @@ def test_conversion_calibration_refusal_is_counted_as_failed_by_the_runner():
     assert result.bias["conversion"] is None
 
 
-@pytest.mark.parametrize("lift", [-0.2, 0.2])
-def test_conversion_calibration_generates_log_at_large_covariate_interaction(lift):
-    """Public log generation succeeds at a covariate interaction that the former
-    calibration missed, in both lift directions."""
+@pytest.mark.parametrize(
+    ("covariate_interaction", "lift"), [(12.0, -0.2), (12.0, 0.2), (20.0, -0.8)]
+)
+def test_conversion_calibration_generates_log_at_large_covariate_interaction(
+    covariate_interaction, lift
+):
+    """Public log generation succeeds at covariate interactions the former
+    calibration missed, including a lift below the old shift bracket."""
     scenario = Scenario(
         n_units=2000,
         n_days=7,
         true_lift={"conversion": lift},
         covariate_sd=1.0,
-        covariate_interaction=12.0,
+        covariate_interaction=covariate_interaction,
         seed=3,
     )
     table = simulate_raw_logs(scenario)
