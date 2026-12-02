@@ -327,6 +327,48 @@ def test_aipw_nonzero_outcome_model_is_origin_invariant(origin):
     assert aipw.abs_se == pytest.approx(float(np.sqrt(119 / 1728)), rel=1e-12)
 
 
+class _ArmLevelOutcome:
+    """Outcome model whose prediction sits near 2**52 and depends on the arm
+    it was fit on. Its level is an integer read from the fitted training
+    response, so each arm's mean(m) differs while every prediction stays
+    representable; an unanchored float sum of such values rounds away the
+    contrast."""
+
+    def __init__(self, origin: float):
+        self.origin = origin
+        self.level = 0.0
+
+    def fit(self, X, y):
+        self.level = float(np.round(np.mean(y - self.origin)))
+
+    def predict(self, X):
+        return self.origin + 2.0**52 + self.level + X[:, 0]
+
+
+@pytest.mark.parametrize("origin", [0.0, 2.0**50])
+def test_aipw_large_arm_level_outcome_model_keeps_exact_contrast(origin):
+    src = _two_arm_witness(origin)
+
+    def stub():
+        return _PropensityByZ()
+
+    (aipw,) = estimate_ate(
+        src,
+        _DESIGN,
+        methods=[
+            Method(
+                name="aipw",
+                propensity_learner=stub,
+                outcome_learner=lambda: _ArmLevelOutcome(origin),
+            )
+        ],
+    ).results
+    # Exact rational arithmetic on the represented predictions gives the
+    # treated-minus-control contrast 1/2. Before anchoring mean(m) in float,
+    # the sign came out wrong at both origins.
+    assert aipw.abs_diff == pytest.approx(0.5, rel=1e-12)
+
+
 def test_control_absent_raises_and_lists_available_groups():
     def stub():
         return StubLearner([0.5, 0.5, 0.8, 0.5, 0.5, 0.2])
