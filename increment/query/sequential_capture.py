@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import datetime as dt
+import json
 from typing import TYPE_CHECKING
 
 from increment._analysis_config import effective_methods
+from increment._canonical import canonical_json_bytes
 from increment._window import resolve_window_days
 from increment.semantics.sequential import BINARY_METRIC_TYPES, RATIO_LAWS
 from increment.sequential_source import sequential_definition_id
@@ -175,6 +177,17 @@ def validate_relational_capture(
     return registration, definitions
 
 
+def _instant_proof(value: dt.datetime) -> str:
+    """The one canonical UTC text that identifies an exposure instant in a proof.
+
+    A naive instant is the UTC wall time the source stored, so it names the same moment as its
+    aware UTC counterpart on every producer route.
+    """
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=dt.UTC)
+    return json.loads(canonical_json_bytes(value))
+
+
 def capture_relations(  # noqa: PLR0913
     source,
     relation_for,
@@ -222,7 +235,8 @@ def capture_relations(  # noqa: PLR0913
     columns = {
         "unit_id": cohort.unit_id.cast("string"),
         "group_id": cohort.group_id.cast("string"),
-        "reveal_order": cohort.first_exposure_ts.cast("string"),
+        "reveal_order": cohort.first_exposure_ts.truncate("us"),
+        "reveal_exact": cohort.first_exposure_ts.truncate("us") == cohort.first_exposure_ts,
     }
     horizon = None
     cursor = None if previous is None else previous.reveal_cursor
@@ -273,6 +287,12 @@ def capture_relations(  # noqa: PLR0913
     def records():
         position = 0
         for batch in batches(joint.order_by("reveal_order", "unit_id")):
+            if any(flag is not True for flag in batch.column("reveal_exact").to_pylist()):
+                sequential_refuse(
+                    "source.invalid",
+                    "exposure instants must be exact to the microsecond; a sub-microsecond "
+                    "or null instant cannot be proved without rounding it",
+                )
             for row in batch.to_pylist():
                 if horizon is not None and position >= retained and row["final_day"] <= horizon:
                     sequential_refuse(
@@ -284,7 +304,10 @@ def capture_relations(  # noqa: PLR0913
                 yield {
                     "unit_id": row["unit_id"],
                     "group_id": row["group_id"],
-                    "source_identity": {anchor: row["reveal_order"], "source_recipe": recipe_id},
+                    "source_identity": {
+                        anchor: _instant_proof(row["reveal_order"]),
+                        "source_recipe": recipe_id,
+                    },
                     "values": values(row),
                 }
 

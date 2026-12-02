@@ -2146,10 +2146,39 @@ def test_registered_native_and_artifact_capture_share_source_identity():
         assert_support(
             "experiment_window_compatibility", "window_artifact_supported", artifact_snapshot
         )
-        # prefix_id/records order depends on accumulation order; identity and state do not.
+        # Native (naive UTC) and artifact (aware UTC) producers must emit identical record
+        # proofs for the same source, and each must continue the other's checkpoint.
         assert native_snapshot.registration == artifact_snapshot.registration
         assert native_snapshot.states == artifact_snapshot.states
         assert len(native_snapshot.records) == len(artifact_snapshot.records)
+        assert [p.digest for p in native_snapshot.records] == [
+            p.digest for p in artifact_snapshot.records
+        ]
+        later = as_of + timedelta(days=1)
+        continued = capture_sequential(
+            adopted_experiment,
+            adopted_resolver,
+            finalized=True,
+            as_of=later,
+            previous=native_snapshot,
+        )
+        native_next = capture_sequential(
+            native_experiment,
+            native_resolver,
+            finalized=True,
+            as_of=later,
+            previous=native_snapshot,
+        )
+        assert [p.digest for p in continued.records] == [p.digest for p in native_next.records]
+        assert continued.states == native_next.states
+        recaptured = capture_sequential(
+            adopted_experiment,
+            adopted_resolver,
+            finalized=True,
+            as_of=later,
+            previous=native_snapshot,
+        )
+        assert recaptured == continued
 
         raw = {"definitions": defs.model_dump(include={"dialect"}), "on_mixed_assignment": "error"}
         legacy = bind_automatic_sequential_plan(
@@ -2160,6 +2189,103 @@ def test_registered_native_and_artifact_capture_share_source_identity():
         assert refused.value.code == "sequential.source.invalid"
     finally:
         connection.disconnect()
+
+
+def _exact_second_definitions():
+    from increment.semantics.models import AnalysisPlan, Definitions, InferenceSpec
+    from tests.parity_harness import dataset as ds
+
+    plan = AnalysisPlan(primary="purchase_rate", inference=InferenceSpec(kind="always_valid"))
+    definition = ds.multiplicity_definitions_dict(plan=plan)
+    definition["metrics"] = [m for m in definition["metrics"] if m["name"] == "purchase_rate"]
+    allocation = {"control": 0.5, "treatment_a": 0.5}
+    definition["experiments"][0].update(start="2025-01-01", end="2025-01-10", allocation=allocation)
+    return Definitions.model_validate(definition), allocation
+
+
+def _exact_second_rows(mutate=None):
+    """Two arms of exact-second exposures; the first enrollment is 2025-01-01 00:00:00 naive."""
+    import datetime as dt
+
+    from tests.parity_harness import dataset as ds
+
+    start = dt.datetime(2025, 1, 1, 0, 0, 0)
+    rows = []
+    for i in range(32):
+        when = start + dt.timedelta(hours=i)
+        arm = ("control", "treatment_a")[i % 2]
+        rows.append(ds._row(f"u{i:03d}", when, "exposure", group_id=arm, experiment_id="exp"))
+        if i % 8 in (1, 2, 6, 7):
+            rows.append(ds._row(f"u{i:03d}", when + dt.timedelta(hours=1), "purchase", revenue=1.0))
+    pad = dt.datetime(2025, 1, 3, 12)
+    rows.append(ds._row("bg", pad, "purchase", revenue=0.0))
+    rows.append(ds._row("bg", pad, "session_end", sess=0))
+    if mutate is not None:
+        mutate(rows)
+    return rows
+
+
+def _bind_exact_second(connection, defs, allocation):
+    from increment.plan import bind_automatic_sequential_plan
+    from increment.semantics.design import Randomized
+    from increment.sequential_source import native_observation_mapping
+    from tests.analysis_factory import make_binding
+
+    experiment = defs.experiment("exp")
+    metrics = [m for m in defs.metrics if m.name in experiment.metric_names]
+    design = Randomized(control_group="control", allocation=allocation)
+    mapping = native_observation_mapping(defs, experiment, on_mixed_assignment="error")
+    bound = bind_automatic_sequential_plan(
+        experiment.plan, metrics, design=design, source_id="exp", source_mapping=mapping
+    )
+    return make_binding(connection, defs, experiment="exp", plan=bound)
+
+
+def _change_actual_instant(rows):
+    import datetime as dt
+
+    rows[0]["event_at"] = rows[0]["event_at"] + dt.timedelta(hours=5)
+
+
+def _flip_assignment(rows):
+    rows[0]["group_id"] = "treatment_a"
+
+
+def _drop_an_outcome(rows):
+    rows[:] = [r for r in rows if not (r["user_id"] == "u001" and r["event"] == "purchase")]
+
+
+def _swap_reveal_order(rows):
+    rows[0]["event_at"], rows[1]["event_at"] = rows[1]["event_at"], rows[0]["event_at"]
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize(
+    "mutate",
+    [_change_actual_instant, _flip_assignment, _drop_an_outcome, _swap_reveal_order],
+    ids=["instant", "assignment", "outcome", "unit-order"],
+)
+def test_exact_second_native_checkpoint_refuses_a_genuinely_changed_source(mutate):
+    from increment.errors import CodedError
+    from tests.parity_harness import dataset as ds
+
+    defs, allocation = _exact_second_definitions()
+    connection = ds.duckdb_connection(_exact_second_rows())
+    try:
+        experiment, resolver = _bind_exact_second(connection, defs, allocation)
+        prefix = capture_sequential(experiment, resolver, finalized=True, as_of=date(2025, 1, 2))
+    finally:
+        connection.disconnect()
+    changed = ds.duckdb_connection(_exact_second_rows(mutate=mutate))
+    try:
+        experiment, resolver = _bind_exact_second(changed, defs, allocation)
+        with pytest.raises(CodedError) as refused:
+            capture_sequential(
+                experiment, resolver, finalized=True, as_of=date(2025, 1, 3), previous=prefix
+            )
+        assert refused.value.code == "sequential.continuation.rewrite"
+    finally:
+        changed.disconnect()
 
 
 @pytest.mark.integration

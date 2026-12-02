@@ -1572,7 +1572,7 @@ path = "increment.query.sequential_capture"
 layer = "artifacts"
 depends_on = [
   "increment.query.artifact_publish", "increment.sequential_state",
-  "increment._analysis_config", "increment._window", "increment.semantics",
+  "increment._analysis_config", "increment._canonical", "increment._window", "increment.semantics",
   "increment.sequential_source",
 ]
 

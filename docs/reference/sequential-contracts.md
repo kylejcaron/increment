@@ -94,8 +94,14 @@ design, `MetricSpec` transformations and required `source_mapping` before
 constructing the source. A panel mapping is
 `{"unit": "user_id", "group": "variant", "uptake": None, "date": "ds", "exposure_date": "enrolled_on"}`.
 Summary frames also require an `exposure_date` role. Uptake must name its
-resolved column. Reveal order is ascending exposure date, then canonical
-string unit ID; null exposure follows `on_unassigned`.
+resolved column. Reveal order is ascending exposure instant, then canonical string unit ID;
+null exposure follows `on_unassigned`, which refuses or excludes the unit before capture. Each
+exposure instant is proved as one UTC text with microseconds, such as
+`2025-01-01T00:00:00.000000Z`. A naive source timestamp is read as UTC, so naive and aware
+forms of the same instant prove identically. An instant with sub-microsecond precision cannot be
+proved without rounding, so capture refuses it with `sequential.source.invalid`. A checkpoint
+whose stored proofs use the earlier naive text refuses continuation with
+`sequential.continuation.rewrite`; start a new registered process rather than rewriting it.
 
 Native registrations bind the full exposure, fact, dimension, timestamp,
 entity and experiment recipes. Artifacts retain the same digest in saved
