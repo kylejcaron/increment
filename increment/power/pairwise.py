@@ -66,6 +66,7 @@ from increment.power.core import (
     _distance_from_null,
     _is_bounded_metric,
     _refuse_cuped_linear_planning,
+    _refuse_non_integer_n_per_arm,
     _refuse_rate_above_one,
     _runtime_count_routed,
     _smallest_admissible_size,
@@ -109,7 +110,6 @@ _PAIRWISE_REFUSALS = refusals(
         "power.segment_pairwise_achieved": "segment_pairwise_achieved_power does not support a shifted null (null_lift={null_lift}): the underlying formula has no theta0 term, so a nonzero null is not well-defined here",
         "power.segment_pairwise_minimum": "segment_pairwise_minimum_detectable_effect does not support a shifted null (null_lift={null_lift}): the underlying formula has no theta0 term, so a nonzero null is not well-defined here",
         "power.segment_pairwise_achieved_n_per_arm_too_small": _PAIRWISE_N_PER_ARM_TOO_SMALL,
-        "power.segment_pairwise_n_per_arm_int": "segment comparison planning: n_per_arm must be an integer (got {n_per_arm!r})",
         "power.segment_pairwise_reference_floor": (
             "segment comparison planning: the {segment} segment's {arm} group holds {cell} units, "
             "below the {floor} needed for each segment-by-arm group to show enough successes and "
@@ -129,7 +129,7 @@ _raise = raiser(_PAIRWISE_REFUSALS)
 def _per_arm_count(n_per_arm: object) -> int:
     count = _as_count(n_per_arm)
     if count is None:
-        _raise("power.segment_pairwise_n_per_arm_int", n_per_arm=n_per_arm)
+        _refuse_non_integer_n_per_arm(n_per_arm)
     return count
 
 
@@ -744,7 +744,7 @@ def segment_pairwise_achieved_power(
         Coded refusals for structural admission: ``power.segment_pairwise_reference_floor``
         (a segment-by-arm cell below the floor), ``power.segment_pairwise_reference_degenerate``
         (a treatment rate of exactly one), a non-integer ``n_per_arm`` with
-        ``power.segment_pairwise_n_per_arm_int``; a variance that underflows to zero refuses with
+        ``power.core.n_per_arm_int``; a variance that underflows to zero refuses with
         ``power.segment_pairwise_variance_underflow``; a forced finite-sample plan refuses with
         ``breakout.segment_contrast_reference_fixed_horizon``.
     """
@@ -825,7 +825,7 @@ def segment_pairwise_minimum_detectable_effect(
     InvalidRequestError
         Coded refusals for structural admission: ``power.segment_pairwise_reference_floor``
         (a segment-by-arm cell below the floor), a non-integer ``n_per_arm`` with
-        ``power.segment_pairwise_n_per_arm_int``, a variance that underflows to zero
+        ``power.core.n_per_arm_int``, a variance that underflows to zero
         (``power.segment_pairwise_variance_underflow``), and a forced finite-sample plan
         (``breakout.segment_contrast_reference_fixed_horizon``).
     """

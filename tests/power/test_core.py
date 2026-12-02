@@ -2303,12 +2303,10 @@ class TestSegmentPairwise:
         assert exc_info.value.context["q_a"] == 0.05
 
     def test_imbalanced_allocation_tiny_share_still_raises(self):
-        """The tiny-share guard must be allocation-aware, not a flat
-        n_total_seg >= 4 threshold. At allocation=0.8, n_per_arm=16 gives
-        n_total=20 (n_t=16, n_c=4); q=0.3 implies a 6-unit segment share,
-        clearing the OLD flat ">= 4" threshold - but the smaller (control)
-        arm's true floor is 2 / min(0.8, 0.2) = 10 units, so this must
-        still raise rather than silently fabricating control units."""
+        """The control arm holds 4 units. With weights 0.3 and 0.3 for segments A and B
+        and 0.4 for the remainder, Jefferson apportionment gives segment A one unit there,
+        so a segment-by-arm cell falls below two units. This must raise rather than
+        silently fabricating control units."""
         b = Baseline(mean=1.0, var=1.0)
         procedure = make_procedure()
         d = PowerDesign(allocation=0.8)
@@ -2368,8 +2366,8 @@ class TestSegmentPairwise:
         """The allocation-aware guard is documented on
         segment_pairwise_minimum_detectable_effect's Raises section too -
         this pins that it's reachable through that solver too, not just
-        achieved_power. n_per_arm=3 at allocation=0.5, q_a=q_b=0.5:
-        n_total=6, n_total_seg=3 < the 4-unit floor."""
+        achieved_power. n_per_arm=3 at allocation=0.5, q_a=q_b=0.5 splits the arm's three
+        units 2 and 1, so one segment holds a single unit in each arm."""
         b = Baseline(mean=1.0, var=1.0)
         procedure = make_procedure()
         d = PowerDesign(allocation=0.5)
@@ -2399,10 +2397,10 @@ class TestSegmentPairwise:
         )
 
     def test_tiny_share_guard_boundary_passes_at_exact_threshold(self):
-        """n_per_arm=4 at allocation=0.5, q_a=q_b=0.5: n_total=8,
-        n_total_seg=4 - exactly at the 2/min_alloc=4 floor. The guard is
-        strict `<`, so this must return normally, not raise; pins that
-        the fix is not an off-by-one that over-rejects the boundary."""
+        """n_per_arm=4 at allocation=0.5, q_a=q_b=0.5 splits the four units 2 and 2,
+        so each segment holds two units per arm, exactly the floor. This boundary must
+        return normally, not raise; pins that the guard is not an off-by-one that
+        over-rejects it."""
         b = Baseline(mean=1.0, var=1.0)
         procedure = make_procedure()
         d = PowerDesign(allocation=0.5)
@@ -5046,10 +5044,10 @@ class TestCodedRefusals:
         procedure = make_procedure(alpha=0.05)
         with pytest.raises(InvalidRequestError) as achieved_info:
             segment_pairwise_achieved_power(40.0, 0.01, 0.0, 0.5, 0.5, b, procedure)  # ty: ignore[invalid-argument-type]
-        assert achieved_info.value.code == "power.segment_pairwise_n_per_arm_int"
+        assert achieved_info.value.code == "power.core.n_per_arm_int"
         with pytest.raises(InvalidRequestError) as mde_info:
             segment_pairwise_minimum_detectable_effect(40.0, 0.5, 0.5, b, procedure)  # ty: ignore[invalid-argument-type]
-        assert mde_info.value.code == "power.segment_pairwise_n_per_arm_int"
+        assert mde_info.value.code == "power.core.n_per_arm_int"
 
     def test_joint_q_inputs_must_be_one_dimensional(self):
         with pytest.raises(InvalidRequestError) as exc_info:
