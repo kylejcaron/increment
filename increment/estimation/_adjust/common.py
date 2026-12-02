@@ -1343,6 +1343,36 @@ def _refuse_near_zero_adjustment_denominator(
         )
 
 
+def _centered_weighted_mean(weight: np.ndarray, r: np.ndarray) -> tuple[float, float]:
+    """Anchor and shift with sum(w r) / W = anchor + shift.
+
+    The anchor is r at the first row carrying weight, so each deviation
+    r - anchor is exact within its binade and the shift sums only small
+    deviations. Differences of two arms' means then never cancel the
+    magnitude of the outcome itself.
+    """
+    support = np.flatnonzero(weight)
+    if support.size == 0:
+        return 0.0, 0.0
+    anchor = float(r[support[0]])
+    big_w = float(weight.sum())
+    shift = float(np.sum(weight[support] * (r[support] - anchor))) / big_w
+    return anchor, shift
+
+
+def _contrast_from_parts(
+    parts1: tuple[float, ...], parts0: tuple[float, ...]
+) -> tuple[float, float]:
+    """Contrast mu1 - mu0 and control mean mu0, each the exact sum of its parts.
+
+    The parts share the outcome's origin; an exact sum keeps a small contrast
+    from being rounded away against that origin.
+    """
+    mu0 = math.fsum(parts0)
+    tau = math.fsum((*parts1, *(-p for p in parts0)))
+    return tau, mu0
+
+
 def _centered_totals(
     values: np.ndarray, index: np.ndarray | None, length: int | None
 ) -> tuple[list[int], Fraction]:

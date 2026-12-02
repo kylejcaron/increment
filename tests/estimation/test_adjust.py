@@ -220,6 +220,73 @@ def test_iptw_hand_computed_hajek_point_and_se():
     assert est.population is None
 
 
+class _ZeroOutcome:
+    """Outcome learner predicting zero everywhere: AIPW's correction alone."""
+
+    def fit(self, X, y):
+        pass
+
+    def predict(self, X):
+        return np.zeros(X.shape[0])
+
+
+class _PropensityByZ:
+    """Propensity read off the covariate: 1/4 at z=0 and 3/4 at z=1. It
+    predicts from the rows it is handed, so every cross-fitted fold gets its
+    own length."""
+
+    def fit(self, X, d):
+        pass
+
+    def predict(self, X):
+        return np.where(X[:, 0] == 0.0, 0.25, 0.75)
+
+
+def _two_arm_witness(origin: float):
+    """Twenty-four copies of an eight-unit design whose exact arm means at
+    origin zero are 11 and 23/2. The origin shifts every outcome and never
+    the contrast, so the additive effect stays 1/2 at every origin."""
+    control = [(0.0, 8.0), (0.0, 9.0), (0.0, 10.0), (1.0, 13.0)]
+    treated = [(0.0, 10.0), (1.0, 12.0), (1.0, 13.0), (1.0, 14.0)]
+    units, variant, x, y = [], [], [], []
+    for _ in range(24):
+        for group, pts in (("C", control), ("T", treated)):
+            for xi, yi in pts:
+                units.append(f"u{len(units)}")
+                variant.append(group)
+                x.append(xi)
+                y.append(origin + yi)
+    tbl = pa.table({"user_id": units, "variant": variant, "revenue": y, "z": x})
+    src = from_unit_summary(
+        tbl, unit="user_id", group="variant", control="C", metrics={"revenue": "mean"}
+    )
+    return src
+
+
+# Eight-unit influence variances are 79/36; 24 copies divide them by 24.
+_WITNESS_SE = float(np.sqrt(79 / 864))
+
+
+@pytest.mark.parametrize("origin", [0.0, 2.0**50])
+def test_iptw_and_zero_model_aipw_are_origin_invariant(origin):
+    src = _two_arm_witness(origin)
+
+    def stub():
+        return _PropensityByZ()
+
+    (iptw,) = estimate_ate(
+        src, _DESIGN, methods=[Method(name="iptw", propensity_learner=stub)]
+    ).results
+    (aipw,) = estimate_ate(
+        src,
+        _DESIGN,
+        methods=[Method(name="aipw", propensity_learner=stub, outcome_learner=_ZeroOutcome)],
+    ).results
+    for est in (iptw, aipw):
+        assert est.abs_diff == pytest.approx(0.5, rel=1e-12)
+        assert est.abs_se == pytest.approx(_WITNESS_SE, rel=1e-12)
+
+
 def test_control_absent_raises_and_lists_available_groups():
     def stub():
         return StubLearner([0.5, 0.5, 0.8, 0.5, 0.5, 0.2])
