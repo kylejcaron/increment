@@ -2614,6 +2614,7 @@ class TestJointQPower:
         noncentrality far beyond any representable power gap: power is one."""
         assert joint_q_power_fixed([-1e308, 1e308], [1.0, 1.0]) == 1.0
         assert joint_q_power_fixed([0.0, 1e200], [1e-300, 1e-300]) == 1.0
+        assert joint_q_power_fixed([0.0, 3e154], [1.0, 1.0]) == 1.0
 
     def test_random_effects_equal_variance_is_exact(self):
         """Equal-variance case: Q ~ (1 + tau_b^2/v) * chi2(K-1) exactly.

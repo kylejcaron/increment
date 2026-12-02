@@ -4867,7 +4867,8 @@ def _fixed_q_noncentrality(theta: np.ndarray, var: np.ndarray) -> float:
         z = (d - centre) / s
         if not (np.isfinite(d).all() and np.isfinite(z).all()):
             return math.inf
-        return float(math.hypot(*z) ** 2)
+        h = math.hypot(*z)
+        return h * h
 
 
 def joint_q_power_fixed(
