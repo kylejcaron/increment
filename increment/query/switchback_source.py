@@ -1045,9 +1045,10 @@ class SwitchbackWarehouseSource:
     ) -> dict[str, np.ndarray | MissingForecast]:
         """Check forecast timing and keys in SQL, then freeze each column in schedule order."""
         columns = tuple(dict.fromkeys(forecast_columns.values()))
-        if relations.forecasts is None or not columns:
+        if not columns:
             return {}
         forecasts = relations.forecasts
+        assert forecasts is not None
         unit, cycle, period, _step, _group = self._role_columns()
         (
             units,
