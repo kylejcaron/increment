@@ -1192,6 +1192,18 @@ def test_corpus_refuses_a_run_that_differs_from_the_recorded_manifest(saved):
 
 
 @pytest.mark.integration
+def test_program_change_over_a_recorded_run_refuses_before_checking_arms(saved):
+    """The recovery order the guide gives: remove the run first, then fix the arms."""
+    archive = ExperimentArchive.create(saved.root / "single.json")
+    _add_program(archive, treatment="fast")
+    _register(archive, "west", control="legacy")
+    archive.add_run(saved.store, saved.runs["west-arms"])
+    with pytest.raises(InvalidRequestError) as excinfo:
+        _add_program(archive, treatment="legacy", replace=True)
+    assert _code(excinfo) == "portfolio.archive.duplicate_entry"
+
+
+@pytest.mark.integration
 def test_unusable_selection_refuses_before_reading_runs(saved):
     archive = _with_runs(saved)
     shutil.rmtree(saved.root / "runs")
