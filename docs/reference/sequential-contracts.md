@@ -481,8 +481,11 @@ that coupling. Ratio laws retain the `-2 Cov(N,D)` cross term, and adjusted
 ratios also retain shared-covariate covariance.
 
 Retained state, coefficients, anchors, gradients, quadratic coefficients and
-`K_N` are exact. The boundary and nuisance-plug-in linearization are asymptotic;
-under the contract, the linearization error is lower order than boundary width
+`K_N` are exact. The boundary and nuisance-plug-in linearization are asymptotic.
+Under the contract the fitted slope converges almost surely, the covariate
+imbalance is of order `sqrt(log log n / n)`, and at fixed tuning the boundary
+width is of order `sqrt(log n / n)`. Every linearization remainder is smaller than
+the imbalance order, so it is negligible against the width
 ([Lindon, Ham, Tingley and Bojinov 2022](https://arxiv.org/abs/2210.08589);
 [Schmit and Miller 2022](https://svenschmit.com/assets/pdf/code_2022_ci.pdf)).
 No snapshot version change or migration of existing `scalar_mean` state was
