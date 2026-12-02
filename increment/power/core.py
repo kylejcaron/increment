@@ -690,16 +690,17 @@ class Baseline(CodedModel, BaseModel):
         Only changes ``effective_var`` on the input side, so it feeds
         every solver's ``se2`` the same way regardless of inference axis.
 
-        The ``(1 - icc)`` mapping is measured, not asserted: cross-checked
-        against ``absorb_one_way`` on simulated one-way-factor data at
-        ICC 0.04-0.80, the predicted SE cut ``1 - sqrt(1 - icc)`` tracks
-        the measured ``AbsorptionResult.se_reduction`` within about a
-        percentage point (see ``tests/power/test_absorption_knob.py``).
-        At ``icc=0`` this returns ``effective_var == var`` exactly:
-        ``absorb_one_way`` measures an apparent ~0.5-1% SE cut even at
-        true ICC 0, but that is a finite-K sandwich-vs-naive-SE artifact,
-        not real variance reduction, and the ``icc`` knob here must not
-        credit it.
+        The ``(1 - icc)`` mapping is a planning approximation, calibrated in
+        simulation: on one-way-factor data at ICC 0.04-0.80 (see
+        ``tests/power/test_absorption_knob.py``), the predicted SE cut
+        ``1 - sqrt(1 - icc)`` lies within about a percentage point of the
+        ``AbsorptionResult.se_reduction`` it was compared with. That diagnostic
+        is a mixed-reference comparison against the independent-unit SE on the
+        same cells, so the calibration holds only in that regime and is not a
+        general guarantee of variance reduction. At ``icc=0`` this returns
+        ``effective_var == var`` exactly: ``absorb_one_way`` reports a nonzero
+        ``se_reduction`` (about 0.5-1%) even at true ICC 0, a finite-K
+        clustering artifact, so the ``icc`` knob here must not credit it.
 
         Does not compose with CUPED in the estimator: ``absorb_one_way``
         and a CUPED regression are not jointly fit against the same
