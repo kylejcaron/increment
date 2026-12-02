@@ -101,7 +101,6 @@ _PAIRWISE_REFUSALS = refusals(
         "power.r_a_above": "r_a ({r_a}) is above r_b ({r_b}) (theta={theta:.6g}) but alternative='less'; no sample size gives this design more than alpha power; flip the alternative or the order of r_a and r_b",
         "power.r_a_r": "r_a ({r_a}) and r_b ({r_b}) give the same relative lift (theta=0); no finite sample size can distinguish segment A from segment B in this design",
         "power.segment_pairwise_contrast_range": "segment comparison planning: the log contrast between r_a ({r_a}) and r_b ({r_b}) is {theta:.6g}, which is real but too small to size in float64 at this variance; no sample size is reported",
-        "power.solved_too_small": "the solved-for N ({n_total}) is too small to split segments A (q={q_a}) and B (q={q_b}) into 2-arm designs ({exc}); this can happen when the contrast between r_a and r_b is large relative to the smaller segment's share, needing more of the solved-for N per segment than a 2-arm split allows; narrow the contrast, raise the smaller segment's share, or accept that an easy-to-detect contrast needs a manually-chosen larger N",
         "power.segment_pairwise_required": "segment_pairwise_required_sample_size does not support a shifted null (null_lift={null_lift}): the underlying formula has no theta0 term, so a nonzero null is not well-defined here",
         "power.segment_pairwise_achieved": "segment_pairwise_achieved_power does not support a shifted null (null_lift={null_lift}): the underlying formula has no theta0 term, so a nonzero null is not well-defined here",
         "power.segment_pairwise_minimum": "segment_pairwise_minimum_detectable_effect does not support a shifted null (null_lift={null_lift}): the underlying formula has no theta0 term, so a nonzero null is not well-defined here",
@@ -553,8 +552,8 @@ def segment_pairwise_required_sample_size(
     ValueError
         If ``r_a`` and ``r_b`` give the same relative lift (theta=0), the
         same refusal ``required_sample_size`` makes for a lift exactly
-        at its null boundary. Also raised if the solved-for N is too
-        small for either segment's 2-arm split (see ``_segment_cells``).
+        at its null boundary. Also raised if no representable size reaches the target.
+        Required sizing searches upward past split, cluster and reference floors.
 
     InvalidRequestError
         Coded refusals for structural admission: ``power.segment_pairwise_reference_floor``
@@ -619,13 +618,7 @@ def segment_pairwise_required_sample_size(
 
     n_t = _smallest_admissible_size(seed, 2, ceiling, meets_target)
     if n_t is None:
-        _raise(
-            "power.solved_too_small",
-            n_total=ceiling,
-            q_a=q_a,
-            q_b=q_b,
-            exc="no finite size reaches the target",
-        )
+        _raise("power.segment_pairwise_contrast_range", r_a=r_a, r_b=r_b, theta=theta)
     n_t, n_c = _compute_arms(n_t, design)
     se2 = _pairwise_se_sq(n_t, n_c, q_a, q_b, baseline_a, baseline_b, procedure)
     mde_relative, mde_unavailable_reason = _companion_mde(se2, design, procedure)

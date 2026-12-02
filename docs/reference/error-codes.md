@@ -21086,6 +21086,22 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Registering modules:** `increment.power.pairwise`
 
+<span id="power.segment_pairwise_contrast_range"></span>
+
+### `power.segment_pairwise_contrast_range`
+
+**Cause and message:**
+
+<p>segment comparison planning: the log contrast between r_a ({r_a}) and r_b ({r_b}) is {theta:.6g}, which is real but too small to size in float64 at this variance; no sample size is reported</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `r_a`, `r_b`, `theta`
+
+**Registering modules:** `increment.power.pairwise`
+
 <span id="power.segment_pairwise_minimum"></span>
 
 ### `power.segment_pairwise_minimum`
@@ -21156,7 +21172,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/power/pairwise.py#L90).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/power/pairwise.py#L92).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -21172,13 +21188,13 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-<p>segment share q={q} of n_total={n_total} implies only {n_total_seg:.3g} units, too few for a 2-arm design at allocation={allocation} (need &gt;= {min_n_total_seg:.3g} total at this allocation); increase n_total or the segment&#x27;s share</p>
+<p>segment {segment}&#x27;s {arm} group holds {cell} of the {margin} units in that arm, too few for a 2-arm split (need at least 2); increase n_per_arm or the segment&#x27;s share</p>
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
 **Error class:** `InvalidRequestError`
 
-**Context keys:** `allocation`, `min_n_total_seg`, `n_total`, `n_total_seg`, `q`
+**Context keys:** `arm`, `cell`, `margin`, `segment`
 
 **Registering modules:** `increment.power.pairwise`
 
@@ -21309,22 +21325,6 @@ The cause depends on the supplied context; read the raised message. [Message rul
 **Context keys:** `null_lift`, `relative_lift`
 
 **Registering modules:** `increment.power.core`
-
-<span id="power.solved_too_small"></span>
-
-### `power.solved_too_small`
-
-**Cause and message:**
-
-<p>the solved-for N ({n_total}) is too small to split segments A (q={q_a}) and B (q={q_b}) into 2-arm designs ({exc}); this can happen when the contrast between r_a and r_b is large relative to the smaller segment&#x27;s share, needing more of the solved-for N per segment than a 2-arm split allows; narrow the contrast, raise the smaller segment&#x27;s share, or accept that an easy-to-detect contrast needs a manually-chosen larger N</p>
-
-**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
-
-**Error class:** `InvalidRequestError`
-
-**Context keys:** `exc`, `n_total`, `q_a`, `q_b`
-
-**Registering modules:** `increment.power.pairwise`
 
 <span id="power.supports_fixed_horizon"></span>
 

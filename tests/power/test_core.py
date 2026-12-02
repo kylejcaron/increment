@@ -4916,12 +4916,31 @@ class TestCodedRefusals:
             segment_pairwise_required_sample_size(0.1, 0.1, 0.4, 0.4, b, make_procedure())
         assert exc_info.value.code == "power.r_a_r"
 
-    def test_pairwise_required_size_refuses_a_solved_n_too_small_to_split(self):
+    def test_pairwise_required_size_searches_past_an_unsplittable_seed(self):
+        """Required sizing searches upward past a seed that cannot split both
+        segments: the returned margin reaches the target, and the margin one below
+        either fails to split or falls short."""
         b = Baseline(mean=1.0, var=1.0)
-        with pytest.raises(InvalidRequestError) as exc_info:
-            segment_pairwise_required_sample_size(5.0, -0.9, 0.02, 0.02, b, make_procedure())
-        assert exc_info.value.code == "power.solved_too_small"
-        assert exc_info.value.context["q_a"] == 0.02
+        procedure = make_procedure()
+        design = PowerDesign(allocation=0.5)
+        result = segment_pairwise_required_sample_size(
+            procedure=procedure,
+            r_a=5.0,
+            r_b=-0.9,
+            q_a=0.02,
+            q_b=0.02,
+            baseline_a=b,
+            design=design,
+        )
+        assert result.power >= design.power
+        try:
+            below = segment_pairwise_achieved_power(
+                result.n_per_arm - 1, 5.0, -0.9, 0.02, 0.02, b, procedure=procedure, design=design
+            )
+        except InvalidRequestError as exc:
+            assert exc.code == "power.segment_pairwise_achieved_n_per_arm_too_small"
+        else:
+            assert below.power < design.power
 
     def test_pairwise_achieved_power_refuses_a_shifted_null(self):
         b = Baseline(mean=1.0, var=1.0)
