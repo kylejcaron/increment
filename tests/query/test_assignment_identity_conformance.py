@@ -11,6 +11,7 @@ import ibis
 import pyarrow as pa
 import pytest
 
+from increment.errors import CapabilityError
 from increment.query._assignment_identity import (
     project_assignment_identity,
     uncovered_reasons,
@@ -182,8 +183,9 @@ def test_projection_refuses_unproved_dtypes_instead_of_casting(con, column, valu
     name = f"w18_refuse_{column}"
     table = con.create_table(name, obj=pa.table(columns), overwrite=True)
     try:
-        with pytest.raises(ValueError):
+        with pytest.raises(CapabilityError) as refused:
             project_assignment_identity(table, experiment="exp", roles=ROLES)
+        assert refused.value.code == "query.assignment_identity.dtype_uncovered"
     finally:
         drop_identity_table(con, name)
 
@@ -193,7 +195,8 @@ def test_projection_refuses_when_unit_role_is_absent(con):
     table = create_identity_table(con, "w18_no_unit_role", case)
     roles = {key: value for key, value in ROLES.items() if key != "unit"}
     try:
-        with pytest.raises(ValueError):
+        with pytest.raises(CapabilityError) as refused:
             project_assignment_identity(table, experiment="exp", roles=roles)
+        assert refused.value.code == "query.assignment_identity.dtype_uncovered"
     finally:
         drop_identity_table(con, "w18_no_unit_role")

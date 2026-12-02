@@ -22,6 +22,18 @@ from typing import Any
 
 import ibis
 
+from increment.errors import CapabilityError, raiser, refusals
+
+_REFUSALS = refusals(
+    CapabilityError,
+    {
+        "query.assignment_identity.dtype_uncovered": (
+            "uncovered assignment identity: {reasons}; see uncovered_reasons"
+        ),
+    },
+)
+_raise = raiser(_REFUSALS)
+
 _CONTROL_ESCAPES = {"\x08": "\\b", "\t": "\\t", "\n": "\\n", "\x0c": "\\f", "\r": "\\r"}
 
 
@@ -81,11 +93,11 @@ def uncovered_reasons(schema: Mapping[str, Any], roles: Mapping[str, str]) -> tu
 def project_assignment_identity(relation: Any, *, experiment: str, roles: Mapping[str, str]) -> Any:
     """Project one experiment's rows to the published wire columns.
 
-    Raises ValueError with the uncovered_reasons when the relation falls outside the proved domain.
+    Raises CapabilityError ``query.assignment_identity.dtype_uncovered`` with the uncovered_reasons when the relation falls outside the proved domain.
     """
     reasons = uncovered_reasons(relation.schema(), roles)
     if reasons:
-        raise ValueError("; ".join(reasons))
+        _raise("query.assignment_identity.dtype_uncovered", reasons="; ".join(reasons))
     scoped = relation.filter(relation[roles["experiment"]] == experiment)
     return scoped.select(
         experiment_id=ibis.literal(experiment, type="string"),
