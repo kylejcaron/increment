@@ -4225,6 +4225,13 @@ def _sql_literal(value: object) -> str:
     return str(value)
 
 
+def _cuped_outcome(unit: int, cycle: int, period: int, treated: int) -> tuple[int, int]:
+    """Purchase and session counts; the ``unit * cycle`` terms are non-additive so spread is real."""
+    purchase = 20 + 2 * unit + cycle + period + 5 * treated + 3 * ((unit * cycle + period) % 4)
+    session = 7 + unit + 2 * period + 3 * treated + (unit * cycle) % 3
+    return purchase, session
+
+
 def _cuped_routes(
     tmp_path,
     *,
@@ -4236,19 +4243,26 @@ def _cuped_routes(
     """Run one CUPED design through the warehouse and dataframe routes.
 
     ``forecast_missing`` is ``(key, "null" | "nan")``; ``response_missing`` is the key whose
-    purchase is unobserved. Returns each route's readout keyed by metric name.
+    outcome row is absent from both routes' data. Returns each route's readout keyed by metric.
     """
     from datetime import date
 
     import polars as pl
 
-    from increment import MetricSpec, from_switchback_frame, run
+    from increment import (
+        MetricSpec,
+        SwitchbackObservationSchedule,
+        from_switchback_frame,
+        run,
+    )
     from increment.declarations import Method
     from increment.semantics.assignment import SwitchbackAssignment, SwitchbackWindow
     from increment.semantics.design import Randomized
+    from increment.semantics.models import AnalysisPlan
 
     ibis = pytest.importorskip("ibis")
     design = _cuped_law(law)
+    schedule_rows: list[dict[str, object]] = []
     observations: list[dict[str, object]] = []
     forecasts: list[dict[str, object]] = []
     for unit, cycle in ((u, c) for u in range(len(_CUPED_UNITS)) for c in range(_CUPED_CYCLES)):
@@ -4256,19 +4270,21 @@ def _cuped_routes(
             store = _CUPED_UNITS[unit]
             key = (store, cycle, period)
             treated = int(design["treated"](unit, cycle, period))
-            observations.append(
-                {
-                    "store_id": store,
-                    "cycle": cycle,
-                    "period": period,
-                    "step": 0,
-                    "arm": "treatment" if treated else "control",
-                    "purchase": None
-                    if response_missing == key
-                    else 20 + 2 * unit + cycle + period + 5 * treated,
-                    "session": 7 + unit + 2 * period + 3 * treated,
-                }
-            )
+            arm = "treatment" if treated else "control"
+            schedule_rows.append({"store_id": store, "cycle": cycle, "period": period, "arm": arm})
+            if response_missing != key:
+                purchase, session = _cuped_outcome(unit, cycle, period, treated)
+                observations.append(
+                    {
+                        "store_id": store,
+                        "cycle": cycle,
+                        "period": period,
+                        "step": 0,
+                        "arm": arm,
+                        "purchase": purchase,
+                        "session": session,
+                    }
+                )
             forecast: object = _cuped_forecast(unit, cycle, period, forecast_type)
             if forecast_missing is not None and forecast_missing[0] == key:
                 forecast = None if forecast_missing[1] == "null" else float("nan")
@@ -4332,7 +4348,7 @@ def _cuped_routes(
     con.raw_sql(
         "INSERT INTO analytics.assignments VALUES "
         + ", ".join(
-            f"('{r['store_id']}', {r['cycle']}, {r['period']}, '{r['arm']}')" for r in observations
+            f"('{r['store_id']}', {r['cycle']}, {r['period']}, '{r['arm']}')" for r in schedule_rows
         )
     )
     con.raw_sql(
@@ -4342,8 +4358,7 @@ def _cuped_routes(
     con.raw_sql(
         "INSERT INTO analytics.absent_outcomes VALUES "
         + ", ".join(
-            f"('{r['store_id']}', {r['cycle']}, {r['period']}, 0, "
-            f"{_sql_literal(r['purchase'])}, {r['session']})"
+            f"('{r['store_id']}', {r['cycle']}, {r['period']}, 0, {r['purchase']}, {r['session']})"
             for r in observations
         )
     )
@@ -4366,14 +4381,6 @@ def _cuped_routes(
         sequence=design["frame"],
         window=SwitchbackWindow(washout_steps=0, observation_steps=1),
     )
-    if response_missing is not None:
-        # The dataframe route refuses null outcomes outright, so only the warehouse route runs.
-        try:
-            warehouse = {item.metric: item for item in run(experiment, reader).readout()}
-        finally:
-            reader.close()
-            con.disconnect()
-        return warehouse, {}
     frame_experiment, frame_reader = from_switchback_frame(
         pl.DataFrame(observations),
         unit="store_id",
@@ -4388,6 +4395,12 @@ def _cuped_routes(
         ),
         identification=Randomized(control_group="control", allocation=design["allocation"]),
         assignment=frame_assignment,
+        plan=AnalysisPlan(primary=("orders", "orders_adj", "sessions_adj")),
+        schedule=SwitchbackObservationSchedule(
+            assignments=pl.DataFrame(schedule_rows),
+            units=_CUPED_UNITS,
+            cycles=_CUPED_CYCLES,
+        ),
         pre_assignment_forecasts=pl.DataFrame(forecasts),
     )
     try:
@@ -4431,8 +4444,10 @@ def test_warehouse_forecast_adjusted_mean_matches_frame_route(tmp_path, law, for
     assert warehouse.standard_error == frame.standard_error
     assert warehouse.dof == frame.dof
     assert warehouse.failure_code == frame.failure_code
-    # Warehouse reports at a family-adjusted level; compare interval availability only.
-    assert (warehouse.estimate.lb is None) == (frame.estimate.lb is None)
+    assert warehouse.standard_error is not None and warehouse.standard_error > 0
+    assert (warehouse.estimate.lb, warehouse.estimate.ub) == pytest.approx(
+        (frame.estimate.lb, frame.estimate.ub), rel=1e-12
+    )
     assert warehouse.method == frame.method == "switchback_cuped_jackknife_t"
 
 
@@ -4448,8 +4463,10 @@ def test_missing_forecast_makes_only_cuped_metrics_unavailable(tmp_path, missing
         assert rows["orders"].estimate is not None and rows["orders"].failure_code is None
 
 
-def test_cuped_metric_with_missing_response_is_unavailable_with_its_forecast_column(tmp_path):
-    warehouse, _ = _run_with_missing_response(tmp_path)
+def test_cuped_metric_with_missing_response_has_same_unavailable_row_on_both_routes(tmp_path):
+    warehouse, frame = _run_with_missing_response(tmp_path)
+    for field in ("failure_code", "failure_context", "forecast_column"):
+        assert getattr(warehouse["orders_adj"], field) == getattr(frame["orders_adj"], field)
     row = warehouse["orders_adj"]
     assert row.failure_code == "source.frame.switchback.response_unobserved"
     assert dict(row.failure_context)["missing_count"] == 1
