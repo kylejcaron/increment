@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from collections import Counter
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from numbers import Integral
 from typing import Any, NoReturn, cast
@@ -13,7 +14,6 @@ import numpy as np
 from increment._assignment_refusals import refuse_assignment_selection
 from increment._evidence_refusals import refuse_operation
 from increment._fact_resolution_refusals import FACT_DECLARED_ANY
-from increment._frame_validation import MissingForecast, classify_forecast_values
 from increment._metric_specs import MetricSpec
 from increment._source_types import EvidenceCapabilities, refuse_switchback_live_read
 from increment._switchback_refusals import (
@@ -33,10 +33,12 @@ from increment.query._relation_resolver import resolve_relation_table
 from increment.semantics.assignment import FixedCountOrder
 from increment.semantics.models import Metric, SwitchbackDeclaration
 from increment.switchback import (
+    MissingForecast,
     RetainedPeriodSummaries,
     SwitchbackAssignmentDiagnostic,
     _reduce_switchback_assignment_schedule,
     admit_switchback_assignment,
+    classify_forecast_values,
     reduce_switchback_period_summaries,
 )
 
@@ -100,7 +102,7 @@ class PreparedSwitchback:
 
     relations: SwitchbackRelations
     schedule: tuple[Any, ...]
-    forecasts: dict[str, np.ndarray | MissingForecast] | None
+    forecasts: dict[str, np.ndarray | MissingForecast]
 
 
 class SwitchbackWarehouseSource:
@@ -1019,8 +1021,8 @@ class SwitchbackWarehouseSource:
         if not (same_dates or same_zone):
             self._refuse_forecast(
                 message=(
-                    "Use two date columns, or two timestamp columns with matching time zones, "
-                    "for forecast_at and assigned_at."
+                    "Cast forecast_at and assigned_at to DATE in the view, or both to "
+                    "TIMESTAMP with one time zone."
                 ),
                 forecast_at_dtype=str(before),
                 assigned_at_dtype=str(after),
@@ -1039,13 +1041,13 @@ class SwitchbackWarehouseSource:
         self,
         relations: SwitchbackRelations,
         prepared_schedule: tuple[Any, ...],
-        columns: tuple[str, ...],
-    ) -> dict[str, np.ndarray | MissingForecast] | None:
+        forecast_columns: Mapping[str, str],
+    ) -> dict[str, np.ndarray | MissingForecast]:
         """Check forecast timing and keys in SQL, then freeze each column in schedule order."""
-        if not columns:
-            return None
+        columns = tuple(dict.fromkeys(forecast_columns.values()))
+        if relations.forecasts is None or not columns:
+            return {}
         forecasts = relations.forecasts
-        assert forecasts is not None
         unit, cycle, period, _step, _group = self._role_columns()
         (
             units,
@@ -1079,6 +1081,8 @@ class SwitchbackWarehouseSource:
         ).to_pylist()
         expected = set(expected_keys)
         seen: set[tuple[object, int, int]] = set()
+        outside: list[tuple[object, int, int]] = []
+        repeated: list[tuple[object, int, int]] = []
         for row in counts:
             raw = (row[unit], row[cycle], row[period])
             if None in raw:
@@ -1088,18 +1092,25 @@ class SwitchbackWarehouseSource:
                 )
             key = (raw[0], int(raw[1]), int(raw[2]))
             if key not in expected:
-                self._refuse_forecast(
-                    message=f"Forecast row {key!r} is outside the scheduled units and periods.",
-                    key=key,
-                    reason="forecast_keys",
-                )
+                outside.append(key)
+                continue
             if row["n"] > 1:
-                self._refuse_forecast(
-                    message=f"Forecast key {key!r} has more than one row.",
-                    key=key,
-                    reason="forecast_keys",
-                )
+                repeated.append(key)
             seen.add(key)
+        if outside:
+            key = min(outside)
+            self._refuse_forecast(
+                message=f"Forecast row {key!r} is outside the scheduled units and periods.",
+                key=key,
+                reason="forecast_keys",
+            )
+        if repeated:
+            key = min(repeated)
+            self._refuse_forecast(
+                message=f"Forecast key {key!r} has more than one row.",
+                key=key,
+                reason="forecast_keys",
+            )
         if len(seen) != len(expected):
             self._refuse_forecast(
                 message="Every scheduled unit, cycle and period needs exactly one forecast row.",
@@ -1125,8 +1136,9 @@ class SwitchbackWarehouseSource:
     ) -> PreparedSwitchback:
         """Check schedule, forecasts and observation keys once, before any outcome read."""
         schedule = self.prepare_schedule_for_relations(relations)
-        columns = tuple(dict.fromkeys(self._forecast_columns(metrics).values()))
-        forecasts = self.check_forecasts_for_relations(relations, schedule, columns)
+        forecasts = self.check_forecasts_for_relations(
+            relations, schedule, self._forecast_columns(metrics)
+        )
         self.validate_observations_for_relations(relations, schedule)
         return PreparedSwitchback(relations=relations, schedule=schedule, forecasts=forecasts)
 

@@ -23,6 +23,12 @@ from increment._frame_switchback_metrics import (
     validate_metric_columns,
 )
 from increment._frame_switchback_observations import reconcile_switchback_observations
+from increment._frame_validation import (
+    MissingForecast as MissingForecast,
+)
+from increment._frame_validation import (
+    classify_forecast_values as classify_forecast_values,
+)
 from increment._study import (
     SWITCHBACK_IDENTIFICATION,
     SwitchbackStudyEnvelope,
