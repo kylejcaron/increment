@@ -886,7 +886,10 @@ def test_evidence_refusals_round_trip_pickle_and_deepcopy() -> None:
 
 
 def _window_law_reference_refuses() -> None:
+    from increment.errors import CodedError
+    from increment.semantics.models import SwitchbackDeclaration
     from increment.semantics.unit_cycle import UnitCycleTApproximation
+    from tests.test_switchback_warehouse_declaration import _switchback
     from tests.test_switchback_window_frame import A6, B6, _run_window_frame_outcome
 
     window_law = _run_window_frame_outcome(
@@ -896,6 +899,22 @@ def _window_law_reference_refuses() -> None:
         "source.switchback.contrast_reference",
         "window_law_reference",
     )
+    with_window_law = _switchback(
+        assignment={
+            "sequence": {"scheme": "bernoulli_window"},
+            "window": {"washout_steps": 0, "observation_steps": 1},
+        },
+        contrast_references=["orders"],
+    )
+    try:
+        SwitchbackDeclaration.model_validate(with_window_law)
+    except CodedError as warehouse:
+        assert (warehouse.code, warehouse.context["reason"]) == (
+            "source.switchback.contrast_reference",
+            "window_law_reference",
+        )
+    else:
+        raise AssertionError("warehouse window-law contrast reference must refuse")
 
 
 def _omitted_roles_refuse() -> None:

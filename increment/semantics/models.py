@@ -2024,6 +2024,23 @@ class SwitchbackDeclaration(_Base):
                 metrics = (requested,)
             else:
                 metrics = ()
+            assignment = value.get("assignment")
+            sequence = (
+                assignment.get("sequence")
+                if isinstance(assignment, Mapping)
+                else getattr(assignment, "sequence", None)
+            )
+            scheme = (
+                sequence.get("scheme")
+                if isinstance(sequence, Mapping)
+                else getattr(sequence, "scheme", None)
+            )
+            if scheme == "bernoulli_window":
+                refuse(
+                    SWITCHBACK_CONTRAST_REFERENCE,
+                    metrics=metrics,
+                    reason="window_law_reference",
+                )
             if metrics:
                 refuse(SWITCHBACK_CONTRAST_REFERENCE, metrics=metrics)
             refuse(SWITCHBACK_CONTRAST_REFERENCE, metrics=(), field="contrast_references")
