@@ -1163,3 +1163,16 @@ def test_compiled_plan_binding_round_trips_with_run_manifest(tmp_path):
         assert restored.manifest_hash == run.manifest_hash
     finally:
         resolver.close()
+
+
+def test_history_selector_refuses_a_malformed_contrast_with_a_code():
+    with pytest.raises(CodedError) as caught:
+        HistorySelector(
+            metric_hash="metric",
+            estimator_id="estimator",
+            method_config_hash="config",
+            method_instance_id="instance",
+            scope_hash="scope",
+            contrast=("control",),  # ty: ignore[invalid-argument-type]
+        )
+    assert caught.value.code == "store.history.contrast_invalid"

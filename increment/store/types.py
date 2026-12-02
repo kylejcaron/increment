@@ -335,8 +335,9 @@ class HistorySelector:
             and len(contrast) == 2
             and all(isinstance(part, str) for part in contrast)
         ):
-            raise TypeError(
-                "HistorySelector.contrast must be a (control, treatment) pair of strings"
+            refuse_store(
+                "store.history.contrast_invalid",
+                "HistorySelector.contrast must be a (control, treatment) pair of strings",
             )
 
 
