@@ -1049,9 +1049,10 @@ def _refuse_version_mismatch(previous: SequentialSnapshot | None, version: int) 
     if previous.version == 2 and version == 3:
         sequential_refuse(
             "continuation.legacy",
-            "a checkpoint written with the earlier proof format (a frame source or a checkpoint "
-            "saved before canonical proofs) cannot continue from warehouse or artifact data; "
-            "continue on the source that wrote it",
+            "a checkpoint written with the earlier proof format cannot continue from warehouse "
+            "or artifact data; continue a dataframe checkpoint on its dataframe source, or an "
+            "older warehouse or artifact checkpoint on the release that wrote it (or replay its "
+            "stored records without continuing)",
             stored_version=previous.version,
             continuing_version=version,
         )
