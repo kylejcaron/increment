@@ -50,7 +50,8 @@ users; refusal codes are listed on the [error-code page](error-codes.md).
   Joined `"control:treatment"` strings warn
   (`store.history.contrast_string_deprecated`), refuse with
   `store.history.ambiguous` when saved runs name more than one pair, and are
-  removed in 1.0.0.
+  removed in 1.0.0. Any other contrast value refuses with
+  `store.history.contrast_invalid`.
 
 ### New refusals
 
