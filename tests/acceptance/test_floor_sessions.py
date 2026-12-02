@@ -208,19 +208,24 @@ def test_floor_pins_satisfy_project_dependency_constraints():
             )
 
 
-def test_duckdb_metadata_floor_matches_interpreter_pin():
+@pytest.mark.parametrize(
+    ("project_name", "pins_attribute"),
+    [("duckdb", "DUCKDB_FLOORS"), ("ibis-framework", "IBIS_FLOORS")],
+)
+def test_interpreter_pin_is_lower_bound_of_project_requirements(project_name, pins_attribute):
     import noxfile
 
+    pins = getattr(noxfile, pins_attribute)
     dependencies = _project_dependencies()
     for python_version in noxfile.PYTHON_VERSIONS:
-        (pin_spec,) = Requirement(noxfile.DUCKDB_FLOORS[python_version]).specifier
+        (pin_spec,) = Requirement(pins[python_version]).specifier
         candidates = [
             requirement
             for requirement, _ in dependencies
-            if canonicalize_name(requirement.name) == "duckdb"
+            if canonicalize_name(requirement.name) == project_name
             and _applies(requirement, python_version)
         ]
-        assert candidates, f"no duckdb requirement for Python {python_version}"
+        assert candidates, f"no {project_name} requirement for Python {python_version}"
         for candidate in candidates:
             bounds = [
                 Version(spec.version) for spec in candidate.specifier if spec.operator == ">="
