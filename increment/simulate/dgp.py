@@ -219,7 +219,8 @@ def _conversion_logit_shift(
 
     Raises ``simulate.dgp.conversion_lift_unattainable`` when the treated rate would reach
     the clipping ceiling, and ``simulate.dgp.conversion_calibration_unresolved`` when the
-    root lies outside the clip bracket or the calibration cannot meet the acceptance bound.
+    root lies outside the clip bracket, the root search or quadrature does not converge, or
+    the calibration cannot meet the acceptance bound.
     """
     if lift == 0.0 and treat_extra_var == 0.0:
         return 0.0
