@@ -581,6 +581,29 @@ def _inside(delta: float, baseline: SwitchbackBaseline) -> bool:
     )
 
 
+def _check_delta(delta: float) -> float:
+    """Normalize an effect to binary64, refusing values that are not finite."""
+    try:
+        value = float(delta)
+    except (TypeError, ValueError, OverflowError):
+        _invalid(
+            "delta",
+            "delta must be a finite binary64 value",
+            field="delta",
+            value=delta,
+            constraint="finite binary64 value",
+        )
+    if not math.isfinite(value):
+        _invalid(
+            "delta",
+            "delta must be finite",
+            field="delta",
+            value=delta,
+            constraint="finite real value",
+        )
+    return value
+
+
 def switchback_achieved_power(
     n: int,
     delta: float,
@@ -594,24 +617,7 @@ def switchback_achieved_power(
     Effects are normalized to binary64 before calculation and recording.
     """
     n = _check_n(n)
-    try:
-        delta = float(delta)
-    except (TypeError, ValueError, OverflowError):
-        _invalid(
-            "delta",
-            "delta must be a finite binary64 value",
-            field="delta",
-            value=delta,
-            constraint="finite binary64 value",
-        )
-    if not math.isfinite(delta):
-        _invalid(
-            "delta",
-            "delta must be finite",
-            field="delta",
-            value=delta,
-            constraint="finite real value",
-        )
+    delta = _check_delta(delta)
     baseline, procedure, reason = _prepare(baseline, procedure)
     if reason is not None:
         return _result(baseline, procedure, n=n, delta=delta, reason=reason)

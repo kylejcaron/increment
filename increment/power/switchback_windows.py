@@ -19,6 +19,7 @@ from increment.errors import CodedModel
 from increment.estimation.decision_types import ContrastDecisionProcedure
 from increment.power._validation import _as_count
 from increment.power.switchback import (
+    _check_delta,
     _invalid,
     _require_null_reasons,
     _search_sign,
@@ -57,6 +58,10 @@ class SwitchbackWindowBaseline(CodedModel, BaseModel):
     ``windows_per_unit`` is required at unit grain and absent for a shared
     schedule, where the number of windows is the planned count. ``sd_treated``
     defaults to ``sd_control`` when omitted.
+
+    The SD is the spread the variance uses at each grain: at unit grain, the spread of
+    window values within one unit; at shared grain, the spread of the roster-mean window
+    value; for a ratio metric, the linearized contribution.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -152,12 +157,27 @@ class SwitchbackWindowPowerResult(CodedModel, BaseModel):
 def _check_procedure(
     baseline: SwitchbackWindowBaseline, procedure: ContrastDecisionProcedure
 ) -> None:
-    if (
-        baseline.metric != procedure.metric
-        or procedure.forecast_column is not None
-        or procedure.reference is not None
-    ):
-        _invalid("procedure", "Use the same unadjusted metric as the baseline.")
+    if baseline.metric != procedure.metric:
+        _invalid(
+            "procedure",
+            "Use the same unadjusted metric as the baseline.",
+            field="metric",
+            value=procedure.metric,
+        )
+    if procedure.forecast_column is not None:
+        _invalid(
+            "procedure",
+            "Plan the unadjusted metric; forecast columns are not modeled.",
+            field="forecast_column",
+            value=procedure.forecast_column,
+        )
+    if procedure.reference is not None:
+        _invalid(
+            "procedure",
+            "Plan the unadjusted metric; references are not modeled.",
+            field="reference",
+            value=procedure.reference,
+        )
 
 
 def _series_plan(n: int, baseline: SwitchbackWindowBaseline) -> tuple[float, float, int]:
@@ -172,18 +192,26 @@ def _series_plan(n: int, baseline: SwitchbackWindowBaseline) -> tuple[float, flo
     windows = n if shared else baseline.windows_per_unit
     assert windows is not None
     series = 1 if shared else n
-    admitted = window_admission_rule(windows, sequence.probability_treated).probability
-    admission = 1 - (1 - admitted) ** series
-    return admission, series * admitted / admission, windows
+    rule = window_admission_rule(windows, sequence.probability_treated)
+    admission = -math.expm1(series * rule.log_refusal)
+    if not admission > 0:
+        _invalid(
+            "n",
+            "The admission probability underflows to zero for this design.",
+            field="n",
+            value=n,
+        )
+    return admission, series * rule.probability / admission, windows
 
 
 def _closed_form_variance(
     kept_units: float, baseline: SwitchbackWindowBaseline, windows: int | None = None
-) -> tuple[float, float]:
+) -> tuple[float, float | None]:
     """Variance and degrees of freedom of the window difference over kept series.
 
     With T windows per series, a = sd_treated^2 / (pT) and b = sd_control^2 / ((1-p)T).
     V = (a + b) / N and df = N (a + b)^2 / (a^2 / (pT - 1) + b^2 / ((1-p)T - 1)).
+    Returns df None when the variance is zero, so df is undefined.
     """
     sequence = baseline.assignment.sequence
     assert isinstance(sequence, BernoulliWindowOrder)
@@ -192,9 +220,11 @@ def _closed_form_variance(
     assert T is not None
     a = baseline.treated_sd**2 / (p * T)
     b = baseline.sd_control**2 / ((1 - p) * T)
-    variance = (a + b) / kept_units
-    df = kept_units * (a + b) ** 2 / (a**2 / (p * T - 1) + b**2 / ((1 - p) * T - 1))
-    return variance, df
+    scale = a + b
+    squares = a**2 / (p * T - 1) + b**2 / ((1 - p) * T - 1)
+    if not (scale > 0 and squares > 0):
+        return 0.0, None
+    return scale / kept_units, kept_units * scale**2 / squares
 
 
 def switchback_window_power(
@@ -209,6 +239,7 @@ def switchback_window_power(
     When the expected windows per arm are below two, the t-reference is undefined
     and power, standard error and df are left unavailable.
     """
+    delta = _check_delta(delta)
     shared = baseline.planning_grain == "shared_block"
     count = _check_window_count(n, minimum=4 if shared else 1)
     _check_procedure(baseline, procedure)
@@ -231,7 +262,7 @@ def switchback_window_power(
             power_unavailable_reason="insufficient_expected_windows",
         )
     variance, df = _closed_form_variance(kept, baseline, windows)
-    if not variance > 0:
+    if df is None:
         return SwitchbackWindowPowerResult(
             baseline=baseline,
             procedure=procedure,
@@ -271,7 +302,8 @@ def window_schedule_refusal_probability(
     """Probability that no series is kept under a per-window coin-flip schedule.
 
     Unit grain: n units, each with cycles_per_unit windows, refused with probability
-    (1 - A)^n. Shared grain: one series of n windows, refused with probability 1 - A.
+    R^n. Shared grain: one series of n windows, refused with probability R, where R is
+    the refused mass of one series from `window_admission_rule`.
     """
     if sequence.independence_unit == "shared_block":
         windows = _check_window_count(n, minimum=4)
@@ -286,5 +318,5 @@ def window_schedule_refusal_probability(
     else:
         windows = _check_window_count(cycles_per_unit, minimum=4, field="cycles_per_unit")
         series = _check_window_count(n, minimum=1)
-    admitted = window_admission_rule(windows, sequence.probability_treated).probability
-    return (1 - admitted) ** series
+    rule = window_admission_rule(windows, sequence.probability_treated)
+    return math.exp(series * rule.log_refusal)

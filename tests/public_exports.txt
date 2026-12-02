@@ -330,9 +330,8 @@ simulate_overlap: Rehearse decisions with prespecified per-cell outcome distribu
 [increment.power]
 SwitchbackBaseline: Supply switchback planning variance and correlation assumptions.
 SwitchbackPowerResult: Read a switchback power solver's answer.
-SwitchbackWindowBaseline: Supply per-window coin-flip variance assumptions for switchback planning.
-SwitchbackWindowPowerResult: Read a per-window switchback power solver's answer.
-switchback_window_power: Compute achieved power for a per-window coin-flip switchback design.
+SwitchbackWindowBaseline: Describe window-level spread for planning a per-window coin-flip switchback.
+SwitchbackWindowPowerResult: Read the power, standard error and refusal chance of a per-window coin-flip switchback.
 ContrastDecisionProcedure: Specify the additive null, tail and significance level for a switchback power plan.
 SwitchbackTrajectoryBaseline: Retain whole pilot trajectories for unequal-exposure planning.
 SwitchbackConversionBaseline: Specify retained-window event risk for conversion planning.

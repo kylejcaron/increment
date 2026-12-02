@@ -347,10 +347,17 @@ def unit_cycle_envelope_cutoff(
 
 @dataclass(frozen=True, slots=True)
 class WindowAdmissionRule:
-    """Treated-window counts a per-window series must hold, with its admission probability."""
+    """Treated-window counts a per-window series must hold, with its admission odds.
+
+    `probability` is the admitted mass and `refusal_probability` its complement; the
+    refused mass is summed from its own tails. `log_refusal` is log(refusal_probability)
+    and stays finite where the refused mass is below float resolution.
+    """
 
     windows: int
     probability: float
+    refusal_probability: float
+    log_refusal: float
     minimum_per_arm: int = 2
 
     def admits(self, treated: int) -> bool:
@@ -362,7 +369,9 @@ def window_admission_rule(windows: int, probability_treated: float) -> WindowAdm
     """Admit a series with at least two windows in each arm.
 
     `probability` is P(2 <= Bin(windows, p) <= windows - 2), summed from the admitted
-    binomial terms so that it keeps its precision when p is near one.
+    binomial terms so that it keeps its precision when p is near one. The refused mass
+    P(Bin <= 1) + P(Bin >= windows - 1) is summed from its own tails so that it keeps its
+    precision when p is near zero or one.
     """
     from scipy.stats import binom
 
@@ -371,9 +380,17 @@ def window_admission_rule(windows: int, probability_treated: float) -> WindowAdm
         _refuse("unit_cycle.invalid_design", reason="probability_treated must be in (0,1)")
     admitted = list(range(2, windows - 1))
     if not admitted:
-        return WindowAdmissionRule(windows, 0.0)
+        return WindowAdmissionRule(windows, 0.0, 1.0, 0.0)
     probability = float(binom.pmf(admitted, windows, probability_treated).sum())
-    return WindowAdmissionRule(windows, probability)
+    refused = min(
+        1.0,
+        float(
+            binom.cdf(1, windows, probability_treated)
+            + binom.sf(windows - 2, windows, probability_treated)
+        ),
+    )
+    log_refusal = math.log1p(-probability) if refused > 0.5 else math.log(refused)
+    return WindowAdmissionRule(windows, probability, refused, log_refusal)
 
 
 __all__ = [

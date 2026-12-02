@@ -72,7 +72,6 @@ from increment.power.switchback_schedule import switchback_schedule_refusal_prob
 from increment.power.switchback_windows import (
     SwitchbackWindowBaseline,
     SwitchbackWindowPowerResult,
-    switchback_window_power,
 )
 from increment.power.unit_cycle import (
     UnitCyclePowerLowerBoundResult,
@@ -90,7 +89,6 @@ __all__ = [
     "SwitchbackPowerResult",
     "SwitchbackWindowBaseline",
     "SwitchbackWindowPowerResult",
-    "switchback_window_power",
     "switchback_achieved_power",
     "switchback_minimum_detectable_effect",
     "switchback_required_blocks_or_units",

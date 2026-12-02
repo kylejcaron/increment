@@ -62,11 +62,11 @@ def _baseline(
     )
 
 
-def _procedure(alpha=0.05, forecast_column=None, metric="orders"):
+def _procedure(alpha=0.05, forecast_column=None, metric="orders", alternative="two-sided"):
     return ContrastDecisionProcedure(
         metric=metric,
         role="primary",
-        alternative="two-sided",
+        alternative=alternative,
         null_abs=0.0,
         alpha=alpha,
         forecast_column=forecast_column,
@@ -275,3 +275,108 @@ def test_existing_planners_refuse_the_window_law(entry):
     with pytest.raises(CodedError) as caught:
         _call_existing_planner_with_window_law(entry)
     assert caught.value.code == "power.switchback.baseline"
+
+
+@pytest.mark.parametrize(
+    ("windows", "exact"),
+    [(48, Fraction(98, 2**48)), (59, Fraction(120, 2**59))],
+)
+def test_unit_refusal_matches_the_exact_tail(windows, exact):
+    # At p = 1/2 the refused tail is P(Bin <= 1) + P(Bin >= windows - 1) = 2(windows + 1) / 2**windows.
+    refusal = switchback_schedule_refusal_probability(
+        _assignment(0.5, "unit_cycle"), 1, cycles_per_unit=windows
+    )
+    assert refusal == pytest.approx(float(exact), rel=1e-12, abs=0.0)
+
+
+def test_tiny_unit_refusal_keeps_log_precision():
+    refusal = switchback_schedule_refusal_probability(
+        _assignment(0.5, "unit_cycle"), 1, cycles_per_unit=100
+    )
+    assert math.log(refusal) == pytest.approx(math.log(float(Fraction(202, 2**100))), abs=1e-12)
+
+
+def test_window_law_at_59_windows_is_a_valid_probability_for_one_store_and_shared():
+    exact_refusal = float(Fraction(120, 2**59))
+    shared_result = switchback_window_power(
+        59, 1.0, _baseline(0.5, None, independence="shared_block"), _procedure()
+    )
+    single_store_result = switchback_window_power(1, 1.0, _baseline(0.5, 59), _procedure())
+    assert shared_result.admission_probability is not None
+    assert single_store_result.admission_probability is not None
+    assert 0.0 <= shared_result.admission_probability <= 1.0
+    assert 0.0 <= single_store_result.admission_probability <= 1.0
+    refusal = switchback_schedule_refusal_probability(
+        _assignment(0.5, "shared_block"), 59, cycles_per_unit=1
+    )
+    assert refusal == pytest.approx(exact_refusal, rel=1e-12, abs=0.0)
+
+
+def test_admission_that_underflows_to_zero_is_refused():
+    with pytest.raises(CodedError) as caught:
+        switchback_window_power(2, 1.0, _baseline(1e-200, 4), _procedure())
+    assert caught.value.code == "power.switchback.n"
+
+
+def test_zero_window_variance_is_unavailable():
+    result = switchback_window_power(4, 1.0, _baseline(0.5, 8, sd_control=0.0), _procedure())
+    assert result.power is None
+    assert result.power_unavailable_reason == "degenerate_zero_variance"
+    assert result.standard_error is None
+
+
+@pytest.mark.parametrize("delta", [math.nan, math.inf])
+def test_nonfinite_window_delta_is_refused(delta):
+    with pytest.raises(CodedError) as caught:
+        switchback_window_power(4, delta, _baseline(0.5, 8), _procedure())
+    assert caught.value.code == "power.switchback.delta"
+
+
+def test_forecast_adjusted_procedure_names_its_field():
+    with pytest.raises(CodedError) as caught:
+        switchback_window_power(4, 1.0, _baseline(0.5, 8), _procedure(forecast_column="forecast"))
+    assert caught.value.code == "power.switchback.procedure"
+    assert caught.value.context["field"] == "forecast_column"
+
+
+def test_mismatched_metric_names_its_field():
+    with pytest.raises(CodedError) as caught:
+        switchback_window_power(4, 1.0, _baseline(0.5, 8), _procedure(metric="revenue"))
+    assert caught.value.code == "power.switchback.procedure"
+    assert caught.value.context["field"] == "metric"
+
+
+@pytest.mark.parametrize("alternative", ["two-sided", "greater"])
+def test_unit_grain_needs_at_least_one_unit(alternative):
+    with pytest.raises(CodedError) as caught:
+        switchback_window_power(0, 1.0, _baseline(0.5, 8), _procedure(alternative=alternative))
+    assert caught.value.code == "power.switchback.n"
+    assert caught.value.context["field"] == "n"
+
+
+@pytest.mark.parametrize("alternative", ["two-sided", "greater"])
+def test_shared_grain_needs_at_least_four_windows(alternative):
+    with pytest.raises(CodedError) as caught:
+        switchback_window_power(
+            3,
+            1.0,
+            _baseline(0.5, None, independence="shared_block"),
+            _procedure(alternative=alternative),
+        )
+    assert caught.value.code == "power.switchback.n"
+
+
+def test_unit_cycle_needs_at_least_four_windows_per_unit():
+    with pytest.raises(CodedError) as caught:
+        switchback_schedule_refusal_probability(
+            _assignment(0.5, "unit_cycle"), 2, cycles_per_unit=3
+        )
+    assert caught.value.code == "power.switchback.n"
+    assert caught.value.context["field"] == "cycles_per_unit"
+
+
+def test_one_sided_power_uses_the_favorable_tail():
+    # Closed form at p = 1/2, sd = 2, windows = 48, four units: variance 1/12, df 184.
+    result = switchback_window_power(4, 1.0, _baseline(0.5, 48), _procedure(alternative="greater"))
+    expected = norm.cdf(1.0 / math.sqrt(1 / 12) - t.isf(0.05, 184))
+    assert result.power == pytest.approx(expected * result.admission_probability, rel=1e-12)

@@ -44,7 +44,10 @@ def _fixed_count_probability(k: int, m: int, draws: int) -> float:
 def switchback_schedule_refusal_probability(
     assignment: SwitchbackAssignment, n: int, *, cycles_per_unit: int = 1
 ) -> float:
-    """Schedule-only refusal for n >= 2 units or blocks; N=n*cycles_per_unit at unit grain.
+    """Schedule-only refusal for n units or blocks; N=n*cycles_per_unit at unit grain.
+
+    Per-window coin-flip orders need n >= 1 units with cycles_per_unit >= 4 windows each,
+    or n >= 4 windows for a shared schedule.
 
     For 3<=K<=512, sum (-1)^(a+b+1) C(K,a)C(K-a,b)[C(K-a-b,m-b)/C(K,m)]^N.
     Precision ceil(K log10(3))+30 gives <1e-15 relative error before float underflow;

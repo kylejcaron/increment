@@ -340,7 +340,6 @@
   "increment.power.switchback_profile_plan": {},
   "increment.power.switchback_required_blocks_or_units": {},
   "increment.power.switchback_schedule_refusal_probability": {},
-  "increment.power.switchback_window_power": {},
   "increment.power.unit_cycle_power_lower_bound": {},
   "increment.query.build_panel_for_metric": {},
   "increment.query.overlap.bind_overlap_warehouse": {},
