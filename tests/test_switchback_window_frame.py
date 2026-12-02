@@ -16,6 +16,7 @@ from increment.declarations import Method
 from increment.errors import CodedError
 from increment.estimation.multiplicity import row_multiplicity_status
 from increment.estimation.results import contrast_p_value
+from increment.power.core import _pilot_variance_bound
 from increment.power.switchback_windows import SwitchbackWindowBaseline
 from increment.semantics.assignment import (
     BernoulliWindowOrder,
@@ -546,13 +547,21 @@ def test_ratio_pilot_with_a_zero_treated_denominator_is_refused_for_planning():
     )
 
 
-def test_ratio_pilot_plans_from_its_window_spreads():
+def test_ratio_pilot_plans_from_its_linearized_spreads():
     baseline = _window_pilot_baseline(
         units={"a": A6, "b": B6}, independence_unit="unit_cycle", metric="orders_per_session"
     )
     assert isinstance(baseline, SwitchbackWindowBaseline)
     assert baseline.windows_per_unit == 6
-    assert baseline.sd_treated > 0 and baseline.sd_control > 0
+    # Sessions are 2 in every window, so each contribution is (orders - mean) / 2 and the
+    # orders spreads 10/3 (df 3) and 4/5 (df 5) scale by 1/4.
+    assert (baseline.sd_treated, baseline.sd_control) == pytest.approx(
+        (
+            math.sqrt(_pilot_variance_bound(5 / 6, 3)),
+            math.sqrt(_pilot_variance_bound(1 / 5, 5)),
+        ),
+        rel=1e-12,
+    )
 
 
 def test_unit_left_out_of_the_pilot_leaves_the_spreads_unchanged():
