@@ -696,6 +696,8 @@ class RetainedPeriodSummaries:
     values: dict[str, np.ndarray | list[Any]]
     window: SwitchbackWindow
     forecasts: Mapping[str, np.ndarray | MissingForecast] = field(default_factory=dict)
+    # Ratio operand totals, keyed by column, kept apart from metric values in `values`.
+    column_totals: dict[str, np.ndarray | list[Any]] = field(default_factory=dict)
 
 
 def _summarize_retained_periods(
@@ -1118,10 +1120,10 @@ def reduce_switchback_period_summaries(
         return {}, {}
     columns_by_metric = forecast_columns or {}
     if isinstance(sequence, BernoulliWindowOrder):
-        # Warehouse summaries carry each ratio operand under its column name in `values`.
+        # Warehouse ratio operands travel in `column_totals`, apart from metric values in `values`.
         return (
             window_contrast_stats(
-                summaries, specs, sequence, metadata, columns_by_metric, summaries.values
+                summaries, specs, sequence, metadata, columns_by_metric, summaries.column_totals
             ),
             {},
         )
@@ -1134,7 +1136,7 @@ def reduce_switchback_period_summaries(
             if spec.type == "ratio":
                 for column in (spec.y_column, spec.denominator):
                     if column is not None:
-                        totals[column] = np.asarray(summaries.values[column])
+                        totals[column] = np.asarray(summaries.column_totals[column])
             else:
                 totals[spec.y_column] = np.asarray(summaries.values[spec.name])
         stats = reduce_joint_metrics(

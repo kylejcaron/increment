@@ -194,7 +194,11 @@ def _bind_definitions(
     if isinstance(experiment.design, SwitchbackDeclaration):
         from increment._study import SwitchbackObservationDesign, SwitchbackStudyEnvelope
         from increment.decision import ContrastContext, compile_contrast_procedures
-        from increment.query.switchback_source import SwitchbackWarehouseSource
+        from increment.query.switchback_source import (
+            SwitchbackWarehouseSource,
+            window_identification_from_schedule,
+        )
+        from increment.semantics.assignment import BernoulliWindowOrder
         from increment.semantics.design import Randomized
         from increment.switchback import (
             default_unit_cycle_references,
@@ -202,6 +206,12 @@ def _bind_definitions(
         )
 
         sequence = experiment.design.assignment.sequence
+        if (
+            isinstance(design, Randomized)
+            and design.allocation is None
+            and isinstance(sequence, BernoulliWindowOrder)
+        ):
+            design = window_identification_from_schedule(con, experiment.design, design)
         forecast_columns = validate_switchback_metric_admission(
             metrics,
             experiment.plan,

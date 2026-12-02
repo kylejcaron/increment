@@ -16,6 +16,7 @@ from increment._evidence_refusals import refuse_operation
 from increment._fact_resolution_refusals import FACT_DECLARED_ANY
 from increment._metric_specs import MetricSpec
 from increment._source_types import EvidenceCapabilities, refuse_switchback_live_read
+from increment._study import SWITCHBACK_IDENTIFICATION, derive_window_allocation
 from increment._switchback_refusals import (
     SWITCHBACK_ASSIGNMENT_UNRECORDED,
     SWITCHBACK_COLUMNS,
@@ -30,7 +31,8 @@ from increment._switchback_refusals import (
 from increment.errors import CodedError, refuse
 from increment.estimation.contrast import UnavailableContrastStats
 from increment.query._relation_resolver import resolve_relation_table
-from increment.semantics.assignment import FixedCountOrder
+from increment.semantics.assignment import BernoulliWindowOrder, FixedCountOrder
+from increment.semantics.design import Randomized
 from increment.semantics.models import Metric, SwitchbackDeclaration
 from increment.switchback import (
     MissingForecast,
@@ -683,7 +685,7 @@ class SwitchbackWarehouseSource:
         units, cycles, periods, assigned, control, treatment, assignment = schedule_values
         ratio = metric.type == "ratio"
         conversion = metric.type == "conversion"
-        values: dict[str, np.ndarray | list[Any]] = (
+        buckets: dict[str, np.ndarray | list[Any]] = (
             {column: [] for column in measure_columns} if ratio else {metric.name: []}
         )
         for key in expected_keys:
@@ -712,7 +714,7 @@ class SwitchbackWarehouseSource:
                         period=key[2],
                         reason="aggregated_outcome_nonfinite",
                     )
-                cast(list[Any], values[column]).append(value)
+                cast(list[Any], buckets[column]).append(value)
         summaries = RetainedPeriodSummaries(
             units=units,
             cycles=cycles,
@@ -721,7 +723,8 @@ class SwitchbackWarehouseSource:
             arms=tuple(assigned[key] for key in expected_keys),
             control_group=control,
             treatment_group=treatment,
-            values=values,
+            values={} if ratio else buckets,
+            column_totals=buckets if ratio else {},
             window=assignment.window,
             forecasts=forecasts,
         )
@@ -825,24 +828,7 @@ class SwitchbackWarehouseSource:
                     period=current[2],
                     reason="duplicate_assignment_cells",
                 )
-            arm = row[group]
-            if arm is None:
-                refuse(
-                    SWITCHBACK_MISSINGNESS,
-                    message=f"switchback group column {group!r} contains null/NaN values",
-                    column=group,
-                    reason="null_group",
-                )
-            if not isinstance(arm, str) or not arm:
-                refuse(
-                    SWITCHBACK_COLUMNS,
-                    message="logged arms must have nonempty string labels",
-                    column=group,
-                    field="group",
-                    values=[arm],
-                    reason="empty_label" if arm == "" else "non_string_label",
-                )
-            assigned[current] = arm
+            assigned[current] = _checked_arm_label(row[group], group)
         expected_keys = tuple(
             (member, current_cycle, current_period)
             for member in units
@@ -878,7 +864,7 @@ class SwitchbackWarehouseSource:
         schedule_state = _ScheduleState(units, treated)
         treated_periods = sequence.treated_periods if isinstance(sequence, FixedCountOrder) else 1
         invalid = np.flatnonzero(treated.sum(axis=2).ravel() != treated_periods)
-        if invalid.size:
+        if invalid.size and not isinstance(sequence, BernoulliWindowOrder):
             unit_index, cycle_index = np.unravel_index(int(invalid[0]), treated.shape[:2])
             cycle_assignment = tuple(treated[unit_index, cycle_index].tolist())
             observed_arms = tuple(treatment if value else control for value in cycle_assignment)
@@ -1280,3 +1266,67 @@ class SwitchbackWarehouseSource:
             route="build switchback planning evidence with from_switchback_frame",
             request=metric.name,
         )
+
+
+def _checked_arm_label(arm: object, group: str) -> str:
+    """Return a logged arm label, refusing nulls and non-text or empty labels."""
+    if arm is None:
+        refuse(
+            SWITCHBACK_MISSINGNESS,
+            message=f"switchback group column {group!r} contains null/NaN values",
+            column=group,
+            reason="null_group",
+        )
+    if not isinstance(arm, str) or not arm:
+        refuse(
+            SWITCHBACK_COLUMNS,
+            message="logged arms must have nonempty string labels",
+            column=group,
+            field="group",
+            values=[arm],
+            reason="empty_label" if arm == "" else "non_string_label",
+        )
+    return arm
+
+
+def window_identification_from_schedule(
+    con: Any, declaration: SwitchbackDeclaration, design: Randomized
+) -> Randomized:
+    """Fill an omitted per-window allocation from the arms the schedule relation logs.
+
+    Runs at build time, before any observation is read, so the study envelope carries the
+    derived allocation. The treatment label is the single non-control arm; zero or several
+    refuse with ``invalid_allocation``.
+    """
+    sequence = declaration.assignment.sequence
+    if not isinstance(sequence, BernoulliWindowOrder):
+        raise AssertionError("window allocation derivation requires a per-window coin-flip law")
+    group = "group" if declaration.columns is None else declaration.columns.group
+    schedule = resolve_relation_table(con, declaration.schedule)
+    SwitchbackWarehouseSource._require_relation_columns(schedule, (group,), "schedule")
+    labels = sorted(
+        {
+            _checked_arm_label(arm, group)
+            for arm in schedule.select(group).distinct().execute()[group]
+        },
+        key=repr,
+    )
+    allocation = derive_window_allocation(
+        sequence.probability_treated, control_group=design.control_group, realized_labels=labels
+    )
+    if allocation is None:
+        expected_control_weight, expected_treatment_weight = declaration.assignment.exposure
+        refuse(
+            SWITCHBACK_IDENTIFICATION,
+            message="the schedule must realize exactly one non-control arm for a window law",
+            control_group=design.control_group,
+            realized_labels=tuple(labels),
+            expected_control_weight=expected_control_weight,
+            expected_treatment_weight=expected_treatment_weight,
+            reason="invalid_allocation",
+        )
+    return Randomized(
+        control_group=design.control_group,
+        allocation=allocation,
+        allocation_scheme=design.allocation_scheme,
+    )
