@@ -7999,6 +7999,14 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 
 **Stage:** declaration
 
+**Condition:** Per-window coin-flip law (Bernoulli window)
+
+**Status:** supported
+
+**Reason:** the dataframe window law is the reference for the warehouse route
+
+**Stage:** declaration
+
 **Condition:** Clustered assignment
 
 **Status:** not expressible
@@ -8112,6 +8120,14 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 **Reason:** a CUPED metric on a warehouse switchback needs a pre-assignment forecasts relation
 
 **Stage:** declaration
+
+**Condition:** Per-window coin-flip law (Bernoulli window)
+
+**Status:** supported
+
+**Reason:** point, standard error and degrees of freedom match the dataframe route under unit-cycle and shared-block independence
+
+**Stage:** request
 
 **Condition:** Clustered assignment
 

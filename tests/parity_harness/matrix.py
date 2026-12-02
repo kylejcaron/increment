@@ -236,6 +236,22 @@ WAREHOUSE_SWITCHBACK_INTERACTIONS: Mapping[str, SwitchbackInteraction] = {
             f"{_SWITCHBACK_METRIC_TESTS}::test_only_complete_pre_assignment_measurements_can_adjust_a_mean",
         ),
     ),
+    "window_law": SwitchbackInteraction(
+        "Per-window coin-flip law (Bernoulli window)",
+        SwitchbackVerdict(
+            "supported",
+            None,
+            "point, standard error and degrees of freedom match the dataframe route under unit-cycle and shared-block independence",
+            "tests/test_switchback_warehouse_window.py::test_warehouse_window_law_matches_frame_route",
+            "request",
+        ),
+        frame=SwitchbackVerdict(
+            "supported",
+            None,
+            "the dataframe window law is the reference for the warehouse route",
+            "tests/test_switchback_window_frame.py::test_ratio_and_forecast_metrics_run_under_window_law",
+        ),
+    ),
     "clustering": SwitchbackInteraction(
         "Clustered assignment",
         SwitchbackVerdict(
