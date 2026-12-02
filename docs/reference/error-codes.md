@@ -21204,7 +21204,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-<p>segment comparison planning: the variance of the log contrast between the segments underflows to zero in float64 at n_per_arm={n_per_arm} (q_a={q_a}, q_b={q_b}); no minimum detectable effect is reported</p>
+<p>segment comparison planning: the variance of the log contrast between the segments underflows to zero in float64 at n_per_arm={n_per_arm} (q_a={q_a}, q_b={q_b}); the standard error is zero, so no sample size, power, or minimum detectable effect is reported</p>
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 

@@ -104,7 +104,7 @@ _PAIRWISE_REFUSALS = refusals(
         "power.r_a_above": "r_a ({r_a}) is above r_b ({r_b}) (theta={theta:.6g}) but alternative='less'; no sample size gives this design more than alpha power; flip the alternative or the order of r_a and r_b",
         "power.r_a_r": "r_a ({r_a}) and r_b ({r_b}) give the same relative lift (theta=0); no finite sample size can distinguish segment A from segment B in this design",
         "power.segment_pairwise_contrast_range": "segment comparison planning: the log contrast between r_a ({r_a}) and r_b ({r_b}) is {theta:.6g}, which is real but too small to size in float64 at this variance; no sample size is reported",
-        "power.segment_pairwise_variance_underflow": "segment comparison planning: the variance of the log contrast between the segments underflows to zero in float64 at n_per_arm={n_per_arm} (q_a={q_a}, q_b={q_b}); no minimum detectable effect is reported",
+        "power.segment_pairwise_variance_underflow": "segment comparison planning: the variance of the log contrast between the segments underflows to zero in float64 at n_per_arm={n_per_arm} (q_a={q_a}, q_b={q_b}); the standard error is zero, so no sample size, power, or minimum detectable effect is reported",
         "power.segment_pairwise_required": "segment_pairwise_required_sample_size does not support a shifted null (null_lift={null_lift}): the underlying formula has no theta0 term, so a nonzero null is not well-defined here",
         "power.segment_pairwise_achieved": "segment_pairwise_achieved_power does not support a shifted null (null_lift={null_lift}): the underlying formula has no theta0 term, so a nonzero null is not well-defined here",
         "power.segment_pairwise_minimum": "segment_pairwise_minimum_detectable_effect does not support a shifted null (null_lift={null_lift}): the underlying formula has no theta0 term, so a nonzero null is not well-defined here",
@@ -452,19 +452,14 @@ def _pairwise_se_sq(
     return _se_sq(a_t, a_c, baseline_a) + _se_sq(b_t, b_c, baseline_b)
 
 
-def _require_representable_se(se2: float, r_a: float, r_b: float) -> None:
+def _require_representable_se(se2: float, n_per_arm: float, q_a: float, q_b: float) -> None:
     """Refuse a contrast whose variance underflows to zero in float64.
 
-    A zero standard error has no representable power, so the contrast is
-    reported as too small to size rather than dividing by zero.
+    A zero standard error has no representable power or minimum detectable
+    effect, so the variance is reported rather than dividing by zero.
     """
     if se2 == 0.0:
-        _raise(
-            "power.segment_pairwise_contrast_range",
-            r_a=r_a,
-            r_b=r_b,
-            theta=_pairwise_theta(r_a, r_b),
-        )
+        _raise("power.segment_pairwise_variance_underflow", n_per_arm=n_per_arm, q_a=q_a, q_b=q_b)
 
 
 def _prepare_pairwise(
@@ -638,6 +633,7 @@ def segment_pairwise_required_sample_size(
         (a segment-by-arm cell below the floor; required sizing raises the size instead),
         ``power.segment_pairwise_reference_degenerate`` (a treatment rate of exactly one),
         ``power.segment_pairwise_contrast_range`` (a log contrast too small to size in float64),
+        ``power.segment_pairwise_variance_underflow`` (a variance that underflows to zero in float64),
         and ``breakout.segment_contrast_reference_fixed_horizon`` (a forced finite-sample plan).
     """
     procedure, baseline_a, baseline_b, design, decision = _prepare_pairwise(
@@ -697,7 +693,7 @@ def segment_pairwise_required_sample_size(
             if exc.code not in _SPLIT_FLOORS:
                 raise
             return False
-        _require_representable_se(se2, r_a, r_b)
+        _require_representable_se(se2, n_t, q_a, q_b)
         return _power_at(theta, se2, design, procedure) >= design.power
 
     n_t = _smallest_admissible_size(seed, 2, ceiling, meets_target)
@@ -747,7 +743,7 @@ def segment_pairwise_achieved_power(
         (a segment-by-arm cell below the floor), ``power.segment_pairwise_reference_degenerate``
         (a treatment rate of exactly one), a non-integer ``n_per_arm`` with
         ``power.segment_pairwise_n_per_arm_int``; a variance that underflows to zero refuses with
-        ``power.segment_pairwise_contrast_range``; a forced finite-sample plan refuses with
+        ``power.segment_pairwise_variance_underflow``; a forced finite-sample plan refuses with
         ``breakout.segment_contrast_reference_fixed_horizon``.
     """
     procedure, baseline_a, baseline_b, design, decision = _prepare_pairwise(
@@ -776,7 +772,7 @@ def segment_pairwise_achieved_power(
             q_b=q_b,
             exc=str(exc),
         )
-    _require_representable_se(se2, r_a, r_b)
+    _require_representable_se(se2, n_per_arm, q_a, q_b)
     mde_relative, mde_unavailable_reason = _companion_mde(se2, design, procedure)
     return PowerResult(
         n_per_arm=n_t,
@@ -856,8 +852,7 @@ def segment_pairwise_minimum_detectable_effect(
             q_b=q_b,
             exc=str(exc),
         )
-    if se2 == 0.0:
-        _raise("power.segment_pairwise_variance_underflow", n_per_arm=n_per_arm, q_a=q_a, q_b=q_b)
+    _require_representable_se(se2, n_per_arm, q_a, q_b)
     mde_theta = _mde_theta(se2, design, procedure)
     if mde_theta == 0.0:
         refuse(
