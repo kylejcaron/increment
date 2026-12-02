@@ -293,7 +293,8 @@ If the archive refuses a request:
   and a second `add_run` refuse; call `remove_run` first. Adding a metric to a
   program needs no removal.
 - `portfolio.archive.missing_entry`: from `open`, the file does not exist; start
-  it with `ExperimentArchive.create`. Otherwise register the program or experiment, or
+  it with `ExperimentArchive.create`. From `save`, the file's directory does not
+  exist; create it and save again. Otherwise register the program or experiment, or
   declare the metric by calling `add_program(..., replace=True)` with it added.
 - `portfolio.corpus.run_mismatch` from `add_run`: for a typo in the registration,
   correct it with `register(..., replace=True)`. For a run analyzed with other

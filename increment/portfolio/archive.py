@@ -248,26 +248,28 @@ def _require_aware(model: str, field: str, value: object) -> None:
 class ExperimentArchive:
     """Programs and experiments recorded once, saved as deterministic JSON.
 
-    The file holds declarations and run references, never outcomes, so it can be
-    committed. ``paired_dir`` (default ``paired/`` beside the file) is where paired
-    outcome summaries are kept; it is never written into the file.
+    Start one with ``create`` or load one with ``open``. The file holds declarations
+    and run references, never outcomes, so it can be committed. ``paired_dir``
+    (default ``paired/`` beside the file) is where paired outcome summaries are kept;
+    it is never written into the file.
     """
 
     __slots__ = ("_digest", "_entries", "_paired_dir", "_path", "_programs")
 
     def __init__(
         self,
-        path: Path,
-        paired_dir: Path,
-        programs: dict[str, _Program],
-        entries: dict[str, _Entry],
-        digest: str | None,
+        *,
+        _path: Path,
+        _paired_dir: Path,
+        _programs: dict[str, _Program],
+        _entries: dict[str, _Entry],
+        _digest: str | None,
     ) -> None:
-        self._path = path
-        self._paired_dir = paired_dir
-        self._programs = programs
-        self._entries = entries
-        self._digest = digest
+        self._path = _path
+        self._paired_dir = _paired_dir
+        self._programs = _programs
+        self._entries = _entries
+        self._digest = _digest
 
     @staticmethod
     def _paths(path: Path | str, paired_dir: Path | str | None) -> tuple[Path, Path]:
@@ -286,7 +288,7 @@ class ExperimentArchive:
                 name=str(resolved),
                 action="open it with ExperimentArchive.open",
             )
-        return cls(resolved, paired, {}, {}, None)
+        return cls(_path=resolved, _paired_dir=paired, _programs={}, _entries={}, _digest=None)
 
     @classmethod
     def open(cls, path: Path | str, *, paired_dir: Path | str | None = None) -> ExperimentArchive:
@@ -301,7 +303,13 @@ class ExperimentArchive:
                 name=str(resolved),
                 action="start it with ExperimentArchive.create",
             )
-        return cls(resolved, paired, dict(archive.programs), dict(archive.experiments), digest)
+        return cls(
+            _path=resolved,
+            _paired_dir=paired,
+            _programs=dict(archive.programs),
+            _entries=dict(archive.experiments),
+            _digest=digest,
+        )
 
     def add_program(  # noqa: PLR0913
         self,
@@ -343,7 +351,11 @@ class ExperimentArchive:
             metrics=dict(metrics),
         )
         if control == treatment:
-            refuse(_TARGET, experiment_id=name, reason=_SAME_ARMS)
+            refuse(
+                _TARGET,
+                experiment_id=name,
+                reason=f"program {name} declares the same treatment and control",
+            )
         for experiment_id, entry in self._entries.items():
             if entry.program == name and len(set(_arms(program, entry))) == 1:
                 refuse(_TARGET, experiment_id=experiment_id, reason=_SAME_ARMS)
@@ -392,6 +404,14 @@ class ExperimentArchive:
         Arms default to the program's. ``replace=True`` corrects an experiment that has
         no recorded run and keeps its removed runs.
         """
+        _require_name("ExperimentArchive.register", "program", program)
+        if program not in self._programs:
+            refuse(
+                _MISSING,
+                kind="program",
+                name=program,
+                action="add it with add_program first",
+            )
         _require_name("ExperimentArchive.register", "experiment_id", experiment_id)
         _require_aware("ExperimentArchive.register", "registered_at", registered_at)
         if enrollment_start is not None:
@@ -412,13 +432,6 @@ class ExperimentArchive:
             treatment=treatment,
             removed_runs=() if current is None else current.removed_runs,
         )
-        if program not in self._programs:
-            refuse(
-                _MISSING,
-                kind="program",
-                name=program,
-                action="add it with add_program first",
-            )
         if len(set(_arms(self._programs[program], entry))) == 1:
             refuse(_TARGET, experiment_id=experiment_id, reason=_SAME_ARMS)
         if current is not None:
@@ -480,8 +493,9 @@ class ExperimentArchive:
     def remove_run(self, experiment_id: str, *, at: datetime, note: str) -> None:
         """Move an experiment's run to its removed runs; the experiment stays, without a run.
 
-        ``at`` and ``note`` record when and why. A run removed by mistake can be added
-        again and removed later; the same run cannot be removed twice at one ``at``.
+        ``at`` and ``note`` record when and why; ``at`` cannot precede the time the run
+        was pinned. A run removed by mistake can be added again and removed later; the
+        same run cannot be removed twice at one ``at``.
         """
         _require_aware("ExperimentArchive.remove_run", "at", at)
         _require_name("ExperimentArchive.remove_run", "note", note)
@@ -494,6 +508,14 @@ class ExperimentArchive:
                 kind="run for experiment",
                 name=experiment_id,
                 action="add it with add_run first",
+            )
+        if at < entry.run.pinned_at:
+            refuse(
+                MODEL_FIELD_REFUSALS["model.field.range"],
+                model="ExperimentArchive.remove_run",
+                field="at",
+                value=at,
+                constraint=f"on or after {entry.run.pinned_at.isoformat()}, when the run was added",
             )
         removed = _RemovedRun(**dict(entry.run), removed_at=at, note=note)
         if any(
@@ -759,7 +781,7 @@ class ExperimentArchive:
         _write_atomic(path, content, mode=_OWNER_ONLY)
 
     def save(self) -> None:
-        """Write the archive, refusing if the file changed since it was opened or saved."""
+        """Write the archive, refusing if it changed on disk or its directory is missing."""
         try:
             on_disk = _digest(self._path.read_bytes())
             mode = stat.S_IMODE(self._path.stat().st_mode)
@@ -767,6 +789,13 @@ class ExperimentArchive:
             on_disk, mode = None, None
         if on_disk != self._digest:
             refuse(_CHANGED, path=str(self._path))
+        if not self._path.parent.is_dir():
+            refuse(
+                _MISSING,
+                kind="directory",
+                name=str(self._path.parent),
+                action="create the directory first, then save again",
+            )
         data = _File(
             schema_version=_VERSION, programs=self._programs, experiments=self._entries
         ).model_dump(mode="json")

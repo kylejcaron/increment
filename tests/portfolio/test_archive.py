@@ -37,6 +37,8 @@ from increment.synthesis import (
 FIXTURE = Path(__file__).parents[1] / "fixtures" / "experiment_archive_v1.json"
 MARKETS = ("east", "north", "south", "west")
 REGISTERED = datetime(2026, 1, 5, tzinfo=UTC)
+# Removal times fall after every run the tests pin, which add_run pins at the current time.
+LATER = datetime.now(UTC).replace(microsecond=0) + timedelta(days=1)
 PROGRAM_FILE = {
     "intervention_class": "checkout",
     "intervention": "new checkout",
@@ -125,11 +127,15 @@ def _code(excinfo):
     return excinfo.value.code
 
 
+def _utc(moment):
+    return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def test_saved_archive_reopens_equal_from_another_directory(tmp_path, monkeypatch):
     path = tmp_path / "repo" / "archive.json"
     path.parent.mkdir()
-    paired = tmp_path / "secure" / "paired"
-    archive = ExperimentArchive.create(path, paired_dir=paired)
+    monkeypatch.chdir(tmp_path)
+    archive = ExperimentArchive.create("repo/archive.json", paired_dir="secure/paired")
     _add_program(archive)
     for eid in MARKETS[:3]:
         _register(archive, eid)
@@ -142,6 +148,9 @@ def test_saved_archive_reopens_equal_from_another_directory(tmp_path, monkeypatc
         control="legacy",
         treatment="fast",
     )
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
     archive.save()
 
     west = _entry_file(
@@ -160,10 +169,7 @@ def test_saved_archive_reopens_equal_from_another_directory(tmp_path, monkeypatc
     assert saved.decode() == _canonical(expected)
     assert str(tmp_path) not in saved.decode()
 
-    elsewhere = tmp_path / "elsewhere"
-    elsewhere.mkdir()
-    monkeypatch.chdir(elsewhere)
-    reopened = ExperimentArchive.open(path, paired_dir=paired)
+    reopened = ExperimentArchive.open("../repo/archive.json", paired_dir="../secure/paired")
     reopened.save()
     assert path.read_bytes() == saved
 
@@ -189,7 +195,7 @@ def test_register_refuses_unknown_program_and_duplicate_id(tmp_path):
     path = tmp_path / "archive.json"
     archive = ExperimentArchive.create(path)
     with pytest.raises(CodedError) as excinfo:
-        _register(archive, "east")
+        _register(archive, "east", registered_at=datetime(2026, 1, 5), planned_control=-1)
     assert _code(excinfo) == "portfolio.archive.missing_entry"
 
     _add_program(archive)
@@ -205,11 +211,13 @@ def test_register_refuses_unknown_program_and_duplicate_id(tmp_path):
     }
 
 
-def test_registration_time_must_be_aware(tmp_path):
+def test_registration_times_must_be_aware(tmp_path):
     archive = ExperimentArchive.create(tmp_path / "archive.json")
     _add_program(archive)
-    with pytest.raises(InvalidRequestError):
-        _register(archive, "east", registered_at=datetime(2026, 1, 5))
+    for field in ("registered_at", "enrollment_start"):
+        with pytest.raises(InvalidRequestError) as excinfo:
+            _register(archive, "east", **{field: datetime(2026, 1, 5)})
+        assert (_code(excinfo), excinfo.value.context["field"]) == ("model.field.type", field)
 
 
 @pytest.mark.parametrize(("name", "code"), [("", "model.field.length"), (7, "model.field.type")])
@@ -304,6 +312,43 @@ def test_save_keeps_the_file_mode_and_creates_with_the_umask_default(tmp_path):
     _add_program(archive)
     archive.save()
     assert stat.S_IMODE(path.stat().st_mode) == 0o664
+
+
+def test_save_into_a_missing_directory_refuses_naming_it(tmp_path):
+    directory = tmp_path.resolve() / "missing"
+    archive = ExperimentArchive.create(directory / "archive.json")
+    _add_program(archive)
+    with pytest.raises(CodedError) as excinfo:
+        archive.save()
+    assert (_code(excinfo), excinfo.value.context["name"]) == (
+        "portfolio.archive.missing_entry",
+        str(directory),
+    )
+    assert not directory.exists()
+
+    directory.mkdir()
+    archive.save()
+    assert "checkout-v1" in json.loads((directory / "archive.json").read_text())["programs"]
+
+
+def test_remove_run_refusals_leave_the_archive_unchanged(tmp_path):
+    path = tmp_path / "archive.json"
+    archive = ExperimentArchive.create(path)
+    _add_program(archive)
+    _register(archive, "east")
+    archive.save()
+    written = path.read_bytes()
+    attempts = (
+        (LATER, "no run was added", "portfolio.archive.missing_entry"),
+        (datetime(2026, 2, 1), "naive time", "model.field.type"),
+        (LATER, "", "model.field.length"),
+    )
+    for at, note, code in attempts:
+        with pytest.raises(InvalidRequestError) as excinfo:
+            archive.remove_run("east", at=at, note=note)
+        assert _code(excinfo) == code
+    archive.save()
+    assert path.read_bytes() == written
 
 
 def _with_version(version):
@@ -612,6 +657,26 @@ def test_add_run_refuses_a_run_with_other_arms(saved):
 
 
 @pytest.mark.integration
+def test_remove_run_refuses_a_time_before_the_run_was_pinned(saved):
+    archive = _archive(saved)
+    before = datetime.now(UTC)
+    archive.add_run(saved.store, saved.runs["east"], paired=saved.paired["east"])
+    archive.save()
+    path = saved.root / "archive.json"
+    written = path.read_bytes()
+    with pytest.raises(InvalidRequestError) as excinfo:
+        archive.remove_run("east", at=before - timedelta(seconds=1), note="removed too early")
+    context = excinfo.value.context
+    assert (_code(excinfo), context["model"], context["field"]) == (
+        "model.field.range",
+        "ExperimentArchive.remove_run",
+        "at",
+    )
+    archive.save()
+    assert path.read_bytes() == written
+
+
+@pytest.mark.integration
 def test_add_run_refuses_a_run_from_another_store(saved, tmp_path):
     archive = _archive(saved)
     elsewhere = ParquetResultsStore(tmp_path / "elsewhere")
@@ -625,6 +690,10 @@ def test_add_run_refuses_a_run_from_another_store(saved, tmp_path):
     with pytest.raises(CodedError) as excinfo:
         archive.add_run(saved.store, unsaved)
     assert _code(excinfo) == "store.run.not_found"
+
+    assert not (saved.root / "paired").exists()
+    archive.add_run(saved.store, saved.runs["east"], paired=saved.paired["east"])
+    archive.add_run(saved.store, saved.runs["north"], paired=saved.paired["north"])
 
 
 @pytest.mark.integration
@@ -640,6 +709,8 @@ def test_add_run_refuses_paired_evidence_that_disagrees_with_the_run(saved):
         with pytest.raises(CodedError) as excinfo:
             archive.add_run(saved.store, saved_run, paired=paired)
         assert _code(excinfo) == code
+        assert not (saved.root / "paired").exists()
+    archive.add_run(saved.store, east, paired=saved.paired["east"])
 
 
 @pytest.mark.integration
@@ -663,7 +734,7 @@ def test_second_run_refuses_until_removed(saved):
         archive.add_run(saved.store, rerun)
     assert _code(excinfo) == "portfolio.archive.duplicate_entry"
 
-    first, mistake, again = (datetime(2026, 2, day, tzinfo=UTC) for day in (1, 2, 3))
+    first, mistake, again = (LATER + timedelta(days=day) for day in (0, 1, 2))
     archive.remove_run("east", at=first, note="window was misconfigured")
     archive.add_run(saved.store, rerun)
     archive.remove_run("east", at=mistake, note="removed by mistake")
@@ -676,9 +747,9 @@ def test_second_run_refuses_until_removed(saved):
     assert entry["run"]["run_id"] == rerun.run_id
     removed = entry["removed_runs"]
     assert [(row["removed_at"], row["note"]) for row in removed] == [
-        ("2026-02-01T00:00:00Z", "window was misconfigured"),
-        ("2026-02-02T00:00:00Z", "removed by mistake"),
-        ("2026-02-03T00:00:00Z", "superseded"),
+        (_utc(first), "window was misconfigured"),
+        (_utc(mistake), "removed by mistake"),
+        (_utc(again), "superseded"),
     ]
     assert [{key: row[key] for key in _row(east)} for row in removed] == [
         _row(east),
@@ -712,7 +783,7 @@ def test_replace_refuses_while_a_run_is_recorded(saved):
             correct()
         assert _code(excinfo) == "portfolio.archive.duplicate_entry"
 
-    archive.remove_run("east", at=datetime(2026, 2, 1, tzinfo=UTC), note="wrong setting")
+    archive.remove_run("east", at=LATER, note="wrong setting")
     for correct in corrections:
         correct()
     archive.save()
@@ -726,7 +797,7 @@ def test_adding_a_metric_keeps_recorded_runs(saved):
     archive = _archive(saved)
     for eid in MARKETS:
         archive.add_run(saved.store, saved.runs[eid], paired=saved.paired[eid])
-    archive.remove_run("east", at=datetime(2026, 2, 1, tzinfo=UTC), note="window was misconfigured")
+    archive.remove_run("east", at=LATER, note="window was misconfigured")
     archive.add_run(saved.store, saved.runs["east-rerun"])
     archive.save()
     recorded = _saved_experiments(saved)
@@ -840,18 +911,17 @@ def test_pooled_estimate_is_withheld_with_one_market_without_a_run(saved):
 def test_removed_run_note_survives_synthesis(saved):
     archive = _with_runs(saved)
     plus_two = timezone(timedelta(hours=2))
-    archive.remove_run(
-        "west", at=datetime(2026, 2, 3, 2, tzinfo=plus_two), note="arms were swapped"
-    )
+    latest = LATER + timedelta(days=2)
+    archive.remove_run("west", at=latest.astimezone(plus_two), note="arms were swapped")
     archive.add_run(saved.store, saved.runs["west"], paired=saved.paired["west"])
-    archive.remove_run("west", at=datetime(2026, 2, 1, tzinfo=UTC), note="window misconfigured")
+    archive.remove_run("west", at=LATER, note="window misconfigured")
     replications = _replication_set(archive)
     records = archive.records(saved.store, replications)
 
     west = records[-1]
     assert west.model_dump(mode="json")["reason"] == {
         "code": "run_not_added",
-        "context": {"removed_at": "2026-02-03T00:00:00Z", "note": "arms were swapped"},
+        "context": {"removed_at": _utc(latest), "note": "arms were swapped"},
     }
     assert Replication.from_json(west.to_json()) == west
     result = synthesize(replications, records)
@@ -866,7 +936,7 @@ def test_set_from_registration_works_after_runs_are_added(saved):
         archive.add_run(saved.store, saved.runs[eid], paired=saved.paired[eid])
     assert _replication_set(archive) == before
     assert archive.records(saved.store, before) == _expected(saved, before)
-    archive.remove_run("east", at=datetime(2026, 2, 1, tzinfo=UTC), note="window misconfigured")
+    archive.remove_run("east", at=LATER, note="window misconfigured")
     assert _replication_set(archive) == before
 
 
