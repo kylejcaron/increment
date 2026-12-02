@@ -11,6 +11,7 @@ from increment.errors import CapabilityError, InvalidRequestError
 from increment.estimation.health import ExperimentHealth, HealthCheck
 from increment.readouts._evidence import (
     acquire_health_scope,
+    has_window_assignment_law,
     health_population,
     load_health_diagnostics,
     load_health_feed_diagnostics,
@@ -230,9 +231,8 @@ def _allocation_check(
     check_name = "assigned_allocation" if population == "assigned" else "triggered_balance"
     if population == "assigned" and isinstance(binding.state, ContrastAnalysisState):
         metric = binding.metrics[0] if binding.metrics else None
-        stats = None if metric is None else window_assignment_stats(binding.source, metric)
-        if stats is not None:
-            return _window_law_check(population, stats)
+        if metric is not None and has_window_assignment_law(binding.state):
+            return _window_law_check(population, window_assignment_stats(binding.source, metric))
         return HealthCheck(
             check=check_name,
             analysis_population=population,

@@ -92,8 +92,9 @@ from increment._source_types import (
 from increment._trigger_integrity import (
     validate_trigger_fires_in_every_arm as _validate_trigger,
 )
-from increment.decision import DefinitionsArmAnalysisState
+from increment.decision import ContrastAnalysisState, DefinitionsArmAnalysisState
 from increment.errors import CapabilityError, CodedError, refuse
+from increment.semantics.assignment import BernoulliWindowOrder
 from increment.semantics.models import Breakout
 from increment.sources import BreakoutMomentsSource, EvidenceSource, require_operation
 
@@ -555,10 +556,14 @@ def health_population(src: EvidenceSource) -> Literal["assigned", "triggered"]:
     return _view_population(src)
 
 
-def window_assignment_stats(src: EvidenceSource, metric: Any) -> Any | None:
-    """Acquire one metric's contrast stats when its assignment law is per-window."""
-    stats = acquire_contrast_stats(src, ContrastStatsRequest(metric))
-    return stats if stats.randomization_law == "bernoulli_window" else None
+def has_window_assignment_law(state: ContrastAnalysisState) -> bool:
+    """Whether the study's declared assignment law is per-window."""
+    return isinstance(state.source.context.study.assignment.sequence, BernoulliWindowOrder)
+
+
+def window_assignment_stats(src: EvidenceSource, metric: Any) -> Any:
+    """Acquire one metric's contrast stats for its per-window assignment law."""
+    return acquire_contrast_stats(src, ContrastStatsRequest(metric))
 
 
 def load_health_diagnostics(

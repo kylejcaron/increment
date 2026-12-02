@@ -233,10 +233,12 @@ exposure, washout/observation/retained step and row counts, `carryover_order`,
 `identifying_assumption`, and any integrity failures. For fixed count it
 checks the number of treated positions and realized support, not equality
 of pattern frequencies. It is not an SRM test and contains no p-value or anytime-valid
-guarantee. Unit-arm checks do not apply to switchback order randomization:
-`health_check` reports assignment balance as unavailable
-(`integrity.switchback_assignment_law`) and `srm` refuses with
-`facade.analysis.contrast_unavailable`.
+guarantee. Unit-arm checks do not apply to switchback order randomization. For a per-window
+switchback (`from_switchback_frame` with `BernoulliWindowOrder`), `health_check`
+tests the assigned window counts with the same gate and always-valid tail the
+readout's integrity check uses. For an independent-order switchback, `health_check`
+reports assignment balance as unavailable (`integrity.switchback_assignment_law`),
+and `srm` refuses with `facade.analysis.contrast_unavailable`.
 
 Unit-cycle envelopes support additive `sum` aggregation only; they reject
 `any`/conversion shifts, whose binary support does not permit an unrestricted

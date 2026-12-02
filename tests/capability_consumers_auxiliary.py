@@ -1457,6 +1457,14 @@ CONSUMER_CONTRACTS: tuple[ConsumerContract, ...] = (
                 "tests.test_experiment_health::test_health_switchback_does_not_substitute_unit_arm_srm",
             ),
             _expectation(
+                "health_switchback_window_law",
+                "health_check()",
+                "from_switchback_panel",
+                "per-window switchback assignment counts tested against the readout's window law",
+                "supported",
+                "tests.test_experiment_health::test_health_window_law_agrees_with_the_readout",
+            ),
+            _expectation(
                 "health_moments",
                 "health_check()",
                 "from_moments",
