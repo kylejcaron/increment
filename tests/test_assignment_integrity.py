@@ -469,16 +469,16 @@ def test_nonconstant_design_allocation_is_not_inferred():
     assert result.code == "integrity.allocation_missing_or_nonconstant"
 
 
-def _window_law():
-    from increment.semantics.assignment import BernoulliWindowOrder
+def _window_stats(*, treated, control):
+    from tests.estimation.test_contrast import A, _make_window_stats
 
-    return BernoulliWindowOrder(probability_treated=0.5, independence_unit="unit_cycle")
+    return _make_window_stats(A, assigned_treated_windows=treated, assigned_control_windows=control)
 
 
 def test_window_law_integrity_checks_assigned_window_counts_against_probability():
-    from increment.estimation.assignment_integrity import assignment_integrity
+    from increment.estimation.assignment_integrity import window_law_integrity
 
-    result = assignment_integrity(_window_law(), {"control": 40, "treatment": 40})
+    result = window_law_integrity(_window_stats(treated=40, control=40))
     assert result.status == "not_rejected"
     assert result.construction == "always_valid"
     assert result.observed == {"control": 40, "treatment": 40}
@@ -486,15 +486,15 @@ def test_window_law_integrity_checks_assigned_window_counts_against_probability(
 
 
 def test_window_law_integrity_fails_on_imbalanced_window_counts():
-    from increment.estimation.assignment_integrity import assignment_integrity
+    from increment.estimation.assignment_integrity import window_law_integrity
 
-    result = assignment_integrity(_window_law(), {"control": 900, "treatment": 100})
+    result = window_law_integrity(_window_stats(treated=100, control=900))
     assert result.status == "failed"
 
 
 def test_window_law_integrity_without_counts_is_not_checked():
-    from increment.estimation.assignment_integrity import assignment_integrity
+    from increment.estimation.assignment_integrity import window_law_integrity
 
-    result = assignment_integrity(_window_law(), None)
+    result = window_law_integrity(_window_stats(treated=None, control=None))
     assert result.status == "not_checked_missing_counts"
     assert result.code == "integrity.counts_missing"

@@ -853,6 +853,30 @@ def test_health_switchback_does_not_substitute_unit_arm_srm() -> None:
     assert assigned.srm is None
 
 
+@pytest.mark.parametrize(
+    ("excluded", "status", "conclusion"),
+    [(0, "not_rejected", "not_rejected"), (30, "failed", "warning")],
+)
+def test_health_window_law_agrees_with_the_readout(excluded, status, conclusion) -> None:
+    from tests.test_readouts_switchback import _window_integrity, _window_readout, _window_units
+    from tests.test_switchback_window_frame import _frame_experiment
+
+    units = _window_units([3] * 6, excluded=excluded)
+    readout, _ = _window_readout(units)
+    integrity = _window_integrity(readout)
+    assert integrity.status == status
+
+    experiment, resolver = _frame_experiment(units)
+    check = next(
+        check
+        for check in health_check(experiment, resolver).checks
+        if check.check == "assigned_allocation"
+    )
+    assert check.availability == "available"
+    assert check.conclusion == conclusion
+    assert check.context["observed"] == integrity.observed
+
+
 def test_health_moments_replay_does_not_reconstruct_trigger_population() -> None:
     from increment import from_moments
     from tests.test_analysis_moments import _legacy_fixed10_rows

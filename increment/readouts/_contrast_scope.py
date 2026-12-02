@@ -7,13 +7,16 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from increment._canonical import canonical_digest_bytes, canonical_json_bytes
 from increment.estimation.advisory import ReadoutAdvisory
-from increment.estimation.assignment_integrity import assignment_integrity, fixed_count_integrity
+from increment.estimation.assignment_integrity import (
+    assignment_integrity,
+    fixed_count_integrity,
+    window_law_integrity,
+)
 from increment.estimation.contrast_results import ContrastResults
 from increment.estimation.readout_types import (
     CellFailure,
     CellKey,
     CellRecord,
-    IntegrityResult,
     PopulationRoster,
     ReadoutMetadata,
     ReadoutScope,
@@ -24,7 +27,6 @@ from increment.estimation.readout_types import (
 from increment.readouts._common import _warn
 from increment.readouts._metric_type import declared_metric_type, declared_metric_types
 from increment.readouts._source_digest import component, composite_source, input_evidence
-from increment.semantics.assignment import BernoulliWindowOrder
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -64,34 +66,6 @@ def _cell_record(cell: CellKey, row: ContrastResult, snapshot_id: str) -> CellRe
 
 
 _MINORITY_WINDOW_THRESHOLD = 40
-
-
-def _window_integrity(
-    design: ContrastStats | SwitchbackMetricStats | UnavailableContrastStats,
-    results: Sequence[ContrastResult],
-) -> IntegrityResult:
-    """Check the per-window law over the full assigned schedule, not the retained units."""
-    assert design.treatment_probability is not None
-    row = next(
-        (
-            r
-            for r in results
-            if r.assigned_treated_windows is not None and r.assigned_control_windows is not None
-        ),
-        None,
-    )
-    control = None if row is None else row.assigned_control_windows
-    treated = None if row is None else row.assigned_treated_windows
-    counts = (
-        None if control is None or treated is None else {"control": control, "treatment": treated}
-    )
-    return assignment_integrity(
-        BernoulliWindowOrder(
-            probability_treated=design.treatment_probability,
-            independence_unit=design.independence_grain,
-        ),
-        counts,
-    )
 
 
 def _warn_window_readout(results: Sequence[ContrastResult]) -> None:
@@ -234,7 +208,7 @@ def scope_contrast_results(
             draws=design.n_blocks if design.n_blocks is not None else design.n_cycles,
         )
     elif design is not None and design.randomization_law == "bernoulli_window":
-        integrity = _window_integrity(design, results)
+        integrity = window_law_integrity(design)
         _warn_window_readout(results)
     else:
         integrity = assignment_integrity(None, None)

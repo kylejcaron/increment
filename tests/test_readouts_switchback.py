@@ -1161,11 +1161,15 @@ def _window_units(treated_per_unit, *, excluded=0):
 
 
 def _window_readout(units, **options):
-    """Run the readout, returning it with the warning codes it emitted."""
+    """Run the readout, returning it with the warnings it emitted."""
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         readout = _frame_route(units, **options)
-    return readout, [getattr(item.message, "code", None) for item in caught]
+    return readout, [item.message for item in caught]
+
+
+def _warnings_with_code(messages, code):
+    return [message for message in messages if getattr(message, "code", None) == code]
 
 
 @pytest.mark.parametrize(
@@ -1176,14 +1180,41 @@ def _window_readout(units, **options):
     ],
 )
 def test_few_minority_windows_warning_threshold(treated_per_unit, warns):
-    _, codes = _window_readout(_window_units(treated_per_unit))
-    assert ("readouts.switchback.few_minority_windows" in codes) == warns
+    _, messages = _window_readout(_window_units(treated_per_unit))
+    found = _warnings_with_code(messages, "readouts.switchback.few_minority_windows")
+    assert bool(found) == warns
+
+
+def test_few_minority_windows_warning_context():
+    # 26 treated and 52 control windows are retained, so treatment is the thin arm.
+    _, messages = _window_readout(_window_units([2] * 13))
+    (warning,) = _warnings_with_code(messages, "readouts.switchback.few_minority_windows")
+    assert warning.context == {
+        "minority_arm": "treatment",
+        "retained_windows": 26,
+        "threshold": 40,
+    }
+
+
+def test_few_minority_windows_judge_retained_windows_not_assigned_windows():
+    # Retained windows are 39 per arm; the excluded unit's control window
+    # brings the assigned control count to 40, which must not suppress the warning.
+    _, messages = _window_readout(_window_units([3] * 13, excluded=1))
+    (warning,) = _warnings_with_code(messages, "readouts.switchback.few_minority_windows")
+    assert warning.context == {"minority_arm": "control", "retained_windows": 39, "threshold": 40}
 
 
 @pytest.mark.parametrize(("excluded", "warns"), [(0, False), (1, True)])
 def test_excluded_units_warning_threshold(excluded, warns):
-    _, codes = _window_readout(_window_units([3] * 6, excluded=excluded))
-    assert ("readouts.switchback.excluded_units" in codes) == warns
+    _, messages = _window_readout(_window_units([3] * 6, excluded=excluded))
+    found = _warnings_with_code(messages, "readouts.switchback.excluded_units")
+    assert bool(found) == warns
+
+
+def test_excluded_units_warning_context():
+    _, messages = _window_readout(_window_units([3] * 6, excluded=1))
+    (warning,) = _warnings_with_code(messages, "readouts.switchback.excluded_units")
+    assert warning.context == {"excluded_units": 1, "units": 7}
 
 
 def _window_integrity(readout):
@@ -1192,26 +1223,23 @@ def _window_integrity(readout):
 
 
 def test_window_law_integrity_checks_the_assigned_window_counts():
-    units = _window_units([3] * 6, excluded=1)
-    readout, _ = _window_readout(units)
+    # Six units with three treated windows each give 18 treated and 18 control;
+    # the excluded unit adds 5 treated and 1 control.
+    readout, _ = _window_readout(_window_units([3] * 6, excluded=1))
     integrity = _window_integrity(readout)
-    assigned_treated = sum(sum(arms) for arms, _ in units.values())
-    assigned_control = sum(len(arms) - sum(arms) for arms, _ in units.values())
     assert integrity.status == "not_rejected"
-    assert integrity.observed == {"control": assigned_control, "treatment": assigned_treated}
+    assert integrity.observed == {"control": 19, "treatment": 23}
     assert integrity.expected == {"control": 0.5, "treatment": 0.5}
 
 
 def test_window_law_integrity_ignores_a_missing_first_metric():
-    units = _window_units([3] * 6, excluded=1)
-    baseline, _ = _window_readout(units, metrics=("revenue", "orders"))
     missing_first, _ = _window_readout(
-        units,
+        _window_units([3] * 6, excluded=1),
         metrics=("orders_per_session", "revenue"),
-        sessions_zero=tuple((unit, True) for unit in units),
+        sessions_zero=tuple((unit, True) for unit in _window_units([3] * 6, excluded=1)),
     )
     assert any(
         row.metric == "orders_per_session" and not row.sampling_available for row in missing_first
     )
-    assert _window_integrity(missing_first).observed == _window_integrity(baseline).observed
-    assert _window_integrity(missing_first).expected == _window_integrity(baseline).expected
+    assert _window_integrity(missing_first).observed == {"control": 19, "treatment": 23}
+    assert _window_integrity(missing_first).expected == {"control": 0.5, "treatment": 0.5}

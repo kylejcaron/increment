@@ -35,8 +35,16 @@ from tests.test_switchback_window_frame import (
     _window_rows,
 )
 
-# Frame fixtures are small; the thin-arm warning is tested in test_readouts_switchback.py.
-pytestmark = pytest.mark.filterwarnings("ignore::increment.errors.IncrementWarning")
+# Frame fixtures are small, so the thin-arm and left-out-unit warnings fire here.
+# Their codes and context are asserted in test_readouts_switchback.py.
+pytestmark = [
+    pytest.mark.filterwarnings(
+        r"ignore:switchback.+ arm has \d+ windows:increment.errors.IncrementWarning"
+    ),
+    pytest.mark.filterwarnings(
+        "ignore:switchback.+estimate covers:increment.errors.IncrementWarning"
+    ),
+]
 
 _REQUIRED_FIELDS: dict[str, object] = {
     "cycles": 2,

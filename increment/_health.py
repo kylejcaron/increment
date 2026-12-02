@@ -15,6 +15,7 @@ from increment.readouts._evidence import (
     load_health_diagnostics,
     load_health_feed_diagnostics,
     load_health_observation_edges,
+    window_assignment_stats,
 )
 from increment.sources import _health_snapshot_id
 
@@ -187,6 +188,35 @@ def _collect(
     )
 
 
+def _window_law_check(population: Population, stats: Any) -> HealthCheck:
+    """Check the per-window law on the assigned window counts the readout uses."""
+    from increment.estimation.assignment_integrity import window_law_integrity
+
+    integrity = window_law_integrity(stats)
+    if integrity.status not in {"failed", "not_rejected"}:
+        return HealthCheck(
+            check="assigned_allocation",
+            analysis_population=population,
+            availability="unavailable",
+            code=integrity.code,
+            context={
+                **dict(integrity.context),
+                "reason": f"Assignment-law admission is {integrity.status}.",
+            },
+        )
+    return HealthCheck(
+        check="assigned_allocation",
+        analysis_population=population,
+        availability="available",
+        conclusion="warning" if integrity.status == "failed" else "not_rejected",
+        context={
+            **dict(integrity.context),
+            "observed": dict(integrity.observed or {}),
+            "expected": dict(integrity.expected or {}),
+        },
+    )
+
+
 def _allocation_check(
     binding: SourceBinding,
     population: Population,
@@ -199,6 +229,10 @@ def _allocation_check(
 
     check_name = "assigned_allocation" if population == "assigned" else "triggered_balance"
     if population == "assigned" and isinstance(binding.state, ContrastAnalysisState):
+        metric = binding.metrics[0] if binding.metrics else None
+        stats = None if metric is None else window_assignment_stats(binding.source, metric)
+        if stats is not None:
+            return _window_law_check(population, stats)
         return HealthCheck(
             check=check_name,
             analysis_population=population,

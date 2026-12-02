@@ -8,14 +8,15 @@ from decimal import Decimal, InvalidOperation
 from typing import TYPE_CHECKING, Any, Literal, cast, overload
 
 from increment._analysis_config import overlay_configs, resolve_configs
-from increment._evidence_loaders import day_axis_grains as _declared_day_axis_grains
 from increment._evidence_loaders import (
+    acquire_contrast_stats,
     load_moments,
     load_moments_batch,
     load_unit_rows,
     require_request_evidence,
     source_for_population,
 )
+from increment._evidence_loaders import day_axis_grains as _declared_day_axis_grains
 from increment._evidence_loaders import load_native_trigger_rates as _load_native_trigger_rates
 from increment._evidence_loaders import (
     load_triggered_observation_edge as _load_triggered_observation_edge,
@@ -45,6 +46,7 @@ from increment._evidence_types import (
     ComplianceRequest,
     ComplianceSeriesRequest,
     ComplianceSummary,
+    ContrastStatsRequest,
     CountEvidence,
     CountsRequest,
     DayAxisRequest,
@@ -551,6 +553,12 @@ def acquire_health_scope(
 def health_population(src: EvidenceSource) -> Literal["assigned", "triggered"]:
     """Select the health report's capture population from its declaration."""
     return _view_population(src)
+
+
+def window_assignment_stats(src: EvidenceSource, metric: Any) -> Any | None:
+    """Acquire one metric's contrast stats when its assignment law is per-window."""
+    stats = acquire_contrast_stats(src, ContrastStatsRequest(metric))
+    return stats if stats.randomization_law == "bernoulli_window" else None
 
 
 def load_health_diagnostics(
