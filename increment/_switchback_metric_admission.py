@@ -105,9 +105,10 @@ def forecast_column(spec: MetricSpec, reject: Reject) -> str | None:
     if (
         method is not None
         and method.variance_reduction == "cuped"
-        and any(
-            getattr(method, key, None) is not None
-            for key in ("propensity_learner", "outcome_learner", "folds")
+        and (
+            method.propensity_learner is not None
+            or method.outcome_learner is not None
+            or method.folds is not None
         )
     ):
         reject(
