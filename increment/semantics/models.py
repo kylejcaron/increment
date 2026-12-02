@@ -2035,7 +2035,7 @@ class SwitchbackDeclaration(_Base):
                 if isinstance(sequence, Mapping)
                 else getattr(sequence, "scheme", None)
             )
-            if scheme == "bernoulli_window":
+            if metrics and scheme == "bernoulli_window":
                 refuse(
                     SWITCHBACK_CONTRAST_REFERENCE,
                     metrics=metrics,
