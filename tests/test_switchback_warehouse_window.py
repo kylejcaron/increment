@@ -311,6 +311,14 @@ def test_warehouse_window_health_reads_window_law_without_outcomes(tmp_path, mon
         SwitchbackWarehouseSource, "validate_observations_for_relations", _no_outcome_read
     )
     monkeypatch.setattr(SwitchbackWarehouseSource, "contrast_stats_for_relations", _no_outcome_read)
+    original_pin_sources = SwitchbackWarehouseSource.pin_sources
+
+    def _assignment_only_pins(self, metrics=(), *, assignment_only=False):
+        if not assignment_only or metrics:
+            raise AssertionError("health_check must pin the assignment relations only")
+        return original_pin_sources(self, metrics, assignment_only=True)
+
+    monkeypatch.setattr(SwitchbackWarehouseSource, "pin_sources", _assignment_only_pins)
     ibis = pytest.importorskip("ibis")
     units = {"a": A6, "b": B6}
     con = ibis.duckdb.connect()
