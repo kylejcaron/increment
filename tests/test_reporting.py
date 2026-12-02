@@ -1051,6 +1051,59 @@ def test_dimensioned_trend_carries_dim_column(report):
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize(("literal_outcome", "null_outcome"), [(90.0, 10.0), (2.0, 10.0)])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_dimensioned_mean_keeps_literal_and_null_segments_apart(
+    literal_outcome, null_outcome, reverse
+):
+    # Four units with one purchase each in the week of Jan 5: a literal
+    # "<missing>" label, a true NULL, an ordinary label and an escaped literal.
+    # Pooling the literal and NULL units would report n=2 with one interval.
+    units = [
+        ("u1", "<missing>", literal_outcome),
+        ("u2", None, null_outcome),
+        ("u3", "known", 5.0),
+        ("u4", "\\<missing>", 7.0),
+    ]
+    rows = [
+        {
+            "user_id": user,
+            "ts": dt.datetime(2026, 1, 5, 10),
+            "event": "purchase",
+            "revenue": revenue,
+            "country_code": country,
+        }
+        for user, country, revenue in units
+    ]
+    con = ibis.duckdb.connect()
+    con.create_table("raw_events", ibis.memtable(rows[::-1] if reverse else rows))
+    con.create_table("raw_orders", ibis.memtable(ORDER_ROWS))
+    report = MetricTrends.from_definitions(Definitions.model_validate(DEFS), con)
+    table = (
+        report.metric(
+            "revenue",
+            by=["country"],
+            grain="week",
+            start=dt.date(2026, 1, 5),
+            end=dt.date(2026, 1, 25),
+        )
+        .to_frame(backend="pyarrow")
+        .to_pylist()
+    )
+    week1 = [r for r in table if r["period"] == dt.date(2026, 1, 5)]
+    assert {r["country"]: (r["n"], r["value"], r["ci_lb"], r["ci_ub"]) for r in week1} == {
+        "<missing>": (1, literal_outcome, None, None),
+        None: (1, null_outcome, None, None),
+        "known": (1, 5.0, None, None),
+        "\\<missing>": (1, 7.0, None, None),
+    }
+    assert len(week1) == 4
+    # The dense empty week keeps one row with no segment: n=0, NULL moments.
+    empty_week = [r for r in table if r["period"] == dt.date(2026, 1, 19)]
+    assert [(r["country"], r["n"], r["value"]) for r in empty_week] == [(None, 0, None)]
+
+
+@pytest.mark.integration
 def test_sql_returns_string(report):
     sql = report.metric("purchase_rate", **KW).sql()
     assert isinstance(sql, str) and "SELECT" in sql.upper()
