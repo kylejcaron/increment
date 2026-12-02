@@ -13,7 +13,7 @@ from increment.readouts._comparisons import ComparisonRequest
 from increment.semantics.design import Randomized
 
 
-def _experiment(*, views=None, empty_a=False):
+def _experiment(*, views=None, empty_a=False, empty_c=False, window_days=None):
     if views is None:
         views = (View.overall(),)
     rows = []
@@ -39,7 +39,7 @@ def _experiment(*, views=None, empty_a=False):
         ("a2", "A", 0.0),
         ("a3", "A", 1.0),
     ):
-        if empty_a and arm == "A":
+        if (empty_a and arm == "A") or (empty_c and arm == "C"):
             continue
         for day in range(1, 4):
             day_value = by_day[unit][day - 1]
@@ -51,6 +51,7 @@ def _experiment(*, views=None, empty_a=False):
             "ds": [r[2] for r in rows],
             "orders": [r[3] for r in rows],
             "exposed_on": [date(2026, 1, 1)] * len(rows),
+            "region": ["east"] * len(rows),
         }
     )
     experiment, reader = from_frame(
@@ -60,8 +61,9 @@ def _experiment(*, views=None, empty_a=False):
         group="arm",
         date="ds",
         design=Randomized(control_group="C", allocation={"C": 1, "B": 1, "A": 1}),
-        metrics=[MetricSpec(name="orders", missing="zero")],
+        metrics=[MetricSpec(name="orders", missing="zero", window_days=window_days)],
         exposure_date="exposed_on",
+        breakouts=("region",),
     )
     additional = tuple(
         view for view in views if view.hash() not in {item.hash() for item in experiment.views}
@@ -98,6 +100,34 @@ def test_single_view_builtins_identical_with_comparisons_frame():
         actual, rows = _run_with_comparisons(experiment, reader, _request(), run_id="same")
     assert _builtin_signature(actual) == _builtin_signature(expected)
     assert len(rows) == 2
+
+
+@pytest.mark.integration
+def test_single_view_builtins_identical_with_comparisons_warehouse(tmp_path):
+    from tests.source_conformance import definitions_source, unit_day_artifact_analysis
+
+    cases = []
+    definitions_dir = tmp_path / "definitions"
+    definitions_dir.mkdir()
+    (experiment, reader), _ = definitions_source(
+        definitions_dir, return_binding=True, window_days=None
+    )
+    cases.append((experiment, reader))
+    artifact_dir = tmp_path / "artifact"
+    artifact_dir.mkdir()
+    cases.append(unit_day_artifact_analysis(artifact_dir))
+    for experiment, reader in cases:
+        metric = reader._source.context.metrics[0].name
+        with reader:
+            expected = run(experiment, reader, run_id="warehouse-comparison")
+            actual, rows = _run_with_comparisons(
+                experiment,
+                reader,
+                ComparisonRequest({metric: (_Const(),)}),
+                run_id="warehouse-comparison",
+            )
+        assert _builtin_signature(actual) == _builtin_signature(expected)
+        assert rows
 
 
 def test_two_view_run_unchanged_by_comparisons():
@@ -167,7 +197,7 @@ def test_evaluate_exception_is_wrapped():
     assert isinstance(caught.value.__cause__, ZeroDivisionError)
 
 
-def test_invalid_output_raises_result_invalid_with_slice_identity():
+def test_invalid_output_raises_result_invalid():
     class Invalid(UnitComparison):
         def evaluate(self, units, *, control, treatments):
             return {arm: ComparisonResult(p_value=1.2) for arm in treatments}
@@ -216,6 +246,14 @@ def test_rows_are_ordered_and_stable():
     assert rows == repeated
     assert [row.comparison for row in rows[:4]] == ["first", "first", "second", "second"]
     assert [row.treatment for row in rows[:2]] == ["B", "A"]
+    daily = [row for row in rows if row.view == "daily"]
+    days = [row.ds for row in daily if row.ds is not None]
+    assert len(days) == len(daily)
+    assert days == sorted(days)
+    for day in sorted(set(days)):
+        day_rows = [row for row in daily if row.ds == day]
+        assert [row.comparison for row in day_rows] == ["first", "first", "second", "second"]
+        assert [row.treatment for row in day_rows] == ["B", "A", "B", "A"]
 
 
 def test_plan_runs_after_builtin_view_checks(monkeypatch):
@@ -247,7 +285,7 @@ def test_plan_runs_after_builtin_view_checks(monkeypatch):
     assert not called
 
 
-def test_empty_treatment_arm_is_unavailable_without_calling_it():
+def test_empty_arms(monkeypatch):
     class TracksArms(UnitComparison):
         called_with = None
 
@@ -265,19 +303,151 @@ def test_empty_treatment_arm_is_unavailable_without_calling_it():
     assert treatment_rows["A"].unavailable_reason == "empty_arm"
     assert treatment_rows["B"].estimate == 0.1
 
+    class EmptyControl(_Const):
+        calls = 0
 
-def test_declared_non_runnable_view_keeps_a_reason_row():
+        def evaluate(self, units, *, control, treatments):
+            type(self).calls += 1
+            return super().evaluate(units, control=control, treatments=treatments)
+
+    import increment._evidence_loaders as loaders
+    from increment._evidence_types import UnitSlice
+
+    empty_control_experiment, empty_control_reader = _experiment()
+    original_loader = loaders.load_unit_slices
+
+    def without_control(source, metric, grain):
+        for item in original_loader(source, metric, grain):
+            units = item.units.filter(nw.col("group_id") != "C")
+            yield UnitSlice(item.ds, units)
+
+    monkeypatch.setattr(loaders, "load_unit_slices", without_control)
+    with empty_control_reader:
+        _, empty_control_rows = _run_with_comparisons(
+            empty_control_experiment,
+            empty_control_reader,
+            ComparisonRequest({"orders": (EmptyControl(),)}),
+        )
+    assert EmptyControl.calls == 0
+    assert {row.unavailable_reason for row in empty_control_rows} == {"empty_control"}
+
+
+def test_views_that_cannot_run_yield_unavailable_rows():
     class TotalOnly(_Const):
         def __init__(self):
             super().__init__()
             self.grains = frozenset({"total"})
 
-    experiment, reader = _experiment(views=(View.overall(), View.daily()))
+    from increment.evidence import BreakoutIdentity
+
+    segment = (BreakoutIdentity("region", None),)
+    experiment, reader = _experiment(
+        views=(View.overall(), View.daily(), View.breakout(segment), View.daily(segment=segment))
+    )
     with reader:
-        _, rows = _run_with_comparisons(
-            experiment, reader, ComparisonRequest({"orders": (TotalOnly(),)})
+        expected = run(experiment, reader, run_id="views")
+        actual, rows = _run_with_comparisons(
+            experiment, reader, ComparisonRequest({"orders": (TotalOnly(),)}), run_id="views"
         )
-    daily = [row for row in rows if row.view == "daily"]
+    assert _builtin_signature(actual) == _builtin_signature(expected)
+    daily = [row for row in rows if row.view_hash == View.daily().hash()]
     assert len(daily) == 2
     assert {row.unavailable_reason for row in daily} == {"grain_not_requested"}
-    assert len({(row.view_hash, row.treatment) for row in daily}) == 2
+    segmented_hashes = {View.breakout(segment).hash(), View.daily(segment=segment).hash()}
+    segments = [row for row in rows if row.view_hash in segmented_hashes]
+    assert segments and {row.unavailable_reason for row in segments} == {"segment_view"}
+    assert len(
+        {(row.metric, row.comparison, row.view_hash, row.ds, row.treatment) for row in rows}
+    ) == len(rows)
+
+
+def test_evaluate_called_once_per_slice_with_declared_roster():
+    class TracksRoster(UnitComparison):
+        calls = []
+
+        def evaluate(self, units, *, control, treatments):
+            type(self).calls.append((control, treatments))
+            return {arm: ComparisonResult(estimate=0.1) for arm in treatments}
+
+    experiment, reader = _experiment(views=(View.overall(), View.daily()))
+    TracksRoster.calls.clear()
+    with reader:
+        _, rows = _run_with_comparisons(
+            experiment, reader, ComparisonRequest({"orders": (TracksRoster(),)})
+        )
+    assert TracksRoster.calls == [("C", ("B", "A"))] * 4
+    assert {row.treatment for row in rows} == {"B", "A"}
+
+
+def test_supplied_context_single_view_builtins_identical():
+    from increment.evidence import EvidenceScope, evidence_provider
+    from increment.kernel.context import EvidenceExecutionContext
+
+    experiment, reader = _experiment()
+    source = evidence_provider(reader._source)
+    context = EvidenceExecutionContext(
+        source,
+        EvidenceScope(
+            metrics=tuple(reader._source.context.metrics),
+            configs=tuple(reader._source.context.configs),
+            execution=True,
+        ),
+        run_id="comparison-supplied-context",
+    )
+    context.open()
+    try:
+        with reader:
+            expected = run(experiment, reader, run_id="same")
+            actual, rows = _run_with_comparisons(
+                experiment, reader, _request(), run_id="same", execution_context=context
+            )
+    finally:
+        context.close()
+    assert _builtin_signature(actual) == _builtin_signature(expected)
+    assert len(rows) == 2
+
+
+def test_supplied_context_without_comparison_stream_refuses_before_read():
+    from increment.errors import CodedError
+    from increment.evidence import EvidenceScope, evidence_provider
+    from increment.kernel.context import EvidenceExecutionContext
+
+    experiment, reader = _experiment()
+    reads = 0
+    original = reader._source.unit_day_rows
+
+    def counted(request):
+        nonlocal reads
+        reads += 1
+        return original(request)
+
+    reader._source.unit_day_rows = counted
+    provider = evidence_provider(reader._source)
+    context = EvidenceExecutionContext(
+        provider,
+        EvidenceScope(metrics=(), execution=True),
+        run_id="missing-comparison-stream",
+    )
+    with reader, pytest.raises(CodedError) as caught:
+        _run_with_comparisons(experiment, reader, _request(), execution_context=context)
+    assert caught.value.code == "kernel.context.undeclared_stream"
+    assert reads == 0
+
+
+def test_windowed_metric_on_frame_refuses():
+    from increment.errors import CodedError
+
+    experiment, reader = _experiment(views=(View.overall(), View.daily()), window_days=2)
+    reads = 0
+    original = reader._source.unit_day_rows
+
+    def counted(request):
+        nonlocal reads
+        reads += 1
+        return original(request)
+
+    reader._source.unit_day_rows = counted
+    with reader, pytest.raises(CodedError) as caught:
+        _run_with_comparisons(experiment, reader, _request())
+    assert caught.value.code == "comparison.no_runnable_view"
+    assert reads == 0

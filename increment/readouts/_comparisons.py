@@ -370,4 +370,32 @@ def evaluate_comparisons(
                                 **values,
                             )
                         )
+    return _ordered_rows(result, plan, roster)
+
+
+def _ordered_rows(
+    result: list[ComparisonRow], plan: ComparisonPlan, roster: tuple[str, ...]
+) -> tuple[ComparisonRow, ...]:
+    """Return rows in the public comparison ordering contract."""
+    view_order = {view.hash(): index for index, (view, _) in enumerate(plan.pairs)}
+    metric_order = {metric.name: index for index, metric in enumerate(plan.metrics)}
+    comparison_order: dict[tuple[str, str, str], int] = {}
+    for view, _scope in plan.pairs:
+        view_hash = view.hash()
+        for metric, comparison in plan.by_view[view_hash]:
+            key = (view_hash, metric.name, comparison.name)
+            comparison_order.setdefault(key, len(comparison_order))
+        for metric, comparison, _reason in plan.unavailable[view_hash]:
+            key = (view_hash, metric.name, comparison.name)
+            comparison_order.setdefault(key, len(comparison_order))
+    treatment_order = {str(arm): index for index, arm in enumerate(roster)}
+    result.sort(
+        key=lambda row: (
+            view_order[row.view_hash],
+            metric_order[row.metric],
+            row.ds or "",
+            comparison_order[(row.view_hash, row.metric, row.comparison)],
+            treatment_order.get(row.treatment, len(treatment_order)),
+        )
+    )
     return tuple(result)
