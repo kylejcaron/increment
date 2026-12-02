@@ -27,7 +27,11 @@ from increment.estimation.contrast import (
     UnavailableContrastStats,
     _exact_sum,
 )
-from increment.semantics.assignment import FixedCountOrder, SwitchbackAssignment
+from increment.semantics.assignment import (
+    BernoulliWindowOrder,
+    FixedCountOrder,
+    SwitchbackAssignment,
+)
 
 if TYPE_CHECKING:
     from narwhals.typing import IntoDataFrame
@@ -248,6 +252,8 @@ def _arm_averages(
         )
         by_order = (weights, weights)
     else:
+        if isinstance(sequence, BernoulliWindowOrder):
+            raise AssertionError("per-window law is handled by its own path")
         p = Fraction(sequence.probability_ct)
         # Within CT (or TC), both observed arms have the same positional inclusion probability.
         ct, tc = 1 / (2 * p * divisor), 1 / (2 * (1 - p) * divisor)

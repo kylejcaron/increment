@@ -42,7 +42,7 @@ from increment.power._search import (
     require_reason_when_null,
 )
 from increment.power._validation import _as_count
-from increment.semantics.assignment import SwitchbackAssignment
+from increment.semantics.assignment import BernoulliWindowOrder, SwitchbackAssignment
 
 UnavailableReason = Literal[
     "not_requested",
@@ -257,7 +257,10 @@ class SwitchbackBaseline(CodedModel, BaseModel):
 
     @property
     def randomization_law(self) -> RandomizationLaw:
-        return self.assignment.sequence.scheme
+        sequence = self.assignment.sequence
+        if isinstance(sequence, BernoulliWindowOrder):
+            raise AssertionError("per-window law is handled by its own path")
+        return sequence.scheme
 
     @property
     def independence_grain(self) -> IndependenceGrain:

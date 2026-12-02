@@ -96,7 +96,12 @@ from increment.power.switchback_profiles import (
     SwitchbackConversionBaseline,
     SwitchbackTrajectoryBaseline,
 )
-from increment.semantics.assignment import FixedCountOrder, SwitchbackAssignment, SwitchbackWindow
+from increment.semantics.assignment import (
+    BernoulliWindowOrder,
+    FixedCountOrder,
+    SwitchbackAssignment,
+    SwitchbackWindow,
+)
 from increment.semantics.design import Randomized
 from increment.semantics.unit_cycle import (
     UnitCycleReference,
@@ -1364,6 +1369,8 @@ def _reduce_switchback_assignment_schedule(
         },
     )
     joined = ledger.exposure(experiment=experiment, version=1, period_order=periods)
+    if isinstance(sequence, BernoulliWindowOrder):
+        raise AssertionError("per-window law is handled by its own path")
     counts: Counter[tuple[int, str, str]] = Counter()
     order_cycles: list[tuple[str, str, str]] = []
     shared_cycles: set[str] = set()
@@ -1521,6 +1528,8 @@ def admit_switchback_assignment(
 ) -> SwitchbackAssignmentDiagnostic:
     """Admit a realized schedule and construct its shared assignment diagnostic."""
     sequence = assignment.sequence
+    if isinstance(sequence, BernoulliWindowOrder):
+        raise AssertionError("per-window law is handled by its own path")
     shared = sequence.independence_unit == "shared_block"
     ct_cycles: int | None = None
     tc_cycles: int | None = None

@@ -11,7 +11,11 @@ from increment._unit_cycle import unit_cycle_admission_rule
 from increment.errors import InvalidRequestError
 from increment.power._validation import _as_count
 from increment.power.switchback import _check_n, _invalid
-from increment.semantics.assignment import FixedCountOrder, SwitchbackAssignment
+from increment.semantics.assignment import (
+    BernoulliWindowOrder,
+    FixedCountOrder,
+    SwitchbackAssignment,
+)
 
 
 def _fixed_count_probability(k: int, m: int, draws: int) -> float:
@@ -72,6 +76,8 @@ def switchback_schedule_refusal_probability(
             return _fixed_count_probability(k, m, draws)
         except (DecimalException, OverflowError):
             _invalid("n", "The draw count cannot be represented by this calculation.", value=draws)
+    if isinstance(sequence, BernoulliWindowOrder):
+        raise AssertionError("per-window law is handled by its own path")
     try:
         rule = unit_cycle_admission_rule(draws, sequence.probability_ct)
         minimum = max(rule.minimum_ct, 1) if shared else rule.minimum_ct

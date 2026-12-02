@@ -86,10 +86,16 @@ def assignment_integrity(
         "randomization_grain": randomization_grain,
         "context": {},
     }
-    from increment.semantics.assignment import FixedCountOrder, SwitchbackAssignment
+    from increment.semantics.assignment import (
+        BernoulliWindowOrder,
+        FixedCountOrder,
+        SwitchbackAssignment,
+    )
 
     if isinstance(design, SwitchbackAssignment):
         sequence = design.sequence
+        if isinstance(sequence, BernoulliWindowOrder):
+            raise AssertionError("per-window law is handled by its own path")
         probabilities = (
             None
             if isinstance(sequence, FixedCountOrder)

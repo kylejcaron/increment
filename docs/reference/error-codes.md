@@ -3130,6 +3130,22 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Registering modules:** `increment.semantics.loader`, `increment.semantics.models`
 
+<span id="definition.assignment.bernoulli_window_periods"></span>
+
+### `definition.assignment.bernoulli_window_periods`
+
+**Cause and message:**
+
+<p>a bernoulli_window cycle is one window: use periods_per_cycle=1 (got {periods_per_cycle})</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `periods_per_cycle`
+
+**Registering modules:** `increment.semantics.assignment`
+
 <span id="definition.assignment.carryover_order_range"></span>
 
 ### `definition.assignment.carryover_order_range`
@@ -25204,7 +25220,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/_study.py#L36).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/_study.py#L37).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 

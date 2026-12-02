@@ -137,6 +137,8 @@ def _pilot(
     if (y.shape[1] if shared else len(y)) < 2:
         _invalid("baseline", "The pilot must contain at least two independent units or blocks.")
     draws = z[0] if shared else z.reshape(-1, y.shape[2])
+    if seq.scheme == "bernoulli_window":
+        raise AssertionError("per-window law is handled by its own path")
     if seq.scheme == "fixed_count":
         if not (draws.any(axis=0) & ~draws.all(axis=0)).all():
             _invalid("baseline", "Pilot assignments must expose each position to both arms.")
@@ -254,6 +256,8 @@ class SwitchbackConversionBaseline(_ProfileBaseline):
             )
         hits = data.y.astype(bool) & ~data.z
         seq = assignment.sequence
+        if seq.scheme == "bernoulli_window":
+            raise AssertionError("per-window law is handled by its own path")
         if seq.scheme == "fixed_count":
             risk = int(hits.sum()) / int((~data.z).sum())
         else:
@@ -354,6 +358,8 @@ def _paired_admission(counts: Any, draws: int, p: float, *, shared: bool) -> np.
 def _admission(b: _Baseline, z: np.ndarray) -> np.ndarray:
     # z is attempts × independent replicates × assignment draws × positions.
     seq = b.assignment.sequence
+    if seq.scheme == "bernoulli_window":
+        raise AssertionError("per-window law is handled by its own path")
     if seq.scheme == "fixed_count":
         return np.all(z.any(axis=(1, 2)) & ~z.all(axis=(1, 2)), axis=-1)
     return _paired_admission(
@@ -385,6 +391,8 @@ def _assignments(b: _Baseline, rng: np.random.Generator, batch: int, n: int) -> 
     k = b.assignment.periods_per_cycle
     shape = (batch, n, g, k)
     seq = b.assignment.sequence
+    if seq.scheme == "bernoulli_window":
+        raise AssertionError("per-window law is handled by its own path")
     if seq.scheme == "fixed_count":
         # Generator.permuted independently shuffles each slice, without floating rank/tie bias.
         return rng.permuted(np.broadcast_to(np.arange(k) < seq.treated_periods, shape), axis=-1)
@@ -555,6 +563,8 @@ def _conversion_draws(
     diff = y[..., 1].astype(np.int8) - y[..., 0]
     sums = np.stack(((ct * diff).sum(axis=2), ((~ct) * -diff).sum(axis=2)), axis=-1)
     pairs, inverse = np.unique(sums.reshape(-1, 2), axis=0, return_inverse=True)
+    if seq.scheme == "bernoulli_window":
+        raise AssertionError("per-window law is handled by its own path")
     prob = Fraction(seq.probability_ct)
     wct, wtc = 1 / (2 * g * prob), 1 / (2 * g * (1 - prob))
     values = np.array([_as_float(int(a) * wct + int(c) * wtc) for a, c in pairs])

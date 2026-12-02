@@ -140,6 +140,7 @@
   "increment.estimators.AsymptoticSequentialEvidence": {},
   "increment.estimators.AsymptoticSequentialResult": {},
   "increment.estimators.Baseline": {},
+  "increment.estimators.BernoulliWindowOrder": {},
   "increment.estimators.CapabilityError": {},
   "increment.estimators.ClusterBootstrap": {},
   "increment.estimators.CodedError": {},
