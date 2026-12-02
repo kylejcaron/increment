@@ -941,6 +941,74 @@ def test_conversion_logit_shift_refuses_an_unattainable_lift():
     assert exc_info.value.context["p_control"] == pytest.approx(0.15)
 
 
+def _zspace_clipped_rate(mu: float, sigma: float) -> float:
+    """``E[expit(clip(mu + sigma Z, -35, 35))]`` by z-space quadrature, independent of the implementation.
+
+    The Gaussian tail beyond ``|z| = 12`` carries mass below 1e-31 and is omitted.
+    """
+    from scipy.integrate import quad
+
+    def expit(x: float) -> float:
+        return 1.0 / (1.0 + math.exp(-x))
+
+    if sigma == 0.0:
+        return expit(min(max(mu, -35.0), 35.0))
+    kinks = {-12.0, 12.0}
+    for edge in ((-35.0 - mu) / sigma, (35.0 - mu) / sigma):
+        if -12.0 < edge < 12.0:
+            kinks.add(edge)
+    points = sorted(kinks)
+
+    def integrand(z: float) -> float:
+        x = min(max(mu + sigma * z, -35.0), 35.0)
+        return expit(x) * math.exp(-0.5 * z * z) / math.sqrt(2.0 * math.pi)
+
+    total = 0.0
+    for lo, hi in zip(points, points[1:], strict=True):
+        total += quad(integrand, lo, hi, epsabs=1e-14, epsrel=1e-13, limit=500)[0]
+    return total
+
+
+@pytest.mark.parametrize("interaction", [0.8, 8.0, 12.0, 20.0])
+@pytest.mark.parametrize("lift", [-0.2, 0.0, 0.2])
+def test_conversion_logit_shift_realizes_the_declared_marginal_lift(interaction, lift):
+    p0, het_sd = 0.15, 0.5
+    shift = _conversion_logit_shift(lift, p0, het_sd, (interaction * 1.0) ** 2)
+    mu0 = math.log(p0 / (1.0 - p0))
+    control = _zspace_clipped_rate(mu0, het_sd)
+    treated = _zspace_clipped_rate(mu0 + shift, math.hypot(het_sd, interaction))
+    assert abs(treated / control - 1.0 - lift) <= 1e-10
+
+
+def test_conversion_logit_shift_refuses_an_unresolvable_bracket():
+    with pytest.raises(InvalidRequestError) as exc_info:
+        _conversion_logit_shift(-0.99, 0.15, 0.5, 20.0**2)
+    assert exc_info.value.code == "simulate.dgp.conversion_calibration_unresolved"
+    assert exc_info.value.context["reason"] == "bracket"
+
+
+def test_conversion_logit_shift_refuses_a_non_finite_treatment_variance():
+    with pytest.raises(InvalidRequestError) as exc_info:
+        _conversion_logit_shift(0.2, 0.15, 0.5, math.inf)
+    assert exc_info.value.code == "simulate.dgp.conversion_calibration_unresolved"
+    assert exc_info.value.context["reason"] == "representability"
+
+
+def test_builder_refuses_an_overflowing_interaction_variance():
+    scenario = Scenario(
+        n_units=10,
+        n_days=7,
+        true_lift={"conversion": 0.2},
+        unit_heterogeneity=0.5,
+        covariate_sd=1.0,
+        covariate_interaction=1e200,
+    )
+    with pytest.raises(InvalidRequestError) as exc_info:
+        simulate_raw_logs(scenario)
+    assert exc_info.value.code == "simulate.dgp.conversion_calibration_unresolved"
+    assert exc_info.value.context["reason"] == "representability"
+
+
 def test_simulate_raw_logs_refuses_an_unsupported_metric():
     from increment.errors import InvalidRequestError
 
