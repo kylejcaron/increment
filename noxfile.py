@@ -156,7 +156,8 @@ def _run_pytest_tier(session: nox.Session, tier: str, *pytest_args: str) -> None
 
 
 # increment-metrics requires pyyaml>=6.0.3, so any selection that installs it
-# raises the PyYAML floor. Core-only selections keep FLOOR_PINS.
+# raises the PyYAML floor. The core-only floor session (tests_core_floor) installs
+# FLOOR_PINS unchanged, so the core PyYAML floors are exercised there.
 METRIC_DEFINITIONS_PYYAML_FLOOR = "pyyaml==6.0.3"
 
 
@@ -446,6 +447,16 @@ def tests_warehouse_compile_bigquery(session: nox.Session) -> None:
         "--durations=0",
         *session.posargs,
     )
+
+
+@nox.session(python=PYTHON_VERSIONS)
+def tests_core_floor(session: nox.Session) -> None:
+    """Install core dependencies at FLOOR_PINS without extras, then smoke-test core imports."""
+    python = session.python
+    if not isinstance(python, str) or python not in PYTHON_VERSIONS:
+        session.error("Floor tests require one supported Python version.")
+    _install_floor_environment(session, (), FLOOR_PINS[python])
+    session.run(str(Path(session.bin) / "python"), "-m", "scripts.core_floor_smoke")
 
 
 @nox.session(python=PYTHON_VERSIONS)

@@ -303,7 +303,7 @@ alpha release is 1.0.0. Dependency changes are reflected in `pyproject.toml`.
 | Core | Pydantic 2.14.2, packaging 24.0, NumPy 2.5.4, SciPy 1.18.1, Narwhals 2.28.0, PyArrow 26.0.0 (25.0.0 excluded); PyYAML 6.0.1 on Python 3.12, 6.0.2 on 3.13, and 6.0.3 on 3.14 and newer |
 | `warehouse` extra | Ibis 12.0.0 on Python 3.12–3.14; SQLGlot `>=30.14,<30.18` (the verified compatible warehouse-extra range) |
 
-The `demo` and `metric-definitions` selections also require PyYAML 6.0.3, because `increment-metrics` requires `pyyaml>=6.0.3`; the core PyYAML floors above are unchanged. The `demo` extra also requires DuckDB 1.3.1 or newer on Python 3.12–3.13 and 1.4.3 or newer on Python 3.14, because DuckDB 1.2.x fails the DuckDB smoke test with Ibis 12.
+The `demo` and `metric-definitions` selections also require PyYAML 6.0.3, because `increment-metrics` requires `pyyaml>=6.0.3`. Installs without extras use the core PyYAML floors above, which the core-only floor session installs and checks. The `demo` extra also requires DuckDB 1.3.1 or newer on Python 3.12–3.13 and 1.4.3 or newer on Python 3.14, because DuckDB 1.2.x fails the DuckDB smoke test with Ibis 12.
 
 The standalone `tables` extra accepts pandas 3.1; its CoefTable rendering path
 does not require Ibis. The `warehouse` extra retains `pandas>=3.0.5,<3.1`
