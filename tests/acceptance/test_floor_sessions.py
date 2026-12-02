@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import email
 import json
+import os
 import re
 import subprocess
 import sys
@@ -15,6 +16,7 @@ from pathlib import Path
 import pytest
 from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
+from packaging.version import Version
 
 pytestmark = [pytest.mark.slow, pytest.mark.integration]
 
@@ -22,56 +24,29 @@ REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 FLOOR_PYTHONS = ("3.12", "3.13", "3.14")
 DOCUMENTED_CORE_PYTHONS = ("3.12", "3.13", "3.14", "3.15")
 
-# Runs inside the floor session's environment. Reports every installed
-# distribution's unconditional requirement that the installed version violates,
-# which is the consistency property `uv pip check` verifies.
+# Runs inside the floor session's environment and reports the installed version of
+# each distribution named in FLOOR_PROBE_NAMES, so the test can compare them to the pins.
 PROBE_SOURCE = """\
 import importlib.metadata as metadata
 import json
+import os
 import sys
 
-import duckdb
-import numpy
-from packaging.requirements import Requirement
-
-environment = {"python_version": f"{sys.version_info[0]}.{sys.version_info[1]}", "extra": ""}
-conflicts = []
-for dist in metadata.distributions():
-    if dist.metadata["Name"] not in ("increment", "increment-metrics"):
-        continue
-    for raw in dist.requires or ():
-        requirement = Requirement(raw)
-        if requirement.marker is not None and not requirement.marker.evaluate(environment):
-            continue
-        try:
-            installed = metadata.version(requirement.name)
-        except metadata.PackageNotFoundError:
-            continue
-        if not requirement.specifier.contains(installed, prereleases=True):
-            conflicts.append(f"{dist.name} {dist.version} requires {raw}; installed {installed}")
-versions = {
-    name: metadata.version(name)
-    for name in ("increment-metrics", "pyyaml", "pydantic", "narwhals")
-}
+names = json.loads(os.environ["FLOOR_PROBE_NAMES"])
 report = {
     "python": list(sys.version_info[:2]),
-    "duckdb": duckdb.__version__,
-    "numpy": numpy.__version__,
-    "versions": versions,
-    "conflicts": conflicts,
+    "versions": {name: metadata.version(name) for name in names},
 }
 print("FLOOR_PROBE=" + json.dumps(report))
 """
 
 
 @pytest.mark.parametrize("python", FLOOR_PYTHONS)
-def test_floor_session_environment_satisfies_installed_requirements(tmp_path, python):
+def test_floor_session_environment_installs_exact_floor_pins(tmp_path, python):
     import noxfile
 
-    pins = [
-        noxfile.DUCKDB_FLOORS[python],
-        next(pin for pin in noxfile.FLOOR_PINS[python] if pin.startswith("numpy==")),
-    ]
+    pins = [Requirement(pin) for pin in noxfile._floor_pins(python, ("demo", "dashboard"))]
+    names = sorted({pin.name for pin in pins})
     probe = tmp_path / "test_probe_floor_versions.py"
     probe.write_text(
         f"def test_report_versions():\n    exec(compile({PROBE_SOURCE!r}, 'probe', 'exec'), {{}})\n"
@@ -97,6 +72,7 @@ def test_floor_session_environment_satisfies_installed_requirements(tmp_path, py
             capture_output=True,
             text=True,
             check=False,
+            env={**os.environ, "FLOOR_PROBE_NAMES": json.dumps(names)},
         )
     output = result.stdout + result.stderr
     assert result.returncode == 0, output
@@ -108,9 +84,15 @@ def test_floor_session_environment_satisfies_installed_requirements(tmp_path, py
     assert len(reports) == 1, output
     assert reports[0]["python"] == [int(part) for part in python.split(".")]
     for pin in pins:
-        requirement = Requirement(pin)
-        assert reports[0][requirement.name] in requirement.specifier, output
-    assert reports[0]["conflicts"] == [], output
+        (specifier,) = pin.specifier
+        assert specifier.operator == "==", pin
+        assert reports[0]["versions"][pin.name] == specifier.version, output
+
+
+def _pyyaml_floor_for(pyyaml_minima: dict[str, str], python: str) -> str:
+    """PyYAML floor for ``python``; an "and newer" row carries forward."""
+    documented = [key for key in pyyaml_minima if Version(key) <= Version(python)]
+    return pyyaml_minima[max(documented, key=Version)]
 
 
 def _built_requirements(tmp_path: Path, project: Path) -> list[Requirement]:
@@ -142,7 +124,7 @@ def _documented_core_minima() -> tuple[dict[str, str], dict[str, str]]:
     general, _, pyyaml = row.partition(";")
     minima = {
         name.lower(): version
-        for name, version in re.findall(r"([A-Za-z]+) (\d+\.\d+\.\d+)", general)
+        for name, version in re.findall(r"([A-Za-z]+) (\d+(?:\.\d+)+)", general)
     }
     pyyaml_minima = {
         python: version
@@ -163,15 +145,22 @@ def test_documented_core_minima_satisfy_built_wheel_requirements(tmp_path):
     assert minima and pyyaml_minima, "docs/api.md core row lost its floors"
     failures = []
     for python in DOCUMENTED_CORE_PYTHONS:
-        floors = dict(minima)
-        if python in pyyaml_minima:
-            floors["pyyaml"] = pyyaml_minima[python]
+        floors = {**minima, "pyyaml": _pyyaml_floor_for(pyyaml_minima, python)}
         for name, version in floors.items():
-            for requirement in requirements:
-                if canonicalize_name(requirement.name) != name or not _applies(requirement, python):
-                    continue
-                if version not in requirement.specifier:
-                    failures.append(f"Python {python}: {name} {version} not in {requirement}")
+            matches = [
+                requirement
+                for requirement in requirements
+                if canonicalize_name(requirement.name) == name and _applies(requirement, python)
+            ]
+            if not matches:
+                failures.append(f"Python {python}: no core requirement for documented {name}")
+            for requirement in matches:
+                bounds = [spec.version for spec in requirement.specifier if spec.operator == ">="]
+                if [Version(version)] != [Version(bound) for bound in bounds]:
+                    failures.append(
+                        f"Python {python}: documented {name} {version} is not the "
+                        f"lower bound of {requirement}"
+                    )
     assert failures == []
 
 
