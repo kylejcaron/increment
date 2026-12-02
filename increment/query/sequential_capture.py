@@ -14,7 +14,7 @@ from increment.sequential_source import sequential_definition_id
 from increment.sequential_state import (
     _observation,
     adjustment_kind,
-    capture_sequential_snapshot,
+    capture_for_writer,
     model_adjustment,
     require_public_laws,
     sequential_refuse,
@@ -312,7 +312,8 @@ def capture_relations(  # noqa: PLR0913
                     "values": values(row),
                 }
 
-    snapshot = capture_sequential_snapshot(
+    snapshot = capture_for_writer(
+        "warehouse",
         registration,
         records(),
         source_id=source.context.study_id,

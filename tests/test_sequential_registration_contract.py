@@ -2378,7 +2378,7 @@ def test_sub_microsecond_exposure_refuses_capture_before_truncation():
 
 @pytest.mark.slow
 def test_frozen_writer_text_prefix_refuses_new_release_continuation():
-    """A checkpoint frozen by the pinned writer release refuses continuation under this release."""
+    """A version 2 checkpoint from the pinned writer refuses warehouse continuation before comparison."""
     import hashlib
     from pathlib import Path
 
@@ -2401,9 +2401,107 @@ def test_frozen_writer_text_prefix_refuses_new_release_continuation():
             capture_sequential(
                 experiment, resolver, finalized=True, as_of=date(2025, 1, 3), previous=legacy
             )
-        assert refused.value.code == "sequential.continuation.rewrite"
-        assert refused.value.context["position"] == 0
-        assert refused.value.context["unit_id"] == "u000"
-        assert refused.value.context["changed"] == "values_or_definitions"
+        assert refused.value.code == "sequential.continuation.legacy"
+        assert refused.value.context["reason"]
     finally:
         connection.disconnect()
+
+
+def _make_aware(rows):
+    import datetime as dt
+
+    for row in rows:
+        row["event_at"] = row["event_at"].replace(tzinfo=dt.UTC)
+
+
+def _record_digest(payload):
+    import hashlib
+    import json
+
+    text = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def _exact_second_warehouse_snapshot():
+    from tests.parity_harness import dataset as ds
+
+    defs, allocation = _exact_second_definitions()
+    connection = ds.duckdb_connection(_exact_second_rows())
+    try:
+        experiment, resolver = _bind_exact_second(connection, defs, allocation)
+        return capture_sequential(experiment, resolver, finalized=True, as_of=date(2025, 1, 3))
+    finally:
+        connection.disconnect()
+
+
+@pytest.mark.slow
+def test_exact_second_naive_and_aware_sources_match_hashlib_oracle():
+    """Naive and UTC-aware exact-second exposures produce the digest an independent oracle computes."""
+    from increment.query.artifact_publish import artifact_context
+    from tests.parity_harness import dataset as ds
+
+    defs, allocation = _exact_second_definitions()
+    experiment = defs.experiment("exp")
+    metrics = [m for m in defs.metrics if m.name in experiment.metric_names]
+    assert experiment is not None
+    digests = []
+    for mutate in (None, _make_aware):
+        connection = ds.duckdb_connection(_exact_second_rows(mutate))
+        try:
+            bound, resolver = _bind_exact_second(connection, defs, allocation)
+            snapshot = capture_sequential(bound, resolver, finalized=True, as_of=date(2025, 1, 3))
+            recipe = artifact_context(defs, experiment, "error", metrics=metrics).sha256
+        finally:
+            connection.disconnect()
+        first = snapshot.records[0]
+        assert first.unit_id == "u000"
+        expected = _record_digest(
+            {
+                "unit": "u000",
+                "assignment": "control",
+                "segments": [],
+                "values": [["purchase_rate", ["0"]]],
+                "definitions": snapshot.registration.definitions_id,
+                "source_identity": {
+                    "first_exposure": "2025-01-01T00:00:00.000000Z",
+                    "source_recipe": recipe,
+                },
+            }
+        )
+        assert first.digest == expected
+        digests.append(first.digest)
+    assert digests[0] == digests[1]
+
+
+@pytest.mark.slow
+def test_warehouse_capture_writes_version_three_and_frame_capture_keeps_version_two():
+    from increment.sequential_state import capture_sequential_snapshot
+
+    warehouse = _exact_second_warehouse_snapshot()
+    assert warehouse.version == 3
+    frame = capture_sequential_snapshot(
+        warehouse.registration,
+        [],
+        source_id=warehouse.registration.source_id,
+        definitions_id=warehouse.registration.definitions_id,
+        finalized=True,
+    )
+    assert frame.version == 2
+
+
+@pytest.mark.slow
+def test_warehouse_checkpoint_refuses_frame_continuation():
+    from increment.sequential_state import capture_sequential_snapshot
+
+    warehouse = _exact_second_warehouse_snapshot()
+    with pytest.raises(CodedError) as refused:
+        capture_sequential_snapshot(
+            warehouse.registration,
+            [],
+            source_id=warehouse.registration.source_id,
+            definitions_id=warehouse.registration.definitions_id,
+            finalized=True,
+            previous=warehouse,
+        )
+    assert refused.value.code == "sequential.continuation.rewrite"
+    assert refused.value.context["reason"]

@@ -47,11 +47,11 @@ Applies to `ResultCell` and `AnalysisEnvelope`, including cells in a saved run.
 
 ## Sequential checkpoints
 
-**Writes**: version 2
+**Writes**: version 2 for frame sources; version 3 for warehouse and artifact sources
 
 **Oldest readable**: version 2
 
-**Support window**: Version 2 only. Any other version refuses with `sequential.continuation.legacy`. Every warehouse or artifact checkpoint written before this release refuses continuation with `sequential.continuation.rewrite`, because its stored exposure proofs use the earlier backend timestamp text and the recomputed canonical UTC proofs disagree with it.
+**Support window**: Versions 2 and 3. Any other version refuses with `sequential.continuation.legacy`. A version 2 checkpoint written from warehouse or artifact data refuses continuation with `sequential.continuation.legacy`, because its stored exposure proofs use the earlier backend timestamp text and the recomputed canonical UTC proofs disagree with it. A version 3 checkpoint continued from a frame source refuses with `sequential.continuation.rewrite`.
 
 **Migration**: None. Keep the release that wrote the checkpoint, or replay its stored records without continuing; a new registration is a new experiment and spends its own alpha. Nothing rewrites or resets a stored checkpoint automatically.
 

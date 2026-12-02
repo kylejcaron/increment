@@ -519,6 +519,7 @@ class _PrefixContent:
     __slots__ = (
         "_after_states_empty",
         "_after_states_frozen",
+        "_assignment_before",
         "_before_states",
         "_counts",
         "_digests",
@@ -539,6 +540,9 @@ class _PrefixContent:
         # before freezing existed keeps its released identity unchanged.
         self._after_states_empty = b'],"version":' + _canonical_bytes(version) + b"}"
         self._after_states_frozen = b'],"version":' + _canonical_bytes(version) + b',"zzz_frozen":['
+        self._assignment_before = (
+            b'],"version":' + _canonical_bytes(version) + b',"zzz_assignment_counts":'
+        )
         total = len(records)
         hasher = hashlib.sha256(b'{"records":[')
         counts: dict[str, int] = {}
@@ -572,7 +576,7 @@ class _PrefixContent:
         hasher.update(_canonical_bytes([s.model_dump(mode="json") for s in states])[1:-1])
         frozen = tuple(frozen)
         if assignment_counts is not None:
-            hasher.update(b'],"version":2,"zzz_assignment_counts":')
+            hasher.update(self._assignment_before)
             hasher.update(_canonical_bytes(dict(assignment_counts)))
             if not frozen:
                 hasher.update(b"}")
@@ -607,13 +611,13 @@ class _PrefixContent:
 
 
 class SequentialSnapshot(_State):
-    version: Literal[2] = 2
+    version: Literal[2, 3] = 2
 
     @model_validator(mode="before")
     @classmethod
     def _current_version(cls, value):
         if isinstance(value, Mapping):
-            if value.get("version", 2) != 2:
+            if value.get("version", 2) not in _SNAPSHOT_VERSIONS:
                 sequential_refuse(
                     "continuation.legacy",
                     "legacy sequential snapshots cannot continue without the current observation mapping and compliance policy",
@@ -1025,6 +1029,35 @@ def _reveal_cursor_moved_backward(
     return False
 
 
+_Writer = Literal["frame", "warehouse"]
+# Frame sources write proof version 2 and keep every released frame identity. Warehouse and
+# artifact sources write version 3, whose exposure proofs carry the canonical instant text.
+_PROOF_VERSION: Mapping[_Writer, Literal[2, 3]] = {"frame": 2, "warehouse": 3}
+_SNAPSHOT_VERSIONS = (2, 3)
+
+
+def _refuse_writer_mismatch(previous: SequentialSnapshot | None, writer: _Writer) -> None:
+    """Decide continuation from the stored proof version and the continuing writer's kind.
+
+    A version 2 checkpoint cannot continue from warehouse or artifact data: its exposure
+    proofs use the earlier instant text. A version 3 checkpoint cannot continue from a frame
+    source: the sources differ. Both refusals happen before any record is compared.
+    """
+    if previous is None:
+        return
+    if previous.version == 2 and writer == "warehouse":
+        sequential_refuse(
+            "continuation.legacy",
+            "a checkpoint written before canonical exposure proofs cannot continue from "
+            "warehouse or artifact data",
+        )
+    if previous.version == 3 and writer == "frame":
+        sequential_refuse(
+            "continuation.rewrite",
+            "a warehouse or artifact checkpoint cannot continue from a frame source",
+        )
+
+
 def _capture_sequential_diagnostic_snapshot(  # noqa: PLR0915
     registration: SequentialRegistration,
     records: Iterable[Mapping[str, object]],
@@ -1037,6 +1070,7 @@ def _capture_sequential_diagnostic_snapshot(  # noqa: PLR0915
     assignment_counts: Mapping[str, int] | None = None,
     append: bool = False,
     triggered: SequentialSnapshot | None = None,
+    writer: _Writer = "frame",
 ) -> SequentialSnapshot:
     """Capture a full prefix in committed reveal order, checking unchanged records.
 
@@ -1047,6 +1081,8 @@ def _capture_sequential_diagnostic_snapshot(  # noqa: PLR0915
     With append=True, records contain only new units and previous is required;
     their proofs extend the immutable parent without rereading its observations.
     """
+    version = _PROOF_VERSION[writer]
+    _refuse_writer_mismatch(previous, writer)
     from increment.estimation._sequential_likelihood import BernoulliState, GaussianState
 
     rid = _capture_registration(
@@ -1193,7 +1229,7 @@ def _capture_sequential_diagnostic_snapshot(  # noqa: PLR0915
     )
     frozen = previous.frozen if previous is not None else ()
     content = {
-        "version": 2,
+        "version": version,
         "registration_id": rid,
         "records": [p.model_dump(mode="json") for p in proofs],
         "states": [s.model_dump(mode="json") for s in portable],
@@ -1213,6 +1249,7 @@ def _capture_sequential_diagnostic_snapshot(  # noqa: PLR0915
         return _replay_unchanged_prefix(previous, triggered, reveal_cursor)
     snapshot = SequentialSnapshot(
         registration=registration,
+        version=version,
         registration_id=rid,
         prefix_id=prefix,
         parent_id=previous.prefix_id if previous is not None else None,
@@ -1255,6 +1292,37 @@ def capture_sequential_snapshot(
     append: bool = False,
     triggered: SequentialSnapshot | None = None,
 ) -> SequentialSnapshot:
+    """Capture a frame-sourced prefix. Frame checkpoints always keep proof version 2."""
+    return capture_for_writer(
+        "frame",
+        registration,
+        records,
+        source_id=source_id,
+        definitions_id=definitions_id,
+        finalized=finalized,
+        previous=previous,
+        reveal_cursor=reveal_cursor,
+        assignment_counts=assignment_counts,
+        append=append,
+        triggered=triggered,
+    )
+
+
+def capture_for_writer(
+    writer: _Writer,
+    registration: SequentialRegistration,
+    records: Iterable[Mapping[str, object]],
+    *,
+    source_id: str,
+    definitions_id: str,
+    finalized: bool,
+    previous: SequentialSnapshot | None = None,
+    reveal_cursor: date | datetime | str | int | float | None = None,
+    assignment_counts: Mapping[str, int] | None = None,
+    append: bool = False,
+    triggered: SequentialSnapshot | None = None,
+) -> SequentialSnapshot:
+    """Capture a prefix for the named writer: frame keeps proof version 2, warehouse writes 3."""
     if isinstance(registration, SequentialRegistration):
         registration = SequentialRegistration.model_validate(registration)
         require_public_laws(registration.models, "anytime validity")
@@ -1269,6 +1337,7 @@ def capture_sequential_snapshot(
         assignment_counts=assignment_counts,
         append=append,
         triggered=triggered,
+        writer=writer,
     )
 
 
@@ -1458,7 +1527,7 @@ def snapshot_from_json(payload: str) -> SequentialSnapshot:
         raise
     except ValueError:
         sequential_refuse("source.invalid", "checkpoint payload is not well-formed JSON")
-    if not isinstance(data, dict) or data.get("version") != 2:
+    if not isinstance(data, dict) or data.get("version") not in _SNAPSHOT_VERSIONS:
         sequential_refuse(
             "continuation.legacy", "legacy presentation/moments payload cannot resume a process"
         )
