@@ -572,6 +572,11 @@ Bonferroni by default and refuse BH. Both retain the explicit uncorrected
 option. Manual registration cannot be combined with `InferenceSpec.segments`.
 See [family construction](family-inference.md#segmented-views).
 
+Segment dimension names are ordinary column names. Names such as `v0`, `d0` and
+`safe` are accepted on panel frames, including when a ratio model allocates
+denominator columns. Names beginning with an underscore and the internal reserved
+names (such as `unit_id`) remain refused.
+
 Boolean labels are `"true"`/`"false"`, missing labels `"__null__"`; strings keep
 case/content (`"True"` differs from `"true"`), and numerics use existing string
 conversion. A Boolean column with no matching declared canonical level raises
