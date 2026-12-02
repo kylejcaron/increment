@@ -39,6 +39,7 @@ from increment._optional import require_warehouse
 from increment.errors import InvalidRequestError, RefusalSpec, raiser, refusals
 from increment.kernel.contracts import _refuse
 from increment.kernel.experiment import Experiment
+from increment.semantics.assignment import BernoulliWindowOrder
 
 _BINDING_REFUSALS = refusals(
     InvalidRequestError,
@@ -198,7 +199,6 @@ def _bind_definitions(
             SwitchbackWarehouseSource,
             window_identification_from_schedule,
         )
-        from increment.semantics.assignment import BernoulliWindowOrder
         from increment.semantics.design import Randomized
         from increment.switchback import (
             default_unit_cycle_references,
@@ -211,7 +211,8 @@ def _bind_definitions(
             and design.allocation is None
             and isinstance(sequence, BernoulliWindowOrder)
         ):
-            design = window_identification_from_schedule(con, experiment.design, design)
+            # The run re-validates these labels against the pinned schedule before any read.
+            design = window_identification_from_schedule(con, experiment.design, design, sequence)
         forecast_columns = validate_switchback_metric_admission(
             metrics,
             experiment.plan,

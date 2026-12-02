@@ -1290,7 +1290,10 @@ def _checked_arm_label(arm: object, group: str) -> str:
 
 
 def window_identification_from_schedule(
-    con: Any, declaration: SwitchbackDeclaration, design: Randomized
+    con: Any,
+    declaration: SwitchbackDeclaration,
+    design: Randomized,
+    sequence: BernoulliWindowOrder,
 ) -> Randomized:
     """Fill an omitted per-window allocation from the arms the schedule relation logs.
 
@@ -1298,9 +1301,6 @@ def window_identification_from_schedule(
     derived allocation. The treatment label is the single non-control arm; zero or several
     refuse with ``invalid_allocation``.
     """
-    sequence = declaration.assignment.sequence
-    if not isinstance(sequence, BernoulliWindowOrder):
-        raise AssertionError("window allocation derivation requires a per-window coin-flip law")
     group = "group" if declaration.columns is None else declaration.columns.group
     schedule = resolve_relation_table(con, declaration.schedule)
     SwitchbackWarehouseSource._require_relation_columns(schedule, (group,), "schedule")
