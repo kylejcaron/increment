@@ -401,7 +401,9 @@ The two-sided noncentrality solves `Phi(nc - z) + Phi(-nc - z) = target`, with `
 survival-tail critical value and `nc` the noncentrality `mde_theta` solves at unit
 variance. The search seed is evaluated in log scale. A nonzero contrast whose required
 size leaves float64 refuses with `power.segment_pairwise_contrast_range`; it is never
-reported as equality. `power.r_a_r` is reserved for equal rates. Minimum detectable
+reported as equality. A variance that underflows to zero in float64 refuses the same way:
+required sizing and achieved power with `power.segment_pairwise_contrast_range`, the minimum
+detectable effect with `power.segment_pairwise_variance_underflow`. `power.r_a_r` is reserved for equal rates. Minimum detectable
 effects are returned as `expm1` of the solved log contrast, moved over representable floats to
 the first magnitude whose `log1p` replay at the same variance reaches the target. The search
 moves outward (galloping, then bisection) when the `expm1` start falls short and inward (bisection)
