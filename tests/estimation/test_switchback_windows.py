@@ -136,6 +136,20 @@ def test_lin_centers_arm_intercepts_at_pooled_forecast_mean():
     assert fit.dof == pytest.approx(25 / 17, rel=1e-12)
 
 
+def test_lin_asymmetric_residuals_pin_hc2_weight_sign():
+    # Treated f=(0,1,2,3), y=(0,1,1,4); control f=(1,2,3,4), y=(2,2,3,3). Pooled mean 2.
+    # Intercepts 21/10 and 23/10 give center -1/5. Asymmetric treated residuals pin the
+    # HC2 weight sign: variances 883/2100 and 47/2100; Satterthwaite df 2 per arm.
+    arms = ((True,) * 4 + (False,) * 4,)
+    outcomes = ((0, 1, 1, 4, 2, 2, 3, 3),)
+    forecasts = ((0, 1, 2, 3, 1, 2, 3, 4),)
+    fit = window_forecast_adjusted(arms, outcomes, forecasts)
+    assert fit.reason is None
+    assert fit.center == Fraction(-1, 5)
+    assert fit.se == pytest.approx(math.sqrt(31 / 70), rel=1e-12)
+    assert fit.dof == pytest.approx(864900 / 390949, rel=1e-12)
+
+
 def test_ratio_of_retained_totals_per_arm():
     series = series_moments((True, True, False, False), (4, 6, 2, 2), (2, 2, 2, 2))
     fit = window_ratio((series,), alpha=0.05)
