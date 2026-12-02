@@ -2257,6 +2257,35 @@ def test_trend_table_null_segment_headline_skips_empty_placeholder():
     assert "[40.00, 45.00]" in cells
 
 
+def test_trend_table_overall_headline_keeps_empty_latest_period_blank():
+    # Undimensioned trends keep their headline on the latest complete period:
+    # an empty latest period renders blank rather than an earlier value.
+    pytest.importorskip("coeftable")
+    import datetime as dt
+    import re
+
+    import pandas as pd
+
+    from increment.tables import trend_table
+
+    frame = pd.DataFrame(
+        {
+            "metric": ["rev"] * 2,
+            "grain": ["week"] * 2,
+            "period": [dt.date(2026, 1, 5), dt.date(2026, 1, 12)],
+            "period_complete": [True, True],
+            "n": [5, 0],
+            "value": [42.5, float("nan")],
+            "ci_lb": [40.0, float("nan")],
+            "ci_ub": [45.0, float("nan")],
+        }
+    )
+    html = trend_table(frame).gt().as_raw_html()
+    body = html[html.find("<tbody") : html.find("</tbody>")]
+    cells = [c.strip() for c in re.findall(r">([^<>]*)<", body) if c.strip()]
+    assert "42.50" not in cells
+
+
 def test_trend_table_rejects_missing_columns():
     pytest.importorskip("coeftable")
     import pandas as pd
