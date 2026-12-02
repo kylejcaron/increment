@@ -156,7 +156,7 @@ def _warehouse_forecast_columns(
         )
     if warehouse_forecasts and not forecasts:
         refuse_switchback_metric(
-            message="a forecasts relation requires a plan entry with Method.cuped(covariates='column')",
+            message=f"a forecasts relation requires a plan entry with {_WAREHOUSE_CUPED_FORM}",
             field="design.forecasts",
             reason="unused_forecasts",
         )
