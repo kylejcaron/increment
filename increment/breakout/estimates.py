@@ -1377,11 +1377,13 @@ class DailyMetricValue(CodedModel, BaseModel):
         return self
 
     @property
-    def interval_unavailable_reason(self) -> Literal["log_interval_not_representable"] | None:
+    def interval_unavailable_reason(
+        self,
+    ) -> Literal["readout.cell.interval_not_representable"] | None:
         """Why a present mean has no interval, else None (a point is kept, its bounds are null)."""
         if self.value is None or self.value.lb is not None:
             return None
-        return "log_interval_not_representable"
+        return "readout.cell.interval_not_representable"
 
     def __setstate__(self, state: dict[str, object]) -> None:
         # A value pickled before ``value_scale`` was a field has no entry for it.

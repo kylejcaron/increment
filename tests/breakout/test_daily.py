@@ -491,7 +491,7 @@ class TestRunDailyUnavailableRows:
         assert affected.value is not None
         assert affected.value.value == pytest.approx(0.001)
         assert affected.value.lb is None and affected.value.ub is None
-        assert affected.interval_unavailable_reason == "log_interval_not_representable"
+        assert affected.interval_unavailable_reason == "readout.cell.interval_not_representable"
         assert affected.unavailable is None
 
         healthy = by_arm["treatment"]

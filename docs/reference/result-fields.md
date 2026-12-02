@@ -354,7 +354,7 @@ required cells, not a missing row.
 
 A daily arm mean whose log-scale interval has a bound outside the finite positive
 float range keeps its point, has null `lb` and `ub`, is not sampling-available, and
-carries `interval_unavailable_reason='log_interval_not_representable'` (also
+carries `interval_unavailable_reason='readout.cell.interval_not_representable'` (also
 `sampling_reason_code` in the readout table).
 
 ## Row representations and raw-outcome sets

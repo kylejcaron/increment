@@ -22934,6 +22934,22 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Registering modules:** `increment._readout_request`, `increment.breakout.estimates`, `increment.estimation._readout_refusals`, `increment.estimation.adjust`, `increment.estimation.encouragement`, `increment.estimation.engine`, `increment.power.core`, `increment.power.pairwise`
 
+<span id="readout.cell.interval_not_representable"></span>
+
+### `readout.cell.interval_not_representable`
+
+**Cause and message:**
+
+<p>The interval for this daily arm mean is unavailable: its log-scale bounds are outside the representable float range; the point estimate is kept</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** —
+
+**Registering modules:** `increment.estimation.readout_types`
+
 <span id="readout.cell.key_invalid"></span>
 
 ### `readout.cell.key_invalid`

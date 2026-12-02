@@ -107,7 +107,7 @@ def row_metric_side(row: object) -> str | None:
         return None
 
 
-_UNREPRESENTABLE_INTERVAL = "log_interval_not_representable"
+_UNREPRESENTABLE_INTERVAL = "readout.cell.interval_not_representable"
 
 
 def unrepresentable_interval_code(row: object) -> str | None:
@@ -157,7 +157,7 @@ _CELL_FAILURE_REFUSALS = refusals(
             "values available in that arm, then correct the data or policy and rerun"
         ),
         "readout.cell.unsupported_request": "Requested cell is unsupported: {reason}",
-        "log_interval_not_representable": (
+        "readout.cell.interval_not_representable": (
             "The interval for this daily arm mean is unavailable: its log-scale bounds are "
             "outside the representable float range; the point estimate is kept"
         ),

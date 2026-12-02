@@ -2702,7 +2702,7 @@ def test_unrepresentable_log_interval_envelope_reports_sampling_unavailable():
     unavailable = [
         cell
         for cell in result.envelope.cells
-        if cell.components["sampling"][0].code == "log_interval_not_representable"
+        if cell.components["sampling"][0].code == "readout.cell.interval_not_representable"
     ]
     assert len(unavailable) == 1
     sampling = unavailable[0].components["sampling"][0]
@@ -2717,7 +2717,7 @@ def test_unrepresentable_log_interval_keeps_point_and_nulls_interval():
     control = by_key[("rev", "control")]
     assert control.value.value == pytest.approx(0.001)
     assert control.value.lb is None and control.value.ub is None
-    assert control.interval_unavailable_reason == "log_interval_not_representable"
+    assert control.interval_unavailable_reason == "readout.cell.interval_not_representable"
     assert "interval unavailable: its bounds are too extreme to represent" in str(
         result.readout(values_view)
     )
@@ -2729,7 +2729,10 @@ def test_unrepresentable_log_interval_keeps_point_and_nulls_interval():
         for row in estimates_to_readout(list(result.readout(values_view)))
     }
     assert rows[("rev", "control")]["sampling_available"] is False
-    assert rows[("rev", "control")]["sampling_reason_code"] == "log_interval_not_representable"
+    assert (
+        rows[("rev", "control")]["sampling_reason_code"]
+        == "readout.cell.interval_not_representable"
+    )
     assert rows[("healthy", "control")]["sampling_reason_code"] is None
     flags = {
         (metric, group): available
@@ -2752,7 +2755,7 @@ def test_unrepresentable_log_interval_keeps_point_and_nulls_interval():
         )
     }
     code, message = failures[("rev", "control")]
-    assert code == "log_interval_not_representable"
+    assert code == "readout.cell.interval_not_representable"
     assert message is not None and "reason unavailable" not in message
 
     healthy = by_key[("healthy", "control")]
