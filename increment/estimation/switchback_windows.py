@@ -11,12 +11,12 @@ from decimal import Decimal
 from fractions import Fraction
 
 from increment.estimation.switchback_metrics import (
+    Arm,
+    Reason,
     SwitchbackMetricFit,
-    _Arm,
-    _denominator_guard,
-    _point,
-    _Reason,
-    _with_variance,
+    denominator_guard,
+    point_value,
+    with_variance,
 )
 
 _Value = int | Fraction | Decimal
@@ -223,8 +223,8 @@ def _relative_variance(arm: ArmMoments) -> Fraction:
     return den.m2 / (arm.n * (arm.n - 1) * den.mean**2)
 
 
-def _denominator_arms(series: Sequence[SeriesMoments]) -> list[tuple[_Arm, Fraction, int]]:
-    arms: list[tuple[_Arm, Fraction, int]] = []
+def _denominator_arms(series: Sequence[SeriesMoments]) -> list[tuple[Arm, Fraction, int]]:
+    arms: list[tuple[Arm, Fraction, int]] = []
     for s in series:
         arms.append(("treatment", _relative_variance(s.treated), s.treated.n))
         arms.append(("control", _relative_variance(s.control), s.control.n))
@@ -237,7 +237,7 @@ def window_difference(series: Sequence[SeriesMoments]) -> SwitchbackMetricFit:
         return SwitchbackMetricFit(reason="insufficient_replicates")
     weights = _weights(series)
     center = _center(series, weights, ratio=False)
-    point = _point(center)
+    point = point_value(center)
     if point is None:
         return SwitchbackMetricFit(reason="numeric_range")
     terms = _arm_terms(series, weights, ratio=False)
@@ -246,7 +246,7 @@ def window_difference(series: Sequence[SeriesMoments]) -> SwitchbackMetricFit:
         return SwitchbackMetricFit(
             point=point, se=0.0, dof=None, reason="zero_standard_error", center=center
         )
-    return _with_variance(point, center, variance, _dof(terms))
+    return with_variance(point, center, variance, _dof(terms))
 
 
 def window_ratio(series: Sequence[SeriesMoments], *, alpha: float) -> SwitchbackMetricFit:
@@ -260,17 +260,17 @@ def window_ratio(series: Sequence[SeriesMoments], *, alpha: float) -> Switchback
         return zero
     weights = _weights(series)
     center = _center(series, weights, ratio=True)
-    point = _point(center)
+    point = point_value(center)
     if point is None:
         return SwitchbackMetricFit(reason="numeric_range")
-    guard = _denominator_guard(point, _denominator_arms(series), alpha)
+    guard = denominator_guard(point, _denominator_arms(series), alpha)
     if guard is not None:
         return guard
     terms = _arm_terms(series, weights, ratio=True)
     variance = _variance(terms)
     if not variance:
         return SwitchbackMetricFit(point=point, reason="zero_spread", center=center)
-    return _with_variance(point, center, variance, _dof(terms))
+    return with_variance(point, center, variance, _dof(terms))
 
 
 def window_forecast_adjusted(
@@ -317,7 +317,7 @@ def window_forecast_adjusted(
             continue
         terms.append((w, treated_fit[1], len(treated) - 2))
         terms.append((w, control_fit[1], len(control) - 2))
-    point = _point(center)
+    point = point_value(center)
     if point is None:
         return SwitchbackMetricFit(reason="numeric_range")
     if not unleveraged:
@@ -325,12 +325,12 @@ def window_forecast_adjusted(
     variance = _variance(terms)
     if not variance:
         return SwitchbackMetricFit(point=point, reason="zero_spread", center=center)
-    return _with_variance(point, center, variance, _dof(terms))
+    return with_variance(point, center, variance, _dof(terms))
 
 
 def _hc2_intercept(
     pairs: Sequence[tuple[Fraction, Fraction]], center: Fraction
-) -> tuple[Fraction, Fraction | None] | _Reason:
+) -> tuple[Fraction, Fraction | None] | Reason:
     """Intercept at `center` of y on the forecast within one arm, with its HC2 variance.
 
     The variance is None when an observation has leverage 1, where HC2 is undefined.

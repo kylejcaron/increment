@@ -17,7 +17,7 @@ import numpy as np
 
 from increment.estimation._student_t import student_t_isf
 
-_Reason = Literal[
+Reason = Literal[
     "zero_denominator",
     "weak_denominator",
     "insufficient_replicates",
@@ -28,7 +28,7 @@ _Reason = Literal[
     "numeric_range",
     "invalid_input",
 ]
-_Arm = Literal["treatment", "control"]
+Arm = Literal["treatment", "control"]
 type _Vector = Sequence[int | float | Fraction]
 type _Rows = Sequence[_Vector]
 
@@ -40,12 +40,12 @@ class SwitchbackMetricFit:
     point: float | None = None
     se: float | None = None
     dof: float | None = None
-    reason: _Reason | None = None
-    arm: _Arm | None = None
+    reason: Reason | None = None
+    arm: Arm | None = None
     center: Fraction | None = None
 
 
-def _integer_column(column: np.ndarray) -> tuple[np.ndarray, Fraction] | _Reason:
+def _integer_column(column: np.ndarray) -> tuple[np.ndarray, Fraction] | Reason:
     """Factor out a common rational unit without rounding any HT average."""
     ratios: list[tuple[int, int]] = []
     for value in column:
@@ -65,7 +65,7 @@ def _integer_column(column: np.ndarray) -> tuple[np.ndarray, Fraction] | _Reason
     return np.array([a // common for a in integers], dtype=object), Fraction(common, denominator)
 
 
-def _point(value: Fraction) -> float | None:
+def point_value(value: Fraction) -> float | None:
     try:
         rounded = float(value)
     except OverflowError:
@@ -73,7 +73,7 @@ def _point(value: Fraction) -> float | None:
     return rounded if rounded or not value else None
 
 
-def _with_variance(
+def with_variance(
     point: float, center: Fraction, variance: Fraction, dof: float
 ) -> SwitchbackMetricFit:
     if not variance:
@@ -100,7 +100,7 @@ class _RatioArm:
     rate_unit: Fraction
 
     @classmethod
-    def from_columns(cls, numerator: np.ndarray, denominator: np.ndarray) -> _RatioArm | _Reason:
+    def from_columns(cls, numerator: np.ndarray, denominator: np.ndarray) -> _RatioArm | Reason:
         y_column = _integer_column(numerator)
         if isinstance(y_column, str):
             return y_column
@@ -124,8 +124,8 @@ class _RatioArm:
         return Fraction(int(centered @ centered), n * (n - 1) * self.sd**2)
 
 
-def _denominator_guard(
-    point: float, arms: Sequence[tuple[_Arm, Fraction, int]], alpha: float
+def denominator_guard(
+    point: float, arms: Sequence[tuple[Arm, Fraction, int]], alpha: float
 ) -> SwitchbackMetricFit | None:
     """Refuse an arm whose mean denominator is too weak for its own t reference.
 
@@ -168,23 +168,23 @@ def switchback_ratio(components: _Rows | np.ndarray, *, alpha: float) -> Switchb
     c = _RatioArm.from_columns(rows[:, 2], rows[:, 3])
     if isinstance(c, str):
         return SwitchbackMetricFit(reason=c)
-    arms: tuple[tuple[_Arm, _RatioArm], ...] = (("treatment", t), ("control", c))
+    arms: tuple[tuple[Arm, _RatioArm], ...] = (("treatment", t), ("control", c))
     for name, arm in arms:
         if not arm.sd:
             return SwitchbackMetricFit(reason="zero_denominator", arm=name)
     center = t.rate() - c.rate()
-    point = _point(center)
+    point = point_value(center)
     if point is None:
         return SwitchbackMetricFit(reason="numeric_range")
     if n == 1:
         return SwitchbackMetricFit(point, reason="insufficient_replicates")
-    unavailable = _denominator_guard(
+    unavailable = denominator_guard(
         point, tuple((name, arm.relative_variance(), n) for name, arm in arms), alpha
     )
     if unavailable is not None:
         return unavailable
     paired = t.influence() - c.influence()
-    return _with_variance(point, center, (paired @ paired) / (n * (n - 1)), n - 1)
+    return with_variance(point, center, (paired @ paired) / (n * (n - 1)), n - 1)
 
 
 def _jackknife_variance(deleted: list[Fraction], unit: Fraction) -> Fraction:
@@ -214,7 +214,7 @@ def _adjusted_fit(x: np.ndarray, y: np.ndarray, unit: Fraction) -> SwitchbackMet
         return SwitchbackMetricFit(reason="rank_deficient")
     intercept = sxx * sy - sx * sxy
     center = unit * intercept / det
-    point = _point(center)
+    point = point_value(center)
     if point is None:
         return SwitchbackMetricFit(reason="numeric_range")
     if n == 2:
@@ -230,7 +230,7 @@ def _adjusted_fit(x: np.ndarray, y: np.ndarray, unit: Fraction) -> SwitchbackMet
         if det_i == 0:
             return SwitchbackMetricFit(point, reason="high_leverage")
         deleted.append(Fraction(sxx_i * sy_i - sx_i * sxy_i, det_i))
-    return _with_variance(point, center, _jackknife_variance(deleted, unit), n - 2)
+    return with_variance(point, center, _jackknife_variance(deleted, unit), n - 2)
 
 
 def switchback_cuped(
