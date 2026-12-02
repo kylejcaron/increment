@@ -19,6 +19,7 @@ from increment.decision import (
     SegmentHypothesisKey,
 )
 from increment.errors import CapabilityError, DefinitionError, InvalidRequestError
+from increment.estimation._certified import log_interval
 from increment.estimation.family import (
     FamilyOutcome,
     bh_select,
@@ -235,8 +236,6 @@ def test_selected_alpha_at_extreme_q_is_finite_positive_and_conservative():
 def test_actual_bernoulli_evidence_encloses_independent_rational_likelihood():
     from fractions import Fraction as F
 
-    from increment.estimation._certified import log_interval
-
     _, bundle = _raw_family(c=[0, 0], t=[1, 1])
     value = next(iter(bundle.evidence.values()))
     assert isinstance(value, EValueEvidence)
@@ -252,7 +251,6 @@ def test_actual_bernoulli_evidence_encloses_independent_rational_likelihood():
 def test_beta_two_two_evidence_encloses_exact_rational_bayes_factor():
     from fractions import Fraction as F
 
-    from increment.estimation._certified import log_interval
     from increment.estimators import PredictivePrior, estimate_sequential
     from tests.sequential_cases import capture, records, registration
 
