@@ -843,6 +843,8 @@ computed enclosure resolves to absolute error at most `1e-6` conditional on that
 
 **Basis and evidence limits:** `joint_q_power_fixed` is compared with a 2000-replication simulation at one unequal-variance cell (absolute difference below 0.05, `tests/test_hte_calibration.py::TestPowerSolverCalibration`); `joint_q_power_random` with an 80,000-replication simulation at one cell with an 8-fold variance spread (relative difference below 5%, `tests/power/test_core.py::TestJointQPower::test_random_effects_fixed_effects_agree_on_calibration`); the pairwise sizing formula is recomputed in closed form and its achieved power is held within one percentage point of the target (`tests/test_hte_calibration.py::test_pairwise_power_non_partition_shares`). [Heterogeneity guide](../guides/heterogeneity-and-rollout.md)
 
+**Structural admission:** the pairwise count route is admitted only when every allocated segment-by-arm cell meets `2 * dense_min_count(tail)`, and a forced finite-sample plan or a treatment rate of exactly one is refused (`tests/power/test_core.py::TestSegmentStructuralReference`, `tests/power/test_core.py::TestBoundedDomain`). The closed-form power is conditional on that admission; budgets the floor excludes are refused rather than reported.
+
 **Entry points and parity:** [matrix](capabilities-by-entry-point.md#what-runs-where): no matrix row (planning is not a readout)
 
 
