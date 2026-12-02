@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
+from fractions import Fraction
 from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
 
 from increment.errors import CodedError
@@ -130,6 +131,29 @@ def _validated_plan(
             run_id=run.run_id,
         )
     return cast(_DecisionPlan, plan)
+
+
+def _selection_level(plan: _DecisionPlan, family: Any) -> float | Fraction | None:
+    """The level a family's selection runs at, or None when none is declared.
+
+    A sequential e-BH family runs at the exact rational ``q`` of its population registration. The
+    display float on the family is that ``q`` rounded, and the rounding can cross a selection
+    boundary; other families keep their declared float level.
+    """
+    multiplicity = family.family
+    if multiplicity is None or multiplicity.q is None:
+        return None
+    if multiplicity.correction != "e_bh":
+        return multiplicity.q
+    member = next(iter(family.members), None)
+    if member is None:
+        return None
+    inference = plan.procedures[member.metric].inference
+    if str(family.analysis_population) == "triggered":
+        registration = getattr(inference, "triggered_registration", None)
+    else:
+        registration = getattr(inference, "registration", None)
+    return None if registration is None else registration.q
 
 
 def _contrast_verdict(cell: Any, procedures: Mapping[str, Any]) -> Verdict:
@@ -509,7 +533,8 @@ def decide(  # noqa: PLR0915
             selection_failed = False
             if procedure in {"bh", "e_bh"}:
                 selection_evidence = ()
-                if family.family is None or family.family.q is None:
+                selection_level = _selection_level(plan, family)
+                if selection_level is None:
                     selection_error = "decision.family.level_missing"
                     selected_hashes = None
                 else:
@@ -536,7 +561,7 @@ def decide(  # noqa: PLR0915
                             selected_hashes = combine_family_evidence(
                                 selection_evidence,
                                 procedure=procedure,
-                                level=family.family.q,
+                                level=selection_level,
                             )
                             selection_error = None
                         except CodedError as exc:

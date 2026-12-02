@@ -8,6 +8,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
 from enum import StrEnum
+from fractions import Fraction
 from importlib.metadata import PackageNotFoundError, version
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Literal, cast, get_args, overload
@@ -1801,7 +1802,7 @@ def combine_family_evidence(
     evidence: Sequence[StoredFamilyEvidence],
     *,
     procedure: Literal["none", "bh", "e_bh", "bonferroni"],
-    level: float,
+    level: float | Fraction,
 ) -> frozenset[str]:
     """Apply a fixed-roster family rule to typed evidence retained by ResultCells.
 
@@ -1809,8 +1810,6 @@ def combine_family_evidence(
     is never selected, as the live fixed-horizon family treats it; count-excluded cells are not
     members of that family. Any other missing evidence refuses the family.
     """
-    from fractions import Fraction
-
     from increment.estimation.decision_types import (
         AsymptoticSequentialEvidence,
         EValueEvidence,
@@ -1845,7 +1844,8 @@ def combine_family_evidence(
                 context={"operation": Operation.COMBINE_FAMILY.value, "procedure": procedure},
             )
         selected_indices, _threshold = bh_select_with_nonrejections(
-            [item.p_value if isinstance(item, PValueEvidence) else None for item in values], level
+            [item.p_value if isinstance(item, PValueEvidence) else None for item in values],
+            float(level),
         )
         selected = set(selected_indices)
     elif procedure == "e_bh":
