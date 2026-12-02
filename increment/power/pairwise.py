@@ -11,6 +11,7 @@ from __future__ import annotations
 import math
 import struct
 import sys
+from collections.abc import Callable
 from fractions import Fraction
 from typing import cast
 
@@ -132,6 +133,9 @@ def _se_sq(n_T: float, n_C: float, baseline: Baseline) -> float:
     return baseline.effective_var / (baseline.mean**2) * (1.0 / n_T + 1.0 / n_C)
 
 
+_EXPM1_SAFE_THETA = 700.0
+
+
 def _float_bits(x: float) -> int:
     """Bit pattern of a non-negative float; integer order matches float order."""
     return struct.unpack("<q", struct.pack("<d", x))[0]
@@ -139,6 +143,18 @@ def _float_bits(x: float) -> int:
 
 def _bits_float(n: int) -> float:
     return struct.unpack("<d", struct.pack("<q", n))[0]
+
+
+def _first_reaching(fails: int, hi: int, reaches: Callable[[int], bool]) -> int:
+    """First bit pattern in ``(fails, hi]`` that reaches the target, given that
+    ``fails`` does not and ``hi`` does. Replay power is monotone in magnitude."""
+    while hi - fails > 1:
+        mid = (fails + hi) // 2
+        if reaches(mid):
+            hi = mid
+        else:
+            fails = mid
+    return hi
 
 
 def _replayed_relative(
@@ -153,7 +169,9 @@ def _replayed_relative(
     target: galloping then bisecting over the bit pattern finds the first
     representable magnitude that reaches it. A negative theta below about -37
     rounds to -1, where the replay is undefined, so the magnitude stays below 1."""
-    relative = math.expm1(theta)
+    # expm1 overflows past about 709.78. Capping theta keeps the start a lower bound:
+    # its replay is below target, so the search gallops from there to the answer.
+    relative = math.expm1(min(theta, _EXPM1_SAFE_THETA))
     sign = math.copysign(1.0, theta)
     limit = _float_bits(1.0) - 1 if sign < 0 else _float_bits(sys.float_info.max)
 
@@ -163,22 +181,16 @@ def _replayed_relative(
 
     start = min(_float_bits(abs(relative)), limit)
     if reaches(start):
-        return sign * _bits_float(start)
+        return sign * _bits_float(_first_reaching(0, start, reaches))
     if not reaches(limit):
         return None
     fails, step = start, 1
     hi = min(fails + step, limit)
-    while not reaches(hi):
+    while hi < limit and not reaches(hi):
         fails = hi
         step *= 2
         hi = min(fails + step, limit)
-    while hi - fails > 1:
-        mid = (fails + hi) // 2
-        if reaches(mid):
-            hi = mid
-        else:
-            fails = mid
-    return sign * _bits_float(hi)
+    return sign * _bits_float(_first_reaching(fails, hi, reaches))
 
 
 def _companion_mde(
@@ -765,6 +777,10 @@ def segment_pairwise_minimum_detectable_effect(
     does, with ``power.minimum_detectable_effect.design_search_minimum``:
     zero distance already qualifies, so no strictly nonzero effect is the
     minimum.
+
+    ``mde_relative`` is None with ``mde_unavailable_reason="unrepresentable"`` when
+    no representable relative lift, in either direction, reaches the target: the
+    solved log-contrast lies beyond what a float64 lift can express.
 
     Raises
     ------

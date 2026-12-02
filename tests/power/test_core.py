@@ -4982,6 +4982,39 @@ class TestCodedRefusals:
         assert result.mde_relative is None
         assert result.mde_unavailable_reason == "unrepresentable"
 
+    def test_pairwise_mde_reports_an_unrepresentable_lift_for_a_greater_alternative(self):
+        # theta is far above log(float max): no representable positive lift reaches target.
+        b = Baseline(mean=0.01, var=40.0)
+        procedure = make_procedure(alpha=0.05, alternative="greater")
+        result = segment_pairwise_minimum_detectable_effect(4, 0.5, 0.5, b, procedure)
+        assert result.mde_relative is None
+        assert result.mde_unavailable_reason == "unrepresentable"
+
+    def test_pairwise_mde_reports_an_unrepresentable_lift_for_a_two_sided_alternative(self):
+        b = Baseline(mean=0.01, var=40.0)
+        procedure = make_procedure(alpha=0.05)
+        result = segment_pairwise_minimum_detectable_effect(4, 0.5, 0.5, b, procedure)
+        assert result.mde_relative is None
+        assert result.mde_unavailable_reason == "unrepresentable"
+
+    @pytest.mark.parametrize(
+        ("mean", "var", "alternative"),
+        [(0.01, 4.0, "greater"), (1.0, 100.0, "less"), (1.0, 25.0, "greater")],
+    )
+    def test_pairwise_mde_is_the_first_float_reaching_the_target(self, mean, var, alternative):
+        """The returned lift reaches the target at its own replay, and the float one
+        step toward zero does not: the solved magnitude is the smallest representable one."""
+        b = Baseline(mean=mean, var=var)
+        procedure = make_procedure(alpha=0.05, alternative=alternative)
+        mde = segment_pairwise_minimum_detectable_effect(4, 0.5, 0.5, b, procedure)
+        assert mde.mde_relative is not None
+        at = segment_pairwise_achieved_power(4, mde.mde_relative, 0.0, 0.5, 0.5, b, procedure)
+        below = segment_pairwise_achieved_power(
+            4, math.nextafter(mde.mde_relative, 0.0), 0.0, 0.5, 0.5, b, procedure
+        )
+        assert at.power >= 0.8
+        assert below.power < 0.8
+
     def test_joint_q_inputs_must_be_one_dimensional(self):
         with pytest.raises(InvalidRequestError) as exc_info:
             joint_q_power_fixed(np.zeros(3), np.ones((2, 2)), 0.05)
