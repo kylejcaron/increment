@@ -2324,3 +2324,31 @@ def test_a_registration_from_before_window_days_were_bound_refuses_new_native_ca
         )
     finally:
         connection.disconnect()
+
+
+@pytest.mark.slow
+def test_sub_microsecond_exposure_refuses_capture_before_truncation():
+    """A nanosecond exposure cannot be proved without rounding, so capture refuses it."""
+    import datetime as dt
+
+    from ibis.backends.duckdb import Backend as DuckDBBackend
+
+    from increment.errors import CodedError
+    from increment.workflows import capture_sequential
+    from tests.parity_harness import dataset as ds
+
+    defs, allocation = _exact_second_definitions()
+    connection = ds.duckdb_connection(_exact_second_rows())
+    assert isinstance(connection, DuckDBBackend)
+    try:
+        connection.raw_sql("ALTER TABLE events ALTER event_at TYPE TIMESTAMP_NS")
+        connection.raw_sql(
+            "UPDATE events SET event_at = TIMESTAMP_NS '2025-01-01 00:00:00.000000001' "
+            "WHERE user_id = 'u000' AND event = 'exposure'"
+        )
+        experiment, resolver = _bind_exact_second(connection, defs, allocation)
+        with pytest.raises(CodedError) as refused:
+            capture_sequential(experiment, resolver, finalized=True, as_of=dt.date(2025, 1, 2))
+        assert refused.value.code == "sequential.source.invalid"
+    finally:
+        connection.disconnect()
