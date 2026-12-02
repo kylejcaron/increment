@@ -447,4 +447,7 @@ alpha for a Bonferroni breakout, the procedure alpha for an as-of primary or
 exploratory metric (plan alpha for a secondary one), and the registered
 allocations for a registered Bonferroni family. A recorded budget that differs
 from that value is refused as `store.decision.reference_invalid`. Logs are never
-rewritten.
+rewritten. A log written before this check that recorded the former 0.05
+default for a Bonferroni family whose plan budget is different refuses on
+replay for the same reason: its bytes stay as written, and the refusal names the
+expected and recorded values.
