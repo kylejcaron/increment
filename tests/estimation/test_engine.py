@@ -1920,6 +1920,92 @@ class TestAbsoluteScalePair:
         assert math.isfinite(result[0].require_lift().value)
         assert result[0].abs_se is None
 
+    @staticmethod
+    def _witness_arm(group_id: str, values: list[float]) -> ArmStats:
+        """Centered moments of raw observations, as an arm summary stores them."""
+        ref = float(sum(Fraction(v) for v in values) / len(values))
+        residuals = [v - ref for v in values]
+        return ArmStats(
+            study_id="exp1",
+            metric="rev",
+            group_id=group_id,
+            n=len(values),
+            ref_y=ref,
+            cy1=sum(residuals),
+            cy2=sum(r * r for r in residuals),
+        )
+
+    @staticmethod
+    def _witness_se_bounds(values_c: list[float], values_t: list[float]) -> tuple[float, float]:
+        """Welch SE bounds from exact sums of squares, each widened by a rounding budget.
+
+        A stored subnormal sum rounds by at most half a subnormal ulp per addition and per
+        square, and its derived variance rounds once more, so the budget is 2 * n * 2**-1074
+        per arm.
+        """
+        from decimal import Decimal, localcontext
+
+        n_c, n_t = len(values_c), len(values_t)
+
+        def exact_sum_sq(values: list[float]) -> Fraction:
+            xs = [Fraction(v) for v in values]
+            mean = sum(xs, Fraction(0)) / len(xs)
+            return sum((Fraction((x - mean) ** 2) for x in xs), Fraction(0))
+
+        def se(ss_c: Fraction, ss_t: Fraction) -> float:
+            var_term = ss_c / (n_c - 1) / n_c + ss_t / (n_t - 1) / n_t
+            with localcontext() as ctx:
+                ctx.prec = 60
+                return float((Decimal(var_term.numerator) / Decimal(var_term.denominator)).sqrt())
+
+        ulp = Fraction(2.0**-1074)
+        ss_c, ss_t = exact_sum_sq(values_c), exact_sum_sq(values_t)
+        budget_c, budget_t = 2 * n_c * ulp, 2 * n_t * ulp
+        return se(ss_c - budget_c, ss_t - budget_t), se(ss_c + budget_c, ss_t + budget_t)
+
+    @pytest.mark.parametrize("scale", [1.0, 4e-161])
+    def test_alternating_arms_keep_a_finite_additive_se_across_scales(self, scale: float):
+        """Control alternates 9 and 11, treatment alternates 10 and 12, each times ``scale``.
+
+        Every arm has n=1000 and a sum of squares of 1000 * scale**2, so the exact Welch SE
+        is scale * sqrt(2 / 999). At 4e-161 the squared residuals are subnormal, and the
+        sqrt(var / n) form underflowed and withheld abs_se.
+        """
+        values_c = [scale * v for v in [9.0, 11.0] * 500]
+        values_t = [scale * v for v in [10.0, 12.0] * 500]
+        control = self._witness_arm("control", values_c)
+        treatment = self._witness_arm("treatment", values_t)
+        result = estimate_lift(
+            metrics=[_mean_metric()],
+            summary=_summary_df([control, treatment]),
+            control_group="control",
+        ).results
+        assert len(result) == 1
+        row = result[0]
+        lower, upper = self._witness_se_bounds(values_c, values_t)
+        assert row.abs_se is not None
+        assert lower * (1 - 1e-12) <= row.abs_se <= upper * (1 + 1e-12)
+        assert row.abs_diff == pytest.approx(scale, rel=1e-12)
+        assert row.abs_lb is not None and row.abs_diff is not None and row.abs_ub is not None
+        assert row.abs_lb < row.abs_diff < row.abs_ub
+
+    def test_constant_arms_at_the_subnormal_scale_keep_the_zero_variance_refusal(self):
+        """Both arms are constant, so their variance is exactly zero at any scale.
+
+        The rounding fix must leave that refusal intact: no result row, zero-variance code.
+        """
+        control = self._witness_arm("control", [4e-161 * 10.0] * 1000)
+        treatment = self._witness_arm("treatment", [4e-161 * 11.0] * 1000)
+        computation = estimate_lift(
+            metrics=[_mean_metric()],
+            summary=_summary_df([control, treatment]),
+            control_group="control",
+        )
+        assert computation.results == ()
+        (failure,) = computation.failures.values()
+        assert failure.code == "estimation.engine.lift_guard"
+        assert failure.context["reason"] == "zero_variance"
+
 
 class TestReservedMethodNames:
     """``Method.name`` is the label stamped on every LiftEstimate this call

@@ -2446,3 +2446,83 @@ class TestRatioCupedSignedAdjustedNumerators:
         (row,) = computation.results
         assert row.abs_diff == pytest.approx(1.0)
         assert row.abs_se == pytest.approx(math.sqrt(5.0))
+
+
+def _centered_covariate_arm(group_id: str, rows: list[tuple[float, float]]) -> ArmStats:
+    """Centered moments of (covariate, outcome) rows, as an arm summary stores them."""
+    n = len(rows)
+    ref_x = float(sum(Fraction(x) for x, _ in rows) / n)
+    ref_y = float(sum(Fraction(y) for _, y in rows) / n)
+    dx = [x - ref_x for x, _ in rows]
+    dy = [y - ref_y for _, y in rows]
+    return ArmStats(
+        study_id="exp_cuped",
+        metric="rev",
+        group_id=group_id,
+        n=n,
+        ref_y=ref_y,
+        cy1=sum(dy),
+        cy2=sum(v * v for v in dy),
+        ref_x=ref_x,
+        cx1=sum(dx),
+        cx2=sum(v * v for v in dx),
+        cxy=sum(a * b for a, b in zip(dx, dy, strict=True)),
+        x_role="covariate",
+    )
+
+
+def _adjusted_se_bounds(rows_c: list[tuple[float, float]], rows_t: list[tuple[float, float]]):
+    """Welch SE bounds of the CUPED-adjusted means, from exact rationals over the raw rows.
+
+    The slope is the pooled within-arm ratio, which equals the engine's inverse-n weighted
+    form for equal arm sizes. Each adjusted sum of squares is widened by twice the rounding
+    budget of subnormal stored moments: n * 2**-1074 per arm, doubled for the derived variance.
+    """
+    from decimal import Decimal, localcontext
+
+    def exact_centered(rows: list[tuple[float, float]]) -> tuple[list[Fraction], list[Fraction]]:
+        m = len(rows)
+        xs = [Fraction(x) for x, _ in rows]
+        ys = [Fraction(y) for _, y in rows]
+        mx, my = sum(xs, Fraction(0)) / m, sum(ys, Fraction(0)) / m
+        return [x - mx for x in xs], [y - my for y in ys]
+
+    arms = [exact_centered(rows_c), exact_centered(rows_t)]
+    sxy = sum((dx * dy for dxs, dys in arms for dx, dy in zip(dxs, dys, strict=True)), Fraction(0))
+    sxx = sum((dx * dx for dxs, _ in arms for dx in dxs), Fraction(0))
+    theta = sxy / sxx
+    ss_c, ss_t = (
+        sum(((dy - theta * dx) ** 2 for dx, dy in zip(dxs, dys, strict=True)), Fraction(0))
+        for dxs, dys in arms
+    )
+    n = len(rows_c)
+    budget = 2 * n * Fraction(2.0**-1074)
+
+    def se(ss_arm_c: Fraction, ss_arm_t: Fraction) -> float:
+        var_term = (ss_arm_c + ss_arm_t) / (n - 1) / n
+        with localcontext() as ctx:
+            ctx.prec = 60
+            return float((Decimal(var_term.numerator) / Decimal(var_term.denominator)).sqrt())
+
+    return se(ss_c - budget, ss_t - budget), se(ss_c + budget, ss_t + budget)
+
+
+@pytest.mark.parametrize("scale", [1.0, 4e-161])
+def test_scalar_cuped_additive_se_survives_a_subnormal_adjusted_variance(scale: float):
+    """Y = scale * (10 + T + X + E), with X and E in {-1, 1} balanced over 250 units per cell.
+
+    Each arm has n=1000, the pooled slope is ``scale``, and the adjusted residual is
+    ``scale * E``. The exact Welch SE is ``scale * sqrt(2 / 999)``. At 4e-161 the adjusted
+    sum of squares is subnormal, and the sqrt(var / n) form withheld abs_se.
+    """
+    cells = [(x, e) for x in (-1.0, 1.0) for e in (-1.0, 1.0)] * 250
+    rows_c = [(x, scale * (10.0 + x + e)) for x, e in cells]
+    rows_t = [(x, scale * (11.0 + x + e)) for x, e in cells]
+    control = _centered_covariate_arm("control", rows_c)
+    treatment = _centered_covariate_arm("treatment", rows_t)
+    (result,) = _cuped_computation(_mean_metric(), [control, treatment]).results
+    lower, upper = _adjusted_se_bounds(rows_c, rows_t)
+    assert result.abs_se is not None
+    assert lower * (1 - 1e-12) <= result.abs_se <= upper * (1 + 1e-12)
+    assert result.abs_diff == pytest.approx(scale, rel=1e-12)
+    assert result.abs_lb < result.abs_diff < result.abs_ub
