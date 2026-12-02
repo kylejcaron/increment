@@ -1067,7 +1067,7 @@ def _metric_row(
     estimate: Estimate | None,
     *,
     se: float | None = None,
-    dof: int | None = None,
+    dof: float | None = None,
     residual_p_value: float | None = None,
     residual_side: RejectionSide | None = None,
     failure: DecisionFailure | None = None,

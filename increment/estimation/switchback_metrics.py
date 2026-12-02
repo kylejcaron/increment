@@ -24,6 +24,7 @@ _Reason = Literal[
     "rank_deficient",
     "high_leverage",
     "zero_spread",
+    "zero_standard_error",
     "numeric_range",
     "invalid_input",
 ]
@@ -38,7 +39,7 @@ class SwitchbackMetricFit:
 
     point: float | None = None
     se: float | None = None
-    dof: int | None = None
+    dof: float | None = None
     reason: _Reason | None = None
     arm: _Arm | None = None
     center: Fraction | None = None
@@ -73,10 +74,10 @@ def _point(value: Fraction) -> float | None:
 
 
 def _with_variance(
-    point: float, center: Fraction, variance: Fraction, dof: int
+    point: float, center: Fraction, variance: Fraction, dof: float
 ) -> SwitchbackMetricFit:
     if not variance:
-        return SwitchbackMetricFit(point, reason="zero_spread")
+        return SwitchbackMetricFit(point, reason="zero_spread", center=center)
     # Materialize only the square root in output units, not its square.
     shift = (variance.numerator.bit_length() - variance.denominator.bit_length()) // 2
     scale = 1 << abs(2 * shift)
@@ -124,22 +125,23 @@ class _RatioArm:
 
 
 def _denominator_guard(
-    point: float, arms: tuple[tuple[_Arm, _RatioArm], ...], n: int, alpha: float
+    point: float, arms: Sequence[tuple[_Arm, Fraction, int]], alpha: float
 ) -> SwitchbackMetricFit | None:
-    critical_squared = None
-    for name, arm in arms:
-        rel_var = arm.relative_variance()
+    """Refuse an arm whose mean denominator is too weak for its own t reference.
+
+    Each entry is (arm, squared coefficient of variation of the arm's mean
+    denominator, the arm's replicate count).
+    """
+    for name, rel_var, n in arms:
         if not rel_var:
             continue
-        if critical_squared is None:
-            try:
-                critical = student_t_isf(alpha / 2, n - 1)
-            except ArithmeticError:
-                return SwitchbackMetricFit(point, reason="numeric_range", arm=name)
-            if not math.isfinite(critical):
-                return SwitchbackMetricFit(point, reason="numeric_range", arm=name)
-            critical_squared = Fraction(critical) ** 2
-        if critical_squared * rel_var >= 1:
+        try:
+            critical = student_t_isf(alpha / 2, n - 1)
+        except ArithmeticError:
+            return SwitchbackMetricFit(point, reason="numeric_range", arm=name)
+        if not math.isfinite(critical):
+            return SwitchbackMetricFit(point, reason="numeric_range", arm=name)
+        if Fraction(critical) ** 2 * rel_var >= 1:
             return SwitchbackMetricFit(point, reason="weak_denominator", arm=name)
     return None
 
@@ -176,7 +178,9 @@ def switchback_ratio(components: _Rows | np.ndarray, *, alpha: float) -> Switchb
         return SwitchbackMetricFit(reason="numeric_range")
     if n == 1:
         return SwitchbackMetricFit(point, reason="insufficient_replicates")
-    unavailable = _denominator_guard(point, arms, n, alpha)
+    unavailable = _denominator_guard(
+        point, tuple((name, arm.relative_variance(), n) for name, arm in arms), alpha
+    )
     if unavailable is not None:
         return unavailable
     paired = t.influence() - c.influence()
