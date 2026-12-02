@@ -722,8 +722,9 @@ def segment_pairwise_achieved_power(
 
     InvalidRequestError
         Coded refusals for structural admission: ``power.segment_pairwise_reference_floor``
-        (a segment-by-arm cell below the floor) and ``power.segment_pairwise_reference_degenerate``
-        (a treatment rate of exactly one); a forced finite-sample plan refuses with
+        (a segment-by-arm cell below the floor), ``power.segment_pairwise_reference_degenerate``
+        (a treatment rate of exactly one), a non-integer ``n_per_arm`` with
+        ``power.segment_pairwise_n_per_arm_int``; a forced finite-sample plan refuses with
         ``breakout.segment_contrast_reference_fixed_horizon``.
     """
     procedure, baseline_a, baseline_b, design, decision = _prepare_pairwise(
@@ -801,7 +802,8 @@ def segment_pairwise_minimum_detectable_effect(
 
     InvalidRequestError
         Coded refusals for structural admission: ``power.segment_pairwise_reference_floor``
-        (a segment-by-arm cell below the floor) and a forced finite-sample plan
+        (a segment-by-arm cell below the floor), a non-integer ``n_per_arm`` with
+        ``power.segment_pairwise_n_per_arm_int``, and a forced finite-sample plan
         (``breakout.segment_contrast_reference_fixed_horizon``).
     """
     procedure, baseline_a, baseline_b, design, decision = _prepare_pairwise(
