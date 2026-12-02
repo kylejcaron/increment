@@ -12,7 +12,6 @@ import pytest
 from increment import SwitchbackObservationSchedule, from_switchback_frame, run
 from increment.declarations import Method
 from increment.errors import CapabilityError, CodedError, InvalidRequestError
-from increment.estimation._adjust.learners import LogisticPropensity
 from increment.estimation.contrast import SwitchbackMetricStats, UnavailableContrastStats
 from increment.frame import MetricSpec, from_switchback_panel
 from increment.kernel.experiment import Experiment
@@ -372,6 +371,10 @@ def test_only_complete_pre_assignment_measurements_can_adjust_a_mean(defect, rea
         ).expected.codes
 
 
+def _learner_never_fitted():
+    raise AssertionError("refusal must precede any propensity fit")
+
+
 @pytest.mark.parametrize(
     "metric",
     [
@@ -381,7 +384,7 @@ def test_only_complete_pre_assignment_measurements_can_adjust_a_mean(defect, rea
             name="visits",
             type="conversion",
             decision_method=Method.cuped(covariates="forecast").model_copy(
-                update={"propensity_learner": LogisticPropensity}
+                update={"propensity_learner": _learner_never_fitted}
             ),
         ),
     ],
