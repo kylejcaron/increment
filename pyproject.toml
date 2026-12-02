@@ -62,7 +62,7 @@ core = "increment.store:core_operations"
 
 [project.optional-dependencies]
 warehouse = [
-    "ibis-framework>=10.1.0; python_version < '3.14'",
+    "ibis-framework>=12.0.0; python_version < '3.14'",
     # Ibis 10.1 imports duckdb.functional, but no DuckDB release that both
     # exposes that module and ships CPython 3.14 wheels exists.
     "ibis-framework>=11.0.0; python_version >= '3.14'",
@@ -81,8 +81,7 @@ demo   = [
     # Ibis 12 still calls DuckDB's removed `fetch_arrow_table()` method.
     # Reassess this exact release exclusion after the upstream adapter is updated.
     "duckdb!=2.0.0",
-    "ibis-framework[duckdb]>=10.1.0; python_version < '3.14'",
-    "ibis-framework[duckdb]>=12.0.0; python_version >= '3.14'",
+    "ibis-framework[duckdb]>=12.0.0",
 ]
 tables = ["coeftable>=0.13.1", "great-tables>=0.23", "pandas>=3.0.5"]
 # Optional presentation layer for `increment.dashboard`. Core Increment,

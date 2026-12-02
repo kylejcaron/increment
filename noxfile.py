@@ -50,8 +50,10 @@ COMMON_FLOORS = (
     "narwhals==2.28.0",
 )
 IBIS_FLOORS: dict[str, str] = {
-    "3.12": "ibis-framework==10.1.0",
-    "3.13": "ibis-framework==10.1.0",
+    "3.12": "ibis-framework==12.0.0",
+    "3.13": "ibis-framework==12.0.0",
+    # Ibis 10.1 through 11.1 require pandas<3 under the duckdb extra, which
+    # conflicts with the pandas 3.0.5 floor; 12.0.0 is the lowest that resolves.
     # Ibis 10.1 imports duckdb.functional, but no DuckDB release that both
     # exposes that module and ships CPython 3.14 Linux wheels exists.
     "3.14": "ibis-framework==12.0.0",
@@ -95,8 +97,8 @@ DASHBOARD_FLOORS: dict[str, tuple[str, ...]] = {
     "3.14": ("marimo==0.25.2", "anywidget==0.9.0"),
 }
 DUCKDB_FLOORS: dict[str, str] = {
-    "3.12": "duckdb==1.3.2",
-    "3.13": "duckdb==1.3.2",
+    "3.12": "duckdb==1.3.1",
+    "3.13": "duckdb==1.3.1",
     "3.14": "duckdb==1.4.3",
 }
 
@@ -153,6 +155,41 @@ def _run_pytest_tier(session: nox.Session, tier: str, *pytest_args: str) -> None
     _run_heavy(session, "pytest", *selection, *pytest_args)
 
 
+# increment-metrics requires pyyaml>=6.0.3, so any selection that installs it
+# raises the PyYAML floor. Core-only selections keep FLOOR_PINS.
+METRIC_DEFINITIONS_PYYAML_FLOOR = "pyyaml==6.0.3"
+
+
+def _floor_pins(python: str, extras: tuple[str, ...]) -> tuple[str, ...]:
+    """Return the direct-dependency floor pins for one interpreter and selected extras."""
+    pins = list(FLOOR_PINS[python])
+    if "demo" in extras or "metric-definitions" in extras:
+        pins = [pin for pin in pins if not pin.startswith("pyyaml==")]
+        pins.append(METRIC_DEFINITIONS_PYYAML_FLOOR)
+    pins = [IBIS_FLOORS[python], *pins, DUCKDB_FLOORS[python]]
+    if "tables" in extras or "dashboard" in extras:
+        pins.extend(TABLE_FLOORS[python])
+    if "dashboard" in extras:
+        pins.extend(DASHBOARD_FLOORS[python])
+    return tuple(pins)
+
+
+def _install_floor_environment(
+    session: nox.Session, extras: tuple[str, ...], pins: tuple[str, ...]
+) -> None:
+    """Resolve selected extras, companions, and floor pins in one transaction, then verify it.
+
+    A single resolution makes conflicting floors fail instead of silently
+    shadowing installed distributions. ``scripts.floor_requirements`` then checks
+    the project's own requirements; dev-group tools are outside the floor contract.
+    """
+    python_bin = str(Path(session.bin) / "python")
+    target = f".[{','.join(extras)}]" if extras else "."
+    targets = ["-e", target]
+    session.run("uv", "pip", "install", "--python", python_bin, *targets, *pins)
+    session.run(python_bin, "-m", "scripts.floor_requirements")
+
+
 def _run_pytest_at_floor(
     session: nox.Session,
     tier: str,
@@ -162,20 +199,16 @@ def _run_pytest_at_floor(
 ) -> None:
     """Sync the given extras, then run pytest against direct dependency floors.
 
-    ``uv run --with`` overlays the floor pins on top of the synced environment
-    for this invocation only, without touching the lockfile. Session arguments
-    are forwarded to pytest while preserving the selected tier marker.
+    The selected extras and floor pins are resolved together in the session
+    venv, so the environment under test is consistent and the lockfile is not
+    modified. Session arguments are forwarded to pytest while preserving the
+    selected tier marker.
     """
     python = session.python
     if not isinstance(python, str) or python not in PYTHON_VERSIONS:
         session.error("Floor tests require one supported Python version.")
     _sync(session, "dev", extras=extras)
-    pins = [IBIS_FLOORS[python], *FLOOR_PINS[python], DUCKDB_FLOORS[python]]
-    if "tables" in extras or "dashboard" in extras:
-        pins.extend(TABLE_FLOORS[python])
-    if "dashboard" in extras:
-        pins.extend(DASHBOARD_FLOORS[python])
-    with_args = [arg for pin in pins for arg in ("--with", pin)]
+    _install_floor_environment(session, extras, _floor_pins(python, extras))
     selection = (session.posargs or pytest_args) if use_posargs else pytest_args
     if use_posargs and session.posargs and Path(session.posargs[0].split("::", 1)[0]).is_file():
         tier = "focused"
@@ -183,16 +216,11 @@ def _run_pytest_at_floor(
     marker_args = ("-m", marker) if marker is not None else ()
     _run_heavy(
         session,
-        "uv",
-        "run",
-        "--no-sync",
-        *with_args,
         "pytest",
         "--benchmark-skip",
         *marker_args,
         *selection,
         env={
-            "UV_PROJECT_ENVIRONMENT": session.virtualenv.location,
             "OPENBLAS_NUM_THREADS": "1",
             "OMP_NUM_THREADS": "1",
             "MKL_NUM_THREADS": "1",
