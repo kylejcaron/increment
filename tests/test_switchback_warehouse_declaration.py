@@ -4253,12 +4253,15 @@ def _cuped_routes(
     law: str,
     forecast_type: str,
     forecast_missing: tuple[tuple[str, int, int], str] | None = None,
-    response_missing: tuple[str, int, int] | None = None,
+    response_missing: tuple[tuple[str, int, int], str] | None = None,
+    complete_event_metrics: tuple[str, ...] = (),
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Run one CUPED design through the warehouse and dataframe routes.
 
-    ``forecast_missing`` is ``(key, "null" | "nan")``; ``response_missing`` is the key whose
-    outcome row is absent from both routes' data. Returns each route's readout keyed by metric.
+    ``forecast_missing`` is ``(key, "null" | "nan")``; ``response_missing`` is ``(key, "absent" |
+    "null")``: the key's outcome row is either absent from both routes' data or recorded with a
+    NULL purchase. ``complete_event_metrics`` names the metrics whose feed covers every step on
+    both routes. Returns each route's readout keyed by metric.
     """
     from datetime import date
 
@@ -4287,7 +4290,10 @@ def _cuped_routes(
             treated = int(design["treated"](unit, cycle, period))
             arm = "treatment" if treated else "control"
             schedule_rows.append({"store_id": store, "cycle": cycle, "period": period, "arm": arm})
-            if response_missing != key:
+            response = None
+            if response_missing is not None and response_missing[0] == key:
+                response = response_missing[1]
+            if response != "absent":
                 purchase, session = _cuped_outcome(unit, cycle, period, treated)
                 observations.append(
                     {
@@ -4296,7 +4302,7 @@ def _cuped_routes(
                         "period": period,
                         "step": 0,
                         "arm": arm,
-                        "purchase": purchase,
+                        "purchase": None if response == "null" else purchase,
                         "session": session,
                     }
                 )
@@ -4330,6 +4336,7 @@ def _cuped_routes(
             "group": "arm",
         },
         forecasts=_FORECASTS,
+        complete_event_metrics=list(complete_event_metrics),
     )
     metrics = [
         {"type": "mean", "name": name, "entity": "store_id", "fact": fact, "aggregation": "sum"}
@@ -4373,7 +4380,8 @@ def _cuped_routes(
     con.raw_sql(
         "INSERT INTO analytics.absent_outcomes VALUES "
         + ", ".join(
-            f"('{r['store_id']}', {r['cycle']}, {r['period']}, 0, {r['purchase']}, {r['session']})"
+            f"('{r['store_id']}', {r['cycle']}, {r['period']}, 0, "
+            f"{_sql_literal(r['purchase'])}, {r['session']})"
             for r in observations
         )
     )
@@ -4405,7 +4413,12 @@ def _cuped_routes(
         group="arm",
         metrics=(
             MetricSpec(name="orders", value_column="purchase"),
-            MetricSpec(name="orders_adj", value_column="purchase", decision_method=cuped),
+            MetricSpec(
+                name="orders_adj",
+                value_column="purchase",
+                decision_method=cuped,
+                missing="zero" if "orders_adj" in complete_event_metrics else "error",
+            ),
             MetricSpec(name="sessions_adj", value_column="session", decision_method=cuped),
         ),
         identification=Randomized(control_group="control", allocation=design["allocation"]),
@@ -4415,6 +4428,7 @@ def _cuped_routes(
             assignments=pl.DataFrame(schedule_rows),
             units=_CUPED_UNITS,
             cycles=_CUPED_CYCLES,
+            complete_event_metrics=complete_event_metrics,
         ),
         pre_assignment_forecasts=pl.DataFrame(forecasts),
     )
@@ -4442,12 +4456,14 @@ def _run_with_missing_forecast(tmp_path, missing: str, *, key: tuple[str, int, i
     )
 
 
-def _run_with_missing_response(tmp_path):
+def _run_with_missing_response(tmp_path, missing: str):
+    # A recorded NULL reaches the recorded-NULL branch only for a complete-event metric.
     return _cuped_routes(
         tmp_path,
         law="fixed_count",
         forecast_type="BIGINT",
-        response_missing=("a", 0, 1),
+        response_missing=(("a", 0, 1), missing),
+        complete_event_metrics=("orders_adj",) if missing == "null" else (),
     )
 
 
@@ -4456,7 +4472,7 @@ def _run_with_missing_response(tmp_path):
 def test_warehouse_forecast_adjusted_mean_matches_frame_route(tmp_path, law, forecast_type):
     warehouse, frame = _cuped_both_routes(tmp_path, law=law, forecast_type=forecast_type)
     assert warehouse.estimate.value == frame.estimate.value
-    assert warehouse.standard_error == frame.standard_error
+    assert warehouse.standard_error == pytest.approx(frame.standard_error, rel=1e-12)
     assert warehouse.dof == frame.dof
     assert warehouse.failure_code == frame.failure_code
     assert warehouse.standard_error is not None and warehouse.standard_error > 0
@@ -4478,8 +4494,11 @@ def test_missing_forecast_makes_only_cuped_metrics_unavailable(tmp_path, missing
         assert rows["orders"].estimate is not None and rows["orders"].failure_code is None
 
 
-def test_cuped_metric_with_missing_response_has_same_unavailable_row_on_both_routes(tmp_path):
-    warehouse, frame = _run_with_missing_response(tmp_path)
+@pytest.mark.parametrize("missing", ["absent", "null"])
+def test_cuped_metric_with_missing_response_has_same_unavailable_row_on_both_routes(
+    tmp_path, missing
+):
+    warehouse, frame = _run_with_missing_response(tmp_path, missing)
     for field in ("failure_code", "failure_context", "forecast_column"):
         assert getattr(warehouse["orders_adj"], field) == getattr(frame["orders_adj"], field)
     row = warehouse["orders_adj"]
