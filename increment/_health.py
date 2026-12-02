@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, Literal
 
-from increment._evidence_refusals import is_warehouse_switchback_capture
 from increment._evidence_types import EvidenceScope, HealthDiagnosticEvidence
 from increment.decision import ContrastAnalysisState
 from increment.errors import CapabilityError, InvalidRequestError
@@ -17,7 +16,7 @@ from increment.readouts._evidence import (
     load_health_diagnostics,
     load_health_feed_diagnostics,
     load_health_observation_edges,
-    window_assignment_stats,
+    window_law_counts,
 )
 from increment.sources import _health_snapshot_id
 
@@ -230,26 +229,10 @@ def _allocation_check(
     from increment.estimation.diagnostics import NotApplicable
 
     check_name = "assigned_allocation" if population == "assigned" else "triggered_balance"
-    if (
-        isinstance(binding.state, ContrastAnalysisState)
-        and has_window_assignment_law(binding.state)
-        and is_warehouse_switchback_capture(binding.source)
-    ):
-        # Per-window counts exist only inside a warehouse run's captured scope; health reads none.
-        return HealthCheck(
-            check=check_name,
-            analysis_population=population,
-            availability="unavailable",
-            code="integrity.switchback_window_capture",
-            context={
-                "reason": "Per-window assignment counts are read only by a run "
-                "over the warehouse capture, not by health_check."
-            },
-        )
     if population == "assigned" and isinstance(binding.state, ContrastAnalysisState):
         metric = binding.metrics[0] if binding.metrics else None
         if metric is not None and has_window_assignment_law(binding.state):
-            return _window_law_check(population, window_assignment_stats(binding.source, metric))
+            return _window_law_check(population, window_law_counts(binding.source, metric))
         return HealthCheck(
             check=check_name,
             analysis_population=population,

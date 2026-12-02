@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any, Literal, cast, overload
 from increment._analysis_config import overlay_configs, resolve_configs
 from increment._evidence_loaders import (
     acquire_contrast_stats,
+    load_assignment_diagnostic,
     load_moments,
     load_moments_batch,
     load_unit_rows,
@@ -24,6 +25,7 @@ from increment._evidence_loaders import (
 from increment._evidence_loaders import route_provider_request as _route_provider_request
 from increment._evidence_loaders import view_population as _view_population
 from increment._evidence_refusals import (
+    is_warehouse_switchback_capture,
     refuse_assignment_invalid,
     refuse_joint_grouping,
     require_evidence,
@@ -561,8 +563,14 @@ def has_window_assignment_law(state: ContrastAnalysisState) -> bool:
     return isinstance(state.source.context.study.assignment.sequence, BernoulliWindowOrder)
 
 
-def window_assignment_stats(src: EvidenceSource, metric: Any) -> Any:
-    """Acquire one metric's contrast stats for its per-window assignment law."""
+def window_law_counts(src: EvidenceSource, metric: Any) -> Any:
+    """Acquire the per-window law's assigned window counts without reading outcomes.
+
+    A warehouse capture keeps its counts in the assignment-only diagnostic; other sources
+    serve them through the metric's contrast stats.
+    """
+    if is_warehouse_switchback_capture(src):
+        return load_assignment_diagnostic(src)
     return acquire_contrast_stats(src, ContrastStatsRequest(metric))
 
 

@@ -16,6 +16,7 @@ if TYPE_CHECKING:
     from increment.estimation.contrast import ContrastEvidenceStats
     from increment.estimation.readout_types import IntegrityResult
     from increment.semantics.assignment import BernoulliWindowOrder
+    from increment.switchback import SwitchbackAssignmentDiagnostic
 
 ALLOCATION_SCHEME_MISSING_REFUSAL = RefusalSpec(
     "integrity.allocation_scheme_missing",
@@ -193,10 +194,13 @@ def _window_law_integrity(
     )
 
 
-def window_law_integrity(stats: ContrastEvidenceStats) -> IntegrityResult:
-    """Check a per-window readout's assigned window counts over the whole schedule.
+def window_law_integrity(
+    stats: ContrastEvidenceStats | SwitchbackAssignmentDiagnostic,
+) -> IntegrityResult:
+    """Check a per-window law's assigned window counts over the whole schedule.
 
-    Units the estimate leaves out still count: each window is an independent draw.
+    Units the estimate leaves out still count: each window is an independent draw. Accepts the
+    readout's contrast stats or a warehouse capture's assignment diagnostic; both carry the counts.
     """
     assert stats.treatment_probability is not None
     treated, control = stats.assigned_treated_windows, stats.assigned_control_windows

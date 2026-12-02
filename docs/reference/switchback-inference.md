@@ -236,12 +236,11 @@ of pattern frequencies. It is not an SRM test and contains no p-value or anytime
 guarantee. Unit-arm checks do not apply to switchback order randomization. For a per-window
 switchback (`from_switchback_frame` with `BernoulliWindowOrder`), `health_check`
 tests the assigned window counts with the same gate and always-valid tail the
-readout's integrity check uses. On the warehouse route, `health_check` reports the window law as
-unavailable (`integrity.switchback_window_capture`) and reads no observations, because per-window
-counts exist only inside a warehouse run's captured scope. For an independent-order switchback,
-`health_check`
-reports assignment balance as unavailable (`integrity.switchback_assignment_law`),
-and `srm` refuses with `facade.analysis.contrast_unavailable`.
+readout's integrity check uses. On the warehouse route the same test runs on the assignment-only
+diagnostic captured with the schedule, so `health_check` reads no outcome data. For an
+independent-order switchback, `health_check` reports assignment balance as unavailable
+(`integrity.switchback_assignment_law`), and `srm` refuses with
+`facade.analysis.contrast_unavailable`.
 
 Unit-cycle envelopes support additive `sum` aggregation only; they reject
 `any`/conversion shifts, whose binary support does not permit an unrestricted
