@@ -511,9 +511,10 @@ experiments:
 
 ### 3. Run and read the contrast
 
-Each run copies the roster, schedule and observations into warehouse
-TEMP tables once and computes every metric from that copy. The connection
-therefore needs TEMP privilege.
+Each run copies the roster, schedule and observations into warehouse TEMP
+tables once, together with the forecasts relation when one is declared, and
+computes every metric from that copy. The connection therefore needs TEMP
+privilege.
 
 ```python
 def read_orders():
@@ -628,12 +629,14 @@ slightly narrower. The forecast only removes the part of each store's orders
 that it predicts, and the adjustment uses one more parameter, which is why
 the degrees of freedom drop from 5 to 4.
 
-The forecast relation is checked before any metric is read. A failure
-refuses with `source.frame.switchback.metric` and one of these reasons:
+The forecast relation is copied into the same run snapshot as the other
+relations, and the checks below run on that copy before any metric is read.
+A failure refuses with `source.frame.switchback.metric` and one of these reasons:
 
 - `forecast_columns`: a required column is missing or a name repeats.
-- `forecast_keys`: a key is missing, repeated or outside the schedule, or a
-  store-cycle-period has no row.
+- `forecast_keys`: a key is missing, repeated or outside the schedule, a key
+  column is NULL, or a store-cycle-period has no row. The unit column must be
+  text, and the cycle and period columns must be integers (BOOLEAN refuses too).
 - `forecast_clock_dtype`: `forecast_at` and `assigned_at` are not both DATE,
   or both TIMESTAMP in one time zone.
 - `forecast_not_pre_assignment`: some `forecast_at` is not strictly before
