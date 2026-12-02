@@ -1855,7 +1855,32 @@ def _cuped_interaction_rows() -> tuple[EntryRow, ...]:
 
 
 ENTRY_ROWS: tuple[EntryRow, ...] = (
-    _INGRESS_ROWS + _AUXILIARY_ROWS + _STORED_STATE_ROWS + _cuped_interaction_rows()
+    _INGRESS_ROWS
+    + _AUXILIARY_ROWS
+    + _STORED_STATE_ROWS
+    + _cuped_interaction_rows()
+    + (
+        EntryRow(
+            "custom-comparisons",
+            "Custom unit comparisons",
+            "ingresses",
+            {
+                "from_unit_summary": (_consumer("custom-comparisons", "summary-total"),),
+                "from_unit_panel": (_consumer("custom-comparisons", "panel-daily-asof"),),
+                "from_switchback_panel": (_consumer("custom-comparisons", "switchback-design"),),
+                "from_definitions": (
+                    _consumer("custom-comparisons", "definitions-total", "total rows"),
+                    _consumer("custom-comparisons", "warehouse-daily-asof", "daily/as-of rows"),
+                ),
+                "from_unit_day_artifact": (
+                    _consumer("custom-comparisons", "artifact-total", "total rows"),
+                    _consumer("custom-comparisons", "artifact-daily-asof", "daily/as-of rows"),
+                ),
+                "from_moments": (_consumer("custom-comparisons", "moments-unit-rows"),),
+            },
+            {},
+        ),
+    )
 )
 
 

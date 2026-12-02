@@ -110,6 +110,7 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 | Mixed-covariate CUPED × breakouts | [source limited](#capability-ingresses-cuped-linear-interaction-breakouts-from_unit_summary) | [supported](#capability-ingresses-cuped-linear-interaction-breakouts-from_unit_panel) | [source limited](#capability-ingresses-cuped-linear-interaction-breakouts-from_switchback_panel) | [supported](#capability-ingresses-cuped-linear-interaction-breakouts-from_definitions) | [supported](#capability-ingresses-cuped-linear-interaction-breakouts-from_unit_day_artifact) | [source limited](#capability-ingresses-cuped-linear-interaction-breakouts-from_moments) |
 | Mixed-covariate CUPED × multiplicity roles | [supported](#capability-ingresses-cuped-linear-interaction-multiplicity_roles-from_unit_summary) | [supported](#capability-ingresses-cuped-linear-interaction-multiplicity_roles-from_unit_panel) | [source limited](#capability-ingresses-cuped-linear-interaction-multiplicity_roles-from_switchback_panel) | [supported](#capability-ingresses-cuped-linear-interaction-multiplicity_roles-from_definitions) | [supported](#capability-ingresses-cuped-linear-interaction-multiplicity_roles-from_unit_day_artifact) | [supported](#capability-ingresses-cuped-linear-interaction-multiplicity_roles-from_moments) |
 | Mixed-covariate CUPED × triggered population | [source limited](#capability-ingresses-cuped-linear-interaction-triggered_population-from_unit_summary) | [source limited](#capability-ingresses-cuped-linear-interaction-triggered_population-from_unit_panel) | [source limited](#capability-ingresses-cuped-linear-interaction-triggered_population-from_switchback_panel) | [supported](#capability-ingresses-cuped-linear-interaction-triggered_population-from_definitions) | [supported](#capability-ingresses-cuped-linear-interaction-triggered_population-from_unit_day_artifact) | [source limited](#capability-ingresses-cuped-linear-interaction-triggered_population-from_moments) |
+| Custom unit comparisons | [supported (conditional)](#capability-ingresses-custom-comparisons-from_unit_summary) | [supported (conditional)](#capability-ingresses-custom-comparisons-from_unit_panel) | [refused (conditional)](#capability-ingresses-custom-comparisons-from_switchback_panel) | [supported / source limited (conditional)](#capability-ingresses-custom-comparisons-from_definitions) | [supported / source limited (conditional)](#capability-ingresses-custom-comparisons-from_unit_day_artifact) | [refused (conditional)](#capability-ingresses-custom-comparisons-from_moments) |
 
 <span id="capability-ingresses-shared-warehouse-metric"></span>
 
@@ -8484,6 +8485,127 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 **Reason:** Portable moments carry joint cells only for categorical-only fixed-horizon requests.
 
 **Stage:** construction
+
+
+<span id="capability-ingresses-custom-comparisons"></span>
+
+### Custom unit comparisons
+
+<span id="capability-ingresses-custom-comparisons-from_unit_summary"></span>
+
+#### Custom unit comparisons — Unit summary
+
+**Recorded path:** `from_unit_summary`
+
+**Condition:** whole-window total
+
+**Status:** supported
+
+**Operation:** `run(comparisons=...)`
+
+**Stage:** read
+
+<span id="capability-ingresses-custom-comparisons-from_unit_panel"></span>
+
+#### Custom unit comparisons — Unit panel
+
+**Recorded path:** `from_unit_panel`
+
+**Condition:** total, daily and as-of views
+
+**Status:** supported
+
+**Operation:** `run(comparisons=...)`
+
+**Stage:** read
+
+<span id="capability-ingresses-custom-comparisons-from_switchback_panel"></span>
+
+#### Custom unit comparisons — Switchback panel
+
+**Recorded path:** `from_switchback_panel`
+
+**Condition:** switchback is not an independent-unit comparison design
+
+**Status:** refused
+
+**Codes:** `comparison.design_unsupported`
+
+**Reason:** switchback comparisons require a different unit-level design
+
+**Operation:** `run(comparisons=...)`
+
+**Stage:** read
+
+<span id="capability-ingresses-custom-comparisons-from_definitions"></span>
+
+#### Custom unit comparisons — Definitions
+
+**Recorded path:** `from_definitions`
+
+**Condition:** total rows
+
+**Status:** supported
+
+**Operation:** `run(comparisons=...)`
+
+**Stage:** read
+
+**Condition:** daily/as-of rows
+
+**Status:** source limited
+
+**Classification:** SOURCE
+
+**Reason:** warehouse per-day unit comparisons are not built
+
+**Operation:** `run(comparisons=...)`
+
+**Stage:** read
+
+<span id="capability-ingresses-custom-comparisons-from_unit_day_artifact"></span>
+
+#### Custom unit comparisons — Unit-day artifact
+
+**Recorded path:** `from_unit_day_artifact`
+
+**Condition:** total rows
+
+**Status:** supported
+
+**Operation:** `run(comparisons=...)`
+
+**Stage:** read
+
+**Condition:** daily/as-of rows
+
+**Status:** source limited
+
+**Classification:** SOURCE
+
+**Reason:** warehouse per-day unit comparisons are not built
+
+**Operation:** `run(comparisons=...)`
+
+**Stage:** read
+
+<span id="capability-ingresses-custom-comparisons-from_moments"></span>
+
+#### Custom unit comparisons — Portable moments
+
+**Recorded path:** `from_moments`
+
+**Condition:** portable moments do not retain unit rows
+
+**Status:** refused
+
+**Codes:** `evidence.unit_rows_unavailable`
+
+**Reason:** portable moments cannot provide per-unit outcomes
+
+**Operation:** `run(comparisons=...)`
+
+**Stage:** read
 <!-- capability-table:ingresses:end -->
 
 Triggered encouragement compliance histories are dense calendar series from

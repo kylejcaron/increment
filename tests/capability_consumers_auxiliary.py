@@ -445,6 +445,90 @@ for _key, _operation, _evidence in _TRIGGER_READS:
         )
 
 CONSUMER_CONTRACTS: tuple[ConsumerContract, ...] = (
+    ConsumerContract(
+        "custom-comparisons",
+        (
+            _expectation(
+                "panel-daily-asof",
+                "run(comparisons=...)",
+                "from_unit_panel",
+                "total, daily and as-of views",
+                "supported",
+                "tests.test_execute_comparisons::test_mann_whitney_daily_and_asof_values",
+            ),
+            _expectation(
+                "summary-total",
+                "run(comparisons=...)",
+                "from_unit_summary",
+                "whole-window total",
+                "supported",
+                "tests.test_run_comparisons::test_run_returns_comparisons",
+            ),
+            _expectation(
+                "definitions-total",
+                "run(comparisons=...)",
+                "from_definitions",
+                "whole-window total",
+                "supported",
+                "tests.test_warehouse_comparisons::test_definitions_comparison_counts_match_builtin_overall",
+            ),
+            _expectation(
+                "artifact-total",
+                "run(comparisons=...)",
+                "from_unit_day_artifact",
+                "whole-window total",
+                "supported",
+                "tests.test_warehouse_comparisons::test_artifact_comparison_counts_match_builtin_overall",
+            ),
+            _expectation(
+                "warehouse-daily-asof",
+                "run(comparisons=...)",
+                "from_definitions",
+                "daily/as-of per-day unit rows are not built",
+                "source_limited",
+                "tests.test_warehouse_comparisons::test_warehouse_daily_view_yields_unavailable_rows",
+                reason="warehouse per-day unit comparisons are not built",
+            ),
+            _expectation(
+                "artifact-daily-asof",
+                "run(comparisons=...)",
+                "from_unit_day_artifact",
+                "daily/as-of per-day unit rows are not built",
+                "source_limited",
+                "tests.test_warehouse_comparisons::test_warehouse_daily_view_yields_unavailable_rows",
+                reason="warehouse per-day unit comparisons are not built",
+            ),
+            _expectation(
+                "moments-unit-rows",
+                "run(comparisons=...)",
+                "from_moments",
+                "portable moments do not retain unit rows",
+                "refused",
+                "tests.test_run_comparisons::test_request_errors_refuse_before_read",
+                codes=("evidence.unit_rows_unavailable",),
+                reason="portable moments cannot provide per-unit outcomes",
+            ),
+            _expectation(
+                "switchback-design",
+                "run(comparisons=...)",
+                "from_switchback_panel",
+                "switchback is not an independent-unit comparison design",
+                "refused",
+                "tests.test_run_comparisons::test_switchback_design_refuses_comparisons_before_read",
+                codes=("comparison.design_unsupported",),
+                reason="switchback comparisons require a different unit-level design",
+            ),
+            _expectation(
+                "multiplicity",
+                "adjust custom comparison p-values",
+                "all supported sources",
+                "results remain exploratory_unadjusted",
+                "unfinished",
+                "tests.test_run_comparisons::test_run_returns_comparisons",
+                reason="adjustment is performed by the analyst after results are returned",
+            ),
+        ),
+    ),
     ConsumerContract("triggered_auxiliary_reads", tuple(_TRIGGER_AUXILIARY_OUTCOMES)),
     ConsumerContract(
         "triggered-sequential-boundary",
@@ -1636,4 +1720,17 @@ def assert_replay_only(contract_id: str, outcome_id: str, replayed: object) -> C
     return declared
 
 
-PARITY_DECLARATIONS: dict[str, ParityDeclaration] = {}
+PARITY_DECLARATIONS: dict[str, ParityDeclaration] = {
+    "custom-comparisons-whole-window": ParityDeclaration(
+        attempted=(
+            "from_unit_summary",
+            "from_unit_panel",
+            "from_definitions",
+            "from_unit_day_artifact",
+        ),
+        waive=(
+            ("from_switchback_panel", "SOURCE: switchback uses a different design."),
+            ("from_moments", "SOURCE: portable moments do not retain unit outcomes."),
+        ),
+    ),
+}

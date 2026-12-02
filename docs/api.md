@@ -36,6 +36,14 @@ is not a promise that execution will succeed; see
 
 ::: increment.estimators.MetricTrends
 
+::: increment.estimators.UnitComparison
+
+::: increment.estimators.ComparisonResult
+
+::: increment.estimators.ComparisonUnavailable
+
+::: increment.estimators.ComparisonResults
+
 ::: increment.Definitions
 
 `increment.__version__` reports the installed package version.
@@ -167,6 +175,11 @@ values.
   with valid data can now report an interval instead of refusing because
   of rounding. Invalid statistics and days without a usable denominator
   are still handled as before.
+
+- `run(..., comparisons=...)` accepts analyst-defined `UnitComparison`
+  instances and returns nominal rows on `RunResult.comparisons`. The
+  [custom comparisons guide](guides/custom-comparisons.md) covers prepared unit
+  slices, unavailable rows, repeated looks, and user-managed multiplicity.
 
 - `increment.estimators.RelativeLiftPrior` explicitly declares a Normal,
   zero-centered Student-t, or Normal-mixture distribution on fractional
