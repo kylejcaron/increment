@@ -225,8 +225,8 @@ WAREHOUSE_SWITCHBACK_INTERACTIONS: Mapping[str, SwitchbackInteraction] = {
         "Forecast adjustment without a forecasts relation",
         SwitchbackVerdict(
             "source_limited",
-            "source.frame.switchback.plan",
-            "a CUPED metric on a warehouse switchback needs a forecasts relation on the design",
+            "source.frame.switchback.metric",
+            "a CUPED metric on a warehouse switchback needs a pre-assignment forecasts relation",
             _WAREHOUSE_SWITCHBACK_REFUSALS,
         ),
         frame=SwitchbackVerdict(

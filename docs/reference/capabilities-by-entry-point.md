@@ -8107,9 +8107,9 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 
 **Classification:** SOURCE
 
-**Codes:** `source.frame.switchback.plan`
+**Codes:** `source.frame.switchback.metric`
 
-**Reason:** a CUPED metric on a warehouse switchback needs a forecasts relation on the design
+**Reason:** a CUPED metric on a warehouse switchback needs a pre-assignment forecasts relation
 
 **Stage:** declaration
 
