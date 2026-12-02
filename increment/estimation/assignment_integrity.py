@@ -200,7 +200,7 @@ def window_law_integrity(
     """Check a per-window law's assigned window counts over the whole schedule.
 
     Units the estimate leaves out still count: each window is an independent draw. Accepts the
-    readout's contrast stats or a warehouse capture's assignment diagnostic; both carry the counts.
+    readout's contrast stats or a switchback source's assignment diagnostic; both carry the counts.
     """
     assert stats.treatment_probability is not None
     treated, control = stats.assigned_treated_windows, stats.assigned_control_windows
