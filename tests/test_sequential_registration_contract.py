@@ -2172,6 +2172,17 @@ def test_registered_native_and_artifact_capture_share_source_identity():
         )
         assert [p.digest for p in continued.records] == [p.digest for p in native_next.records]
         assert continued.states == native_next.states
+        native_from_artifact = capture_sequential(
+            native_experiment,
+            native_resolver,
+            finalized=True,
+            as_of=later,
+            previous=artifact_snapshot,
+        )
+        assert [p.digest for p in native_from_artifact.records] == [
+            p.digest for p in continued.records
+        ]
+        assert native_from_artifact.states == continued.states
         recaptured = capture_sequential(
             adopted_experiment,
             adopted_resolver,
