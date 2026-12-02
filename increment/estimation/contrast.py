@@ -484,13 +484,16 @@ class WindowContrastStats(_MetricDesign):
     def _admitted_series(self):
         if self.randomization_law != "bernoulli_window":
             _raise("estimation.contrast.metric_components", metric=self.metric)
-        n = self.n_units if self.independence_grain == "unit_cycle" else 1
+        shared = self.independence_grain == "shared_block"
+        n = 1 if shared else self.n_units
+        windows = sum(s.treated.n + s.control.n for s in self.series)
+        replicates = self.n_blocks if shared else self.n_cycles
         denominators = [
             s.treated.den is not None and s.control.den is not None for s in self.series
         ]
         valid = (
             len(self.series) == n
-            and self.n_cycles == sum(s.treated.n + s.control.n for s in self.series)
+            and replicates == windows
             and (all(denominators) if self.aggregation == "ratio" else not any(denominators))
         )
         probability = self.treatment_probability

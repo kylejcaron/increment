@@ -510,6 +510,31 @@ def test_window_stats_refuse_a_window_count_that_disagrees_with_the_series():
     assert caught.value.code == "estimation.contrast.metric_components"
 
 
+def test_shared_block_window_stats_count_windows_against_blocks():
+    stats = _make_window_stats(
+        A, independence_grain="shared_block", n_units=2, n_blocks=4, n_cycles=8
+    )
+    (row,) = estimate_contrast(stats, _window_procedure()).results
+    assert row.method == "switchback_window_welch_t"
+    assert row.estimate is not None
+    fit = window_difference((series_moments(*A),))
+    assert fit.point is not None
+    assert row.estimate.value == pytest.approx(fit.point)
+
+
+def test_window_stats_refuse_a_non_window_randomization_law():
+    with pytest.raises(CodedError) as caught:
+        _make_window_stats(
+            A,
+            B,
+            randomization_law="independent_bernoulli_order",
+            periods_per_cycle=None,
+            treatment_probability=None,
+            probability_ct=0.5,
+        )
+    assert caught.value.code == "estimation.contrast.metric_components"
+
+
 FORECAST_UNITS = (
     ((True, True, True, False, False, False), (10, 12, 11, 7, 9, 8), (9, 11, 10, 6, 8, 7)),
     ((True, True, True, False, False, False), (5, 9, 7, 4, 6, 8), (5, 8, 6, 4, 5, 7)),
