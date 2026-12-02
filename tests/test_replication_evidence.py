@@ -175,6 +175,25 @@ def test_terminal_binding_rejects_rerun_or_shared_control():
     assert dependent.value.code == "synthesis.dependent"
 
 
+@pytest.mark.parametrize("dependence", ["dependent", "unknown"])
+def test_set_not_declared_independent_refuses_synthesis(dependence):
+    members = (_member("checkout-a"), _member("checkout-b"))
+    roster = ReplicationSet(
+        members=members,
+        model="common",
+        scale="difference",
+        target_settings="checkout accounts in enrolled markets",
+        selection="outcome_independent",
+        dependence=dependence,
+    )
+    records = tuple(
+        capture(member, _terminal(member.experiment_id), scale="difference") for member in members
+    )
+    with pytest.raises(CapabilityError) as exc:
+        synthesize(roster, records)
+    assert exc.value.code == "synthesis.dependent"
+
+
 def test_terminal_selector_refuses_wrong_experiment_ambiguity_and_source_pin():
     a, b = _member("checkout-a"), _member("checkout-b")
     native = _terminal(a.experiment_id)

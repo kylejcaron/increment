@@ -5,7 +5,8 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import tempfile
+import secrets
+import stat
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -21,8 +22,10 @@ from pydantic import (
     ValidationError,
     model_validator,
 )
+from pydantic_core import PydanticCustomError
 
 from increment._canonical import canonical_json_loads
+from increment._replication_evidence import _TARGET
 from increment.errors import (
     MODEL_FIELD_REFUSALS,
     CodedError,
@@ -80,6 +83,8 @@ _CHANGED = RefusalSpec(
     ),
 )
 _REPLACE_WITH_RUN = "it has a recorded run; remove the run with remove_run first"
+_SAME_ARMS = "same treatment and control"
+_OWNER_ONLY = 0o600
 
 
 class _Record(CodedModel, BaseModel):
@@ -159,7 +164,9 @@ class _Entry(_Record):
         removed = tuple(sorted(self.removed_runs, key=lambda row: (row.removed_at, row.run_id)))
         keys = {(row.removed_at, row.run_id) for row in removed}
         if len(keys) != len(removed):
-            raise ValueError("a run is removed twice at the same time")
+            raise PydanticCustomError(
+                "duplicate_removal", "a run is removed twice at the same time"
+            )
         object.__setattr__(self, "removed_runs", removed)
         return self
 
@@ -178,8 +185,11 @@ def _read(path: Path) -> tuple[_File, str]:
     payload = path.read_bytes()
     try:
         data = canonical_json_loads(payload.decode("utf-8"))
-        if not isinstance(data, dict):
-            raise ValueError("the file is not a JSON object")
+    except ValueError as exc:
+        refuse(_SCHEMA, path=str(path), reason=str(exc))
+    if not isinstance(data, dict):
+        refuse(_SCHEMA, path=str(path), reason="the file is not a JSON object")
+    try:
         archive = _File.model_validate_json(json.dumps(data, allow_nan=False), strict=True)
     except ValidationError as exc:
         error = exc.errors()[0]
@@ -312,6 +322,8 @@ class ExperimentArchive:
             independent_units=independent_units,
             metrics=dict(metrics),
         )
+        if control == treatment:
+            refuse(_TARGET, experiment_id=name, reason=_SAME_ARMS)
         current = self._programs.get(name)
         if current is not None:
             if not replace:
@@ -382,6 +394,8 @@ class ExperimentArchive:
                 name=program,
                 action="add it with add_program first",
             )
+        if len(set(_arms(self._programs[program], entry))) == 1:
+            refuse(_TARGET, experiment_id=experiment_id, reason=_SAME_ARMS)
         if current is not None:
             if not replace:
                 refuse(
@@ -562,14 +576,25 @@ class ExperimentArchive:
     def _select(
         self, program: str, experiments: Sequence[str] | None
     ) -> tuple[_Program, tuple[tuple[str, _Entry], ...]]:
-        """Return a program and its experiments, or the listed ones, refusing any it lacks."""
+        """Return a program and its experiments, or the listed ones, refusing any it lacks.
+
+        ``experiments`` must list each ID once, as a sequence rather than one string.
+        """
         declared = self._programs.get(program)
         if declared is None:
             refuse(_MISSING, kind="program", name=program, action="add it with add_program first")
         if experiments is None:
             owned = (item for item in self._entries.items() if item[1].program == program)
             return declared, tuple(sorted(owned, key=lambda item: item[0]))
-        selected = []
+        if isinstance(experiments, str):
+            refuse(
+                MODEL_FIELD_REFUSALS["model.field.type"],
+                model="ExperimentArchive",
+                field="experiments",
+                value=experiments,
+                constraint="a sequence of experiment IDs, not one string",
+            )
+        selected: dict[str, _Entry] = {}
         for experiment_id in experiments:
             entry = self._entries.get(experiment_id)
             if entry is None or entry.program != program:
@@ -579,8 +604,15 @@ class ExperimentArchive:
                     name=experiment_id,
                     action="register it in that program, or leave it out of experiments=",
                 )
-            selected.append((experiment_id, entry))
-        return declared, tuple(selected)
+            if experiment_id in selected:
+                refuse(
+                    _DUPLICATE,
+                    kind="selected experiment",
+                    name=experiment_id,
+                    action="list each experiment once in experiments=",
+                )
+            selected[experiment_id] = entry
+        return declared, tuple(selected.items())
 
     def _members(
         self, program: str, entries: Sequence[tuple[str, _Entry]], metric: str
@@ -697,14 +729,15 @@ class ExperimentArchive:
                 return
         except FileNotFoundError:
             path.parent.mkdir(parents=True, exist_ok=True)
-        _write_atomic(path, content)
+        _write_atomic(path, content, mode=_OWNER_ONLY)
 
     def save(self) -> None:
         """Write the archive, refusing if the file changed since it was opened or saved."""
         try:
             on_disk = _digest(self._path.read_bytes())
+            mode = stat.S_IMODE(self._path.stat().st_mode)
         except FileNotFoundError:
-            on_disk = None
+            on_disk, mode = None, None
         if on_disk != self._digest:
             refuse(_CHANGED, path=str(self._path))
         data = _File(
@@ -713,7 +746,7 @@ class ExperimentArchive:
         payload = (
             json.dumps(data, sort_keys=True, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
         ).encode("utf-8")
-        _write_atomic(self._path, payload)
+        _write_atomic(self._path, payload, mode=mode)
         self._digest = _digest(payload)
 
 
@@ -734,12 +767,16 @@ def _only_adds_metrics(current: _Program, proposed: _Program) -> bool:
     return unchanged_fields and kept_metrics
 
 
-def _write_atomic(path: Path, payload: bytes) -> None:
-    descriptor, temporary = tempfile.mkstemp(
-        dir=path.parent, prefix=f".{path.name}.", suffix=".tmp"
-    )
+def _write_atomic(path: Path, payload: bytes, *, mode: int | None) -> None:
+    """Replace ``path`` with ``payload``, giving it ``mode``, or the umask default for ``None``."""
+    temporary = path.with_name(f".{path.name}.{secrets.token_hex(8)}.tmp")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+    # Start owner-only and set ``mode`` before writing, so no one outside it sees the content.
+    descriptor = os.open(temporary, flags, 0o666 if mode is None else _OWNER_ONLY)
     try:
         with os.fdopen(descriptor, "wb") as handle:
+            if mode is not None:
+                os.chmod(temporary, mode)
             handle.write(payload)
             handle.flush()
             os.fsync(handle.fileno())

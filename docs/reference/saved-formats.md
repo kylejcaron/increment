@@ -91,7 +91,9 @@ the file unless given; the path is not saved), each named `<hex>.json` after
 the hex digits of its run's manifest hash. They hold per-arm outcome summaries,
 and `paired_dir` keeps the only copy of each: the store keeps only its digest.
 Keep `paired_dir` under the same access controls and backups as the outcomes,
-outside version control.
+outside version control. `save()` keeps the permissions `archive.json` has, and
+a new file gets your default permissions (the umask); paired summaries are
+written readable by their owner only.
 
 ## Result cells
 

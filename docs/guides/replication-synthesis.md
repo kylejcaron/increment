@@ -141,6 +141,43 @@ withholds prediction without changing the mean.
 
 See [reuse saved experiments](reuse-experiment-history.md) to use the same original runs for other history analyses.
 
+## Read the reasons before drawing a conclusion
+
+`result.cautions` groups experiments by saved metric hash when the hashes differ.
+It does not change estimates or intervals. An empty tuple means no difference
+was detected among the available hashes. A rename can flag an unchanged
+outcome; switching a frame column from gross to net revenue can go undetected.
+Check the source columns, missing-value policies, filters and windows either way.
+See [what Increment checks and what you declare](reuse-experiment-history.md#what-increment-checks-and-what-you-declare) before pooling the estimates.
+
+- `difference` combines additive effects in the metric's units. `log_ratio`
+  combines log ratios of two positive arm means on an ordinary mean metric.
+  Its `display_point` is the resulting ratio minus one, not an arithmetic
+  average of experiment-level percentage lifts. A ratio *metric* such as
+  revenue per order is a different analysis.
+- If a registered experiment has no archived final result, use
+  `Replication.missing(member, scale=roster.scale, reason="terminal_not_saved")`.
+  The result retains that slot and withholds the combined estimate rather than
+  silently dropping it. A detected assignment imbalance also withholds the
+  combined estimate. An unchecked assignment can leave a descriptive point,
+  but does not establish that assignments were sound.
+- A retained estimate based only on units with observed outcomes cannot stand
+  for all assigned units. When the analyzed counts differ from the assigned
+  counts, synthesis keeps that experiment in the roster but withholds the
+  combined estimate. If an older saved summary pooled such a study, reload the
+  original study records and run synthesis again.
+- Do not combine repeated looks or experiments sharing a control group. Use
+  one final, unadjusted comparison per independent experiment. A prior on an
+  eligible readout does not replace the original sampling estimate.
+- Approximate intervals require 2–30 independent experiments, at least 200
+  planned and observed independent units in each arm, checks that did not
+  detect assignment imbalance, and the stated outcome assumptions. For an
+  exchangeable mean interval, the true effects across settings must be
+  approximately Normal on the scale you choose; without that declaration
+  the mean remains descriptive. The additive common-effect interval is
+  withheld after failing [qualification](../reference/validation-evidence.md#ev-replication-synthesis);
+  the additive common estimate is still available.
+
 ## Results in a store
 
 An experiment archive records the facts a program's experiments share once, and
@@ -235,7 +272,9 @@ date you registered the experiment; the archive never takes it from the clock.
 listed in `experiments=`, and is the same before and after runs are added.
 `records` reads each recorded run from the store. An experiment without a run
 stays in the set as missing, with reason `run_not_added`, and the combined
-estimate is withheld until you add its run.
+estimate is withheld until you add its run with `add_run`. For an experiment
+that will never run (canceled before launch, or registered by mistake), build
+the set with `experiments=` leaving it out, and say so in `inclusion_rule`.
 
 Paired captures, used by the [evidence corpus](reuse-experiment-history.md), are
 added with `archive.add_run(store, paired.save(store).run, paired=paired)` and
@@ -270,52 +309,14 @@ If the archive refuses a request:
   elsewhere; build it again with `replication_set`.
 - `portfolio.archive.unsupported_schema`: a file from a newer version needs a
   newer Increment; restore a damaged file from version control.
-- `run_not_added`: add the experiment's run with `add_run`. For an experiment
-  that will never run (canceled before launch, or registered by mistake), build
-  the set with `experiments=` leaving it out, and say so in `inclusion_rule`.
 - `store.run.not_found` from `add_run`: the run may not have been saved. Rerun
   with `results_store=store` (or `paired.save(store)`) and add that run. From
   `records`, either the store is another one (open the right store) or the run
   was deleted: `remove_run` it, so the experiment becomes `run_not_added`, then
   add a rerun, or leave it out with `experiments=` and say so in `inclusion_rule`.
+- `synthesis.target_mismatch` from `add_program` or `register`: the treatment
+  and control name the same arm. Declare the two arms the experiment compared.
 - A `synthesis.*` code from `records` on a run `add_run` accepted, such as a run
   with more than two arms: build the set with `experiments=` leaving it out and
   say so in `inclusion_rule`, or `remove_run` it and add a run analyzed with the
   registered two arms.
-
-## Read the reasons before drawing a conclusion
-
-`result.cautions` groups experiments by saved metric hash when the hashes differ.
-It does not change estimates or intervals. An empty tuple means no difference
-was detected among the available hashes. A rename can flag an unchanged
-outcome; switching a frame column from gross to net revenue can go undetected.
-Check the source columns, missing-value policies, filters and windows either way.
-See [what Increment checks and what you declare](reuse-experiment-history.md#what-increment-checks-and-what-you-declare) before pooling the estimates.
-
-- `difference` combines additive effects in the metric's units. `log_ratio`
-  combines log ratios of two positive arm means on an ordinary mean metric.
-  Its `display_point` is the resulting ratio minus one, not an arithmetic
-  average of experiment-level percentage lifts. A ratio *metric* such as
-  revenue per order is a different analysis.
-- If a registered experiment has no archived final result, use
-  `Replication.missing(member, scale=roster.scale, reason="terminal_not_saved")`.
-  The result retains that slot and withholds the combined estimate rather than
-  silently dropping it. A detected assignment imbalance also withholds the
-  combined estimate. An unchecked assignment can leave a descriptive point,
-  but does not establish that assignments were sound.
-- A retained estimate based only on units with observed outcomes cannot stand
-  for all assigned units. When the analyzed counts differ from the assigned
-  counts, synthesis keeps that experiment in the roster but withholds the
-  combined estimate. If an older saved summary pooled such a study, reload the
-  original study records and run synthesis again.
-- Do not combine repeated looks or experiments sharing a control group. Use
-  one final, unadjusted comparison per independent experiment. A prior on an
-  eligible readout does not replace the original sampling estimate.
-- Approximate intervals require 2–30 independent experiments, at least 200
-  planned and observed independent units in each arm, checks that did not
-  detect assignment imbalance, and the stated outcome assumptions. For an
-  exchangeable mean interval, the true effects across settings must be
-  approximately Normal on the scale you choose; without that declaration
-  the mean remains descriptive. The additive common-effect interval is
-  withheld after failing [qualification](../reference/validation-evidence.md#ev-replication-synthesis);
-  the additive common estimate is still available.

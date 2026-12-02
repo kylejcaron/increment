@@ -2,8 +2,10 @@
 
 import copy
 import json
+import os
 import pickle
 import shutil
+import stat
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
@@ -229,6 +231,46 @@ def test_unusable_program_name_or_experiment_id_refuses_before_recording(tmp_pat
     )
 
 
+def test_equal_arms_refuse_before_recording(tmp_path):
+    path = tmp_path / "archive.json"
+    archive = ExperimentArchive.create(path)
+    _add_program(archive)
+    _register(archive, "east")
+
+    with pytest.raises(InvalidRequestError) as excinfo:
+        _add_program(archive, control="new", replace=True)
+    assert _code(excinfo) == "synthesis.target_mismatch"
+    for arms in ({"control": "new"}, {"treatment": "current"}, {"control": "a", "treatment": "a"}):
+        with pytest.raises(InvalidRequestError) as excinfo:
+            _register(archive, "east", replace=True, **arms)
+        assert _code(excinfo) == "synthesis.target_mismatch"
+
+    archive.save()
+    assert path.read_text() == _canonical(
+        {
+            "schema_version": 1,
+            "programs": {"checkout-v1": PROGRAM_FILE},
+            "experiments": {"east": _entry_file("east")},
+        }
+    )
+
+
+def test_save_keeps_the_file_mode_and_creates_with_the_umask_default(tmp_path):
+    path = tmp_path / "archive.json"
+    previous = os.umask(0o027)
+    try:
+        ExperimentArchive.create(path).save()
+    finally:
+        os.umask(previous)
+    assert stat.S_IMODE(path.stat().st_mode) == 0o640
+
+    path.chmod(0o664)
+    archive = ExperimentArchive.open(path)
+    _add_program(archive)
+    archive.save()
+    assert stat.S_IMODE(path.stat().st_mode) == 0o664
+
+
 def _with_version(version):
     def change(data):
         data["schema_version"] = version
@@ -431,16 +473,17 @@ def _key(saved_run):
 
 @pytest.fixture(scope="module")
 def market_template(tmp_path_factory):
-    """Four paired markets, an unpaired re-run of east and of west with other arms; never written."""
+    """Four paired markets, paired and unpaired re-runs of east, west with other arms; never written."""
     root = tmp_path_factory.mktemp("markets")
     store = ParquetResultsStore(root / "runs")
     keys = {}
-    for eid, effect in zip(MARKETS, EFFECTS, strict=True):
-        experiment, reader = _market(eid, effect)
+    paired_runs = (*zip(MARKETS, EFFECTS, strict=True), ("east-paired-rerun", EFFECTS[0]))
+    for name, effect in paired_runs:
+        experiment, reader = _market(name.removesuffix("-paired-rerun"), effect)
         with reader:
             paired = capture_joint(experiment, reader, protocol=JointProtocol(metrics=METRICS))
-        keys[eid] = _key(paired.save(store).run)
-        (root / f"{eid}.json").write_text(json.dumps(paired.to_payload()))
+        keys[name] = _key(paired.save(store).run)
+        (root / f"{name}.json").write_text(json.dumps(paired.to_payload()))
     experiment, reader = _market("east", EFFECTS[0])
     with reader:
         keys["east-rerun"] = _key(run(experiment, reader, results_store=store).run)
@@ -467,8 +510,10 @@ def saved(market_template, tmp_path):
     keys = json.loads((root / "keys.json").read_text())
     handles = {name: store.open_run(*key) for name, key in keys.items()}
     paired = {
-        eid: JointCapture.replay(json.loads((root / f"{eid}.json").read_text()), run=handles[eid])
-        for eid in MARKETS
+        name: JointCapture.replay(
+            json.loads((root / f"{name}.json").read_text()), run=handles[name]
+        )
+        for name in (*MARKETS, "east-paired-rerun")
     }
     return _Saved(root, store, {name: handle.run for name, handle in handles.items()}, paired)
 
@@ -849,6 +894,19 @@ def test_records_refuse_a_set_the_archive_did_not_build(tmp_path):
         assert _code(excinfo) == "portfolio.archive.missing_entry"
 
 
+def test_replication_set_passes_setting_effect_judgments_through(tmp_path):
+    archive = ExperimentArchive.create(tmp_path / "archive.json")
+    _add_program(archive)
+    for eid in MARKETS:
+        _register(archive, eid)
+    judgments = {
+        "setting_effects": "approximately_normal",
+        "setting_effects_rationale": "similar markets with no distinct groups of effects",
+        "new_setting_independent_draw": True,
+    }
+    assert _replication_set(archive, **judgments) == _roster(**judgments)
+
+
 @pytest.mark.integration
 def test_records_refuse_a_run_that_differs_from_the_recorded_manifest(saved):
     archive = _with_runs(saved)
@@ -887,3 +945,16 @@ def test_overridden_arms_reach_member_and_registration(saved):
     assert replications.members[-1] == west
     records = archive.records(saved.store, replications)
     assert records[-1] == _captured(west, saved.runs["west-arms"])
+
+
+@pytest.mark.integration
+def test_unusable_selection_refuses_before_reading_runs(saved):
+    archive = _with_runs(saved)
+    shutil.rmtree(saved.root / "runs")
+    for experiments, code in (
+        ("east", "model.field.type"),
+        (["east", "north", "east"], "portfolio.archive.duplicate_entry"),
+    ):
+        with pytest.raises(CodedError) as excinfo:
+            _replication_set(archive, experiments=experiments)
+        assert _code(excinfo) == code

@@ -28024,7 +28024,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `experiment_id`, `reason`
 
-**Registering modules:** `increment._replication_evidence`, `increment.historical_prior`, `increment.historical_prior_evidence`
+**Registering modules:** `increment._replication_evidence`, `increment.historical_prior`, `increment.historical_prior_evidence`, `increment.portfolio.archive`
 
 <span id="synthesis.unsupported_evidence"></span>
 
