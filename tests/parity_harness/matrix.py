@@ -146,6 +146,177 @@ QR_CUPED_SOURCE_REFUSALS = {
 
 
 @dataclass(frozen=True)
+class SwitchbackVerdict:
+    """One switchback route's measured outcome for one method interaction."""
+
+    status: Status
+    code: str | None
+    reason: str
+    evidence: str
+    stage: Stage = "declaration"
+    tracker: str | None = None
+
+    def __post_init__(self) -> None:
+        if (self.status == "supported") != (self.code is None):
+            raise ValueError("a switchback verdict refuses exactly when it is not supported")
+        if self.status == "unfinished" and not self.tracker:
+            raise ValueError("an unfinished verdict needs a tracker")
+
+
+@dataclass(frozen=True)
+class SwitchbackInteraction:
+    """A method interaction on ``from_definitions`` with a switchback design beside its
+    ``from_switchback_panel`` peer: a matrix cell's switchback leg, or ``frame`` for an
+    interaction outside the matrix axes. Both routes share the period-summary reducers."""
+
+    label: str
+    warehouse: SwitchbackVerdict
+    frame_cell: str | None = None
+    frame: SwitchbackVerdict | None = None
+
+    def __post_init__(self) -> None:
+        if (self.frame_cell is None) == (self.frame is None):
+            raise ValueError("name the frame peer by exactly one of frame_cell and frame")
+
+
+_WAREHOUSE_SWITCHBACK_TESTS = "tests/test_switchback_warehouse_declaration.py"
+_WAREHOUSE_SWITCHBACK_REFUSALS = (
+    f"{_WAREHOUSE_SWITCHBACK_TESTS}::test_warehouse_switchback_method_interactions_refuse"
+)
+# Backlog for warehouse switchback evidence beyond the default unadjusted contrast.
+_T_WAREHOUSE_SWITCHBACK = "w4az"
+
+WAREHOUSE_SWITCHBACK_INTERACTIONS: Mapping[str, SwitchbackInteraction] = {
+    "unadjusted": SwitchbackInteraction(
+        "Mean, default Student-t reference",
+        SwitchbackVerdict(
+            "supported",
+            None,
+            "matches the dataframe route's point, interval, side and independent draws",
+            f"{_WAREHOUSE_SWITCHBACK_TESTS}::test_warehouse_switchback_parity_for_independent_and_fixed_count",
+            "request",
+        ),
+        frame_cell="mean-run-none-utc-error",
+    ),
+    "ratio": SwitchbackInteraction(
+        "Ratio",
+        SwitchbackVerdict(
+            "supported",
+            None,
+            "numerator and denominator period totals reduce jointly as on the dataframe route",
+            f"{_WAREHOUSE_SWITCHBACK_TESTS}::test_warehouse_ratio_matches_frame_fact_columns_and_missingness",
+            "request",
+        ),
+        frame_cell="ratio-run-none-utc-error",
+    ),
+    "cuped": SwitchbackInteraction(
+        "Forecast adjustment (CUPED)",
+        SwitchbackVerdict(
+            "unfinished",
+            "source.frame.switchback.plan",
+            "definitions declare no pre-assignment forecast relation for a switchback",
+            _WAREHOUSE_SWITCHBACK_REFUSALS,
+            tracker=_T_WAREHOUSE_SWITCHBACK,
+        ),
+        frame_cell="mean-run-cuped-utc-error",
+    ),
+    "clustering": SwitchbackInteraction(
+        "Clustered assignment",
+        SwitchbackVerdict(
+            "construction_limited",
+            "source.frame.switchback.assignment",
+            "a switchback contrast's independent draw is the unit or unit-cycle order, so an "
+            "arm-cluster declaration has no meaning",
+            _WAREHOUSE_SWITCHBACK_REFUSALS,
+        ),
+        frame_cell="mean-run-cluster-utc-error",
+    ),
+    "sequential": SwitchbackInteraction(
+        "Sequential inference",
+        SwitchbackVerdict(
+            "source_limited",
+            "source.frame.switchback.plan",
+            "switchback contrasts support fixed inference only",
+            _WAREHOUSE_SWITCHBACK_REFUSALS,
+        ),
+        frame_cell="mean-run-sequential-utc-error",
+    ),
+    "winsorization": SwitchbackInteraction(
+        "Winsorization",
+        SwitchbackVerdict(
+            "source_limited",
+            "source.frame.switchback.metric",
+            "switchback aggregation applies no winsorization",
+            _WAREHOUSE_SWITCHBACK_REFUSALS,
+        ),
+        frame_cell="mean-run-winsor_fixed-utc-error",
+    ),
+    "breakouts": SwitchbackInteraction(
+        "Breakouts",
+        SwitchbackVerdict(
+            "source_limited",
+            "source.frame.switchback.plan",
+            "switchback contrast evidence has no breakout view",
+            _WAREHOUSE_SWITCHBACK_REFUSALS,
+        ),
+        frame_cell="mean-breakout-none-utc-error",
+    ),
+    "multiplicity_roles": SwitchbackInteraction(
+        "Several primary metrics",
+        SwitchbackVerdict(
+            "supported",
+            None,
+            "each metric keeps its own fixed-horizon decision and availability",
+            f"{_WAREHOUSE_SWITCHBACK_TESTS}::test_missing_response_is_metric_local_against_frame_route",
+            "request",
+        ),
+        frame=SwitchbackVerdict(
+            "supported",
+            None,
+            "each metric keeps its own fixed-horizon decision and availability",
+            f"{_WAREHOUSE_SWITCHBACK_TESTS}::test_missing_response_is_metric_local_against_frame_route",
+            "request",
+        ),
+    ),
+    "multiplicity_policy": SwitchbackInteraction(
+        "Explicit multiplicity policy",
+        SwitchbackVerdict(
+            "source_limited",
+            "source.frame.switchback.plan",
+            "a switchback contrast tests one absolute difference per metric and supplies no "
+            "family correction",
+            _WAREHOUSE_SWITCHBACK_REFUSALS,
+        ),
+        frame=SwitchbackVerdict(
+            "source_limited",
+            "source.frame.switchback.plan",
+            "a switchback contrast tests one absolute difference per metric and supplies no "
+            "family correction",
+            "tests/test_readouts_switchback.py::test_switchback_plan_multiplicity_refusals_precede_frame_access",
+        ),
+    ),
+    "contrast_references": SwitchbackInteraction(
+        "Prospective variance-envelope reference",
+        SwitchbackVerdict(
+            "unfinished",
+            "source.switchback.contrast_reference",
+            "inference parity covers the default Student-t reference only; pass a consistent "
+            "extract to from_switchback_frame with contrast_references",
+            _WAREHOUSE_SWITCHBACK_REFUSALS,
+            tracker=_T_WAREHOUSE_SWITCHBACK,
+        ),
+        frame=SwitchbackVerdict(
+            "supported",
+            None,
+            "a declared envelope replaces the Student-t reference",
+            "tests/test_frame_switchback.py::test_same_order_zero_sample_se_has_finite_envelope_inference",
+            "request",
+        ),
+    ),
+}
+
+
+@dataclass(frozen=True)
 class Cell:
     metric: str
     view: str

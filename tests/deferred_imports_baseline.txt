@@ -237,6 +237,7 @@ increment.builders -> increment.query.fact_resolution
 increment.builders -> increment.query.native_source
 increment.builders -> increment.query.session
 increment.builders -> increment.query.source
+increment.builders -> increment.query.switchback_source
 increment.builders -> increment.semantics
 increment.builders -> increment.semantics.design
 increment.builders -> increment.semantics.loader
@@ -287,8 +288,6 @@ increment.estimation.confounding -> increment.declarations
 increment.estimation.confounding -> increment.kernel
 increment.estimation.confounding -> increment.kernel.contracts
 increment.estimation.confounding -> increment.result_envelope
-increment.estimation.contrast -> increment.estimation
-increment.estimation.contrast -> increment.estimation.decision_types
 increment.estimation.contrast_results -> increment._interpretation
 increment.estimation.contrast_results -> increment.kernel
 increment.estimation.contrast_results -> increment.kernel.contracts
@@ -704,6 +703,8 @@ increment.semantics.assignment -> increment._assignment_refusals
 increment.semantics.loader -> increment._optional
 increment.semantics.loader -> increment.semantics
 increment.semantics.loader -> increment.semantics.shared
+increment.semantics.models -> increment._switchback_metric_admission
+increment.semantics.models -> increment._switchback_refusals
 increment.semantics.models -> increment.errors
 increment.semantics.models -> increment.semantics
 increment.semantics.models -> increment.semantics.design

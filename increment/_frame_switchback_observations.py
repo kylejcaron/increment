@@ -18,7 +18,12 @@ from increment._frame_validation import (
     require_eager_frame,
 )
 from increment._study import SwitchbackObservationDesign
-from increment.errors import CapabilityError, InvalidRequestError, RefusalSpec, refuse
+from increment._switchback_refusals import (
+    SWITCHBACK_ASSIGNMENT_UNRECORDED,
+    SWITCHBACK_EVENT_COVERAGE,
+    SWITCHBACK_OBSERVATION_DESIGN,
+)
+from increment.errors import CapabilityError, RefusalSpec, refuse
 
 if TYPE_CHECKING:
     from narwhals.typing import IntoDataFrame
@@ -27,20 +32,7 @@ if TYPE_CHECKING:
     from increment.semantics.assignment import SwitchbackAssignment
 
 
-_INVALID_DESIGN = RefusalSpec(
-    "source.frame.switchback.observation_design",
-    InvalidRequestError,
-    template="Invalid switchback observation schedule: {reason} ({field}).",
-)
-_ASSIGNMENT_UNRECORDED = RefusalSpec(
-    "source.frame.switchback.assignment_unrecorded",
-    InvalidRequestError,
-    template=(
-        "No assigned arm was recorded for unit {unit!r}, cycle {cycle}, period {period}. "
-        "Supply the assignment log for the complete roster and cycle horizon."
-    ),
-    keys=frozenset({"missing_cells"}),
-)
+_ASSIGNMENT_UNRECORDED = SWITCHBACK_ASSIGNMENT_UNRECORDED
 _UNOBSERVED_CODE: Final = "source.frame.switchback.response_unobserved"
 _RESPONSE_UNOBSERVED = RefusalSpec(
     _UNOBSERVED_CODE,
@@ -48,15 +40,6 @@ _RESPONSE_UNOBSERVED = RefusalSpec(
     template=(
         "Metric {metric!r} cannot supply a complete planning pilot: {missing_count} retained "
         "steps lack a measurement. The first is {first_missing_key!r}, assigned to {arm!r}."
-    ),
-    keys=frozenset({"reason"}),
-)
-_EVENT_COVERAGE = RefusalSpec(
-    "source.frame.switchback.event_coverage",
-    CapabilityError,
-    template=(
-        "Metric {metric!r}: counting an absent event as zero requires both missing='zero' "
-        "and a complete event feed for that metric over every scheduled retained step."
     ),
     keys=frozenset({"reason"}),
 )
@@ -70,7 +53,7 @@ def _names(values: Sequence[str], name: str, *, required: bool) -> tuple[str, ..
         or any(not isinstance(value, str) or not value for value in values)
         or len(set(values)) != len(values)
     ):
-        refuse(_INVALID_DESIGN, field=name, reason="supply distinct nonempty names")
+        refuse(SWITCHBACK_OBSERVATION_DESIGN, field=name, reason="supply distinct nonempty names")
     return tuple(sorted(values))
 
 
@@ -99,7 +82,11 @@ class SwitchbackObservationSchedule:
             or not isinstance(self.cycles, Integral)
             or self.cycles < 1
         ):
-            refuse(_INVALID_DESIGN, field="cycles", reason="supply a positive integer")
+            refuse(
+                SWITCHBACK_OBSERVATION_DESIGN,
+                field="cycles",
+                reason="supply a positive integer",
+            )
         object.__setattr__(self, "cycles", int(self.cycles))
         object.__setattr__(self, "units", _names(self.units, "units", required=True))
         object.__setattr__(
@@ -115,7 +102,7 @@ class SwitchbackObservationSchedule:
         if different:
             name = min(different)
             refuse(
-                _EVENT_COVERAGE,
+                SWITCHBACK_EVENT_COVERAGE,
                 metric=name,
                 reason="coverage_not_declared" if name in zero else "zero_policy_not_declared",
             )
@@ -382,7 +369,9 @@ def _align(
         )
     if expected_rows > sys.maxsize // 8:
         refuse(
-            _INVALID_DESIGN, field="steps", reason="the scheduled panel exceeds the row count limit"
+            SWITCHBACK_OBSERVATION_DESIGN,
+            field="steps",
+            reason="the scheduled panel exceeds the row count limit",
         )
     columns = dict.fromkeys(
         col for spec in specs for col in (spec.y_column, spec.denominator) if col is not None

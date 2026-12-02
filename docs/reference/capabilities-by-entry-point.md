@@ -107,6 +107,7 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 | Triggered clustered daily/as-of outcome readouts | [refused (conditional)](#capability-ingresses-triggered-clustered-day-axis-from_unit_summary) | [refused (conditional)](#capability-ingresses-triggered-clustered-day-axis-from_unit_panel) | [refused (conditional)](#capability-ingresses-triggered-clustered-day-axis-from_switchback_panel) | [refused / supported (conditional)](#capability-ingresses-triggered-clustered-day-axis-from_definitions) | [refused / supported (conditional)](#capability-ingresses-triggered-clustered-day-axis-from_unit_day_artifact) | [refused (conditional)](#capability-ingresses-triggered-clustered-day-axis-from_moments) |
 | Logged-policy contrast | [not expressible (conditional)](#capability-ingresses-logged-policy-contrast-from_unit_summary) | [not expressible (conditional)](#capability-ingresses-logged-policy-contrast-from_unit_panel) | [not expressible (conditional)](#capability-ingresses-logged-policy-contrast-from_switchback_panel) | [not expressible (conditional)](#capability-ingresses-logged-policy-contrast-from_definitions) | [not expressible (conditional)](#capability-ingresses-logged-policy-contrast-from_unit_day_artifact) | [not expressible (conditional)](#capability-ingresses-logged-policy-contrast-from_moments) |
 | TabularPolicy persistence (JSON dump and validate) | [not comparable (conditional)](#capability-ingresses-tabular-policy-persistence-from_unit_summary) | [not comparable (conditional)](#capability-ingresses-tabular-policy-persistence-from_unit_panel) | [not comparable (conditional)](#capability-ingresses-tabular-policy-persistence-from_switchback_panel) | [not comparable (conditional)](#capability-ingresses-tabular-policy-persistence-from_definitions) | [not comparable (conditional)](#capability-ingresses-tabular-policy-persistence-from_unit_day_artifact) | [not comparable (conditional)](#capability-ingresses-tabular-policy-persistence-from_moments) |
+| Switchback contrast by method, dataframe and warehouse definitions | [not measured](#capability-ingresses-switchback-warehouse-interactions-from_unit_summary) | [not measured](#capability-ingresses-switchback-warehouse-interactions-from_unit_panel) | [supported / not expressible / refused (conditional)](#capability-ingresses-switchback-warehouse-interactions-from_switchback_panel) | [supported / refused (conditional)](#capability-ingresses-switchback-warehouse-interactions-from_definitions) | [not measured](#capability-ingresses-switchback-warehouse-interactions-from_unit_day_artifact) | [not measured](#capability-ingresses-switchback-warehouse-interactions-from_moments) |
 | Mixed-covariate CUPED × scalar cuped | [supported](#capability-ingresses-cuped-linear-interaction-scalar_cuped-from_unit_summary) | [supported](#capability-ingresses-cuped-linear-interaction-scalar_cuped-from_unit_panel) | [source limited](#capability-ingresses-cuped-linear-interaction-scalar_cuped-from_switchback_panel) | [supported](#capability-ingresses-cuped-linear-interaction-scalar_cuped-from_definitions) | [supported](#capability-ingresses-cuped-linear-interaction-scalar_cuped-from_unit_day_artifact) | [supported](#capability-ingresses-cuped-linear-interaction-scalar_cuped-from_moments) |
 | Mixed-covariate CUPED × ratio | [supported](#capability-ingresses-cuped-linear-interaction-ratio-from_unit_summary) | [supported](#capability-ingresses-cuped-linear-interaction-ratio-from_unit_panel) | [source limited](#capability-ingresses-cuped-linear-interaction-ratio-from_switchback_panel) | [supported](#capability-ingresses-cuped-linear-interaction-ratio-from_definitions) | [supported](#capability-ingresses-cuped-linear-interaction-ratio-from_unit_day_artifact) | [supported](#capability-ingresses-cuped-linear-interaction-ratio-from_moments) |
 | Mixed-covariate CUPED × clustering | [unfinished](#capability-ingresses-cuped-linear-interaction-clustering-from_unit_summary) | [source limited](#capability-ingresses-cuped-linear-interaction-clustering-from_unit_panel) | [source limited](#capability-ingresses-cuped-linear-interaction-clustering-from_switchback_panel) | [unfinished](#capability-ingresses-cuped-linear-interaction-clustering-from_definitions) | [unfinished](#capability-ingresses-cuped-linear-interaction-clustering-from_unit_day_artifact) | [source limited](#capability-ingresses-cuped-linear-interaction-clustering-from_moments) |
@@ -7930,6 +7931,273 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 **Operation:** `TabularPolicy.model_dump(mode='python')/trusted pickle`
 
 **Stage:** read
+
+
+<span id="capability-ingresses-switchback-warehouse-interactions"></span>
+
+### Switchback contrast by method, dataframe and warehouse definitions
+
+<span id="capability-ingresses-switchback-warehouse-interactions-from_unit_summary"></span>
+
+#### Switchback contrast by method, dataframe and warehouse definitions — Unit summary
+
+**Recorded path:** `from_unit_summary`
+
+**Status:** not measured
+
+**Reason:** a switchback contrast needs a switchback schedule
+
+<span id="capability-ingresses-switchback-warehouse-interactions-from_unit_panel"></span>
+
+#### Switchback contrast by method, dataframe and warehouse definitions — Unit panel
+
+**Recorded path:** `from_unit_panel`
+
+**Status:** not measured
+
+**Reason:** a switchback contrast needs a switchback schedule
+
+<span id="capability-ingresses-switchback-warehouse-interactions-from_switchback_panel"></span>
+
+#### Switchback contrast by method, dataframe and warehouse definitions — Switchback panel
+
+**Recorded path:** `from_switchback_panel`
+
+**Condition:** Mean, default Student-t reference
+
+**Status:** supported
+
+**Reason:** runs; its fixed-horizon contrast is a different estimand, exercised on its own and never row-compared with the matched-arm ingresses
+
+**Stage:** request
+
+**Condition:** Ratio
+
+**Status:** supported
+
+**Reason:** runs; its fixed-horizon contrast is a different estimand, exercised on its own and never row-compared with the matched-arm ingresses
+
+**Stage:** request
+
+**Condition:** Forecast adjustment (CUPED)
+
+**Status:** supported
+
+**Reason:** runs; its fixed-horizon contrast is a different estimand, exercised on its own and never row-compared with the matched-arm ingresses once the request declares a separate table of retained-window forecasts fixed before assignment
+
+**Stage:** request
+
+**Condition:** Clustered assignment
+
+**Status:** not expressible
+
+**Reason:** from_switchback_panel takes no cluster= parameter: a switchback contrast has no arm-cluster shape
+
+**Stage:** declaration
+
+**Condition:** Sequential inference
+
+**Status:** refused
+
+**Classification:** SOURCE
+
+**Codes:** `source.frame.switchback.plan`
+
+**Reason:** switchback contrasts support fixed inference only
+
+**Stage:** declaration
+
+**Condition:** Winsorization
+
+**Status:** refused
+
+**Classification:** SOURCE
+
+**Codes:** `source.frame.switchback.metric`
+
+**Reason:** switchback aggregation applies no winsorization
+
+**Stage:** declaration
+
+**Condition:** Breakouts
+
+**Status:** refused
+
+**Classification:** SOURCE
+
+**Codes:** `facade.analysis.contrast_unavailable`
+
+**Reason:** switchback contrast evidence has no breakout, daily or as-of view
+
+**Stage:** request
+
+**Condition:** Several primary metrics
+
+**Status:** supported
+
+**Reason:** each metric keeps its own fixed-horizon decision and availability
+
+**Stage:** request
+
+**Condition:** Explicit multiplicity policy
+
+**Status:** refused
+
+**Classification:** SOURCE
+
+**Codes:** `source.frame.switchback.plan`
+
+**Reason:** a switchback contrast tests one absolute difference per metric and supplies no family correction
+
+**Stage:** declaration
+
+**Condition:** Prospective variance-envelope reference
+
+**Status:** supported
+
+**Reason:** a declared envelope replaces the Student-t reference
+
+**Stage:** request
+
+<span id="capability-ingresses-switchback-warehouse-interactions-from_definitions"></span>
+
+#### Switchback contrast by method, dataframe and warehouse definitions — Definitions
+
+**Recorded path:** `from_definitions`
+
+**Condition:** Mean, default Student-t reference
+
+**Status:** supported
+
+**Reason:** matches the dataframe route's point, interval, side and independent draws
+
+**Stage:** request
+
+**Condition:** Ratio
+
+**Status:** supported
+
+**Reason:** numerator and denominator period totals reduce jointly as on the dataframe route
+
+**Stage:** request
+
+**Condition:** Forecast adjustment (CUPED)
+
+**Status:** refused
+
+**Classification:** UNFINISHED
+
+**Codes:** `source.frame.switchback.plan`
+
+**Reason:** definitions declare no pre-assignment forecast relation for a switchback
+
+**Stage:** declaration
+
+**Tracked issue:** `w4az`
+
+**Condition:** Clustered assignment
+
+**Status:** refused
+
+**Classification:** CONSTRUCTION
+
+**Codes:** `source.frame.switchback.assignment`
+
+**Reason:** a switchback contrast's independent draw is the unit or unit-cycle order, so an arm-cluster declaration has no meaning
+
+**Stage:** declaration
+
+**Condition:** Sequential inference
+
+**Status:** refused
+
+**Classification:** SOURCE
+
+**Codes:** `source.frame.switchback.plan`
+
+**Reason:** switchback contrasts support fixed inference only
+
+**Stage:** declaration
+
+**Condition:** Winsorization
+
+**Status:** refused
+
+**Classification:** SOURCE
+
+**Codes:** `source.frame.switchback.metric`
+
+**Reason:** switchback aggregation applies no winsorization
+
+**Stage:** declaration
+
+**Condition:** Breakouts
+
+**Status:** refused
+
+**Classification:** SOURCE
+
+**Codes:** `source.frame.switchback.plan`
+
+**Reason:** switchback contrast evidence has no breakout view
+
+**Stage:** declaration
+
+**Condition:** Several primary metrics
+
+**Status:** supported
+
+**Reason:** each metric keeps its own fixed-horizon decision and availability
+
+**Stage:** request
+
+**Condition:** Explicit multiplicity policy
+
+**Status:** refused
+
+**Classification:** SOURCE
+
+**Codes:** `source.frame.switchback.plan`
+
+**Reason:** a switchback contrast tests one absolute difference per metric and supplies no family correction
+
+**Stage:** declaration
+
+**Condition:** Prospective variance-envelope reference
+
+**Status:** refused
+
+**Classification:** UNFINISHED
+
+**Codes:** `source.switchback.contrast_reference`
+
+**Reason:** inference parity covers the default Student-t reference only; pass a consistent extract to from_switchback_frame with contrast_references
+
+**Stage:** declaration
+
+**Tracked issue:** `w4az`
+
+**Note:** switchback design declared in warehouse definitions
+
+<span id="capability-ingresses-switchback-warehouse-interactions-from_unit_day_artifact"></span>
+
+#### Switchback contrast by method, dataframe and warehouse definitions — Unit-day artifact
+
+**Recorded path:** `from_unit_day_artifact`
+
+**Status:** not measured
+
+**Reason:** a switchback contrast needs a switchback schedule
+
+<span id="capability-ingresses-switchback-warehouse-interactions-from_moments"></span>
+
+#### Switchback contrast by method, dataframe and warehouse definitions — Portable moments
+
+**Recorded path:** `from_moments`
+
+**Status:** not measured
+
+**Reason:** a switchback contrast needs a switchback schedule
 
 
 <span id="capability-ingresses-cuped-linear-interaction-scalar_cuped"></span>

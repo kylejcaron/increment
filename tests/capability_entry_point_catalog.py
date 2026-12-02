@@ -15,7 +15,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from tests.capability_consumers_auxiliary import (
     CONSUMER_CONTRACTS as AUXILIARY_CONSUMER_CONTRACTS,
@@ -29,6 +29,9 @@ from tests.capability_contracts import (
 )
 from tests.doc_evidence import resolve_evidence_function
 from tests.parity_harness.declarations import PARITY_DECLARATIONS
+
+if TYPE_CHECKING:
+    from tests.parity_harness.matrix import SwitchbackVerdict
 
 
 @dataclass(frozen=True)
@@ -65,13 +68,28 @@ class InteractionBinding:
 
 
 @dataclass(frozen=True)
+class SwitchbackBinding:
+    """One recorded warehouse switchback method interaction on a switchback route."""
+
+    name: str
+    ingress: str
+
+
+@dataclass(frozen=True)
 class UnmeasuredBinding:
     """A cell no contract measures; the reason is displayed, never an outcome."""
 
     reason: str
 
 
-Binding = MatrixBinding | CaseBinding | ConsumerBinding | InteractionBinding | UnmeasuredBinding
+Binding = (
+    MatrixBinding
+    | CaseBinding
+    | ConsumerBinding
+    | InteractionBinding
+    | SwitchbackBinding
+    | UnmeasuredBinding
+)
 
 Table = Literal["ingresses", "triggered-auxiliary", "stored-state"]
 
@@ -192,11 +210,47 @@ def resolve_binding(binding: Binding) -> CellDisplay:
         )
     if isinstance(binding, MatrixBinding):
         return _display_matrix_leg(binding)
+    if isinstance(binding, SwitchbackBinding):
+        return _display_switchback(binding)
     try:
         declaration = PARITY_DECLARATIONS[binding.case_id]
     except KeyError as exc:
         raise KeyError(f"unknown parity case {binding.case_id!r}") from exc
     return _display_parity_declaration(declaration, binding.ingress)
+
+
+def _switchback_peer(binding: SwitchbackBinding) -> MatrixBinding | SwitchbackVerdict:
+    """The recorded verdict, or the matrix leg that records the dataframe peer."""
+    from tests.parity_harness.matrix import WAREHOUSE_SWITCHBACK_INTERACTIONS
+
+    try:
+        interaction = WAREHOUSE_SWITCHBACK_INTERACTIONS[binding.name]
+    except KeyError as exc:
+        raise KeyError(f"unknown switchback interaction {binding.name!r}") from exc
+    if binding.ingress == D:
+        return interaction.warehouse
+    if binding.ingress != SB:
+        raise KeyError(f"switchback interactions have no {binding.ingress!r} route")
+    if interaction.frame_cell is not None:
+        return MatrixBinding(interaction.frame_cell, SB)
+    assert interaction.frame is not None
+    return interaction.frame
+
+
+def _display_switchback(binding: SwitchbackBinding) -> CellDisplay:
+    verdict = _switchback_peer(binding)
+    if isinstance(verdict, MatrixBinding):
+        return _display_matrix_leg(verdict)
+    if verdict.code is None:
+        return CellDisplay("supported", reason=verdict.reason, stage=verdict.stage)
+    return CellDisplay(
+        "refused",
+        (verdict.code,),
+        verdict.reason,
+        stage=verdict.stage,
+        classification=_MATRIX_CLASSIFICATION.get(verdict.status, ""),
+        tracker=verdict.tracker or "",
+    )
 
 
 def _display_interaction(binding: InteractionBinding) -> CellDisplay:
@@ -1906,8 +1960,37 @@ def _cuped_interaction_rows() -> tuple[EntryRow, ...]:
     )
 
 
+def _switchback_warehouse_row() -> EntryRow:
+    from tests.parity_harness.matrix import WAREHOUSE_SWITCHBACK_INTERACTIONS
+
+    def clauses(ingress: str) -> tuple[CellClause, ...]:
+        return tuple(
+            CellClause(interaction.label, SwitchbackBinding(name, ingress))
+            for name, interaction in WAREHOUSE_SWITCHBACK_INTERACTIONS.items()
+        )
+
+    parallel = _unmeasured("a switchback contrast needs a switchback schedule")
+    return _row(
+        "switchback-warehouse-interactions",
+        "Switchback contrast by method, dataframe and warehouse definitions",
+        {
+            S: (parallel,),
+            P: (parallel,),
+            SB: clauses(SB),
+            D: clauses(D),
+            A: (parallel,),
+            M: (parallel,),
+        },
+        notes={D: "switchback design declared in warehouse definitions"},
+    )
+
+
 ENTRY_ROWS: tuple[EntryRow, ...] = (
-    _INGRESS_ROWS + _AUXILIARY_ROWS + _STORED_STATE_ROWS + _cuped_interaction_rows()
+    _INGRESS_ROWS
+    + (_switchback_warehouse_row(),)
+    + _AUXILIARY_ROWS
+    + _STORED_STATE_ROWS
+    + _cuped_interaction_rows()
 )
 
 
@@ -1978,6 +2061,12 @@ def _validate_binding_column(where: str, column: str, binding: Binding) -> None:
         if evidence is None:
             raise ValueError(f"{where}: interaction evidence is empty")
         _validate_evidence(where, (evidence,))
+    elif isinstance(binding, SwitchbackBinding):
+        if binding.ingress != column:
+            raise ValueError(f"{where}: switchback binding is for {binding.ingress!r}")
+        peer = _switchback_peer(binding)
+        if not isinstance(peer, MatrixBinding):
+            _validate_evidence(where, (peer.evidence,))
     elif isinstance(binding, (MatrixBinding, CaseBinding)) and binding.ingress != column:
         raise ValueError(f"{where}: binding is for {binding.ingress!r}")
 

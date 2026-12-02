@@ -71,6 +71,52 @@ def _build(rows, schedule, *metrics, assignment=None):
     )
 
 
+def test_schedule_coverage_refusal_precedes_window_days_metric():
+    metric = MetricSpec(name="sales", value_column="orders", missing="zero", window_days=7)
+    with pytest.raises(CapabilityError) as raised:
+        _build(_observed(), _schedule(), metric)
+    assert raised.value.code == "source.frame.switchback.event_coverage"
+
+
+def test_frame_switchback_live_coherence_remains_supported():
+    from increment._evidence_scopes import switchback_scope_provider
+    from increment._evidence_types import EvidenceScope
+    from increment.kernel.context import EvidenceExecutionContext
+    from increment.kernel.resolver import runnable
+
+    experiment, reader = _build(_observed(), _schedule())
+    live_experiment = replace(
+        experiment, request_options={**experiment.request_options, "coherence": "live"}
+    )
+    assert runnable(live_experiment, "orders")["switchback.contrast"].static_refusals == ()
+    with reader:
+        captured = run(experiment, reader)
+        live = run(experiment, reader, coherence="live")
+        borrowed = EvidenceExecutionContext(
+            provider=switchback_scope_provider(reader._source),
+            scope=EvidenceScope(
+                grain="total",
+                population="assigned",
+                metrics=reader._source.context.metrics,
+            ),
+            run_id="frame-live-borrowed",
+            coherence="live",
+        )
+        with borrowed.evidence_scope():
+            borrowed_live = run(experiment, reader, execution_context=borrowed, coherence="live")
+    captured_summary = captured.cells[0].summary
+    live_summary = live.cells[0].summary
+    assert captured_summary is not None
+    assert live_summary is not None
+    assert live_summary.point == captured_summary.point
+    assert live.metadata is not None
+    assert live.metadata.coherence == "captured"
+
+    assert borrowed_live.metadata is not None
+    assert borrowed_live.metadata.coherence == "live"
+    assert set(borrowed_live.metadata.effective_modes.values()) == {"live"}
+
+
 @pytest.mark.parametrize("discard", ["washout", "carryover"])
 def test_sparse_events_with_large_discarded_window_keep_estimates_and_schedule_counts(discard):
     discarded = 2**52
@@ -126,12 +172,15 @@ def test_schedule_axes_are_not_response_columns(axis, field):
             assert result.estimate.value == pytest.approx(6)
 
 
-@pytest.mark.parametrize("loss", ["last_cycle", "whole_unit", "unlogged_arm"])
+@pytest.mark.parametrize("loss", ["last_cycle", "whole_unit", "unlogged_arm", "empty_observations"])
 def test_observations_cannot_supply_a_missing_assignment(loss):
     log = _log()
-    if loss == "last_cycle":
+    rows = _observed()
+    if loss in ("last_cycle", "empty_observations"):
         log = log.filter(pl.col("cycle") == 0)
         expected = ("a", 1, 0)
+        if loss == "empty_observations":
+            rows = rows.clear()
     elif loss == "whole_unit":
         log = log.filter(pl.col("unit") == "a")
         expected = ("b", 0, 0)
@@ -141,9 +190,16 @@ def test_observations_cannot_supply_a_missing_assignment(loss):
         )
         expected = ("a", 0, 0)
     with pytest.raises(InvalidRequestError) as caught:
-        _build(_observed(), replace(_schedule(), assignments=log))
+        _build(rows, replace(_schedule(), assignments=log))
     assert caught.value.code == "source.frame.switchback.assignment_unrecorded"
     assert tuple(caught.value.context[k] for k in ("unit", "cycle", "period")) == expected
+    if loss == "empty_observations":
+        assert caught.value.context == {
+            "unit": "a",
+            "cycle": 1,
+            "period": 0,
+            "missing_cells": 4,
+        }
 
 
 @pytest.mark.parametrize(
@@ -393,3 +449,95 @@ def test_ratio_missing_keys_count_once_and_never_zero_the_denominator():
         "arm": "control",
         "missing_count": 5,
     }
+
+
+def test_fractional_retained_totals_keep_exact_switchback_contrast():
+    deltas = pl.DataFrame(
+        {
+            "unit": ["a", "a", "b", "b"],
+            "cycle": [0, 1, 0, 1],
+            "delta": [2.5, 4.25, 0.25, 0.75],
+        }
+    )
+    rows = (
+        _log()
+        .join(deltas, on=["unit", "cycle"])
+        .join(pl.DataFrame({"step": [0, 1, 2]}), how="cross")
+        .with_columns(
+            pl.when((pl.col("arm") == "treatment") & (pl.col("step") < 2))
+            .then(pl.col("delta") / 2)
+            .otherwise(0.0)
+            .alias("orders")
+        )
+    )
+    assignment = _assignment(washout=0, observation=3, carryover_order=0, p_ct=0.5)
+    experiment, reader = _build(rows, _schedule(), assignment=assignment)
+    with reader:
+        (result,) = view_readout(experiment, reader)
+    assert result.estimate is not None
+    assert result.estimate.value == pytest.approx(31 / 16)
+    assert result.standard_error == pytest.approx(23 / 16)
+
+
+def test_int64_retained_period_total_can_exceed_int64():
+    rows = _observed().with_columns(
+        pl.when((pl.col("arm") == "treatment") & (pl.col("step") < 2))
+        .then(pl.lit(2**62, dtype=pl.Int64))
+        .otherwise(0)
+        .alias("orders")
+    )
+    assignment = _assignment(washout=0, observation=3, carryover_order=0, p_ct=0.5)
+    experiment, reader = _build(rows, _schedule(), assignment=assignment)
+    with reader:
+        (result,) = view_readout(experiment, reader)
+    assert result.estimate is not None
+    assert result.estimate.value == float(2**63)
+
+
+def test_zero_se_switchback_readout_keeps_point_without_p_value():
+    from increment.estimation.results import contrast_p_value
+    from increment.tables import estimates_to_readout
+
+    rows = _observed().with_columns((pl.col("arm") == "treatment").cast(pl.Int64).alias("orders"))
+    experiment, reader = _build(rows, _schedule())
+    with reader:
+        results = view_readout(experiment, reader)
+    (result,) = results
+    assert result.estimate is not None and result.estimate.value == 1
+    assert result.standard_error == 0
+    assert contrast_p_value(result) is None
+    assert estimates_to_readout(results)[0]["stat_sig"] is None
+
+
+def test_shared_retained_period_overflow_refuses_before_contrast_reduction():
+    from increment.semantics.assignment import (
+        SharedScheduleOrder,
+        SwitchbackAssignment,
+        SwitchbackWindow,
+    )
+
+    assignments = pl.DataFrame(
+        [
+            {
+                "unit": unit,
+                "cycle": cycle,
+                "period": period,
+                "arm": ("control", "treatment")[period ^ (cycle % 2)],
+            }
+            for unit in ("a", "b")
+            for cycle in range(4)
+            for period in range(2)
+        ]
+    )
+    schedule = SwitchbackObservationSchedule(assignments=assignments, units=("a", "b"), cycles=4)
+    rows = assignments.join(pl.DataFrame({"step": [0, 1, 2]}), how="cross").with_columns(
+        pl.lit(1e308).alias("orders")
+    )
+    assignment = SwitchbackAssignment(
+        sequence=SharedScheduleOrder(probability_ct=0.5),
+        window=SwitchbackWindow(washout_steps=0, observation_steps=3),
+    )
+    with pytest.raises(InvalidRequestError) as caught:
+        _build(rows, schedule, assignment=assignment)
+    assert caught.value.code == "source.frame.switchback.numeric"
+    assert caught.value.context["reason"] == "aggregated_outcome_overflow"

@@ -386,7 +386,7 @@ Use the same `from_definitions` call with any SQL backend Ibis supports. DuckDB,
 
 <span id="temp-tables"></span>
 
-The default run needs warehouse TEMP tables for its captured data. If only source capture requires them, `run(experiment, reader, coherence="live")` can read live instead, including with scalar CUPED. Live reads give up a shared captured copy. Multicovariate CUPED fitting and categorical-cell acquisition still require TEMP tables; use `from_frame` when the warehouse cannot create them.
+The default run needs warehouse TEMP tables for its captured data. If only source capture requires them, `run(experiment, reader, coherence="live")` can read live instead, including with scalar CUPED. Live reads give up a shared captured copy. Multicovariate CUPED fitting and categorical-cell acquisition still require TEMP tables; use `from_frame` when the warehouse cannot create them. A switchback design never reads live: it refuses with `source.switchback.capture_required`, so use a connection with TEMP privilege or pass a consistent extract to `from_switchback_frame` ([switchback guide](switchback.md#limits-of-the-warehouse-route)).
 
 Backend-specific details:
 

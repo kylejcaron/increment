@@ -238,7 +238,8 @@ warehouse cannot create the required TEMP snapshot.
 Choose `coherence="live"` when snapshot materialization is unavailable (for
 example, when the database role lacks TEMP privileges); live results are
 qualified as live and lose the guarantee that separate reads observe one common
-source state.
+source state. Warehouse switchback designs refuse live reads
+(`source.switchback.capture_required`).
 
 Artifact-backed analyses use immutable data and are always effectively captured,
 regardless of the requested `coherence` value.

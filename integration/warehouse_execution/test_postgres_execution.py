@@ -1736,3 +1736,194 @@ def test_postgres_boolean_mean_metric_matches_duckdb_and_local_fit(postgres_con,
         native[1].close()
         duckdb.disconnect()
         postgres_con.drop_table("events boolean", force=True)
+
+
+def _switchback_orders(store_index, cycle, period):
+    """Order hours and revenue of one store-day; the first order sits on the step boundary."""
+    from decimal import Decimal
+
+    treated = (store_index + cycle) % 2 == period
+    count = 1 + store_index + cycle + 2 * period + 3 * treated
+    return [(hour, Decimal(f"{7 + hour}.{store_index}{period}")) for hour in range(count)]
+
+
+def test_switchback_definitions_match_the_dataframe_oracle(postgres_con, tmp_path):
+    """A warehouse switchback on live PostgreSQL sums BIGINT counts and unconstrained
+    NUMERIC revenue per half-open day step and keeps a recorded NULL unavailable,
+    agreeing with from_switchback_frame on the same steps."""
+    import warnings
+
+    import polars as pl
+    import yaml
+
+    from increment import (
+        AnalysisPlan,
+        MetricSpec,
+        SwitchbackObservationSchedule,
+        from_definitions,
+        from_switchback_frame,
+        run,
+    )
+    from increment.errors import IncrementWarning
+    from increment.semantics.assignment import (
+        IndependentBernoulliOrder,
+        SwitchbackAssignment,
+        SwitchbackWindow,
+    )
+    from increment.semantics.design import Randomized
+
+    schema = f"switchback_{uuid4().hex}"
+    stores = ("s1", "s2", "s3", "s4")
+    null_return = ("s2", 1, 0)
+    assignments, orders, frame_rows = [], [], []
+    for store_index, store in enumerate(stores):
+        for cycle in range(3):
+            for period in range(2):
+                arm = "treatment" if (store_index + cycle) % 2 == period else "control"
+                assignments.append(f"('{store}', {cycle}, {period}, '{arm}')")
+                day = dt.datetime(2026, 1, 1) + dt.timedelta(days=2 * cycle + period)
+                store_orders = _switchback_orders(store_index, cycle, period)
+                orders.extend(
+                    f"('{store}', TIMESTAMP '{day + dt.timedelta(hours=hour)}', {revenue}, "
+                    f"{'NULL' if (store, cycle, period) == null_return and hour == 0 else 1})"
+                    for hour, revenue in store_orders
+                )
+                frame_rows.append(
+                    {
+                        "store_id": store,
+                        "cycle": cycle,
+                        "period": period,
+                        "step": 0,
+                        "arm": arm,
+                        "purchase": len(store_orders),
+                        "revenue": sum(revenue for _, revenue in store_orders),
+                        "returns": None
+                        if (store, cycle, period) == null_return
+                        else len(store_orders),
+                    }
+                )
+    statements = (
+        f'CREATE SCHEMA "{schema}"',
+        f'CREATE TABLE "{schema}".roster (store_id TEXT)',
+        f'INSERT INTO "{schema}".roster VALUES ' + ", ".join(f"('{s}')" for s in stores),
+        f'CREATE TABLE "{schema}".assignments '
+        "(store_id TEXT, cycle INTEGER, period INTEGER, arm TEXT)",
+        f'INSERT INTO "{schema}".assignments VALUES ' + ", ".join(assignments),
+        f'CREATE TABLE "{schema}".raw_orders '
+        "(store_id TEXT, event_at TIMESTAMP, revenue NUMERIC, returned BIGINT)",
+        f'INSERT INTO "{schema}".raw_orders VALUES ' + ", ".join(orders),
+        # One row per order, keyed to its half-open day-long step.
+        f'CREATE VIEW "{schema}".order_events AS SELECT a.store_id, a.cycle, a.period, '
+        "0 AS step, a.arm, CAST(1 AS BIGINT) AS purchase, o.revenue, o.returned AS returns "
+        f'FROM "{schema}".assignments a JOIN "{schema}".raw_orders o '
+        "ON o.store_id = a.store_id "
+        "AND o.event_at >= TIMESTAMP '2026-01-01' + (a.cycle * 2 + a.period) * INTERVAL '1 day' "
+        "AND o.event_at < TIMESTAMP '2026-01-01' + (a.cycle * 2 + a.period + 1) * INTERVAL '1 day'",
+    )
+    definitions = {
+        "dialect": "postgres",
+        "fact_sources": [
+            {
+                "name": "orders",
+                "sql": f'SELECT * FROM "{schema}".order_events',
+                "timestamp_column": "event_at",
+                "entities": ["store_id"],
+                "facts": [
+                    {"name": "exposure", "column": None},
+                    {"name": "purchase", "column": "purchase"},
+                    {"name": "revenue", "column": "revenue"},
+                    {"name": "returns", "column": "returns"},
+                ],
+            }
+        ],
+        "exposures": [{"name": "assignment", "fact": "exposure"}],
+        "metrics": [
+            {"type": "mean", "name": name, "entity": "store_id", "fact": name, "aggregation": "sum"}
+            for name in ("purchase", "revenue", "returns")
+        ],
+        "experiments": [
+            {
+                "name": "orders-test",
+                "exposure": "assignment",
+                "unit": "store_id",
+                "start": "2026-01-01",
+                "end": "2026-01-06",
+                "control_group": "control",
+                "allocation": {"control": 0.5, "treatment": 0.5},
+                "plan": {"primary": ["purchase", "revenue", "returns"]},
+                "design": {
+                    "mechanism": "switchback",
+                    "assignment": {
+                        "sequence": {
+                            "scheme": "independent_bernoulli_order",
+                            "probability_ct": 0.5,
+                        },
+                        "window": {"washout_steps": 0, "observation_steps": 1},
+                    },
+                    "cycles": 3,
+                    "roster": f"{schema}.roster",
+                    "schedule": f"{schema}.assignments",
+                    "observations": f"{schema}.order_events",
+                    "columns": {
+                        "unit": "store_id",
+                        "cycle": "cycle",
+                        "period": "period",
+                        "step": "step",
+                        "group": "arm",
+                    },
+                },
+            }
+        ],
+    }
+    path = tmp_path / "switchback.yaml"
+    path.write_text(yaml.safe_dump(definitions))
+    frame_data = pl.DataFrame(frame_rows, schema_overrides={"revenue": pl.Decimal(None, 2)})
+    frame = from_switchback_frame(
+        frame_data,
+        schedule=SwitchbackObservationSchedule(
+            assignments=frame_data.select("store_id", "cycle", "period", "arm"),
+            units=stores,
+            cycles=3,
+        ),
+        unit="store_id",
+        cycle="cycle",
+        period="period",
+        step="step",
+        group="arm",
+        metrics=tuple(MetricSpec(name=name) for name in ("purchase", "revenue", "returns")),
+        plan=AnalysisPlan(primary=("purchase", "revenue", "returns")),
+        identification=Randomized(
+            control_group="control", allocation={"control": 0.5, "treatment": 0.5}
+        ),
+        assignment=SwitchbackAssignment(
+            sequence=IndependentBernoulliOrder(probability_ct=0.5),
+            window=SwitchbackWindow(washout_steps=0, observation_steps=1),
+        ),
+    )
+    try:
+        for statement in statements:
+            with postgres_con.raw_sql(statement):
+                pass
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", IncrementWarning)
+            warehouse = from_definitions(path, postgres_con, experiment_name="orders-test")
+        try:
+            warehouse_cells = {cell.identity.key.metric: cell for cell in run(*warehouse).cells}
+        finally:
+            warehouse[1].close()
+        frame_cells = {cell.identity.key.metric: cell for cell in run(*frame).cells}
+    finally:
+        frame[1].close()
+        with postgres_con.raw_sql(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'):
+            pass
+    for name in ("purchase", "revenue"):
+        actual, expected = warehouse_cells[name].summary, frame_cells[name].summary
+        assert actual is not None and expected is not None
+        for field in ("point", "lower", "upper"):
+            assert getattr(actual, field) == pytest.approx(getattr(expected, field))
+    warehouse_status, _ = warehouse_cells["returns"].components["sampling"]
+    frame_status, _ = frame_cells["returns"].components["sampling"]
+    assert (
+        warehouse_status.code == frame_status.code == "source.frame.switchback.response_unobserved"
+    )
+    assert warehouse_status.context == frame_status.context

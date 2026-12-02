@@ -323,6 +323,21 @@ values.
   separate. See the [combined repair notes](reference/release-history.md#interaction-preparation-and-related-corrections).
 - Interaction tables use the selected dashboard palette in Explore and Report,
   including readable row backgrounds and text in dark mode.
+- Warehouse definitions can declare a switchback experiment:
+  `design: {mechanism: switchback, ...}` names the roster, assignment log and
+  observations relations, and `from_definitions` with `run` reports the
+  same estimate and interval as `from_switchback_frame` on the same data.
+  Unadjusted means, conversions and ratios are supported under independent,
+  shared and fixed-count orders; see the
+  [switchback guide](guides/switchback.md#analyze-a-switchback-from-warehouse-definitions).
+  Each run captures the three relations once in TEMP tables; live reads
+  refuse with `source.switchback.capture_required`. Floating-point fact
+  columns refuse with `source.switchback.float_fact`; cast them to DECIMAL
+  or an integer type. Listing a metric in the design's
+  `complete_event_metrics` alone makes an absent row count as zero, where
+  `from_switchback_frame` also needs `MetricSpec(missing="zero")`.
+  Variance-envelope references remain available only on
+  `from_switchback_frame`.
 - [`from_switchback_frame`](guides/switchback.md) accepts unequal exposure
   when the scheduler uniformly draws a fixed number of treated positions
   per cycle. Declare `FixedCountOrder` and the matching arm allocation.

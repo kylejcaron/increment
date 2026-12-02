@@ -9,7 +9,9 @@ metrics and uses the orders pilot to size a future study.
 ## Supported contract
 
 Declare one control arm, one treatment arm, equal-duration periods and a
-fixed analysis horizon. Use an eager pandas, Polars or PyArrow frame.
+fixed analysis horizon. Pass an eager pandas, Polars or PyArrow frame to
+`from_switchback_frame`, or keep the data in the warehouse and
+[declare the switchback in definitions](#analyze-a-switchback-from-warehouse-definitions).
 The randomization determines both the arm allocation and what counts as
 an independent replicate.
 
@@ -375,6 +377,252 @@ can call a difference on 7.14% of assignments. See the [calendar and exact
 count](../reference/switchback-inference.md#unadjusted-means-and-conversions).
 More transactions in each block don't create more independent draws.
 
+## Analyze a switchback from warehouse definitions
+
+When the store roster, the assignment log and the raw orders live in the
+warehouse, declare the switchback as the experiment's `design` and load it
+with `from_definitions`. Increment reads three relations you name:
+
+- **`roster`:** one row per unit that was eligible for the whole study.
+- **`schedule`:** the assignment log, one row per unit, cycle and period
+  with its arm. It has no step column.
+- **`observations`:** rows keyed by unit, cycle, period and step, plus one
+  column per metric fact. Rows for the same step are combined (summed, or
+  for a conversion, whether any row has an event), so a view can emit one
+  row per event.
+
+Cycle, period and step columns must have an integer type. A metric reads
+the `column` of the fact it names (a ratio reads its numerator and
+denominator facts) from `observations`, not from the fact source's `sql`.
+Fact columns must be integer, DECIMAL or (for a conversion) boolean: a
+floating-point column refuses with `source.switchback.float_fact`, so cast
+it in the view.
+
+### 1. Map raw orders to declared steps
+
+Six stores switch a delivery-fee change daily for four two-day cycles. Each
+store-cycle draws its order independently: a coin flip decides whether
+treatment runs on the first or the second day. A step is one whole day,
+from midnight up to but not including the next midnight, so an order at
+exactly midnight belongs to the day it starts. The view writes that rule
+once, in SQL, and emits one row per order.
+
+```python
+from datetime import datetime, timedelta
+from pathlib import Path
+from random import Random
+from tempfile import TemporaryDirectory
+
+import ibis
+import polars as pl
+
+from increment import from_definitions, run
+
+warehouse = ibis.duckdb.connect()
+warehouse.raw_sql("CREATE SCHEMA analytics")
+store_ids = [f"s{i}" for i in range(1, 7)]
+launch = datetime(2026, 3, 2)
+coin = Random(7)
+log, raw_orders = [], []
+for rank, store in enumerate(store_ids):
+    for cycle in range(4):
+        treated_period = coin.randrange(2)
+        for period in range(2):
+            arm = "treatment" if period == treated_period else "control"
+            log.append({"store_id": store, "cycle": cycle, "period": period, "arm": arm})
+            day = 2 * cycle + period
+            count = 20 + 2 * rank + period + day % 3 + 3 * (arm == "treatment")
+            opens = launch + timedelta(days=day)
+            raw_orders += [
+                {"store_id": store, "ordered_at": opens + timedelta(minutes=10 * k)}
+                for k in range(count)
+            ]
+for name, rows in (
+    ("stores", [{"store_id": store} for store in store_ids]),
+    ("switchback_log", log),
+    ("orders", raw_orders),
+):
+    warehouse.create_table(name, pl.DataFrame(rows).to_arrow(), database="analytics")
+
+ORDER_STEPS = """
+CREATE OR REPLACE VIEW analytics.order_steps AS
+SELECT o.store_id, s.cycle, s.period, 0 AS step, CAST(1 AS BIGINT) AS order_count
+FROM analytics.orders AS o
+JOIN analytics.switchback_log AS s
+  ON o.store_id = s.store_id
+ AND o.ordered_at >= TIMESTAMP '2026-03-02' + INTERVAL (2 * s.cycle + s.period) DAY
+ AND o.ordered_at < TIMESTAMP '2026-03-02' + INTERVAL (2 * s.cycle + s.period + 1) DAY
+"""
+warehouse.raw_sql(ORDER_STEPS)
+```
+
+A day with no orders has no row in this view. The next step decides what
+that absence means.
+
+### 2. Declare the design
+
+```python
+DEFINITIONS = """\
+dialect: duckdb
+fact_sources:
+  - name: orders
+    sql: SELECT * FROM analytics.orders
+    timestamp_column: ordered_at
+    entities: [store_id]
+    facts:
+      - {name: fee_switch, column: null}
+      - {name: order, column: order_count}
+exposures:
+  - {name: fee_switch, fact: fee_switch}
+metrics:
+  - {name: orders, type: mean, entity: store_id, fact: order, aggregation: sum}
+experiments:
+  - name: delivery_fee
+    exposure: fee_switch
+    unit: store_id
+    start: 2026-03-02
+    end: 2026-03-09
+    control_group: control
+    allocation: {control: 0.5, treatment: 0.5}
+    plan: {primary: orders}
+    design:
+      mechanism: switchback
+      assignment:
+        sequence: {scheme: independent_bernoulli_order, probability_ct: 0.5}
+        window: {washout_steps: 0, observation_steps: 1}
+      cycles: 4
+      roster: analytics.stores
+      schedule: analytics.switchback_log
+      observations: analytics.order_steps
+      columns: {unit: store_id, group: arm}
+      complete_event_metrics: [orders]
+"""
+```
+
+- `assignment` is the same order law and window as in the
+  [dataframe example](#choose-the-order-law), written as YAML.
+- `cycles` is the planned horizon. A store missing from `schedule` for
+  any cycle invalidates the study; it is not dropped.
+- `columns` names the unit, cycle, period, step and arm columns. Omitted
+  roles use the defaults `unit`, `cycle`, `period`, `step` and `group`.
+- `complete_event_metrics` says the order feed records every order, so a
+  step with no rows had zero orders. Leave a metric out of this list
+  when an absent row could also mean nothing was measured.
+
+### 3. Run and read the contrast
+
+Each run copies the roster, schedule and observations into warehouse
+TEMP tables once and computes every metric from that copy. The connection
+therefore needs TEMP privilege.
+
+```python
+def read_orders():
+    with TemporaryDirectory() as definitions:
+        Path(definitions, "delivery_fee.yaml").write_text(DEFINITIONS)
+        experiment, reader = from_definitions(
+            definitions, warehouse, experiment_name="delivery_fee"
+        )
+        with reader:
+            readout = run(experiment, reader).readout()
+    return readout.to_frame(backend="polars").row(0, named=True)
+
+
+orders = read_orders()
+print(
+    f"{orders['estimate']:+.2f} orders [{orders['lb']:.2f}, {orders['ub']:.2f}]; "
+    f"{orders['n_units']} stores, {orders['n_cycles']} store-cycles, dof {orders['dof']:.0f}"
+)
+```
+
+<!-- output -->
+```text
++2.67 orders [1.83, 3.51]; 6 stores, 24 store-cycles, dof 5
+```
+
+A treated day had about 2.7 more orders per store than a control day, with
+a 95% interval of 1.8 to 3.5. The 24 store-cycles were drawn independently,
+but the interval averages each store's cycles and uses the variation
+between the 6 stores: 5 degrees of freedom. More orders per day do not add
+independent draws; more stores or more cycles per store do.
+
+### No orders or no measurement?
+
+Suppose store `s3` sold nothing on 4 March (cycle 1, period 0). With
+`complete_event_metrics`, its absent rows count as zero orders:
+
+```python
+warehouse.raw_sql(
+    "DELETE FROM analytics.orders WHERE store_id = 's3' AND ordered_at::DATE = DATE '2026-03-04'"
+)
+orders = read_orders()
+print(f"{orders['estimate']:+.2f} orders [{orders['lb']:.2f}, {orders['ub']:.2f}]")
+```
+
+<!-- output -->
+```text
++1.46 orders [-1.72, 4.63]
+```
+
+That is right only if the store really had no orders. If the order feed
+failed that day instead, the same zero pulls the estimate down and widens
+the interval, and nothing in the data tells the two apart. Record a known
+gap as a row whose value is null. A recorded null is never counted as zero:
+the metric becomes unavailable and says why.
+
+```python
+warehouse.raw_sql(
+    "CREATE TABLE analytics.order_feed_gaps (store_id VARCHAR, cycle INTEGER, period INTEGER)"
+)
+warehouse.raw_sql("INSERT INTO analytics.order_feed_gaps VALUES ('s3', 1, 0)")
+warehouse.raw_sql(
+    ORDER_STEPS
+    + """
+UNION ALL
+SELECT store_id, cycle, period, 0 AS step, CAST(NULL AS BIGINT) AS order_count
+FROM analytics.order_feed_gaps
+"""
+)
+orders = read_orders()
+print(orders["estimate"], orders["failure_code"])
+print(orders["failure_context"])
+warehouse.disconnect()
+```
+
+<!-- output -->
+```text
+None source.frame.switchback.response_unobserved
+{"arm":"treatment","first_missing_key":["s3",1,0,0],"metric":"orders","missing_count":1,"reason":"unobserved_response"}
+```
+
+The context names the first unmeasured step (store, cycle, period, step)
+and how many retained steps are unmeasured.
+
+Without `complete_event_metrics`, every absent retained step is treated
+like this null: the metric is unavailable rather than silently zero. Other
+metrics in the same run keep their results. A missing row in `schedule`
+is different: it invalidates the whole study
+(`source.frame.switchback.assignment_unrecorded`).
+
+### Limits of the warehouse route
+
+- **No live reads.** `run(..., coherence="live")` refuses with
+  `source.switchback.capture_required`, as does a connection that cannot
+  create TEMP tables. Use a connection with TEMP privilege, or export a
+  consistent extract and use `from_switchback_frame`.
+- **Exact totals only.** A period total too large for the warehouse's
+  DECIMAL sum type refuses with `source.frame.switchback.numeric`;
+  `from_switchback_frame` computes it.
+- **Default interval only.** A `contrast_references` field in the design,
+  or a saved experiment carrying an envelope, refuses before any read with
+  `source.switchback.contrast_reference`. To use an
+  [envelope](#optional-finite-sample-references-and-research-laws), pass a
+  consistent extract to `from_switchback_frame(..., contrast_references=...)`.
+- **Unadjusted means, conversions and ratios.** Forecast adjustment,
+  clustering, sequential monitoring, winsorization, breakouts and an
+  explicit multiplicity policy refuse before any read. See the
+  [capability reference](../reference/capabilities-by-entry-point.md#switchback-contrast-by-method-dataframe-and-warehouse-definitions)
+  for each code.
+
 ## When it refuses
 
 - **No separate log?** Supply every unit × cycle × period × step with its
@@ -383,9 +631,11 @@ More transactions in each block don't create more independent draws.
 - **A separate log?** A missing assignment, conflicting arm or duplicate
   key invalidates the study. With a valid log, an unobserved retained
   response leaves only its metric unavailable (`unobserved_response`).
-  An absent event row can count as zero only with `missing="zero"` and that
-  metric in `complete_event_metrics`. A null in a recorded row, an absent
-  denominator or a missing forecast is never filled with zero.
+  On `from_switchback_frame`, an absent event row counts as zero only with
+  `missing="zero"` and that metric in `complete_event_metrics`; in warehouse
+  definitions, listing the metric in the design's `complete_event_metrics`
+  is enough. A null in a recorded row, an absent denominator or a missing
+  forecast is never filled with zero.
 - **No support at a position?** Fixed-count analysis requires each position
   to appear in both arms across the independent draws. Shared paired
   schedules need both CT and TC. More roster members cannot repair either:

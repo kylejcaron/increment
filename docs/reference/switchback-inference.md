@@ -36,9 +36,23 @@ even if it is in washout.
 Under a valid log, a missing discarded step is harmless. An unmeasured
 retained step makes its **metric** unavailable, not the whole study.
 For sparse event feeds, an absent event value or numerator counts as zero
-only when `MetricSpec(missing="zero", ...)` and `complete_event_metrics`
-name that same metric. A recorded null is unknown; denominators and forecasts
-are never supplied by this rule. There is no complete-case comparison.
+only when the metric is declared a complete event feed. On
+`from_switchback_frame`, `MetricSpec(missing="zero", ...)` and
+`complete_event_metrics` must name that same metric; in warehouse
+definitions, the design's `complete_event_metrics` alone does. A recorded
+null is unknown; denominators and forecasts are never supplied by this
+rule. There is no complete-case comparison.
+
+**Warehouse definitions.** A switchback `design` in experiment definitions
+names `roster`, `schedule` and `observations` relations in place of the
+roster, log and response table above; the
+[guide](../guides/switchback.md#analyze-a-switchback-from-warehouse-definitions)
+shows each. The same schedule validation applies. Cycle, period and step
+columns must have an integer type, and metric fact columns an integer,
+DECIMAL or (for a conversion) boolean type
+(`source.switchback.float_fact` for a floating-point type). Every run captures
+the three relations once in TEMP tables; live reads refuse with
+`source.switchback.capture_required`.
 
 **Separate forecast table.** For scalar mean CUPED, `pre_assignment_forecasts`
 needs exactly one row per unit × cycle × period, using the builder's key
@@ -318,13 +332,21 @@ Switchback construction failures expose these stable codes:
 - **`source.frame.switchback.assignment_unrecorded`:** a declared unit,
   cycle and period lacks a logged arm. Restore the assignment log, not
   an outcome row.
-- **`source.frame.switchback.event_coverage`:** `missing="zero"` and the
-  declaration of a complete event feed do not match.
+- **`source.frame.switchback.event_coverage`:** on `from_switchback_frame`,
+  `missing="zero"` and `complete_event_metrics` name different metrics; in
+  warehouse definitions, `complete_event_metrics` names a metric the
+  experiment does not request.
 - **`source.frame.switchback.response_unobserved`:** with a valid log, a
   required retained measurement is unavailable. The readout keeps the
   metric with its reason; requesting its pilot refuses.
 - **`source.frame.switchback.numeric`:** a metric, aggregate, inverse-probability
   contribution, or reduction is non-finite or overflows.
+
+- **`source.switchback.float_fact`:** warehouse switchback facts with a
+  floating-point type are refused to preserve exact period totals. Cast the
+  fact to a decimal or integer type in the observations relation, or use
+  `from_switchback_frame`.
+
 - **`source.frame.switchback.units`:** fewer than two units are present for the
   default unit-cycle t approximation or pilot variance. A declared variance
   envelope and a shared schedule permit a one-unit roster.

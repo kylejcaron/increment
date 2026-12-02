@@ -13,7 +13,14 @@ from inspect import getattr_static
 from typing import TYPE_CHECKING, Any, Literal, NoReturn, Protocol, TypeGuard, runtime_checkable
 
 from increment._evidence_types import ScalarBreakoutRows as ScalarBreakoutRows
-from increment.errors import CapabilityError, CodedError, RefusalSpec, refusals, refuse
+from increment.errors import (
+    CapabilityError,
+    CodedError,
+    InvalidRequestError,
+    RefusalSpec,
+    refusals,
+    refuse,
+)
 
 if TYPE_CHECKING:
     from increment._evidence_types import (
@@ -36,6 +43,19 @@ if TYPE_CHECKING:
         UnitRowsRequest,
     )
     from increment.kernel.experiment import SourceReference
+
+SWITCHBACK_CAPTURE_REQUIRED = RefusalSpec(
+    "source.switchback.capture_required",
+    InvalidRequestError,
+    template="Switchback analysis requires one captured warehouse read; {recovery}",
+)
+
+
+def refuse_switchback_live_read() -> NoReturn:
+    refuse(
+        SWITCHBACK_CAPTURE_REQUIRED,
+        recovery="obtain TEMP privilege or use from_switchback_frame on a consistent extract",
+    )
 
 
 def breakout_dimension_column(covariates: Sequence[str]) -> str:

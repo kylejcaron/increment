@@ -4,7 +4,14 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
 
-from increment._source_types import declared_day_axis_metric_objects_supported
+from increment._evidence_refusals import (
+    is_warehouse_switchback_capture,
+    require_default_switchback_references,
+)
+from increment._source_types import (
+    declared_day_axis_metric_objects_supported,
+    refuse_switchback_live_read,
+)
 from increment.errors import CodedError
 from increment.kernel.contracts import View, declared_breakouts
 from increment.kernel.experiment import Experiment, SourceReference
@@ -61,6 +68,9 @@ def _resolve_verified(
     exp: Experiment, reader: _ReaderExecution, *, ctx: object | None = None
 ) -> object:
     """Validate declarations and verify the resolved provider before use."""
+    require_default_switchback_references(
+        (source.capabilities for source in exp.source_refs), exp.analysis_context
+    )
     reader._validate_experiment(exp)
     provider = reader._resolve(exp.source_refs, ctx)
     failures = reader._verify(exp.source_refs, provider)
@@ -82,6 +92,65 @@ def _scope_compatibility(
     except CodedError as refusal:
         return (refusal,)
     return ()
+
+
+def _switchback_live_refusal(exp: Experiment) -> CodedError | None:
+    if exp.request_options.get("coherence", "captured") != "live" or not any(
+        source.capabilities is not None and is_warehouse_switchback_capture(source.capabilities)
+        for source in exp.source_refs
+    ):
+        return None
+
+    try:
+        refuse_switchback_live_read()
+    except CodedError as refusal:
+        return refusal
+    raise AssertionError("the switchback live refusal must raise")
+
+
+def _resolve_contrast(exp: Experiment, estimator_id: str) -> list[CodedError]:
+    from pydantic import TypeAdapter
+
+    from increment._analysis_config import select_metrics
+    from increment._runnability import contrast_request_refusals, typed_request_options
+    from increment.semantics.models import Metric
+
+    refusals: list[CodedError] = []
+
+    def append_unique(refusal: CodedError) -> None:
+        if not any(
+            prior.code == refusal.code and prior.context == refusal.context for prior in refusals
+        ):
+            refusals.append(refusal)
+
+    options = typed_request_options(exp.request_options)
+    declared_metrics = tuple(
+        TypeAdapter(Metric).validate_python(metric) for metric in exp.metrics.values()
+    )
+    try:
+        select_metrics(declared_metrics, options.get("metrics"), caller="run")
+    except CodedError as refusal:
+        append_unique(refusal)
+    for refusal in contrast_request_refusals(exp.request_options):
+        append_unique(refusal)
+    refusal = _switchback_live_refusal(exp)
+    if refusal is not None:
+        append_unique(refusal)
+    try:
+        require_default_switchback_references(
+            (source.capabilities for source in exp.source_refs), exp.analysis_context
+        )
+    except CodedError as reference_refusal:
+        append_unique(reference_refusal)
+    if estimator_id != "switchback.contrast":
+        append_unique(
+            CodedError(
+                "Switchback contrast readouts do not accept arm role overrides",
+                code="readout.contrast.override",
+                context={"argument": "decision_method"},
+            )
+        )
+    return refusals
 
 
 def resolve(estimator_id: str, exp: Experiment, metric: object) -> list[CodedError]:
@@ -128,31 +197,7 @@ def _resolve(
         return refusals
     estimator = estimator_refs().get(estimator_id)
     if exp.analysis_context.get("family") == "contrast":
-        from pydantic import TypeAdapter
-
-        from increment._analysis_config import select_metrics
-        from increment._runnability import contrast_request_refusals, typed_request_options
-        from increment.semantics.models import Metric
-
-        options = typed_request_options(exp.request_options)
-        declared_metrics = tuple(
-            TypeAdapter(Metric).validate_python(metric) for metric in exp.metrics.values()
-        )
-        try:
-            select_metrics(declared_metrics, options.get("metrics"), caller="run")
-        except CodedError as refusal:
-            append_unique(refusal)
-        for refusal in contrast_request_refusals(exp.request_options):
-            append_unique(refusal)
-        if estimator_id != "switchback.contrast":
-            append_unique(
-                CodedError(
-                    "Switchback contrast readouts do not accept arm role overrides",
-                    code="readout.contrast.override",
-                    context={"argument": "decision_method"},
-                )
-            )
-        return refusals
+        return _resolve_contrast(exp, estimator_id)
     # Recorded declarations are read as recorded; a corrupt one fails at the read.
     recorded: Mapping[str, Any] = exp.analysis_context
     readout_context_known = bool(recorded) and (

@@ -142,7 +142,7 @@ class SwitchbackObservationDesign(CodedModel, BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    units: tuple[str, ...]
+    units: tuple[str, ...] | None
     cycles: int = Field(ge=1, strict=True)
     complete_event_metrics: tuple[str, ...]
 

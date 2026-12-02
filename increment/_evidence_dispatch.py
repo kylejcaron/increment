@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, ClassVar, Literal, NoReturn
 
 from increment import readouts
 from increment._analysis_config import UNSET, _Unset
+from increment._evidence_refusals import is_warehouse_switchback_capture
 from increment._literals import ValueScale
 from increment._readout_request import ReadoutRequest
 from increment._unit_cycle import _refuse as _unit_refuse
@@ -206,6 +207,7 @@ class ContrastEvidenceOperation:
         source: ContrastSource,
         request: ContrastReadoutRequest,
         *,
+        coherence: Literal["captured", "live"] = "captured",
         execution_context: EvidenceExecutionContext | None = None,
     ) -> ContrastResults:
         handler = ContrastHandler()
@@ -223,6 +225,7 @@ class ContrastEvidenceOperation:
             validate_switchback_requests(source, stats_requests, execution_context)
             return handler.run(source, request, execution_context=execution_context)
 
+        route_coherence = coherence if is_warehouse_switchback_capture(source) else "captured"
         from uuid import uuid4
 
         from increment.kernel.context import EvidenceExecutionContext
@@ -235,6 +238,7 @@ class ContrastEvidenceOperation:
                 metrics=request.metrics,
             ),
             run_id=uuid4().hex,
+            coherence=route_coherence,
         )
         with owner.evidence_scope():
             return handler.run(source, request, execution_context=owner)

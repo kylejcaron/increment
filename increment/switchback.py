@@ -30,6 +30,31 @@ from increment._study import (
     allocation_defect,
     refuse_allocation_defect,
 )
+from increment._switchback_metric_admission import validate_switchback_metric_admission
+from increment._switchback_refusals import (
+    SWITCHBACK_ASSIGNMENT as _SWITCHBACK_ASSIGNMENT,
+)
+from increment._switchback_refusals import (
+    SWITCHBACK_COLUMNS as _SWITCHBACK_COLUMNS,
+)
+from increment._switchback_refusals import (
+    SWITCHBACK_DOMAIN as _SWITCHBACK_DOMAIN,
+)
+from increment._switchback_refusals import (
+    SWITCHBACK_METRIC as _SWITCHBACK_METRIC,
+)
+from increment._switchback_refusals import (
+    SWITCHBACK_MISSINGNESS as _SWITCHBACK_MISSINGNESS,
+)
+from increment._switchback_refusals import (
+    SWITCHBACK_NUMERIC as _SWITCHBACK_NUMERIC,
+)
+from increment._switchback_refusals import (
+    SWITCHBACK_SCHEDULE as _SWITCHBACK_SCHEDULE,
+)
+from increment._switchback_refusals import (
+    SWITCHBACK_UNITS as _SWITCHBACK_UNITS,
+)
 from increment._unit_cycle import (
     _fixed_count_moments,
     unit_cycle_admission_outcome,
@@ -40,8 +65,6 @@ from increment._unit_cycle import (
 )
 from increment.decision import ContrastContext, compile_contrast_procedures
 from increment.errors import (
-    CapabilityError,
-    InvalidRequestError,
     RefusalSpec,
     refuse,
 )
@@ -67,7 +90,7 @@ from increment.power.switchback_profiles import (
     SwitchbackConversionBaseline,
     SwitchbackTrajectoryBaseline,
 )
-from increment.semantics.assignment import FixedCountOrder, SwitchbackAssignment
+from increment.semantics.assignment import FixedCountOrder, SwitchbackAssignment, SwitchbackWindow
 from increment.semantics.design import Randomized
 from increment.semantics.unit_cycle import (
     UnitCycleReference,
@@ -87,53 +110,8 @@ if TYPE_CHECKING:
     from increment._metric_specs import MetricsArg, MetricSpec
     from increment._source_types import EvidenceCapabilities
     from increment.power.switchback import SwitchbackBaseline
+    from increment.semantics.assignment import AssignmentSequence
     from increment.semantics.models import AnalysisPlan, Metric
-
-
-def _render_message(*, message: str, **_: object) -> str:
-    return message
-
-
-_SWITCHBACK_ASSIGNMENT = RefusalSpec(
-    "source.frame.switchback.assignment",
-    InvalidRequestError,
-    _render_message,
-)
-_SWITCHBACK_METRIC = RefusalSpec(
-    "source.frame.switchback.metric",
-    CapabilityError,
-    _render_message,
-)
-_SWITCHBACK_COLUMNS = RefusalSpec(
-    "source.frame.switchback.columns",
-    InvalidRequestError,
-    _render_message,
-)
-_SWITCHBACK_DOMAIN = RefusalSpec(
-    "source.frame.switchback.domain",
-    InvalidRequestError,
-    _render_message,
-)
-_SWITCHBACK_SCHEDULE = RefusalSpec(
-    "source.frame.switchback.schedule",
-    InvalidRequestError,
-    _render_message,
-)
-_SWITCHBACK_MISSINGNESS = RefusalSpec(
-    "source.frame.switchback.missingness",
-    InvalidRequestError,
-    _render_message,
-)
-_SWITCHBACK_NUMERIC = RefusalSpec(
-    "source.frame.switchback.numeric",
-    InvalidRequestError,
-    _render_message,
-)
-_SWITCHBACK_UNITS = RefusalSpec(
-    "source.frame.switchback.units",
-    InvalidRequestError,
-    _render_message,
-)
 
 
 def _reject(
@@ -674,16 +652,7 @@ def _exact_branch_sums(
 
 @dataclass(frozen=True, slots=True)
 class _RetainedBlocks:
-    """Retained observation rows in unit-cycle-period block order.
-
-    ``units`` lists the distinct unit labels in frame-engine sort order; blocks
-    follow that order, then ascending cycle, then period, and every block holds
-    ``rows`` retained steps in their original frame order because the schedule
-    was validated complete. ``values`` carries each metric's retained scalars in
-    that block order: a numeric array for float and integer columns, otherwise
-    the raw Python scalars. ``numeric`` names the metrics whose source column is
-    already numeric and therefore needs no scalar coercion.
-    """
+    """Retained observation rows in unit-cycle-period block order."""
 
     units: tuple[object, ...]
     cycles: Sequence[int]
@@ -691,13 +660,62 @@ class _RetainedBlocks:
     rows: int
     values: dict[str, np.ndarray | list[Any]]
     raw_columns: dict[str, np.ndarray | list[Any]]
-    numeric: frozenset[str]
 
-    def key(self, block: int) -> tuple[object, int, int]:
-        """The unit, cycle and period of one block, for refusal context."""
-        index, rest = divmod(block, len(self.cycles) * self.periods_per_cycle)
-        offset, period = divmod(rest, self.periods_per_cycle)
-        return self.units[index], int(self.cycles[offset]), period
+
+@dataclass(frozen=True, slots=True)
+class RetainedPeriodSummaries:
+    """Schedule-keyed exact retained totals at the estimator boundary."""
+
+    units: tuple[object, ...]
+    cycles: Sequence[int]
+    periods_per_cycle: int
+    keys: tuple[tuple[object, int, int], ...]
+    arms: tuple[str, ...]
+    control_group: str
+    treatment_group: str
+    values: dict[str, np.ndarray | list[Any]]
+    window: SwitchbackWindow
+
+
+def _summarize_retained_periods(
+    blocks: _RetainedBlocks,
+    reduced: Mapping[str, list[bool]],
+    *,
+    specs: Sequence[MetricSpec],
+    schedule: SwitchbackSchedule,
+    control: str,
+    treatment: str,
+    window: SwitchbackWindow,
+) -> RetainedPeriodSummaries:
+    """Convert validated frame blocks into exact, keyed retained-period summaries."""
+    position = {unit: index for index, unit in enumerate(schedule.units)}
+    schedule_rows = schedule.treated[[position[unit] for unit in blocks.units]]
+    keys = tuple(
+        (unit, int(cycle), period)
+        for unit in blocks.units
+        for cycle in blocks.cycles
+        for period in range(blocks.periods_per_cycle)
+    )
+    arms = tuple(
+        treatment if bool(is_treated) else control for is_treated in schedule_rows.reshape(-1)
+    )
+    values: dict[str, np.ndarray | list[Any]] = {}
+    for spec in specs:
+        if spec.type == "conversion":
+            values[spec.name] = np.asarray(reduced[spec.name], dtype=np.int64)
+        else:
+            values[spec.name] = _exact_period_totals(blocks.values[spec.name], blocks.rows)
+    return RetainedPeriodSummaries(
+        units=blocks.units,
+        cycles=blocks.cycles,
+        periods_per_cycle=blocks.periods_per_cycle,
+        keys=keys,
+        arms=arms,
+        control_group=control,
+        treatment_group=treatment,
+        values=values,
+        window=window,
+    )
 
 
 def _retained_blocks(
@@ -754,67 +772,26 @@ def _retained_blocks(
         rows=rows,
         values={spec.name: extracted[spec.y_column] for spec in specs},
         raw_columns=extracted,
-        numeric=frozenset(spec.name for spec in specs if schema[spec.y_column].is_numeric()),
     )
 
 
 def _reduce_blocks(
     blocks: _RetainedBlocks,
     specs: Sequence[MetricSpec],
-    reject: Callable[..., NoReturn],
-) -> dict[str, list[float | bool]]:
-    """Collapse each retained block to one value per metric, in block order."""
-    rows = blocks.rows
-    reduced: dict[str, list[float | bool]] = {}
+) -> dict[str, list[bool]]:
+    """Collapse each retained conversion block to whether it had an event."""
+    reduced: dict[str, list[bool]] = {}
     for spec in specs:
         observations = blocks.values[spec.name]
         if isinstance(observations, np.ndarray):
-            table = np.reshape(observations, (-1, rows))
-            if spec.type == "conversion":
-                reduced[spec.name] = table.astype(bool).any(axis=1).tolist()
-                continue
-            groups: list[list[Any]] = table.tolist()
+            reduced[spec.name] = (
+                np.reshape(observations, (-1, blocks.rows)).astype(bool).any(axis=1).tolist()
+            )
         else:
-            groups = [
-                list(observations[start : start + rows])
-                for start in range(0, len(observations), rows)
+            reduced[spec.name] = [
+                any(bool(value) for value in observations[start : start + blocks.rows])
+                for start in range(0, len(observations), blocks.rows)
             ]
-            if spec.type == "conversion":
-                reduced[spec.name] = [any(bool(value) for value in group) for group in groups]
-                continue
-            if spec.name not in blocks.numeric:
-                groups = [[float(value) for value in group] for group in groups]
-        try:
-            totals: list[float] | None = list(map(math.fsum, groups))
-        except OverflowError:
-            totals = None
-        if totals is None or not all(map(math.isfinite, totals)):
-            # Walk the blocks in order so the refusal names the first offender.
-            for block, group in enumerate(groups):
-                try:
-                    total = math.fsum(group)
-                except OverflowError:
-                    unit_value, cycle_value, period_value = blocks.key(block)
-                    reject(
-                        message=f"metric {spec.name!r}: aggregated switchback outcome overflowed",
-                        metric=spec.name,
-                        unit=unit_value,
-                        cycle=cycle_value,
-                        period=period_value,
-                        reason="aggregated_outcome_overflow",
-                    )
-                if not math.isfinite(total):
-                    unit_value, cycle_value, period_value = blocks.key(block)
-                    reject(
-                        message=f"metric {spec.name!r}: aggregated switchback outcome is not finite",
-                        metric=spec.name,
-                        unit=unit_value,
-                        cycle=cycle_value,
-                        period=period_value,
-                        reason="aggregated_outcome_nonfinite",
-                    )
-        assert totals is not None
-        reduced[spec.name] = list(totals)
     return reduced
 
 
@@ -954,44 +931,132 @@ def _validated_unit_cycle_references(
                 _unit_refuse(
                     "unit_cycle.reference_mismatch", reason="additive_conversion_unsupported"
                 )
-    if assignment.sequence.independence_unit == "unit_cycle":
-        for spec in specs:
-            if spec.name not in copied and spec.type != "ratio" and spec.decision_method is None:
-                copied[spec.name] = UnitCycleTApproximation()
+    defaults = default_unit_cycle_references(specs, assignment.sequence)
+    for name, reference in defaults.items():
+        copied.setdefault(name, reference)
     return copied
 
 
-def _aligned_orders(schedule: SwitchbackSchedule, units: Sequence[object]) -> np.ndarray:
-    """Realized orders re-indexed to the retained blocks' unit order."""
-    position = {value: index for index, value in enumerate(schedule.units)}
-    return schedule.control_first[[position[value] for value in units]]
+def default_unit_cycle_references(
+    metrics: Sequence[Metric | MetricSpec], sequence: AssignmentSequence
+) -> Mapping[str, UnitCycleReference]:
+    """Return the default t-approximation for eligible unit-cycle metrics."""
+    if sequence.independence_unit != "unit_cycle":
+        return {}
+    return {
+        metric.name: UnitCycleTApproximation()
+        for metric in metrics
+        if metric.type != "ratio" and getattr(metric, "decision_method", None) is None
+    }
 
 
-def _build_stats(  # noqa: PLR0913
-    blocks: _RetainedBlocks,
-    reduced: Mapping[str, list[float | bool]],
+def reduce_switchback_period_summaries(
+    specs: Sequence[MetricSpec],
+    sequence: Any,
+    assignment: SwitchbackAssignment,
+    summaries: RetainedPeriodSummaries,
+    keys: tuple[str, str, str],
+    metadata: dict[str, Any],
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Dispatch retained period summaries through the shared switchback reducers."""
+    if not specs:
+        return {}, {}
+    if all(spec.type == "ratio" for spec in specs):
+        treated = (np.asarray(summaries.arms) == summaries.treatment_group).reshape(
+            len(summaries.units), len(summaries.cycles), summaries.periods_per_cycle
+        )
+        columns = dict.fromkeys(
+            column
+            for spec in specs
+            for column in (spec.y_column, spec.denominator)
+            if column is not None
+        )
+        stats = reduce_joint_metrics(
+            specs,
+            assignment=assignment,
+            totals={column: np.asarray(summaries.values[column]) for column in columns},
+            treated=treated,
+            forecast_columns={},
+            forecast_frame=None,
+            keys=keys,
+            units=summaries.units,
+            cycles=summaries.cycles,
+            metadata=metadata,
+            reject=_reject_metric,
+        )
+        return stats, {}
+    if isinstance(sequence, FixedCountOrder):
+        return _fixed_count_stats(assignment, specs, summaries), {}
+    if sequence.independence_unit == "shared_block":
+        return _build_shared_stats(
+            summaries,
+            specs=specs,
+            probability_ct=sequence.probability_ct,
+            randomization_law=sequence.scheme,
+            independence_grain=sequence.independence_unit,
+            reject_numeric=_reject_numeric,
+        )
+    return _build_stats(
+        summaries,
+        specs=specs,
+        probability_ct=sequence.probability_ct,
+        randomization_law=sequence.scheme,
+        independence_grain=sequence.independence_unit,
+        reject_numeric=_reject_numeric,
+        reject_units=_reject_units,
+    )
+
+
+def _finite_period_total(
+    summaries: RetainedPeriodSummaries,
+    metric: str,
+    block: int,
+    reject_numeric: Callable[..., NoReturn],
+) -> float:
+    value = summaries.values[metric][block]
+    try:
+        total = float(value)
+    except OverflowError:
+        unit, cycle, period = summaries.keys[block]
+        reject_numeric(
+            message=f"metric {metric!r}: aggregated switchback outcome overflowed",
+            metric=metric,
+            unit=unit,
+            cycle=cycle,
+            period=period,
+            reason="aggregated_outcome_overflow",
+        )
+    if not math.isfinite(total):
+        unit, cycle, period = summaries.keys[block]
+        reject_numeric(
+            message=f"metric {metric!r}: aggregated switchback outcome is not finite",
+            metric=metric,
+            unit=unit,
+            cycle=cycle,
+            period=period,
+            reason="aggregated_outcome_nonfinite",
+        )
+    return total
+
+
+def _build_stats(
+    summaries: RetainedPeriodSummaries,
     *,
     specs: Sequence[MetricSpec],
-    control: str,
-    treatment: str,
     probability_ct: float,
     randomization_law: Literal["independent_bernoulli_order", "shared_schedule"],
     independence_grain: IndependenceGrain,
-    carryover_order: int,
-    observation_steps: int,
-    washout_steps: int,
-    cycles: Sequence[int],
-    schedule: SwitchbackSchedule,
     reject_numeric: Callable[..., NoReturn],
     reject_units: Callable[..., NoReturn],
 ) -> tuple[dict[str, ContrastStats], dict[str, _PlanningMoments | None]]:
-    n_units, n_cycles = len(blocks.units), len(cycles)
-    ct = _aligned_orders(schedule, blocks.units)
-    order = _unit_order(blocks.units, reject_units)
-    tokens = [str(value) for value in blocks.units]
+    n_units, n_cycles = len(summaries.units), len(summaries.cycles)
+    treated = (np.asarray(summaries.arms) == summaries.treatment_group).reshape(
+        n_units, n_cycles, summaries.periods_per_cycle
+    )
+    ct = ~treated[:, :, 0]
+    order = _unit_order(summaries.units, reject_units)
+    tokens = [str(value) for value in summaries.units]
     planning: dict[str, _PlanningMoments | None] = {}
-
-    # The realized order is a property of the schedule, not of any one metric.
     control_slope = 1.0 / (2.0 * probability_ct)
     treatment_slope = 1.0 / (2.0 * (1.0 - probability_ct))
     slope_terms = np.where(ct, control_slope, treatment_slope).tolist()
@@ -1002,24 +1067,27 @@ def _build_stats(  # noqa: PLR0913
         except (OverflowError, ValueError):
             reject_numeric(
                 message="unit-cycle slope cannot be represented",
-                unit=blocks.units[index],
+                unit=summaries.units[index],
                 reason="unit_slope_nonfinite",
             )
         if not math.isfinite(slope) or slope <= 0:
             reject_numeric(
                 message="unit-cycle slope cannot be represented",
-                unit=blocks.units[index],
+                unit=summaries.units[index],
                 reason="unit_slope_nonfinite",
             )
         slopes[tokens[index]] = slope
     ct_counts_by_unit = {tokens[index]: int(ct[index].sum()) for index in order}
-
     p = Fraction(probability_ct)
     w_ct, w_tc = 1 / (2 * p), 1 / (2 * (1 - p))
     stats: dict[str, ContrastStats] = {}
     for spec in specs:
-        block_totals = reduced[spec.name]
-        totals = np.asarray(block_totals, dtype=float).reshape(n_units, n_cycles, 2)
+        exact_values = summaries.values[spec.name]
+        approximate = [
+            _finite_period_total(summaries, spec.name, block, reject_numeric)
+            for block in range(len(summaries.keys))
+        ]
+        totals = np.asarray(approximate).reshape(n_units, n_cycles, summaries.periods_per_cycle)
         contributions, _ = _unit_cycle_contribution(
             totals[..., 0], totals[..., 1], ct, probability_ct
         )
@@ -1029,27 +1097,26 @@ def _build_stats(  # noqa: PLR0913
             reject_numeric(
                 message=f"metric {spec.name!r}: inverse-probability contribution is not finite",
                 metric=spec.name,
-                unit=blocks.units[index],
-                cycle=cycles[int(np.argmin(finite[index]))],
+                unit=summaries.units[index],
+                cycle=summaries.cycles[int(np.argmin(finite[index]))],
                 reason="inverse_probability_nonfinite",
             )
-        if spec.type == "conversion":
-            exact_values: np.ndarray | Sequence[Any] = np.asarray(block_totals, dtype=np.int64)
-            exact_rows = 1
-        else:
-            exact_values = blocks.values[spec.name]
-            exact_rows = blocks.rows
-        ct_sums, tc_sums = _exact_branch_sums(exact_values, ct, exact_rows)
+        branch_values = (
+            list(exact_values)
+            if isinstance(exact_values, np.ndarray) and exact_values.dtype.kind == "O"
+            else exact_values
+        )
+        ct_sums, tc_sums = _exact_branch_sums(branch_values, ct, rows=1)
         deltas: dict[str, float] = {}
         exact_deltas: dict[str, tuple[int, int]] = {}
         cycles_by_unit: dict[str, int] = {}
         for index in order:
             token = tokens[index]
             try:
-                # Round the exact weighted contrast once, after cancellation.
                 exact_average = _weighted_exact_average(
                     ct_sums[index], tc_sums[index], w_ct, w_tc, n_cycles
                 )
+                # Round once, after exact cancellation of the weighted terms.
                 cycle_average = float(exact_average)
             except OverflowError:
                 reject_numeric(
@@ -1057,30 +1124,30 @@ def _build_stats(  # noqa: PLR0913
                         f"metric {spec.name!r}: cycle contributions overflowed during aggregation"
                     ),
                     metric=spec.name,
-                    unit=blocks.units[index],
+                    unit=summaries.units[index],
                     reason="cycle_contribution_overflow",
                 )
             deltas[token] = cycle_average
             exact_deltas[token] = (exact_average.numerator, exact_average.denominator)
             cycles_by_unit[token] = n_cycles
-
+        window = summaries.window
         partition = ContrastPartition(
             metric=spec.name,
             aggregation="any" if spec.type == "conversion" else "sum",
             probability_ct=probability_ct,
             randomization_law=randomization_law,
             independence_grain=independence_grain,
-            carryover_order=carryover_order,
-            observation_steps=observation_steps,
-            retained_steps=observation_steps - carryover_order,
-            control_group=control,
-            treatment_group=treatment,
+            carryover_order=window.carryover_order,
+            observation_steps=window.observation_steps,
+            retained_steps=window.observation_steps - window.carryover_order,
+            control_group=summaries.control_group,
+            treatment_group=summaries.treatment_group,
             unit_deltas=deltas,
             exact_unit_deltas=exact_deltas,
             cycles_by_unit=cycles_by_unit,
             unit_slopes=slopes,
             ct_counts_by_unit=ct_counts_by_unit,
-            washout_steps=washout_steps,
+            washout_steps=window.washout_steps,
         )
         try:
             stats[spec.name] = reduce_contrast_partitions([partition])
@@ -1130,40 +1197,26 @@ def _validate_shared_block_orders(
     return control_first[0]
 
 
-# Shared blocks reduce their complete roster before independent-block inference.
-def _build_shared_stats(  # noqa: PLR0913
-    blocks: _RetainedBlocks,
-    reduced: Mapping[str, list[float | bool]],
+def _build_shared_stats(
+    summaries: RetainedPeriodSummaries,
     *,
     specs: Sequence[MetricSpec],
-    control: str,
-    treatment: str,
     probability_ct: float,
     randomization_law: Literal["independent_bernoulli_order", "shared_schedule"],
     independence_grain: IndependenceGrain,
-    carryover_order: int,
-    observation_steps: int,
-    washout_steps: int,
-    cycles: Sequence[int],
-    block_control_first: np.ndarray,
     reject_numeric: Callable[..., NoReturn],
 ) -> tuple[dict[str, ContrastStats], dict[str, _PlanningMoments | None]]:
-    """Average the fixed, complete unit roster before the shared HT reduction.
-
-    Each block's ``X_b`` is the roster-mean-unit retained-window additive
-    treatment effect: ``Z_b * D_CT / (2p) + (1 - Z_b) * D_TC / (2 * (1 - p))``,
-    with ``D_CT = M2 - M1`` and ``D_TC = M1 - M2``. Cloning the roster
-    changes neither ``X_b`` nor the number of independent blocks.
-
-    Signed period levels are accumulated together before roster/IPW scaling;
-    exact accumulation handles otherwise avoidable intermediate overflow.
-    """
-    n_units, n_cycles = len(blocks.units), len(cycles)
-    roster = sorted(range(n_units), key=lambda index: str(blocks.units[index]))
-    block_ct = block_control_first.tolist()
+    """Reduce shared-order HT block contrasts: x_b = mean_i[(Y_t - Y_c) / (2 P(order_b))]."""
+    n_units, n_cycles = len(summaries.units), len(summaries.cycles)
+    treated = (np.asarray(summaries.arms) == summaries.treatment_group).reshape(
+        n_units, n_cycles, summaries.periods_per_cycle
+    )
+    block_ct = (~treated[0, :, 0]).tolist()
+    roster = sorted(range(n_units), key=lambda index: str(summaries.units[index]))
+    cycles = summaries.cycles
     slopes = {
-        str(current_cycle): 1.0 / (2.0 * (probability_ct if is_ct else 1.0 - probability_ct))
-        for current_cycle, is_ct in zip(cycles, block_ct, strict=True)
+        str(cycle): 1.0 / (2.0 * (probability_ct if is_ct else 1.0 - probability_ct))
+        for cycle, is_ct in zip(cycles, block_ct, strict=True)
     }
     stats: dict[str, ContrastStats] = {}
     planning: dict[str, _PlanningMoments | None] = {}
@@ -1172,15 +1225,11 @@ def _build_shared_stats(  # noqa: PLR0913
         2 * exact_probability if is_ct else -2 * (1 - exact_probability) for is_ct in block_ct
     ]
     for spec in specs:
-        block_totals = reduced[spec.name]
-        observations: np.ndarray | Sequence[Any]
-        rows: int
-        if spec.type == "conversion":
-            observations = np.asarray(block_totals, dtype=np.int64)
-            rows = 1
-        else:
-            observations = blocks.values[spec.name]
-            rows = blocks.rows
+        observations = summaries.values[spec.name]
+        if not (isinstance(observations, np.ndarray) and observations.dtype.kind in "fiu"):
+            for block in range(len(summaries.keys)):
+                _finite_period_total(summaries, spec.name, block, reject_numeric)
+        rows = 1
         exact_block_totals = (
             _exact_shared_block_sums(observations, n_units=n_units, n_cycles=n_cycles, rows=rows)
             if isinstance(observations, np.ndarray) and observations.dtype.kind in "fiu"
@@ -1221,24 +1270,23 @@ def _build_shared_stats(  # noqa: PLR0913
             token = str(current_cycle)
             block_deltas[token] = x_b
             block_sizes[token] = n_units
-
+        window = summaries.window
         partition = ContrastPartition(
             metric=spec.name,
             aggregation="any" if spec.type == "conversion" else "sum",
             probability_ct=probability_ct,
             randomization_law=randomization_law,
             independence_grain=independence_grain,
-            carryover_order=carryover_order,
-            observation_steps=observation_steps,
-            retained_steps=observation_steps - carryover_order,
-            control_group=control,
-            treatment_group=treatment,
-            washout_steps=washout_steps,
+            carryover_order=window.carryover_order,
+            observation_steps=window.observation_steps,
+            retained_steps=window.observation_steps - window.carryover_order,
+            control_group=summaries.control_group,
+            treatment_group=summaries.treatment_group,
+            washout_steps=window.washout_steps,
             unit_deltas=block_deltas,
             cycles_by_unit=block_sizes,
             ct_counts_by_unit={
-                str(current_cycle): int(is_ct)
-                for current_cycle, is_ct in zip(cycles, block_ct, strict=True)
+                str(cycle): int(is_ct) for cycle, is_ct in zip(cycles, block_ct, strict=True)
             },
         )
         try:
@@ -1356,11 +1404,10 @@ def _admit_paired_schedule(
     *,
     is_shared: bool,
     p_ct: float,
-) -> tuple[int, int, np.ndarray | None]:
+) -> tuple[int, int]:
     ct_cycles, tc_cycles = schedule.ct_cycles, schedule.tc_cycles
 
     n_blocks: int | None = None
-    block_orders: np.ndarray | None = None
     if is_shared:
         block_orders = _validate_shared_block_orders(
             schedule,
@@ -1429,7 +1476,7 @@ def _admit_paired_schedule(
                 else "shared_schedule_missing_cycle_order"
             ),
         )
-    return ct_cycles, tc_cycles, block_orders
+    return ct_cycles, tc_cycles
 
 
 def _admit_fixed_count(treated: np.ndarray, *, shared: bool) -> None:
@@ -1454,6 +1501,60 @@ def _admit_fixed_count(treated: np.ndarray, *, shared: bool) -> None:
         )
 
 
+def admit_switchback_assignment(
+    schedule: Any,
+    assignment: SwitchbackAssignment,
+    cycles: Sequence[int],
+    control: str,
+    treatment: str,
+) -> SwitchbackAssignmentDiagnostic:
+    """Admit a realized schedule and construct its shared assignment diagnostic."""
+    sequence = assignment.sequence
+    shared = sequence.independence_unit == "shared_block"
+    ct_cycles: int | None = None
+    tc_cycles: int | None = None
+    if isinstance(sequence, FixedCountOrder):
+        _admit_fixed_count(schedule.treated, shared=shared)
+    else:
+        ct_cycles, tc_cycles = _admit_paired_schedule(
+            schedule,
+            cycles,
+            control,
+            treatment,
+            is_shared=shared,
+            p_ct=sequence.probability_ct,
+        )
+    units = schedule.units
+    window = assignment.window
+    scheduled_periods = len(units) * len(cycles) * assignment.periods_per_cycle
+    return SwitchbackAssignmentDiagnostic(
+        probability_ct=None if isinstance(sequence, FixedCountOrder) else sequence.probability_ct,
+        periods_per_cycle=assignment.periods_per_cycle
+        if isinstance(sequence, FixedCountOrder)
+        else None,
+        treated_periods=sequence.treated_periods if isinstance(sequence, FixedCountOrder) else None,
+        treatment_probability=assignment.exposure[1]
+        if isinstance(sequence, FixedCountOrder)
+        else None,
+        randomization_law=sequence.scheme,
+        independence_grain=sequence.independence_unit,
+        schedule_complete=True,
+        n_units=len(units),
+        n_cycles=len(units) * len(cycles),
+        ct_cycles=ct_cycles,
+        tc_cycles=tc_cycles,
+        n_blocks=len(cycles) if shared else None,
+        washout_steps=window.washout_steps,
+        observation_steps=window.observation_steps,
+        retained_steps=window.observation_steps - window.carryover_order,
+        washout_rows=scheduled_periods * window.washout_steps,
+        observation_rows=scheduled_periods * window.observation_steps,
+        retained_rows=scheduled_periods * (window.observation_steps - window.carryover_order),
+        carryover_order=window.carryover_order,
+        integrity_failures=(),
+    )
+
+
 def _exact_period_totals(values: np.ndarray | list[Any], rows: int) -> np.ndarray:
     """Keep neighboring period totals distinct before arm subtraction and pilot fitting."""
     if isinstance(values, np.ndarray) and values.dtype.kind in "fiu":
@@ -1474,7 +1575,7 @@ def _exact_period_totals(values: np.ndarray | list[Any], rows: int) -> np.ndarra
 
 def _pilot_profiles(
     blocks: _RetainedBlocks,
-    reduced: Mapping[str, list[float | bool]],
+    summaries: RetainedPeriodSummaries,
     schedule: SwitchbackSchedule,
     specs: Sequence[MetricSpec],
     *,
@@ -1484,7 +1585,7 @@ def _pilot_profiles(
     if not selected:
         return {}, None
     # Frame engines may sort labels differently; both arrays follow the Python-sorted roster.
-    order = _unit_order(blocks.units, _reject_units)
+    order = _unit_order(summaries.units, _reject_units)
     draw_order = _unit_order(schedule.units, _reject_units)
     shape = schedule.treated.shape
 
@@ -1499,11 +1600,7 @@ def _pilot_profiles(
 
     observed = {}
     for spec in selected:
-        totals = (
-            np.asarray(reduced[spec.name])
-            if spec.type == "conversion"
-            else _exact_period_totals(blocks.values[spec.name], blocks.rows)
-        )
+        totals = np.asarray(summaries.values[spec.name])
         observed[spec.name] = align(
             totals.reshape(shape), order, borrowed=totals is blocks.values[spec.name]
         )
@@ -1513,14 +1610,14 @@ def _pilot_profiles(
 def _fixed_count_stats(
     assignment: SwitchbackAssignment,
     specs: Sequence[MetricSpec],
-    profiles: Mapping[str, np.ndarray],
-    treated: np.ndarray,
-    control: str,
-    treatment: str,
+    summaries: RetainedPeriodSummaries,
 ) -> dict[str, ContrastStats]:
     sequence = assignment.sequence
     assert isinstance(sequence, FixedCountOrder)
-    units, cycles, k = treated.shape
+    order = _unit_order(summaries.units, _reject_units)
+    units, cycles, k = len(order), len(summaries.cycles), summaries.periods_per_cycle
+    treated = np.asarray(summaries.arms) == summaries.treatment_group
+    treated = treated.reshape(len(summaries.units), cycles, k)[order]
     m = sequence.treated_periods
     shared = sequence.independence_unit == "shared_block"
     n = cycles if shared else units
@@ -1528,17 +1625,16 @@ def _fixed_count_stats(
     replicate = np.arange(n)[None, :, None] if shared else np.arange(n)[:, None, None]
     groups = (2 * replicate + treated).ravel()
     signs = np.broadcast_to(np.int64(1), groups.shape)
-    window = assignment.window
+    window = summaries.window
     stats = {}
     for spec in specs:
-        values = profiles[spec.name].ravel()
-        # Each replicate is the equally weighted average of treated means minus
-        # control means. Sum before scaling to preserve cancellation at large offsets.
+        # Exact period totals may exceed binary64 when the centered contrast cancels them.
+        values = np.asarray(summaries.values[spec.name]).reshape(len(summaries.units), cycles, k)
+        values = values[order].ravel()
         if values.dtype.kind == "O":
-            # Period totals can exceed the exact integer range of a double.
             sums = [Fraction(0)] * (2 * n)
             for group, value in zip(groups, values, strict=True):
-                sums[group] += value
+                sums[group] += Fraction(value)
         else:
             sums = _exact_group_sums(values, signs, groups, 2 * n)
         try:
@@ -1564,8 +1660,8 @@ def _fixed_count_stats(
             observation_steps=window.observation_steps,
             carryover_order=window.carryover_order,
             retained_steps=window.observation_steps - window.carryover_order,
-            control_group=control,
-            treatment_group=treatment,
+            control_group=summaries.control_group,
+            treatment_group=summaries.treatment_group,
             n_units=units,
             n_cycles=units * cycles,
             n_blocks=cycles if shared else None,
@@ -1584,110 +1680,13 @@ def _validate_metric_declarations(
     schedule: SwitchbackObservationSchedule | None,
     pre_assignment_forecasts: IntoDataFrame | None,
 ) -> dict[str, str]:
-    unsupported = [spec.name for spec in specs if spec.type not in ("mean", "conversion", "ratio")]
-    if unsupported:
-        _reject_metric(
-            message=(
-                "switchback metrics must be a mean, a conversion or a ratio; "
-                f"unsupported metrics: {unsupported!r}"
-            ),
-            metrics=unsupported,
-            reason="unsupported_metric_type",
-        )
-    if schedule is not None:
-        schedule.validate_metrics(specs)
-    if plan is not None and any(
-        getattr(entry, "covariates", ()) or getattr(entry, "wants_cuped_multicovariate", False)
-        for entry in (*plan.primaries, *(plan.secondaries or ()), *plan.guardrails)
-        if not isinstance(entry, str)
-    ):
-        _reject_metric(
-            message=(
-                "switchback plans cannot use cuped_multicovariate or per-metric covariates; "
-                "use from_unit_summary, from_unit_panel, definitions, or a covariate "
-                "artifact for independent-unit randomized inference"
-            ),
-            field="covariates",
-            reason="cuped_linear_construction_unsupported",
-        )
-    forecasts: dict[str, str] = {}
-    for spec in specs:
-        if spec.winsorization is not None:
-            _reject_metric(
-                message=(
-                    f"switchback metric {spec.name!r} declares winsorization, "
-                    "which switchback aggregation does not apply"
-                ),
-                metric=spec.name,
-                field="winsorization",
-                reason="ignored_metric_option",
-            )
-        if spec.missing != "error" and not (schedule is not None and spec.missing == "zero"):
-            _reject_metric(
-                message=(
-                    f"switchback metric {spec.name!r} declares missing={spec.missing!r}, "
-                    "which switchback aggregation does not apply"
-                ),
-                metric=spec.name,
-                field="missing",
-                policy=spec.missing,
-                reason="ignored_metric_option",
-            )
-        if any(
-            method.variance_reduction == "cuped_multicovariate"
-            for method in (
-                (() if spec.decision_method is None else (spec.decision_method,))
-                + spec.sensitivity_methods
-            )
-        ):
-            _reject_metric(
-                message=(
-                    f"switchback metric {spec.name!r} cannot use cuped_multicovariate; "
-                    "use from_unit_summary, from_unit_panel, definitions, or a covariate "
-                    "artifact for independent-unit randomized inference"
-                ),
-                metric=spec.name,
-                field="covariates",
-                reason="cuped_linear_construction_unsupported",
-            )
-        column = forecast_column(spec, _reject_metric)
-        if column is not None:
-            forecasts[spec.name] = column
-        unsupported_method = spec.decision_method is not None and column is None
-        if unsupported_method or spec.sensitivity_methods:
-            offending_field = "decision_method" if unsupported_method else "sensitivity_methods"
-            _reject_metric(
-                message=(
-                    f"switchback metric {spec.name!r} declares {offending_field}, "
-                    "which switchback procedures do not apply"
-                ),
-                metric=spec.name,
-                field=offending_field,
-                reason="ignored_metric_option",
-            )
-        if spec.prior is not None:
-            _reject_metric(
-                message=(
-                    f"switchback metric {spec.name!r} declares prior, which "
-                    "switchback procedures do not apply"
-                ),
-                metric=spec.name,
-                field="prior",
-                reason="ignored_metric_option",
-            )
-    if pre_assignment_forecasts is not None and not forecasts:
-        _reject_metric(
-            message="A forecast frame requires a mean with Method.cuped(covariates='column').",
-            field="pre_assignment_forecasts",
-            reason="unused_forecasts",
-        )
-    if any(spec.window_days is not None for spec in specs):
-        _reject_metric(
-            message="switchback metrics do not support window_days",
-            field="window_days",
-            reason="unsupported_metric_option",
-        )
-    return forecasts
+    return validate_switchback_metric_admission(
+        specs,
+        plan,
+        schedule=schedule,
+        pre_assignment_forecasts=pre_assignment_forecasts,
+        forecast_column=forecast_column,
+    )
 
 
 def from_switchback_panel(  # noqa: PLR0913, PLR0915
@@ -1875,16 +1874,7 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
         reject_schedule=_reject_schedule,
     )
 
-    n_blocks = len(cycles) if is_shared else None
-    ct_cycles: int | None = None
-    tc_cycles: int | None = None
-    block_orders = None
-    if isinstance(sequence, FixedCountOrder):
-        _admit_fixed_count(realized.treated, shared=is_shared)
-    else:
-        ct_cycles, tc_cycles, block_orders = _admit_paired_schedule(
-            realized, cycles, control, treatment, is_shared=is_shared, p_ct=sequence.probability_ct
-        )
+    diagnostics = admit_switchback_assignment(realized, assignment, cycles, control, treatment)
 
     for name, reference in references.items():
         if isinstance(reference, UnitCycleVarianceEnvelope):
@@ -1908,87 +1898,46 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
     )
     reduced = _reduce_blocks(
         blocks,
-        [spec for spec in ordinary if spec.type == "conversion"]
-        if isinstance(sequence, FixedCountOrder)
-        else ordinary,
-        _reject_numeric,
+        [spec for spec in ordinary if spec.type == "conversion"],
     )
-    profiles, treated = _pilot_profiles(
-        blocks, reduced, realized, ordinary, fixed_count=isinstance(sequence, FixedCountOrder)
-    )
-    if not ordinary:
-        scalar_stats: dict[str, ContrastStats] = {}
-        planning: dict[str, _PlanningMoments | None] = {}
-    elif sequence.scheme == "fixed_count":
-        assert treated is not None
-        scalar_stats = _fixed_count_stats(
-            assignment, ordinary, profiles, treated, control, treatment
-        )
-        planning = {}
-    elif sequence.scheme == "shared_schedule":
-        assert block_orders is not None
-        scalar_stats, planning = _build_shared_stats(
+    summaries = (
+        _summarize_retained_periods(
             blocks,
             reduced,
             specs=ordinary,
+            schedule=realized,
             control=control,
             treatment=treatment,
-            probability_ct=sequence.probability_ct,
-            randomization_law=sequence.scheme,
-            independence_grain=sequence.independence_unit,
-            carryover_order=window.carryover_order,
-            observation_steps=window.observation_steps,
-            washout_steps=window.washout_steps,
-            cycles=cycles,
-            block_control_first=block_orders,
-            reject_numeric=_reject_numeric,
+            window=window,
+        )
+        if ordinary
+        else None
+    )
+    profiles, treated = (
+        _pilot_profiles(
+            blocks,
+            summaries,
+            realized,
+            ordinary,
+            fixed_count=isinstance(sequence, FixedCountOrder),
+        )
+        if summaries is not None
+        else ({}, None)
+    )
+    if ordinary:
+        assert summaries is not None
+        scalar_stats, planning = reduce_switchback_period_summaries(
+            ordinary,
+            sequence,
+            assignment,
+            summaries,
+            (unit, cycle, period),
+            {},
         )
     else:
-        scalar_stats, planning = _build_stats(
-            blocks,
-            reduced,
-            specs=ordinary,
-            control=control,
-            treatment=treatment,
-            probability_ct=sequence.probability_ct,
-            randomization_law=sequence.scheme,
-            independence_grain=sequence.independence_unit,
-            carryover_order=window.carryover_order,
-            observation_steps=window.observation_steps,
-            washout_steps=window.washout_steps,
-            cycles=cycles,
-            schedule=realized,
-            reject_numeric=_reject_numeric,
-            reject_units=_reject_units,
-        )
+        scalar_stats: dict[str, ContrastStats] = {}
+        planning: dict[str, _PlanningMoments | None] = {}
 
-    scheduled_periods = len(units) * len(cycles) * assignment.periods_per_cycle
-    diagnostics = SwitchbackAssignmentDiagnostic(
-        probability_ct=None if isinstance(sequence, FixedCountOrder) else sequence.probability_ct,
-        periods_per_cycle=assignment.periods_per_cycle
-        if isinstance(sequence, FixedCountOrder)
-        else None,
-        treated_periods=sequence.treated_periods if isinstance(sequence, FixedCountOrder) else None,
-        treatment_probability=assignment.exposure[1]
-        if isinstance(sequence, FixedCountOrder)
-        else None,
-        randomization_law=assignment.sequence.scheme,
-        independence_grain=assignment.sequence.independence_unit,
-        schedule_complete=True,
-        n_units=len(units),
-        n_cycles=len(units) * len(cycles),
-        ct_cycles=ct_cycles,
-        tc_cycles=tc_cycles,
-        n_blocks=n_blocks,
-        washout_steps=window.washout_steps,
-        observation_steps=window.observation_steps,
-        retained_steps=window.observation_steps - window.carryover_order,
-        washout_rows=scheduled_periods * window.washout_steps,
-        observation_rows=scheduled_periods * window.observation_steps,
-        retained_rows=scheduled_periods * (window.observation_steps - window.carryover_order),
-        carryover_order=window.carryover_order,
-        integrity_failures=(),
-    )
     stats: dict[str, ContrastEvidenceStats] = dict(scalar_stats)
     if joint or missing:
         metadata = diagnostics.model_dump(
