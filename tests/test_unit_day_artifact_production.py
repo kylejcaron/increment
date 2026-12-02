@@ -23,6 +23,7 @@ from increment.query.artifact_contract import (
     ArtifactContractError,
 )
 from increment.query.artifact_digest import (
+    ArtifactDigestError,
     canonical_json,
     context_sha256,
     extension_definition_sha256,
@@ -1242,7 +1243,7 @@ def test_publication_handle_isolation_and_abort_has_no_manifest() -> None:
                             "experiment_id": "string",
                             "unit_id": "string",
                             "group_id": "string",
-                            "first_exposure_ts": "timestamp",
+                            "first_exposure_ts": "timestamp('UTC')",
                             "first_exposure_date": "date",
                         }
                     )
@@ -1258,7 +1259,7 @@ def test_publication_handle_isolation_and_abort_has_no_manifest() -> None:
                             "experiment_id": "string",
                             "unit_id": "string",
                             "group_id": "string",
-                            "first_exposure_ts": "timestamp",
+                            "first_exposure_ts": "timestamp('UTC')",
                             "first_exposure_date": "date",
                         }
                     )
@@ -1631,6 +1632,19 @@ def test_create_table_failure_with_failed_drop_still_reports_the_locator(monkeyp
     assert _publication_relation_names(con) == {failed[0]}
 
 
+def test_writer_refuses_a_relation_with_non_canonical_column_types() -> None:
+    """A relation whose physical types differ from the artifact schema never persists."""
+    con = ibis.duckdb.connect()
+    store = WarehouseArtifactStore(con, schema_name="artifact")
+    integer_unit = {**_BASE_ROWS["exposures"], "unit_id": 1}
+    with pytest.raises(ArtifactDigestError) as raised:
+        with store.begin_publication(expected_context=_context()) as publication:
+            publication.write_relation("exposures", ibis.memtable([integer_unit]))
+    assert raised.value.code == "artifact.digest.type"
+    assert store.visible_manifests == ()
+    assert _publication_relation_names(con) == set()
+
+
 def _ambiguous_insert_with_failed_tombstone(monkeypatch, con: Any, store: Any):
     """Leave a never-published pair whose manifest row can still commit later."""
     real_insert = con.insert
@@ -1831,7 +1845,13 @@ def test_manifest_publication_is_refused_over_a_relation_whose_write_and_cleanup
 
     def write_failing_extension(publication: Any) -> None:
         with pytest.raises(RuntimeError, match="extension digest failed"):
-            publication.write_relation("breakout_dimension", ibis.memtable([{"unit_id": "u1"}]))
+            row = {
+                "experiment_id": "demo",
+                "unit_id": "u1",
+                "value_is_missing": False,
+                "dimension_value": "first",
+            }
+            publication.write_relation("breakout_dimension", ibis.memtable([row]))
 
     with pytest.raises(ArtifactContractError) as raised:
         _publish(store, before_manifest=write_failing_extension)

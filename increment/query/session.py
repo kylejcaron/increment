@@ -1074,6 +1074,7 @@ class WarehouseArtifactStore:
                 database=cast("Any", self._create_database),
                 overwrite=False,
             )
+            _validate_artifact_schema(persisted, role)
             digest = self._digest_table_for_write(persisted, role)
         except BaseException:
             try:
