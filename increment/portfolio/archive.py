@@ -6,10 +6,10 @@ import hashlib
 import json
 import os
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated, Self, cast
+from typing import Annotated, Literal, Self, cast
 
 from pydantic import (
     AfterValidator,
@@ -36,6 +36,7 @@ from increment.kernel.ports import RunRecord
 from increment.portfolio.corpus import _RUN, TrialEvidence, TrialRegistration
 from increment.portfolio.joint import _REPLAY, JointCapture
 from increment.store import ResultsStore, RunHandle
+from increment.synthesis import Member, Replication, ReplicationSet, capture
 
 _VERSION = 1
 
@@ -425,7 +426,7 @@ class ExperimentArchive:
             refuse(_RUN, experiment_id=experiment_id, reason=reason)
         payload = None if paired is None else paired.to_payload()
         joint = None if payload is None else JointCapture.replay(payload, run=handle)
-        registration = self._registration(experiment_id, entry.program, reopened.manifest_hash)
+        registration = self._registration(experiment_id, reopened.manifest_hash)
         TrialEvidence.capture(registration, reopened, joint=joint)
         if payload is not None:
             self._write_paired(payload, reopened.manifest_hash)
@@ -470,24 +471,178 @@ class ExperimentArchive:
             dict(entry) | {"run": None, "removed_runs": (*entry.removed_runs, removed)}
         )
 
-    def _registration(
-        self, experiment_id: str, program: str, expected_manifest: str | None
-    ) -> TrialRegistration:
-        entry, declared = self._entries[experiment_id], self._programs[program]
+    def replication_set(  # noqa: PLR0913
+        self,
+        program: str,
+        *,
+        metric: str,
+        experiments: Sequence[str] | None = None,
+        model: Literal["common", "exchangeable"],
+        scale: Literal["difference", "log_ratio"],
+        selection: Literal["outcome_independent", "outcome_selected", "unknown"],
+        inclusion_rule: str | None = None,
+        dependence: Literal["independent", "dependent", "unknown"] = "independent",
+        independence_basis: str | None = None,
+        model_rationale: str | None = None,
+        setting_effects: Literal["approximately_normal", "unspecified"] = "unspecified",
+        setting_effects_rationale: str | None = None,
+        new_setting_independent_draw: bool = False,
+    ) -> ReplicationSet:
+        """Build the ``ReplicationSet`` that ``synthesize`` takes, one member per experiment.
+
+        Members are the program's experiments, or the listed ones, and stay the same as
+        runs are added or removed. ``target_settings`` is the program's population; the
+        other arguments are your judgments, passed to ``ReplicationSet`` as given.
+        """
+        declared, entries = self._select(program, experiments)
+        return ReplicationSet(
+            members=self._members(program, entries, metric),
+            model=model,
+            scale=scale,
+            target_settings=declared.population,
+            inclusion_rule=inclusion_rule,
+            selection=selection,
+            dependence=dependence,
+            independence_basis=independence_basis,
+            model_rationale=model_rationale,
+            setting_effects=setting_effects,
+            setting_effects_rationale=setting_effects_rationale,
+            new_setting_independent_draw=new_setting_independent_draw,
+        )
+
+    def records(self, store: ResultsStore, replications: ReplicationSet) -> tuple[Replication, ...]:
+        """Read each member's recorded run from ``store``, for ``synthesize``.
+
+        ``replications`` must be a set this archive builds. An experiment without a run is
+        missing with reason ``run_not_added``, whose context names the latest removed run's
+        ``removed_at`` and ``note``. Paired summaries are not read.
+        """
+        members = replications.members
+        programs: set[str] = set()
+        for member in members:
+            entry = self._entries.get(member.experiment_id)
+            if entry is None:
+                refuse(
+                    _MISSING,
+                    kind="experiment",
+                    name=member.experiment_id,
+                    action="register it first",
+                )
+            programs.add(entry.program)
+        if not programs:
+            return ()
+        if len(programs) > 1:
+            names = ", ".join(repr(name) for name in sorted(programs))
+            refuse(_SET_MISMATCH, reason=f"its experiments belong to the programs {names}")
+        program = programs.pop()
+        _, entries = self._select(program, [member.experiment_id for member in members])
+        for member, built in zip(
+            members, self._members(program, entries, members[0].metric), strict=True
+        ):
+            if member != built:
+                reason = f"member {member.experiment_id!r} differs from its registration"
+                refuse(_SET_MISMATCH, reason=reason)
+        return tuple(self._record(store, member, replications.scale) for member in members)
+
+    def _record(
+        self, store: ResultsStore, member: Member, scale: Literal["difference", "log_ratio"]
+    ) -> Replication:
+        entry = self._entries[member.experiment_id]
+        if entry.run is None:
+            context: dict[str, object] = {}
+            if entry.removed_runs:
+                # Removed runs are sorted by removal time, so the last was removed latest.
+                latest = entry.removed_runs[-1].model_dump(mode="json")
+                context = {"removed_at": latest["removed_at"], "note": latest["note"]}
+            reason = {"code": "run_not_added", "context": context}
+            return Replication(member=member, scale=scale, status="missing", reason=reason)
+        handle, _ = self._open_checked(store, member.experiment_id, paired=False)
+        return capture(member, handle.envelope(), scale=scale)
+
+    def _select(
+        self, program: str, experiments: Sequence[str] | None
+    ) -> tuple[_Program, tuple[tuple[str, _Entry], ...]]:
+        """Return a program and its experiments, or the listed ones, refusing any it lacks."""
+        declared = self._programs.get(program)
+        if declared is None:
+            refuse(_MISSING, kind="program", name=program, action="add it with add_program first")
+        if experiments is None:
+            owned = (item for item in self._entries.items() if item[1].program == program)
+            return declared, tuple(sorted(owned, key=lambda item: item[0]))
+        selected = []
+        for experiment_id in experiments:
+            entry = self._entries.get(experiment_id)
+            if entry is None or entry.program != program:
+                refuse(
+                    _MISSING,
+                    kind=f"experiment in program {program!r} named",
+                    name=experiment_id,
+                    action="register it in that program, or leave it out of experiments=",
+                )
+            selected.append((experiment_id, entry))
+        return declared, tuple(selected)
+
+    def _members(
+        self, program: str, entries: Sequence[tuple[str, _Entry]], metric: str
+    ) -> tuple[Member, ...]:
+        declared = self._programs[program]
+        measure = declared.metrics.get(metric)
+        if measure is None:
+            refuse(
+                _MISSING,
+                kind=f"metric in program {program!r} named",
+                name=metric,
+                action="declare it with add_program(..., replace=True), adding it to metrics",
+            )
+        members = []
+        for experiment_id, entry in entries:
+            control, treatment = _arms(declared, entry)
+            members.append(
+                Member(
+                    experiment_id=experiment_id,
+                    metric=metric,
+                    treatment=treatment,
+                    control=control,
+                    setting=entry.setting,
+                    independence_group=entry.independence_group,
+                    protocol_id=entry.protocol_id,
+                    intervention=declared.intervention,
+                    comparator=declared.comparator,
+                    metric_definition=measure.definition,
+                    metric_unit=measure.unit,
+                    observation_window=declared.observation_window,
+                    randomization_unit=declared.randomization_unit,
+                    fixed_terminal=declared.one_fixed_look,
+                    independent_units=declared.independent_units,
+                    untransformed=measure.untransformed,
+                    finite_variance=measure.finite_variance,
+                    positive_ratio_scale=measure.positive_ratio_scale,
+                    planned_n_control=entry.planned_control,
+                    planned_n_treat=entry.planned_treatment,
+                    enrollment_start=entry.enrollment_start,
+                    intervention_class=declared.intervention_class,
+                )
+            )
+        return tuple(members)
+
+    def _registration(self, experiment_id: str, expected_manifest: str | None) -> TrialRegistration:
+        entry = self._entries[experiment_id]
+        declared = self._programs[entry.program]
+        control, treatment = _arms(declared, entry)
         return TrialRegistration(
             experiment_id=experiment_id,
-            definition_version=program,
+            definition_version=entry.program,
             expected_manifest=expected_manifest,
             intervention_class=declared.intervention_class,
             population=declared.population,
             observation_window=declared.observation_window,
             independence_group=entry.independence_group,
-            control=declared.control if entry.control is None else entry.control,
-            treatment=declared.treatment if entry.treatment is None else entry.treatment,
+            control=control,
+            treatment=treatment,
         )
 
     def _open_checked(
-        self, store: ResultsStore, experiment_id: str, program: str, *, paired: bool
+        self, store: ResultsStore, experiment_id: str, *, paired: bool
     ) -> tuple[RunHandle, TrialEvidence]:
         """Open an experiment's recorded run and check it as ``TrialEvidence.capture`` does.
 
@@ -527,7 +682,7 @@ class ExperimentArchive:
                 refuse(_REPLAY, reason=f"the paired summary {path} cannot be read as JSON")
             # replay refuses a payload that is not a paired summary object.
             joint = JointCapture.replay(cast("Mapping[str, object]", payload), run=handle)
-        registration = self._registration(experiment_id, program, row.manifest_hash)
+        registration = self._registration(experiment_id, row.manifest_hash)
         return handle, TrialEvidence.capture(registration, handle.run, joint=joint)
 
     def _paired_path(self, manifest_hash: str) -> Path:
@@ -560,6 +715,13 @@ class ExperimentArchive:
         ).encode("utf-8")
         _write_atomic(self._path, payload)
         self._digest = _digest(payload)
+
+
+def _arms(program: _Program, entry: _Entry) -> tuple[str, str]:
+    """Return an experiment's control and treatment; each defaults to its program's."""
+    control = program.control if entry.control is None else entry.control
+    treatment = program.treatment if entry.treatment is None else entry.treatment
+    return control, treatment
 
 
 def _only_adds_metrics(current: _Program, proposed: _Program) -> bool:

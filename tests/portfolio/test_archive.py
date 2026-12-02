@@ -1,4 +1,4 @@
-"""The experiment archive file: programs, registrations, runs and saving."""
+"""The experiment archive file: programs, registrations, runs, saving and synthesis."""
 
 import copy
 import json
@@ -7,15 +7,30 @@ import shutil
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
+from typing import Any
 
 import polars as pl
 import pytest
 
 from increment import MetricSpec, Randomized, from_frame, run
 from increment.errors import CodedError, InvalidRequestError
-from increment.portfolio import JointCapture, JointProtocol, capture_joint
-from increment.portfolio.archive import ArchivedMetric, ExperimentArchive
+from increment.portfolio import (
+    ArchivedMetric,
+    ExperimentArchive,
+    JointCapture,
+    JointProtocol,
+    capture_joint,
+)
+from increment.results import AnalysisEnvelope
 from increment.store import ParquetResultsStore, Run
+from increment.synthesis import (
+    Member,
+    Replication,
+    ReplicationSet,
+    SynthesisResult,
+    capture,
+    synthesize,
+)
 
 FIXTURE = Path(__file__).parents[1] / "fixtures" / "experiment_archive_v1.json"
 MARKETS = ("east", "north", "south", "west")
@@ -384,12 +399,12 @@ METRICS = ("revenue", "latency", "sessions")
 EFFECTS = ((0.6, -0.2, 0.1), (-0.4, 0.5, 0.3), (0.5, 0.4, -0.3), (-0.3, -0.5, -0.2))
 
 
-def _market(eid, effect):
+def _market(eid, effect, control="current", treatment="new"):
     revenue, latency, sessions = effect
     units = pl.DataFrame(
         {
             "unit": [f"{eid}/{i}" for i in range(400)],
-            "arm": ["current"] * 200 + ["new"] * 200,
+            "arm": [control] * 200 + [treatment] * 200,
             "revenue": [10.0 + i % 4 + (revenue if i >= 200 else 0) for i in range(400)],
             "latency": [60.0 + i % 5 + (latency if i >= 200 else 0) for i in range(400)],
             "sessions": [2.0 + i % 2 + (sessions if i >= 200 else 0) for i in range(400)],
@@ -403,8 +418,8 @@ def _market(eid, effect):
         experiment_id=eid,
         metrics=[MetricSpec(name=name) for name in METRICS],
         design=Randomized(
-            control_group="current",
-            allocation={"current": 1, "new": 1},
+            control_group=control,
+            allocation={control: 1, treatment: 1},
             allocation_scheme="independent",
         ),
     )
@@ -416,7 +431,7 @@ def _key(saved_run):
 
 @pytest.fixture(scope="module")
 def market_template(tmp_path_factory):
-    """Four markets saved with paired summaries, plus an unpaired re-run of east; never written."""
+    """Four paired markets, an unpaired re-run of east and of west with other arms; never written."""
     root = tmp_path_factory.mktemp("markets")
     store = ParquetResultsStore(root / "runs")
     keys = {}
@@ -429,6 +444,9 @@ def market_template(tmp_path_factory):
     experiment, reader = _market("east", EFFECTS[0])
     with reader:
         keys["east-rerun"] = _key(run(experiment, reader, results_store=store).run)
+    experiment, reader = _market("west", EFFECTS[3], control="legacy", treatment="fast")
+    with reader:
+        keys["west-arms"] = _key(run(experiment, reader, results_store=store).run)
     (root / "keys.json").write_text(json.dumps(keys))
     return root
 
@@ -639,3 +657,233 @@ def test_adding_a_metric_keeps_recorded_runs(saved):
     saved_file = json.loads((saved.root / "archive.json").read_text())
     assert "latency" in saved_file["programs"]["checkout-v1"]["metrics"]
     assert saved_file["experiments"] == recorded
+
+
+JUDGMENTS: dict[str, Any] = {
+    "model": "exchangeable",
+    "scale": "difference",
+    "selection": "outcome_independent",
+}
+NOTES: dict[str, Any] = {
+    "inclusion_rule": "all four registered markets",
+    "dependence": "independent",
+    "independence_basis": "disjoint assigned accounts and controls",
+    "model_rationale": "the size of the checkout effect can vary across markets",
+}
+LATENCY = ArchivedMetric("seven-day mean page latency v1", "ms", untransformed=True)
+
+
+def _member(eid, **changes):
+    """The reuse guide's roster member, with the program's intervention class."""
+    fields: dict[str, Any] = {
+        "experiment_id": eid,
+        "metric": "revenue",
+        "control": "current",
+        "treatment": "new",
+        "setting": eid,
+        "independence_group": eid,
+        "protocol_id": f"registry/{eid}/v1",
+        "intervention": "new checkout",
+        "comparator": "current checkout",
+        "metric_definition": "seven-day revenue per assigned account v1",
+        "metric_unit": "USD",
+        "observation_window": "first seven days after assignment",
+        "randomization_unit": "account",
+        "fixed_terminal": True,
+        "independent_units": True,
+        "untransformed": True,
+        "finite_variance": True,
+        "positive_ratio_scale": True,
+        "planned_n_control": 200,
+        "planned_n_treat": 200,
+        "intervention_class": "checkout",
+    }
+    return Member(**(fields | changes))
+
+
+def _roster(members=None, **notes):
+    return ReplicationSet(
+        members=tuple(_member(eid) for eid in MARKETS) if members is None else members,
+        target_settings="eligible checkout accounts",
+        **JUDGMENTS,
+        **(NOTES | notes),
+    )
+
+
+def _captured(member, saved_run):
+    return capture(
+        member, AnalysisEnvelope(saved_run.cells, saved_run.metadata), scale="difference"
+    )
+
+
+def _expected(saved, roster):
+    return tuple(_captured(member, saved.runs[member.experiment_id]) for member in roster.members)
+
+
+def _with_runs(saved, markets=MARKETS):
+    archive = _archive(saved)
+    for eid in markets:
+        archive.add_run(saved.store, saved.runs[eid], paired=saved.paired[eid])
+    return archive
+
+
+def _replication_set(archive, **changes):
+    arguments = {"metric": "revenue"} | JUDGMENTS | NOTES | changes
+    return archive.replication_set("checkout-v1", **arguments)
+
+
+@pytest.mark.integration
+def test_archive_replication_set_and_records_equal_the_hand_built_ones(saved):
+    archive = _with_runs(saved)
+    replications = _replication_set(archive)
+    assert replications == _roster()
+    records = archive.records(saved.store, replications)
+    assert records == _expected(saved, _roster())
+    assert synthesize(replications, records).mean.point == pytest.approx(0.1, abs=1e-10)
+
+
+@pytest.mark.integration
+def test_pooled_estimate_is_withheld_with_one_market_without_a_run(saved):
+    archive = _with_runs(saved, MARKETS[:3])
+    replications = _replication_set(archive)
+    records = archive.records(saved.store, replications)
+    west = Replication.missing(_member("west"), scale="difference", reason="run_not_added")
+    assert records == (*_expected(saved, _roster(_roster().members[:3])), west)
+    assert synthesize(replications, records).mean.point is None
+
+    three = _replication_set(archive, experiments=MARKETS[:3], inclusion_rule="markets with runs")
+    pooled = synthesize(three, archive.records(saved.store, three))
+    assert pooled.mean.point == pytest.approx((0.6 - 0.4 + 0.5) / 3, abs=1e-10)
+
+
+@pytest.mark.integration
+def test_removed_run_note_survives_synthesis(saved):
+    archive = _with_runs(saved)
+    plus_two = timezone(timedelta(hours=2))
+    archive.remove_run(
+        "west", at=datetime(2026, 2, 3, 2, tzinfo=plus_two), note="arms were swapped"
+    )
+    archive.add_run(saved.store, saved.runs["west"], paired=saved.paired["west"])
+    archive.remove_run("west", at=datetime(2026, 2, 1, tzinfo=UTC), note="window misconfigured")
+    replications = _replication_set(archive)
+    records = archive.records(saved.store, replications)
+
+    west = records[-1]
+    assert west.model_dump(mode="json")["reason"] == {
+        "code": "run_not_added",
+        "context": {"removed_at": "2026-02-03T00:00:00Z", "note": "arms were swapped"},
+    }
+    assert Replication.from_json(west.to_json()) == west
+    result = synthesize(replications, records)
+    assert SynthesisResult.from_json(result.to_json()) == result
+
+
+@pytest.mark.integration
+def test_set_from_registration_works_after_runs_are_added(saved):
+    archive = _archive(saved)
+    before = _replication_set(archive)
+    for eid in MARKETS:
+        archive.add_run(saved.store, saved.runs[eid], paired=saved.paired[eid])
+    assert _replication_set(archive) == before
+    assert archive.records(saved.store, before) == _expected(saved, before)
+    archive.remove_run("east", at=datetime(2026, 2, 1, tzinfo=UTC), note="window misconfigured")
+    assert _replication_set(archive) == before
+
+
+@pytest.mark.integration
+def test_set_survives_adding_a_metric(saved):
+    archive = _with_runs(saved)
+    before = _replication_set(archive)
+    _add_program(archive, metrics={"revenue": REVENUE, "latency": LATENCY}, replace=True)
+    assert _replication_set(archive) == before
+    assert archive.records(saved.store, before) == _expected(saved, before)
+
+    latency = _replication_set(archive, metric="latency")
+    assert latency.members == tuple(
+        _member(
+            eid,
+            metric="latency",
+            metric_definition="seven-day mean page latency v1",
+            metric_unit="ms",
+            finite_variance=None,
+            positive_ratio_scale=None,
+        )
+        for eid in MARKETS
+    )
+
+
+def test_records_refuse_a_set_the_archive_did_not_build(tmp_path):
+    archive = ExperimentArchive.create(tmp_path / "archive.json")
+    _add_program(archive)
+    _add_program(archive, "checkout-v2")
+    for eid in MARKETS:
+        _register(archive, eid)
+    _register(archive, "central", program="checkout-v2")
+    store = ParquetResultsStore(tmp_path / "runs")
+    members = _roster().members
+    assert archive.records(store, _roster()) == tuple(
+        Replication.missing(member, scale="difference", reason="run_not_added")
+        for member in members
+    )
+
+    refused_sets = (
+        ((_member("east", setting="east coast"), *members[1:]), "replication_set_mismatch"),
+        ((_member("central"), *members), "replication_set_mismatch"),
+        ((_member("nowhere"), *members), "missing_entry"),
+        (tuple(_member(m.experiment_id, metric="latency") for m in members), "missing_entry"),
+    )
+    for edited, code in refused_sets:
+        with pytest.raises(CodedError) as excinfo:
+            archive.records(store, _roster(edited))
+        assert _code(excinfo) == f"portfolio.archive.{code}"
+
+    refused_requests = (
+        lambda: archive.replication_set("checkout-v3", metric="revenue", **JUDGMENTS),
+        lambda: _replication_set(archive, experiments=("east", "nowhere")),
+        lambda: _replication_set(archive, experiments=("east", "central")),
+        lambda: _replication_set(archive, metric="latency"),
+    )
+    for request in refused_requests:
+        with pytest.raises(CodedError) as excinfo:
+            request()
+        assert _code(excinfo) == "portfolio.archive.missing_entry"
+
+
+@pytest.mark.integration
+def test_records_refuse_a_run_that_differs_from_the_recorded_manifest(saved):
+    archive = _with_runs(saved)
+    archive.save()
+    path = saved.root / "archive.json"
+    data = json.loads(path.read_text())
+    data["experiments"]["east"]["run"]["manifest_hash"] = saved.runs["north"].manifest_hash
+    path.write_text(_canonical(data))
+    rewritten = ExperimentArchive.open(path)
+    with pytest.raises(CodedError) as excinfo:
+        rewritten.records(saved.store, _replication_set(rewritten))
+    assert _code(excinfo) == "portfolio.corpus.run_mismatch"
+
+    shutil.rmtree(saved.root / "runs")
+    with pytest.raises(CodedError) as excinfo:
+        archive.records(saved.store, _replication_set(archive))
+    assert _code(excinfo) == "store.run.not_found"
+
+
+@pytest.mark.integration
+def test_synthesis_needs_no_paired_summaries(saved):
+    archive = _with_runs(saved)
+    shutil.rmtree(saved.root / "paired")
+    replications = _replication_set(archive)
+    assert archive.records(saved.store, replications) == _expected(saved, replications)
+
+
+@pytest.mark.integration
+def test_overridden_arms_reach_member_and_registration(saved):
+    """West's run is saved without paired evidence, the format released versions write."""
+    archive = _with_runs(saved, MARKETS[:3])
+    _register(archive, "west", control="legacy", treatment="fast", replace=True)
+    archive.add_run(saved.store, saved.runs["west-arms"])
+    replications = _replication_set(archive)
+    west = _member("west", control="legacy", treatment="fast")
+    assert replications.members[-1] == west
+    records = archive.records(saved.store, replications)
+    assert records[-1] == _captured(west, saved.runs["west-arms"])

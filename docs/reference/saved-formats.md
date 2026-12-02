@@ -56,6 +56,43 @@ run store. Keep the original run references separately and accept corpora
 only from sources you trust. The same two-unit export restriction applies
 to paired covariance in the corpus.
 
+## Experiment archive
+
+**Writes**: `ExperimentArchive.save()` writes `archive.json` with `schema_version` 1.
+
+**Oldest readable**: version 1.
+
+**Support window**: `ExperimentArchive.open()` reads every version from 1 to the
+current one; fields a later version adds read as unset in an earlier file.
+Another version, an unknown or duplicate key, an experiment naming a program not
+in the file, or a manifest hash that is not `sha256:` and 64 hex digits refuses
+with `portfolio.archive.unsupported_schema`. `save()` writes the current version.
+
+The file is JSON indented by two spaces, with sorted keys and a trailing
+newline, so each experiment sits on its own lines and a merge conflict is
+line-level. `programs` is keyed by program name and `experiments` by experiment
+ID. Times are UTC. An experiment's `run` is `null` or holds `analysis_spec_hash`,
+`run_id`, `manifest_hash` and `pinned_at` (when the run was recorded in the
+archive). `removed_runs` lists each removed run with its `removed_at` and `note`,
+sorted by `removed_at`, then `run_id`. `open()` accepts any key or list order;
+`save()` sorts them again.
+
+An experiment without a run is a missing replication with reason
+`run_not_added`. When the experiment has removed runs, the reason's context
+holds the latest one's `removed_at` and `note`.
+
+The archive has one writer at a time. `save()` refuses with
+`portfolio.archive.changed_on_disk` when the file changed after it was opened,
+and leaves the file as it was; teams share the file through version control.
+
+`archive.json` holds declarations and run references, not outcomes, so it can
+be committed. Paired summaries are written to `paired_dir` (`paired/` beside
+the file unless given; the path is not saved), each named `<hex>.json` after
+the hex digits of its run's manifest hash. They hold per-arm outcome summaries,
+and `paired_dir` keeps the only copy of each: the store keeps only its digest.
+Keep `paired_dir` under the same access controls and backups as the outcomes,
+outside version control.
+
 ## Result cells
 
 Applies to `ResultCell` and `AnalysisEnvelope`, including cells in a saved run.
