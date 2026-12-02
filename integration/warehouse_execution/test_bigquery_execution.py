@@ -21,9 +21,14 @@ from integration.warehouse_execution._suite import (
     run_materialized_cache_correction_probe,
     run_ratio_metric_probe,
     run_summary_sql_probe,
+    run_whole_window_comparison_probe,
 )
 
 pytestmark = pytest.mark.warehouse_bigquery
+
+
+def test_whole_window_comparisons(bigquery_con):
+    run_whole_window_comparison_probe(bigquery_con, dialect="bigquery")
 
 
 def test_summary_sql_preview(bigquery_con):

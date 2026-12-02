@@ -182,7 +182,9 @@ def plan_views(
         view_hash = view.hash()
         runnable: list[tuple[Metric, UnitComparison]] = []
         unavailable_view: list[tuple[Metric, UnitComparison, str]] = []
-        selected_names = {metric.name for metric in _.metrics} if _.metrics else requested_names
+        selected_names = (
+            {metric.name for metric in view.metrics} if view.metrics else requested_names
+        )
         for metric_name in metric_order:
             comparisons = request.by_metric[metric_name]
             if metric_name not in selected_names:
@@ -248,6 +250,8 @@ def evaluate_comparisons(
 ) -> tuple[ComparisonRow, ...]:
     """Acquire and evaluate all planned slices inside the existing run capture."""
     from increment._evidence_loaders import load_unit_slices
+    from increment._evidence_types import CountsRequest
+    from increment.readouts._evidence import load_counts
     from increment.readouts._run_acquisition import RunAcquisitionOwner
 
     context.validate_request(source, plan.metrics, (), population="assigned")
@@ -260,6 +264,12 @@ def evaluate_comparisons(
             control = str(design.control_group)
             allocation = getattr(design, "allocation", None)
             roster = tuple(allocation) if allocation is not None else ()
+            if not roster and plan.unavailable[view_hash]:
+                roster = tuple(
+                    str(arm)
+                    for arm in load_counts(loader, CountsRequest(kind="assignment")).counts
+                    if arm is not None
+                )
             roster = roster or (control,)
             for metric, comparison, reason in plan.unavailable[view_hash]:
                 for treatment in (arm for arm in roster if arm != control):

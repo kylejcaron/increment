@@ -582,8 +582,10 @@ increment.readouts._common -> increment.semantics.design
 increment.readouts._common -> increment.sequential_state
 increment.readouts._comparisons -> increment._evidence_loaders
 increment.readouts._comparisons -> increment._evidence_refusals
+increment.readouts._comparisons -> increment._evidence_types
 increment.readouts._comparisons -> increment._source_types
 increment.readouts._comparisons -> increment.readouts
+increment.readouts._comparisons -> increment.readouts._evidence
 increment.readouts._comparisons -> increment.readouts._run_acquisition
 increment.readouts._comparisons -> increment.semantics
 increment.readouts._comparisons -> increment.semantics.design

@@ -18,6 +18,7 @@ from uuid import uuid4
 from increment import View, from_definitions, from_unit_day_artifact, run, workflows
 from increment._dashboard_capture import dashboard_group_data
 from increment.artifacts import artifact_context, publish_unit_day_artifact
+from increment.estimators import ComparisonResult, UnitComparison
 from increment.evidence import BreakoutIdentity
 from increment.query import summary_sql
 from increment.query.artifact_contract import unit_day_artifact_extension_catalog
@@ -235,6 +236,7 @@ experiments:
                         == group.excluded_other
                         == 0
                     )
+
                     assert group.event_count == (60 if group.group_id == "control" else 30)
                     if group.metric == "ratio":
                         assert (
@@ -248,6 +250,112 @@ experiments:
                 resolver.close()
     finally:
         con.drop_table("events_ratio_smoke", force=True)
+
+
+def run_whole_window_comparison_probe(con, dialect: str) -> None:
+    """Windowed mean and conversion comparisons use the same enrolled units as readouts."""
+    source = _qualified_table_identifier(con, dialect, "events_comparison_smoke")
+    yaml = f"""
+dialect: {dialect}
+fact_sources:
+  - name: events
+    sql: SELECT * FROM {source}
+    timestamp_column: ts
+    entities: [user_id]
+    facts:
+      - {{name: enrolled, column: null}}
+      - {{name: outcome, column: value}}
+exposures:
+  - {{name: enrollment, fact: enrolled}}
+metrics:
+  - {{name: windowed_mean, type: mean, entity: user_id, fact: outcome, aggregation: sum, window_days: 2}}
+  - {{name: windowed_conversion, type: conversion, entity: user_id, fact: outcome, window_days: 2}}
+experiments:
+  - name: comparison_exp
+    exposure: enrollment
+    unit: user_id
+    start: 2025-01-01T00:00:00
+    end: 2025-01-02T00:00:00
+    control_group: control
+    plan: {{secondaries: [windowed_mean, windowed_conversion]}}
+"""
+
+    class MeanDifference(UnitComparison):
+        def evaluate(self, units, *, control, treatments):
+            import narwhals.stable.v2 as nw
+
+            control_mean = units.filter(nw.col("group_id") == control)["value"].mean()
+            return {
+                arm: ComparisonResult(
+                    estimate=units.filter(nw.col("group_id") == arm)["value"].mean() - control_mean
+                )
+                for arm in treatments
+            }
+
+    rows = []
+    for arm, prefix, offset in (("control", "c", 0.0), ("treatment", "t", 2.0)):
+        for index in range(8):
+            unit = f"{prefix}{index}"
+            rows.append(
+                {
+                    "user_id": unit,
+                    "ts": dt.datetime(2025, 1, 1, 8),
+                    "event": "enrolled",
+                    "experiment_id": "comparison_exp",
+                    "group_id": arm,
+                    "value": None,
+                }
+            )
+            rows.append(
+                {
+                    "user_id": unit,
+                    "ts": dt.datetime(2025, 1, 2, 9),
+                    "event": "outcome",
+                    "experiment_id": None,
+                    "group_id": None,
+                    "value": float(index) + offset,
+                }
+            )
+    con.create_table("events_comparison_smoke", obj=rows, overwrite=True)
+    try:
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "defs.yaml"
+            path.write_text(yaml)
+            experiment, reader = from_definitions(
+                path, con, experiment_name="comparison_exp", store="none"
+            )
+            try:
+                baseline = run(experiment, reader)
+                actual = run(
+                    experiment,
+                    reader,
+                    comparisons={
+                        "windowed_mean": [MeanDifference()],
+                        "windowed_conversion": [MeanDifference()],
+                    },
+                )
+                builtin = {row.metric: row for row in baseline.readout(experiment.views[0])}
+                comparison_rows = tuple(actual.comparisons)
+                assert {row.metric for row in comparison_rows} == {
+                    "windowed_mean",
+                    "windowed_conversion",
+                }
+                assert all(
+                    row.n_control == builtin[row.metric].n_control for row in comparison_rows
+                )
+                assert all(
+                    row.n_treatment == builtin[row.metric].n_treat for row in comparison_rows
+                )
+                mean_row = next(row for row in comparison_rows if row.metric == "windowed_mean")
+                mean_builtin = builtin["windowed_mean"]
+                assert (
+                    abs(mean_row.estimate - (mean_builtin.mean_treat - mean_builtin.mean_control))
+                    < 1e-9
+                )
+            finally:
+                reader.close()
+    finally:
+        con.drop_table("events_comparison_smoke", force=True)
 
 
 def _materialized_cache_fixture(con, dialect: str) -> tuple[str, list[dict[str, object]]]:
