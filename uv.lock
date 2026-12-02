@@ -1256,7 +1256,7 @@ requires-dist = [
     { name = "anywidget", marker = "extra == 'dashboard'", specifier = ">=0.9" },
     { name = "coeftable", marker = "extra == 'dashboard'", specifier = ">=0.13.1" },
     { name = "coeftable", marker = "extra == 'tables'", specifier = ">=0.13.1" },
-    { name = "duckdb", marker = "extra == 'demo'", specifier = "!=2.0.0" },
+    { name = "duckdb", marker = "extra == 'demo'", specifier = ">=1.3.1,!=2.0.0" },
     { name = "great-tables", marker = "extra == 'dashboard'", specifier = ">=0.23" },
     { name = "great-tables", marker = "extra == 'tables'", specifier = ">=0.23" },
     { name = "ibis-framework", marker = "python_full_version >= '3.14' and extra == 'demo'", specifier = ">=11.0.0" },
