@@ -17,6 +17,7 @@ numerator-only mean `sum_y / n`."""
 from __future__ import annotations
 
 import math
+import pickle
 import warnings
 from datetime import date
 from fractions import Fraction
@@ -504,6 +505,24 @@ class TestRunDailyUnavailableRows:
             math.exp(math.log(6.5) + z * se_treatment), rel=1e-12
         )
         assert healthy.interval_unavailable_reason is None
+
+        frame = pd.DataFrame(result.to_frame()).set_index("group_id")
+        assert frame.loc["control", "interval_unavailable_reason"] == (
+            "readout.cell.interval_not_representable"
+        )
+        assert pd.isna(frame.loc["treatment", "interval_unavailable_reason"])
+
+    def test_pickle_without_the_reason_field_rederives_it(self):
+        """A row pickled before the reason was stored still reports its interval reason."""
+        control = _make_daily_row(
+            n=6, mean=0.001, var=1.2024012, ds=date(2025, 1, 1), group_id="control"
+        )
+        affected = next(
+            r for r in run_daily([control], [_mean_metric()]) if r.group_id == "control"
+        )
+        del affected.__dict__["interval_unavailable_reason"]
+        restored = pickle.loads(pickle.dumps(affected))
+        assert restored.interval_unavailable_reason == "readout.cell.interval_not_representable"
 
     def test_estimable_rows_are_completely_unaffected(self):
         """Anti-drift: a fully estimable input returns exactly what it did

@@ -1313,6 +1313,13 @@ class EstimateList[M: BaseModel](list[M]):
         self._mutation("imul")
 
 
+def _unavailable_interval_reason(value: Estimate | None) -> str | None:
+    """The refusal code for a present mean whose log-scale interval is unrepresentable."""
+    if value is None or value.lb is not None:
+        return None
+    return "readout.cell.interval_not_representable"
+
+
 class DailyMetricValue(CodedModel, BaseModel):
     """One arm's absolute metric mean (with CI) for ONE day.
 
@@ -1353,6 +1360,8 @@ class DailyMetricValue(CodedModel, BaseModel):
     dimension: str | None = None  # the breakout column name, e.g. "country"
     dimension_value: str | None = None  # the segment, e.g. "US"
     source: str | None = None  # resolved FactSource name, when known
+    #: Derived from ``value``: the refusal code when a present mean keeps no interval.
+    interval_unavailable_reason: str | None = None
 
     @model_validator(mode="after")
     def _value_or_unavailable(self):
@@ -1374,20 +1383,19 @@ class DailyMetricValue(CodedModel, BaseModel):
             object.__setattr__(
                 self, "decision_scope_reason_context", freeze(self.decision_scope_reason_context)
             )
+        object.__setattr__(
+            self, "interval_unavailable_reason", _unavailable_interval_reason(self.value)
+        )
         return self
 
-    @property
-    def interval_unavailable_reason(
-        self,
-    ) -> Literal["readout.cell.interval_not_representable"] | None:
-        """Why a present mean has no interval, else None (a point is kept, its bounds are null)."""
-        if self.value is None or self.value.lb is not None:
-            return None
-        return "readout.cell.interval_not_representable"
-
     def __setstate__(self, state: dict[str, object]) -> None:
-        # A value pickled before ``value_scale`` was a field has no entry for it.
-        cast("dict[str, object]", state["__dict__"]).setdefault("value_scale", "absolute")
+        # A value pickled before ``value_scale`` or the interval reason was a field has no entry.
+        dict_state = cast("dict[str, object]", state["__dict__"])
+        dict_state.setdefault("value_scale", "absolute")
+        dict_state.setdefault(
+            "interval_unavailable_reason",
+            _unavailable_interval_reason(cast("Estimate | None", dict_state.get("value"))),
+        )
         super().__setstate__(state)
 
 
