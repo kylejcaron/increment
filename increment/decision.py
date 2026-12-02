@@ -611,6 +611,7 @@ def compile_contrast_procedures(
     path: Literal["frame", "frame/contrast"] = "frame/contrast",
     contrast_references: Mapping[str, UnitCycleReference] | None = None,
     forecast_columns: Mapping[str, str] | None = None,
+    forecasts_from_plan: bool = False,
 ) -> Mapping[str, ContrastDecisionProcedure]:
     """Compile one fixed, family-free decision rule per metric."""
     references = _copy_references(contrast_references)
@@ -636,7 +637,11 @@ def compile_contrast_procedures(
             if isinstance(entry, str):
                 continue
             unsupported: list[str] = []
-            has_forecast = forecast_columns is not None and entry.metric in forecast_columns
+            # A plan decision_method is admitted only when the plan itself supplies the
+            # forecast column (warehouse route). On the dataframe route the column comes from
+            # the metric's own CUPED declaration, so the plan override is refused.
+            covered = forecast_columns is not None and entry.metric in forecast_columns
+            has_forecast = forecasts_from_plan and covered
             if entry.decision_method is not None and not has_forecast:
                 unsupported.append("decision_method")
             if entry.sensitivity_methods:

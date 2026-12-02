@@ -214,6 +214,7 @@ def _bind_definitions(
             path="frame",
             contrast_references=references,
             forecast_columns=forecast_columns,
+            forecasts_from_plan=True,
         )
         context = ContrastContext(
             study_id=experiment.name,
