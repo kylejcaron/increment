@@ -128,10 +128,12 @@ def period_start_expr(ds: ir.DateValue, grain: PeriodGrain, week_start: WeekStar
     if grain == "day":
         return ds
     if grain == "week":
-        if week_start == "monday":
-            return cast("ir.DateValue", ds.truncate("W").cast("date"))
-        # Sunday-start: shift into the Monday-based week, truncate, shift back.
-        return cast("ir.DateValue", ((ds + _ONE_DAY).truncate("W") - _ONE_DAY).cast("date"))
+        # Day arithmetic from a fixed Monday anchor keeps the bucket independent
+        # of any warehouse WEEK_START session setting.
+        shift = 0 if week_start == "monday" else 1
+        days_from_anchor = ds.delta(dt.date(1970, 1, 5), unit="day") + shift
+        offset = cast("ir.IntegerColumn", (days_from_anchor % 7 + 7) % 7)
+        return cast("ir.DateValue", (ds - offset.as_interval("D")).cast("date"))
     if grain == "month":
         return cast("ir.DateValue", ds.truncate("M").cast("date"))
     _raise("query.calendar.period_start_unknown_grain", grain=grain)
