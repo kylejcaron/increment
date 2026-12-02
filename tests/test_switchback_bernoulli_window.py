@@ -104,6 +104,7 @@ def _window_assignment(
     [
         (0.8, {"control": 0.2, "treatment": 0.8}, True),
         (0.8, {"control": 0.19999999999999996, "treatment": 0.8}, True),
+        (0.8, {"control": 0.2 + 1e-13, "treatment": 0.8}, False),
         (0.8, {"control": 0.5, "treatment": 0.5}, False),
     ],
 )
@@ -145,6 +146,7 @@ def _window_declaration(
 def test_declaration_accepts_window_law_without_allocation():
     d = SwitchbackDeclaration.model_validate(_window_declaration(probability_treated=0.8))
     assert d.assignment.sequence.scheme == "bernoulli_window"
+    assert d.assignment.periods_per_cycle == 1
 
 
 def test_derived_allocation_passes_the_window_allocation_check():
