@@ -45,9 +45,8 @@ def _cell(
     )
 
 
-def _procedure(alpha: float, role: str = "primary", registration: object = None) -> Any:
-    inference = SimpleNamespace(registration=registration, triggered_registration=None)
-    return SimpleNamespace(alpha=alpha, role=role, inference=inference)
+def _procedure(alpha: float, role: str = "primary") -> Any:
+    return SimpleNamespace(alpha=alpha, role=role)
 
 
 def _family(
@@ -68,8 +67,9 @@ def _family(
     )
 
 
-def _plan(alpha: float, procedure: object) -> Any:
-    return SimpleNamespace(alpha=alpha, procedures={"outcome": procedure})
+def _plan(alpha: float, procedure: object, registration: object = None) -> Any:
+    inference = SimpleNamespace(registration=registration, triggered_registration=None)
+    return SimpleNamespace(alpha=alpha, inference=inference, procedures={"outcome": procedure})
 
 
 def test_breakout_bonferroni_budget_is_the_plan_alpha_before_the_cell_split():
@@ -103,9 +103,22 @@ def test_finite_sample_registered_budget_sums_only_the_members_cell_allocations(
         _cell(0.50, metric="other"),
     )
     registration = SimpleNamespace(roster=roster, q=0.99)
-    plan = _plan(0.20, _procedure(0.05, registration=registration))
+    plan = _plan(0.20, _procedure(0.05), registration)
     family = _family("bonferroni", q=0.99, regime="finite_sample")
     assert family_alpha_budget(plan, family, "bonferroni") == pytest.approx(0.01)
+
+
+def test_registered_uptake_budget_is_the_roster_allocation_without_a_procedure():
+    roster = (_cell(0.03, metric="uptake"),)
+    registration = SimpleNamespace(roster=roster, q=0.03)
+    plan = _plan(0.20, _procedure(0.05), registration)
+    family = _family(
+        "bonferroni",
+        q=0.03,
+        regime="finite_sample",
+        members=(_member(metric="uptake"),),
+    )
+    assert family_alpha_budget(plan, family, "bonferroni") == pytest.approx(0.03)
 
 
 def test_registered_breakout_budget_excludes_a_whole_window_cell_it_does_not_test():
@@ -117,14 +130,14 @@ def test_registered_breakout_budget_excludes_a_whole_window_cell_it_does_not_tes
         _cell(0.025, segment=(("region", "south"),)),
     )
     registration = SimpleNamespace(roster=roster, q=0.99)
-    plan = _plan(0.20, _procedure(0.05, registration=registration))
+    plan = _plan(0.20, _procedure(0.05), registration)
     family = _family("bonferroni", view="breakout", q=0.99, members=(north, south))
     assert family_alpha_budget(plan, family, "bonferroni") == pytest.approx(0.05)
 
 
 def test_asymptotic_registered_budget_is_the_registered_q():
     registration = SimpleNamespace(roster=(), q=0.07)
-    plan = _plan(0.20, _procedure(0.05, registration=registration))
+    plan = _plan(0.20, _procedure(0.05), registration)
     family = _family("bonferroni", q=0.07, regime="asymptotic_sequential")
     assert family_alpha_budget(plan, family, "bonferroni") == pytest.approx(0.07)
 
@@ -140,7 +153,7 @@ def test_undeclared_budget_is_refused_rather_than_defaulted():
 def test_registered_budget_is_refused_when_no_member_occupies_a_roster_cell():
     roster = (_cell(0.05, group_id="control"),)
     registration = SimpleNamespace(roster=roster, q=0.99)
-    plan = _plan(0.20, _procedure(0.05, registration=registration))
+    plan = _plan(0.20, _procedure(0.05), registration)
     family = _family("bonferroni", q=0.99, regime="finite_sample", members=(_member(),))
     with pytest.raises(CodedError) as refusal:
         family_alpha_budget(plan, family, "bonferroni")
