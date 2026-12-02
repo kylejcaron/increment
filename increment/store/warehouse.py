@@ -26,10 +26,10 @@ from increment.store.types import (
     HistorySelector,
     Run,
     RunHandle,
-    _matches_contrast,
     history_table,
     pinned_run,
     run_record_key,
+    select_history,
 )
 
 _RUN_TABLE_PREFIX = "increment_run_"
@@ -316,35 +316,13 @@ class WarehouseResultsStore:
         return self.open_run(experiment_id, analysis_spec_hash, run_id).envelope().to_arrow()
 
     def history(self, experiment_id: str, selector: HistorySelector):
-        records = []
-        for name in self._table_names():
-            if not self._is_committed_name(name):
-                continue
-            manifest = self._read_manifest_name(name)
-            if manifest.get("experiment_id") != experiment_id:
-                continue
-            run = self._load_committed_name(name)
-            cells = [
-                cell
-                for cell in run.cells
-                if (
-                    cell.identity.metric_hash == selector.metric_hash
-                    and cell.identity.estimator_id == selector.estimator_id
-                    and cell.identity.method_config_hash == selector.method_config_hash
-                    and cell.identity.method_instance_id == selector.method_instance_id
-                    and cell.identity.scope is not None
-                    and cell.identity.scope.hash() == selector.scope_hash
-                )
-                and (selector.contrast is None or _matches_contrast(run, cell, selector.contrast))
-                and (selector.role is None or cell.identity.key.method_role == selector.role)
-            ]
-            if len(cells) > 1:
-                refuse_store(
-                    "store.history.ambiguous",
-                    "History selector resolves ambiguously",
-                    run_id=run.run_id,
-                    matches=len(cells),
-                )
-            if cells:
-                records.append((run, cells[0]))
-        return history_table(records)
+        def committed_runs():
+            for name in self._table_names():
+                if not self._is_committed_name(name):
+                    continue
+                manifest = self._read_manifest_name(name)
+                if manifest.get("experiment_id") != experiment_id:
+                    continue
+                yield self._load_committed_name(name)
+
+        return history_table(select_history(committed_runs(), selector))
