@@ -1918,6 +1918,66 @@ def _validate_metric_declarations(
     )
 
 
+def _read_switchback_observations(
+    frame: IntoDataFrame,
+    *,
+    schedule: SwitchbackObservationSchedule | None,
+    assignment: SwitchbackAssignment,
+    specs: Sequence[MetricSpec],
+    unit: str,
+    cycle: str,
+    period: str,
+    step: str,
+    group: str,
+) -> tuple[nw.DataFrame[Any], dict[str, MissingSwitchbackResponse]]:
+    """Reconcile the frame with its schedule, then validate the unit and group labels."""
+    from increment._frame_validation import _validate_switchback_labels, eager_frame
+
+    nwf, missing = reconcile_switchback_observations(
+        eager_frame(frame),
+        schedule=schedule,
+        assignment=assignment,
+        specs=specs,
+        unit=unit,
+        cycle=cycle,
+        period=period,
+        step=step,
+        group=group,
+        reject_columns=_reject_columns,
+        reject_domain=_reject_domain,
+        reject_schedule=_reject_schedule,
+    )
+    _validate_switchback_labels(
+        nwf,
+        unit=unit,
+        group=group,
+        reject_unit=_reject_domain,
+        reject_group=_reject_columns,
+    )
+    return nwf, missing
+
+
+def _window_identification_from_observed(
+    identification: Randomized,
+    assignment: SwitchbackAssignment,
+    sequence: BernoulliWindowOrder,
+    observed: nw.DataFrame[Any],
+    group: str,
+) -> Randomized:
+    """Derive an omitted window-law allocation from the observed group labels.
+
+    Null labels refuse as missingness first; dropping them would shrink the realized label set.
+    """
+    if observed[group].null_count():
+        _reject_missingness(
+            message=f"switchback group column {group!r} contains null/NaN values",
+            column=group,
+            reason="null_group",
+        )
+    labels = [str(label) for label in observed[group].unique().to_list()]
+    return _derive_window_identification(identification, assignment, sequence, labels)
+
+
 def from_switchback_panel(  # noqa: PLR0913, PLR0915
     frame: IntoDataFrame,
     *,
@@ -1952,7 +2012,6 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
     """
     from increment._frame_validation import (
         _validate_switchback_domains,
-        _validate_switchback_labels,
         _validate_switchback_metric_values,
         _validate_switchback_schedule,
         eager_frame,
@@ -2001,32 +2060,24 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
     specs = coerce_metrics(metrics, schema=schema)
 
     forecasts = _validate_metric_declarations(specs, plan, schedule, pre_assignment_forecasts)
-    nwf, missing = reconcile_switchback_observations(
-        eager_frame(frame),
-        schedule=schedule,
-        assignment=assignment,
-        specs=specs,
-        unit=unit,
-        cycle=cycle,
-        period=period,
-        step=step,
-        group=group,
-        reject_columns=_reject_columns,
-        reject_domain=_reject_domain,
-        reject_schedule=_reject_schedule,
-    )
-    _validate_switchback_labels(
-        nwf,
-        unit=unit,
-        group=group,
-        reject_unit=_reject_domain,
-        reject_group=_reject_columns,
-    )
 
+    # A window allocation comes from the observed labels, so the frame is read before the groups
+    # check. Every other refusal runs before the frame is read.
+    observed = None
     if isinstance(assignment.sequence, BernoulliWindowOrder) and identification.allocation is None:
-        labels = nwf[group].unique().to_list()
-        identification = _derive_window_identification(
-            identification, assignment, assignment.sequence, [str(label) for label in labels]
+        observed = _read_switchback_observations(
+            frame,
+            schedule=schedule,
+            assignment=assignment,
+            specs=specs,
+            unit=unit,
+            cycle=cycle,
+            period=period,
+            step=step,
+            group=group,
+        )
+        identification = _window_identification_from_observed(
+            identification, assignment, assignment.sequence, observed[0], group
         )
 
     control, treatment = _switchback_groups(identification, assignment)
@@ -2038,6 +2089,17 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
     )
     references = _validated_unit_cycle_references(
         contrast_references, specs, assignment, control, treatment
+    )
+    nwf, missing = observed or _read_switchback_observations(
+        frame,
+        schedule=schedule,
+        assignment=assignment,
+        specs=specs,
+        unit=unit,
+        cycle=cycle,
+        period=period,
+        step=step,
+        group=group,
     )
     procedures = compile_contrast_procedures(
         plan,

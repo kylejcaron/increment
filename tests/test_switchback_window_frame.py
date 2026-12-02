@@ -419,3 +419,34 @@ def test_empty_group_label_refuses_with_the_label_reason_under_omitted_allocatio
         "source.frame.switchback.columns",
         "empty_label",
     )
+
+
+def test_null_group_label_refuses_as_missingness_under_omitted_allocation(monkeypatch):
+    def null_treated(rows):
+        for row in rows:
+            if row["group"] == "treatment":
+                row["group"] = None
+        return rows
+
+    _edit_window_rows(monkeypatch, null_treated)
+    outcome = _run_window_frame_outcome(units={"a": A6, "b": B6})
+    assert (outcome.code, outcome.context["reason"]) == (
+        "source.frame.switchback.missingness",
+        "null_group",
+    )
+
+
+def test_declared_allocation_defect_refuses_before_the_group_column_is_read(monkeypatch):
+    _edit_window_rows(
+        monkeypatch,
+        lambda rows: [{k: v for k, v in row.items() if k != "group"} for row in rows],
+    )
+    outcome = _run_window_frame_outcome(
+        units={"a": A6, "b": B6},
+        probability=0.5,
+        allocation={"control": 0.2, "treatment": 0.8},
+    )
+    assert (outcome.code, outcome.context["reason"]) == (
+        "source.frame.switchback.identification",
+        "unequal_allocation",
+    )
