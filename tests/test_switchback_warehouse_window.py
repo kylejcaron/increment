@@ -312,8 +312,10 @@ def test_warehouse_window_health_reads_window_law_without_outcomes(tmp_path, mon
     )
     monkeypatch.setattr(SwitchbackWarehouseSource, "contrast_stats_for_relations", _no_outcome_read)
     original_pin_sources = SwitchbackWarehouseSource.pin_sources
+    assignment_pins: list[bool] = []
 
     def _assignment_only_pins(self, metrics=(), *, assignment_only=False):
+        assignment_pins.append(assignment_only and not metrics)
         if not assignment_only or metrics:
             raise AssertionError("health_check must pin the assignment relations only")
         return original_pin_sources(self, metrics, assignment_only=True)
@@ -334,6 +336,7 @@ def test_warehouse_window_health_reads_window_law_without_outcomes(tmp_path, mon
             reader.close()
     finally:
         con.disconnect()
+    assert assignment_pins, "health_check must pin the assignment relations"
     (check,) = [
         check
         for check in report.checks
