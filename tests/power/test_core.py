@@ -15,7 +15,7 @@ import math
 import sys
 import warnings
 from dataclasses import replace
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 import numpy as np
 import pandas as pd
@@ -3664,7 +3664,7 @@ class TestBoundedDomain:
         with pytest.raises(InvalidRequestError) as refusal:
             self._segment_plan(
                 solver,
-                1.0,
+                0.2,
                 0.2,
                 Baseline.from_proportion(0.5),
                 Baseline.from_proportion(0.9),
@@ -5739,3 +5739,135 @@ def test_omitted_procedure_matches_metric_standard(baseline, clustered):
     explicit = required_sample_size(5.0, baseline, expected_procedure)
     assert omitted.n_per_arm == explicit.n_per_arm
     assert omitted.power == explicit.power
+
+
+class TestSegmentStructuralReference:
+    """A binary segment contrast needs every allocated cell to hold the success
+    and failure minima of the asymptotic reference: two dense_min_count values at
+    the allocated tail. Forced finite-sample input has no such reference at any
+    size; auto refuses budgets whose cells cannot hold it, and a degenerate
+    treatment rate has no realization with both outcomes at any size."""
+
+    FIXED = "breakout.segment_contrast_reference_fixed_horizon"
+    FLOOR = "power.segment_pairwise_reference_floor"
+    DEGENERATE = "power.segment_pairwise_reference_degenerate"
+    LIFT_A = 0.5
+    LIFT_B = 0.0
+
+    @staticmethod
+    def _dense_min_count(tail: float) -> int:
+        # The card's floor restated from its constants: the 412 term, or the
+        # z**4 term at the allocated tail, whichever is larger.
+        return max(9, 412, math.ceil(145 * norm.isf(tail) ** 4))
+
+    @staticmethod
+    def _procedure(inference: Literal["auto", "finite_sample"]):
+        return ArmPlanningProcedure.standard("conversion", conversion_inference=inference)
+
+    @staticmethod
+    def _bernoulli() -> Baseline:
+        return Baseline.from_proportion(0.5)
+
+    @staticmethod
+    def _pilot() -> Baseline:
+        return TestBoundedDomain._four_of_eight_pilot()
+
+    @classmethod
+    def _call(cls, solver: str, n_per_arm: int, baseline: Baseline, procedure, *, r_a=None):
+        design = PowerDesign(power=0.8, allocation=0.5)
+        lift_a = cls.LIFT_A if r_a is None else r_a
+        if solver == "required":
+            return segment_pairwise_required_sample_size(
+                lift_a,
+                cls.LIFT_B,
+                0.5,
+                0.5,
+                baseline,
+                procedure=procedure,
+                baseline_b=baseline,
+                design=design,
+            )
+        if solver == "forward":
+            return segment_pairwise_achieved_power(
+                n_per_arm,
+                lift_a,
+                cls.LIFT_B,
+                0.5,
+                0.5,
+                baseline,
+                procedure=procedure,
+                baseline_b=baseline,
+                design=design,
+            )
+        return segment_pairwise_minimum_detectable_effect(
+            n_per_arm,
+            0.5,
+            0.5,
+            baseline,
+            procedure=procedure,
+            baseline_b=baseline,
+            design=design,
+        )
+
+    @staticmethod
+    def _code(call) -> str:
+        with pytest.raises(CodedError) as info:
+            call()
+        return info.value.code
+
+    @pytest.mark.parametrize("n_per_arm", [382, 20_000, 2_000_000])
+    @pytest.mark.parametrize("solver", ["forward", "mde"])
+    def test_forced_finite_sample_refuses_at_every_size(self, solver, n_per_arm):
+        procedure = self._procedure("finite_sample")
+        code = self._code(lambda: self._call(solver, n_per_arm, self._bernoulli(), procedure))
+        assert code == self.FIXED
+
+    def test_forced_finite_sample_required_refuses(self):
+        procedure = self._procedure("finite_sample")
+        code = self._code(lambda: self._call("required", 0, self._bernoulli(), procedure))
+        assert code == self.FIXED
+
+    @pytest.mark.parametrize(
+        ("baseline_factory", "n_per_arm"),
+        [("_bernoulli", 382), ("_pilot", 800)],
+    )
+    @pytest.mark.parametrize("solver", ["forward", "mde"])
+    def test_witness_budgets_refuse_without_a_numeric_plan(
+        self, solver, baseline_factory, n_per_arm
+    ):
+        baseline = getattr(self, baseline_factory)()
+        procedure = self._procedure("auto")
+        code = self._code(lambda: self._call(solver, n_per_arm, baseline, procedure))
+        assert code == self.FLOOR
+
+    @pytest.mark.parametrize("baseline_factory", ["_bernoulli", "_pilot"])
+    def test_required_size_respects_the_structural_floor(self, baseline_factory):
+        baseline = getattr(self, baseline_factory)()
+        procedure = self._procedure("auto")
+        tail = procedure.compiled_tail_alpha
+        assert tail == pytest.approx(0.025)
+        dense_min = self._dense_min_count(tail)
+        plan = self._call("required", 0, baseline, procedure)
+        # Each segment arm holds at least ceil(n/2) units when the segment
+        # holds n, so the cell floor 2 * dense_min forces n >= 4 * dense_min - 1.
+        assert plan.n_per_arm >= 4 * dense_min - 1
+        # The plan clears the floor: forward evaluates it without refusal, and one
+        # unit fewer is refused by the structural floor.
+        self._call("forward", plan.n_per_arm, baseline, procedure)
+        code = self._code(lambda: self._call("forward", plan.n_per_arm - 1, baseline, procedure))
+        assert code == self.FLOOR
+
+    @pytest.mark.parametrize("n_per_arm", [20_000, 2_000_000])
+    def test_rate_of_exactly_one_refuses_separately_at_every_size(self, n_per_arm):
+        procedure = self._procedure("auto")
+        baseline = self._bernoulli()
+        code = self._code(lambda: self._call("forward", n_per_arm, baseline, procedure, r_a=1.0))
+        assert code == self.DEGENERATE
+        code = self._code(lambda: self._call("required", 0, baseline, procedure, r_a=1.0))
+        assert code == self.DEGENERATE
+
+    def test_dense_auto_segments_remain_contrastable(self):
+        # Negative control: at a dense budget every cell clears the floor, so the
+        # contrast is planned and its power is near one.
+        result = self._call("forward", 20_000, self._bernoulli(), self._procedure("auto"))
+        assert result.power > 0.99

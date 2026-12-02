@@ -29,6 +29,41 @@ def _with_route(message: str, route: str | None) -> str:
     return message if route is None else f"{message}; {route}"
 
 
+# A segment contrast needs a Normal reference for each segment's variance, and a
+# finite-sample confidence set encodes none. Breakout's segment_contrast and the
+# planning solvers raise this one shared spec.
+SEGMENT_CONTRAST_REFERENCE_FIXED_HORIZON = RefusalSpec(
+    "breakout.segment_contrast_reference_fixed_horizon",
+    InvalidRequestError,
+    lambda *, dimension_value, dof, inference, reference_kind, reference_df: (
+        f"segment_contrast: dimension_value={dimension_value!r} has "
+        f"dof={dof!r}, inference={inference!r}, "
+        f"reference_kind={reference_kind!r}, reference_df={reference_df!r}; "
+        + (
+            "a finite-sample confidence set does not encode the Normal "
+            "variance this contrast requires. A segment whose success and "
+            "failure counts are all dense takes the delta-method route under the "
+            "default conversion_inference='auto' and can be contrasted; this one "
+            "took the finite-sample route (sparse counts, or "
+            "conversion_inference='finite_sample'). Re-run run_breakout with a "
+            "fixed-horizon Normal-reference method (for example, CUPED with "
+            "valid covariate moments) before calling segment_contrast."
+            if reference_kind == "binomial"
+            else "a sequential width is a boundary crossing, not a critical value "
+            "times a standard error, so no variance can be recovered from it. "
+            "Re-run run_breakout without `inference` before calling "
+            "segment_contrast."
+            if inference != "fixed"
+            else "a t sampling reference (cluster-robust or Welch) cuts its "
+            "endpoints at t quantiles, so recovering the variance from lb/ub "
+            "would inflate it by the t/z ratio; this contrast reads "
+            "lift.log_mean/lift.log_se instead, and this row carries neither a "
+            "log_mean nor a positive log_se. Re-run run_breakout so they are "
+            "persisted, or exclude this segment."
+        )
+    ),
+)
+
 # The table is deliberately small: it owns stable identifiers and exception
 # modality, while axis validators decide when a condition applies.  Renderers
 # are functions rather than a global condition matrix.

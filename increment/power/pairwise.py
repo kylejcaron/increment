@@ -16,7 +16,11 @@ from increment._finite_sample_refusals import refuse_finite_sample_metric_type
 from increment.compatibility import Unsupported, refuse_unsupported
 from increment.decision import FixedInference
 from increment.errors import CodedError, InvalidRequestError, RefusalSpec, raiser, refusals, refuse
-from increment.estimation._readout_refusals import READOUT_REFUSALS, refuse_percentile_winsorization
+from increment.estimation._readout_refusals import (
+    READOUT_REFUSALS,
+    SEGMENT_CONTRAST_REFERENCE_FIXED_HORIZON,
+    refuse_percentile_winsorization,
+)
 from increment.estimation.arm_contract import (
     ArmPlanningProcedure,
     RelativeDecisionPolicy,
@@ -24,6 +28,7 @@ from increment.estimation.arm_contract import (
     arm_planning_support,
 )
 from increment.estimation.conversion_route import (
+    dense_min_count,
     finite_sample_blocker,
     refuse_finite_sample_unavailable,
 )
@@ -57,6 +62,7 @@ from increment.power.core import (
     _is_bounded_metric,
     _refuse_cuped_linear_planning,
     _refuse_rate_above_one,
+    _runtime_count_routed,
     _smallest_admissible_size,
     _written_rate,
 )
@@ -97,6 +103,18 @@ _PAIRWISE_REFUSALS = refusals(
         "power.segment_pairwise_achieved": "segment_pairwise_achieved_power does not support a shifted null (null_lift={null_lift}): the underlying formula has no theta0 term, so a nonzero null is not well-defined here",
         "power.segment_pairwise_minimum": "segment_pairwise_minimum_detectable_effect does not support a shifted null (null_lift={null_lift}): the underlying formula has no theta0 term, so a nonzero null is not well-defined here",
         "power.segment_pairwise_achieved_n_per_arm_too_small": _PAIRWISE_N_PER_ARM_TOO_SMALL,
+        "power.segment_pairwise_reference_floor": (
+            "segment_pairwise: the {segment} segment's {arm} cell holds {cell} units, below the "
+            "structural floor of {floor} (two dense_min_count values at the allocated tail "
+            "{tail}); the asymptotic reference needs both a success minimum and a failure "
+            "minimum in every segment-by-arm cell, so this budget has no count realization "
+            "for the contrast; increase n_per_arm or the smaller segment's share"
+        ),
+        "power.segment_pairwise_reference_degenerate": (
+            "segment_pairwise: segment {segment}'s treatment rate is {rate}, exactly one, so "
+            "every realization in that arm is a success and no realization supplies the "
+            "asymptotic reference at any size; use a lift that keeps the rate below one"
+        ),
     },
 )
 _raise = raiser(_PAIRWISE_REFUSALS)
@@ -245,18 +263,25 @@ def _prepare_pairwise_baseline(
     return procedure, baseline
 
 
+def _pairwise_count_routed(procedure: ArmPlanningProcedure) -> bool:
+    """Whether the runtime routes this plan's segment cells by their binomial counts."""
+    return _runtime_count_routed(procedure)
+
+
 def _require_pairwise_finite_sample_plannable(procedure: ArmPlanningProcedure) -> None:
-    runtime_binomial = (
-        procedure.metric.metric_type in ("conversion", "retention")
-        and procedure.dependence == "iid"
-        and procedure.decision_method.variance_reduction == "none"
-        and isinstance(procedure.inference, FixedInference)
-        and not procedure.prior_present
-        and procedure.analysis.variance_adjustment == "none"
-        and procedure.metric.winsorization == "none"
-    )
-    if procedure.decision_method.conversion_inference != "finite_sample" or runtime_binomial:
+    if procedure.decision_method.conversion_inference != "finite_sample":
         return
+    if _pairwise_count_routed(procedure):
+        # A forced finite-sample route has no Normal reference for a segment
+        # contrast at any size: the same refusal segment_contrast raises.
+        refuse(
+            SEGMENT_CONTRAST_REFERENCE_FIXED_HORIZON,
+            dimension_value="planned segment pair",
+            dof=None,
+            inference="fixed",
+            reference_kind="binomial",
+            reference_df=None,
+        )
     if procedure.metric.metric_type not in ("conversion", "retention"):
         refuse_finite_sample_metric_type(procedure.metric.metric_type)
     reason = finite_sample_blocker(
@@ -290,6 +315,22 @@ def _validate_pairwise_cluster_floor(
         )
 
 
+def _validate_pairwise_reference_floor(n_t: int, n_c: int, *, segment: str, tail: float) -> None:
+    """Require each segment-by-arm cell to hold the success and failure minima of
+    the asymptotic reference at the allocated tail: two ``dense_min_count``."""
+    floor = 2 * dense_min_count(tail)
+    for arm, cell in (("treatment", n_t), ("control", n_c)):
+        if cell < floor:
+            _raise(
+                "power.segment_pairwise_reference_floor",
+                segment=segment,
+                arm=arm,
+                cell=cell,
+                floor=floor,
+                tail=tail,
+            )
+
+
 def _pairwise_se_sq(
     n_total: float,
     q_a: float,
@@ -297,12 +338,17 @@ def _pairwise_se_sq(
     baseline_a: Baseline,
     baseline_b: Baseline,
     design: PowerDesign,
+    procedure: ArmPlanningProcedure,
 ) -> float:
     """Variance of the segment-A-minus-segment-B log-lift contrast at total N."""
     n_a_t, n_a_c = _segment_arm_sizes(q_a, n_total, design)
     n_b_t, n_b_c = _segment_arm_sizes(q_b, n_total, design)
     _validate_pairwise_cluster_floor(n_a_t, n_a_c, baseline_a, segment="A")
     _validate_pairwise_cluster_floor(n_b_t, n_b_c, baseline_b, segment="B")
+    if _pairwise_count_routed(procedure):
+        tail = procedure.compiled_tail_alpha
+        _validate_pairwise_reference_floor(n_a_t, n_a_c, segment="A", tail=tail)
+        _validate_pairwise_reference_floor(n_b_t, n_b_c, segment="B", tail=tail)
     return _se_sq(n_a_t, n_a_c, baseline_a) + _se_sq(n_b_t, n_b_c, baseline_b)
 
 
@@ -359,27 +405,42 @@ def _prepare_pairwise(
     return procedure, baseline_a, baseline_b, design, decision
 
 
-def _reraise_cluster_floor(exc: ValueError) -> None:
-    """The cluster-floor refusal keeps its own code; other split failures
-    become the calling solver's own refusal."""
-    if isinstance(exc, CodedError) and exc.code == "power.segment_clustered_baseline":
+def _reraise_structural_refusal(exc: ValueError) -> None:
+    """Structural refusals keep their own codes: a cluster floor or a segment
+    reference floor. Other split failures become the calling solver's refusal."""
+    if isinstance(exc, CodedError) and exc.code in _STRUCTURAL_REFUSALS:
         raise exc
 
 
-_SPLIT_FLOORS = frozenset({"power.segment_share_n", "power.segment_clustered_baseline"})
+_STRUCTURAL_REFUSALS = frozenset(
+    {"power.segment_clustered_baseline", "power.segment_pairwise_reference_floor"}
+)
+_SPLIT_FLOORS = frozenset(
+    {
+        "power.segment_share_n",
+        "power.segment_clustered_baseline",
+        "power.segment_pairwise_reference_floor",
+    }
+)
 
 
 def _smallest_splittable(
-    q_a: float, q_b: float, baseline_a: Baseline, baseline_b: Baseline, design: PowerDesign
+    q_a: float,
+    q_b: float,
+    baseline_a: Baseline,
+    baseline_b: Baseline,
+    design: PowerDesign,
+    procedure: ArmPlanningProcedure,
 ) -> int:
     """Smallest experiment-wide treatment size whose two segments both hold a
-    two-arm split (and, clustered, two clusters per arm); two when no float64
-    size does, so the caller's own split refusal names the shortfall."""
+    two-arm split (and, clustered, two clusters per arm, and, on the count route,
+    the reference floor); two when no float64 size does, so the caller's own
+    refusal names the shortfall."""
 
     def splits(n_t: int) -> bool:
         n_t, n_c = _compute_arms(n_t, design)
         try:
-            _pairwise_se_sq(n_t + n_c, q_a, q_b, baseline_a, baseline_b, design)
+            _pairwise_se_sq(n_t + n_c, q_a, q_b, baseline_a, baseline_b, design, procedure)
         except InvalidRequestError as exc:
             if exc.code not in _SPLIT_FLOORS:
                 raise
@@ -403,16 +464,21 @@ def _refuse_segment_rates_above_one(
     Each segment is checked against its own baseline, on the lift as written:
     the contrast uses ``r_a`` and ``r_b`` directly, so a segment's rate is
     ``mean * (1 + r)``, the rule the single-arm solvers apply to a supplied lift.
+    A rate of exactly one leaves no failures in that segment's treatment arm, so
+    on the count route no realization supplies the asymptotic reference at any
+    size; that is refused as degenerate.
     """
     if not _is_bounded_metric(procedure):
         return
-    for baseline, lift in ((baseline_a, r_a), (baseline_b, r_b)):
+    for segment, baseline, lift in (("A", baseline_a, r_a), ("B", baseline_b, r_b)):
         _bounded_preflight(procedure, baseline, null_lift=0.0)
         rate = _written_rate(baseline.mean, lift, 1.0)
         if rate > 1:
             _refuse_rate_above_one(
                 procedure, baseline, rate, role="alternative", relative_lift=lift
             )
+        if rate == 1.0 and _pairwise_count_routed(procedure):
+            _raise("power.segment_pairwise_reference_degenerate", segment=segment, rate=rate)
 
 
 def segment_pairwise_required_sample_size(
@@ -486,7 +552,7 @@ def segment_pairwise_required_sample_size(
     if _mde_theta(1.0, design, procedure) == 0.0:
         # Zero distance already reaches a target at or below the null's own
         # power, so every size does: the answer is the smallest one that splits.
-        n_t = _smallest_splittable(q_a, q_b, baseline_a, baseline_b, design)
+        n_t = _smallest_splittable(q_a, q_b, baseline_a, baseline_b, design, procedure)
     else:
         k = 1.0 / design.allocation + 1.0 / (1.0 - design.allocation)
         term_a = baseline_a.effective_var / (baseline_a.mean**2 * q_a)
@@ -496,12 +562,18 @@ def segment_pairwise_required_sample_size(
         z_sum = float(_norm.isf(procedure.compiled_tail_alpha)) + float(_norm.ppf(design.power))
         n_total_float = k * z_sum**2 * (term_a + term_b) / theta**2
         n_t = max(2, math.ceil(n_total_float * design.allocation))
+        if _pairwise_count_routed(procedure):
+            # The count route's reference floor is not in the Normal solve: start
+            # from the smallest size whose every cell clears it.
+            n_t = max(
+                n_t, _smallest_splittable(q_a, q_b, baseline_a, baseline_b, design, procedure)
+            )
     n_t, n_c = _compute_arms(n_t, design)
 
     try:
-        se2 = _pairwise_se_sq(n_t + n_c, q_a, q_b, baseline_a, baseline_b, design)
+        se2 = _pairwise_se_sq(n_t + n_c, q_a, q_b, baseline_a, baseline_b, design, procedure)
     except ValueError as exc:
-        _reraise_cluster_floor(exc)
+        _reraise_structural_refusal(exc)
         _raise("power.solved_too_small", n_total=n_t + n_c, q_a=q_a, q_b=q_b, exc=str(exc))
     mde_relative, mde_unavailable_reason = _companion_mde(se2, design, procedure)
     return PowerResult(
@@ -556,9 +628,9 @@ def segment_pairwise_achieved_power(
 
     n_t, n_c = _compute_arms(n_per_arm, design)
     try:
-        se2 = _pairwise_se_sq(n_t + n_c, q_a, q_b, baseline_a, baseline_b, design)
+        se2 = _pairwise_se_sq(n_t + n_c, q_a, q_b, baseline_a, baseline_b, design, procedure)
     except ValueError as exc:
-        _reraise_cluster_floor(exc)
+        _reraise_structural_refusal(exc)
         _raise(
             "power.segment_pairwise_achieved_n_per_arm_too_small",
             n_per_arm=n_per_arm,
@@ -623,9 +695,9 @@ def segment_pairwise_minimum_detectable_effect(
 
     n_t, n_c = _compute_arms(n_per_arm, design)
     try:
-        se2 = _pairwise_se_sq(n_t + n_c, q_a, q_b, baseline_a, baseline_b, design)
+        se2 = _pairwise_se_sq(n_t + n_c, q_a, q_b, baseline_a, baseline_b, design, procedure)
     except ValueError as exc:
-        _reraise_cluster_floor(exc)
+        _reraise_structural_refusal(exc)
         _raise(
             "power.segment_pairwise_achieved_n_per_arm_too_small",
             n_per_arm=n_per_arm,
