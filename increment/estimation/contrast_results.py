@@ -444,6 +444,7 @@ class ContrastResult(_FixedCountMetadata):
                 "unit_t_approximation",
                 "switchback_ratio_delta_t",
                 "switchback_cuped_jackknife_t",
+                "window_welch_t",
             )
         ):
             return (
@@ -571,7 +572,7 @@ class ContrastResult(_FixedCountMetadata):
                 and estimate is None
                 and _valid_missing_forecast(self.failure_context, self.metric, self.forecast_column)
             )
-        if self.failure_code != "evidence.p_value.unavailable" or not (adjusted or ratio):
+        if self.failure_code != "evidence.p_value.unavailable" or not (adjusted or ratio or window):
             return False
         if reason in ("zero_denominator", "weak_denominator"):
             return (

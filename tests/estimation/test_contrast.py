@@ -382,6 +382,7 @@ def test_window_stats_produce_welch_row_with_fractional_dof():
     (row,) = estimate_contrast(_make_window_stats(A, B), _window_procedure()).results
     assert row.method == "switchback_window_welch_t"
     assert row.reference == "window_welch_t"
+    assert row.reference_qualification is not None
     assert row.dof == pytest.approx(73441 / 15233)
     assert row.estimate is not None
     assert row.estimate.value == pytest.approx(22 / 9)
@@ -446,3 +447,12 @@ def test_window_stats_refuse_a_series_outside_the_admission_rule():
     with pytest.raises(CodedError) as caught:
         _make_window_stats(((True, False, False, False), (1, 2, 3, 4)))
     assert caught.value.code == "estimation.contrast.metric_components"
+
+
+def test_window_difference_overflow_reports_an_unavailable_row():
+    """Overflowing window moments are an unavailable row, not a refused contrast."""
+    huge = ((True, True, False, False), (1e308, 1.7e308, -1e308, -1.7e308))
+    (row,) = estimate_contrast(_make_window_stats(huge, B), _window_procedure()).results
+    assert row.failure_code == "evidence.p_value.unavailable"
+    assert row.failure_context is not None
+    assert row.failure_context["reason"] == "numeric_range"
