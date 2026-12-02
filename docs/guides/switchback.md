@@ -617,9 +617,10 @@ is different: it invalidates the whole study
   `source.switchback.contrast_reference`. To use an
   [envelope](#optional-finite-sample-references-and-research-laws), pass a
   consistent extract to `from_switchback_frame(..., contrast_references=...)`.
-- **Unadjusted means, conversions and ratios.** Forecast adjustment,
-  clustering, sequential monitoring, winsorization, breakouts and an
-  explicit multiplicity policy refuse before any read. See the
+- **Other methods.** Clustering, sequential monitoring, winsorization,
+  breakouts and an explicit multiplicity policy refuse before any read.
+  Forecast adjustment (CUPED) runs when the definitions declare a forecasts
+  relation; without one it refuses before any read. See the
   [capability reference](../reference/capabilities-by-entry-point.md#switchback-contrast-by-method-dataframe-and-warehouse-definitions)
   for each code.
 

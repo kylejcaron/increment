@@ -290,7 +290,7 @@ def _experiment_of(definitions: dict[str, Any]) -> dict[str, Any]:
 
 # One warehouse declaration per refusing interaction recorded in the parity matrix.
 _INTERACTION_REQUESTS: dict[str, Any] = {
-    "cuped": lambda d: _experiment_of(d).update(n_pre_periods=1),
+    "cuped_without_forecasts": lambda d: _experiment_of(d).update(n_pre_periods=1),
     "clustering": lambda d: _experiment_of(d).update(cluster="randomization_id"),
     "sequential": lambda d: _experiment_of(d)["plan"].update(inference={"kind": "always_valid"}),
     "winsorization": lambda d: d["metrics"][0].update(winsorization={"upper_value": 10}),
