@@ -896,6 +896,11 @@ layer = "core"
 depends_on = ["increment.estimation._student_t"]
 
 [[modules]]
+path = "increment.estimation.switchback_windows"
+layer = "core"
+depends_on = ["increment.estimation.switchback_metrics"]
+
+[[modules]]
 path = "increment.estimation.contrast_results"
 layer = "core"
 depends_on = [

@@ -11,6 +11,7 @@ core = [
   "increment.semantics*",
   "increment.estimation*",
   "increment.estimation.switchback_metrics",
+  "increment.estimation.switchback_windows",
   "increment.estimation._relative_conjugate",
   "increment.estimation._relative_posterior",
   "increment.estimation._adjust.clustered_unadjusted",
