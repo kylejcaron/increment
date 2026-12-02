@@ -164,9 +164,8 @@ def test_documented_core_minima_satisfy_built_wheel_requirements(tmp_path):
     assert failures == []
 
 
-def test_floor_pins_satisfy_project_dependency_constraints():
-    import noxfile
-
+def _project_dependencies() -> list[tuple[Requirement, str]]:
+    """Return (requirement, extra) pairs for core and optional project dependencies."""
     project = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text())["project"]
     dependencies = [(Requirement(raw), "") for raw in project["dependencies"]]
     dependencies.extend(
@@ -174,6 +173,13 @@ def test_floor_pins_satisfy_project_dependency_constraints():
         for extra, requirements in project["optional-dependencies"].items()
         for raw in requirements
     )
+    return dependencies
+
+
+def test_floor_pins_satisfy_project_dependency_constraints():
+    import noxfile
+
+    dependencies = _project_dependencies()
     for python_version in noxfile.PYTHON_VERSIONS:
         floors = [
             *noxfile.COMMON_FLOORS,
@@ -199,4 +205,26 @@ def test_floor_pins_satisfy_project_dependency_constraints():
             assert candidates, f"{raw_floor} has no project requirement for Python {python_version}"
             assert all(floor_version in candidate.specifier for candidate in candidates), (
                 f"{raw_floor} does not satisfy project constraints for Python {python_version}"
+            )
+
+
+def test_duckdb_metadata_floor_matches_interpreter_pin():
+    import noxfile
+
+    dependencies = _project_dependencies()
+    for python_version in noxfile.PYTHON_VERSIONS:
+        (pin_spec,) = Requirement(noxfile.DUCKDB_FLOORS[python_version]).specifier
+        candidates = [
+            requirement
+            for requirement, _ in dependencies
+            if canonicalize_name(requirement.name) == "duckdb"
+            and _applies(requirement, python_version)
+        ]
+        assert candidates, f"no duckdb requirement for Python {python_version}"
+        for candidate in candidates:
+            bounds = [
+                Version(spec.version) for spec in candidate.specifier if spec.operator == ">="
+            ]
+            assert bounds == [Version(pin_spec.version)], (
+                f"Python {python_version}: {candidate} lower bound differs from {pin_spec}"
             )
