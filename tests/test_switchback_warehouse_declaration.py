@@ -263,8 +263,9 @@ def test_plan_decision_method_refuses_with_plan_code_before_outcome_read(tmp_pat
     [
         ("trigger", "assignment", "source.frame.switchback.plan"),
         ("factors", [{"property": "region"}], "source.frame.switchback.plan"),
+        ("n_pre_periods", 1, "source.frame.switchback.plan"),
     ],
-    ids=("trigger", "factors"),
+    ids=("trigger", "factors", "n_pre_periods"),
 )
 def test_unsupported_switchback_options_refuse_on_load_before_outcome_read(
     tmp_path, field, value, code
