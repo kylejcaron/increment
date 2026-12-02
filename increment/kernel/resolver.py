@@ -11,8 +11,10 @@ from increment.kernel.experiment import Experiment, SourceReference
 
 if TYPE_CHECKING:
     from increment._evidence_types import SequentialCaptureRequest
+    from increment.comparisons import ComparisonRow
     from increment.estimation.readout_types import ScopedReadout
     from increment.kernel.context import EvidenceExecutionContext
+    from increment.readouts._comparisons import ComparisonRequest
     from increment.semantics.models import Metric
 
 
@@ -54,7 +56,10 @@ class _ReaderExecution(Protocol):
         options: Mapping[str, object] | None = None,
         capture: SequentialCaptureRequest | None = None,
         execution_context: EvidenceExecutionContext | None = None,
-    ) -> tuple[ScopedReadout, ...]: ...
+        comparisons: ComparisonRequest | None = None,
+    ) -> (
+        tuple[ScopedReadout, ...] | tuple[tuple[ScopedReadout, ...], tuple[ComparisonRow, ...]]
+    ): ...
 
 
 def _resolve_verified(
@@ -478,7 +483,8 @@ def run(
     views: Sequence[View] | None = None,
     capture: SequentialCaptureRequest | None = None,
     execution_context: EvidenceExecutionContext | None = None,
-) -> tuple[ScopedReadout, ...]:
+    comparisons: ComparisonRequest | None = None,
+) -> tuple[ScopedReadout, ...] | tuple[tuple[ScopedReadout, ...], tuple[ComparisonRow, ...]]:
     """Resolve and verify the experiment's source before the reader executes its views."""
     exp = _select_views(exp, views)
     provider = _resolve_verified(exp, reader, ctx=ctx)
@@ -488,4 +494,5 @@ def run(
         options=options,
         capture=capture,
         execution_context=execution_context,
+        comparisons=comparisons,
     )

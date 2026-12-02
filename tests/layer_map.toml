@@ -35,6 +35,8 @@ core = [
   "increment.sources",
   "increment.frame",
   "increment.readouts*",
+  "increment.readouts._comparisons",
+  "increment.kernel.resolver",
   "increment.breakout*",
   "increment.builders",
   "increment.workflows",

@@ -17,9 +17,11 @@ if TYPE_CHECKING:
 
     from increment._evidence_types import BreakoutIdentity, SequentialCaptureRequest
     from increment._literals import Backend
+    from increment.comparisons import ComparisonRow
     from increment.estimation.readout_types import ScopedReadout
     from increment.kernel.context import EvidenceExecutionContext
     from increment.kernel.experiment import DeclarationValue, Experiment, SourceReference
+    from increment.readouts._comparisons import ComparisonRequest
     from increment.semantics.models import Breakout
 
 
@@ -448,7 +450,8 @@ class ExperimentReader:
         options: Mapping[str, object] | None = None,
         capture: SequentialCaptureRequest | None = None,
         execution_context: EvidenceExecutionContext | None = None,
-    ) -> tuple[ScopedReadout, ...]:
+        comparisons: ComparisonRequest | None = None,
+    ) -> tuple[ScopedReadout, ...] | tuple[tuple[ScopedReadout, ...], tuple[ComparisonRow, ...]]:
         """Admit every selected view before any read, then execute them in one capture."""
         if experiment.request_options.get("store") is not None:
             raise CodedError(
@@ -464,14 +467,27 @@ class ExperimentReader:
                 raise refusals[0]
             selected_binding(self._binding, experiment, scope)
             operation_options(experiment, scope, merged)
-        scoped = execute_views(
-            self._binding,
-            experiment,
-            experiment.views,
-            options=merged,
-            capture=capture,
-            execution_context=execution_context,
-        )
+        if comparisons is None:
+            scoped = execute_views(
+                self._binding,
+                experiment,
+                experiment.views,
+                options=merged,
+                capture=capture,
+                execution_context=execution_context,
+            )
+        else:
+            from increment._execute import execute_views_with_comparisons
+
+            scoped, comparison_rows = execute_views_with_comparisons(
+                self._binding,
+                experiment,
+                experiment.views,
+                options=merged,
+                capture=capture,
+                execution_context=execution_context,
+                comparisons=comparisons,
+            )
         if self._catalog_writer is not None:
             schema = _schema_for_source(self._source)
             self._catalog_writer(
@@ -483,7 +499,7 @@ class ExperimentReader:
                     ),
                 )
             )
-        return scoped
+        return scoped if comparisons is None else (scoped, comparison_rows)
 
     def close(self) -> None:
         """Release what the builder opened; a connection you supplied stays open."""

@@ -1,0 +1,373 @@
+"""Plan and evaluate user comparisons over the run's prepared unit slices."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from types import MappingProxyType
+from typing import TYPE_CHECKING, Any, cast
+
+from increment._evidence_types import EvidenceScope
+from increment._interpretation import REPEATED_LOOKS_NOTE
+from increment.comparisons import (
+    ComparisonRow,
+    UnitComparison,
+    _UnavailableRow,
+    check_output,
+    refuse_comparison,
+    validate_comparison,
+)
+from increment.errors import CodedError
+
+if TYPE_CHECKING:
+    from increment.kernel.context import EvidenceExecutionContext
+    from increment.kernel.contracts import View
+    from increment.semantics.models import Metric
+
+
+@dataclass(frozen=True, slots=True)
+class ComparisonRequest:
+    """Validated, private metric-to-comparisons request carried through a run."""
+
+    by_metric: Mapping[str, tuple[UnitComparison, ...]]
+
+    def __init__(self, value: Mapping[str, Sequence[UnitComparison]]) -> None:
+        if not isinstance(value, Mapping) or not value:
+            refuse_comparison(
+                "comparison.request_invalid",
+                item=value,
+                reason="expected a non-empty metric mapping",
+            )
+        copied: dict[str, tuple[UnitComparison, ...]] = {}
+        for metric, items in value.items():
+            if not isinstance(metric, str) or not metric or isinstance(items, (str, bytes)):
+                refuse_comparison(
+                    "comparison.request_invalid",
+                    item=metric,
+                    reason="invalid metric or empty sequence",
+                )
+            try:
+                values = tuple(items)
+            except TypeError:
+                refuse_comparison(
+                    "comparison.request_invalid",
+                    item=items,
+                    reason="comparisons must be a sequence",
+                )
+            if not values:
+                refuse_comparison(
+                    "comparison.request_invalid", item=metric, reason="empty comparison sequence"
+                )
+            names: set[str] = set()
+            for item in values:
+                validate_comparison(item)
+                if item.name in names:
+                    refuse_comparison(
+                        "comparison.request_invalid", item=item, reason="duplicate comparison name"
+                    )
+                names.add(item.name)
+            copied[metric] = values
+        object.__setattr__(self, "by_metric", MappingProxyType(copied))
+
+
+@dataclass(frozen=True, slots=True)
+class ComparisonPlan:
+    by_view: Mapping[str, tuple[tuple[Metric, UnitComparison], ...]]
+    unavailable: Mapping[str, tuple[tuple[Metric, UnitComparison, str], ...]]
+    metrics: tuple[Metric, ...]
+    pairs: tuple[tuple[View, EvidenceScope], ...]
+
+
+def plan_views(
+    request: ComparisonRequest,
+    source: object,
+    pairs: Sequence[tuple[View, EvidenceScope]],
+) -> ComparisonPlan:
+    """Decide runnable views using declarations after built-in view validation."""
+    from increment._evidence_refusals import unit_day_grains, windowed_unit_rows
+    from increment._source_types import declared_evidence
+    from increment.semantics.design import Encouragement, Observational
+    from increment.semantics.models import ConversionMetric, MeanMetric
+
+    declaration = declared_evidence(source)
+    context = cast(Any, source).context
+    design = getattr(context, "design", None)
+    if isinstance(design, (Observational, Encouragement)) or "cluster" in declaration.count_grains:
+        refuse_comparison(
+            "comparison.design_unsupported",
+            reason="the design does not provide independent randomized units",
+        )
+    by_view: dict[str, tuple[tuple[Metric, UnitComparison], ...]] = {}
+    unavailable: dict[str, tuple[tuple[Metric, UnitComparison, str], ...]] = {}
+    metrics: dict[str, Metric] = {}
+    any_runnable = False
+    day_grains = unit_day_grains(source)
+    if not declaration.unit_rows:
+        from increment._evidence_refusals import require_evidence_declaration
+
+        require_evidence_declaration(declaration, constructor=type(source).__name__, unit_rows=True)
+    requested_names = set(request.by_metric)
+    metric_order = [metric.name for metric in context.metrics if metric.name in requested_names]
+    for view, _ in pairs:
+        view_hash = view.hash()
+        runnable: list[tuple[Metric, UnitComparison]] = []
+        unavailable_view: list[tuple[Metric, UnitComparison, str]] = []
+        selected_names = {metric.name for metric in _.metrics} if _.metrics else requested_names
+        for metric_name in metric_order:
+            comparisons = request.by_metric[metric_name]
+            if metric_name not in selected_names:
+                continue
+            metric = (
+                context.metric(metric_name)
+                if callable(getattr(context, "metric", None))
+                else next(m for m in context.metrics if m.name == metric_name)
+            )
+            metrics[metric_name] = metric
+            if (
+                not isinstance(metric, (MeanMetric, ConversionMetric))
+                or getattr(metric, "winsorization", None) is not None
+            ):
+                refuse_comparison(
+                    "comparison.metric_unsupported",
+                    reason=f"metric {metric_name!r} is not an unadjusted mean or conversion",
+                )
+            for comparison in comparisons:
+                reason = None
+                if view.view == "breakout" or view.segment:
+                    reason = "segment_view"
+                elif view.population == "triggered":
+                    reason = "triggered_population"
+                elif view.grain not in comparison.grains:
+                    reason = "grain_not_requested"
+                elif (
+                    view.grain in ("daily", "asof")
+                    and getattr(metric, "window_days", None) is not None
+                ):
+                    reason = "windowed_metric"
+                elif view.grain in ("daily", "asof") and view.grain not in day_grains:
+                    reason = "not_built"
+                elif (
+                    view.grain == "total"
+                    and getattr(metric, "window_days", None) is not None
+                    and not windowed_unit_rows(source)
+                ):
+                    reason = "windowed_metric"
+                if reason is None:
+                    runnable.append((metric, comparison))
+                    any_runnable = True
+                else:
+                    unavailable_view.append((metric, comparison, reason))
+        by_view[view_hash] = tuple(runnable)
+        unavailable[view_hash] = tuple(unavailable_view)
+    if not any_runnable:
+        refuse_comparison(
+            "comparison.no_runnable_view", reason="no selected view has supported unit slices"
+        )
+    return ComparisonPlan(
+        MappingProxyType(by_view),
+        MappingProxyType(unavailable),
+        tuple(metrics.values()),
+        tuple(pairs),
+    )
+
+
+def evaluate_comparisons(
+    context: EvidenceExecutionContext,
+    source: object,
+    plan: ComparisonPlan,
+) -> tuple[ComparisonRow, ...]:
+    """Acquire and evaluate all planned slices inside the existing run capture."""
+    from increment._evidence_loaders import load_unit_slices
+    from increment.readouts._run_acquisition import RunAcquisitionOwner
+
+    context.validate_request(source, plan.metrics, (), population="assigned")
+    result: list[ComparisonRow] = []
+    with context.borrow(source=source, metrics=plan.metrics) as scoped:
+        loader = RunAcquisitionOwner.loader_for(scoped)
+        design = cast(Any, loader.context).design
+        control = str(design.control_group)
+        allocation = getattr(design, "allocation", None)
+        for view, _scope in plan.pairs:
+            view_hash = view.hash()
+            design = cast(Any, loader.context).design
+            control = str(design.control_group)
+            allocation = getattr(design, "allocation", None)
+            roster = tuple(allocation) if allocation is not None else ()
+            roster = roster or (control,)
+            for metric, comparison, reason in plan.unavailable[view_hash]:
+                for treatment in (arm for arm in roster if arm != control):
+                    result.append(
+                        ComparisonRow(
+                            metric=metric.name,
+                            comparison=comparison.name,
+                            view_hash=view_hash,
+                            view="breakout" if view.view == "breakout" else view.grain,
+                            segment=None,
+                            population=view.population,
+                            ds=None,
+                            control=control,
+                            treatment=treatment,
+                            n_control=None,
+                            n_treatment=None,
+                            estimate=None,
+                            lower=None,
+                            upper=None,
+                            level=None,
+                            p_value=None,
+                            multiplicity_status="exploratory_unadjusted",
+                            notes=REPEATED_LOOKS_NOTE if view.grain in ("daily", "asof") else None,
+                            unavailable_reason=reason,
+                            detail=None,
+                        )
+                    )
+            for metric, comparison in plan.by_view[view_hash]:
+                slices = load_unit_slices(loader, metric, view.grain)
+                for unit_slice in slices:
+                    rows = unit_slice.units
+                    groups = rows.get_column("group_id").to_list()
+                    present = {str(group) for group in groups}
+                    arms = (
+                        tuple(allocation)
+                        if allocation is not None
+                        else tuple(dict.fromkeys(str(group) for group in groups))
+                    )
+                    if control not in arms:
+                        arms = (control, *arms)
+                    treatments = tuple(arm for arm in arms if arm != control)
+                    n_control = sum(group == control for group in groups)
+                    available_treatments = tuple(arm for arm in treatments if arm in present)
+                    ds = None if unit_slice.ds is None else str(unit_slice.ds)
+                    common = {
+                        "metric": metric.name,
+                        "comparison": comparison.name,
+                        "view_hash": view_hash,
+                        "view": "breakout" if view.view == "breakout" else view.grain,
+                        "segment": None,
+                        "population": view.population,
+                        "ds": ds,
+                        "control": control,
+                        "multiplicity_status": "exploratory_unadjusted",
+                        "notes": REPEATED_LOOKS_NOTE if view.grain in ("daily", "asof") else None,
+                    }
+                    if not n_control:
+                        result.extend(
+                            ComparisonRow(
+                                **cast(Any, common),
+                                treatment=arm,
+                                n_control=0,
+                                n_treatment=0,
+                                estimate=None,
+                                lower=None,
+                                upper=None,
+                                level=None,
+                                p_value=None,
+                                unavailable_reason="empty_control",
+                                detail=None,
+                            )
+                            for arm in treatments
+                        )
+                        continue
+                    if not available_treatments:
+                        result.extend(
+                            ComparisonRow(
+                                **cast(Any, common),
+                                treatment=arm,
+                                n_control=n_control,
+                                n_treatment=0,
+                                estimate=None,
+                                lower=None,
+                                upper=None,
+                                level=None,
+                                p_value=None,
+                                unavailable_reason="empty_arm",
+                                detail=None,
+                            )
+                            for arm in treatments
+                        )
+                        continue
+                    try:
+                        output = comparison.evaluate(
+                            rows, control=control, treatments=available_treatments
+                        )
+                        checked = check_output(
+                            output,
+                            treatments=available_treatments,
+                            context={
+                                "metric": metric.name,
+                                "view_hash": view_hash,
+                                "ds": ds,
+                                "comparison": comparison.name,
+                                "treatment": available_treatments[0],
+                            },
+                        )
+                        for arm in available_treatments:
+                            check_output(
+                                {arm: output[arm]},
+                                treatments=(arm,),
+                                context={
+                                    "metric": metric.name,
+                                    "view_hash": view_hash,
+                                    "ds": ds,
+                                    "comparison": comparison.name,
+                                    "treatment": arm,
+                                },
+                            )
+                    except CodedError:
+                        raise
+                    except Exception as error:
+                        try:
+                            refuse_comparison(
+                                "comparison.evaluate_failed",
+                                reason=type(error).__name__,
+                                metric=metric.name,
+                                view_hash=view_hash,
+                                ds=ds,
+                                comparison=comparison.name,
+                                treatment=available_treatments[0],
+                            )
+                        except CodedError as refusal:
+                            raise refusal from error
+                    for arm in treatments:
+                        n_treatment = sum(group == arm for group in groups)
+                        if arm not in checked:
+                            values = {
+                                "estimate": None,
+                                "lower": None,
+                                "upper": None,
+                                "level": None,
+                                "p_value": None,
+                                "unavailable_reason": "empty_arm",
+                                "detail": None,
+                            }
+                        else:
+                            item = checked[arm]
+                            if isinstance(item, _UnavailableRow):
+                                values = {
+                                    "estimate": None,
+                                    "lower": None,
+                                    "upper": None,
+                                    "level": None,
+                                    "p_value": None,
+                                    "unavailable_reason": item.reason,
+                                    "detail": item.detail,
+                                }
+                            else:
+                                values = {
+                                    "estimate": item.estimate,
+                                    "lower": item.lower,
+                                    "upper": item.upper,
+                                    "level": item.level,
+                                    "p_value": item.p_value,
+                                    "unavailable_reason": None,
+                                    "detail": None,
+                                }
+                        result.append(
+                            ComparisonRow(
+                                **cast(Any, common),
+                                treatment=arm,
+                                n_control=n_control,
+                                n_treatment=n_treatment,
+                                **values,
+                            )
+                        )
+    return tuple(result)
