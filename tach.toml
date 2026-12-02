@@ -1494,6 +1494,7 @@ depends_on = [
   "increment.semantics",
   "increment.query._relation_resolver",
   "increment._fact_resolution_refusals",
+  "increment._study",
   "increment.switchback",
 ]
 
