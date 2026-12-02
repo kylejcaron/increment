@@ -164,10 +164,11 @@ def _replayed_relative(
     variance still reaches the target, or ``None`` when no representable relative
     effect does.
 
-    Rounding through ``expm1`` can drop a few ulps of the log contrast, so the
-    magnitude moves outward along the float grid until the replay powers to the
-    target: galloping then bisecting over the bit pattern finds the first
-    representable magnitude that reaches it. A negative theta below about -37
+    Rounding through ``expm1`` can leave the start a few ulps off the solved lift. A
+    start short of the target moves outward along the float grid, galloping then
+    bisecting over the bit pattern; a start that already reaches it searches inward.
+    Either way the result is the first representable magnitude whose replay reaches
+    the target. A negative theta below about -37
     rounds to -1, where the replay is undefined, so the magnitude stays below 1."""
     # expm1 overflows past about 709.78. Capping theta keeps the start a lower bound:
     # its replay is below target, so the search gallops from there to the answer.
