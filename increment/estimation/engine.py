@@ -2832,7 +2832,8 @@ def _ratio_denominator_precisions(
     """Each arm's relative standard error, by group, of the denominator mean *method*'s
     ratio row divides by: the raw mean for an unadjusted method; for a CUPED method, the
     adjusted mean, whose uncertainty includes the pooled covariate anchor's. A CUPED row
-    reads it once its adjusted components are known to be positive."""
+    reads it once its adjusted denominator is known to be positive; the adjusted numerator
+    may have any sign."""
     if method.variance_reduction == "cuped":
         treatment, control = contrast
         fit = fit_ratio_cuped([control, treatment])
