@@ -36,7 +36,7 @@ from increment.errors import (
     refuse,
 )
 from increment.kernel.ports import RunRecord
-from increment.portfolio.corpus import _RUN, TrialEvidence, TrialRegistration
+from increment.portfolio.corpus import _RUN, EvidenceCorpus, TrialEvidence, TrialRegistration
 from increment.portfolio.joint import _REPLAY, JointCapture
 from increment.store import ResultsStore, RunHandle
 from increment.synthesis import Member, Replication, ReplicationSet, capture
@@ -557,6 +557,34 @@ class ExperimentArchive:
                 reason = f"member {member.experiment_id!r} differs from its registration"
                 refuse(_SET_MISMATCH, reason=reason)
         return tuple(self._record(store, member, replications.scale) for member in members)
+
+    def corpus(
+        self,
+        store: ResultsStore,
+        program: str,
+        *,
+        experiments: Sequence[str] | None = None,
+        selection: Literal["outcome_independent", "outcome_selected"],
+    ) -> EvidenceCorpus:
+        """Read each experiment's recorded run from ``store`` into an ``EvidenceCorpus``.
+
+        Experiments are the program's, or the listed ones. A run saved with paired
+        outcomes is replayed against its summary in ``paired_dir``. An experiment
+        without a run is unavailable with reason ``run_not_added``.
+        """
+        _, entries = self._select(program, experiments)
+        # Refuse an unsupported selection before any run is read.
+        EvidenceCorpus(trials=(), selection=selection)
+        trials = tuple(
+            TrialEvidence(
+                registration=self._registration(experiment_id, None),
+                unavailable_reason="run_not_added",
+            )
+            if entry.run is None
+            else self._open_checked(store, experiment_id, paired=True)[1]
+            for experiment_id, entry in entries
+        )
+        return EvidenceCorpus(trials=trials, selection=selection)
 
     def _record(
         self, store: ResultsStore, member: Member, scale: Literal["difference", "log_ratio"]

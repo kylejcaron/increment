@@ -11,6 +11,7 @@ from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import polars as pl
 import pytest
 
@@ -18,10 +19,14 @@ from increment import MetricSpec, Randomized, from_frame, run
 from increment.errors import CodedError, InvalidRequestError
 from increment.portfolio import (
     ArchivedMetric,
+    EvidenceCorpus,
     ExperimentArchive,
     JointCapture,
     JointProtocol,
+    TrialEvidence,
+    TrialRegistration,
     capture_joint,
+    estimate_trial_relationship,
 )
 from increment.results import AnalysisEnvelope
 from increment.store import ParquetResultsStore, Run
@@ -947,14 +952,163 @@ def test_overridden_arms_reach_member_and_registration(saved):
     assert records[-1] == _captured(west, saved.runs["west-arms"])
 
 
+def _trial_registration(eid, manifest, control="current", treatment="new"):
+    """The reuse guide's registration, as its hand-written replay builds it."""
+    return TrialRegistration(
+        experiment_id=eid,
+        expected_manifest=manifest,
+        definition_version="checkout-v1",
+        intervention_class="checkout",
+        population="eligible checkout accounts",
+        observation_window="first seven days after assignment",
+        independence_group=eid,
+        control=control,
+        treatment=treatment,
+    )
+
+
+def _trial(eid, saved_run, joint=None, **arms):
+    registration = _trial_registration(eid, saved_run.manifest_hash, **arms)
+    return TrialEvidence.capture(registration, saved_run, joint=joint)
+
+
+def _unavailable(eid):
+    return TrialEvidence(
+        registration=_trial_registration(eid, None), unavailable_reason="run_not_added"
+    )
+
+
+def _corpus(archive, store, **changes):
+    return archive.corpus(store, "checkout-v1", selection="outcome_independent", **changes)
+
+
+@pytest.mark.integration
+def test_archive_corpus_equals_the_hand_built_corpus(saved):
+    corpus = _corpus(_with_runs(saved), saved.store)
+    hand_built = EvidenceCorpus(
+        trials=tuple(_trial(eid, saved.runs[eid], saved.paired[eid]) for eid in MARKETS),
+        selection="outcome_independent",
+    )
+    assert corpus == hand_built
+    relationship = estimate_trial_relationship(corpus, metrics=METRICS)
+    assert relationship.experiment_ids == MARKETS
+    np.testing.assert_allclose(
+        relationship.observed_covariance, np.cov(EFFECTS, rowvar=False), atol=1e-9, rtol=0
+    )
+
+
+@pytest.mark.integration
+def test_corpus_marks_an_experiment_without_a_run_unavailable(saved):
+    archive = _with_runs(saved, MARKETS[:3])
+    three = tuple(_trial(eid, saved.runs[eid], saved.paired[eid]) for eid in MARKETS[:3])
+    assert _corpus(archive, saved.store).trials == (*three, _unavailable("west"))
+    assert _corpus(archive, saved.store, experiments=MARKETS[:3]).trials == three
+
+
+@pytest.mark.integration
+def test_corpus_refuses_a_missing_unreadable_or_foreign_paired_summary(saved):
+    archive = _with_runs(saved)
+    summary = _summary_path(saved, saved.runs["east"])
+    north = _summary_path(saved, saved.runs["north"])
+    damages = (
+        (summary.unlink, "portfolio.archive.missing_entry"),
+        (lambda: summary.write_text("{not json"), "portfolio.joint.replay_mismatch"),
+        (lambda: shutil.copyfile(north, summary), "portfolio.joint.replay_mismatch"),
+    )
+    for damage, code in damages:
+        damage()
+        with pytest.raises(CodedError) as excinfo:
+            _corpus(archive, saved.store)
+        assert _code(excinfo) == code
+
+
+@pytest.mark.integration
+def test_corpus_replays_after_a_run_is_replaced(saved):
+    archive = _with_runs(saved)
+    east, rerun = saved.runs["east"], saved.runs["east-paired-rerun"]
+    assert rerun.manifest_hash != east.manifest_hash
+    archive.remove_run("east", at=datetime(2026, 2, 1, tzinfo=UTC), note="window misconfigured")
+    archive.add_run(saved.store, rerun, paired=saved.paired["east-paired-rerun"])
+    _summary_path(saved, east).unlink()
+    east_trial = _corpus(archive, saved.store).trials[0]
+    assert east_trial == _trial("east", rerun, saved.paired["east-paired-rerun"])
+
+
+@pytest.mark.integration
+def test_corpus_succeeds_on_the_archive_left_by_a_refused_save(saved):
+    path = saved.root / "archive.json"
+    _archive(saved).save()
+    first, second = ExperimentArchive.open(path), ExperimentArchive.open(path)
+    for archive in (first, second):
+        archive.add_run(saved.store, saved.runs["east"], paired=saved.paired["east"])
+    second.add_run(saved.store, saved.runs["north"], paired=saved.paired["north"])
+    first.save()
+    with pytest.raises(CodedError) as excinfo:
+        second.save()
+    assert _code(excinfo) == "portfolio.archive.changed_on_disk"
+
+    trials = _corpus(ExperimentArchive.open(path), saved.store).trials
+    east = _trial("east", saved.runs["east"], saved.paired["east"])
+    assert trials == (east, *(_unavailable(eid) for eid in MARKETS[1:]))
+
+
+@pytest.mark.integration
+def test_corpus_carries_overridden_arms(saved):
+    archive = _archive(saved)
+    _register(archive, "west", control="legacy", treatment="fast", replace=True)
+    archive.add_run(saved.store, saved.runs["west-arms"])
+    west = _corpus(archive, saved.store, experiments=["west"]).trials
+    assert west == (_trial("west", saved.runs["west-arms"], control="legacy", treatment="fast"),)
+
+
+@pytest.mark.integration
+def test_corpus_refuses_a_run_that_differs_from_the_recorded_manifest(saved):
+    archive = _with_runs(saved)
+    archive.save()
+    path = saved.root / "archive.json"
+    data = json.loads(path.read_text())
+    data["experiments"]["east"]["run"]["manifest_hash"] = saved.runs["north"].manifest_hash
+    path.write_text(_canonical(data))
+    with pytest.raises(CodedError) as excinfo:
+        _corpus(ExperimentArchive.open(path), saved.store)
+    assert _code(excinfo) == "portfolio.corpus.run_mismatch"
+
+    shutil.rmtree(saved.root / "runs")
+    with pytest.raises(CodedError) as excinfo:
+        _corpus(archive, saved.store)
+    assert _code(excinfo) == "store.run.not_found"
+
+
 @pytest.mark.integration
 def test_unusable_selection_refuses_before_reading_runs(saved):
     archive = _with_runs(saved)
     shutil.rmtree(saved.root / "runs")
+    requests = (
+        lambda experiments: _corpus(archive, saved.store, experiments=experiments),
+        lambda experiments: _replication_set(archive, experiments=experiments),
+    )
     for experiments, code in (
         ("east", "model.field.type"),
         (["east", "north", "east"], "portfolio.archive.duplicate_entry"),
     ):
-        with pytest.raises(CodedError) as excinfo:
-            _replication_set(archive, experiments=experiments)
-        assert _code(excinfo) == code
+        for request in requests:
+            with pytest.raises(CodedError) as excinfo:
+                request(experiments)
+            assert _code(excinfo) == code
+
+    unsupported: Any = "unknown"
+    with pytest.raises(CodedError) as excinfo:
+        archive.corpus(saved.store, "checkout-v1", selection=unsupported)
+    assert _code(excinfo) == "model.field.literal"
+
+
+@pytest.mark.integration
+def test_corpus_reads_a_run_saved_without_paired_evidence(saved):
+    """The format released versions write; its experiment has no paired summary to look up."""
+    archive = _archive(saved)
+    rerun = saved.runs["east-rerun"]
+    archive.add_run(saved.store, rerun)
+    assert not (saved.root / "paired").exists()
+    east = _corpus(archive, saved.store).trials[0]
+    assert east == _trial("east", rerun)
+    assert east.covariance is None

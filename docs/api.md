@@ -156,6 +156,7 @@ values.
 - [Reuse saved experiments](guides/reuse-experiment-history.md) for replication estimates, cross-metric relationships and a prior for a new experiment.
 - `ReplicationSet`'s `inclusion_rule`, `independence_basis` and `model_rationale` are optional, and `dependence` defaults to `"independent"`.
 - `increment.portfolio.ExperimentArchive` records each program and experiment once in one file you commit, checks each saved run against its registration, and builds the replication set and records for `synthesize`. See [results in a store](guides/replication-synthesis.md#results-in-a-store).
+- `ExperimentArchive.corpus` builds the `EvidenceCorpus` for `estimate_trial_relationship` from the archive, replaying each run's paired summary; [reuse saved experiments](guides/reuse-experiment-history.md) shows it and how to bring runs from a hand-kept catalog into an archive.
 
 - Correct small relative mean effects that rounded to zero, paired effects that
   depended on row order, delayed-outcome differences that lost small gaps, and

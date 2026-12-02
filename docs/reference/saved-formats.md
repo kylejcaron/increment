@@ -78,8 +78,9 @@ sorted by `removed_at`, then `run_id`. `open()` accepts any key or list order;
 `save()` sorts them again.
 
 An experiment without a run is a missing replication with reason
-`run_not_added`. When the experiment has removed runs, the reason's context
-holds the latest one's `removed_at` and `note`.
+`run_not_added`, and a corpus trial with `unavailable_reason` `run_not_added`.
+When the experiment has removed runs, the replication reason's context holds
+the latest one's `removed_at` and `note`.
 
 The archive has one writer at a time. `save()` refuses with
 `portfolio.archive.changed_on_disk` when the file changed after it was opened,
