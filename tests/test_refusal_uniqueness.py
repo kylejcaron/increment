@@ -885,6 +885,19 @@ def test_evidence_refusals_round_trip_pickle_and_deepcopy() -> None:
         resolver.close()
 
 
+def _window_law_reference_refuses() -> None:
+    from increment.semantics.unit_cycle import UnitCycleTApproximation
+    from tests.test_switchback_window_frame import A6, B6, _run_window_frame_outcome
+
+    window_law = _run_window_frame_outcome(
+        units={"a": A6, "b": B6}, contrast_reference=UnitCycleTApproximation()
+    )
+    assert (window_law.code, window_law.context["reason"]) == (
+        "source.switchback.contrast_reference",
+        "window_law_reference",
+    )
+
+
 @pytest.mark.integration
 def test_each_evidence_hazard_has_one_code_on_every_constructor(
     seeded_con, seeded_defs, tmp_path
@@ -980,6 +993,8 @@ def test_each_evidence_hazard_has_one_code_on_every_constructor(
                 "offered",
                 "route",
             }
+
+        _window_law_reference_refuses()
     finally:
         summary_resolver.close()
         cast(Any, definitions_resolver).close()

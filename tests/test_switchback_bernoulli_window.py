@@ -201,3 +201,18 @@ def test_existing_law_json_is_unchanged():
             window=SwitchbackWindow(washout_steps=0, observation_steps=1),
         ).model_dump(mode="json")
         assert dumped == _BASE_DUMPS[law.scheme]
+
+
+def test_non_window_exposure_metadata_rejects_window_counts():
+    from increment.estimation.contrast_results import _FixedCountMetadata
+
+    base = _FixedCountMetadata(periods_per_cycle=3, treated_periods=1, treatment_probability=1 / 3)
+    base._validate_exposure("fixed_count", None)
+    with pytest.raises(CodedError) as caught:
+        base.model_copy(update={"treated_windows": 2})._validate_exposure("fixed_count", None)
+    assert caught.value.code == "estimation.contrast.exposure"
+    with pytest.raises(CodedError) as caught:
+        _FixedCountMetadata(assigned_control_windows=2)._validate_exposure(
+            "independent_bernoulli_order", 0.5
+        )
+    assert caught.value.code == "estimation.contrast.exposure"

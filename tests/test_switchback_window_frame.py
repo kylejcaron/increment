@@ -1,0 +1,373 @@
+"""Per-window coin-flip switchbacks on the frame route: admitted schedules and hand-derived estimates."""
+
+from __future__ import annotations
+
+import datetime
+import math
+from dataclasses import dataclass, field
+from typing import Any
+
+import polars as pl
+import pytest
+import scipy.stats
+
+from increment import AnalysisPlan, MetricSpec, from_switchback_frame
+from increment.declarations import Method
+from increment.errors import CodedError
+from increment.semantics.assignment import (
+    BernoulliWindowOrder,
+    SwitchbackAssignment,
+    SwitchbackWindow,
+)
+from increment.semantics.design import Randomized
+from increment.semantics.models import InferenceSpec, MultiplicitySpec, Winsorization
+from increment.semantics.unit_cycle import UnitCycleTApproximation
+from tests.analysis_factory import view_readout
+
+# Arms per window (True = treated) and outcomes per window.
+A = ((True, True, False, False), (10, 12, 7, 9))
+B = ((True, True, True, False, False), (5, 9, 7, 4, 6))
+A6 = ((True, True, False, False, False, False), (10, 12, 7, 9, 8, 8))
+B6 = ((True, True, True, False, False, False), (5, 9, 7, 4, 6, 5))
+S6 = (A6[0], (5, 9, 7, 4, 6, 5))
+B_ONE = ((True,) * 5 + (False,), (10, 12, 7, 9, 8, 8))
+
+
+@dataclass(frozen=True)
+class _Outcome:
+    row: Any = None
+    code: str | None = None
+    context: dict[str, Any] = field(default_factory=dict)
+
+
+def _window_rows(units, *, window: SwitchbackWindow, washout_outcome=None, sessions_zero=()):
+    rows: list[dict[str, Any]] = []
+    for unit, (arms, orders) in units.items():
+        for cycle, (treated, y) in enumerate(zip(arms, orders, strict=True)):
+            for step in range(window.washout_steps + window.observation_steps):
+                washout = step < window.washout_steps
+                rows.append(
+                    {
+                        "unit": unit,
+                        "cycle": cycle,
+                        "period": 0,
+                        "step": step,
+                        "group": "treatment" if treated else "control",
+                        "orders": float(
+                            washout_outcome if washout and washout_outcome is not None else y
+                        ),
+                        "revenue": float(y),
+                        "sessions": 0 if (unit, treated) in sessions_zero else 2,
+                    }
+                )
+    return rows
+
+
+def _forecast_rows(units):
+    return [
+        {
+            "unit": unit,
+            "cycle": cycle,
+            "period": 0,
+            "pre": float(cycle % 3),
+            "forecast_at": datetime.date(2026, 1, 1),
+            "assigned_at": datetime.date(2026, 1, 2),
+        }
+        for unit, (arms, _) in units.items()
+        for cycle in range(len(arms))
+    ]
+
+
+def _frame_route(
+    units,
+    *,
+    independence_unit="unit_cycle",
+    metrics=("orders",),
+    window=None,
+    washout_outcome=None,
+    sessions_zero=(),
+    allocation=None,
+    contrast_reference=None,
+    interaction=None,
+    primary=None,
+    probability=0.5,
+    conversion=False,
+):
+    window = window or SwitchbackWindow(washout_steps=0, observation_steps=1)
+    specs = []
+    winsor = (
+        {"winsorization": Winsorization(upper_value=10.0)} if interaction == "winsorization" else {}
+    )
+    for name in metrics:
+        if name == "orders":
+            specs.append(
+                MetricSpec(name="orders", type="conversion" if conversion else "mean", **winsor)
+            )
+        elif name == "revenue":
+            specs.append(MetricSpec(name="revenue", type="mean"))
+        elif name == "orders_per_session":
+            specs.append(
+                MetricSpec(
+                    name="orders_per_session",
+                    type="ratio",
+                    numerator="orders",
+                    denominator="sessions",
+                )
+            )
+        elif name == "orders_adj":
+            specs.append(
+                MetricSpec(
+                    name="orders_adj",
+                    value_column="orders",
+                    type="mean",
+                    decision_method=Method.cuped(covariates="pre"),
+                )
+            )
+        else:
+            raise AssertionError(name)
+    assignment = SwitchbackAssignment(
+        sequence=BernoulliWindowOrder(
+            probability_treated=probability, independence_unit=independence_unit
+        ),
+        window=window,
+    )
+    references = {}
+    if contrast_reference is not None:
+        references = dict.fromkeys(metrics, contrast_reference)
+    forecasts = _forecast_rows(units) if "orders_adj" in metrics else None
+    frame = pl.DataFrame(
+        _window_rows(
+            units, window=window, washout_outcome=washout_outcome, sessions_zero=sessions_zero
+        )
+    )
+    experiment, resolver = from_switchback_frame(
+        frame,
+        unit="unit",
+        cycle="cycle",
+        period="period",
+        step="step",
+        group="group",
+        metrics=specs,
+        identification=Randomized(control_group="control", allocation=allocation),
+        assignment=assignment,
+        experiment_id="exp",
+        plan=AnalysisPlan(primary=primary or tuple(metrics), **_plan_options(interaction)),
+        contrast_references=references or None,
+        pre_assignment_forecasts=pl.DataFrame(forecasts) if forecasts else None,
+    )
+    return view_readout(experiment, resolver)
+
+
+def _plan_options(interaction):
+    if interaction == "sequential":
+        return {"inference": InferenceSpec(kind="always_valid")}
+    if interaction == "multiplicity_policy":
+        return {"view_multiplicity": MultiplicitySpec(correction="bh")}
+    return {}
+
+
+def _run_window_frame(units, **options) -> dict[str, Any]:
+    return {row.metric: row for row in _frame_route(units, **options)}
+
+
+def _run_window_frame_outcome(**options) -> _Outcome:
+    try:
+        return _Outcome(row=_frame_route(**options))
+    except CodedError as error:
+        return _Outcome(code=error.code, context=dict(error.context))
+
+
+def test_frame_route_reports_hand_derived_two_store_estimate():
+    row = _run_window_frame({"a": A6, "b": B6}, independence_unit="unit_cycle")["orders"]
+    assert row.estimate.value == pytest.approx(5 / 2)
+    assert row.standard_error == pytest.approx(math.sqrt(17 / 24))
+    assert row.dof == pytest.approx(867 / 211)
+
+
+def test_single_store_unit_level_runs():
+    row = _run_window_frame({"a": A}, independence_unit="unit_cycle")["orders"]
+    assert row.dof == pytest.approx(2.0)  # one store is rectangular
+
+
+def test_duplicating_the_shared_roster_leaves_estimate_and_error_unchanged():
+    one = _run_window_frame({"a": A6}, independence_unit="shared_block")["orders"]
+    two = _run_window_frame({"a": A6, "a2": A6}, independence_unit="shared_block")["orders"]
+    assert (one.estimate.value, one.standard_error, one.dof) == pytest.approx(
+        (3.0, math.sqrt(7 / 6), 147 / 109), rel=1e-12
+    )
+    assert (two.estimate.value, two.standard_error) == pytest.approx(
+        (one.estimate.value, one.standard_error), rel=1e-12
+    )
+
+
+def test_shared_roster_reports_the_roster_mean_estimate():
+    row = _run_window_frame({"a": A6, "b": S6}, independence_unit="shared_block")["orders"]
+    assert (row.estimate.value, row.standard_error, row.dof) == pytest.approx(
+        (9 / 4, math.sqrt(109 / 48), 35643 / 34993), rel=1e-12
+    )
+
+
+@pytest.mark.parametrize(
+    ("windows", "probability", "controls", "refused"),
+    [(6, 0.5, 2, False), (6, 0.5, 1, True), (14, 0.8, 2, False), (14, 0.8, 1, True)],
+)
+def test_one_unit_with_two_windows_per_arm_is_the_boundary(windows, probability, controls, refused):
+    treated = windows - controls
+    arms = (True,) * treated + (False,) * controls
+    outcomes = tuple(range(1, windows + 1))
+    outcome = _run_window_frame_outcome(
+        units={"a": (arms, outcomes)}, independence_unit="unit_cycle", probability=probability
+    )
+    if refused:
+        assert (outcome.code, outcome.context["reason"]) == (
+            "source.frame.switchback.schedule",
+            "insufficient_windows_per_arm",
+        )
+    else:
+        assert outcome.row is not None
+
+
+def test_unit_with_one_control_window_is_left_out_and_counted():
+    kept = _run_window_frame({"a": A6}, independence_unit="unit_cycle")["orders"]
+    row = _run_window_frame({"a": A6, "b": B_ONE}, independence_unit="unit_cycle")["orders"]
+    assert (row.estimate.value, row.standard_error, row.dof) == pytest.approx(
+        (kept.estimate.value, kept.standard_error, kept.dof), rel=1e-12
+    )
+    assert row.excluded_units == 1
+
+
+def test_no_unit_kept_refuses_with_the_schedule_reason():
+    outcome = _run_window_frame_outcome(units={"a": B_ONE}, independence_unit="unit_cycle")
+    assert (outcome.code, outcome.context["reason"]) == (
+        "source.frame.switchback.schedule",
+        "insufficient_windows_per_arm",
+    )
+
+
+def test_shared_series_with_one_control_window_refuses():
+    outcome = _run_window_frame_outcome(
+        units={"a": B_ONE, "b": B_ONE}, independence_unit="shared_block"
+    )
+    assert (outcome.code, outcome.context["reason"]) == (
+        "source.frame.switchback.schedule",
+        "insufficient_windows_per_arm",
+    )
+
+
+@pytest.mark.parametrize(
+    ("interaction", "code"),
+    [
+        ("sequential", "source.frame.switchback.plan"),
+        ("winsorization", "source.frame.switchback.metric"),
+        ("multiplicity_policy", "source.frame.switchback.plan"),
+    ],
+)
+def test_window_law_interactions_refuse(interaction, code):
+    outcome = _run_window_frame_outcome(units={"a": A6, "b": B6}, interaction=interaction)
+    assert outcome.code == code
+
+
+def test_shared_roster_disagreement_refuses():
+    outcome = _run_window_frame_outcome(units={"a": A6, "b": B6}, independence_unit="shared_block")
+    assert (outcome.code, outcome.context["reason"]) == (
+        "source.frame.switchback.schedule",
+        "shared_block_order_mismatch",
+    )
+
+
+def test_contrast_reference_refuses_for_window_law():
+    outcome = _run_window_frame_outcome(
+        units={"a": A6, "b": B6}, contrast_reference=UnitCycleTApproximation()
+    )
+    assert (outcome.code, outcome.context["reason"]) == (
+        "source.switchback.contrast_reference",
+        "window_law_reference",
+    )
+
+
+def test_ratio_and_forecast_metrics_run_under_window_law():
+    ratio = _run_window_frame({"a": A6, "b": B6}, metrics=("orders_per_session",))
+    assert ratio["orders_per_session"].method == "switchback_window_welch_t"
+    assert ratio["orders_per_session"].estimate.value == pytest.approx(5 / 4, rel=1e-12)
+    # Forecast adjustment needs three treated and three control windows per series; B6 has 3/3.
+    forecast = _run_window_frame({"b": B6}, metrics=("orders_adj",))["orders_adj"]
+    assert forecast.method == "switchback_window_welch_t"
+    assert forecast.estimate is not None
+
+
+def test_washout_steps_are_discarded_in_every_window():
+    window = SwitchbackWindow(washout_steps=1, observation_steps=1)
+    clean = _run_window_frame({"a": A6, "b": B6}, window=window, washout_outcome=0.0)["orders"]
+    dirty = _run_window_frame({"a": A6, "b": B6}, window=window, washout_outcome=1000.0)["orders"]
+    assert (dirty.estimate.value, dirty.standard_error, dirty.dof) == (
+        clean.estimate.value,
+        clean.standard_error,
+        clean.dof,
+    )
+    assert clean.estimate.value == pytest.approx(5 / 2)
+
+
+def test_two_primary_metrics_keep_their_own_decisions():
+    rows = _run_window_frame({"a": A6, "b": B6}, metrics=("orders", "revenue"))
+    for name in ("orders", "revenue"):
+        assert rows[name].estimate is not None
+        assert rows[name].alpha == pytest.approx(0.025)  # 0.05 split across the two primaries
+        assert rows[name].role == "primary"
+
+
+def test_zero_denominator_window_ratio_is_an_unavailable_row_in_run():
+    rows = _run_window_frame(
+        {"a": A}, metrics=("orders_per_session",), sessions_zero=(("a", False),)
+    )
+    row = rows["orders_per_session"]
+    assert row.estimate is None
+    assert row.failure_context["reason"] == "zero_denominator"
+
+
+def test_allocation_derivation_is_not_needed_when_omitted():
+    assert _run_window_frame({"a": A6, "b": B6})["orders"].estimate is not None
+
+
+def test_window_table_reports_law_columns_and_the_decision_p_value():
+    (table_row,) = _frame_route({"a": A6, "b": B6}).to_frame(backend="polars").to_dicts()
+    assert table_row["treatment_probability"] == 0.5
+    assert (table_row["treated_windows"], table_row["control_windows"]) == (5, 7)
+    assert table_row["p_value"] == pytest.approx(
+        2 * scipy.stats.t.sf((5 / 2) / math.sqrt(17 / 24), 867 / 211), rel=1e-12
+    )
+
+
+def test_window_law_declares_one_period_per_cycle():
+    assignment = SwitchbackAssignment(
+        sequence=BernoulliWindowOrder(probability_treated=0.5, independence_unit="unit_cycle"),
+        window=SwitchbackWindow(washout_steps=0, observation_steps=1),
+    )
+    assert assignment.periods_per_cycle == 1
+
+
+def test_conversion_windows_take_any_event_not_event_count():
+    # Two steps per window, both carrying the same 0/1 event flag. Window values are
+    # any-event indicators, so treated mean 2/3 and control mean 1/3 give 1/3.
+    # Summing the event counts per window would instead give 4/3 - 2/3 = 2/3.
+    window = SwitchbackWindow(washout_steps=0, observation_steps=2)
+    units = {"a": ((True, True, True, False, False, False), (1, 0, 1, 1, 0, 0))}
+    converted = _run_window_frame(units, window=window, conversion=True)["orders"]
+    assert converted.method == "switchback_window_welch_t"
+    assert converted.estimate.value == pytest.approx(1 / 3, rel=1e-12)
+
+
+def test_window_law_without_a_treatment_group_refuses_with_expected_weights():
+    outcome = _run_window_frame_outcome(
+        units={"a": ((False,) * 6, (1,) * 6), "b": ((False,) * 6, (0,) * 6)}
+    )
+    assert (outcome.code, outcome.context["reason"]) == (
+        "source.frame.switchback.identification",
+        "invalid_allocation",
+    )
+    assert (
+        outcome.context["expected_control_weight"],
+        outcome.context["expected_treatment_weight"],
+    ) == (
+        0.5,
+        0.5,
+    )
