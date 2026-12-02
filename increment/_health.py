@@ -230,21 +230,25 @@ def _allocation_check(
     from increment.estimation.diagnostics import NotApplicable
 
     check_name = "assigned_allocation" if population == "assigned" else "triggered_balance"
+    if (
+        isinstance(binding.state, ContrastAnalysisState)
+        and has_window_assignment_law(binding.state)
+        and is_warehouse_switchback_capture(binding.source)
+    ):
+        # Per-window counts exist only inside a warehouse run's captured scope; health reads none.
+        return HealthCheck(
+            check=check_name,
+            analysis_population=population,
+            availability="unavailable",
+            code="integrity.switchback_window_capture",
+            context={
+                "reason": "Per-window assignment counts are read only by a run "
+                "over the warehouse capture, not by health_check."
+            },
+        )
     if population == "assigned" and isinstance(binding.state, ContrastAnalysisState):
         metric = binding.metrics[0] if binding.metrics else None
         if metric is not None and has_window_assignment_law(binding.state):
-            if is_warehouse_switchback_capture(binding.source):
-                # Per-window counts exist only inside a warehouse run's captured scope.
-                return HealthCheck(
-                    check=check_name,
-                    analysis_population=population,
-                    availability="unavailable",
-                    code="integrity.switchback_window_capture",
-                    context={
-                        "reason": "Per-window assignment counts are read only by a run "
-                        "over the warehouse capture, not by health_check."
-                    },
-                )
             return _window_law_check(population, window_assignment_stats(binding.source, metric))
         return HealthCheck(
             check=check_name,

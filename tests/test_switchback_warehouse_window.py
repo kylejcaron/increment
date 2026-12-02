@@ -298,10 +298,107 @@ def test_warehouse_window_invalid_allocation_refuses_at_load(tmp_path):
     assert raised.value.context["reason"] == "invalid_allocation"
 
 
-def test_warehouse_window_derives_omitted_allocation(tmp_path):
+def test_warehouse_window_refuses_when_schedule_has_no_treatment_arm(tmp_path):
+    from increment._study import SWITCHBACK_IDENTIFICATION
+
+    ibis = pytest.importorskip("ibis")
     units = {"a": A6, "b": B6}
-    derived = _warehouse_rows(tmp_path, units, independence="unit_cycle", omit_allocation=True)[
-        "orders"
-    ]
-    explicit = _warehouse_rows(tmp_path, units, independence="unit_cycle")["orders"]
+    con = ibis.duckdb.connect()
+    try:
+        _load_window_tables(con, units)
+        con.raw_sql("UPDATE analytics.assignments SET arm = 'control'")
+        con.raw_sql("DROP TABLE analytics.absent_outcomes")
+        path = _write_definitions(
+            tmp_path, _window_definitions(units, independence="unit_cycle", omit_allocation=True)
+        )
+        with pytest.raises(CodedError) as raised:
+            _load(path, con)
+    finally:
+        con.disconnect()
+    assert raised.value.code == SWITCHBACK_IDENTIFICATION.code
+    assert raised.value.context["reason"] == "invalid_allocation"
+
+
+@pytest.mark.parametrize("probability", [0.5, 0.8])
+def test_warehouse_window_derives_omitted_allocation(tmp_path, probability):
+    units = {"a": A6, "b": B6}
+    derived = _warehouse_rows(
+        tmp_path, units, independence="unit_cycle", probability=probability, omit_allocation=True
+    )["orders"]
+    explicit = _warehouse_rows(
+        tmp_path,
+        units,
+        independence="unit_cycle",
+        probability=probability,
+        allocation={"control": 1 - probability, "treatment": probability},
+    )["orders"]
     assert derived.estimate.value == pytest.approx(explicit.estimate.value, rel=1e-12)
+
+
+def test_window_reducer_keeps_conversion_and_ratio_over_one_column_apart():
+    from increment.estimation.contrast import WindowContrastStats
+    from increment.frame import MetricSpec
+    from increment.semantics.assignment import BernoulliWindowOrder, SwitchbackWindow
+    from increment.switchback import (
+        RetainedPeriodSummaries,
+        window_contrast_stats,
+    )
+
+    sequence = BernoulliWindowOrder(probability_treated=0.5, independence_unit="unit_cycle")
+    units = ("a", "b")
+    cycles = (0, 1, 2, 3)
+    keys = tuple((unit, cycle, 0) for unit in units for cycle in cycles)
+    arms = tuple(
+        "treatment" if (unit_index + cycle) % 2 == 0 else "control"
+        for unit_index in range(len(units))
+        for cycle in cycles
+    )
+    conversions = [1, 0, 1, 1, 0, 1, 1, 0]
+    numerators = [3.0, 0.0, 5.0, 2.0, 1.0, 4.0, 0.0, 2.0]
+    denominators = [1.0, 2.0, 1.0, 2.0, 2.0, 1.0, 2.0, 1.0]
+    summaries = RetainedPeriodSummaries(
+        units=units,
+        cycles=cycles,
+        periods_per_cycle=1,
+        keys=keys,
+        arms=arms,
+        control_group="control",
+        treatment_group="treatment",
+        values={"sales": conversions},
+        window=SwitchbackWindow(washout_steps=0, observation_steps=1),
+        column_totals={"sales": numerators, "visits": denominators},
+    )
+    metadata = {
+        "probability_ct": None,
+        "randomization_law": "bernoulli_window",
+        "independence_grain": "unit_cycle",
+        "carryover_order": 0,
+        "observation_steps": 1,
+        "retained_steps": 1,
+        "control_group": "control",
+        "treatment_group": "treatment",
+        "n_units": len(units),
+        "n_cycles": len(keys),
+        "periods_per_cycle": 1,
+        "treatment_probability": 0.5,
+    }
+    conversion = MetricSpec(name="sales", type="conversion")
+    ratio = MetricSpec(name="rate", type="ratio", numerator="sales", denominator="visits")
+
+    combined = window_contrast_stats(
+        summaries, (conversion, ratio), sequence, metadata, {}, summaries.column_totals
+    )
+    conversion_only = window_contrast_stats(
+        summaries, (conversion,), sequence, metadata, {}, summaries.column_totals
+    )
+    ratio_only = window_contrast_stats(
+        summaries, (ratio,), sequence, metadata, {}, summaries.column_totals
+    )
+
+    def series(stats):
+        assert isinstance(stats, WindowContrastStats)
+        return stats.series
+
+    assert series(combined["sales"]) == series(conversion_only["sales"])
+    assert series(combined["rate"]) == series(ratio_only["rate"])
+    assert series(combined["rate"]) != series(combined["sales"])
