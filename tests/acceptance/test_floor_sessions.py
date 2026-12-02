@@ -233,3 +233,21 @@ def test_interpreter_pin_is_lower_bound_of_project_requirements(project_name, pi
             assert bounds == [Version(pin_spec.version)], (
                 f"Python {python_version}: {candidate} lower bound differs from {pin_spec}"
             )
+
+
+def test_core_floor_pins_exclude_floors_outside_core_dependencies(monkeypatch):
+    """A floor added only for an optional extra must not reach the core-only install."""
+    import noxfile
+
+    python_version = noxfile.PYTHON_VERSIONS[0]
+    monkeypatch.setitem(
+        noxfile.FLOOR_PINS,
+        python_version,
+        (*noxfile.FLOOR_PINS[python_version], "polars==1.40.0"),
+    )
+
+    core_names = {Requirement(pin).name for pin in noxfile._core_floor_pins(python_version)}
+
+    assert "polars" not in core_names
+    assert core_names <= noxfile._core_dependency_names()
+    assert {"pydantic", "pyarrow", "pyyaml"} <= core_names
