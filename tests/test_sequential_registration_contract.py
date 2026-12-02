@@ -2286,11 +2286,16 @@ def _swap_reveal_order(rows):
 
 @pytest.mark.slow
 @pytest.mark.parametrize(
-    "mutate",
-    [_change_actual_instant, _flip_assignment, _drop_an_outcome, _swap_reveal_order],
+    ("mutate", "expected_change"),
+    [
+        (_change_actual_instant, "order"),
+        (_flip_assignment, "assignment"),
+        (_drop_an_outcome, "values_or_definitions"),
+        (_swap_reveal_order, "order"),
+    ],
     ids=["instant", "assignment", "outcome", "unit-order"],
 )
-def test_exact_second_native_checkpoint_refuses_a_genuinely_changed_source(mutate):
+def test_exact_second_native_checkpoint_refuses_a_genuinely_changed_source(mutate, expected_change):
     from increment.errors import CodedError
     from tests.parity_harness import dataset as ds
 
@@ -2309,6 +2314,7 @@ def test_exact_second_native_checkpoint_refuses_a_genuinely_changed_source(mutat
                 experiment, resolver, finalized=True, as_of=date(2025, 1, 3), previous=prefix
             )
         assert refused.value.code == "sequential.continuation.rewrite"
+        assert refused.value.context["changed"] == expected_change
     finally:
         changed.disconnect()
 

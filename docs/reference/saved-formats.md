@@ -47,11 +47,11 @@ Applies to `ResultCell` and `AnalysisEnvelope`, including cells in a saved run.
 
 ## Sequential checkpoints
 
-**Writes**: version 2 for frame sources; version 3 for warehouse and artifact sources
+**Writes**: snapshot version 2 for frame sources; snapshot version 3 for warehouse and artifact sources. Per-cell checkpoints stay version 2.
 
 **Oldest readable**: version 2
 
-**Support window**: Versions 2 and 3. Any other version refuses with `sequential.continuation.legacy`. A version 2 checkpoint written from warehouse or artifact data refuses continuation with `sequential.continuation.legacy`, because its stored exposure proofs use the earlier backend timestamp text and the recomputed canonical UTC proofs disagree with it. A version 3 checkpoint continued from a frame source refuses with `sequential.continuation.rewrite`.
+**Support window**: Snapshot versions 2 and 3. Any other version refuses with `sequential.continuation.legacy`. A version 2 snapshot written from warehouse or artifact data refuses continuation with `sequential.continuation.legacy`, because its stored exposure proofs use the earlier backend timestamp text and the recomputed canonical UTC proofs disagree with it. A version 3 snapshot continued from a frame source refuses with `sequential.continuation.rewrite`.
 
 **Migration**: None. Keep the release that wrote the checkpoint, or replay its stored records without continuing: reload the exported checkpoint with `from_moments` and do not pass it as `previous=` to `capture_sequential`; see [checkpoint encoding](sequential-contracts.md#checkpoint-encoding). A new registration is a new experiment with its own alpha and must not re-test outcomes that the old registration already inspected. Nothing rewrites or resets a stored checkpoint automatically.
 
