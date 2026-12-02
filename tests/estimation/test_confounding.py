@@ -245,6 +245,9 @@ def test_missing_threshold_side_limit_is_null_with_reason(row):
     assert result.bias_factor_interval is None
     assert result.interval_unavailable_reason == "interval_limit_unavailable"
     assert math.isfinite(result.e_value_point)
+    sampling = result.as_cell().components["sampling"][0]
+    assert sampling.state == "available"
+    assert sampling.code is None
 
 
 def test_extreme_ratios():
