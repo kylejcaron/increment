@@ -108,6 +108,20 @@ def test_lin_two_series_uncorrelated_forecast_matches_difference_center():
     assert fit.center == diff.center
 
 
+def test_lin_two_series_pools_hc2_variance_and_dof():
+    # Forecasts (0, 1, 2) give max leverage 5/6. Series 1 is the hand case (intercepts
+    # 7/3 and 4/3, HC2 variances 1/18 and 2/9); series 2 treated y=(0, 1, 5) has intercept
+    # 2 and variance 1/2. Weights 1/2 give center 5/6, variance 1/4 and dof 54/19 (df 1 per arm).
+    arms = ((True,) * 3 + (False,) * 3,) * 2
+    outcomes = ((1, 2, 4, 0, 2, 2), (0, 1, 5, 0, 2, 2))
+    forecasts = ((0, 1, 2, 0, 1, 2),) * 2
+    fit = window_forecast_adjusted(arms, outcomes, forecasts)
+    assert fit.reason is None
+    assert fit.center == Fraction(5, 6)
+    assert fit.se == pytest.approx(0.5, rel=1e-12)
+    assert fit.dof == pytest.approx(54 / 19, rel=1e-12)
+
+
 def test_ratio_of_retained_totals_per_arm():
     series = series_moments((True, True, False, False), (4, 6, 2, 2), (2, 2, 2, 2))
     fit = window_ratio((series,), alpha=0.05)
