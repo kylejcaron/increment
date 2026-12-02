@@ -136,24 +136,25 @@ def _validated_plan(
 def _selection_level(plan: _DecisionPlan, family: Any) -> float | Fraction | None:
     """The level a family's selection runs at, or None when none is declared.
 
-    A whole-window sequential e-BH family runs at the exact rational ``q`` of its population
-    registration. The display float on the family is that ``q`` rounded, and the rounding can
-    cross a selection boundary; other families keep their declared float level.
+    A registered whole-window or breakout e-BH family runs at the exact rational ``q`` of its
+    population registration. The display float on the family is that ``q`` rounded, and the
+    rounding can cross a selection boundary. As-of families, other procedures, and populations
+    without a registration keep their declared float level.
     """
     multiplicity = family.family
     if multiplicity is None or multiplicity.q is None:
         return None
-    if multiplicity.correction != "e_bh" or family.view != "run":
+    if multiplicity.correction != "e_bh" or family.view not in {"run", "breakout"}:
         return multiplicity.q
     member = next(iter(family.members), None)
     if member is None:
-        return None
+        return multiplicity.q
     inference = plan.procedures[member.metric].inference
     if str(family.analysis_population) == "triggered":
         registration = getattr(inference, "triggered_registration", None)
     else:
         registration = getattr(inference, "registration", None)
-    return None if registration is None else registration.q
+    return multiplicity.q if registration is None else registration.q
 
 
 def _contrast_verdict(cell: Any, procedures: Mapping[str, Any]) -> Verdict:

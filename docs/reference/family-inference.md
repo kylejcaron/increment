@@ -337,13 +337,13 @@ The exact Bernoulli route provides finite-sample evidence under its assumptions.
 sampling construction; estimated variance does not make them exact e-values
 or let an oracle martingale theorem supply a finite-sample bound.
 
-A whole-window registered sequential e-BH family is selected at the exact rational `q` of its
-population's registration: `registration` for assigned cells and
+A whole-window or breakout registered sequential e-BH family is selected at the exact rational
+`q` of its population's registration: `registration` for assigned cells and
 `triggered_registration` for triggered cells. Its decision level is that
-rational unchanged; a population without a matching registration is not selected
-and reports `decision.family.level_missing`. The `family_q` column in readouts
-is a float rendering of that rational for presentation only and never sets a
-decision. As-of families and fixed-horizon BH keep their declared level.
+rational unchanged. The `family_q` column in readouts is a float rendering of that
+rational for presentation only and never sets a decision. As-of families, fixed-horizon BH,
+and a population without a registration keep their declared level. A family with no declared
+level reports `decision.family.level_missing`.
 
 A family row reports `family_guarantee="finite_sample"` only when all members
 are exact; any asymptotic member makes it `"asymptotic_sequential"`. Every row
