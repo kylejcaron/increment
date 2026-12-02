@@ -1989,6 +1989,8 @@ def _has_sampling_result(row) -> bool:
         or getattr(row, "sampling_available", None) is False
     ):
         return False
+    if getattr(row, "interval_unavailable_reason", None) is not None:
+        return False
     if _has_point(row):
         return True
     if any(
