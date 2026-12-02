@@ -3931,10 +3931,15 @@ def _cuped_warehouse(
 
 
 def _run_cuped_error(
-    tmp_path, *, columns: str, rows: list[str], covariate: dict[str, Any] | None = None
-) -> tuple[CodedError, list, list[frozenset[str]]]:
-    """Run the CUPED warehouse switchback; return the refusal, temp tables left behind, and
-    the relation keys each session pin requested."""
+    tmp_path,
+    *,
+    columns: str,
+    rows: list[str],
+    covariate: dict[str, Any] | None = None,
+    extra_outcome_rows: str | None = None,
+) -> tuple[CodedError, list, list[str]]:
+    """Run the CUPED warehouse switchback; return the refusal, the temp tables left behind,
+    and the SQL of each temporary snapshot the run created."""
     from increment import run
 
     ibis = pytest.importorskip("ibis")
@@ -3942,22 +3947,24 @@ def _run_cuped_error(
     experiment, reader = _cuped_warehouse(
         tmp_path, con, columns=columns, rows=rows, primary=_cuped_primary(covariate=covariate)
     )
-    session = reader._source._session
-    pins: list[frozenset[str]] = []
-    session_pin = session.pin_sources
+    if extra_outcome_rows is not None:
+        con.raw_sql(f"INSERT INTO analytics.absent_outcomes VALUES {extra_outcome_rows}")
+    snapshots: list[str] = []
+    create_table = con.create_table
 
-    def record(*args, **kwargs):
-        pins.append(frozenset(kwargs.get("extra_relations") or {}))
-        return session_pin(*args, **kwargs)
+    def record_snapshot(name, obj=None, **kwargs):
+        if kwargs.get("temp") and obj is not None:
+            snapshots.append(str(con.compile(obj)))
+        return create_table(name, obj, **kwargs)
 
-    session.pin_sources = record
+    con.create_table = record_snapshot
     try:
         with pytest.raises(CodedError) as raised:
             run(experiment, reader)
         temp_tables = con.raw_sql(
             "SELECT table_name FROM duckdb_tables() WHERE temporary"
         ).fetchall()
-        return raised.value, temp_tables, pins
+        return raised.value, temp_tables, snapshots
     finally:
         reader.close()
         con.disconnect()
@@ -4005,10 +4012,10 @@ def _run_cuped_error(
     ],
 )
 def test_forecast_schema_refusals_precede_capture(tmp_path, columns, reason):
-    err, temp_tables, pins = _run_cuped_error(tmp_path, columns=columns, rows=[])
+    err, temp_tables, snapshots = _run_cuped_error(tmp_path, columns=columns, rows=[])
     assert (err.code, err.context["reason"]) == ("source.frame.switchback.metric", reason)
     assert temp_tables == []
-    assert not any("switchback:forecasts" in pin for pin in pins)
+    assert not any("forecasts" in sql for sql in snapshots)
 
 
 @pytest.mark.parametrize(
@@ -4025,27 +4032,16 @@ def test_forecast_schema_refusals_precede_capture(tmp_path, columns, reason):
         ("infinite_float_forecast", "nonfinite_forecast"),
     ],
 )
-def test_forecast_row_refusals_precede_outcome_reads(tmp_path, monkeypatch, case, reason):
-    from increment.query.switchback_source import SwitchbackWarehouseSource
-
-    reads: list[str] = []
-
-    def counting(name: str, original):
-        def wrapper(self, *args, **kwargs):
-            reads.append(name)
-            return original(self, *args, **kwargs)
-
-        return wrapper
-
-    for name in ("validate_observations_for_relations", "contrast_stats_for_relations"):
-        monkeypatch.setattr(
-            SwitchbackWarehouseSource,
-            name,
-            counting(name, getattr(SwitchbackWarehouseSource, name)),
-        )
-    err, _, _ = _run_cuped_error(tmp_path, columns=_FORECAST_COLUMNS, rows=_forecast_rows_for(case))
+def test_forecast_row_refusals_precede_outcome_reads(tmp_path, case, reason):
+    # The seeded outcome row is off-schedule. Its own refusal appears only if observation
+    # keys are checked before forecast rows, so the forecast reason proves the ordering.
+    err, _, _ = _run_cuped_error(
+        tmp_path,
+        columns=_FORECAST_COLUMNS,
+        rows=_forecast_rows_for(case),
+        extra_outcome_rows="('ghost', 0, 0, 0, 1)",
+    )
     assert (err.code, err.context["reason"]) == ("source.frame.switchback.metric", reason)
-    assert reads == []
 
 
 def test_capture_projects_only_role_clock_and_requested_forecast_columns(tmp_path):
@@ -4169,7 +4165,7 @@ def test_forecast_key_refusal_names_least_offending_key(tmp_path, extra_rows, ke
 @pytest.mark.parametrize("name", ["store_id", "cycle", "period", "forecast_at", "assigned_at"])
 def test_forecast_column_named_like_a_role_or_clock_column_is_refused(tmp_path, name):
     covariate = {"name": name, "kind": "continuous", "missing": "refuse"}
-    err, temp_tables, pins = _run_cuped_error(
+    err, temp_tables, snapshots = _run_cuped_error(
         tmp_path, columns=_FORECAST_COLUMNS, rows=[], covariate=covariate
     )
     assert (err.code, err.context["reason"]) == (
@@ -4177,7 +4173,7 @@ def test_forecast_column_named_like_a_role_or_clock_column_is_refused(tmp_path, 
         "forecast_columns",
     )
     assert temp_tables == []
-    assert not any("switchback:forecasts" in pin for pin in pins)
+    assert not any("forecasts" in sql for sql in snapshots)
 
 
 _CUPED_UNITS = tuple("abcdefghijkl")
