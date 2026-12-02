@@ -2757,6 +2757,18 @@ def test_unrepresentable_log_interval_keeps_point_and_nulls_interval():
     }
     assert flags[("rev", "control")] is False
     assert flags[("healthy", "control")] is True
+    failures = {
+        (metric, group): (code, message)
+        for metric, group, code, message in (
+            result.readout(values_view)
+            .to_frame(backend="polars")
+            .select(["metric", "group_id", "failure_code", "failure_message"])
+            .iter_rows()
+        )
+    }
+    code, message = failures[("rev", "control")]
+    assert code == "log_interval_not_representable"
+    assert message is not None and "reason unavailable" not in message
 
     healthy = by_key[("healthy", "control")]
     assert healthy.value.lb is not None and healthy.value.ub is not None

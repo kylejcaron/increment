@@ -674,6 +674,14 @@ class ResultCell:
                 reason=_failure_text(code, context, metric),
                 context=context,
             )
+        elif (interval := getattr(row, "interval_unavailable_reason", None)) is not None:
+            code = interval
+            sampling = ComponentStatus(
+                "unavailable",
+                code=code,
+                reason=_failure_text(code, {}, metric),
+                context={},
+            )
         elif retained:
             sampling = ComponentStatus("available")
         else:

@@ -144,6 +144,10 @@ _CELL_FAILURE_REFUSALS = refusals(
             "values available in that arm, then correct the data or policy and rerun"
         ),
         "readout.cell.unsupported_request": "Requested cell is unsupported: {reason}",
+        "log_interval_not_representable": (
+            "The interval for this daily arm mean is unavailable: its log-scale bounds are "
+            "outside the representable float range; the point estimate is kept"
+        ),
     },
 )
 _WIRE_REFUSALS = refusals(

@@ -150,6 +150,8 @@ def _unscoped_cell(row) -> InterpretedCell:
     if failure_code is None and getattr(row, "sampling_available", None) is False:
         failure_code = getattr(row, "sampling_reason_code", None)
         failure_context = getattr(row, "sampling_reason_context", None)
+    if failure_code is None and getattr(row, "interval_unavailable_reason", None) is not None:
+        failure_code = row.interval_unavailable_reason
     failure_message = _failure_message(
         failure_code, failure_context, getattr(row, "metric", None), row
     )
@@ -249,6 +251,8 @@ def _failure_and_availability(row, record):
         failure_context = getattr(row, "failure_context", None) or getattr(
             row, "sampling_reason_context", None
         )
+    elif row is not None and getattr(row, "interval_unavailable_reason", None) is not None:
+        failure_code, failure_context = row.interval_unavailable_reason, None
     elif sampling is not None and not sampling.available:
         failure_code, failure_context = sampling.reason_code, sampling.reason_context
     elif row is not None:

@@ -1348,8 +1348,6 @@ class DailyMetricValue(CodedModel, BaseModel):
     value: Estimate | None  # absolute mean; CI: exp of the log-scale Wald interval
     value_scale: Literal["absolute"] = "absolute"
     unavailable: ExclusionReason | None = None
-    # Set when the log-scale interval has an endpoint outside float range; ``value`` is kept.
-    interval_unavailable_reason: Literal["log_interval_not_representable"] | None = None
     n: int
     ds_basis: Literal["calendar", "cohort"] = "calendar"
     dimension: str | None = None  # the breakout column name, e.g. "country"
@@ -1378,12 +1376,16 @@ class DailyMetricValue(CodedModel, BaseModel):
             )
         return self
 
+    @property
+    def interval_unavailable_reason(self) -> Literal["log_interval_not_representable"] | None:
+        """Why a present mean has no interval, else None (a point is kept, its bounds are null)."""
+        if self.value is None or self.value.lb is not None:
+            return None
+        return "log_interval_not_representable"
+
     def __setstate__(self, state: dict[str, object]) -> None:
-        # A value pickled before ``value_scale`` or ``interval_unavailable_reason`` existed
-        # has no entry for it.
-        dict_state = cast("dict[str, object]", state["__dict__"])
-        dict_state.setdefault("value_scale", "absolute")
-        dict_state.setdefault("interval_unavailable_reason", None)
+        # A value pickled before ``value_scale`` was a field has no entry for it.
+        cast("dict[str, object]", state["__dict__"]).setdefault("value_scale", "absolute")
         super().__setstate__(state)
 
 
@@ -5134,9 +5136,6 @@ def run_daily(
                 metric=metric,
                 group_id=group_id,
                 value=estimate,
-                interval_unavailable_reason=(
-                    None if interval is not None else "log_interval_not_representable"
-                ),
                 n=n,
                 ds_basis=ds_basis,
                 dimension=dimension,
