@@ -224,6 +224,16 @@ def _require_name(model: str, field: str, value: object) -> None:
         )
 
 
+def _build[RecordT: _Record](record: type[RecordT], method: str, **fields: object) -> RecordT:
+    """Build an internal record; a field refusal names the public ``method``, not the record."""
+    try:
+        return record(**fields)
+    except InvalidRequestError as exc:
+        if exc.code not in MODEL_FIELD_REFUSALS or exc.context.get("model") != record.__name__:
+            raise
+        refuse(MODEL_FIELD_REFUSALS[exc.code], **(dict(exc.context) | {"model": method}))
+
+
 def _require_aware(model: str, field: str, value: object) -> None:
     if not isinstance(value, datetime) or value.utcoffset() is None:
         refuse(
@@ -282,7 +292,15 @@ class ExperimentArchive:
     def open(cls, path: Path | str, *, paired_dir: Path | str | None = None) -> ExperimentArchive:
         """Load a saved archive; files any earlier version wrote open unchanged."""
         resolved, paired = cls._paths(path, paired_dir)
-        archive, digest = _read(resolved)
+        try:
+            archive, digest = _read(resolved)
+        except FileNotFoundError:
+            refuse(
+                _MISSING,
+                kind="file",
+                name=str(resolved),
+                action="start it with ExperimentArchive.create",
+            )
         return cls(resolved, paired, dict(archive.programs), dict(archive.experiments), digest)
 
     def add_program(  # noqa: PLR0913
@@ -309,7 +327,9 @@ class ExperimentArchive:
         run recorded, it may only add metrics.
         """
         _require_name("ExperimentArchive.add_program", "name", name)
-        program = _Program(
+        program = _build(
+            _Program,
+            "ExperimentArchive.add_program",
             intervention_class=intervention_class,
             intervention=intervention,
             comparator=comparator,
@@ -324,6 +344,9 @@ class ExperimentArchive:
         )
         if control == treatment:
             refuse(_TARGET, experiment_id=name, reason=_SAME_ARMS)
+        for experiment_id, entry in self._entries.items():
+            if entry.program == name and len(set(_arms(program, entry))) == 1:
+                refuse(_TARGET, experiment_id=experiment_id, reason=_SAME_ARMS)
         current = self._programs.get(name)
         if current is not None:
             if not replace:
@@ -374,7 +397,9 @@ class ExperimentArchive:
         if enrollment_start is not None:
             _require_aware("ExperimentArchive.register", "enrollment_start", enrollment_start)
         current = self._entries.get(experiment_id)
-        entry = _Entry(
+        entry = _build(
+            _Entry,
+            "ExperimentArchive.register",
             program=program,
             setting=setting,
             independence_group=independence_group,
@@ -549,6 +574,8 @@ class ExperimentArchive:
             names = ", ".join(repr(name) for name in sorted(programs))
             refuse(_SET_MISMATCH, reason=f"its experiments belong to the programs {names}")
         program = programs.pop()
+        if replications.target_settings != self._programs[program].population:
+            refuse(_SET_MISMATCH, reason="its target settings are not the program's population")
         _, entries = self._select(program, [member.experiment_id for member in members])
         for member, built in zip(
             members, self._members(program, entries, members[0].metric), strict=True

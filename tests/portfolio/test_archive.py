@@ -177,6 +177,14 @@ def test_create_refuses_existing_path(tmp_path):
     assert path.read_text() == "{}\n"
 
 
+def test_open_refuses_a_missing_path(tmp_path):
+    path = tmp_path / "archive.json"
+    with pytest.raises(CodedError) as excinfo:
+        ExperimentArchive.open(path)
+    assert _code(excinfo) == "portfolio.archive.missing_entry"
+    assert not path.exists()
+
+
 def test_register_refuses_unknown_program_and_duplicate_id(tmp_path):
     path = tmp_path / "archive.json"
     archive = ExperimentArchive.create(path)
@@ -231,15 +239,39 @@ def test_unusable_program_name_or_experiment_id_refuses_before_recording(tmp_pat
     )
 
 
+def test_bad_field_refusal_names_the_public_method(tmp_path):
+    archive = ExperimentArchive.create(tmp_path / "archive.json")
+    _add_program(archive)
+
+    with pytest.raises(InvalidRequestError) as excinfo:
+        _add_program(archive, "checkout-v2", intervention="")
+    context = excinfo.value.context
+    assert (_code(excinfo), context["model"], context["field"]) == (
+        "model.field.length",
+        "ExperimentArchive.add_program",
+        "intervention",
+    )
+    with pytest.raises(InvalidRequestError) as excinfo:
+        _register(archive, "east", planned_control=-1)
+    context = excinfo.value.context
+    assert (_code(excinfo), context["model"], context["field"]) == (
+        "model.field.range",
+        "ExperimentArchive.register",
+        "planned_control",
+    )
+
+
 def test_equal_arms_refuse_before_recording(tmp_path):
     path = tmp_path / "archive.json"
     archive = ExperimentArchive.create(path)
     _add_program(archive)
     _register(archive, "east")
+    _register(archive, "north", control="old")
 
-    with pytest.raises(InvalidRequestError) as excinfo:
-        _add_program(archive, control="new", replace=True)
-    assert _code(excinfo) == "synthesis.target_mismatch"
+    for arms in ({"control": "new"}, {"treatment": "old"}):
+        with pytest.raises(InvalidRequestError) as excinfo:
+            _add_program(archive, replace=True, **arms)
+        assert _code(excinfo) == "synthesis.target_mismatch"
     for arms in ({"control": "new"}, {"treatment": "current"}, {"control": "a", "treatment": "a"}):
         with pytest.raises(InvalidRequestError) as excinfo:
             _register(archive, "east", replace=True, **arms)
@@ -250,7 +282,10 @@ def test_equal_arms_refuse_before_recording(tmp_path):
         {
             "schema_version": 1,
             "programs": {"checkout-v1": PROGRAM_FILE},
-            "experiments": {"east": _entry_file("east")},
+            "experiments": {
+                "east": _entry_file("east"),
+                "north": _entry_file("north", control="old"),
+            },
         }
     )
 
@@ -746,10 +781,10 @@ def _member(eid, **changes):
     return Member(**(fields | changes))
 
 
-def _roster(members=None, **notes):
+def _roster(members=None, target_settings="eligible checkout accounts", **notes):
     return ReplicationSet(
         members=tuple(_member(eid) for eid in MARKETS) if members is None else members,
-        target_settings="eligible checkout accounts",
+        target_settings=target_settings,
         **JUDGMENTS,
         **(NOTES | notes),
     )
@@ -872,14 +907,21 @@ def test_records_refuse_a_set_the_archive_did_not_build(tmp_path):
     )
 
     refused_sets = (
-        ((_member("east", setting="east coast"), *members[1:]), "replication_set_mismatch"),
-        ((_member("central"), *members), "replication_set_mismatch"),
-        ((_member("nowhere"), *members), "missing_entry"),
-        (tuple(_member(m.experiment_id, metric="latency") for m in members), "missing_entry"),
+        (
+            _roster((_member("east", setting="east coast"), *members[1:])),
+            "replication_set_mismatch",
+        ),
+        (_roster((_member("central"), *members)), "replication_set_mismatch"),
+        (_roster(target_settings="every checkout account"), "replication_set_mismatch"),
+        (_roster((_member("nowhere"), *members)), "missing_entry"),
+        (
+            _roster(tuple(_member(m.experiment_id, metric="latency") for m in members)),
+            "missing_entry",
+        ),
     )
-    for edited, code in refused_sets:
+    for roster, code in refused_sets:
         with pytest.raises(CodedError) as excinfo:
-            archive.records(store, _roster(edited))
+            archive.records(store, roster)
         assert _code(excinfo) == f"portfolio.archive.{code}"
 
     refused_requests = (
