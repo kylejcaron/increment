@@ -205,7 +205,7 @@ def _family_registration(plan: _DecisionPlan, family: Any, metric: str) -> Any:
 
 def _member_coordinate(member: Any) -> tuple[Any, ...]:
     segment = ()
-    if member.dimension is not None:
+    if member.dimension is not None and member.dimension_value is not None:
         segment = ((member.dimension, member.dimension_value),)
     return (member.metric, member.group_id, member.estimand, segment)
 
