@@ -26,6 +26,7 @@ from scipy.stats import norm
 from increment import from_frame
 from increment.errors import (
     CapabilityError,
+    CodedError,
     IncrementWarning,
     InvalidRequestError,
     UnsupportedRequestError,
@@ -66,6 +67,7 @@ from increment.power.core import (
 from increment.power.pairwise import _segment_arm_sizes
 from increment.semantics.design import Randomized
 from increment.semantics.models import InferenceSpec, MethodSpec, QuantileMetric
+from increment.workflows import planning_baseline
 from tests.warning_codes import allow_warning_codes, warning_codes, warning_context
 
 from ._procedures import make_procedure
@@ -3555,6 +3557,184 @@ class TestBoundedDomain:
                 0.01, Baseline(mean=1.5, var=0.1), _randomized(metric_type="conversion")
             )
         assert baseline_refusal.value.code == "power.bounded_metric.baseline"
+
+    @staticmethod
+    def _four_of_eight_pilot() -> Baseline:
+        """The control arm of an eight-unit pilot with four conversions: mean one
+        half, with the pilot-uncertainty variance planning_baseline derives."""
+        frame = pd.DataFrame(
+            {
+                "unit_id": list(range(1, 17)),
+                "group_id": ["control"] * 8 + ["treatment"] * 8,
+                "conv": [1, 1, 1, 1, 0, 0, 0, 0] * 2,
+            }
+        )
+        pilot = from_frame(
+            frame,
+            shape="summary",
+            unit="unit_id",
+            group="group_id",
+            control="control",
+            metrics=[{"name": "conv", "type": "conversion"}],
+        )
+        baseline = planning_baseline(*pilot, "conv")
+        assert isinstance(baseline, Baseline)
+        return baseline
+
+    @staticmethod
+    def _segment_plan(
+        solver: str,
+        r_a: float,
+        r_b: float,
+        baseline_a: Baseline,
+        baseline_b: Baseline | None,
+        procedure: ArmPlanningProcedure,
+        n_per_arm: int = 20_000,
+    ) -> Any:
+        design = PowerDesign(power=0.8, allocation=0.5)
+        if solver == "required":
+            return segment_pairwise_required_sample_size(
+                r_a,
+                r_b,
+                0.5,
+                0.5,
+                baseline_a,
+                procedure=procedure,
+                baseline_b=baseline_b,
+                design=design,
+            )
+        return segment_pairwise_achieved_power(
+            n_per_arm,
+            r_a,
+            r_b,
+            0.5,
+            0.5,
+            baseline_a,
+            procedure=procedure,
+            baseline_b=baseline_b,
+            design=design,
+        )
+
+    @staticmethod
+    def _refusal_code(plan: Any) -> str | None:
+        """The stable code a planning call refuses with, or None if it returns."""
+        try:
+            plan()
+        except CodedError as refusal:
+            return refusal.code
+        return None
+
+    @pytest.mark.parametrize("solver", ["required", "forward"])
+    def test_segment_alternative_implying_rate_above_one_is_refused(self, solver):
+        """At p=0.9 a relative lift of 0.5 in segment A implies a rate of 1.35.
+        Both segment solvers refuse it before sizing arithmetic, where the
+        supplied baseline returned N=43 at power 0.81400144."""
+        procedure = ArmPlanningProcedure.standard("conversion")
+        with pytest.raises(InvalidRequestError) as refusal:
+            self._segment_plan(solver, 0.5, 0.0, Baseline.from_proportion(0.9), None, procedure)
+        assert refusal.value.code == "power.bounded_metric.rate_above_one"
+        assert refusal.value.context["role"] == "alternative"
+        assert refusal.value.context["implied_rate"] == pytest.approx(1.35)
+
+    @pytest.mark.parametrize("solver", ["required", "forward"])
+    @pytest.mark.parametrize(
+        ("r_a", "r_b", "implied"),
+        [(1.01, 0.0, 1.005), (0.0, 1.5, 1.25)],
+        ids=["segment-A", "segment-B"],
+    )
+    def test_real_pilot_alternative_above_one_is_refused_in_either_segment(
+        self, solver, r_a, r_b, implied
+    ):
+        """The p=0.5 pilot implies 1.005 for segment A at lift 1.01 and 1.25
+        for segment B at lift 1.5; each invalid segment is refused alone."""
+        pilot = self._four_of_eight_pilot()
+        with pytest.raises(InvalidRequestError) as refusal:
+            self._segment_plan(
+                solver, r_a, r_b, pilot, None, ArmPlanningProcedure.standard("conversion")
+            )
+        assert refusal.value.code == "power.bounded_metric.rate_above_one"
+        assert refusal.value.context["implied_rate"] == pytest.approx(implied)
+
+    @pytest.mark.parametrize("solver", ["required", "forward"])
+    def test_each_segment_is_checked_against_its_own_baseline(self, solver):
+        """Segment B's own baseline of 0.9 gives an implied rate of 1.08 at
+        lift 0.2. Segment A's baseline of 0.5 would only imply 0.6, so the
+        refusal shows B was checked against B's baseline."""
+        procedure = ArmPlanningProcedure.standard("conversion")
+        with pytest.raises(InvalidRequestError) as refusal:
+            self._segment_plan(
+                solver,
+                1.0,
+                0.2,
+                Baseline.from_proportion(0.5),
+                Baseline.from_proportion(0.9),
+                procedure,
+            )
+        assert refusal.value.code == "power.bounded_metric.rate_above_one"
+        assert refusal.value.context["implied_rate"] == pytest.approx(1.08)
+
+    @pytest.mark.parametrize("solver", ["required", "forward"])
+    @pytest.mark.parametrize(
+        ("procedure", "baseline_a", "baseline_b", "r_a", "r_b"),
+        [
+            pytest.param(
+                ArmPlanningProcedure.standard("conversion"),
+                Baseline.from_proportion(0.5),
+                None,
+                0.5,
+                0.0,
+                id="feasible-rate-0.75",
+            ),
+            pytest.param(
+                ArmPlanningProcedure.standard("conversion"),
+                Baseline.from_proportion(0.9),
+                Baseline.from_proportion(0.3),
+                0.05,
+                0.5,
+                id="unequal-baselines",
+            ),
+            pytest.param(
+                ArmPlanningProcedure.standard("conversion", alternative="less"),
+                Baseline.from_proportion(0.9),
+                None,
+                -0.5,
+                0.0,
+                id="decreasing-alternative",
+            ),
+            pytest.param(
+                ArmPlanningProcedure.standard("mean"),
+                Baseline(mean=1.5, var=4.0),
+                None,
+                1.0,
+                0.0,
+                id="unbounded-mean",
+            ),
+        ],
+    )
+    def test_feasible_and_unbounded_segment_alternatives_are_not_refused(
+        self, solver, procedure, baseline_a, baseline_b, r_a, r_b
+    ):
+        code = self._refusal_code(
+            lambda: self._segment_plan(solver, r_a, r_b, baseline_a, baseline_b, procedure)
+        )
+        assert code is None
+
+    @pytest.mark.parametrize("solver", ["required", "forward"])
+    def test_a_treatment_rate_of_exactly_one_passes_the_domain_check(self, solver):
+        """Rate one is a legal probability. Whether the segment contrast is
+        runnable is a separate availability question, so the assertion is only
+        that the domain refusal does not fire."""
+        code = self._refusal_code(
+            lambda: self._segment_plan(
+                solver,
+                1.0,
+                0.0,
+                Baseline.from_proportion(0.5),
+                None,
+                ArmPlanningProcedure.standard("conversion"),
+            )
+        )
+        assert code != "power.bounded_metric.rate_above_one"
 
 
 class TestFirstCrossingAndUnattainability:

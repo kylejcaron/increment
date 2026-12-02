@@ -53,8 +53,12 @@ from increment.power.core import (
     PowerDesign,
     PowerResult,
     QuantileBaseline,
+    _bounded_preflight,
+    _is_bounded_metric,
     _refuse_cuped_linear_planning,
+    _refuse_rate_above_one,
     _smallest_admissible_size,
+    _written_rate,
 )
 
 _PAIRWISE_N_PER_ARM_TOO_SMALL = RefusalSpec(
@@ -387,6 +391,30 @@ def _smallest_splittable(
     return _smallest_admissible_size(2, 2, ceiling, splits) or 2
 
 
+def _refuse_segment_rates_above_one(
+    procedure: ArmPlanningProcedure,
+    baseline_a: Baseline,
+    baseline_b: Baseline,
+    r_a: float,
+    r_b: float,
+) -> None:
+    """Refuse a bounded segment whose relative lift implies a rate above one.
+
+    Each segment is checked against its own baseline, on the lift as written:
+    the contrast uses ``r_a`` and ``r_b`` directly, so a segment's rate is
+    ``mean * (1 + r)``, the rule the single-arm solvers apply to a supplied lift.
+    """
+    if not _is_bounded_metric(procedure):
+        return
+    for baseline, lift in ((baseline_a, r_a), (baseline_b, r_b)):
+        _bounded_preflight(procedure, baseline, null_lift=0.0)
+        rate = _written_rate(baseline.mean, lift, 1.0)
+        if rate > 1:
+            _refuse_rate_above_one(
+                procedure, baseline, rate, role="alternative", relative_lift=lift
+            )
+
+
 def segment_pairwise_required_sample_size(
     r_a: float,
     r_b: float,
@@ -451,6 +479,7 @@ def segment_pairwise_required_sample_size(
         _raise("power.r_a_below", r_a=r_a, r_b=r_b, theta=theta)
     if alternative == "less" and theta > 0.0:
         _raise("power.r_a_above", r_a=r_a, r_b=r_b, theta=theta)
+    _refuse_segment_rates_above_one(procedure, baseline_a, baseline_b, r_a, r_b)
 
     if abs(theta) < 1e-15:
         _raise("power.r_a_r", r_a=r_a, r_b=r_b)
@@ -523,6 +552,7 @@ def segment_pairwise_achieved_power(
     if decision.null_lift != 0.0:
         _raise("power.segment_pairwise_achieved", null_lift=decision.null_lift)
     theta = _pairwise_theta(r_a, r_b)
+    _refuse_segment_rates_above_one(procedure, baseline_a, baseline_b, r_a, r_b)
 
     n_t, n_c = _compute_arms(n_per_arm, design)
     try:
