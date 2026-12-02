@@ -531,7 +531,8 @@ class ContrastResult(_FixedCountMetadata):
         if reason == "zero_standard_error":
             if window:
                 return (
-                    self.failure_code == "evidence.p_value.unavailable"
+                    not (ratio or adjusted)
+                    and self.failure_code == "evidence.p_value.unavailable"
                     and self.failure_context == {"metric": self.metric, "reason": reason}
                     and estimate is not None
                     and estimate.lb is None

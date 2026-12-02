@@ -344,6 +344,8 @@ class ContrastStats(_FixedCountMetadata):
 
     @model_validator(mode="after")
     def _distinct_groups(self) -> ContrastStats:
+        if self.randomization_law == "bernoulli_window":
+            _raise("estimation.contrast.metric_components", metric=self.metric)
         _validate_retained_window(self.observation_steps, self.retained_steps, self.carryover_order)
         _validate_assignment_metadata(self.randomization_law, self.independence_grain)
         self._validate_exposure(self.randomization_law, self.probability_ct)
@@ -466,6 +468,7 @@ class SwitchbackMetricStats(_MetricDesign):
                 and not self.ratio_components
                 and len(self.cuped_outcomes) == len(self.cuped_predictors) == n
             )
+        valid = valid and self.randomization_law != "bernoulli_window"
         if not valid:
             _raise("estimation.contrast.metric_components", metric=self.metric)
         return self
@@ -479,12 +482,16 @@ class WindowContrastStats(_MetricDesign):
 
     @model_validator(mode="after")
     def _admitted_series(self):
+        if self.randomization_law != "bernoulli_window":
+            _raise("estimation.contrast.metric_components", metric=self.metric)
         n = self.n_units if self.independence_grain == "unit_cycle" else 1
         denominators = [
             s.treated.den is not None and s.control.den is not None for s in self.series
         ]
-        valid = len(self.series) == n and (
-            all(denominators) if self.aggregation == "ratio" else not any(denominators)
+        valid = (
+            len(self.series) == n
+            and self.n_cycles == sum(s.treated.n + s.control.n for s in self.series)
+            and (all(denominators) if self.aggregation == "ratio" else not any(denominators))
         )
         probability = self.treatment_probability
         assert probability is not None  # the exposure validator requires it for this law

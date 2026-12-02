@@ -1,7 +1,7 @@
 import math
+from fractions import Fraction
 
 import pytest
-from scipy.stats import binom
 
 from increment._unit_cycle import window_admission_rule
 
@@ -37,9 +37,12 @@ def test_window_admission_probability_is_zero_below_four_windows():
 
 def test_window_admission_probability_keeps_precision_near_one():
     # The admitted mass 2 <= k <= W-2 is tiny when p is near 1; a survival-function
-    # difference would cancel to zero, a direct binomial sum keeps the value.
-    windows, probability = 40, 0.999
-    expected = float(binom.pmf(range(2, windows - 1), windows, probability).sum())
-    got = window_admission_rule(windows, probability).probability
+    # difference would cancel to zero. The reference sums the exact rational pmf.
+    windows, probability = 40, Fraction(0.999)
+    expected = sum(
+        math.comb(windows, k) * probability**k * (1 - probability) ** (windows - k)
+        for k in range(2, windows - 1)
+    )
+    got = window_admission_rule(windows, float(probability)).probability
     assert got > 0.0
-    assert math.isclose(got, expected, rel_tol=1e-9)
+    assert math.isclose(got, float(expected), rel_tol=1e-9)
