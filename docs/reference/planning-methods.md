@@ -476,11 +476,11 @@ under the noncentral chi-square with `K-1` degrees of freedom and noncentrality
 `lambda`. For two segments this reduces to `lambda = (theta_1 - theta_2)^2 / (var_1 + var_2)`.
 
 Power depends only on contrasts between segments. A common shift of every
-`theta_k`, or a reordering of the segments, leaves it unchanged, even when the
-shift is large enough that the absolute effects are not representable in
-float64. The solver centres on the minimum-variance segment and never forms the
-absolute weighted mean. When the noncentrality leaves float64 range, the result
-is `1.0`, its value to float precision.
+`theta_k`, or a reordering of the segments, leaves it unchanged when the
+shifted values are exact in float64. The solver centres on the minimum-variance
+segment and never forms the absolute weighted mean, so large absolute effects
+such as `1e16` keep their contrasts. When the noncentrality leaves float64
+range, the result is `1.0`, its value to float precision.
 
 These are numerical guarantees for the stated model. They do not establish that
 the segment estimates are Normal, independent, or have the stated variances.
