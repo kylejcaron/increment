@@ -1367,6 +1367,17 @@ class SwitchbackEvalResult(_FrozenResultModel):
         return self
 
 
+def _switchback_reference_kind(
+    scenario: SwitchbackScenario,
+) -> Literal["unit_t_approximation", "block_t"]:
+    """Name the reference the declared schedule is analyzed with.
+
+    Shared schedules analyze blocks with block-t; independent orders analyze
+    units with the unit-t approximation.
+    """
+    return "block_t" if scenario.shared_schedule else "unit_t_approximation"
+
+
 def _run_switchback_replication(scenario: SwitchbackScenario) -> Estimate:
     from increment._run import run
     from increment.builders import from_switchback_frame
@@ -1410,6 +1421,7 @@ def _run_switchback_replication(scenario: SwitchbackScenario) -> Estimate:
     results = run(experiment, resolver).readout()
     assert isinstance(results, ContrastResults)
     (row,) = results
+    assert row.reference == _switchback_reference_kind(scenario)
     assert row.estimate is not None  # This simulation generates complete dense mean outcomes.
     return row.estimate
 
@@ -1446,7 +1458,7 @@ def run_switchback_end_to_end(
         and scenario.true_carryover_order > scenario.declared_carryover_order
     )
     return SwitchbackEvalResult(
-        reference_kind="block_t" if scenario.shared_schedule else "unit_t_approximation",
+        reference_kind=_switchback_reference_kind(scenario),
         bias={"outcome": stats.bias},
         bias_mcse={"outcome": stats.bias_mcse},
         coverage_conditional={"outcome": stats.coverage_conditional},
