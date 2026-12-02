@@ -358,6 +358,19 @@ def test_switchback_contrast_references_refusal_names_what_was_requested(request
     assert raised.value.context == context
 
 
+def test_window_law_contrast_references_refuse_without_named_metrics():
+    assignment = {
+        "sequence": {"scheme": "bernoulli_window"},
+        "window": {"washout_steps": 0, "observation_steps": 1},
+    }
+    with pytest.raises(CodedError) as raised:
+        SwitchbackDeclaration.model_validate(
+            _switchback(assignment=assignment, contrast_references=None)
+        )
+    assert raised.value.code == "source.switchback.contrast_reference"
+    assert raised.value.context == {"metrics": (), "field": "contrast_references"}
+
+
 def test_saved_warehouse_switchback_with_envelope_refuses_instead_of_t_interval(tmp_path):
     import json
 
