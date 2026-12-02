@@ -2587,8 +2587,14 @@ def trend_table[V](
 
     # Prefer the latest complete period per (metric, nest), falling back to
     # the latest period overall; ascending sort + keep-last works since True sorts after False.
-    headline = frame.sort(["period_complete", "period"]).unique(
-        subset=["metric", nest_column], keep="last"
+    # An empty period's placeholder (n=0) shares a NULL nest with a real NULL
+    # segment, so observed rows rank above placeholders before period order applies.
+    observed = (nw.col("n") > 0).fill_null(False) if "n" in frame.columns else nw.lit(True)
+    headline = (
+        frame.with_columns(observed.alias("_observed"))
+        .sort(["_observed", "period_complete", "period"])
+        .unique(subset=["metric", nest_column], keep="last")
+        .drop("_observed")
     )
 
     has_ci = "ci_lb" in frame.columns and not headline["ci_lb"].is_null().all()

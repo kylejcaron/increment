@@ -2225,6 +2225,38 @@ def test_trend_table_renders_html():
     assert "purchase_rate" in html
 
 
+def test_trend_table_null_segment_headline_skips_empty_placeholder():
+    # The latest complete period is empty for every segment, so the NULL
+    # segment's only row there is an n=0 placeholder. Its headline must be the
+    # latest real value, not the blank placeholder.
+    pytest.importorskip("coeftable")
+    import datetime as dt
+    import re
+
+    import pandas as pd
+
+    from increment.tables import trend_table
+
+    frame = pd.DataFrame(
+        {
+            "metric": ["rev"] * 4,
+            "grain": ["week"] * 4,
+            "period": [dt.date(2026, 1, 5), dt.date(2026, 1, 12)] * 2,
+            "period_complete": [True, True, True, True],
+            "country": [None, None, "US", "US"],
+            "n": [5, 0, 3, 3],
+            "value": [42.5, float("nan"), 7.25, 8.125],
+            "ci_lb": [40.0, float("nan"), 6.0, 7.0],
+            "ci_ub": [45.0, float("nan"), 8.0, 9.0],
+        }
+    )
+    html = trend_table(frame).gt().as_raw_html()
+    body = html[html.find("<tbody") : html.find("</tbody>")]
+    cells = [c.strip() for c in re.findall(r">([^<>]*)<", body) if c.strip()]
+    assert "42.50" in cells
+    assert "[40.00, 45.00]" in cells
+
+
 def test_trend_table_rejects_missing_columns():
     pytest.importorskip("coeftable")
     import pandas as pd
