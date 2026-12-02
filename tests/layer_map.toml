@@ -29,6 +29,7 @@ core = [
   "increment.power.switchback_profiles",
   "increment.power.switchback_schedule",
   "increment.power.switchback_windows",
+  "increment.power._switchback_guards",
   "increment.power.holdout",
   "increment._holdout_look",
   "increment.results",

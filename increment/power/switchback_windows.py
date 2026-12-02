@@ -285,6 +285,15 @@ class _Closed:
     reason: WindowUnavailableReason | None
 
 
+def _zero_variance(baseline: SwitchbackWindowBaseline) -> bool:
+    """True when both arms have zero outcome SD, so the window difference has no variance.
+
+    The test is the same at every count and treatment probability, so it is decided
+    before the expected-window bound.
+    """
+    return baseline.treated_sd == 0 and baseline.sd_control == 0
+
+
 def _closed(
     n: int,
     delta: float,
@@ -293,6 +302,8 @@ def _closed(
 ) -> _Closed:
     """Closed-form values at a checked count; the caller has checked delta and procedure."""
     admission, kept, windows = _series_plan(n, baseline)
+    if _zero_variance(baseline):
+        return _Closed(admission, None, None, None, "degenerate_zero_variance")
     sequence = baseline.assignment.sequence
     assert isinstance(sequence, BernoulliWindowOrder)
     p = sequence.probability_treated
@@ -300,6 +311,7 @@ def _closed(
         return _Closed(admission, None, None, None, "insufficient_expected_windows")
     variance, df = _closed_form_variance(kept, baseline, windows)
     if df is None:
+        # Sds so small that their squares underflow to zero also have no variance.
         return _Closed(admission, None, None, None, "degenerate_zero_variance")
     two_sided = procedure.alternative == "two-sided"
     critical = t.isf(procedure.alpha / 2 if two_sided else procedure.alpha, df)
@@ -411,10 +423,13 @@ def switchback_window_required_size(
     """Smallest count whose closed-form power at delta reaches target_power.
 
     Counts are searched by doubling from the grain minimum, then bisecting for the
-    first count that reaches target_power; power is treated as nondecreasing in
-    count. Shared-grain counts whose expected windows per arm fall below two never
-    reach the target. Reaching the size cap returns no size, with reason
-    unrepresentable.
+    first count that reaches target_power. For a favorable effect power is
+    nondecreasing in count. At unit grain, admission B and the expected kept units
+    rise with n, so the variance falls and the t critical value falls with df. At
+    shared grain, once the expected windows per arm are at least two, admission and
+    df rise with T while the variance falls, so the critical value falls too. Counts
+    below that bound never reach the target. Reaching the size cap returns no size,
+    with reason unrepresentable.
     """
     _check_target(target_power)
     shared = baseline.planning_grain == "shared_block"

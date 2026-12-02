@@ -534,6 +534,9 @@ def switchback_achieved_power(
     A true zero variance is unavailable. Positive variance below float range
     remains positive for power calculation; only an unrepresentable SE is null.
     Effects are normalized to binary64 before calculation and recording.
+
+    A SwitchbackWindowBaseline dispatches to the per-window closed form, B times the
+    normal-tail power, at n >= 1 units (unit grain) or n >= 4 windows (shared grain).
     """
 
     if isinstance(baseline, SwitchbackWindowBaseline):
@@ -861,6 +864,10 @@ def switchback_minimum_detectable_effect(
     otherwise the curve increases to sqrt(n/a) (or infinity when a=0).
     A zero-variance maximum is excluded. c=0 is a constant positive
     half-line; a=c=0 is wholly degenerate. Asymptote equality is unattained.
+
+    A SwitchbackWindowBaseline dispatches to the per-window closed form, inverting
+    B times the normal-tail power, at n >= 1 units (unit grain) or n >= 4 windows
+    (shared grain).
     """
 
     if isinstance(baseline, SwitchbackWindowBaseline):
@@ -992,6 +999,9 @@ def switchback_required_blocks_or_units(
     power. This argument is for the planning reference, not the branch law.
     Doubling and integer bisection use that property only for favorable effects.
     The exact-integer float reference range is capped at 2**53.
+    A SwitchbackWindowBaseline dispatches to the per-window closed form, B times the
+    normal-tail power, searched at n >= 1 units (unit grain) or n >= 4 windows (shared
+    grain).
     """
 
     if isinstance(baseline, SwitchbackWindowBaseline):

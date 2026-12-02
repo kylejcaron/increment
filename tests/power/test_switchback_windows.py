@@ -515,6 +515,26 @@ def test_unit_grain_required_size_below_the_expected_window_bound_is_unavailable
     assert (r.n, r.n_unavailable_reason) == (None, "insufficient_expected_windows")
 
 
+def test_unit_grain_zero_variance_below_the_window_bound_is_degenerate():
+    # (1 - p) * 4 = 1 < 2; zero variance is decided before the window bound
+    r = switchback_window_required_size(
+        1.0, _baseline(0.75, 4, sd=0.0), _procedure(), target_power=0.8
+    )
+    assert (r.n, r.n_unavailable_reason) == (None, "degenerate_zero_variance")
+
+
+def test_shared_zero_variance_below_the_window_bound_is_degenerate():
+    # p * 4 = 3 and (1 - p) * 4 = 1 < 2 at the minimum shared count
+    baseline = _baseline(0.75, None, sd=0.0, independence="shared_block")
+    r = switchback_window_required_size(1.0, baseline, _procedure(), target_power=0.8)
+    assert (r.n, r.n_unavailable_reason) == (None, "degenerate_zero_variance")
+
+
+def test_zero_variance_power_is_degenerate_below_the_window_bound():
+    r = switchback_window_power(4, 1.0, _baseline(0.75, 4, sd=0.0), _procedure())
+    assert (r.power, r.power_unavailable_reason) == (None, "degenerate_zero_variance")
+
+
 def test_shared_required_size_skips_sizes_below_the_expected_window_bound():
     baseline = _baseline(0.75, None, independence="shared_block")
     r = switchback_window_required_size(20.0, baseline, _procedure(alpha=0.05), target_power=0.6)
