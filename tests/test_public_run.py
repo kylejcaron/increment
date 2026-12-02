@@ -1066,8 +1066,9 @@ def test_registered_boundary_q_decides_family_membership_on_every_surface(tmp_pa
     from increment.workflows import export_moments
     from tests.sequential_cases import registration as bernoulli_registration
 
-    # 49/576 is the largest q that rejects nothing: E > 1/q exactly when q < 49/576. A float
-    # cannot hold the 10**-30 offset, so the exact rational must reach the decision.
+    # 49/576 is the exact e-BH boundary: E >= 1/q exactly when q >= 49/576, so q just below
+    # retains and q just above rejects. A float cannot hold the 10**-30 offset, so the exact
+    # rational must reach the decision.
     boundary = 1 / _exact_boundary_e_value()
     assert boundary == Fraction(49, 576)
     q = boundary + side * Fraction(1, 10**30)

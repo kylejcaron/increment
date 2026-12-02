@@ -316,8 +316,6 @@ def test_e_bh_step_never_admits_evidence_below_the_bound_at_its_level():
     a count boundary at level q*k/m is built on and a ratio's denominator cap is
     certified against; evidence just above it is admitted, ties across the
     roster included, and abstentions still count in m."""
-    from increment.estimation._certified import log_interval
-
     q, m = Fraction(1, 20), 3
     bound = {k: (-log_interval(q * k / m)).hi for k in (1, 2)}
     below, above = Fraction(1, 10**200), Fraction(1, 10**9)
