@@ -9,6 +9,7 @@ Quantile metrics are refused because quantile readouts have no segments.
 from __future__ import annotations
 
 import math
+import struct
 import sys
 from fractions import Fraction
 from typing import cast
@@ -131,18 +132,44 @@ def _se_sq(n_T: float, n_C: float, baseline: Baseline) -> float:
     return baseline.effective_var / (baseline.mean**2) * (1.0 / n_T + 1.0 / n_C)
 
 
+def _float_bits(x: float) -> int:
+    """Bit pattern of a non-negative float; integer order matches float order."""
+    return struct.unpack("<q", struct.pack("<d", x))[0]
+
+
+def _bits_float(n: int) -> float:
+    return struct.unpack("<d", struct.pack("<q", n))[0]
+
+
 def _replayed_relative(
     theta: float, se2: float, design: PowerDesign, procedure: ArmPlanningProcedure
 ) -> float:
     """Relative effect ``expm1(theta)`` whose own ``log1p`` replay at the same
     variance still reaches the target. Rounding through ``expm1`` can drop a few
-    ulps of the log contrast, so the emitted value moves outward by representable
-    floats, in the sign of ``theta``, until the replay powers to the target."""
+    ulps of the log contrast, so the magnitude moves outward along the float grid
+    until the replay powers to the target. Galloping then bisecting over the bit
+    pattern finds the first representable magnitude that reaches it."""
     relative = math.expm1(theta)
-    step = math.copysign(math.inf, theta)
-    while _power_at(math.log1p(relative), se2, design, procedure) < design.power:
-        relative = math.nextafter(relative, step)
-    return relative
+    sign = math.copysign(1.0, theta)
+
+    def reaches(magnitude: float) -> bool:
+        return _power_at(math.log1p(sign * magnitude), se2, design, procedure) >= design.power
+
+    if reaches(abs(relative)):
+        return relative
+    fails, step = _float_bits(abs(relative)), 1
+    hi = fails + step
+    while not reaches(_bits_float(hi)):
+        fails = hi
+        step *= 2
+        hi = fails + step
+    while hi - fails > 1:
+        mid = (fails + hi) // 2
+        if reaches(_bits_float(mid)):
+            hi = mid
+        else:
+            fails = mid
+    return sign * _bits_float(hi)
 
 
 def _companion_mde(

@@ -4916,6 +4916,13 @@ class TestCodedRefusals:
             segment_pairwise_required_sample_size(0.1, 0.1, 0.4, 0.4, b, make_procedure())
         assert exc_info.value.code == "power.r_a_r"
 
+    def test_pairwise_tiny_representable_contrast_refuses_as_range_not_equal(self):
+        b = Baseline(mean=1.0, var=1.0)
+        with pytest.raises(InvalidRequestError) as exc_info:
+            segment_pairwise_required_sample_size(1e-300, 0.0, 0.5, 0.5, b, make_procedure())
+        assert exc_info.value.code == "power.segment_pairwise_contrast_range"
+        assert exc_info.value.context["theta"] != 0.0
+
     def test_pairwise_required_size_searches_past_an_unsplittable_seed(self):
         """Required sizing searches upward past a seed that cannot split both
         segments: the returned margin reaches the target, and the margin one below
@@ -4959,13 +4966,13 @@ class TestCodedRefusals:
         assert exc_info.value.code == "power.segment_pairwise_minimum"
 
     def test_pairwise_mde_refuses_an_n_per_arm_too_small_to_split(self):
-        # 78 units in total leave segment A (5%) 3.9 units, short of two per arm.
+        # 30 units per arm leave segment A (5%) one unit per arm, short of two per arm.
         b = Baseline(mean=1.0, var=1.0)
         procedure = make_procedure()
         with pytest.raises(InvalidRequestError) as exc_info:
-            segment_pairwise_minimum_detectable_effect(39, 0.05, 0.5, b, procedure)
+            segment_pairwise_minimum_detectable_effect(30, 0.05, 0.5, b, procedure)
         assert exc_info.value.code == "power.segment_pairwise_achieved_n_per_arm_too_small"
-        assert exc_info.value.context["n_per_arm"] == 39
+        assert exc_info.value.context["n_per_arm"] == 30
 
     def test_joint_q_inputs_must_be_one_dimensional(self):
         with pytest.raises(InvalidRequestError) as exc_info:
