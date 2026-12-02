@@ -1,0 +1,290 @@
+"""Closed-form planning for per-window coin-flip switchbacks.
+
+Each window is an independent Bernoulli draw. A series (one unit at unit grain,
+or the whole shared schedule) is kept when it holds at least two treated and
+two control windows. Power is conditional on a kept series times the probability
+that at least one series is kept.
+"""
+
+from __future__ import annotations
+
+import math
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+from scipy.stats import norm, t
+
+from increment._unit_cycle import window_admission_rule
+from increment.errors import CodedModel
+from increment.estimation.decision_types import ContrastDecisionProcedure
+from increment.power._validation import _as_count
+from increment.power.switchback import (
+    _invalid,
+    _require_null_reasons,
+    _search_sign,
+)
+from increment.semantics.assignment import BernoulliWindowOrder, SwitchbackAssignment
+
+WindowUnavailableReason = Literal[
+    "not_requested",
+    "metadata_mismatch",
+    "effect_outside_domain",
+    "degenerate_zero_variance",
+    "non_favorable_effect",
+    "unattained",
+    "unrepresentable",
+    "numerical_resolution",
+    "insufficient_expected_windows",
+]
+
+
+def _check_window_count(n: object, *, minimum: int, field: str = "n") -> int:
+    count = _as_count(n)
+    if count is None or not minimum <= count <= 2**53:
+        _invalid(
+            "n",
+            f"{field} must be an integer in [{minimum}, 2**53]",
+            field=field,
+            value=n,
+            constraint=f"integer in [{minimum}, 2**53], excluding bool",
+        )
+    return count
+
+
+class SwitchbackWindowBaseline(CodedModel, BaseModel):
+    """Per-window planning inputs: window SDs by arm and the windows per unit.
+
+    ``windows_per_unit`` is required at unit grain and absent for a shared
+    schedule, where the number of windows is the planned count. ``sd_treated``
+    defaults to ``sd_control`` when omitted.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    assignment: SwitchbackAssignment
+    metric: str = Field(min_length=1)
+    control_group: str = Field(min_length=1)
+    treatment_group: str = Field(min_length=1)
+    windows_per_unit: int | None = Field(default=None, ge=4, strict=True)
+    sd_control: float = Field(ge=0, allow_inf_nan=False)
+    sd_treated: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def _consistent(self) -> SwitchbackWindowBaseline:
+        sequence = self.assignment.sequence
+        if not isinstance(sequence, BernoulliWindowOrder):
+            _invalid(
+                "baseline",
+                "Per-window planning needs a per-window coin-flip schedule.",
+                field="assignment.sequence.scheme",
+                value=sequence.scheme,
+                route="Use SwitchbackBaseline for this schedule.",
+            )
+        shared = sequence.independence_unit == "shared_block"
+        if shared and self.windows_per_unit is not None:
+            _invalid(
+                "baseline",
+                "A shared schedule has one series and no windows_per_unit.",
+                field="windows_per_unit",
+                value=self.windows_per_unit,
+            )
+        if not shared and self.windows_per_unit is None:
+            _invalid(
+                "baseline",
+                "A unit-grain schedule needs windows_per_unit.",
+                field="windows_per_unit",
+            )
+        if self.control_group == self.treatment_group:
+            _invalid(
+                "baseline",
+                "Control and treatment groups must differ.",
+                field="treatment_group",
+                value=self.treatment_group,
+            )
+        return self
+
+    @property
+    def planning_grain(self) -> Literal["unit", "shared_block"]:
+        sequence = self.assignment.sequence
+        return "shared_block" if sequence.independence_unit == "shared_block" else "unit"
+
+    @property
+    def treated_sd(self) -> float:
+        return self.sd_control if self.sd_treated is None else self.sd_treated
+
+
+class SwitchbackWindowPowerResult(CodedModel, BaseModel):
+    """Immutable per-window power result; each null carries its reason."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    baseline: SwitchbackWindowBaseline
+    procedure: ContrastDecisionProcedure
+    n: int | None = Field(ge=1, strict=True)
+    df: float | None = Field(gt=0, allow_inf_nan=False)
+    delta: float | None = Field(allow_inf_nan=False)
+    standard_error: float | None = Field(gt=0, allow_inf_nan=False)
+    power: float | None = Field(ge=0, le=1, allow_inf_nan=False)
+    admission_probability: float | None = Field(ge=0.0, le=1.0, allow_inf_nan=False)
+    n_unavailable_reason: WindowUnavailableReason | None = None
+    df_unavailable_reason: WindowUnavailableReason | None = None
+    delta_unavailable_reason: WindowUnavailableReason | None = None
+    standard_error_unavailable_reason: WindowUnavailableReason | None = None
+    power_unavailable_reason: WindowUnavailableReason | None = None
+    admission_probability_unavailable_reason: WindowUnavailableReason | None = None
+
+    @model_validator(mode="after")
+    def _consistent(self) -> SwitchbackWindowPowerResult:
+        _require_null_reasons(
+            self,
+            {
+                "n": "n_unavailable_reason",
+                "df": "df_unavailable_reason",
+                "delta": "delta_unavailable_reason",
+                "standard_error": "standard_error_unavailable_reason",
+                "power": "power_unavailable_reason",
+                "admission_probability": "admission_probability_unavailable_reason",
+            },
+        )
+        return self
+
+
+def _check_procedure(
+    baseline: SwitchbackWindowBaseline, procedure: ContrastDecisionProcedure
+) -> None:
+    if (
+        baseline.metric != procedure.metric
+        or procedure.forecast_column is not None
+        or procedure.reference is not None
+    ):
+        _invalid("procedure", "Use the same unadjusted metric as the baseline.")
+
+
+def _series_plan(n: int, baseline: SwitchbackWindowBaseline) -> tuple[float, float, int]:
+    """Admission probability B, mean kept series K-bar, and windows per series T.
+
+    Unit grain has n independent series of T windows; a shared schedule is one
+    series of n windows, so B = A and K-bar = 1.
+    """
+    sequence = baseline.assignment.sequence
+    assert isinstance(sequence, BernoulliWindowOrder)
+    shared = baseline.planning_grain == "shared_block"
+    windows = n if shared else baseline.windows_per_unit
+    assert windows is not None
+    series = 1 if shared else n
+    admitted = window_admission_rule(windows, sequence.probability_treated).probability
+    admission = 1 - (1 - admitted) ** series
+    return admission, series * admitted / admission, windows
+
+
+def _closed_form_variance(
+    kept_units: float, baseline: SwitchbackWindowBaseline, windows: int | None = None
+) -> tuple[float, float]:
+    """Variance and degrees of freedom of the window difference over kept series.
+
+    With T windows per series, a = sd_treated^2 / (pT) and b = sd_control^2 / ((1-p)T).
+    V = (a + b) / N and df = N (a + b)^2 / (a^2 / (pT - 1) + b^2 / ((1-p)T - 1)).
+    """
+    sequence = baseline.assignment.sequence
+    assert isinstance(sequence, BernoulliWindowOrder)
+    p = sequence.probability_treated
+    T = baseline.windows_per_unit if windows is None else windows
+    assert T is not None
+    a = baseline.treated_sd**2 / (p * T)
+    b = baseline.sd_control**2 / ((1 - p) * T)
+    variance = (a + b) / kept_units
+    df = kept_units * (a + b) ** 2 / (a**2 / (p * T - 1) + b**2 / ((1 - p) * T - 1))
+    return variance, df
+
+
+def switchback_window_power(
+    n: int,
+    delta: float,
+    baseline: SwitchbackWindowBaseline,
+    procedure: ContrastDecisionProcedure,
+) -> SwitchbackWindowPowerResult:
+    """Closed-form power of a per-window switchback at n units (or n windows, shared).
+
+    Power is B times the conditional power at the kept-series variance and df.
+    When the expected windows per arm are below two, the t-reference is undefined
+    and power, standard error and df are left unavailable.
+    """
+    shared = baseline.planning_grain == "shared_block"
+    count = _check_window_count(n, minimum=4 if shared else 1)
+    _check_procedure(baseline, procedure)
+    admission, kept, windows = _series_plan(count, baseline)
+    sequence = baseline.assignment.sequence
+    assert isinstance(sequence, BernoulliWindowOrder)
+    p = sequence.probability_treated
+    if p * windows < 2 or (1 - p) * windows < 2:
+        return SwitchbackWindowPowerResult(
+            baseline=baseline,
+            procedure=procedure,
+            n=count,
+            delta=delta,
+            admission_probability=admission,
+            df=None,
+            standard_error=None,
+            power=None,
+            df_unavailable_reason="insufficient_expected_windows",
+            standard_error_unavailable_reason="insufficient_expected_windows",
+            power_unavailable_reason="insufficient_expected_windows",
+        )
+    variance, df = _closed_form_variance(kept, baseline, windows)
+    if not variance > 0:
+        return SwitchbackWindowPowerResult(
+            baseline=baseline,
+            procedure=procedure,
+            n=count,
+            delta=delta,
+            admission_probability=admission,
+            df=None,
+            standard_error=None,
+            power=None,
+            df_unavailable_reason="degenerate_zero_variance",
+            standard_error_unavailable_reason="degenerate_zero_variance",
+            power_unavailable_reason="degenerate_zero_variance",
+        )
+    two_sided = procedure.alternative == "two-sided"
+    critical = t.isf(procedure.alpha / 2 if two_sided else procedure.alpha, df)
+    if two_sided:
+        distance = abs(delta - procedure.null_abs)
+    else:
+        distance = _search_sign(procedure) * (delta - procedure.null_abs)
+    standard_error = math.sqrt(variance)
+    power = admission * float(norm.cdf(distance / standard_error - critical))
+    return SwitchbackWindowPowerResult(
+        baseline=baseline,
+        procedure=procedure,
+        n=count,
+        delta=delta,
+        admission_probability=admission,
+        df=df,
+        standard_error=standard_error,
+        power=power,
+    )
+
+
+def window_schedule_refusal_probability(
+    sequence: BernoulliWindowOrder, n: object, cycles_per_unit: object
+) -> float:
+    """Probability that no series is kept under a per-window coin-flip schedule.
+
+    Unit grain: n units, each with cycles_per_unit windows, refused with probability
+    (1 - A)^n. Shared grain: one series of n windows, refused with probability 1 - A.
+    """
+    if sequence.independence_unit == "shared_block":
+        windows = _check_window_count(n, minimum=4)
+        if _as_count(cycles_per_unit) != 1:
+            _invalid(
+                "n",
+                "Provide a cycle count of one for a shared schedule.",
+                field="cycles_per_unit",
+                value=cycles_per_unit,
+            )
+        series = 1
+    else:
+        windows = _check_window_count(cycles_per_unit, minimum=4, field="cycles_per_unit")
+        series = _check_window_count(n, minimum=1)
+    admitted = window_admission_rule(windows, sequence.probability_treated).probability
+    return (1 - admitted) ** series

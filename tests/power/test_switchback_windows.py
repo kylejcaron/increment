@@ -1,0 +1,277 @@
+"""Per-window coin-flip planning: closed form, refusals, and runtime agreement."""
+
+import math
+from collections.abc import Iterator
+from fractions import Fraction
+from itertools import product
+
+import numpy as np
+import pytest
+from hypothesis import given
+from hypothesis import strategies as st
+from scipy.stats import norm, t
+
+from increment._unit_cycle import window_admission_rule
+from increment.errors import CodedError
+from increment.estimation.decision_types import ContrastDecisionProcedure
+from increment.estimation.switchback_windows import series_moments, window_difference, window_ratio
+from increment.power.switchback import SwitchbackBaseline
+from increment.power.switchback_profiles import (
+    SwitchbackConversionBaseline,
+    SwitchbackTrajectoryBaseline,
+)
+from increment.power.switchback_schedule import switchback_schedule_refusal_probability
+from increment.power.switchback_windows import (
+    SwitchbackWindowBaseline,
+    _closed_form_variance,
+    switchback_window_power,
+)
+from increment.semantics.assignment import (
+    BernoulliWindowOrder,
+    SwitchbackAssignment,
+    SwitchbackWindow,
+)
+
+
+def _assignment(p, independence_unit):
+    return SwitchbackAssignment(
+        sequence=BernoulliWindowOrder(probability_treated=p, independence_unit=independence_unit),
+        window=SwitchbackWindow(washout_steps=0, observation_steps=1),
+    )
+
+
+def _baseline(
+    p,
+    T,
+    sd=2.0,
+    *,
+    sd_treated=None,
+    sd_control=None,
+    metric="orders",
+    independence="unit_cycle",
+):
+    shared = independence == "shared_block"
+    return SwitchbackWindowBaseline(
+        assignment=_assignment(p, independence),
+        metric=metric,
+        control_group="control",
+        treatment_group="treatment",
+        windows_per_unit=None if shared else T,
+        sd_control=sd if sd_control is None else sd_control,
+        sd_treated=sd_treated,
+    )
+
+
+def _procedure(alpha=0.05, forecast_column=None, metric="orders"):
+    return ContrastDecisionProcedure(
+        metric=metric,
+        role="primary",
+        alternative="two-sided",
+        null_abs=0.0,
+        alpha=alpha,
+        forecast_column=forecast_column,
+    )
+
+
+def _patterns(units: int, windows: int) -> Iterator[tuple[bool, ...]]:
+    yield from product((False, True), repeat=units * windows)
+
+
+def _pattern_probability(pattern, p):
+    treated = sum(pattern)
+    return p**treated * (1 - p) ** (len(pattern) - treated)
+
+
+def _admits_at_runtime(pattern, windows: int, p: float) -> bool:
+    # A schedule is kept when some unit holds an admissible treated count; refusal needs every unit out.
+    rule = window_admission_rule(windows, p)
+    units = len(pattern) // windows
+    return any(rule.admits(sum(pattern[u * windows : (u + 1) * windows])) for u in range(units))
+
+
+def test_closed_form_power_four_units():
+    r = switchback_window_power(4, 1.0, _baseline(p=0.5, T=48, sd=2.0), _procedure(alpha=0.05))
+    assert r.standard_error == pytest.approx(math.sqrt(1 / 12))
+    assert r.df == pytest.approx(184.0)
+    admission = 1 - (2 * 49 / 2**48) ** 4  # B = 1 - (1 - A)^4 with 1 - A = 2 * 49 / 2^48
+    assert r.power == pytest.approx(
+        norm.cdf(1 / math.sqrt(1 / 12) - t.isf(0.025, 184)) * admission, rel=1e-12
+    )
+
+
+@pytest.mark.parametrize(
+    ("independence", "n", "T", "expected"),
+    [
+        ("unit_cycle", 2, 4, 25 / 64),  # T=4, p=.5: A = 6/16; refused = (1 - A)^2 = 25/64
+        ("unit_cycle", 1, 4, 0.625),  # one store: 1 - C(4,2)/16
+        ("shared_block", 4, 1, 0.625),
+    ],
+)
+def test_window_refusal_probability(independence, n, T, expected):
+    assert switchback_schedule_refusal_probability(
+        _assignment(0.5, independence), n, cycles_per_unit=T
+    ) == pytest.approx(expected)
+
+
+def test_refusal_probability_many_short_window_units():
+    # T=14, p=.5: a unit is left out when Bin(14,.5) is in {0,1,13,14}: 15/8192.
+    # Refusal needs every unit left out: (15/8192)^500.
+    assert switchback_schedule_refusal_probability(
+        _assignment(0.5, "unit_cycle"), 500, cycles_per_unit=14
+    ) == pytest.approx((15 / 8192) ** 500, abs=1e-12)
+
+
+def test_shared_window_refusal_probability_needs_one_cycle_per_unit():
+    with pytest.raises(CodedError) as caught:
+        switchback_schedule_refusal_probability(
+            _assignment(0.5, "shared_block"), 4, cycles_per_unit=2
+        )
+    assert (caught.value.code, caught.value.context["field"]) == (
+        "power.switchback.n",
+        "cycles_per_unit",
+    )
+
+
+@pytest.mark.parametrize(
+    ("p", "available", "df"),
+    [
+        (0.5, True, 2.0),  # pT = (1-p)T = 2: a = b = sigma^2/2, df = (2a)^2 / (a^2 + a^2) = 2
+        (0.75, False, None),  # (1-p)T = 1 < 2: the df denominator term (1-p)T - 1 is 0
+        (0.8, False, None),  # (1-p)T = 0.8 < 2: that term is -0.2
+    ],
+)
+def test_expected_window_bound_at_four_windows(p, available, df):
+    r = switchback_window_power(1, 1.0, _baseline(p=p, T=4, sd=2.0), _procedure())
+    assert r.admission_probability == pytest.approx(6 * p**2 * (1 - p) ** 2)
+    if available:
+        assert r.df == pytest.approx(df) and r.power is not None
+    else:
+        assert (r.power, r.standard_error, r.df) == (None, None, None)
+        assert {
+            r.power_unavailable_reason,
+            r.standard_error_unavailable_reason,
+            r.df_unavailable_reason,
+        } == {"insufficient_expected_windows"}
+
+
+def test_shared_grain_below_the_expected_window_bound_is_unavailable():
+    r = switchback_window_power(
+        4, 1.0, _baseline(p=0.75, T=None, sd=2.0, independence="shared_block"), _procedure()
+    )
+    assert (r.power, r.power_unavailable_reason) == (None, "insufficient_expected_windows")
+
+
+def test_one_store_and_shared_48_windows_plan_the_same_series():
+    unit = switchback_window_power(1, 1.0, _baseline(p=0.5, T=48, sd=2.0), _procedure())
+    shared = switchback_window_power(
+        48, 1.0, _baseline(p=0.5, T=None, sd=2.0, independence="shared_block"), _procedure()
+    )
+    for r in (unit, shared):
+        assert r.standard_error == pytest.approx(math.sqrt(1 / 3))
+        assert r.df == pytest.approx(46.0)
+
+
+def test_forecast_adjusted_procedure_refuses_in_planner():
+    with pytest.raises(CodedError) as caught:
+        switchback_window_power(
+            4, 1.0, _baseline(p=0.5, T=48, sd=2.0), _procedure(forecast_column="forecast")
+        )
+    assert caught.value.code == "power.switchback.procedure"
+
+
+def test_planner_variance_matches_runtime_at_matched_inputs():
+    # 4 units, T=8, p=.75: 6 treated windows with sample variance 9 and 2 control windows
+    # with sample variance 2. Hand: a = 9/6 = 3/2, b = 2/2 = 1, V = (a+b)/4 = 5/8,
+    # df = 4(a+b)^2/(a^2/5 + b^2/1) = 500/29.
+    unit = series_moments(
+        (True,) * 6 + (False,) * 2,
+        (Fraction(29, 2), Fraction(11, 2), Fraction(23, 2), Fraction(17, 2), 10, 10, 9, 11),
+    )
+    runtime = window_difference((unit,) * 4)
+    closed_variance, closed_df = _closed_form_variance(
+        4, _baseline(p=0.75, T=8, sd_treated=3.0, sd_control=math.sqrt(2))
+    )
+    assert (runtime.se, runtime.dof) == pytest.approx((math.sqrt(5 / 8), 500 / 29), rel=1e-12)
+    assert (runtime.se, runtime.dof) == pytest.approx(
+        (math.sqrt(closed_variance), closed_df), rel=1e-12
+    )
+
+
+def test_planner_ratio_variance_matches_runtime_at_matched_inputs():
+    # Unit denominators of 1 make each linearized contribution the outcome minus its arm
+    # mean, so the ratio reduces to the difference.
+    unit = series_moments(
+        (True,) * 6 + (False,) * 2,
+        (Fraction(29, 2), Fraction(11, 2), Fraction(23, 2), Fraction(17, 2), 10, 10, 9, 11),
+        (1,) * 8,
+    )
+    runtime = window_ratio((unit,) * 4, alpha=0.05)
+    closed_variance, closed_df = _closed_form_variance(
+        4,
+        _baseline(
+            p=0.75,
+            T=8,
+            sd_treated=3.0,
+            sd_control=math.sqrt(2),
+            metric="orders_per_session",
+        ),
+    )
+    assert (runtime.se, runtime.dof) == pytest.approx(
+        (math.sqrt(closed_variance), closed_df), rel=1e-12
+    )
+    assert (runtime.se, runtime.dof) == pytest.approx((math.sqrt(5 / 8), 500 / 29), rel=1e-12)
+
+
+@given(
+    st.integers(4, 7).flatmap(lambda w: st.tuples(st.just(w), st.integers(1, 12 // w))),
+    st.sampled_from([0.5, 0.8]),
+)
+def test_runtime_admission_matches_planned_refusal_mass(windows_units, p):
+    # windows * units <= 12, so one example enumerates at most 2**12 patterns.
+    windows, units = windows_units
+    admitted_mass = sum(
+        _pattern_probability(pattern, p)
+        for pattern in _patterns(units, windows)
+        if _admits_at_runtime(pattern, windows, p)
+    )
+    refusal = switchback_schedule_refusal_probability(
+        _assignment(p, "unit_cycle"), units, cycles_per_unit=windows
+    )
+    assert admitted_mass == pytest.approx(1 - refusal, rel=1e-12)
+
+
+def _call_existing_planner_with_window_law(entry):
+    assignment = _assignment(0.5, "unit_cycle")
+    if entry == "switchback_baseline":
+        return SwitchbackBaseline(
+            assignment=assignment,
+            metric="orders",
+            control_group="control",
+            treatment_group="treatment",
+            aggregation="sum",
+            estimand="retained_window_total_difference",
+            delta_ref=0.0,
+            sd_a=1.0,
+            sd_g=0.0,
+            rho=0.0,
+        )
+    pilot = {
+        "assignment": assignment,
+        "metric": "orders",
+        "control_group": "control",
+        "treatment_group": "treatment",
+        "roster": ["a", "b"],
+        "observed": np.zeros((2, 1)),
+        "treated": np.zeros((2, 1), dtype=bool),
+        "delta_ref": 0.0,
+    }
+    if entry == "profile_pilot":
+        return SwitchbackTrajectoryBaseline.from_pilot(**pilot)
+    return SwitchbackConversionBaseline.from_pilot(**pilot)
+
+
+@pytest.mark.parametrize("entry", ["switchback_baseline", "profile_pilot", "conversion_pilot"])
+def test_existing_planners_refuse_the_window_law(entry):
+    with pytest.raises(CodedError) as caught:
+        _call_existing_planner_with_window_law(entry)
+    assert caught.value.code == "power.switchback.baseline"

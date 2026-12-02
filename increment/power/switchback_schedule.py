@@ -10,7 +10,8 @@ from scipy.stats import binom
 from increment._unit_cycle import unit_cycle_admission_rule
 from increment.errors import InvalidRequestError
 from increment.power._validation import _as_count
-from increment.power.switchback import _check_n, _invalid
+from increment.power.switchback import _check_n, _invalid, _window_law_refusal
+from increment.power.switchback_windows import window_schedule_refusal_probability
 from increment.semantics.assignment import (
     BernoulliWindowOrder,
     FixedCountOrder,
@@ -51,6 +52,8 @@ def switchback_schedule_refusal_probability(
     """
     if not isinstance(assignment, SwitchbackAssignment):
         _invalid("baseline", "Provide a switchback assignment with its window.", field="assignment")
+    if isinstance(assignment.sequence, BernoulliWindowOrder):
+        return window_schedule_refusal_probability(assignment.sequence, n, cycles_per_unit)
     n = _check_n(n)
     cycles = _as_count(cycles_per_unit)
     shared = assignment.sequence.independence_unit == "shared_block"
@@ -77,7 +80,7 @@ def switchback_schedule_refusal_probability(
         except (DecimalException, OverflowError):
             _invalid("n", "The draw count cannot be represented by this calculation.", value=draws)
     if isinstance(sequence, BernoulliWindowOrder):
-        raise AssertionError("per-window law is handled by its own path")
+        _window_law_refusal()
     try:
         rule = unit_cycle_admission_rule(draws, sequence.probability_ct)
         minimum = max(rule.minimum_ct, 1) if shared else rule.minimum_ct

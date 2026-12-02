@@ -110,6 +110,34 @@ def _invalid(
     )
 
 
+def _window_law_refusal() -> NoReturn:
+    _invalid(
+        "baseline",
+        "Per-window coin-flip schedules plan with SwitchbackWindowBaseline.",
+        field="assignment.sequence.scheme",
+        value="bernoulli_window",
+        route="Use SwitchbackWindowBaseline with the per-window planners.",
+    )
+
+
+def _require_null_reasons(model: BaseModel, fields: Mapping[str, str]) -> None:
+    """Each field is null exactly when its paired reason is set."""
+    for field, reason in fields.items():
+        require_reason_when_null(
+            getattr(model, field),
+            getattr(model, reason),
+            name=field,
+            invalid=lambda message, field=field, reason=reason: _invalid(
+                "result",
+                message,
+                field=field,
+                value=(getattr(model, field), getattr(model, reason)),
+                constraint=message,
+                route="Set an unavailable reason exactly when the corresponding value is null.",
+            ),
+        )
+
+
 class SwitchbackBaseline(CodedModel, BaseModel):
     """Centered (A, G) SD/correlation summary at the independent planning grain.
 
@@ -161,6 +189,8 @@ class SwitchbackBaseline(CodedModel, BaseModel):
 
     @model_validator(mode="after")
     def _consistent(self) -> SwitchbackBaseline:
+        if isinstance(self.assignment.sequence, BernoulliWindowOrder):
+            _window_law_refusal()
         if self.aggregation == "any":
             _invalid(
                 "bounded_model_required",
@@ -259,7 +289,7 @@ class SwitchbackBaseline(CodedModel, BaseModel):
     def randomization_law(self) -> RandomizationLaw:
         sequence = self.assignment.sequence
         if isinstance(sequence, BernoulliWindowOrder):
-            raise AssertionError("per-window law is handled by its own path")
+            _window_law_refusal()
         return sequence.scheme
 
     @property
@@ -304,31 +334,18 @@ class SwitchbackPowerResult(CodedModel, BaseModel):
 
     @model_validator(mode="after")
     def _consistent(self) -> SwitchbackPowerResult:
-        for field in (
-            "n",
-            "df",
-            "delta",
-            "standard_error",
-            "power",
-            "mde_abs",
-            "admission_probability",
-        ):
-            reason = (
-                "mde_unavailable_reason" if field == "mde_abs" else f"{field}_unavailable_reason"
-            )
-            require_reason_when_null(
-                getattr(self, field),
-                getattr(self, reason),
-                name=field,
-                invalid=lambda message, field=field, reason=reason: _invalid(
-                    "result",
-                    message,
-                    field=field,
-                    value=(getattr(self, field), getattr(self, reason)),
-                    constraint=message,
-                    route="Set an unavailable reason exactly when the corresponding value is null.",
-                ),
-            )
+        _require_null_reasons(
+            self,
+            {
+                "n": "n_unavailable_reason",
+                "df": "df_unavailable_reason",
+                "delta": "delta_unavailable_reason",
+                "standard_error": "standard_error_unavailable_reason",
+                "power": "power_unavailable_reason",
+                "mde_abs": "mde_unavailable_reason",
+                "admission_probability": "admission_probability_unavailable_reason",
+            },
+        )
         if (self.n is None) != (self.df is None) or (self.n is not None and self.df != self.n - 1):
             _invalid(
                 "result",
