@@ -14,6 +14,8 @@ import scipy.stats
 from increment import AnalysisPlan, MetricSpec, from_switchback_frame
 from increment.declarations import Method
 from increment.errors import CodedError
+from increment.estimation.multiplicity import row_multiplicity_status
+from increment.estimation.results import contrast_p_value
 from increment.semantics.assignment import (
     BernoulliWindowOrder,
     SwitchbackAssignment,
@@ -78,7 +80,7 @@ def _forecast_rows(units):
     ]
 
 
-def _frame_route(
+def _frame_experiment(
     units,
     *,
     independence_unit="unit_cycle",
@@ -155,6 +157,11 @@ def _frame_route(
         contrast_references=references or None,
         pre_assignment_forecasts=pl.DataFrame(forecasts) if forecasts else None,
     )
+    return experiment, resolver
+
+
+def _frame_route(units, **options):
+    experiment, resolver = _frame_experiment(units, **options)
     return view_readout(experiment, resolver)
 
 
@@ -236,12 +243,19 @@ def test_unit_with_one_control_window_is_left_out_and_counted():
     assert row.excluded_units == 1
 
 
+def test_excluded_unit_counts_only_its_kept_windows_as_kept():
+    row = _run_window_frame({"a": A6, "b": B_ONE}, independence_unit="unit_cycle")["orders"]
+    assert (row.assigned_treated_windows, row.assigned_control_windows) == (7, 5)
+    assert (row.treated_windows, row.control_windows) == (2, 4)
+
+
 def test_no_unit_kept_refuses_with_the_schedule_reason():
     outcome = _run_window_frame_outcome(units={"a": B_ONE}, independence_unit="unit_cycle")
     assert (outcome.code, outcome.context["reason"]) == (
         "source.frame.switchback.schedule",
         "insufficient_windows_per_arm",
     )
+    assert outcome.context["failing_unit_count"] == 1
 
 
 def test_shared_series_with_one_control_window_refuses():
@@ -252,6 +266,7 @@ def test_shared_series_with_one_control_window_refuses():
         "source.frame.switchback.schedule",
         "insufficient_windows_per_arm",
     )
+    assert outcome.context["failing_unit_count"] == 2
 
 
 @pytest.mark.parametrize(
@@ -276,6 +291,20 @@ def test_shared_roster_disagreement_refuses():
 
 
 def test_contrast_reference_refuses_for_window_law():
+    outcome = _run_window_frame_outcome(
+        units={"a": A6, "b": B6}, contrast_reference=UnitCycleTApproximation()
+    )
+    assert (outcome.code, outcome.context["reason"]) == (
+        "source.switchback.contrast_reference",
+        "window_law_reference",
+    )
+
+
+def test_window_law_reference_refuses_before_the_outcome_column_is_read(monkeypatch):
+    _edit_window_rows(
+        monkeypatch,
+        lambda rows: [{k: v for k, v in row.items() if k != "orders"} for row in rows],
+    )
     outcome = _run_window_frame_outcome(
         units={"a": A6, "b": B6}, contrast_reference=UnitCycleTApproximation()
     )
@@ -313,6 +342,7 @@ def test_two_primary_metrics_keep_their_own_decisions():
         assert rows[name].estimate is not None
         assert rows[name].alpha == pytest.approx(0.025)  # 0.05 split across the two primaries
         assert rows[name].role == "primary"
+        assert row_multiplicity_status(rows[name]) == "declared_plan"
 
 
 def test_zero_denominator_window_ratio_is_an_unavailable_row_in_run():
@@ -331,6 +361,8 @@ def test_window_table_reports_law_columns_and_the_decision_p_value():
     assert table_row["p_value"] == pytest.approx(
         2 * scipy.stats.t.sf((5 / 2) / math.sqrt(17 / 24), 867 / 211), rel=1e-12
     )
+    decision = _run_window_frame({"a": A6, "b": B6})["orders"]
+    assert table_row["p_value"] == contrast_p_value(decision)
 
 
 def test_window_law_declares_one_period_per_cycle():
@@ -350,6 +382,7 @@ def test_conversion_windows_take_any_event_not_event_count():
     converted = _run_window_frame(units, window=window, conversion=True)["orders"]
     assert converted.method == "switchback_window_welch_t"
     assert converted.estimate.value == pytest.approx(1 / 3, rel=1e-12)
+    assert converted.aggregation == "any"
 
 
 def test_conversion_and_ratio_on_the_same_column_keep_their_own_values():

@@ -28,6 +28,9 @@ from increment._frame_validation import (
     MissingForecast as MissingForecast,
 )
 from increment._frame_validation import (
+    _missing_count,
+)
+from increment._frame_validation import (
     classify_forecast_values as classify_forecast_values,
 )
 from increment._study import (
@@ -942,13 +945,9 @@ def _derive_window_identification(
     )
 
 
-def _validated_unit_cycle_references(
-    references: Mapping[str, UnitCycleReference] | None,
-    specs: Sequence[MetricSpec],
-    assignment: SwitchbackAssignment,
-    control: str,
-    treatment: str,
-) -> Mapping[str, UnitCycleReference]:
+def _refuse_window_law_references(
+    references: Mapping[str, UnitCycleReference] | None, assignment: SwitchbackAssignment
+) -> None:
     copied = dict(_copy_references(references))
     if copied and isinstance(assignment.sequence, BernoulliWindowOrder):
         refuse(
@@ -956,6 +955,17 @@ def _validated_unit_cycle_references(
             metrics=tuple(sorted(copied)),
             reason="window_law_reference",
         )
+
+
+def _validated_unit_cycle_references(
+    references: Mapping[str, UnitCycleReference] | None,
+    specs: Sequence[MetricSpec],
+    assignment: SwitchbackAssignment,
+    control: str,
+    treatment: str,
+) -> Mapping[str, UnitCycleReference]:
+    _refuse_window_law_references(references, assignment)
+    copied = dict(_copy_references(references))
     declared_metrics = {spec.name: spec for spec in specs}
     for name, reference in copied.items():
         if name not in declared_metrics:
@@ -1699,6 +1709,7 @@ def admit_window_schedule(
             reason="insufficient_windows_per_arm",
             minimum_per_arm=rule.minimum_per_arm,
             windows=treated.shape[1],
+            failing_unit_count=len(units),
             units=[
                 {
                     "unit": str(units[i]),
@@ -1968,7 +1979,7 @@ def _window_identification_from_observed(
 
     Null labels refuse as missingness first; dropping them would shrink the realized label set.
     """
-    if observed[group].null_count():
+    if _missing_count(observed, group):
         _reject_missingness(
             message=f"switchback group column {group!r} contains null/NaN values",
             column=group,
@@ -1976,6 +1987,46 @@ def _window_identification_from_observed(
         )
     labels = [str(label) for label in observed[group].unique().to_list()]
     return _derive_window_identification(identification, assignment, sequence, labels)
+
+
+def _validate_panel_declarations(
+    identification: Randomized, assignment: SwitchbackAssignment
+) -> None:
+    if not isinstance(identification, Randomized):
+        _reject_identification(
+            message=(
+                "from_switchback_panel requires Randomized identification; "
+                "restricted, observational, and encouragement designs are unsupported"
+            ),
+            identification_type=type(identification).__name__,
+            expected="Randomized",
+            reason="unsupported_identification",
+        )
+    if not isinstance(assignment, SwitchbackAssignment):
+        _reject_assignment(
+            message=(
+                "from_switchback_panel requires a SwitchbackAssignment; "
+                "ParallelAssignment is a mixed parallel assignment"
+            ),
+            assignment_type=type(assignment).__name__,
+            expected="SwitchbackAssignment",
+            reason="unsupported_assignment",
+        )
+    if isinstance(assignment.sequence, BernoulliWindowOrder):
+        if assignment.periods_per_cycle != 1:
+            _reject_assignment(
+                message="per-window coin-flip switchback assignment must declare exactly one period per cycle",
+                assignment_type=type(assignment).__name__,
+                periods_per_cycle=assignment.periods_per_cycle,
+                reason="unsupported_assignment_mechanism",
+            )
+    elif assignment.periods_per_cycle != 2 and not isinstance(assignment.sequence, FixedCountOrder):
+        _reject_assignment(
+            message="switchback assignment must declare exactly two periods per cycle",
+            assignment_type=type(assignment).__name__,
+            periods_per_cycle=assignment.periods_per_cycle,
+            reason="unsupported_assignment_mechanism",
+        )
 
 
 def from_switchback_panel(  # noqa: PLR0913, PLR0915
@@ -2020,51 +2071,23 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
     from increment._metric_specs import _metrics_need_schema, coerce_metrics, synthesise_metric
 
     require_eager_frame(frame, constructor="from_switchback_panel")
-
-    if not isinstance(identification, Randomized):
-        _reject_identification(
-            message=(
-                "from_switchback_panel requires Randomized identification; "
-                "restricted, observational, and encouragement designs are unsupported"
-            ),
-            identification_type=type(identification).__name__,
-            expected="Randomized",
-            reason="unsupported_identification",
-        )
-    if not isinstance(assignment, SwitchbackAssignment):
-        _reject_assignment(
-            message=(
-                "from_switchback_panel requires a SwitchbackAssignment; "
-                "ParallelAssignment is a mixed parallel assignment"
-            ),
-            assignment_type=type(assignment).__name__,
-            expected="SwitchbackAssignment",
-            reason="unsupported_assignment",
-        )
-    if isinstance(assignment.sequence, BernoulliWindowOrder):
-        if assignment.periods_per_cycle != 1:
-            _reject_assignment(
-                message="per-window coin-flip switchback assignment must declare exactly one period per cycle",
-                assignment_type=type(assignment).__name__,
-                periods_per_cycle=assignment.periods_per_cycle,
-                reason="unsupported_assignment_mechanism",
-            )
-    elif assignment.periods_per_cycle != 2 and not isinstance(assignment.sequence, FixedCountOrder):
-        _reject_assignment(
-            message="switchback assignment must declare exactly two periods per cycle",
-            assignment_type=type(assignment).__name__,
-            periods_per_cycle=assignment.periods_per_cycle,
-            reason="unsupported_assignment_mechanism",
-        )
+    _validate_panel_declarations(identification, assignment)
     schema = eager_frame(frame).schema if _metrics_need_schema(metrics) else None
+    window_omitted = (
+        isinstance(assignment.sequence, BernoulliWindowOrder) and identification.allocation is None
+    )
+    if not window_omitted:
+        control, treatment = _switchback_groups(identification, assignment)
     specs = coerce_metrics(metrics, schema=schema)
 
     forecasts = _validate_metric_declarations(specs, plan, schedule, pre_assignment_forecasts)
 
-    # A window allocation comes from the observed labels, so the frame is read before the groups
-    # check. Every other refusal runs before the frame is read.
+    # An omitted window allocation comes from the observed labels, so the frame is read before the
+    # groups and contrast-plan checks; only the reference refusal runs first. Every other path
+    # checks its groups and plan before the frame is read.
     observed = None
-    if isinstance(assignment.sequence, BernoulliWindowOrder) and identification.allocation is None:
+    if window_omitted:
+        _refuse_window_law_references(contrast_references, assignment)
         observed = _read_switchback_observations(
             frame,
             schedule=schedule,
@@ -2079,8 +2102,7 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
         identification = _window_identification_from_observed(
             identification, assignment, assignment.sequence, observed[0], group
         )
-
-    control, treatment = _switchback_groups(identification, assignment)
+        control, treatment = _switchback_groups(identification, assignment)
     synthesised = [synthesise_metric(spec) for spec in specs]
     study = SwitchbackStudyEnvelope(
         identification=identification,
@@ -2089,6 +2111,13 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
     )
     references = _validated_unit_cycle_references(
         contrast_references, specs, assignment, control, treatment
+    )
+    procedures = compile_contrast_procedures(
+        plan,
+        synthesised,
+        path="frame/contrast",
+        contrast_references=references,
+        forecast_columns=forecasts,
     )
     nwf, missing = observed or _read_switchback_observations(
         frame,
@@ -2100,13 +2129,6 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
         period=period,
         step=step,
         group=group,
-    )
-    procedures = compile_contrast_procedures(
-        plan,
-        synthesised,
-        path="frame/contrast",
-        contrast_references=references,
-        forecast_columns=forecasts,
     )
     context = ContrastContext(
         study_id=experiment_id,
