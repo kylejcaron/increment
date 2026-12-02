@@ -136,6 +136,8 @@ class MetricTrend:
     total/active (no variance concept). `grain` keeps materialized rows
     self-describing across grains. `window` is the rolling trailing-day
     size (total/active only), NULL for every calendar-bucket trend.
+    A NULL dimension value with `n > 0` is the missing-value segment; with
+    `n = 0` it marks an empty period, which carries no value.
 
     `period_complete` is true once the metric's own fact has any event at
     or past the period's end (`period_end <= max(fact ts)`), so a period

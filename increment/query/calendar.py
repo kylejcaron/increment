@@ -352,7 +352,7 @@ def period_moments(
             "unit_id",
             "period",
             "y",
-            **{dim: by[dim]},
+            **{dim: by[dim].cast("string")},
         )
         keys = ["period", dim]
     centered = joined.mutate(ref_y=joined.y.mean().over(ibis.window(group_by=keys)))
