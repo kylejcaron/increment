@@ -252,8 +252,10 @@ def _arm_averages(
         )
         by_order = (weights, weights)
     else:
+        # Unreachable for per-window schedules: reduce_switchback_period_summaries dispatches
+        # them to window_contrast_stats first, and the panel route skips the joint reducer.
         if isinstance(sequence, BernoulliWindowOrder):
-            raise AssertionError("per-window law is handled by its own path")
+            raise AssertionError("per-window schedules are reduced by window_contrast_stats")
         p = Fraction(sequence.probability_ct)
         # Within CT (or TC), both observed arms have the same positional inclusion probability.
         ct, tc = 1 / (2 * p * divisor), 1 / (2 * (1 - p) * divisor)

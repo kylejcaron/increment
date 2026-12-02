@@ -300,6 +300,16 @@ class _FixedCountMetadata(CodedModel, BaseModel):
 
     def _validate_exposure(self, law: RandomizationLaw, probability_ct: float | None) -> None:
         k, m, p = self.periods_per_cycle, self.treated_periods, self.treatment_probability
+        no_window_counts = all(
+            count is None
+            for count in (
+                self.assigned_treated_windows,
+                self.assigned_control_windows,
+                self.treated_windows,
+                self.control_windows,
+                self.excluded_units,
+            )
+        )
         if law == "fixed_count":
             if (
                 k is not None
@@ -308,12 +318,19 @@ class _FixedCountMetadata(CodedModel, BaseModel):
                 and 0 < m < k
                 and p == m / k
                 and probability_ct is None
+                and no_window_counts
             ):
                 return
         elif law == "bernoulli_window":
             if k == 1 and m is None and p is not None and 0 < p < 1 and probability_ct is None:
                 return
-        elif k is None and m is None and p is None and probability_ct is not None:
+        elif (
+            k is None
+            and m is None
+            and p is None
+            and probability_ct is not None
+            and no_window_counts
+        ):
             return
         refuse(
             _REFUSALS["estimation.contrast.exposure"],
@@ -1078,12 +1095,17 @@ class ContrastResults(list[ContrastResult]):
     def _frame_data(self) -> dict[str, list[object]]:
         columns = list(CONTRAST_FRAME_COLUMNS)
         fixed_count = any(row.randomization_law == "fixed_count" for row in self)
-        if fixed_count:
+        windowed = any(row.randomization_law == "bernoulli_window" for row in self)
+        if fixed_count or windowed:
             columns.extend(_FixedCountMetadata.model_fields)
             columns.append("stat_sig")
         if any(row.forecast_column is not None for row in self):
             columns.append("forecast_column")
-        if fixed_count or any(row.aggregation == "ratio" or row.forecast_column for row in self):
+        if (
+            fixed_count
+            or windowed
+            or any(row.aggregation == "ratio" or row.forecast_column for row in self)
+        ):
             columns.append("p_value")
         data: dict[str, list[object]] = {name: [] for name in columns}
         for result in self:
@@ -1166,6 +1188,11 @@ class ContrastResults(list[ContrastResult]):
                 "washout_steps",
                 "minimum_cycles_per_unit",
                 "maximum_cycles_per_unit",
+                "assigned_treated_windows",
+                "assigned_control_windows",
+                "treated_windows",
+                "control_windows",
+                "excluded_units",
             }
             else nw.String()
             for name in columns

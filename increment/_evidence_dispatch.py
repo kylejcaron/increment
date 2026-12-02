@@ -27,6 +27,7 @@ from increment.estimation.contrast import (
 from increment.estimation.contrast_results import ContrastResults
 from increment.estimation.inference import Prior
 from increment.estimation.results import LiftEstimate
+from increment.semantics.assignment import BernoulliWindowOrder
 from increment.semantics.models import Metric
 from increment.sources import EvidenceSource
 
@@ -130,6 +131,7 @@ class ContrastHandler:
                 )
             if (
                 source.context.study.assignment.sequence.independence_unit == "unit_cycle"
+                and not isinstance(source.context.study.assignment.sequence, BernoulliWindowOrder)
                 and procedure.reference is None
                 and metric.type != "ratio"
                 and procedure.forecast_column is None

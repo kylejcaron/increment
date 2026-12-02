@@ -88,7 +88,15 @@ SWITCHBACK_EVENT_COVERAGE = RefusalSpec(
 )
 
 
-def _render_contrast_reference(*, metrics: tuple[str, ...], field: str | None = None) -> str:
+def _render_contrast_reference(
+    *, metrics: tuple[str, ...], field: str | None = None, reason: str | None = None
+) -> str:
+    if reason == "window_law_reference":
+        return (
+            f"contrast references requested for {metrics} are not available under per-window "
+            "coin-flip switchbacks: their estimate is a window-level Welch t-test with no "
+            "unit-cycle reference. Remove contrast_references for those metrics."
+        )
     requested = (
         f"contrast references requested for {metrics} are"
         if metrics

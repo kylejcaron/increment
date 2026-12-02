@@ -458,7 +458,12 @@ def _bind_switchback(  # noqa: PLR0913
         schedule=schedule,
         pre_assignment_forecasts=pre_assignment_forecasts,
     )
-    binding = bind_source(cast(Any, source), identification)
+    # A per-window declaration may omit its allocation; the panel fills it from the realized
+    # labels, so the design to bind is the one the source carries.
+    bound = identification
+    if identification.allocation is None:
+        bound = cast(Any, source.context).study.identification
+    binding = bind_source(cast(Any, source), bound)
     return SourceBinding(binding.state, input_backend=_input_backend_of(frame))
 
 

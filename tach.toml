@@ -1391,7 +1391,7 @@ depends_on = [
   "increment._frame_switchback_metrics", "increment._frame_switchback_observations", "increment.power.switchback_profiles",
   "increment.decision", "increment.errors", "increment.power.switchback", "increment.semantics",
   "increment._unit_cycle", "increment._frame_ledger", "increment.estimation.contrast_results", "increment.estimation.contrast",
-  "increment._switchback_refusals",
+  "increment._switchback_refusals", "increment.estimation.switchback_windows",
   "increment._switchback_metric_admission",
 ]
 
