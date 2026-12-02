@@ -20,7 +20,6 @@ from increment._frame_validation import (
     eager_frame,
     require_eager_frame,
 )
-from increment._switchback_metric_admission import forecast_column_for
 from increment.estimation.contrast import (
     SwitchbackMetricStats,
     UnavailableContrastStats,
@@ -35,12 +34,6 @@ if TYPE_CHECKING:
 
 
 type _Reject = Callable[..., NoReturn]
-
-
-def forecast_column(spec: MetricSpec, reject: _Reject) -> str | None:
-    return forecast_column_for(
-        spec.name, spec.type, spec.decision_method, reject, covariates_field="covariates"
-    )
 
 
 def _numeric_values(series: nw.Series[Any]) -> bool:

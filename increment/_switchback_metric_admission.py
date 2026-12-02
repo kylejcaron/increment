@@ -2,32 +2,65 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
-from typing import Any, NoReturn
+from collections.abc import Callable, Iterable, Sequence
+from typing import TYPE_CHECKING, Any, NoReturn, Protocol
 
 from increment._switchback_refusals import SWITCHBACK_METRIC
 from increment.errors import refuse
+
+if TYPE_CHECKING:
+    from increment._metric_specs import MetricSpec
+
+type Reject = Callable[..., NoReturn]
+
+
+class CupedMethodFields(Protocol):
+    """The CUPED fields that both declarations.Method and semantics.MethodSpec carry."""
+
+    @property
+    def name(self) -> str: ...
+
+    @property
+    def variance_reduction(self) -> str: ...
+
+    @property
+    def conversion_inference(self) -> str: ...
+
+    @property
+    def covariates(self) -> Sequence[Any] | None: ...
+
+    @property
+    def procedure(self) -> object: ...
 
 
 def refuse_switchback_metric(*, message: str, **context: object) -> NoReturn:
     refuse(SWITCHBACK_METRIC, message=message, **context)
 
 
-# Fields only a CupedCovariateBinding sets; a plain covariate is a forecast column by name.
-_BINDING_FIELDS = ("property", "source", "measure")
+def _warehouse_reject(*, message: str, field: str, **context: object) -> NoReturn:
+    """Reject on the warehouse route, where the forecast covariate lives under decision_method."""
+    refuse_switchback_metric(
+        message=message,
+        field="decision_method.covariates" if field == "covariates" else field,
+        **context,
+    )
+
+
+def _is_binding(covariate: Any) -> bool:
+    """Only CupedCovariateBinding declares a property field, so its presence marks a binding."""
+    return "property" in type(covariate).model_fields
 
 
 def forecast_column_for(
     metric_name: str,
     metric_type: str | None,
-    method: Any,
-    reject: Callable[..., NoReturn],
-    *,
-    covariates_field: str = "covariates",
+    method: CupedMethodFields | None,
+    reject: Reject,
 ) -> str | None:
     """Return the forecast column a CUPED method adjusts by, or None when not CUPED.
 
     Shared by the dataframe and warehouse routes so both admit the same forecast contract.
+    ``reject`` receives the shared field name ``covariates`` and maps it to its route's key.
     """
     if method is None or method.variance_reduction != "cuped":
         return None
@@ -41,10 +74,7 @@ def forecast_column_for(
     if (
         method.name != "cuped"
         or method.conversion_inference != "auto"
-        or getattr(method, "propensity_learner", None) is not None
-        or getattr(method, "outcome_learner", None) is not None
-        or getattr(method, "folds", None) is not None
-        or getattr(method, "procedure", None) is not None
+        or method.procedure is not None
     ):
         reject(
             message="Declare the switchback adjustment with Method.cuped(covariates='column').",
@@ -58,15 +88,35 @@ def forecast_column_for(
         or len(covariates) != 1
         or covariates[0].kind != "continuous"
         or covariates[0].missing != "refuse"
-        or any(getattr(covariates[0], key, None) is not None for key in _BINDING_FIELDS)
+        or _is_binding(covariates[0])
     ):
         reject(
             message="Declare one complete numeric forecast column for switchback CUPED.",
             metric=metric_name,
-            field=covariates_field,
+            field="covariates",
             reason="invalid_forecast_declaration",
         )
     return covariates[0].name
+
+
+def forecast_column(spec: MetricSpec, reject: Reject) -> str | None:
+    """Dataframe route: refuse the frame-only learner options, then apply the shared CUPED contract."""
+    method = spec.decision_method
+    if (
+        method is not None
+        and method.variance_reduction == "cuped"
+        and any(
+            getattr(method, key, None) is not None
+            for key in ("propensity_learner", "outcome_learner", "folds")
+        )
+    ):
+        reject(
+            message="Declare the switchback adjustment with Method.cuped(covariates='column').",
+            metric=spec.name,
+            field="decision_method",
+            reason="ignored_metric_option",
+        )
+    return forecast_column_for(spec.name, spec.type, method, reject)
 
 
 def _warehouse_forecast_columns(
@@ -85,8 +135,7 @@ def _warehouse_forecast_columns(
             entry.metric,
             metric_types.get(entry.metric),
             entry.decision_method,
-            refuse_switchback_metric,
-            covariates_field="decision_method.covariates",
+            _warehouse_reject,
         )
         if column is not None:
             forecasts[entry.metric] = column
@@ -111,7 +160,6 @@ def validate_switchback_metric_admission(
     *,
     schedule: Any = None,
     pre_assignment_forecasts: Any = None,
-    forecast_column: Callable[[Any, Any], str | None] | None = None,
     warehouse_forecasts: bool | None = None,
 ) -> dict[str, str]:
     """Reject unsupported metric, plan, and forecast declarations for switchbacks.
@@ -205,7 +253,7 @@ def validate_switchback_metric_admission(
             )
         column = (
             None
-            if warehouse_forecasts is not None or forecast_column is None
+            if warehouse_forecasts is not None
             else forecast_column(metric, refuse_switchback_metric)
         )
         if column is not None:

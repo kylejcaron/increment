@@ -19,7 +19,6 @@ import numpy as np
 from pydantic import ConfigDict, Field, model_validator
 
 from increment._frame_switchback_metrics import (
-    forecast_column,
     reduce_joint_metrics,
     validate_metric_columns,
 )
@@ -1685,7 +1684,6 @@ def _validate_metric_declarations(
         plan,
         schedule=schedule,
         pre_assignment_forecasts=pre_assignment_forecasts,
-        forecast_column=forecast_column,
     )
 
 

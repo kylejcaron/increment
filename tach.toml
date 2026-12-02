@@ -1328,7 +1328,6 @@ path = "increment._frame_switchback_metrics"
 layer = "core"
 depends_on = [
   "increment._frame_validation", "increment.estimation.contrast", "increment.semantics",
-  "increment._switchback_metric_admission",
 ]
 
 [[modules]]
