@@ -1,9 +1,10 @@
 """Data-generating process for synthetic A/B test experiments.
 
 Every metric shares a per-unit latent effect eta_u ~ N(0, unit_heterogeneity**2).
-Conversion and revenue calibrate their treatment shift by root-finding
-(Gauss-Hermite quadrature over eta) so the realized lift is exact on the
-metric's marginal mean; count's mean shift is a direct closed form.
+Conversion and revenue calibrate their treatment shift by root-finding so the
+realized lift is exact on the metric's marginal mean (conversion integrates the
+clipped logistic-normal rate adaptively; revenue uses Gauss-Hermite quadrature over
+eta). Count's mean shift is a direct closed form.
 
 Conversion (Bernoulli/logit)::
 
@@ -42,6 +43,7 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.compute as pc
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from scipy.integrate import quad
 from scipy.optimize import brentq
 
 from increment.errors import (
@@ -148,45 +150,119 @@ def _logit_safe(p: float) -> float:
 _GH_NODES, _GH_WEIGHTS = np.polynomial.hermite_e.hermegauss(64)
 
 
+_FLOAT_ALLOWANCE = 8.0 * float(np.finfo(float).eps)
+_RATE_QUAD_TOL = 1e-13
+_RATE_QUAD_LIMIT = 200
+_ROOT_XTOL = 1e-14
+_LIFT_ACCEPTANCE = 1e-10
+
+
+def _inv_logit_scalar(x: float) -> float:
+    return 1.0 / (1.0 + math.exp(-x))
+
+
+def _clipped_logistic_normal_rate(mu: float, sigma: float) -> tuple[float, float]:
+    """``E[invlogit(clip(X))]`` for ``X ~ N(mu, sigma**2)``, with an error bound.
+
+    The clip is at ``+-_INV_LOGIT_MAX``. With ``g(x) = invlogit(clip(x))`` and
+    ``g'(t) = invlogit(t) * invlogit(-t)``, the expectation equals
+    ``g(-c) + int_{-c}^{c} g'(t) Phi((mu - t) / sigma) dt``. The integral is split at
+    the kinks 0 and ``mu`` and integrated adaptively. The bound is the summed
+    quadrature error plus a floating-point allowance.
+    """
+    lo, hi = -_INV_LOGIT_MAX, _INV_LOGIT_MAX
+    if sigma == 0.0:
+        return _inv_logit_scalar(min(max(mu, lo), hi)), _FLOAT_ALLOWANCE
+    root_two_sigma = math.sqrt(2.0) * sigma
+
+    def integrand(t: float) -> float:
+        e = math.exp(-abs(t))
+        return e / (1.0 + e) ** 2 * 0.5 * math.erfc((t - mu) / root_two_sigma)
+
+    kinks = sorted({lo, 0.0, hi} | ({mu} if lo < mu < hi else set()))
+    total = _inv_logit_scalar(lo)
+    error = _FLOAT_ALLOWANCE
+    for a, b in zip(kinks[:-1], kinks[1:], strict=True):
+        result = quad(
+            integrand,
+            a,
+            b,
+            epsabs=_RATE_QUAD_TOL,
+            epsrel=_RATE_QUAD_TOL,
+            limit=_RATE_QUAD_LIMIT,
+            full_output=1,
+        )
+        if len(result) > 3:
+            _raise("simulate.dgp.conversion_calibration_unresolved", reason="integration")
+        total += result[0]
+        error += result[1]
+    return total, error
+
+
 def _conversion_logit_shift(
     lift: float, p0: float, het_sd: float, treat_extra_var: float = 0.0
 ) -> float:
     """Treatment logit shift that realizes ``lift`` on the marginal rate.
 
-    Solves for ``delta`` such that::
+    Solves, with logits clipped at ``+-_INV_LOGIT_MAX``::
 
         E[invlogit(logit(p0) + delta + eta + w)] = (1 + lift) * E[invlogit(logit(p0) + eta)]
 
-    with ``eta ~ N(0, het_sd**2)`` and, when ``treat_extra_var`` is set, an
-    independent treatment-only interaction term ``w`` folded in as
-    ``eta + w ~ N(0, het_sd**2 + treat_extra_var)`` -- the sum of two
-    independent zero-mean normals is itself normal, so this stays a 1D
-    Gauss-Hermite quadrature. A fixed odds shift of ``log(1 + lift)``
-    would undershoot the rate lift since the sigmoid is nonlinear;
-    solving directly keeps it exact.
+    where ``eta ~ N(0, het_sd**2)`` and, when ``treat_extra_var`` is set, a treatment-only
+    term ``w`` is folded in as ``eta + w ~ N(0, het_sd**2 + treat_extra_var)``. A fixed
+    odds shift of ``log(1 + lift)`` would undershoot the rate lift since the sigmoid is
+    nonlinear.
 
-    Raises ``ValueError`` if ``(1 + lift) * p_control >= 1`` (the
-    requested rate lift is unattainable for a probability metric).
+    Each expectation carries an error bound from ``_clipped_logistic_normal_rate``. The
+    root is accepted only when the realized rate lift is within ``_LIFT_ACCEPTANCE`` of
+    ``lift``.
+
+    Raises ``simulate.dgp.conversion_lift_unattainable`` when the treated rate would reach
+    the clipping ceiling, and ``simulate.dgp.conversion_calibration_unresolved`` when the
+    root lies outside the clip bracket or the calibration cannot meet the acceptance bound.
     """
     if lift == 0.0 and treat_extra_var == 0.0:
         return 0.0
-    x_control = _logit(p0) + het_sd * _GH_NODES
-    p_control = float(np.average(_inv_logit_vec(x_control), weights=_GH_WEIGHTS))
+    mu0 = _logit(p0)
+    treat_sd = math.hypot(het_sd, math.sqrt(treat_extra_var))
+    if not math.isfinite(treat_sd):
+        _raise("simulate.dgp.conversion_calibration_unresolved", reason="representability")
+    p_control, control_err = _clipped_logistic_normal_rate(mu0, het_sd)
     target = (1.0 + lift) * p_control
-    if target >= 1.0:
+    ceiling = _inv_logit_scalar(_INV_LOGIT_MAX)
+    if target >= ceiling:
         _raise(
             "simulate.dgp.conversion_lift_unattainable",
             lift=lift,
             target=target,
             p_control=p_control,
+            ceiling=ceiling,
         )
-    treat_sd = math.sqrt(het_sd**2 + treat_extra_var)
-    x_treat = _logit(p0) + treat_sd * _GH_NODES
+    scale = abs(1.0 + lift) * control_err
 
-    def gap(delta: float) -> float:
-        return float(np.average(_inv_logit_vec(x_treat + delta), weights=_GH_WEIGHTS)) - target
+    def residual(delta: float) -> tuple[float, float]:
+        rate, rate_err = _clipped_logistic_normal_rate(mu0 + delta, treat_sd)
+        return rate - target, rate_err + scale
 
-    return float(brentq(gap, -_INV_LOGIT_MAX, _INV_LOGIT_MAX))
+    lo_value, lo_err = residual(-_INV_LOGIT_MAX)
+    hi_value, hi_err = residual(_INV_LOGIT_MAX)
+    if not lo_value + lo_err < 0.0 < hi_value - hi_err:
+        _raise("simulate.dgp.conversion_calibration_unresolved", reason="bracket")
+    delta, info = brentq(
+        lambda d: residual(d)[0],
+        -_INV_LOGIT_MAX,
+        _INV_LOGIT_MAX,
+        xtol=_ROOT_XTOL,
+        full_output=True,
+        disp=False,
+    )
+    if not info.converged:
+        _raise("simulate.dgp.conversion_calibration_unresolved", reason="bracket")
+    rate, rate_err = _clipped_logistic_normal_rate(mu0 + delta, treat_sd)
+    floor = p_control - control_err
+    if floor <= 0.0 or abs(rate - target) + rate_err + scale > _LIFT_ACCEPTANCE * floor:
+        _raise("simulate.dgp.conversion_calibration_unresolved", reason="representability")
+    return float(delta)
 
 
 def _revenue_lift_shift(lift: float, pi0: float, het_sd: float) -> float:
@@ -385,7 +461,8 @@ def _build_conversion_events(
     (see ``_post_exposure_timestamps``), so it always lands strictly
     after that unit's actual exposure, including a day-zero offset.
     """
-    treat_extra_var = (covariate_interaction * covariate_sd) ** 2
+    interaction_sd = abs(covariate_interaction * covariate_sd)
+    treat_extra_var = interaction_sd * interaction_sd
     delta = _conversion_logit_shift(lift, p0, het_sd, treat_extra_var)
 
     logit_control = _logit(p0) + eta
@@ -1082,7 +1159,8 @@ _REFUSALS = refusals(
     InvalidRequestError,
     {
         "simulate.dgp.scenario.true_lift_finite": "true_lift[{metric!r}] must be finite and >= -0.99; got {value!r}",
-        "simulate.dgp.conversion_lift_unattainable": "conversion lift {lift} is unattainable: it requires a marginal rate of {target:.4f} >= 1 (control rate {p_control:.4f})",
+        "simulate.dgp.conversion_lift_unattainable": "conversion lift {lift} is unattainable: the treated rate would need to be {target:.4f}, but logit clipping caps every rate at {ceiling:.4f} (control rate {p_control:.4f})",
+        "simulate.dgp.conversion_calibration_unresolved": "conversion calibration did not resolve ({reason}). Reduce covariate_interaction, covariate_sd or unit_heterogeneity, or move true_lift toward zero.",
         "simulate.dgp.count_rate_unrepresentable": "count rate cannot be represented by the numeric generator ({reason}). {route}",
         "simulate.dgp.unsupported_metric_supported": "Unsupported metric(s): {unknown}. Supported: {supported}",
         "simulate.dgp.unknown_metric_true": "Unknown metric '{metric_name}' in true_lift",
