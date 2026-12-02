@@ -32,6 +32,7 @@ from increment.semantics.assignment import (
     SwitchbackAssignment,
     SwitchbackWindow,
 )
+from increment.semantics.unit_cycle import UnitCycleTApproximation
 
 
 def procedure(**changes):
@@ -1066,3 +1067,50 @@ def test_single_shared_block_now_refuses_at_construction_not_only_at_planning():
     assert error.value.code == "source.frame.switchback.schedule"
     assert error.value.context["reason"] == "shared_schedule_missing_cycle_order"
     assert error.value.context["n_blocks"] == 1
+
+
+def _three_block_shared_pilot():
+    source = _pilot_source(shared=True, p=0.4, cycles=3, observation_steps=1, carryover_order=0)
+    metric = source.metrics[0]
+    return source.planning_baseline(metric), source.context.procedures["orders"]
+
+
+@pytest.mark.parametrize("planner", ["achieved", "mde", "required"])
+def test_shared_schedule_refuses_explicit_unit_reference_at_every_planner(planner):
+    import pickle
+
+    b, decision = _three_block_shared_pilot()
+    assert decision.reference is None
+    explicit = decision.model_copy(update={"reference": UnitCycleTApproximation()})
+    calls = {
+        "achieved": lambda: achieved(3, b.delta_ref + 1.0, b, explicit),
+        "mde": lambda: mde(3, b, explicit, target_power=0.8),
+        "required": lambda: required(1.0, b, explicit, target_power=0.8),
+    }
+    with pytest.raises(InvalidRequestError) as caught:
+        calls[planner]()
+    assert caught.value.code == "unit_cycle.reference_mismatch"
+    assert caught.value.context["reason"] == "unit_reference_on_shared_schedule"
+    restored = pickle.loads(pickle.dumps(caught.value))
+    assert restored.code == "unit_cycle.reference_mismatch"
+    assert restored.context["reason"] == "unit_reference_on_shared_schedule"
+
+
+def test_shared_schedule_implicit_reference_keeps_block_grain_df():
+    b, decision = _three_block_shared_pilot()
+    assert decision.reference is None
+    row = achieved(3, b.delta_ref, b, decision)
+    assert row.n == 3
+    assert row.df == 2
+
+
+def test_independent_explicit_unit_reference_is_accepted_with_unit_df():
+
+    source = _pilot_source(shared=False, p=0.75, cycles=5, observation_steps=4, carryover_order=1)
+    metric = source.metrics[0]
+    b = source.planning_baseline(metric)
+    decision = source.context.procedures["orders"]
+    explicit = decision.model_copy(update={"reference": UnitCycleTApproximation()})
+    n = source.contrast_stats(metric).n_units
+    row = achieved(n, b.delta_ref, b, explicit)
+    assert row.df == n - 1

@@ -24,6 +24,7 @@ from typing import Literal, NoReturn
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 from scipy.optimize import brentq
 
+from increment._unit_cycle import _refuse as _unit_refuse
 from increment._unit_cycle import unit_cycle_admission_rule
 from increment.compatibility import _conservative_divide
 from increment.errors import (
@@ -435,6 +436,11 @@ def _prepare(
             field="procedure",
             value=procedure,
             constraint="valid ContrastDecisionProcedure model",
+        )
+    if baseline.planning_grain == "shared_block" and procedure.reference is not None:
+        _unit_refuse(
+            "unit_cycle.reference_mismatch",
+            reason="unit_reference_on_shared_schedule",
         )
     if procedure.reference is not None and procedure.reference.kind != "unit_t_approximation":
         _invalid(
