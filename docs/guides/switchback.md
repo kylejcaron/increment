@@ -558,8 +558,8 @@ columns as the schedule. Its columns are:
   against the scheduler.
 - `forecast`: a numeric forecast of the metric's total for that step.
 
-The example forecasts each store's orders from its size and the period of
-the day, on 27 February, before the study starts. The forecast misses by a
+The example forecasts each store's orders from its rank in the store list and the
+period of the day, on 27 February, before the study starts. The forecast misses by a
 few orders at random, as real forecasts do.
 
 ```python
@@ -638,9 +638,12 @@ refuses with `source.frame.switchback.metric` and one of these reasons:
 - `forecast_not_pre_assignment`: some `forecast_at` is not strictly before
   every `assigned_at`.
 - `nonnumeric_forecast`: the `forecast` column is not numeric.
+- `nonfinite_forecast`: a NUMERIC `forecast` is NaN, or a `forecast` value is infinite.
 
 A NULL `forecast` at a valid key makes only the metrics that use it
-unavailable (`missing_forecast`); other metrics keep their results.
+unavailable (`missing_forecast`); other metrics keep their results. A NaN in a
+floating-point `forecast` column is read the same way. A NaN in a NUMERIC column
+is not a missing value: it refuses the run with `nonfinite_forecast`.
 Pre-period CUPED (`n_pre_periods`) refuses on load with
 `source.frame.switchback.plan`.
 
