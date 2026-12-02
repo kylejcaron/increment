@@ -283,7 +283,7 @@ def _units(metric, independence):
     return {"a": A6, "b": B6} if independence == "unit_cycle" else {"a": A6, "b": S6}
 
 
-def _frame_without_roles(sequence, *, window=ONE_STEP, period="period", step="step"):
+def _frame_without_roles(sequence, *, window=ONE_STEP, period="period", step="step", group="group"):
     if isinstance(sequence, BernoulliWindowOrder):
         periods_per_cycle, identification = 1, Randomized(control_group="control")
     else:
@@ -298,7 +298,7 @@ def _frame_without_roles(sequence, *, window=ONE_STEP, period="period", step="st
         cycle="cycle",
         period=period,
         step=step,
-        group="group",
+        group=group,
         metrics={"orders": "mean"},
         identification=identification,
         assignment=SwitchbackAssignment(
@@ -376,20 +376,30 @@ def test_frame_route_without_period_reproduces_hand_derived_values(independence)
 
 @pytest.mark.parametrize("with_schedule", [False, True])
 @pytest.mark.parametrize("independence", _INDEPENDENCE)
+@pytest.mark.parametrize("metric", ["orders", "orders_per_session", "orders_adj"])
 def test_frame_route_without_period_or_step_equals_constant_zero_columns(
-    independence, with_schedule
+    metric, independence, with_schedule
 ):
     options = {
         "independence_unit": independence,
         "window": ONE_STEP,
+        "metrics": (metric,),
         "with_schedule": with_schedule,
     }
-    units = _units("orders", independence)
-    omitted = _run_window_frame(units, period=None, step=None, **options)["orders"]
-    explicit = _run_window_frame(units, **options)["orders"]
+    units = _units(metric, independence)
+    omitted = _run_window_frame(units, period=None, step=None, **options)[metric]
+    explicit = _run_window_frame(units, **options)[metric]
     assert omitted.estimate.value == pytest.approx(explicit.estimate.value, rel=1e-12)
     assert omitted.standard_error == pytest.approx(explicit.standard_error, rel=1e-12)
     assert omitted.dof == pytest.approx(explicit.dof, rel=1e-12)
+
+
+def test_declared_group_column_missing_refuses_instead_of_standing_in():
+    sequence = BernoulliWindowOrder(probability_treated=0.5, independence_unit="unit_cycle")
+    with pytest.raises(CodedError) as caught:
+        _frame_without_roles(sequence, window=ONE_STEP, period=None, group="period")
+    assert caught.value.code == "source.frame.switchback.columns"
+    assert caught.value.context["reason"] == "missing_column"
 
 
 @pytest.mark.parametrize(

@@ -2073,15 +2073,22 @@ def _stand_in_omitted_roles(
     forecasts: IntoDataFrame | None,
     period: str | None,
     step: str | None,
+    declared: Iterable[str | None],
 ) -> tuple[IntoDataFrame, SwitchbackObservationSchedule | None, IntoDataFrame | None, str, str]:
     """Add a constant column for each omitted role, under a name the inputs do not use.
 
     The stand-in keeps the reader's per-period and per-step paths unchanged: an omitted
-    role reads as one period or one step per window.
+    role reads as one period or one step per window. ``declared`` names every column the
+    declaration reads; a stand-in never takes one of those names, so a declared column that
+    is missing still refuses as missing.
     """
+    if period is not None and step is not None:
+        return frame, schedule, forecasts, period, step
+
     from increment._frame_validation import eager_frame, require_eager_frame
 
-    taken = set(eager_frame(frame).columns)
+    taken = {name for name in declared if name is not None}
+    taken |= set(eager_frame(frame).columns)
     if schedule is not None:
         taken |= set(eager_frame(schedule.assignments).columns)
     if forecasts is not None:
@@ -2143,7 +2150,8 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
     one forecast of that total per unit, cycle and period. Its ``forecast_at``
     timestamps must all strictly precede the earliest ``assigned_at``.
     ``period`` may be omitted only for a per-window coin-flip schedule, where each window is its
-    own period. ``step`` may be omitted when each window has one step.
+    own period. For that schedule, ``step`` may also be omitted when each window has one step and
+    no washout.
     """
     from increment._frame_validation import (
         _validate_switchback_domains,
@@ -2166,12 +2174,21 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
     specs = coerce_metrics(metrics, schema=schema)
 
     forecasts = _validate_metric_declarations(specs, plan, schedule, pre_assignment_forecasts)
-    forecast_input = pre_assignment_forecasts if forecasts else None
-    frame, schedule, forecast_input, period, step = _stand_in_omitted_roles(
-        frame, schedule=schedule, forecasts=forecast_input, period=period, step=step
+    frame, schedule, pre_assignment_forecasts, period, step = _stand_in_omitted_roles(
+        frame,
+        schedule=schedule,
+        forecasts=pre_assignment_forecasts if forecasts else None,
+        period=period,
+        step=step,
+        declared=(
+            unit,
+            cycle,
+            group,
+            period,
+            step,
+            *(name for spec in specs for name in (spec.y_column, spec.denominator)),
+        ),
     )
-    if forecasts:
-        pre_assignment_forecasts = forecast_input
 
     # An omitted window allocation comes from the observed labels, so the groups check waits for the
     # frame read. The window-law reference refusal and the plan compile need no labels, so they run

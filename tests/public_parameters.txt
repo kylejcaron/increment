@@ -107,7 +107,7 @@ on_unassigned: Policy for rows without a recognized arm.
 operation: Operation to perform on the supplied data.
 path: File or resource path.
 payload: Serialized data or request payload.
-period: Column identifying switchback periods.
+period: Column identifying switchback periods; omitted for a per-window coin-flip schedule.
 plan: Declared analysis and decision policy.
 planned_looks: Number or schedule of planned analysis looks.
 pooling: How factor-adjusted observations are pooled.
@@ -148,7 +148,7 @@ source_mapping: Mapping from source columns to analysis fields.
 source_snapshot_evidence: Source cutoff and completeness evidence.
 spec: Specification describing behavior or input shape.
 stacklevel: Warning call-site stack depth.
-step: Column identifying steps within a switchback period.
+step: Column identifying steps within a switchback period; omitted for a per-window coin-flip schedule with one step per window.
 store: Policy for materializing warehouse reductions.
 study_id: Stable identifier for the study.
 summary: Per-arm summary statistics.
