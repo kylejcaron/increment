@@ -1369,7 +1369,7 @@ class TestMDEDomainEdges:
                 lambda design: segment_pairwise_minimum_detectable_effect(
                     10_000, 0.2, 0.2, _LOW_TARGET, make_procedure(), design=design
                 ),
-                10,
+                9,
                 "power.minimum_detectable_effect.design_search_minimum",
                 id="segment_pairwise",
             ),
@@ -1392,9 +1392,11 @@ class TestMDEDomainEdges:
         minimum detectable effect refuses, and a size is the smallest the
         solver admits. That is 8 per arm on the closed form, where the
         runtime's log-scale guard needs ``(1 + 1 / 1.05^2) / n < 0.25``; the
-        two-unit floor sequentially; 10 per arm for the segment contrast,
-        the first size giving each 20% segment the four units a two-arm split
-        needs; and 45 per arm for the heavy-tailed quantile pilot, where the
+        two-unit floor sequentially; 9 per arm for the segment contrast, the
+        first size where the joint apportionment gives each 20% segment two
+        units per arm, the four a two-arm split needs (8 per arm leaves one
+        unit per arm in segment B); and 45 per arm for the heavy-tailed
+        quantile pilot, where the
         readout's guard needs ``2 c^2 1000 / n < 0.25``. The sequential
         boundary's own null crossing is about 0.0099, below the fixed-horizon
         0.05. The exact binomial decision rejects the null less often at small
