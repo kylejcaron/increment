@@ -2934,8 +2934,9 @@ def _compute_lift_arm_moments(
     if method_strategy.use_cuped:
         fit = fit_cuped([control, treatment])
         c_summary, t_summary = fit.adjust()
-        abs_se_t = math.sqrt(t_summary.var / t_summary.n)
-        abs_se_c = math.sqrt(c_summary.var / c_summary.n)
+        # sqrt(var) / sqrt(n): var / n underflows for a subnormal variance.
+        abs_se_t = math.sqrt(t_summary.var) / math.sqrt(t_summary.n)
+        abs_se_c = math.sqrt(c_summary.var) / math.sqrt(c_summary.n)
         abs_diff = fit.adjusted_contrast(treatment, control)
         try:
             check_positive_mean(
@@ -2970,10 +2971,11 @@ def _compute_lift_arm_moments(
         # protocol implementations and subclasses retain their model-owned SE.
         c_summary = control.to_summary()
         t_summary = treatment.to_summary()
-        # sqrt(var/n) equals mean*se_log (see _mean_abs_from_log); computing it directly keeps
-        # the absolute SE available when the positivity guard below fails.
-        abs_se_c = math.sqrt(c_summary.var / c_summary.n)
-        abs_se_t = math.sqrt(t_summary.var / t_summary.n)
+        # sqrt(var) / sqrt(n) equals mean*se_log (see _mean_abs_from_log). It is computed
+        # directly so the absolute SE survives a failed positivity guard, and so a subnormal
+        # variance does not underflow in var / n.
+        abs_se_c = math.sqrt(c_summary.var) / math.sqrt(c_summary.n)
+        abs_se_t = math.sqrt(t_summary.var) / math.sqrt(t_summary.n)
         abs_diff = treatment.mean_y_difference(control)
         try:
             check_positive_mean(control.metric, control.group_id, c_summary.mean)
