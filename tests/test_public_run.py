@@ -1,3 +1,4 @@
+from fractions import Fraction
 from typing import Any, cast
 
 import pandas as pd
@@ -9,6 +10,7 @@ from increment import (
     View,
     from_definitions,
     from_frame,
+    from_moments,
     run,
 )
 from increment.decision_wire import compiled_plan_from_dict
@@ -1033,6 +1035,125 @@ def test_sequential_ebh_public_run_matches_legacy_row_verdicts():
         )
         assert verdict.status == ("reject" if row.stat_sig() else "retain")
         assert verdict.discovery is row.discovery
+
+
+def _exact_boundary_e_value() -> Fraction:
+    """Exact Bayes factor of five control failures and five treatment successes.
+
+    Under Beta(2, 2) priors each arm's beta-binomial marginal is C(5, k) B(2 + k, 7 - k) / B(2, 2),
+    which is 3/28 for either k = 0 or k = 5. The null pools the ten draws at rate one half.
+    """
+    from math import comb, factorial
+
+    def beta(a: int, b: int) -> Fraction:
+        return Fraction(factorial(a - 1) * factorial(b - 1), factorial(a + b - 1))
+
+    def marginal(successes: int, trials: int) -> Fraction:
+        return comb(trials, successes) * beta(2 + successes, 2 + trials - successes) / beta(2, 2)
+
+    return marginal(0, 5) * marginal(5, 5) / Fraction(1, 2) ** 10
+
+
+@pytest.mark.parametrize("side", [-1, 1], ids=["just-below-boundary", "just-above-boundary"])
+def test_registered_boundary_q_decides_family_membership_on_every_surface(tmp_path, side):
+    import pyarrow.parquet as pq
+
+    from increment.estimators import PredictivePrior, SequentialCell, SequentialRegistration
+    from increment.frame import synthesise_metric
+    from increment.semantics.design import Randomized
+    from increment.semantics.models import InferenceSpec
+    from increment.sequential_source import frame_observation_mapping, sequential_definition_id
+    from increment.workflows import export_moments
+    from tests.sequential_cases import registration as bernoulli_registration
+
+    # 49/576 is the largest q that rejects nothing: E > 1/q exactly when q < 49/576. A float
+    # cannot hold the 10**-30 offset, so the exact rational must reach the decision.
+    boundary = 1 / _exact_boundary_e_value()
+    assert boundary == Fraction(49, 576)
+    q = boundary + side * Fraction(1, 10**30)
+    selected = side > 0
+
+    specs = [MetricSpec(name="outcome", type="conversion")]
+    prior = PredictivePrior(kind="beta", a=2, b=2)
+    base = bernoulli_registration("bernoulli")
+    model = base.models[0].model_copy(
+        update={"metric": "outcome", "control_prior": prior, "treatment_prior": prior}
+    )
+    design = Randomized(control_group="control")
+    reg = SequentialRegistration.model_validate(
+        {
+            **base.model_dump(),
+            "source_id": "experiment",
+            "models": (model,),
+            "q": q,
+            "definitions_id": sequential_definition_id(
+                [synthesise_metric(spec) for spec in specs],
+                design,
+                transformations=specs,
+                source_mapping=frame_observation_mapping(
+                    unit="unit", group="arm", date=None, exposure_date="exposure"
+                ),
+            ),
+            "roster": (
+                SequentialCell(
+                    metric="outcome", group_id="treatment", family=True, alpha=Fraction(1, 20)
+                ),
+            ),
+        }
+    )
+    plan = AnalysisPlan(
+        alpha=0.05,
+        q=float(q),
+        secondaries=["outcome"],
+        inference=InferenceSpec(kind="always_valid", registration=reg),
+    )
+    rows = []
+    for index in range(5):
+        rows.append(
+            {"unit": f"{index:08d}-control", "arm": "control", "outcome": 0.0, "exposure": index}
+        )
+        rows.append(
+            {
+                "unit": f"{index:08d}-treatment",
+                "arm": "treatment",
+                "outcome": 1.0,
+                "exposure": index,
+            }
+        )
+    experiment, resolver = from_frame(
+        pd.DataFrame(rows),
+        shape="summary",
+        unit="unit",
+        group="arm",
+        control="control",
+        metrics=specs,
+        experiment_id="experiment",
+        plan=plan,
+        exposure_date="exposure",
+    )
+    path = tmp_path / "boundary.parquet"
+    try:
+        readout = view_readout(experiment, resolver)[0]
+        result = run(experiment, resolver, run_id="boundary-run")
+        export_moments(experiment, resolver, path)
+    finally:
+        resolver.close()
+
+    family = result.decisions.families[0]
+    assert family.status == ("reject" if selected else "retain")
+    assert [member.discovery for member in family.members] == [selected]
+    assert result.decisions.cells[0].discovery is selected
+    assert readout.discovery is selected
+
+    replay_experiment, replay_resolver = from_moments(
+        pq.read_table(path).to_pylist(), metrics=specs, control="control"
+    )
+    try:
+        replayed = run(replay_experiment, replay_resolver, run_id="boundary-replay")
+    finally:
+        replay_resolver.close()
+    assert replayed.decisions.families[0].status == family.status
+    assert [member.discovery for member in replayed.decisions.families[0].members] == [selected]
 
 
 @pytest.mark.integration

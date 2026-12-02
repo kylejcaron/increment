@@ -249,6 +249,29 @@ def test_actual_bernoulli_evidence_encloses_independent_rational_likelihood():
     assert not bundle.results[0].stat_sig()
 
 
+def test_beta_two_two_evidence_encloses_exact_rational_bayes_factor():
+    from fractions import Fraction as F
+
+    from increment.estimation._certified import log_interval
+    from increment.estimators import PredictivePrior, estimate_sequential
+    from tests.sequential_cases import capture, records, registration
+
+    # Five control failures and five treatment successes under Beta(2, 2) priors: each arm's
+    # marginal is 3/28 and the pooled null is (1/2)^10, so E = (3/28)^2 / (1/2)^10 = 576/49.
+    base = registration()
+    prior = PredictivePrior(kind="beta", a=2, b=2)
+    model = base.models[0].model_copy(update={"control_prior": prior, "treatment_prior": prior})
+    reg = base.model_copy(update={"models": (model,)})
+    policy = AlwaysValid(registration=reg)
+    bundle = estimate_sequential(capture(reg, records([0] * 5, [1] * 5)), policy)
+    value = next(iter(bundle.evidence.values()))
+    assert isinstance(value, EValueEvidence)
+    actual = value.certificate.log_e
+    assert actual is not None
+    expected = log_interval(F(576, 49))
+    assert actual.lo <= expected.hi and expected.lo <= actual.hi
+
+
 @pytest.mark.slow
 def test_extreme_actual_evidence_keeps_log_selection_when_exp_overflows():
     policy, bundle = _raw_family(c=[0] * 600, t=[1] * 600)
