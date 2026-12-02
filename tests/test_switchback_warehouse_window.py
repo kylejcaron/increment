@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import math
+import warnings
 from typing import Any
 
 import pytest
 
 from increment.errors import CodedError
+from increment.estimation.multiplicity import row_multiplicity_status
 from increment.semantics.assignment import SwitchbackWindow
 from increment.workflows import health_check
 from tests.analysis_factory import view_readout
@@ -15,6 +17,7 @@ from tests.test_switchback_warehouse_declaration import _definitions, _load, _sw
 from tests.test_switchback_window_frame import (
     A6,
     B6,
+    B_ONE,
     S6,
     _run_window_frame,
     _window_rows,
@@ -50,7 +53,7 @@ _RATIO = {
 
 
 def _window_declaration(
-    *, independence: str, cycles: int, probability: float = 0.5
+    *, independence: str, cycles: int, probability: float = 0.5, forecasts: bool = False
 ) -> dict[str, object]:
     return _switchback(
         cycles=cycles,
@@ -69,6 +72,7 @@ def _window_declaration(
             "step": "step",
             "group": "arm",
         },
+        **({"forecasts": "analytics.forecasts"} if forecasts else {}),
     )
 
 
@@ -103,6 +107,22 @@ def _load_window_tables(con, units: dict[str, Any]) -> None:
     )
 
 
+def _load_forecasts(con, units: dict[str, Any]) -> None:
+    """Write the frame fixture's pre-assignment forecasts as the warehouse forecasts relation."""
+    con.raw_sql(
+        "CREATE TABLE analytics.forecasts (store_id VARCHAR, cycle INTEGER, period INTEGER, "
+        "forecast_at DATE, assigned_at DATE, forecast DOUBLE)"
+    )
+    con.raw_sql(
+        "INSERT INTO analytics.forecasts VALUES "
+        + ", ".join(
+            f"('{unit}', {cycle}, 0, DATE '2026-01-01', DATE '2026-01-02', {float(cycle % 3)})"
+            for unit, (arms, _) in units.items()
+            for cycle in range(len(arms))
+        )
+    )
+
+
 def _window_definitions(
     units: dict[str, Any],
     *,
@@ -112,12 +132,14 @@ def _window_definitions(
     omit_allocation: bool = False,
     metrics: list[dict[str, Any]] | None = None,
     primary: Any = None,
+    forecasts: bool = False,
 ) -> dict[str, Any]:
     definitions: dict[str, Any] = _definitions(
         switchback=_window_declaration(
             independence=independence,
             cycles=len(next(iter(units.values()))[0]),
             probability=probability,
+            forecasts=forecasts,
         ),
         metrics=metrics,
         primary=primary,
@@ -146,11 +168,14 @@ def _warehouse_rows(
     omit_allocation: bool = False,
     metrics: list[dict[str, Any]] | None = None,
     primary: Any = None,
+    forecasts: bool = False,
 ) -> dict[str, Any]:
     ibis = pytest.importorskip("ibis")
     con = ibis.duckdb.connect()
     try:
         _load_window_tables(con, units)
+        if forecasts:
+            _load_forecasts(con, units)
         definitions = _window_definitions(
             units,
             independence=independence,
@@ -159,6 +184,7 @@ def _warehouse_rows(
             omit_allocation=omit_allocation,
             metrics=metrics,
             primary=primary,
+            forecasts=forecasts,
         )
         experiment, reader = _load(_write_definitions(tmp_path, definitions), con)
         try:
@@ -183,13 +209,6 @@ def test_warehouse_window_law_matches_frame_route(tmp_path, independence):
     else:
         expected = (9 / 4, math.sqrt(109 / 48), 35643 / 34993)
     assert observed == pytest.approx(expected, rel=1e-12)
-
-
-@pytest.mark.parametrize("independence", ["unit_cycle", "shared_block"])
-def test_warehouse_window_counts_match_frame_route(tmp_path, independence):
-    units = {"a": A6, "b": B6} if independence == "unit_cycle" else {"a": A6, "b": S6}
-    warehouse = _warehouse_rows(tmp_path, units, independence=independence)["orders"]
-    frame = _run_window_frame(units, independence_unit=independence)["orders"]
     fields = (
         "treated_windows",
         "control_windows",
@@ -203,8 +222,58 @@ def test_warehouse_window_counts_match_frame_route(tmp_path, independence):
     }
 
 
+_ADJUSTED_PRIMARY: dict[str, Any] = {
+    "metric": "orders",
+    "decision_method": {
+        "name": "cuped",
+        "variance_reduction": "cuped",
+        "covariates": [{"name": "forecast", "kind": "continuous", "missing": "refuse"}],
+    },
+}
+
+
+@pytest.mark.parametrize("independence", ["unit_cycle", "shared_block"])
+@pytest.mark.parametrize(
+    ("frame_metric", "warehouse_metric", "options"),
+    [
+        ("orders", "orders", {}),
+        ("orders_per_session", "ratio_orders", {"metrics": [_RATIO], "primary": "ratio_orders"}),
+    ],
+)
+def test_warehouse_window_metrics_match_frame_route(
+    tmp_path, independence, frame_metric, warehouse_metric, options
+):
+    units = {"a": A6, "b": B6} if independence == "unit_cycle" else {"a": A6, "b": S6}
+    warehouse = _warehouse_rows(tmp_path, units, independence=independence, **options)[
+        warehouse_metric
+    ]
+    frame = _run_window_frame(units, independence_unit=independence, metrics=(frame_metric,))[
+        frame_metric
+    ]
+    assert warehouse.estimate is not None, warehouse.failure_context
+    observed = (warehouse.estimate.value, warehouse.standard_error, warehouse.dof)
+    assert observed == pytest.approx(
+        (frame.estimate.value, frame.standard_error, frame.dof), rel=1e-12
+    )
+
+
+def test_warehouse_window_forecast_adjusted_matches_frame_route(tmp_path):
+    # Forecast adjustment needs three treated and three control windows per series; B6 has 3/3.
+    units = {"b": B6}
+    warehouse = _warehouse_rows(
+        tmp_path, units, independence="unit_cycle", primary=_ADJUSTED_PRIMARY, forecasts=True
+    )["orders"]
+    frame = _run_window_frame(units, metrics=("orders_adj",))["orders_adj"]
+    assert warehouse.estimate is not None, warehouse.failure_context
+    observed = (warehouse.estimate.value, warehouse.standard_error, warehouse.dof)
+    assert observed == pytest.approx(
+        (frame.estimate.value, frame.standard_error, frame.dof), rel=1e-12
+    )
+
+
 def test_warehouse_conversion_and_ratio_over_one_column_keep_values_apart(tmp_path):
-    units = {"a": A6, "b": B6}
+    # Zero purchases in some windows make the conversion indicator vary across windows.
+    units = {"a": (A6[0], (10, 0, 7, 0, 8, 8)), "b": B6}
     together = _warehouse_rows(
         tmp_path,
         units,
@@ -222,6 +291,9 @@ def test_warehouse_conversion_and_ratio_over_one_column_keep_values_apart(tmp_pa
         metrics=[_RATIO],
         primary="ratio_orders",
     )["ratio_orders"]
+    assert together["orders"].estimate is not None
+    assert together["ratio_orders"].estimate is not None
+    assert together["orders"].standard_error > 0
     assert together["orders"].estimate.value == pytest.approx(conversion.estimate.value, rel=1e-12)
     assert together["ratio_orders"].estimate.value == pytest.approx(ratio.estimate.value, rel=1e-12)
     assert together["orders"].estimate.value != pytest.approx(
@@ -229,7 +301,16 @@ def test_warehouse_conversion_and_ratio_over_one_column_keep_values_apart(tmp_pa
     )
 
 
-def test_warehouse_window_health_reports_unavailable_without_raising(tmp_path):
+def test_warehouse_window_health_reads_window_law_without_outcomes(tmp_path, monkeypatch):
+    from increment.query.switchback_source import SwitchbackWarehouseSource
+
+    def _no_outcome_read(self, *args, **kwargs):
+        raise AssertionError("health_check must not read outcome data")
+
+    monkeypatch.setattr(
+        SwitchbackWarehouseSource, "validate_observations_for_relations", _no_outcome_read
+    )
+    monkeypatch.setattr(SwitchbackWarehouseSource, "contrast_stats_for_relations", _no_outcome_read)
     ibis = pytest.importorskip("ibis")
     units = {"a": A6, "b": B6}
     con = ibis.duckdb.connect()
@@ -250,28 +331,9 @@ def test_warehouse_window_health_reports_unavailable_without_raising(tmp_path):
         for check in report.checks
         if check.check == "assigned_allocation" and check.analysis_population == "assigned"
     ]
-    assert check.availability == "unavailable"
-    assert check.code == "integrity.switchback_window_capture"
-
-
-def test_warehouse_window_health_does_not_read_observations(tmp_path):
-    ibis = pytest.importorskip("ibis")
-    units = {"a": A6, "b": B6}
-    con = ibis.duckdb.connect()
-    try:
-        _load_window_tables(con, units)
-        experiment, reader = _load(
-            _write_definitions(tmp_path, _window_definitions(units, independence="unit_cycle")),
-            con,
-        )
-        try:
-            con.raw_sql("DROP TABLE analytics.absent_outcomes")
-            report = health_check(experiment, reader)
-        finally:
-            reader.close()
-    finally:
-        con.disconnect()
-    assert any(check.check == "assigned_allocation" for check in report.checks)
+    assert check.availability == "available"
+    assert check.conclusion == "not_rejected"
+    assert check.context["observed"] == {"control": 7, "treatment": 5}
 
 
 def test_warehouse_window_invalid_allocation_refuses_at_load(tmp_path):
@@ -319,9 +381,158 @@ def test_warehouse_window_refuses_when_schedule_has_no_treatment_arm(tmp_path):
     assert raised.value.context["reason"] == "invalid_allocation"
 
 
-@pytest.mark.parametrize("probability", [0.5, 0.8])
+@pytest.mark.parametrize(
+    ("independence", "units"),
+    [("unit_cycle", {"a": B_ONE}), ("shared_block", {"a": B_ONE, "b": B_ONE})],
+)
+def test_warehouse_insufficient_windows_refuse_before_observation_read(
+    tmp_path, monkeypatch, independence, units
+):
+    from increment.query.switchback_source import SwitchbackWarehouseSource
+
+    def _no_observation_read(self, *args, **kwargs):
+        raise AssertionError("observations must not be read before the schedule is admitted")
+
+    monkeypatch.setattr(
+        SwitchbackWarehouseSource, "validate_observations_for_relations", _no_observation_read
+    )
+    monkeypatch.setattr(
+        SwitchbackWarehouseSource,
+        "contrast_stats_for_relations",
+        _no_observation_read,
+    )
+    ibis = pytest.importorskip("ibis")
+    con = ibis.duckdb.connect()
+    try:
+        _load_window_tables(con, units)
+        path = _write_definitions(tmp_path, _window_definitions(units, independence=independence))
+        with pytest.raises(CodedError) as raised:
+            experiment, reader = _load(path, con)
+            try:
+                view_readout(experiment, reader)
+            finally:
+                reader.close()
+    finally:
+        con.disconnect()
+    assert (raised.value.code, raised.value.context["reason"]) == (
+        "source.frame.switchback.schedule",
+        "insufficient_windows_per_arm",
+    )
+
+
+def test_warehouse_unit_with_one_control_window_matches_frame_route(tmp_path):
+    units = {"a": A6, "b": B_ONE}
+    frame = _run_window_frame(units)["orders"]
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        rows = _warehouse_rows(tmp_path, units, independence="unit_cycle")
+    warehouse = rows["orders"]
+    assert (warehouse.estimate.value, warehouse.standard_error, warehouse.dof) == pytest.approx(
+        (frame.estimate.value, frame.standard_error, frame.dof), rel=1e-12
+    )
+    assert warehouse.excluded_units == frame.excluded_units == 1
+    excluded = [
+        item.message
+        for item in caught
+        if getattr(item.message, "code", None) == "readouts.switchback.excluded_units"
+    ]
+    assert [getattr(message, "context", None) for message in excluded] == [
+        {"excluded_units": 1, "units": 2}
+    ]
+
+
+def test_warehouse_window_two_primaries_keep_their_own_decisions(tmp_path):
+    rows = _warehouse_rows(
+        tmp_path,
+        {"a": A6, "b": B6},
+        independence="unit_cycle",
+        metrics=[_CONVERSION, _RATIO],
+        primary=["orders", "ratio_orders"],
+    )
+    for name in ("orders", "ratio_orders"):
+        assert rows[name].estimate is not None
+        assert rows[name].alpha == pytest.approx(0.025)  # 0.05 split across the two primaries
+        assert rows[name].role == "primary"
+        assert row_multiplicity_status(rows[name]) == "declared_plan"
+
+
+# Interaction -> the refusal code the spec's interaction table assigns on the window law.
+_WINDOW_LAW_REFUSALS = {
+    "clustering": ("cluster", "randomization_id", "source.frame.switchback.assignment"),
+    "sequential": ("inference", {"kind": "always_valid"}, "source.frame.switchback.plan"),
+    "winsorization": ("winsorization", {"upper_value": 10}, "source.frame.switchback.metric"),
+    "breakouts": ("breakouts", [{"property": "region"}], "source.frame.switchback.plan"),
+    "multiplicity_policy": ("q", 0.05, "source.frame.switchback.plan"),
+    "contrast_references": (
+        "contrast_references",
+        {"orders": {"kind": "unit_cycle_residual_variance_v1"}},
+        "source.switchback.contrast_reference",
+    ),
+}
+
+
+@pytest.mark.parametrize("interaction", sorted(_WINDOW_LAW_REFUSALS))
+def test_warehouse_window_law_interactions_refuse(tmp_path, interaction):
+    import yaml
+
+    field, value, code = _WINDOW_LAW_REFUSALS[interaction]
+    ibis = pytest.importorskip("ibis")
+    con = ibis.duckdb.connect()
+    try:
+        _load_window_tables(con, {"a": A6, "b": B6})
+        definitions: Any = _window_definitions({"a": A6, "b": B6}, independence="unit_cycle")
+        experiment = definitions["experiments"][0]
+        if field == "winsorization":
+            definitions["metrics"][0][field] = value
+        elif field in ("inference", "q"):
+            experiment["plan"][field] = value
+        elif field == "contrast_references":
+            experiment["design"][field] = value
+        else:
+            experiment[field] = value
+        path = tmp_path / "definitions.yaml"
+        path.write_text(yaml.safe_dump(definitions), encoding="utf-8")
+        with pytest.raises(CodedError) as raised:
+            experiment_obj, reader = _load(path, con)
+            try:
+                view_readout(experiment_obj, reader)
+            finally:
+                reader.close()
+    finally:
+        con.disconnect()
+    assert raised.value.code == code
+    if interaction == "contrast_references":
+        assert raised.value.context["reason"] == "window_law_reference"
+
+
+def test_warehouse_shared_block_invalid_allocation_refuses_at_load(tmp_path):
+    from increment._study import SWITCHBACK_IDENTIFICATION
+
+    ibis = pytest.importorskip("ibis")
+    units = {"a": A6, "b": S6}
+    con = ibis.duckdb.connect()
+    try:
+        _load_window_tables(con, units)
+        con.raw_sql(
+            "UPDATE analytics.assignments SET arm = 'third' "
+            "WHERE store_id = 'a' AND cycle = 0 AND period = 0"
+        )
+        con.raw_sql("DROP TABLE analytics.absent_outcomes")
+        path = _write_definitions(
+            tmp_path, _window_definitions(units, independence="shared_block", omit_allocation=True)
+        )
+        with pytest.raises(CodedError) as raised:
+            _load(path, con)
+    finally:
+        con.disconnect()
+    assert raised.value.code == SWITCHBACK_IDENTIFICATION.code
+    assert raised.value.context["reason"] == "invalid_allocation"
+
+
+@pytest.mark.parametrize("probability", [0.3, 0.8])
 def test_warehouse_window_derives_omitted_allocation(tmp_path, probability):
     units = {"a": A6, "b": B6}
+    explicit_allocation = {"control": 1 - probability, "treatment": probability}
     derived = _warehouse_rows(
         tmp_path, units, independence="unit_cycle", probability=probability, omit_allocation=True
     )["orders"]
@@ -330,13 +541,14 @@ def test_warehouse_window_derives_omitted_allocation(tmp_path, probability):
         units,
         independence="unit_cycle",
         probability=probability,
-        allocation={"control": 1 - probability, "treatment": probability},
+        allocation=explicit_allocation,
     )["orders"]
     assert derived.estimate.value == pytest.approx(explicit.estimate.value, rel=1e-12)
 
 
 def test_window_reducer_keeps_conversion_and_ratio_over_one_column_apart():
     from increment.estimation.contrast import WindowContrastStats
+    from increment.estimation.switchback_windows import series_moments
     from increment.frame import MetricSpec
     from increment.semantics.assignment import BernoulliWindowOrder, SwitchbackWindow
     from increment.switchback import (
@@ -388,17 +600,20 @@ def test_window_reducer_keeps_conversion_and_ratio_over_one_column_apart():
     combined = window_contrast_stats(
         summaries, (conversion, ratio), sequence, metadata, {}, summaries.column_totals
     )
-    conversion_only = window_contrast_stats(
-        summaries, (conversion,), sequence, metadata, {}, summaries.column_totals
-    )
-    ratio_only = window_contrast_stats(
-        summaries, (ratio,), sequence, metadata, {}, summaries.column_totals
-    )
 
     def series(stats):
         assert isinstance(stats, WindowContrastStats)
         return stats.series
 
-    assert series(combined["sales"]) == series(conversion_only["sales"])
-    assert series(combined["rate"]) == series(ratio_only["rate"])
-    assert series(combined["rate"]) != series(combined["sales"])
+    def per_unit(values):
+        width = len(cycles)
+        return [values[u * width : (u + 1) * width] for u in range(len(units))]
+
+    treated = [[arm == "treatment" for arm in unit] for unit in per_unit(arms)]
+    assert series(combined["sales"]) == tuple(
+        series_moments(arm, ys) for arm, ys in zip(treated, per_unit(conversions), strict=True)
+    )
+    assert series(combined["rate"]) == tuple(
+        series_moments(arm, ys, ds)
+        for arm, ys, ds in zip(treated, per_unit(numerators), per_unit(denominators), strict=True)
+    )
