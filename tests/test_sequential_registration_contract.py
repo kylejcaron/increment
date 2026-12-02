@@ -8,7 +8,7 @@ import pytest
 
 from increment import View, from_frame, from_moments, from_unit_day_artifact, workflows
 from increment.artifacts import publish_unit_day_artifact
-from increment.errors import CapabilityError, InvalidRequestError
+from increment.errors import CapabilityError, CodedError, InvalidRequestError
 from increment.estimation.results import LiftEstimate
 from increment.estimators import (
     SequentialCell,
@@ -2180,6 +2180,19 @@ def test_registered_native_and_artifact_capture_share_source_identity():
         )
         assert recaptured == continued
 
+        reopened = WarehouseArtifactStore(connection, schema_name="artifacts")  # ty: ignore[invalid-argument-type]
+        reopened_experiment, reopened_resolver = from_unit_day_artifact(
+            reopened, ref, expected_context=context
+        )
+        reopened_next = capture_sequential(
+            reopened_experiment,
+            reopened_resolver,
+            finalized=True,
+            as_of=later,
+            previous=native_snapshot,
+        )
+        assert reopened_next == continued
+
         raw = {"definitions": defs.model_dump(include={"dialect"}), "on_mixed_assignment": "error"}
         legacy = bind_automatic_sequential_plan(
             experiment.plan, metrics, design=design, source_id="exp", source_mapping=raw
@@ -2326,15 +2339,10 @@ def test_a_registration_from_before_window_days_were_bound_refuses_new_native_ca
         connection.disconnect()
 
 
-@pytest.mark.slow
-def test_sub_microsecond_exposure_refuses_capture_before_truncation():
-    """A nanosecond exposure cannot be proved without rounding, so capture refuses it."""
-    import datetime as dt
-
+def _capture_with_exposure_at(instant: str):
+    """Capture the exact-second cohort with one exposure rewritten as a TIMESTAMP_NS instant."""
     from ibis.backends.duckdb import Backend as DuckDBBackend
 
-    from increment.errors import CodedError
-    from increment.workflows import capture_sequential
     from tests.parity_harness import dataset as ds
 
     defs, allocation = _exact_second_definitions()
@@ -2343,12 +2351,56 @@ def test_sub_microsecond_exposure_refuses_capture_before_truncation():
     try:
         connection.raw_sql("ALTER TABLE events ALTER event_at TYPE TIMESTAMP_NS")
         connection.raw_sql(
-            "UPDATE events SET event_at = TIMESTAMP_NS '2025-01-01 00:00:00.000000001' "
+            f"UPDATE events SET event_at = TIMESTAMP_NS '{instant}' "
             "WHERE user_id = 'u000' AND event = 'exposure'"
         )
         experiment, resolver = _bind_exact_second(connection, defs, allocation)
+        return capture_sequential(experiment, resolver, finalized=True, as_of=date(2025, 1, 2))
+    finally:
+        connection.disconnect()
+
+
+@pytest.mark.slow
+def test_whole_microsecond_timestamp_ns_exposure_captures():
+    """Control: a TIMESTAMP_NS exposure exact to the microsecond captures normally."""
+    captured = _capture_with_exposure_at("2025-01-01 00:00:00.000001")
+    assert captured.records
+
+
+@pytest.mark.slow
+def test_sub_microsecond_exposure_refuses_capture_before_truncation():
+    """A nanosecond exposure cannot be proved without rounding, so capture refuses it."""
+    with pytest.raises(CodedError) as refused:
+        _capture_with_exposure_at("2025-01-01 00:00:00.000000001")
+    assert refused.value.code == "sequential.source.invalid"
+    assert "exact to the microsecond" in str(refused.value)
+
+
+@pytest.mark.slow
+def test_frozen_writer_text_prefix_refuses_new_release_continuation():
+    """A checkpoint frozen by the pinned writer release refuses continuation under this release."""
+    import hashlib
+    from pathlib import Path
+
+    from increment.sequential_state import SequentialSnapshot
+    from tests.parity_harness import dataset as ds
+
+    fixture = Path(__file__).parent / "fixtures" / "sequential_legacy_text_prefix.json"
+    text = fixture.read_text()
+    # The frozen writer bytes have no trailing newline; the repository's end-of-file hook adds one.
+    frozen = text.removesuffix("\n")
+    assert hashlib.sha256(frozen.encode()).hexdigest() == (
+        "698c26d525abd89950f8d9f66768676e38a8920c9ebff718c7c98ae721b5a5c8"
+    )
+    legacy = SequentialSnapshot.model_validate_json(text)
+    defs, allocation = _exact_second_definitions()
+    connection = ds.duckdb_connection(_exact_second_rows())
+    try:
+        experiment, resolver = _bind_exact_second(connection, defs, allocation)
         with pytest.raises(CodedError) as refused:
-            capture_sequential(experiment, resolver, finalized=True, as_of=dt.date(2025, 1, 2))
-        assert refused.value.code == "sequential.source.invalid"
+            capture_sequential(
+                experiment, resolver, finalized=True, as_of=date(2025, 1, 3), previous=legacy
+            )
+        assert refused.value.code == "sequential.continuation.rewrite"
     finally:
         connection.disconnect()
