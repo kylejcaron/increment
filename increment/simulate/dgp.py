@@ -228,7 +228,8 @@ def _conversion_logit_shift(
     mu0 = _logit(p0)
     treat_sd = math.hypot(het_sd, math.sqrt(treat_extra_var))
     # Beyond half_width the treated logit mean lies 12 treated spreads past the clip, so the
-    # rate sits within Phi(-12) of its floor or ceiling. Every target above the floor is bracketed.
+    # rate sits within Phi(-12) of its floor or ceiling. A target within the quadrature error of
+    # either limit fails the bracket check and is refused rather than approximated.
     half_width = _INV_LOGIT_MAX + 12.0 * treat_sd + abs(mu0)
     if not math.isfinite(half_width):
         _raise("simulate.dgp.conversion_calibration_unresolved", reason="representability")
