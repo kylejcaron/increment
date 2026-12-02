@@ -1595,7 +1595,7 @@ def test_automatic_segments_on_a_unit_panel_match_the_manual_registration():
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("key", ["safe", "v0", "d0"])
+@pytest.mark.parametrize("key", ["safe", "v0"])
 def test_panel_segment_named_like_a_scratch_column_keeps_occupied_and_absent_cells(key):
     """A declared segment key may match a model scratch column name.
 

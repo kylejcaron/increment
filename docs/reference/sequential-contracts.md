@@ -574,8 +574,14 @@ See [family construction](family-inference.md#segmented-views).
 
 Segment dimension names are ordinary column names. Names such as `v0`, `d0` and
 `safe` are accepted on panel frames, including when a ratio model allocates
-denominator columns. Names beginning with an underscore and the internal reserved
-names (such as `unit_id`) remain refused.
+denominator columns. These names are refused with `InvalidRequestError`:
+
+- any name beginning with an underscore;
+- `unit_id`, `group_id`, `ds`, `experiment_id`, `metric`, `n`, `x`, `y`, `y_den`
+  and `d`;
+- the moment-slot names `ref_y`, `cy1`, `cy2`, `ref_x`, `cx1`, `cx2`, `cxy`,
+  `ref_den`, `cden1`, `cden2`, `cden3`, `cyden`, `cxden`, `sum_d`, `cyd`, `cy2d`,
+  `cxd`, and `x_role`.
 
 Boolean labels are `"true"`/`"false"`, missing labels `"__null__"`; strings keep
 case/content (`"True"` differs from `"true"`), and numerics use existing string
