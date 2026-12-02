@@ -102,6 +102,9 @@ likely; it is not a verdict for every numerator/denominator relationship. A
 `ratio_denominator_skew: unavailable` note means the check could not be computed, not
 that skew was found. The unchanged interval may under-cover in some measured regimes.
 
+Stored moments below the normal float range keep only their subnormal digits. An arm whose
+variance is subnormal still gets an absolute-scale standard error, but a moment that underflowed
+to zero when it was stored cannot be recovered.
 ??? info "Statistical details: how each family estimates uncertainty"
     - **Conversion and retention arm lift (unadjusted, unit-grain), all four
       success and failure counts dense:** delta-method log-scale uncertainty
