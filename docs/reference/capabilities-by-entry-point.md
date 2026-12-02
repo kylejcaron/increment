@@ -8097,7 +8097,7 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 
 **Status:** supported
 
-**Reason:** one continuous covariate from the forecasts relation; pre-period CUPED still refuses
+**Reason:** one continuous covariate from the declared forecasts relation adjusts a mean as on the dataframe route; pre-period CUPED still refuses
 
 **Stage:** request
 

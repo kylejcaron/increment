@@ -1150,16 +1150,9 @@ class SwitchbackWarehouseSource:
             )
         for index, column in enumerate(decimal_columns):
             if summary[f"nonfinite_{index}"]:
-                offending = (
-                    forecasts.filter(non_finite[column]).select(unit, cycle, period).to_pyarrow()
-                )
-                key = min(
-                    (row[unit], int(row[cycle]), int(row[period])) for row in offending.to_pylist()
-                )
                 self._refuse_forecast(
                     message=f"Forecast column {column!r} must be finite.",
                     column=column,
-                    key=key,
                     reason="nonfinite_forecast",
                 )
         rows = forecasts.select(unit, cycle, period, *columns).to_pyarrow().to_pylist()

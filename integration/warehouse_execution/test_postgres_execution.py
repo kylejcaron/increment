@@ -14,6 +14,7 @@ import pytest
 
 from increment.estimators import MetricTrends
 from increment.query.session import WarehouseArtifactStore
+from increment.query.switchback_source import SwitchbackWarehouseSource
 from increment.semantics.models import Definitions
 from integration.warehouse_execution import _suite
 from integration.warehouse_execution._suite import (
@@ -2156,7 +2157,7 @@ def test_switchback_forecast_adjustment_matches_the_dataframe_oracle(postgres_co
     assert actual.dof == expected.dof
 
 
-def test_switchback_numeric_nan_forecast_refuses(postgres_con, tmp_path):
+def test_switchback_numeric_nan_forecast_refuses(postgres_con, tmp_path, monkeypatch):
     """One 'NaN'::numeric forecast refuses the CUPED warehouse switchback as nonfinite."""
     import warnings
 
@@ -2176,6 +2177,15 @@ def test_switchback_numeric_nan_forecast_refuses(postgres_con, tmp_path):
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", IncrementWarning)
             warehouse = from_definitions(path, postgres_con, experiment_name="cuped-test")
+
+        # Observation validation is patched to fail if it runs, so passing proves the forecast
+        # refusal comes first. A row guard cannot do this: capture copies observations first.
+        def validation_ran(*args, **kwargs):
+            raise AssertionError("observation keys were validated before the forecast refusal")
+
+        monkeypatch.setattr(
+            SwitchbackWarehouseSource, "validate_observations_for_relations", validation_ran
+        )
         try:
             with pytest.raises(CodedError) as raised:
                 run(*warehouse)

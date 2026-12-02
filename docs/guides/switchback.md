@@ -554,9 +554,10 @@ columns as the schedule. Its columns are:
 
 - `forecast_at` and `assigned_at`: both DATE, or both TIMESTAMP in one time
   zone. Every `forecast_at` must be strictly earlier than every
-  `assigned_at`. Increment compares the two columns; it cannot check them
-  against the scheduler.
-- `forecast`: a numeric forecast of the metric's total for that step.
+  `assigned_at`, and a NULL in either column also refuses. Increment compares the
+  two columns; it cannot check them against the scheduler.
+- the forecast column: the numeric column named in the metric's `covariates`. The
+  example names it `forecast`. It holds a forecast of the metric's total for that step.
 
 The example forecasts each store's orders from its rank in the store list and the
 period of the day, on 27 February, before the study starts. The forecast misses by a
@@ -636,9 +637,9 @@ refuses with `source.frame.switchback.metric` and one of these reasons:
 - `forecast_clock_dtype`: `forecast_at` and `assigned_at` are not both DATE,
   or both TIMESTAMP in one time zone.
 - `forecast_not_pre_assignment`: some `forecast_at` is not strictly before
-  every `assigned_at`.
-- `nonnumeric_forecast`: the `forecast` column is not numeric.
-- `nonfinite_forecast`: a NUMERIC `forecast` is NaN, or a `forecast` value is infinite.
+  every `assigned_at`, or either date is NULL.
+- `nonnumeric_forecast`: the forecast column named in `covariates` is not numeric.
+- `nonfinite_forecast`: a NUMERIC forecast column holds NaN, or a value is infinite.
 
 A NULL `forecast` at a valid key makes only the metrics that use it
 unavailable (`missing_forecast`); other metrics keep their results. A NaN in a

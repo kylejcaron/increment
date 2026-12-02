@@ -215,7 +215,7 @@ WAREHOUSE_SWITCHBACK_INTERACTIONS: Mapping[str, SwitchbackInteraction] = {
         SwitchbackVerdict(
             "supported",
             None,
-            "one continuous covariate from the forecasts relation; pre-period CUPED still refuses",
+            "one continuous covariate from the declared forecasts relation adjusts a mean as on the dataframe route; pre-period CUPED still refuses",
             f"{_WAREHOUSE_SWITCHBACK_TESTS}::test_warehouse_forecast_adjusted_mean_matches_frame_route",
             "request",
         ),

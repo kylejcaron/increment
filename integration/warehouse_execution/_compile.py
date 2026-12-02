@@ -498,7 +498,7 @@ def _capture_switchback_expressions():
     )
     con.raw_sql(
         "CREATE TABLE sb_forecasts (store_id VARCHAR, cycle INTEGER, period INTEGER, "
-        "forecast_at DATE, assigned_at DATE, forecast DOUBLE)"
+        "forecast_at DATE, assigned_at DATE, forecast DECIMAL(12, 2))"
     )
     assignments, observations = [], []
     for unit_index, unit in enumerate(("a", "b", "c")):
