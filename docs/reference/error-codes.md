@@ -26829,6 +26829,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 | `power.alpha` | `estimation.diagnostics.alpha` |
 | `power.segment_pairwise_minimum_n_per_arm_too_small` | `power.segment_pairwise_achieved_n_per_arm_too_small` |
 | `power.sequential_power_enclosure_se_full_finite` | `power.se_full_finite` |
+| `power.solved_too_small` | `power.segment_share_n` |
 | `power.units_per_week` | `power.units_per_week_finite_positive` |
 | `power.var_finite_strictly` | `estimation.meta.var_finite_strictly` |
 | `query.builder.operation` | `query.builders.cluster_column_missing`, `query.builders.cluster_size_imbalance`, `query.builders.cluster_total_grain`, `query.builders.cluster_undeclared`, `query.builders.site_volume_metric_type` |
