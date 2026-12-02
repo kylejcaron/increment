@@ -12,6 +12,7 @@ import pytest
 from increment import SwitchbackObservationSchedule, from_switchback_frame, run
 from increment.declarations import Method
 from increment.errors import CapabilityError, CodedError, InvalidRequestError
+from increment.estimation._adjust.learners import LogisticPropensity
 from increment.estimation.contrast import SwitchbackMetricStats, UnavailableContrastStats
 from increment.frame import MetricSpec, from_switchback_panel
 from increment.kernel.experiment import Experiment
@@ -375,6 +376,13 @@ def test_only_complete_pre_assignment_measurements_can_adjust_a_mean(defect, rea
     [
         _RATIO.model_copy(update={"decision_method": _ADJUSTED.decision_method}),
         MetricSpec(name="visits", type="conversion", decision_method=_ADJUSTED.decision_method),
+        MetricSpec(
+            name="visits",
+            type="conversion",
+            decision_method=Method.cuped(covariates="forecast").model_copy(
+                update={"propensity_learner": LogisticPropensity}
+            ),
+        ),
     ],
 )
 def test_cuped_cannot_silently_fit_an_additive_model_to_another_metric(metric):

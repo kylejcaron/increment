@@ -108,11 +108,12 @@ def forecast_column_for(
 
 
 def forecast_column(spec: MetricSpec, reject: Reject) -> str | None:
-    """Dataframe route: refuse the frame-only learner options, then apply the shared CUPED contract."""
+    """Dataframe route: refuse learner options on mean CUPED, then apply the shared contract."""
     method = spec.decision_method
     if (
         method is not None
         and method.variance_reduction == "cuped"
+        and spec.type == "mean"
         and (
             method.propensity_learner is not None
             or method.outcome_learner is not None

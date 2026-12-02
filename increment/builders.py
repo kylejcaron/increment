@@ -36,7 +36,6 @@ if TYPE_CHECKING:
 from increment._analysis_config import UNSET, _Unset
 from increment._binding import ExperimentReader, SourceBinding, resolver_for
 from increment._optional import require_warehouse
-from increment._switchback_metric_admission import validate_switchback_metric_admission
 from increment.errors import InvalidRequestError, RefusalSpec, raiser, refusals
 from increment.kernel.contracts import _refuse
 from increment.kernel.experiment import Experiment
@@ -197,7 +196,10 @@ def _bind_definitions(
         from increment.decision import ContrastContext, compile_contrast_procedures
         from increment.query.switchback_source import SwitchbackWarehouseSource
         from increment.semantics.design import Randomized
-        from increment.switchback import default_unit_cycle_references
+        from increment.switchback import (
+            default_unit_cycle_references,
+            validate_switchback_metric_admission,
+        )
 
         sequence = experiment.design.assignment.sequence
         forecast_columns = validate_switchback_metric_admission(
