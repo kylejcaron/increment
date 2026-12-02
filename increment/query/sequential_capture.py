@@ -287,11 +287,18 @@ def capture_relations(  # noqa: PLR0913
     def records():
         position = 0
         for batch in batches(joint.order_by("reveal_order", "unit_id")):
-            if any(flag is not True for flag in batch.column("reveal_exact").to_pylist()):
+            exact = batch.column("reveal_exact").to_pylist()
+            if any(flag is None for flag in exact):
+                sequential_refuse(
+                    "source.invalid",
+                    "exposure instants must be present; a null instant cannot be ordered",
+                    hazard="null_instant",
+                )
+            if any(flag is False for flag in exact):
                 sequential_refuse(
                     "source.invalid",
                     "exposure instants must be exact to the microsecond; a sub-microsecond "
-                    "or null instant cannot be proved without rounding it",
+                    "instant cannot be proved without rounding it",
                     hazard="sub_microsecond_instant",
                 )
             for row in batch.to_pylist():
