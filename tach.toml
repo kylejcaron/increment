@@ -1658,6 +1658,7 @@ layer = "core"
 depends_on = [
   "increment._unit_cycle", "increment.errors", "increment.estimation.decision_types",
   "increment.power._validation", "increment.power._switchback_guards", "increment.semantics",
+  "increment.power._search",
 ]
 
 [[modules]]

@@ -477,6 +477,24 @@ def test_required_size_is_the_first_unit_count_reaching_target():
     assert power_before is not None and power_before < 0.8
 
 
+def test_required_size_in_the_hundreds_of_thousands_is_the_first_count_reaching_target():
+    # normal approximation: (1.96 + 0.8416)**2 * (1/24 + 1/24) / 0.001**2, about 6.5e5 units
+    baseline, procedure = _baseline(0.5, 48, sd=1.0), _procedure(alpha=0.05)
+    r = switchback_window_required_size(0.001, baseline, procedure, target_power=0.8)
+    assert r.n is not None and 600_000 < r.n < 700_000
+    assert r.power is not None and r.power >= 0.8
+    power_before = switchback_window_power(r.n - 1, 0.001, baseline, procedure).power
+    assert power_before is not None and power_before < 0.8
+
+
+def test_required_size_beyond_the_search_cap_is_unrepresentable():
+    # normal approximation needs about 6.5e7 units, above the 2**20 cap
+    r = switchback_window_required_size(
+        0.00001, _baseline(0.5, 48, sd=1.0), _procedure(alpha=0.05), target_power=0.8
+    )
+    assert (r.n, r.n_unavailable_reason) == (None, "unrepresentable")
+
+
 def test_zero_effect_is_not_favorable():
     r = switchback_window_required_size(0.0, _baseline(0.5, 48), _procedure(), target_power=0.8)
     assert (r.n, r.n_unavailable_reason) == (None, "non_favorable_effect")

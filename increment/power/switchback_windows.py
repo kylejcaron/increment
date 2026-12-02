@@ -18,6 +18,7 @@ from scipy.stats import norm, t
 from increment._unit_cycle import window_admission_rule
 from increment.errors import CodedModel
 from increment.estimation.decision_types import ContrastDecisionProcedure
+from increment.power._search import bisect_first_true
 from increment.power._switchback_guards import (
     _check_delta,
     _check_target,
@@ -409,9 +410,11 @@ def switchback_window_required_size(
 ) -> SwitchbackWindowPowerResult:
     """Smallest count whose closed-form power at delta reaches target_power.
 
-    Counts are scanned upward from the grain minimum; shared-grain counts whose
-    expected windows per arm fall below two are skipped. The scan stops only at
-    the size cap, which is a coded refusal.
+    Counts are searched by doubling from the grain minimum, then bisecting for the
+    first count that reaches target_power; power is treated as nondecreasing in
+    count. Shared-grain counts whose expected windows per arm fall below two never
+    reach the target. Reaching the size cap returns no size, with reason
+    unrepresentable.
     """
     _check_target(target_power)
     shared = baseline.planning_grain == "shared_block"
@@ -443,11 +446,18 @@ def switchback_window_required_size(
         return failed("non_favorable_effect")
     if not shared and first.power_unavailable_reason == "insufficient_expected_windows":
         return failed("insufficient_expected_windows")
-    for count in range(minimum, _MAX_SEARCH_COUNT + 1):
+
+    def accepts(count: int) -> bool:
         power = _closed_form_power(count, delta, baseline, procedure)
-        if power is not None and power >= target_power:
-            return switchback_window_power(count, delta, baseline, procedure)
-    return failed("unrepresentable")
+        return power is not None and power >= target_power
+
+    low = high = minimum
+    while not accepts(high):
+        if high == _MAX_SEARCH_COUNT:
+            return failed("unrepresentable")
+        low, high = high + 1, min(2 * high, _MAX_SEARCH_COUNT)
+    count = bisect_first_true(low, high, accepts)
+    return switchback_window_power(count, delta, baseline, procedure)
 
 
 def window_schedule_refusal_probability(
