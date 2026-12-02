@@ -303,6 +303,13 @@ def test_pilot_baseline_refuses_a_forecast_adjusted_metric():
     assert caught.value.code == "power.switchback.procedure"
 
 
+def test_pilot_baseline_refuses_a_spread_beyond_the_float_range():
+    huge = (MATCHED[0], tuple(x * 1e160 for x in MATCHED[1]))
+    with pytest.raises(CodedError) as caught:
+        _window_pilot_baseline(units=dict.fromkeys("abcd", huge), independence_unit="unit_cycle")
+    assert caught.value.code == "power.switchback.baseline"
+
+
 @given(
     st.integers(4, 7).flatmap(lambda w: st.tuples(st.just(w), st.integers(1, 12 // w))),
     st.sampled_from([0.5, 0.8]),

@@ -9,6 +9,7 @@ that at least one series is kept.
 from __future__ import annotations
 
 import math
+import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
 from fractions import Fraction
@@ -64,6 +65,11 @@ def _pooled_sd(arms: Sequence[tuple[int, Fraction]]) -> float:
     """Pooled SD of one arm's per-series spreads ``(n, s²)``, at its 80% upper bound."""
     df = sum(n - 1 for n, _ in arms)
     variance = sum(((n - 1) * s2 for n, s2 in arms), Fraction(0)) / df
+    if variance > sys.float_info.max:
+        _invalid(
+            "baseline",
+            "The pilot's window spread is beyond the range a planning SD can represent.",
+        )
     return math.sqrt(_pilot_variance_bound(float(variance), df))
 
 
