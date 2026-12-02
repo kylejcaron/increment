@@ -21118,6 +21118,22 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Registering modules:** `increment.power.pairwise`
 
+<span id="power.segment_pairwise_n_per_arm_int"></span>
+
+### `power.segment_pairwise_n_per_arm_int`
+
+**Cause and message:**
+
+<p>segment comparison planning: n_per_arm must be an integer (got {n_per_arm!r})</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `n_per_arm`
+
+**Registering modules:** `increment.power.pairwise`
+
 <span id="power.segment_pairwise_reference_degenerate"></span>
 
 ### `power.segment_pairwise_reference_degenerate`
@@ -21172,7 +21188,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/power/pairwise.py#L92).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/power/pairwise.py#L94).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 

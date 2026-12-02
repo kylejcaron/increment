@@ -61,6 +61,7 @@ from increment.power.core import (
     PowerDesign,
     PowerResult,
     QuantileBaseline,
+    _as_count,
     _bounded_preflight,
     _distance_from_null,
     _is_bounded_metric,
@@ -107,6 +108,7 @@ _PAIRWISE_REFUSALS = refusals(
         "power.segment_pairwise_achieved": "segment_pairwise_achieved_power does not support a shifted null (null_lift={null_lift}): the underlying formula has no theta0 term, so a nonzero null is not well-defined here",
         "power.segment_pairwise_minimum": "segment_pairwise_minimum_detectable_effect does not support a shifted null (null_lift={null_lift}): the underlying formula has no theta0 term, so a nonzero null is not well-defined here",
         "power.segment_pairwise_achieved_n_per_arm_too_small": _PAIRWISE_N_PER_ARM_TOO_SMALL,
+        "power.segment_pairwise_n_per_arm_int": "segment comparison planning: n_per_arm must be an integer (got {n_per_arm!r})",
         "power.segment_pairwise_reference_floor": (
             "segment comparison planning: the {segment} segment's {arm} group holds {cell} units, "
             "below the {floor} needed for each segment-by-arm group to show enough successes and "
@@ -121,6 +123,13 @@ _PAIRWISE_REFUSALS = refusals(
     },
 )
 _raise = raiser(_PAIRWISE_REFUSALS)
+
+
+def _per_arm_count(n_per_arm: object) -> int:
+    count = _as_count(n_per_arm)
+    if count is None:
+        _raise("power.segment_pairwise_n_per_arm_int", n_per_arm=n_per_arm)
+    return count
 
 
 def _se_sq(n_T: float, n_C: float, baseline: Baseline) -> float:
@@ -731,7 +740,7 @@ def segment_pairwise_achieved_power(
     theta = _pairwise_theta(r_a, r_b)
     _refuse_segment_rates_above_one(procedure, baseline_a, baseline_b, r_a, r_b)
 
-    n_t, n_c = _compute_arms(n_per_arm, design)
+    n_t, n_c = _compute_arms(_per_arm_count(n_per_arm), design)
     try:
         se2 = _pairwise_se_sq(n_t, n_c, q_a, q_b, baseline_a, baseline_b, procedure)
     except ValueError as exc:
@@ -808,7 +817,7 @@ def segment_pairwise_minimum_detectable_effect(
         _raise("power.segment_pairwise_minimum", null_lift=decision.null_lift)
     _refuse_segment_bounded_baselines(procedure, baseline_a, baseline_b)
 
-    n_t, n_c = _compute_arms(n_per_arm, design)
+    n_t, n_c = _compute_arms(_per_arm_count(n_per_arm), design)
     try:
         se2 = _pairwise_se_sq(n_t, n_c, q_a, q_b, baseline_a, baseline_b, procedure)
     except ValueError as exc:

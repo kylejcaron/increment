@@ -5015,6 +5015,16 @@ class TestCodedRefusals:
         assert at.power >= 0.8
         assert below.power < 0.8
 
+    def test_pairwise_forward_solvers_refuse_a_non_integer_n_per_arm(self):
+        b = Baseline(mean=0.01, var=4.0)
+        procedure = make_procedure(alpha=0.05)
+        with pytest.raises(InvalidRequestError) as achieved_info:
+            segment_pairwise_achieved_power(40.0, 0.01, 0.0, 0.5, 0.5, b, procedure)  # ty: ignore[invalid-argument-type]
+        assert achieved_info.value.code == "power.segment_pairwise_n_per_arm_int"
+        with pytest.raises(InvalidRequestError) as mde_info:
+            segment_pairwise_minimum_detectable_effect(40.0, 0.5, 0.5, b, procedure)  # ty: ignore[invalid-argument-type]
+        assert mde_info.value.code == "power.segment_pairwise_n_per_arm_int"
+
     def test_joint_q_inputs_must_be_one_dimensional(self):
         with pytest.raises(InvalidRequestError) as exc_info:
             joint_q_power_fixed(np.zeros(3), np.ones((2, 2)), 0.05)
