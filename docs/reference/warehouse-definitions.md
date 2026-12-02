@@ -348,6 +348,22 @@ before the bound are not read where the source's timestamp column is known. Othe
 streams are captured unbounded. Whether an individual row counts after exposure is
 still decided by the metric definitions, not by capture.
 
+### Calendar weeks
+
+The top-level `week_start` key sets the first day of every weekly period in
+reports and trends: `monday` (the default) or `sunday`.
+
+A weekly period's first day depends only on the declared start and the
+calendar date. The warehouse session setting that Snowflake calls `WEEK_START`
+does not change which days share a week, and neither does BigQuery's
+Sunday-based `WEEK` convention. ISO week numbering is not used. Weeks at the
+edges of the reporting window that do not fully fall inside it are marked
+incomplete.
+
+For example, Monday 2025-01-06 and Sunday 2025-01-12 share the Monday-start
+week that begins 2025-01-06. Under a Sunday start, 2025-01-06 falls in the
+week that begins Sunday 2025-01-05, and 2025-01-12 begins its own week.
+
 ### Per-metric method and prior bindings
 
 Plan entries can name a metric directly or bind `decision_method`,
