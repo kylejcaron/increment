@@ -3250,19 +3250,33 @@ def _ratio_cuped_arm_moments(
     """
     fit = fit_ratio_cuped([control, treatment])
     for arm in (control, treatment):
-        num_bar, den_bar = fit.adjusted_components(arm)
-        check_positive_mean(
-            arm.metric, arm.group_id, num_bar, what="CUPED-adjusted ratio numerator"
-        )
+        _, den_bar = fit.adjusted_components(arm)
         check_positive_mean(
             arm.metric, arm.group_id, den_bar, what="CUPED-adjusted ratio denominator"
         )
-    rel_t, rel_c = fit.relative_moments(treatment, control)
-    log_t, se_t = _adjusted_log_mean_se(treatment, rel_t)
-    log_c, se_c = _adjusted_log_mean_se(control, rel_c)
     abs_t, abs_c = fit.absolute_moments(treatment, control)
     _, abs_se_t = _adjusted_abs_diff_se(abs_t)
     _, abs_se_c = _adjusted_abs_diff_se(abs_c)
+    abs_contrast = fit.adjusted_absolute_contrast(treatment, control)
+    # A nonpositive adjusted numerator blocks only the log scale: the additive sidecar above is
+    # well defined for any sign, so it rides on the guard rather than being discarded.
+    try:
+        for arm in (control, treatment):
+            num_bar, _ = fit.adjusted_components(arm)
+            check_positive_mean(
+                arm.metric, arm.group_id, num_bar, what="CUPED-adjusted ratio numerator"
+            )
+    except InvalidRequestError as exc:
+        raise _RelativeScaleUnavailable(
+            str(exc),
+            reason="non_positive_mean",
+            abs_diff=abs_contrast,
+            abs_se_t=abs_se_t,
+            abs_se_c=abs_se_c,
+        ) from exc
+    rel_t, rel_c = fit.relative_moments(treatment, control)
+    _, se_t = _adjusted_log_mean_se(treatment, rel_t)
+    _, se_c = _adjusted_log_mean_se(control, rel_c)
     if math.isfinite(fit.numerator.theta) and math.isfinite(fit.denominator.theta):
         num_t, den_t = fit.exact_adjusted_components(treatment)
         num_c, den_c = fit.exact_adjusted_components(control)
@@ -3270,7 +3284,6 @@ def _ratio_cuped_arm_moments(
         num_t, den_t = rel_t.num_bar, rel_t.den_bar
         num_c, den_c = rel_c.num_bar, rel_c.den_bar
     log_rr = _ratio_log_lift(num_c, den_c, num_t, den_t)
-    abs_contrast = fit.adjusted_absolute_contrast(treatment, control)
     return log_rr, se_t, se_c, abs_se_t, abs_se_c, abs_contrast
 
 

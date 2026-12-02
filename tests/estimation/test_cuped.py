@@ -19,6 +19,7 @@ from typing import TypedDict
 import numpy as np
 import pandas as pd
 import pytest
+from scipy.stats import t as student_t
 
 from increment.errors import IncrementRuntimeWarning, InvalidRequestError
 from increment.estimation.advisory import ReadoutAdvisory
@@ -2232,3 +2233,177 @@ class TestContrastSaturatesPastFloatRange:
         fit = CupedFit(theta=math.inf, mean_x_pooled=0.0, arms=(control, treatment))
         assert not math.isfinite(fit.adjusted_mean(treatment))
         assert not math.isfinite(fit.adjusted_contrast(treatment, control))
+
+
+class TestRatioCupedSignedAdjustedNumerators:
+    """Adjusted ratio arms with signed numerators keep the additive Welch row.
+
+    The additive difference, its standard error, and its reference live on the
+    projected scale and must not depend on whether an adjusted numerator is
+    positive. Only the log-scale relative lift is ineligible.
+    """
+
+    @pytest.mark.parametrize(
+        ("control_level", "treatment_level"),
+        [(0.0, 2.0), (-3.0, -1.0), (2.0, 0.0)],
+        ids=["control-zero", "both-negative", "treatment-zero"],
+    )
+    def test_nonpositive_adjusted_numerator_keeps_the_additive_welch_row(
+        self, control_level, treatment_level
+    ):
+        """80 units per arm, balanced covariate x, residual e orthogonal to x.
+
+        Adjusted numerators equal the arm levels and the denominator is 2, so the
+        ratio difference is (L_t - L_c) / 2. The residual variance is Var(e) = 80/79,
+        the per-arm ratio variance is (80/79) / (4 * 80), so the SE is
+        sqrt(2 / (4 * 79)) and the equal-variance Welch df is 158.
+        """
+        n = 80
+        x = np.repeat([-2.0, -1.0, 1.0, 2.0], 20)
+        e = np.tile([1.0, -1.0], 40)
+        den = np.full(n, 2.0)
+        arms = [
+            _ratio_arm("control", control_level + x + e, den, x),
+            _ratio_arm("treatment", treatment_level + x + e, den, x),
+        ]
+        computation = estimate_lift(
+            metrics=[_ratio_metric()],
+            summary=_summary_df(arms),
+            control_group="control",
+            methods=[Method(name="cuped", variance_reduction="cuped")],
+        )
+        assert computation.failures == {}
+        (row,) = computation.results
+        diff = (treatment_level - control_level) / 2.0
+        se = math.sqrt(2.0 / (4.0 * 79.0))
+        half_width = student_t.isf(0.025, 158.0) * se
+        assert row.lift is None
+        assert row.relative_unavailable_reason == "nonpositive_arm_mean"
+        assert row.abs_diff == pytest.approx(diff)
+        assert row.abs_se == pytest.approx(se)
+        assert row.abs_reference_df == pytest.approx(158.0)
+        assert row.abs_lb == pytest.approx(diff - half_width)
+        assert row.abs_ub == pytest.approx(diff + half_width)
+
+    @staticmethod
+    def _projected_arms(shift: float = 0.0):
+        """Four units per arm over (x, e) in {-1, 1}^2 with denominator 8 + x.
+
+        The control numerator is 2 + 2x + e and the treatment numerator is 2x + e,
+        each optionally shifted by shift * denominator.
+        """
+        x = np.array([-1.0, -1.0, 1.0, 1.0])
+        e = np.array([-1.0, 1.0, -1.0, 1.0])
+        den = 8.0 + x
+        return [
+            _ratio_arm("control", 2.0 + 2.0 * x + e + shift * den, den, x),
+            _ratio_arm("treatment", 2.0 * x + e + shift * den, den, x),
+        ]
+
+    def test_zero_treatment_numerator_keeps_the_additive_row(self):
+        """Adjusted ratios are 1/4 (control) and 0 (treatment), so the additive
+        difference is -1/4 with variance 65/6144 and Welch df 6."""
+        computation = estimate_lift(
+            metrics=[_ratio_metric()],
+            summary=_summary_df(self._projected_arms()),
+            control_group="control",
+            methods=[Method(name="cuped", variance_reduction="cuped")],
+        )
+        assert computation.failures == {}
+        (row,) = computation.results
+        assert row.lift is None
+        assert row.relative_unavailable_reason == "nonpositive_arm_mean"
+        assert row.abs_diff == pytest.approx(-0.25)
+        assert row.abs_se == pytest.approx(math.sqrt(65.0 / 6144.0))
+        assert row.abs_reference_df == pytest.approx(6.0)
+
+    @pytest.mark.parametrize(
+        ("shift", "relative_eligible"),
+        [(1.0, True), (-1.0, False)],
+        ids=["plus-denominator", "minus-denominator"],
+    )
+    def test_shifting_numerators_by_the_denominator_moves_only_relative_eligibility(
+        self, shift, relative_eligible
+    ):
+        """N -> N + s * D shifts every ratio by s, so the additive difference and its
+        SE are unchanged. Only the log-scale relative lift eligibility moves."""
+        computation = estimate_lift(
+            metrics=[_ratio_metric()],
+            summary=_summary_df(self._projected_arms(shift)),
+            control_group="control",
+            methods=[Method(name="cuped", variance_reduction="cuped")],
+        )
+        assert computation.failures == {}
+        (row,) = computation.results
+        assert row.abs_diff == pytest.approx(-0.25)
+        assert row.abs_se == pytest.approx(math.sqrt(65.0 / 6144.0))
+        assert row.abs_reference_df == pytest.approx(6.0)
+        if relative_eligible:
+            assert row.lift is not None
+            assert row.relative_unavailable_reason is None
+        else:
+            assert row.lift is None
+            assert row.relative_unavailable_reason == "nonpositive_arm_mean"
+
+    @staticmethod
+    def _expansion_arms():
+        """Two units per arm, unit denominator. Control (X, N) = (4, 1), (6, 3);
+        treatment (X, N) = (0, 1), (2, 5). A healthy sibling metric rides along."""
+        ones = np.ones(2)
+        return [
+            _ratio_arm("control", np.array([1.0, 3.0]), ones, np.array([4.0, 6.0])),
+            _ratio_arm("treatment", np.array([1.0, 5.0]), ones, np.array([0.0, 2.0])),
+            _ratio_arm(
+                "control", np.array([4.0, 6.0]), ones, np.array([0.0, 1.0]), metric="healthy"
+            ),
+            _ratio_arm(
+                "treatment", np.array([5.0, 7.0]), ones, np.array([0.0, 1.0]), metric="healthy"
+            ),
+        ]
+
+    def test_scalar_sensitivity_does_not_abort_the_unadjusted_decision(self):
+        """Pooled theta is 1.5, so adjusted numerators are -1 (control) and 6
+        (treatment): sensitivity difference 7, SE sqrt(0.5). The unadjusted decision is
+        difference 1, SE sqrt(5), and must survive the sensitivity row."""
+        healthy = RatioMetric(
+            name="healthy",
+            entity="user",
+            numerator=Measure(fact="num"),
+            denominator=Measure(fact="den"),
+        )
+        computation = estimate_lift(
+            metrics=[_ratio_metric(), healthy],
+            summary=_summary_df(self._expansion_arms()),
+            control_group="control",
+            methods=[
+                Method.unadjusted(name="unadjusted"),
+                Method(name="cuped", variance_reduction="cuped"),
+            ],
+            method_roles={"unadjusted": "decision", "cuped": "sensitivity"},
+        )
+        assert computation.failures == {}
+        rows = {(r.metric, r.method): r for r in computation.results}
+        decision = rows[("ratio_rev", "unadjusted")]
+        assert decision.abs_diff == pytest.approx(1.0)
+        assert decision.abs_se == pytest.approx(math.sqrt(5.0))
+        sensitivity = rows[("ratio_rev", "cuped")]
+        assert sensitivity.lift is None
+        assert sensitivity.relative_unavailable_reason == "nonpositive_arm_mean"
+        assert sensitivity.abs_diff == pytest.approx(7.0)
+        assert sensitivity.abs_se == pytest.approx(math.sqrt(0.5))
+        assert rows[("healthy", "cuped")].abs_diff is not None
+
+    def test_removing_the_sensitivity_leaves_the_decision_unchanged(self):
+        """Without the scalar sensitivity, the unadjusted decision is unchanged."""
+        arms = self._expansion_arms()[:2]
+        computation = estimate_lift(
+            metrics=[_ratio_metric()],
+            summary=_summary_df(arms),
+            control_group="control",
+            methods=[Method.unadjusted(name="unadjusted")],
+            method_roles={"unadjusted": "decision"},
+        )
+        assert computation.failures == {}
+        (row,) = computation.results
+        assert row.abs_diff == pytest.approx(1.0)
+        assert row.abs_se == pytest.approx(math.sqrt(5.0))
