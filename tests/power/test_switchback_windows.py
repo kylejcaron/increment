@@ -488,7 +488,7 @@ def test_required_size_in_the_hundreds_of_thousands_is_the_first_count_reaching_
 
 
 def test_required_size_beyond_the_search_cap_is_unrepresentable():
-    # normal approximation needs about 6.5e7 units, above the 2**20 cap
+    # normal approximation needs about 6.5e9 units, above the 2**20 cap
     r = switchback_window_required_size(
         0.00001, _baseline(0.5, 48, sd=1.0), _procedure(alpha=0.05), target_power=0.8
     )
