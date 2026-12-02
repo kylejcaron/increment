@@ -402,8 +402,10 @@ survival-tail critical value and `nc` the noncentrality `mde_theta` solves at un
 variance. The search seed is evaluated in log scale. A nonzero contrast whose required
 size leaves float64 refuses with `power.segment_pairwise_contrast_range`; it is never
 reported as equality. `power.r_a_r` is reserved for equal rates. Minimum detectable
-effects are returned as `expm1` of the solved log contrast, moved outward by
-representable floats until its `log1p` replay at the same variance reaches the target.
+effects are returned as `expm1` of the solved log contrast, moved outward over representable
+floats (galloping, then bisection) to the first magnitude whose `log1p` replay at the same
+variance reaches the target. A negative contrast below about -37 rounds `expm1` to -1, where
+no representable lift is left; the effect is then absent with reason `unrepresentable`.
 
 For a fixed-horizon conversion or retention plan that the runtime decides by
 binomial counts, the pairwise solvers also require every allocated

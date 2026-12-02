@@ -4974,6 +4974,14 @@ class TestCodedRefusals:
         assert exc_info.value.code == "power.segment_pairwise_achieved_n_per_arm_too_small"
         assert exc_info.value.context["n_per_arm"] == 30
 
+    def test_pairwise_mde_reports_an_unrepresentable_lift_for_a_less_alternative(self):
+        # theta is about -50, so expm1 rounds the relative lift to -1: no representable lift.
+        b = Baseline(mean=1.0, var=200.0)
+        procedure = make_procedure(alpha=0.05, alternative="less")
+        result = segment_pairwise_minimum_detectable_effect(4, 0.5, 0.5, b, procedure)
+        assert result.mde_relative is None
+        assert result.mde_unavailable_reason == "unrepresentable"
+
     def test_joint_q_inputs_must_be_one_dimensional(self):
         with pytest.raises(InvalidRequestError) as exc_info:
             joint_q_power_fixed(np.zeros(3), np.ones((2, 2)), 0.05)

@@ -143,29 +143,38 @@ def _bits_float(n: int) -> float:
 
 def _replayed_relative(
     theta: float, se2: float, design: PowerDesign, procedure: ArmPlanningProcedure
-) -> float:
+) -> float | None:
     """Relative effect ``expm1(theta)`` whose own ``log1p`` replay at the same
-    variance still reaches the target. Rounding through ``expm1`` can drop a few
-    ulps of the log contrast, so the magnitude moves outward along the float grid
-    until the replay powers to the target. Galloping then bisecting over the bit
-    pattern finds the first representable magnitude that reaches it."""
+    variance still reaches the target, or ``None`` when no representable relative
+    effect does.
+
+    Rounding through ``expm1`` can drop a few ulps of the log contrast, so the
+    magnitude moves outward along the float grid until the replay powers to the
+    target: galloping then bisecting over the bit pattern finds the first
+    representable magnitude that reaches it. A negative theta below about -37
+    rounds to -1, where the replay is undefined, so the magnitude stays below 1."""
     relative = math.expm1(theta)
     sign = math.copysign(1.0, theta)
+    limit = _float_bits(1.0) - 1 if sign < 0 else _float_bits(sys.float_info.max)
 
-    def reaches(magnitude: float) -> bool:
+    def reaches(bits: int) -> bool:
+        magnitude = _bits_float(bits)
         return _power_at(math.log1p(sign * magnitude), se2, design, procedure) >= design.power
 
-    if reaches(abs(relative)):
-        return relative
-    fails, step = _float_bits(abs(relative)), 1
-    hi = fails + step
-    while not reaches(_bits_float(hi)):
+    start = min(_float_bits(abs(relative)), limit)
+    if reaches(start):
+        return sign * _bits_float(start)
+    if not reaches(limit):
+        return None
+    fails, step = start, 1
+    hi = min(fails + step, limit)
+    while not reaches(hi):
         fails = hi
         step *= 2
-        hi = fails + step
+        hi = min(fails + step, limit)
     while hi - fails > 1:
         mid = (fails + hi) // 2
-        if reaches(_bits_float(mid)):
+        if reaches(mid):
             hi = mid
         else:
             fails = mid
@@ -176,13 +185,17 @@ def _companion_mde(
     se2: float, design: PowerDesign, procedure: ArmPlanningProcedure
 ) -> tuple[float | None, MdeUnavailableReason | None]:
     """Companion minimum detectable relative effect at a fixed variance
-    ``se2`` (segment-pairwise model), or a null when the target is at or
-    below the null's own power: ``mde_theta``'s zero endpoint has no strictly
-    nonzero minimum (``at_or_below_null_power``)."""
+    ``se2`` (segment-pairwise model), or a null with the reason it is absent:
+    ``at_or_below_null_power`` when ``mde_theta``'s zero endpoint has no strictly
+    nonzero minimum, ``unrepresentable`` when no representable relative lift
+    reaches the target."""
     theta = _mde_theta(se2, design, procedure)
     if theta == 0.0:
         return None, "at_or_below_null_power"
-    return _replayed_relative(theta, se2, design, procedure), None
+    relative = _replayed_relative(theta, se2, design, procedure)
+    if relative is None:
+        return None, "unrepresentable"
+    return relative, None
 
 
 # Pairwise segment-difference solvers - detect a difference between two
@@ -798,11 +811,13 @@ def segment_pairwise_minimum_detectable_effect(
             target=design.power,
         )
     mde_relative = _replayed_relative(mde_theta, se2, design, procedure)
+    replay_theta = mde_theta if mde_relative is None else math.log1p(mde_relative)
     return PowerResult(
         n_per_arm=n_t,
         n_total=n_t + n_c,
-        power=min(_power_at(math.log1p(mde_relative), se2, design, procedure), 1.0),
+        power=min(_power_at(replay_theta, se2, design, procedure), 1.0),
         power_basis="asymptotic",
         mde_relative=mde_relative,
+        mde_unavailable_reason=None if mde_relative is not None else "unrepresentable",
         effective_var=baseline_a.effective_var,
     )
