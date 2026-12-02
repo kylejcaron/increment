@@ -317,7 +317,10 @@ If the archive refuses a request:
   was deleted: `remove_run` it, so the experiment becomes `run_not_added`, then
   add a rerun, or leave it out with `experiments=` and say so in `inclusion_rule`.
 - `synthesis.target_mismatch` from `add_program` or `register`: the treatment
-  and control name the same arm. Declare the two arms the experiment compared.
+  and control name the same arm, either in the program or, after a program
+  change, for the registered experiment the refusal names (its own `control=` or
+  `treatment=` now equals the program's other arm). Declare the two arms the
+  experiment compared, or correct that experiment with `register(..., replace=True)`.
 - A `synthesis.*` code from `records` on a run `add_run` accepted, such as a run
   with more than two arms: build the set with `experiments=` leaving it out and
   say so in `inclusion_rule`, or `remove_run` it and add a run analyzed with the
