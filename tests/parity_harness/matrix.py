@@ -248,8 +248,8 @@ WAREHOUSE_SWITCHBACK_INTERACTIONS: Mapping[str, SwitchbackInteraction] = {
         frame=SwitchbackVerdict(
             "supported",
             None,
-            "the dataframe window law is the reference for the warehouse route",
-            "tests/test_switchback_window_frame.py::test_ratio_and_forecast_metrics_run_under_window_law",
+            "the per-window law supplies the mean's point, standard error and degrees of freedom",
+            "tests/test_switchback_window_frame.py::test_frame_route_reports_hand_derived_two_store_estimate",
         ),
     ),
     "clustering": SwitchbackInteraction(

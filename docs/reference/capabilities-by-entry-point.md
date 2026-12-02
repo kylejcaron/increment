@@ -8003,7 +8003,7 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 
 **Status:** supported
 
-**Reason:** the dataframe window law is the reference for the warehouse route
+**Reason:** the per-window law supplies the mean's point, standard error and degrees of freedom
 
 **Stage:** declaration
 
