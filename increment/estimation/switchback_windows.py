@@ -141,15 +141,16 @@ def window_arm_spread(
     return tuple(
         (
             s.treated.n,
-            _spread(s.treated, ratio=ratio),
+            arm_spread(s.treated, ratio=ratio),
             s.control.n,
-            _spread(s.control, ratio=ratio),
+            arm_spread(s.control, ratio=ratio),
         )
         for s in series
     )
 
 
-def _spread(arm: ArmMoments, *, ratio: bool) -> Fraction:
+def arm_spread(arm: ArmMoments, *, ratio: bool) -> Fraction:
+    """Sample variance of one arm's contributions; see `window_arm_spread`."""
     if not ratio:
         return arm.m2_yy / (arm.n - 1)
     den = _den(arm)

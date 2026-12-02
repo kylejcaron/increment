@@ -22,7 +22,7 @@ from increment._unit_cycle import window_admission_rule
 from increment.errors import CodedModel
 from increment.estimation.contrast import WindowContrastStats
 from increment.estimation.decision_types import ContrastDecisionProcedure
-from increment.estimation.switchback_windows import window_arm_spread
+from increment.estimation.switchback_windows import arm_spread, series_moments, window_arm_spread
 from increment.power._search import bisect_first_true
 from increment.power._switchback_guards import (
     _check_delta,
@@ -70,9 +70,50 @@ def _pooled_sd(arms: Sequence[tuple[int, Fraction]]) -> float:
     if bounded > sys.float_info.max:
         _invalid(
             "baseline",
-            "The pilot's window spread is beyond the range a planning SD can represent.",
+            "The window spread is beyond the range a planning SD can represent.",
         )
     return math.sqrt(float(bounded))
+
+
+_Series = tuple[tuple[Fraction, ...], tuple[Fraction, ...] | None]
+
+
+def _recorded_series(
+    observed: Sequence[Sequence[float]], denominators: Sequence[Sequence[float]] | None
+) -> list[_Series]:
+    """Each unit's recorded windows as an exact ``(Y, D)`` series; ``D`` is None without denominators."""
+    rows = [tuple(Fraction(v) for v in unit) for unit in observed]
+    width = len(rows[0]) if rows else 0
+    if not width or any(len(row) != width for row in rows):
+        _invalid(
+            "baseline",
+            "Recorded history needs at least one unit, and every unit the same window count.",
+            field="observed",
+            reason="history_shape",
+        )
+    if denominators is None:
+        return [(row, None) for row in rows]
+    dens = [tuple(Fraction(v) for v in unit) for unit in denominators]
+    if [len(d) for d in dens] != [width] * len(rows):
+        _invalid(
+            "baseline",
+            "Denominators must match the recorded history unit by window.",
+            field="denominators",
+            reason="history_shape",
+        )
+    return [(row, d) for row, d in zip(rows, dens, strict=True)]
+
+
+def _mean_by_window(rows: Sequence[Sequence[Fraction]]) -> tuple[Fraction, ...]:
+    return tuple(sum(column, Fraction(0)) / len(rows) for column in zip(*rows, strict=True))
+
+
+def _roster_mean(units: Sequence[_Series]) -> _Series:
+    """The roster-mean series: each window's mean across units, for Y and for D when given."""
+    ys = _mean_by_window([y for y, _ in units])
+    if units[0][1] is None:
+        return ys, None
+    return ys, _mean_by_window([d for _, d in units if d is not None])
 
 
 class SwitchbackWindowBaseline(CodedModel, BaseModel):
@@ -86,6 +127,7 @@ class SwitchbackWindowBaseline(CodedModel, BaseModel):
     window values within one unit; at shared grain, the spread of the roster-mean window
     value; for a ratio metric, the linearized contribution.
     A pilot's SDs (``from_pilot``) are 80% upper bounds on the pooled spread, not point estimates.
+    ``from_control_windows`` plans from recorded untreated windows, with the same bound.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -163,6 +205,92 @@ class SwitchbackWindowBaseline(CodedModel, BaseModel):
             else stats.n_cycles // stats.n_units,
             sd_treated=_pooled_sd([(n1, s1) for n1, s1, _, _ in spreads]),
             sd_control=_pooled_sd([(n0, s0) for _, _, n0, s0 in spreads]),
+        )
+
+    @classmethod
+    def from_control_windows(
+        cls,
+        *,
+        assignment: SwitchbackAssignment,
+        metric: str,
+        control: str,
+        treatment: str,
+        observed: Sequence[Sequence[float]],
+        denominators: Sequence[Sequence[float]] | None = None,
+        windows_per_unit: int | None = None,
+    ) -> SwitchbackWindowBaseline:
+        """Planning SD from recorded untreated windows, at its 80% upper bound.
+
+        ``observed`` holds the untreated window values, units by windows, after washout.
+        Each unit's history is cut into consecutive stretches of ``windows_per_unit`` windows,
+        the remainder dropped, and the stretches pool by degrees of freedom. A shared schedule
+        cuts the roster-mean series instead. A ratio metric passes ``denominators``; each
+        stretch is linearized at its own ratio of totals. The stretch length defaults to the
+        recorded window count.
+        """
+        sequence = assignment.sequence
+        if not isinstance(sequence, BernoulliWindowOrder):
+            _invalid(
+                "baseline",
+                "Recorded history plans only a per-window coin-flip schedule.",
+                field="assignment.sequence.scheme",
+                value=sequence.scheme,
+                route="Use SwitchbackBaseline for this schedule.",
+                reason="non_window_law",
+            )
+        series = _recorded_series(observed, denominators)
+        history = len(series[0][0])
+        planned = history if windows_per_unit is None else _as_count(windows_per_unit)
+        if planned is None:
+            _invalid(
+                "baseline",
+                "windows_per_unit must be an integer.",
+                field="windows_per_unit",
+                value=windows_per_unit,
+                reason="invalid_plan_length",
+            )
+        if history < planned:
+            _invalid(
+                "baseline",
+                "The recorded history is shorter than the planned windows per unit.",
+                field="observed",
+                value=history,
+                constraint=f"at least windows_per_unit={planned} recorded windows",
+                reason="history_shorter_than_plan",
+            )
+        if planned < 4:
+            _invalid(
+                "baseline",
+                "A planned series needs at least four windows.",
+                field="windows_per_unit",
+                value=planned,
+                constraint="integer >= 4",
+                reason="fewer_than_four_windows",
+            )
+        shared = sequence.independence_unit == "shared_block"
+        if shared:
+            series = [_roster_mean(series)]
+        pooled: list[tuple[int, Fraction]] = []
+        for ys, ds in series:
+            for k in range(history // planned):
+                cut = slice(k * planned, (k + 1) * planned)
+                if ds is not None and sum(ds[cut], Fraction(0)) == 0:
+                    _invalid(
+                        "baseline",
+                        "A stretch's denominators sum to zero, so its ratio is undefined.",
+                        field="denominators",
+                        reason="zero_denominator",
+                    )
+                denominators_cut = None if ds is None else ds[cut]
+                arm = series_moments([False] * planned, ys[cut], denominators_cut).control
+                pooled.append((planned, arm_spread(arm, ratio=ds is not None)))
+        return cls(
+            assignment=assignment,
+            metric=metric,
+            control_group=control,
+            treatment_group=treatment,
+            windows_per_unit=None if shared else planned,
+            sd_control=_pooled_sd(pooled),
         )
 
     @property

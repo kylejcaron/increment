@@ -43,6 +43,7 @@ from increment.power.switchback_windows import (
 )
 from increment.semantics.assignment import (
     BernoulliWindowOrder,
+    FixedCountOrder,
     SwitchbackAssignment,
     SwitchbackWindow,
 )
@@ -686,3 +687,97 @@ def test_mde_target_the_null_already_meets_returns_the_null():
     assert result.delta == procedure.null_abs
     assert result.delta_unavailable_reason is None
     assert result.power is not None and result.power >= 0.02
+
+
+def _window_assignment(p, independence_unit="unit_cycle"):
+    return _assignment(p, independence_unit)
+
+
+def _fixed_count_assignment():
+    return SwitchbackAssignment(
+        periods_per_cycle=8,
+        sequence=FixedCountOrder(treated_periods=4, independence_unit="unit_cycle"),
+        window=SwitchbackWindow(washout_steps=0, observation_steps=1),
+    )
+
+
+MATCHED_Y = MATCHED[1]
+
+
+def _history(observed, *, independence_unit="unit_cycle", denominators=None, windows_per_unit=None):
+    return SwitchbackWindowBaseline.from_control_windows(
+        assignment=_window_assignment(0.5, independence_unit=independence_unit),
+        metric="orders",
+        control="control",
+        treatment="treatment",
+        observed=observed,
+        denominators=denominators,
+        windows_per_unit=windows_per_unit,
+    )
+
+
+def test_history_spread_is_the_average_over_admitted_splits():
+    # Two stretches of four windows: sample variances 15 and 2/3, equal df, so the pool is 47/6.
+    baseline = _history((MATCHED_Y,), windows_per_unit=4)
+    assert baseline.windows_per_unit == 4
+    assert baseline.sd_control == pytest.approx(math.sqrt(_pilot_variance_bound(47 / 6, 6)))
+
+
+def test_history_stretches_pool_to_df_sum_of_t_minus_one():
+    # Four stretches of eight windows, each with sample variance 47/7: df 28.
+    baseline = _history((MATCHED_Y + MATCHED_Y,) * 2, windows_per_unit=8)
+    assert baseline.windows_per_unit == 8
+    assert baseline.sd_control == pytest.approx(math.sqrt(_pilot_variance_bound(47 / 7, 28)))
+    assert baseline.sd_treated == baseline.sd_control
+
+
+def test_history_remainder_windows_are_dropped():
+    # The ninth window of each unit is not part of any stretch of eight; its zero must not count.
+    baseline = _history((MATCHED_Y + MATCHED_Y + (0.0,),) * 2, windows_per_unit=8)
+    assert baseline.sd_control == pytest.approx(math.sqrt(_pilot_variance_bound(47 / 7, 28)))
+
+
+def test_shared_history_duplicated_roster_gives_the_same_spread():
+    shared = _history((MATCHED_Y, MATCHED_Y), independence_unit="shared_block")
+    unit = _history((MATCHED_Y,))
+    assert shared.windows_per_unit is None
+    assert shared.sd_control == pytest.approx(unit.sd_control)
+    assert shared.sd_control == pytest.approx(math.sqrt(_pilot_variance_bound(47 / 7, 7)))
+
+
+def test_ratio_history_with_unit_denominators_matches_the_mean_history():
+    # Unit denominators of one make the ratio r = mean(y); the linearized contributions are y - r.
+    ratio = _history((MATCHED_Y,) * 2, denominators=((1.0,) * 8,) * 2)
+    mean = _history((MATCHED_Y,) * 2)
+    assert ratio.sd_control == pytest.approx(mean.sd_control)
+
+
+@pytest.mark.parametrize(
+    ("reason", "kwargs"),
+    [
+        ("history_shorter_than_plan", {"observed": ((1.0,) * 7,) * 2, "windows_per_unit": 8}),
+        ("fewer_than_four_windows", {"observed": ((1.0, 2.0, 3.0),) * 2}),
+        (
+            "zero_denominator",
+            {"observed": ((1.0,) * 8,), "denominators": ((0.0,) * 8,), "windows_per_unit": 8},
+        ),
+    ],
+)
+def test_history_refusal_names_the_reason(reason, kwargs):
+    with pytest.raises(CodedError) as caught:
+        _history(**kwargs)
+    assert caught.value.code == "power.switchback.baseline"
+    assert caught.value.context["reason"] == reason
+
+
+def test_fixed_count_history_refuses_as_a_non_window_law():
+    with pytest.raises(CodedError) as caught:
+        SwitchbackWindowBaseline.from_control_windows(
+            assignment=_fixed_count_assignment(),
+            metric="orders",
+            control="control",
+            treatment="treatment",
+            observed=(MATCHED_Y,),
+        )
+    assert caught.value.code == "power.switchback.baseline"
+    assert caught.value.context["reason"] == "non_window_law"

@@ -52,7 +52,9 @@ def _invalid(
     value: object = None,
     constraint: str | None = None,
     route: str | None = None,
+    reason: str | None = None,
 ) -> NoReturn:
+    context = {} if reason is None else {"reason": reason}
     refuse(
         _REFUSALS[f"power.switchback.{name}"],
         message=message,
@@ -64,6 +66,7 @@ def _invalid(
         ),
         constraint=constraint or message,
         route=route or _ROUTES[name],
+        **context,
     )
 
 
