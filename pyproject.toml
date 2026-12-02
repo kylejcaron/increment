@@ -62,10 +62,7 @@ core = "increment.store:core_operations"
 
 [project.optional-dependencies]
 warehouse = [
-    "ibis-framework>=12.0.0; python_version < '3.14'",
-    # Ibis 10.1 imports duckdb.functional, but no DuckDB release that both
-    # exposes that module and ships CPython 3.14 wheels exists.
-    "ibis-framework>=11.0.0; python_version >= '3.14'",
+    "ibis-framework>=12.0.0",
     # Ibis 12 reads the deprecated pandas 3.1 future.infer_string option,
     # which raises under this project's warnings-as-errors policy.
     "pandas>=3.0.5,<3.1",
