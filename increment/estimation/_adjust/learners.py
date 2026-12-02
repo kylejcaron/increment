@@ -194,9 +194,9 @@ class RidgeOutcome:
         self._sd = sd
 
     def predict(self, X: np.ndarray) -> np.ndarray:
-        return self._predict_relative(X, 0.0)
+        return self.predict_relative(X, 0.0)
 
-    def _predict_relative(self, X: np.ndarray, origin: float) -> np.ndarray:
+    def predict_relative(self, X: np.ndarray, origin: float) -> np.ndarray:
         """Predictions minus *origin*, the fit's own origin entering as a
         difference: a large response level never rounds the residual."""
         if self._coef is None or self._mean is None or self._sd is None:

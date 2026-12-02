@@ -374,8 +374,8 @@ def predictions(learner: Learner, X: np.ndarray, origin: float | None = None) ->
     if origin is None:
         return learner.predict(X)
     inner = unwrap(learner)
-    if isinstance(inner, RidgeOutcome):
-        return inner._predict_relative(fitted_design(learner, X), origin)
+    if type(inner) is RidgeOutcome:
+        return inner.predict_relative(fitted_design(learner, X), origin)
     return np.asarray(learner.predict(X), dtype=float) - origin
 
 
