@@ -293,17 +293,17 @@ def test_pilot_baseline_applies_the_80_percent_bound_to_the_matched_spread():
 
 
 def test_sd_treated_defaults_to_sd_control():
-    baseline = SwitchbackWindowBaseline.model_validate(
-        {
-            "assignment": _assignment(0.5, "unit_cycle"),
-            "metric": "orders",
-            "control_group": "control",
-            "treatment_group": "treatment",
-            "windows_per_unit": 48,
-            "sd_control": 2.0,
-        }
+    baseline = SwitchbackWindowBaseline(
+        assignment=_assignment(0.5, "unit_cycle"),
+        metric="orders",
+        control_group="control",
+        treatment_group="treatment",
+        windows_per_unit=48,
+        sd_control=2.0,
     )
     assert baseline.sd_treated == 2.0
+    restored = SwitchbackWindowBaseline.model_validate_json(baseline.model_dump_json())
+    assert restored.sd_treated == 2.0
 
 
 def test_pilot_baseline_refuses_a_forecast_adjusted_metric():

@@ -13,7 +13,7 @@ import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
 from fractions import Fraction
-from typing import Any, Literal
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from scipy.stats import norm, t
@@ -96,7 +96,9 @@ class SwitchbackWindowBaseline(CodedModel, BaseModel):
     treatment_group: str = Field(min_length=1)
     windows_per_unit: int | None = Field(default=None, ge=4, strict=True)
     sd_control: float = Field(ge=0, allow_inf_nan=False)
-    sd_treated: float = Field(ge=0, allow_inf_nan=False)
+    sd_treated: float = Field(
+        default_factory=lambda data: data["sd_control"], ge=0, allow_inf_nan=False
+    )
 
     @model_validator(mode="after")
     def _consistent(self) -> SwitchbackWindowBaseline:
@@ -131,13 +133,6 @@ class SwitchbackWindowBaseline(CodedModel, BaseModel):
                 value=self.treatment_group,
             )
         return self
-
-    @model_validator(mode="before")
-    @classmethod
-    def _sd_treated_defaults_to_control(cls, data: Any) -> Any:
-        if isinstance(data, dict) and "sd_control" in data and data.get("sd_treated") is None:
-            return {**data, "sd_treated": data["sd_control"]}
-        return data
 
     @classmethod
     def from_pilot(
