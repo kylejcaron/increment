@@ -2029,13 +2029,95 @@ def _validate_panel_declarations(
         )
 
 
+def _refuse_omitted_switchback_roles(
+    *, period: str | None, step: str | None, assignment: SwitchbackAssignment
+) -> None:
+    """Refuse an omitted period or step unless the window law makes it a constant."""
+    sequence, window = assignment.sequence, assignment.window
+    coin_flip = isinstance(sequence, BernoulliWindowOrder)
+    law = {
+        "scheme": sequence.scheme,
+        "washout_steps": window.washout_steps,
+        "observation_steps": window.observation_steps,
+        "carryover_order": window.carryover_order,
+    }
+    if period is None and not coin_flip:
+        _reject_columns(
+            message="period is required unless the schedule is a per-window coin-flip schedule",
+            field="period",
+            reason="period_required",
+            **law,
+        )
+    one_step = window.washout_steps == 0 and window.observation_steps == 1
+    if step is None and not (coin_flip and one_step and window.carryover_order == 0):
+        _reject_columns(
+            message="step is required unless each window of the coin-flip schedule has one step",
+            field="step",
+            reason="step_required",
+            **law,
+        )
+
+
+def _with_constant_column(frame: IntoDataFrame, name: str) -> IntoDataFrame:
+    return (
+        nw.from_native(frame, eager_only=True)
+        .with_columns(nw.lit(0, nw.Int64).alias(name))
+        .to_native()
+    )
+
+
+def _stand_in_omitted_roles(
+    frame: IntoDataFrame,
+    *,
+    schedule: SwitchbackObservationSchedule | None,
+    forecasts: IntoDataFrame | None,
+    period: str | None,
+    step: str | None,
+) -> tuple[IntoDataFrame, SwitchbackObservationSchedule | None, IntoDataFrame | None, str, str]:
+    """Add a constant column for each omitted role, under a name the inputs do not use.
+
+    The stand-in keeps the reader's per-period and per-step paths unchanged: an omitted
+    role reads as one period or one step per window.
+    """
+    from increment._frame_validation import eager_frame, require_eager_frame
+
+    taken = set(eager_frame(frame).columns)
+    if schedule is not None:
+        taken |= set(eager_frame(schedule.assignments).columns)
+    if forecasts is not None:
+        require_eager_frame(forecasts, constructor="pre_assignment_forecasts")
+        taken |= set(eager_frame(forecasts).columns)
+
+    def fresh(base: str) -> str:
+        name = base
+        while name in taken:
+            name = f"_{name}"
+        taken.add(name)
+        return name
+
+    stand_in_period = fresh("period") if period is None else period
+    stand_in_step = fresh("step") if step is None else step
+    if step is None:
+        frame = _with_constant_column(frame, stand_in_step)
+    if period is None:
+        frame = _with_constant_column(frame, stand_in_period)
+        if schedule is not None:
+            schedule = replace(
+                schedule,
+                assignments=_with_constant_column(schedule.assignments, stand_in_period),
+            )
+        if forecasts is not None:
+            forecasts = _with_constant_column(forecasts, stand_in_period)
+    return frame, schedule, forecasts, stand_in_period, stand_in_step
+
+
 def from_switchback_panel(  # noqa: PLR0913, PLR0915
     frame: IntoDataFrame,
     *,
     unit: str,
     cycle: str,
-    period: str,
-    step: str,
+    period: str | None = None,
+    step: str | None = None,
     group: str,
     metrics: MetricsArg,
     identification: Randomized,
@@ -2060,6 +2142,8 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
     of retained totals. For a CUPED mean, ``pre_assignment_forecasts`` supplies
     one forecast of that total per unit, cycle and period. Its ``forecast_at``
     timestamps must all strictly precede the earliest ``assigned_at``.
+    ``period`` may be omitted only for a per-window coin-flip schedule, where each window is its
+    own period. ``step`` may be omitted when each window has one step.
     """
     from increment._frame_validation import (
         _validate_switchback_domains,
@@ -2072,6 +2156,7 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
 
     require_eager_frame(frame, constructor="from_switchback_panel")
     _validate_panel_declarations(identification, assignment)
+    _refuse_omitted_switchback_roles(period=period, step=step, assignment=assignment)
     schema = eager_frame(frame).schema if _metrics_need_schema(metrics) else None
     window_omitted = (
         isinstance(assignment.sequence, BernoulliWindowOrder) and identification.allocation is None
@@ -2081,6 +2166,12 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
     specs = coerce_metrics(metrics, schema=schema)
 
     forecasts = _validate_metric_declarations(specs, plan, schedule, pre_assignment_forecasts)
+    forecast_input = pre_assignment_forecasts if forecasts else None
+    frame, schedule, forecast_input, period, step = _stand_in_omitted_roles(
+        frame, schedule=schedule, forecasts=forecast_input, period=period, step=step
+    )
+    if forecasts:
+        pre_assignment_forecasts = forecast_input
 
     # An omitted window allocation comes from the observed labels, so the groups check waits for the
     # frame read. The window-law reference refusal and the plan compile need no labels, so they run

@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
 from typing import Literal
 
+import polars as pl
 import pytest
 
+from increment import from_switchback_frame
 from increment._study import (
     allocation_defect,
     derive_window_allocation,
@@ -20,7 +23,17 @@ from increment.semantics.assignment import (
     SwitchbackAssignment,
     SwitchbackWindow,
 )
+from increment.semantics.design import Randomized
 from increment.semantics.models import SwitchbackDeclaration
+from tests.test_switchback_window_frame import (
+    A6,
+    B6,
+    S6,
+    _frame_experiment,
+    _name_roles,
+    _run_window_frame,
+    _window_rows,
+)
 
 _REQUIRED_FIELDS: dict[str, object] = {
     "cycles": 2,
@@ -253,3 +266,185 @@ def test_window_counts_are_refused_outside_the_window_law():
             assigned_control_windows=2,
         )
     assert caught.value.code == "estimation.contrast.exposure"
+
+
+ONE_STEP = SwitchbackWindow(washout_steps=0, observation_steps=1)
+_INDEPENDENCE = ("unit_cycle", "shared_block")
+_HAND_VALUES = {"unit_cycle": (5 / 2, 867 / 211), "shared_block": (9 / 4, 35643 / 34993)}
+# SHA-256 of the fixed-count frame JSON at 181cdf82, before the omission change.
+_BASE_FIXED_COUNT_EXPERIMENT_SHA256 = (
+    "249e9f6de14da034ae6b64d2c52bf1f9294db5261bd7472d9c951f95bc959b09"
+)
+
+
+def _units(metric, independence):
+    if metric == "orders_adj":
+        return {"a": B6, "b": (B6[0], (6, 8, 9, 5, 4, 6))}
+    return {"a": A6, "b": B6} if independence == "unit_cycle" else {"a": A6, "b": S6}
+
+
+def _frame_without_roles(sequence, *, window=ONE_STEP, period="period", step="step"):
+    if isinstance(sequence, BernoulliWindowOrder):
+        periods_per_cycle, identification = 1, Randomized(control_group="control")
+    else:
+        periods_per_cycle = 4 if isinstance(sequence, FixedCountOrder) else 2
+        allocation = {"control": 0.5, "treatment": 0.5}
+        identification = Randomized(control_group="control", allocation=allocation)
+    # Rows keep the window's period and step values; a None role drops its column.
+    rows = _name_roles(_window_rows({"a": A6, "b": B6}, window=window), period=period, step=step)
+    return from_switchback_frame(
+        pl.DataFrame(rows),
+        unit="unit",
+        cycle="cycle",
+        period=period,
+        step=step,
+        group="group",
+        metrics={"orders": "mean"},
+        identification=identification,
+        assignment=SwitchbackAssignment(
+            periods_per_cycle=periods_per_cycle,
+            sequence=sequence,
+            window=window,
+        ),
+    )
+
+
+def _fixed_count_frame_build(*, period: str):
+    """A fixed-count experiment whose period column is named ``period``."""
+    draws = ((0, 1), (0, 2), (1, 3), (2, 3))
+    rows = [
+        {
+            "unit": unit,
+            "cycle": cycle,
+            period: position,
+            "step": 0,
+            "arm": "treatment" if position in draws[(cycle + i) % 4] else "control",
+            "orders": float(2 + 3 * position + cycle + i),
+        }
+        for i, unit in enumerate(("a", "b", "c"))
+        for cycle in range(4)
+        for position in range(4)
+    ]
+    assignment = SwitchbackAssignment(
+        periods_per_cycle=4,
+        sequence=FixedCountOrder(treated_periods=2, independence_unit="unit_cycle"),
+        window=ONE_STEP,
+    )
+    return from_switchback_frame(
+        pl.DataFrame(rows),
+        unit="unit",
+        cycle="cycle",
+        period=period,
+        step="step",
+        group="arm",
+        metrics={"orders": "mean"},
+        identification=Randomized(
+            control_group="control", allocation={"control": 0.5, "treatment": 0.5}
+        ),
+        assignment=assignment,
+    )
+
+
+@pytest.mark.parametrize("with_schedule", [False, True])
+@pytest.mark.parametrize("independence", _INDEPENDENCE)
+@pytest.mark.parametrize("metric", ["orders", "orders_per_session", "orders_adj"])
+def test_frame_route_without_period_equals_constant_zero_period(
+    metric, independence, with_schedule
+):
+    units = _units(metric, independence)
+    options = {
+        "independence_unit": independence,
+        "metrics": (metric,),
+        "with_schedule": with_schedule,
+    }
+    omitted = _run_window_frame(units, period=None, **options)[metric]
+    explicit = _run_window_frame(units, period="period", **options)[metric]
+    assert omitted.estimate.value == pytest.approx(explicit.estimate.value, rel=1e-12)
+    assert omitted.standard_error == pytest.approx(explicit.standard_error, rel=1e-12)
+    assert omitted.dof == pytest.approx(explicit.dof, rel=1e-12)
+
+
+@pytest.mark.parametrize("independence", _INDEPENDENCE)
+def test_frame_route_without_period_reproduces_hand_derived_values(independence):
+    row = _run_window_frame(
+        _units("orders", independence), independence_unit=independence, period=None
+    )["orders"]
+    value, dof = _HAND_VALUES[independence]
+    assert row.estimate.value == pytest.approx(value, rel=1e-12)
+    assert row.dof == pytest.approx(dof, rel=1e-12)
+
+
+@pytest.mark.parametrize("with_schedule", [False, True])
+@pytest.mark.parametrize("independence", _INDEPENDENCE)
+def test_frame_route_without_period_or_step_equals_constant_zero_columns(
+    independence, with_schedule
+):
+    options = {
+        "independence_unit": independence,
+        "window": ONE_STEP,
+        "with_schedule": with_schedule,
+    }
+    units = _units("orders", independence)
+    omitted = _run_window_frame(units, period=None, step=None, **options)["orders"]
+    explicit = _run_window_frame(units, **options)["orders"]
+    assert omitted.estimate.value == pytest.approx(explicit.estimate.value, rel=1e-12)
+    assert omitted.standard_error == pytest.approx(explicit.standard_error, rel=1e-12)
+    assert omitted.dof == pytest.approx(explicit.dof, rel=1e-12)
+
+
+@pytest.mark.parametrize(
+    ("sequence", "window"),
+    [
+        (
+            BernoulliWindowOrder(probability_treated=0.5, independence_unit="unit_cycle"),
+            SwitchbackWindow(washout_steps=0, observation_steps=2),
+        ),
+        (
+            BernoulliWindowOrder(probability_treated=0.5, independence_unit="unit_cycle"),
+            SwitchbackWindow(washout_steps=1, observation_steps=1),
+        ),
+        (FixedCountOrder(treated_periods=2, independence_unit="unit_cycle"), ONE_STEP),
+    ],
+)
+def test_omitted_step_refuses_unless_each_window_has_one_step(sequence, window):
+    with pytest.raises(CodedError) as caught:
+        _frame_without_roles(sequence, window=window, step=None)
+    assert caught.value.code == "source.frame.switchback.columns"
+    assert caught.value.context["reason"] == "step_required"
+
+
+def test_omitted_period_and_step_serialize_nothing_from_the_frame():
+    plain, _ = _frame_experiment(_units("orders", "unit_cycle"), period=None, step=None)
+    shadowed, _ = _frame_experiment(
+        _units("orders", "unit_cycle"),
+        period=None,
+        step=None,
+        extra_columns={"period": 7, "step": 3},
+    )
+    assert shadowed.to_json() == plain.to_json()
+
+
+def test_omitted_and_explicit_zero_columns_serialize_the_same():
+    omitted, _ = _frame_experiment(_units("orders", "unit_cycle"), period=None, step=None)
+    explicit, _ = _frame_experiment(_units("orders", "unit_cycle"))
+    assert omitted.to_json() == explicit.to_json()
+
+
+@pytest.mark.parametrize(
+    "sequence",
+    [
+        IndependentBernoulliOrder(),
+        FixedCountOrder(treated_periods=2, independence_unit="unit_cycle"),
+    ],
+)
+def test_other_laws_refuse_an_omitted_period_before_reading(sequence):
+    with pytest.raises(CodedError) as caught:
+        _frame_without_roles(sequence, period=None, step=None)
+    assert caught.value.code == "source.frame.switchback.columns"
+    assert caught.value.context["reason"] == "period_required"
+
+
+def test_existing_frame_experiment_json_is_unchanged():
+    experiment, _ = _fixed_count_frame_build(period="position")
+    digest = hashlib.sha256(experiment.to_json().encode()).hexdigest()
+    assert digest == _BASE_FIXED_COUNT_EXPERIMENT_SHA256

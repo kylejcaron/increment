@@ -11,7 +11,7 @@ import polars as pl
 import pytest
 import scipy.stats
 
-from increment import AnalysisPlan, MetricSpec, from_switchback_frame
+from increment import AnalysisPlan, MetricSpec, SwitchbackObservationSchedule, from_switchback_frame
 from increment.declarations import Method
 from increment.errors import CodedError
 from increment.estimation.multiplicity import row_multiplicity_status
@@ -80,7 +80,38 @@ def _forecast_rows(units):
     ]
 
 
-def _frame_experiment(
+def _name_roles(rows, *, period, step, extra=None):
+    """Rename the period and step keys to the frame's column names; None drops the column."""
+    names = {"period": period, "step": step}
+    named = []
+    for row in rows:
+        out = {}
+        for key, value in row.items():
+            name = names.get(key, key)
+            if name is not None:
+                out[name] = value
+        out.update(extra or {})
+        named.append(out)
+    return named
+
+
+def _schedule_log(units, *, period):
+    # One assignment per unit and cycle; the period column exists only when the builder names it.
+    rows = []
+    for unit, (arms, _) in units.items():
+        for cycle, treated in enumerate(arms):
+            row = {"unit": unit, "cycle": cycle, "group": "treatment" if treated else "control"}
+            if period is not None:
+                row[period] = 0
+            rows.append(row)
+    return SwitchbackObservationSchedule(
+        assignments=pl.DataFrame(rows),
+        units=tuple(units),
+        cycles=max(len(arms) for arms, _ in units.values()),
+    )
+
+
+def _frame_experiment(  # noqa: PLR0913
     units,
     *,
     independence_unit="unit_cycle",
@@ -94,6 +125,10 @@ def _frame_experiment(
     primary=None,
     probability=0.5,
     conversion=False,
+    period="period",
+    step="step",
+    with_schedule=False,
+    extra_columns=None,
 ):
     window = window or SwitchbackWindow(washout_steps=0, observation_steps=1)
     specs = []
@@ -137,17 +172,20 @@ def _frame_experiment(
     if contrast_reference is not None:
         references = dict.fromkeys(metrics, contrast_reference)
     forecasts = _forecast_rows(units) if "orders_adj" in metrics else None
-    frame = pl.DataFrame(
+    rows = _name_roles(
         _window_rows(
             units, window=window, washout_outcome=washout_outcome, sessions_zero=sessions_zero
-        )
+        ),
+        period=period,
+        step=step,
+        extra=extra_columns,
     )
     experiment, resolver = from_switchback_frame(
-        frame,
+        pl.DataFrame(rows),
         unit="unit",
         cycle="cycle",
-        period="period",
-        step="step",
+        period=period,
+        step=step,
         group="group",
         metrics=specs,
         identification=Randomized(control_group="control", allocation=allocation),
@@ -155,7 +193,10 @@ def _frame_experiment(
         experiment_id="exp",
         plan=AnalysisPlan(primary=primary or tuple(metrics), **_plan_options(interaction)),
         contrast_references=references or None,
-        pre_assignment_forecasts=pl.DataFrame(forecasts) if forecasts else None,
+        pre_assignment_forecasts=(
+            pl.DataFrame(_name_roles(forecasts, period=period, step=None)) if forecasts else None
+        ),
+        schedule=_schedule_log(units, period=period) if with_schedule else None,
     )
     return experiment, resolver
 

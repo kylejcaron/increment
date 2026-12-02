@@ -898,6 +898,38 @@ def _window_law_reference_refuses() -> None:
     )
 
 
+def _omitted_roles_refuse() -> None:
+    from increment.errors import CodedError
+    from increment.semantics.assignment import (
+        BernoulliWindowOrder,
+        FixedCountOrder,
+        SwitchbackWindow,
+    )
+    from tests.test_switchback_bernoulli_window import ONE_STEP, _frame_without_roles
+
+    cases = (
+        (
+            FixedCountOrder(treated_periods=2, independence_unit="unit_cycle"),
+            ONE_STEP,
+            {"period": None},
+            "period_required",
+        ),
+        (
+            BernoulliWindowOrder(probability_treated=0.5, independence_unit="unit_cycle"),
+            SwitchbackWindow(washout_steps=1, observation_steps=1),
+            {"step": None},
+            "step_required",
+        ),
+    )
+    for sequence, window, omitted, reason in cases:
+        with pytest.raises(CodedError) as raised:
+            _frame_without_roles(sequence, window=window, **omitted)
+        assert (raised.value.code, raised.value.context["reason"]) == (
+            "source.frame.switchback.columns",
+            reason,
+        )
+
+
 @pytest.mark.integration
 def test_each_evidence_hazard_has_one_code_on_every_constructor(
     seeded_con, seeded_defs, tmp_path
@@ -994,6 +1026,7 @@ def test_each_evidence_hazard_has_one_code_on_every_constructor(
                 "route",
             }
         _window_law_reference_refuses()
+        _omitted_roles_refuse()
     finally:
         summary_resolver.close()
         cast(Any, definitions_resolver).close()
