@@ -992,9 +992,10 @@ def reduce_switchback_period_summaries(
             metadata=metadata,
         )
         return stats, {}
-    assert not any(spec.name in columns_by_metric for spec in specs), (
-        "forecast-adjusted metrics cannot share a reducer batch with unadjusted metrics"
-    )
+    if any(spec.name in columns_by_metric for spec in specs):
+        raise AssertionError(
+            "forecast-adjusted metrics cannot share a reducer batch with unadjusted metrics"
+        )
     if isinstance(sequence, FixedCountOrder):
         return _fixed_count_stats(assignment, specs, summaries), {}
     if sequence.independence_unit == "shared_block":

@@ -19,6 +19,7 @@ from increment.kernel.experiment import Experiment
 from increment.semantics.assignment import FixedCountOrder, SwitchbackAssignment, SwitchbackWindow
 from increment.semantics.design import Randomized
 from increment.semantics.models import AnalysisPlan
+from increment.switchback import RetainedPeriodSummaries, reduce_switchback_period_summaries
 from increment.workflows import planning_baseline
 from tests.test_frame_switchback import _assignment, _identification, _shared_assignment
 
@@ -418,3 +419,29 @@ def test_additive_reference_is_not_used_for_ratio_or_fitted_mean(metric):
         )
     assert caught.value.code == "unit_cycle.reference_mismatch"
     assert caught.value.context["reason"] == "unadjusted_reference_on_joint_metric"
+
+
+def test_reducer_refuses_a_batch_mixing_adjusted_and_unadjusted_means():
+    assignment = _assignment()
+    summaries = RetainedPeriodSummaries(
+        units=("a",),
+        cycles=(0,),
+        periods_per_cycle=1,
+        keys=(("a", 0, 0),),
+        arms=("treatment",),
+        control_group="control",
+        treatment_group="treatment",
+        values={"sales": [1.0]},
+        window=SwitchbackWindow(washout_steps=0, observation_steps=1),
+    )
+    specs = (MetricSpec(name="orders", value_column="sales"), _ADJUSTED)
+    with pytest.raises(AssertionError):
+        reduce_switchback_period_summaries(
+            specs,
+            assignment.sequence,
+            assignment,
+            summaries,
+            ("store_id", "cycle", "period"),
+            {},
+            forecast_columns={"sales": "forecast"},
+        )
