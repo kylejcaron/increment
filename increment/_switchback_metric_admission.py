@@ -13,6 +13,10 @@ def refuse_switchback_metric(*, message: str, **context: object) -> NoReturn:
     refuse(SWITCHBACK_METRIC, message=message, **context)
 
 
+# Fields only a CupedCovariateBinding sets; a plain covariate is a forecast column by name.
+_BINDING_FIELDS = ("property", "source", "measure")
+
+
 def forecast_column_for(
     metric_name: str,
     metric_type: str | None,
@@ -54,7 +58,7 @@ def forecast_column_for(
         or len(covariates) != 1
         or covariates[0].kind != "continuous"
         or covariates[0].missing != "refuse"
-        or {"property", "measure"} & type(covariates[0]).model_fields.keys()
+        or any(getattr(covariates[0], key, None) is not None for key in _BINDING_FIELDS)
     ):
         reject(
             message="Declare one complete numeric forecast column for switchback CUPED.",
