@@ -2425,7 +2425,7 @@ def test_selective_breakout_refuses_invalid_persistence_before_reads(tmp_path, s
     assert_refusal("selective_breakout_persistence", outcome, error.value, stage="read")
 
 
-def _selective_breakout_analysis():
+def _selective_breakout_analysis(alpha: float = 0.05):
     from increment import ExperimentMetric, MultiplicitySpec, Randomized
     from increment.evidence import BreakoutIdentity
 
@@ -2462,6 +2462,7 @@ def _selective_breakout_analysis():
             primary="value",
             guardrails=[ExperimentMetric(metric="guard", margin_abs=0.5)],
             view_multiplicity=MultiplicitySpec(correction="bonferroni"),
+            alpha=alpha,
         ),
         experiment_id="exp",
     )
@@ -2471,6 +2472,65 @@ def _selective_breakout_analysis():
     breakout = View.breakout((BreakoutIdentity("segment", None),), metrics=(selected_metric,))
     experiment = experiment.with_views(breakout)
     return experiment, resolver, breakout
+
+
+@pytest.mark.parametrize("alpha", [0.02, 0.05, 0.20])
+def test_breakout_bonferroni_event_records_planned_alpha(tmp_path, alpha):
+    """A breakout Bonferroni family spends the plan's alpha, not a fixed 0.05."""
+    import warnings
+
+    from increment.errors import IncrementWarning
+    from increment.store import DecisionLog, ParquetResultsStore
+
+    experiment, resolver, _ = _selective_breakout_analysis(alpha)
+    log_path = tmp_path / "decisions.jsonl"
+    with resolver:
+        store = ParquetResultsStore(tmp_path / "runs")
+        with warnings.catch_warnings(record=True):
+            warnings.simplefilter("always", IncrementWarning)
+            run(experiment, resolver, results_store=store, decision_log=DecisionLog(path=log_path))
+
+    (event,) = DecisionLog(path=log_path).events
+    assert event.rule == "bonferroni"
+    assert event.threshold == pytest.approx(alpha)
+    assert event.alpha_spent == pytest.approx(alpha)
+
+
+def test_replay_refuses_recorded_budget_that_differs_from_the_bound_plan(tmp_path):
+    """A recorded spend that disagrees with the bound plan is refused, and never rewritten."""
+    import json
+    import warnings
+
+    from increment.errors import CodedError, IncrementWarning
+    from increment.store import DecisionLog, ParquetResultsStore
+
+    experiment, resolver, _ = _selective_breakout_analysis(0.20)
+    log_path = tmp_path / "decisions.jsonl"
+    with resolver:
+        store = ParquetResultsStore(tmp_path / "runs")
+        with warnings.catch_warnings(record=True):
+            warnings.simplefilter("always", IncrementWarning)
+            result = run(
+                experiment, resolver, results_store=store, decision_log=DecisionLog(path=log_path)
+            )
+
+        def open_run(experiment_id, run_id):
+            return store.open_run(experiment_id, result.run.analysis_spec_hash, run_id)
+
+        DecisionLog(path=log_path).replay(open_run, experiment.registration)
+
+        record = json.loads(log_path.read_text())
+        record["threshold"] = 0.05
+        record["alpha_spent"] = 0.05
+        stale_path = tmp_path / "stale.jsonl"
+        stale_bytes = (json.dumps(record, sort_keys=True, separators=(",", ":")) + "\n").encode()
+        stale_path.write_bytes(stale_bytes)
+
+        with pytest.raises(CodedError) as error:
+            DecisionLog(path=stale_path).replay(open_run, experiment.registration)
+
+    assert error.value.code == "store.decision.reference_invalid"
+    assert stale_path.read_bytes() == stale_bytes
 
 
 @pytest.mark.parametrize(

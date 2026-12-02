@@ -4,6 +4,7 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, Literal
 
 from increment.decide.evaluator import Decisions, FamilyVerdict, ProgramVerdict, Verdict, decide
+from increment.decide.evaluator import family_alpha_budget as family_alpha_budget
 from increment.decide.family import select_fixed_roster
 from increment.declarations import Method
 from increment.kernel.contracts import Registration
