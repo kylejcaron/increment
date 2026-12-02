@@ -204,7 +204,12 @@ def _allocation_check(
             analysis_population=population,
             availability="unavailable",
             code="integrity.switchback_assignment_law",
-            context={"reason": "Switchback order randomization is not a unit-arm allocation law."},
+            context={
+                "reason": (
+                    "Switchback assignment is not a unit-arm allocation; "
+                    "the readout's assignment integrity reports the switchback law."
+                ),
+            },
         )
     if population == "assigned":
         admission_design = binding.design
