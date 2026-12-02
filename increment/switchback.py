@@ -1010,6 +1010,7 @@ def window_contrast_stats(
     sequence: BernoulliWindowOrder,
     metadata: Mapping[str, Any],
     forecast_columns: Mapping[str, str],
+    column_totals: Mapping[str, np.ndarray | list[Any]],
 ) -> dict[str, WindowContrastStats | UnavailableContrastStats]:
     """Per-window series for the per-window law, one per admitted unit or one shared series.
 
@@ -1039,8 +1040,8 @@ def window_contrast_stats(
     for spec in specs:
         if spec.type == "ratio":
             assert spec.denominator is not None
-            numerators = draws(summaries.values[spec.y_column])
-            denominators = draws(summaries.values[spec.denominator])
+            numerators = draws(column_totals[spec.y_column])
+            denominators = draws(column_totals[spec.denominator])
             stats[spec.name] = WindowContrastStats(
                 metric=spec.name,
                 aggregation="ratio",
@@ -1107,7 +1108,13 @@ def reduce_switchback_period_summaries(
         return {}, {}
     columns_by_metric = forecast_columns or {}
     if isinstance(sequence, BernoulliWindowOrder):
-        return window_contrast_stats(summaries, specs, sequence, metadata, columns_by_metric), {}
+        # Warehouse summaries carry each ratio operand under its column name in `values`.
+        return (
+            window_contrast_stats(
+                summaries, specs, sequence, metadata, columns_by_metric, summaries.values
+            ),
+            {},
+        )
     if all(spec.type == "ratio" or spec.name in columns_by_metric for spec in specs):
         treated = (np.asarray(summaries.arms) == summaries.treatment_group).reshape(
             len(summaries.units), len(summaries.cycles), summaries.periods_per_cycle
@@ -1990,16 +1997,39 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
             periods_per_cycle=assignment.periods_per_cycle,
             reason="unsupported_assignment_mechanism",
         )
-    if isinstance(assignment.sequence, BernoulliWindowOrder) and identification.allocation is None:
-        realized = eager_frame(frame)[group].unique().to_list()
-        identification = _derive_window_identification(
-            identification, assignment, assignment.sequence, [str(label) for label in realized]
-        )
-    control, treatment = _switchback_groups(identification, assignment)
     schema = eager_frame(frame).schema if _metrics_need_schema(metrics) else None
     specs = coerce_metrics(metrics, schema=schema)
 
     forecasts = _validate_metric_declarations(specs, plan, schedule, pre_assignment_forecasts)
+    nwf, missing = reconcile_switchback_observations(
+        eager_frame(frame),
+        schedule=schedule,
+        assignment=assignment,
+        specs=specs,
+        unit=unit,
+        cycle=cycle,
+        period=period,
+        step=step,
+        group=group,
+        reject_columns=_reject_columns,
+        reject_domain=_reject_domain,
+        reject_schedule=_reject_schedule,
+    )
+    _validate_switchback_labels(
+        nwf,
+        unit=unit,
+        group=group,
+        reject_unit=_reject_domain,
+        reject_group=_reject_columns,
+    )
+
+    if isinstance(assignment.sequence, BernoulliWindowOrder) and identification.allocation is None:
+        labels = nwf[group].unique().to_list()
+        identification = _derive_window_identification(
+            identification, assignment, assignment.sequence, [str(label) for label in labels]
+        )
+
+    control, treatment = _switchback_groups(identification, assignment)
     synthesised = [synthesise_metric(spec) for spec in specs]
     study = SwitchbackStudyEnvelope(
         identification=identification,
@@ -2030,27 +2060,6 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
         0 if schedule is None else window.washout_steps + window.carryover_order, total_steps
     )
 
-    nwf, missing = reconcile_switchback_observations(
-        eager_frame(frame),
-        schedule=schedule,
-        assignment=assignment,
-        specs=specs,
-        unit=unit,
-        cycle=cycle,
-        period=period,
-        step=step,
-        group=group,
-        reject_columns=_reject_columns,
-        reject_domain=_reject_domain,
-        reject_schedule=_reject_schedule,
-    )
-    _validate_switchback_labels(
-        nwf,
-        unit=unit,
-        group=group,
-        reject_unit=_reject_domain,
-        reject_group=_reject_columns,
-    )
     cycles, _, _ = _validate_switchback_domains(
         nwf,
         unit=unit,
@@ -2196,9 +2205,13 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
         planning: dict[str, _PlanningMoments | None] = {}
 
     stats: dict[str, ContrastEvidenceStats] = dict(scalar_stats)
-    if window_law:
-        joint_columns = dict.fromkeys(
-            col for spec in joint for col in (spec.y_column, spec.denominator) if col is not None
+    if isinstance(sequence, BernoulliWindowOrder):
+        ratio_columns = dict.fromkeys(
+            col
+            for spec in joint
+            if spec.type == "ratio"
+            for col in (spec.y_column, spec.denominator)
+            if col is not None
         )
         base = (
             summaries
@@ -2213,17 +2226,18 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
                 window=window,
             )
         )
+        # Metric names and ratio operand columns are separate namespaces: a ratio numerator or
+        # forecast column named like a metric must not overwrite that metric's values.
         window_values = {
             **base.values,
-            **{
-                col: _exact_period_totals(blocks.raw_columns[col], blocks.rows)
-                for col in joint_columns
-            },
             **{
                 spec.name: _exact_period_totals(blocks.raw_columns[spec.y_column], blocks.rows)
                 for spec in joint
                 if spec.type != "ratio"
             },
+        }
+        column_totals = {
+            col: _exact_period_totals(blocks.raw_columns[col], blocks.rows) for col in ratio_columns
         }
         window_summaries = replace(
             base,
@@ -2239,15 +2253,14 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
             ),
         )
         stats.update(
-            reduce_switchback_period_summaries(
+            window_contrast_stats(
+                window_summaries,
                 available,
                 sequence,
-                assignment,
-                window_summaries,
-                (unit, cycle, period),
                 metadata,
                 forecasts,
-            )[0]
+                column_totals,
+            )
         )
     if joint or missing:
         if (joint or forecasts) and not window_law:

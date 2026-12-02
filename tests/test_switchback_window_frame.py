@@ -324,10 +324,6 @@ def test_zero_denominator_window_ratio_is_an_unavailable_row_in_run():
     assert row.failure_context["reason"] == "zero_denominator"
 
 
-def test_allocation_derivation_is_not_needed_when_omitted():
-    assert _run_window_frame({"a": A6, "b": B6})["orders"].estimate is not None
-
-
 def test_window_table_reports_law_columns_and_the_decision_p_value():
     (table_row,) = _frame_route({"a": A6, "b": B6}).to_frame(backend="polars").to_dicts()
     assert table_row["treatment_probability"] == 0.5
@@ -356,6 +352,22 @@ def test_conversion_windows_take_any_event_not_event_count():
     assert converted.estimate.value == pytest.approx(1 / 3, rel=1e-12)
 
 
+def test_conversion_and_ratio_on_the_same_column_keep_their_own_values():
+    # Same fixture as the conversion test: window numerator totals are 2y, denominator totals
+    # are 4 (two sessions per step). The conversion metric must stay the any-event indicator
+    # (estimate 1/3); the ratio per window is y/2, so its estimate is (2/3 - 1/3) / 2 = 1/6.
+    window = SwitchbackWindow(washout_steps=0, observation_steps=2)
+    units = {"a": ((True, True, True, False, False, False), (1, 0, 1, 1, 0, 0))}
+    results = _run_window_frame(
+        units,
+        window=window,
+        metrics=("orders", "orders_per_session"),
+        conversion=True,
+    )
+    assert results["orders"].estimate.value == pytest.approx(1 / 3, rel=1e-12)
+    assert results["orders_per_session"].estimate.value == pytest.approx(1 / 6, rel=1e-12)
+
+
 def test_window_law_without_a_treatment_group_refuses_with_expected_weights():
     outcome = _run_window_frame_outcome(
         units={"a": ((False,) * 6, (1,) * 6), "b": ((False,) * 6, (0,) * 6)}
@@ -370,4 +382,40 @@ def test_window_law_without_a_treatment_group_refuses_with_expected_weights():
     ) == (
         0.5,
         0.5,
+    )
+
+
+def _edit_window_rows(monkeypatch, edit):
+    original = _window_rows
+
+    def edited(*args, **kwargs):
+        return edit(original(*args, **kwargs))
+
+    monkeypatch.setitem(globals(), "_window_rows", edited)
+
+
+def test_missing_group_column_refuses_before_an_allocation_is_derived(monkeypatch):
+    _edit_window_rows(
+        monkeypatch,
+        lambda rows: [{k: v for k, v in row.items() if k != "group"} for row in rows],
+    )
+    outcome = _run_window_frame_outcome(units={"a": A6, "b": B6})
+    assert (outcome.code, outcome.context["reason"]) == (
+        "source.frame.switchback.columns",
+        "missing_column",
+    )
+
+
+def test_empty_group_label_refuses_with_the_label_reason_under_omitted_allocation(monkeypatch):
+    def blank_treated(rows):
+        for row in rows:
+            if row["group"] == "treatment":
+                row["group"] = ""
+        return rows
+
+    _edit_window_rows(monkeypatch, blank_treated)
+    outcome = _run_window_frame_outcome(units={"a": A6, "b": B6})
+    assert (outcome.code, outcome.context["reason"]) == (
+        "source.frame.switchback.columns",
+        "empty_label",
     )
