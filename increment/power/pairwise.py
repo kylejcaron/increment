@@ -596,15 +596,17 @@ def segment_pairwise_required_sample_size(
     ``r_a``/``r_b`` are the two segments' relative lifts; ``q_a``/``q_b``
     are their shares of the *whole* experiment (a 10% segment out of ten
     still has ``q=0.10`` regardless of how many other segments exist).
-    Cost is ``n_total = n_ATE(delta) * (1/q_a + 1/q_b)``, where
+    The Normal approximation ``n_total = n_ATE(delta) * (1/q_a + 1/q_b)`` seeds
+    the search, where
     ``delta = log1p(r_a) - log1p(r_b)`` is the log-scale contrast (not
     ``log1p(r_a - r_b)``: that errs -27.7% at (0.50, 0.20) and +19.4% at
     (0.30, -0.10)), and ``n_ATE(delta)`` is the total N a standard
     50/50-allocation experiment would need to detect ``delta`` as a plain
-    ATE. ``1/q_a + 1/q_b`` reduces to the simpler
-    ``n_ATE(delta)/(q(1-q))`` form only when ``q_a + q_b = 1`` (a
-    2-segment breakout); with more segments the two forms diverge and the
-    simpler one understates N.
+    ATE. ``1/q_a + 1/q_b`` reduces to the simpler ``n_ATE(delta)/(q(1-q))``
+    form only when ``q_a + q_b = 1`` (a 2-segment breakout); with more
+    segments the two forms diverge and the simpler one understates N. The
+    reported size is the smallest per-arm size whose forward power on
+    whole-unit cells reaches the target, which can differ from the seed.
 
     ``n_per_arm``/``n_total`` are experiment-wide (summed across every
     segment, not just A and B). ``effective_var`` reflects segment A's

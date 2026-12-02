@@ -387,8 +387,8 @@ not share the arm solver's t reference or its numerical power model. Do
 not use the three arm solvers as numerical oracles for that model. Mixed
 power/MDE curves apply the CUPED rule independently to each procedure.
 
-Segment-pairwise integer allocation is one convention. Within each segment-by-arm
-margin, cell counts come from a single Jefferson highest-averages apportionment over
+Segment-pairwise integer allocation is one convention. Within each arm's total,
+cell counts come from a single Jefferson highest-averages apportionment over
 the weights A, B and the unselected remainder `max(0, 1 - q_A - q_B)`, normalized
 within the share tolerance; ties break A, then B, then remainder. The counts conserve
 each reported arm total and are monotone in each margin. Every variance, forward,
