@@ -2042,8 +2042,8 @@ def _render_effect(row, *, qualify_method: bool = False):
                 effect += f", set {_bounds_text(value.lb, value.ub)}"
                 if value.level is not None:
                     effect += f" at {format_coverage(value.level, value.alpha)} confidence"
-            elif (interval_reason := getattr(row, "interval_unavailable_reason", None)) is not None:
-                effect += f", interval unavailable ({interval_reason})"
+            elif getattr(row, "interval_unavailable_reason", None) is not None:
+                effect += ", interval unavailable: its bounds are too extreme to represent"
             lines.append(effect + ".")
         return lines
     contrast = hasattr(row, "control_group")

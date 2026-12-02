@@ -2733,9 +2733,19 @@ def test_unrepresentable_log_interval_keeps_point_and_nulls_interval():
     assert control.value.value == pytest.approx(0.001)
     assert control.value.lb is None and control.value.ub is None
     assert control.interval_unavailable_reason == "log_interval_not_representable"
-    assert "interval unavailable (log_interval_not_representable)" in str(
+    assert "interval unavailable: its bounds are too extreme to represent" in str(
         result.readout(values_view)
     )
+
+    from increment.tables import estimates_to_readout
+
+    rows = {
+        (row["metric"], row["group_id"]): row
+        for row in estimates_to_readout(list(result.readout(values_view)))
+    }
+    assert rows[("rev", "control")]["sampling_available"] is False
+    assert rows[("rev", "control")]["sampling_reason_code"] == "log_interval_not_representable"
+    assert rows[("healthy", "control")]["sampling_reason_code"] is None
 
     healthy = by_key[("healthy", "control")]
     assert healthy.value.lb is not None and healthy.value.ub is not None
