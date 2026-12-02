@@ -5,6 +5,7 @@ from fractions import Fraction
 from typing import Any
 
 import pytest
+from ibis.backends.duckdb import Backend as DuckDBBackend
 
 from increment import View, from_frame, from_moments, from_unit_day_artifact, workflows
 from increment.artifacts import publish_unit_day_artifact
@@ -2341,8 +2342,6 @@ def test_a_registration_from_before_window_days_were_bound_refuses_new_native_ca
 
 def _capture_with_exposure_at(instant: str):
     """Capture the exact-second cohort with one exposure rewritten as a TIMESTAMP_NS instant."""
-    from ibis.backends.duckdb import Backend as DuckDBBackend
-
     from tests.parity_harness import dataset as ds
 
     defs, allocation = _exact_second_definitions()
