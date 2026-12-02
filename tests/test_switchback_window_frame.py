@@ -469,6 +469,42 @@ def test_null_group_label_refuses_as_missingness_under_omitted_allocation(monkey
     )
 
 
+def test_nan_group_label_refuses_as_missingness_under_omitted_allocation(monkeypatch):
+    def float_labels_with_nan(rows):
+        for row in rows:
+            row["group"] = 1.0 if row["group"] == "treatment" else 0.0
+        next(row for row in rows if row["group"] == 1.0)["group"] = float("nan")
+        return rows
+
+    _edit_window_rows(monkeypatch, float_labels_with_nan)
+    outcome = _run_window_frame_outcome(units={"a": A6, "b": B6})
+    assert (outcome.code, outcome.context["reason"]) == (
+        "source.frame.switchback.missingness",
+        "null_group",
+    )
+
+
+def test_window_law_omitted_allocation_refuses_plan_before_group_column_is_read(monkeypatch):
+    _edit_window_rows(
+        monkeypatch,
+        lambda rows: [{k: v for k, v in row.items() if k != "group"} for row in rows],
+    )
+    outcome = _run_window_frame_outcome(units={"a": A6, "b": B6}, interaction="sequential")
+    assert (outcome.code, outcome.context["reason"]) == (
+        "source.frame.switchback.plan",
+        "unsupported_inference",
+    )
+
+
+def test_omitted_window_allocation_serializes_like_the_explicit_one():
+    units = {"a": A6, "b": B6}
+    omitted, _ = _frame_experiment(units, probability=0.8)
+    explicit, _ = _frame_experiment(
+        units, probability=0.8, allocation={"control": 1 - 0.8, "treatment": 0.8}
+    )
+    assert omitted.to_json() == explicit.to_json()
+
+
 def test_declared_allocation_defect_refuses_before_the_group_column_is_read(monkeypatch):
     _edit_window_rows(
         monkeypatch,

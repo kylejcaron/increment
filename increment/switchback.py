@@ -2082,12 +2082,20 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
 
     forecasts = _validate_metric_declarations(specs, plan, schedule, pre_assignment_forecasts)
 
-    # An omitted window allocation comes from the observed labels, so the frame is read before the
-    # groups and contrast-plan checks; only the reference refusal runs first. Every other path
-    # checks its groups and plan before the frame is read.
+    # An omitted window allocation comes from the observed labels, so the groups check waits for the
+    # frame read. The window-law reference refusal and the plan compile need no labels, so they run
+    # first.
+    synthesised = [synthesise_metric(spec) for spec in specs]
     observed = None
     if window_omitted:
         _refuse_window_law_references(contrast_references, assignment)
+        procedures = compile_contrast_procedures(
+            plan,
+            synthesised,
+            path="frame/contrast",
+            contrast_references={},
+            forecast_columns=forecasts,
+        )
         observed = _read_switchback_observations(
             frame,
             schedule=schedule,
@@ -2103,7 +2111,6 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
             identification, assignment, assignment.sequence, observed[0], group
         )
         control, treatment = _switchback_groups(identification, assignment)
-    synthesised = [synthesise_metric(spec) for spec in specs]
     study = SwitchbackStudyEnvelope(
         identification=identification,
         assignment=assignment,
@@ -2112,13 +2119,14 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
     references = _validated_unit_cycle_references(
         contrast_references, specs, assignment, control, treatment
     )
-    procedures = compile_contrast_procedures(
-        plan,
-        synthesised,
-        path="frame/contrast",
-        contrast_references=references,
-        forecast_columns=forecasts,
-    )
+    if not window_omitted:
+        procedures = compile_contrast_procedures(
+            plan,
+            synthesised,
+            path="frame/contrast",
+            contrast_references=references,
+            forecast_columns=forecasts,
+        )
     nwf, missing = observed or _read_switchback_observations(
         frame,
         schedule=schedule,
