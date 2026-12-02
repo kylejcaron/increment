@@ -159,20 +159,28 @@ def _run_pytest_tier(session: nox.Session, tier: str, *pytest_args: str) -> None
 
 # Distribution names a core-only floor install may pin: those in [project].dependencies.
 # Deriving them keeps a floor added only for an optional extra out of that install.
+def _canonical_name(name: str) -> str:
+    """Return the PEP 503 normalized form of a distribution name."""
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
 def _core_dependency_names() -> frozenset[str]:
-    """Return the lowercase distribution names declared as core dependencies."""
+    """Return the normalized distribution names declared as core dependencies."""
     pyproject = Path(__file__).resolve().parent / "pyproject.toml"
     with pyproject.open("rb") as handle:
         dependencies = tomllib.load(handle)["project"]["dependencies"]
     return frozenset(
-        re.split(r"[\s<>=!~;\[]", dependency, maxsplit=1)[0].lower() for dependency in dependencies
+        _canonical_name(re.split(r"[\s<>=!~;\[@(]", dependency, maxsplit=1)[0])
+        for dependency in dependencies
     )
 
 
 def _core_floor_pins(python: str) -> tuple[str, ...]:
     """Return the FLOOR_PINS entries for core dependencies only."""
     core_names = _core_dependency_names()
-    return tuple(pin for pin in FLOOR_PINS[python] if pin.split("==", 1)[0] in core_names)
+    return tuple(
+        pin for pin in FLOOR_PINS[python] if _canonical_name(pin.split("==", 1)[0]) in core_names
+    )
 
 
 # increment-metrics requires pyyaml>=6.0.3, so any selection that installs it

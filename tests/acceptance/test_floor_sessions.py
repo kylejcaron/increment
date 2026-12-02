@@ -251,3 +251,19 @@ def test_core_floor_pins_exclude_floors_outside_core_dependencies(monkeypatch):
     assert "polars" not in core_names
     assert core_names <= noxfile._core_dependency_names()
     assert {"pydantic", "pyarrow", "pyyaml"} <= core_names
+
+
+def test_core_floor_pins_survive_name_spelling_differences(monkeypatch):
+    """Floor names that differ only in case or separators must still reach the core install."""
+    import noxfile
+
+    python_version = noxfile.PYTHON_VERSIONS[0]
+    respelled = tuple(pin.replace("pyyaml", "PyYAML") for pin in noxfile.FLOOR_PINS[python_version])
+    monkeypatch.setitem(noxfile.FLOOR_PINS, python_version, respelled)
+
+    core_names = {
+        canonicalize_name(Requirement(pin).name) for pin in noxfile._core_floor_pins(python_version)
+    }
+    floor_names = {canonicalize_name(Requirement(pin).name) for pin in respelled}
+
+    assert core_names == floor_names & noxfile._core_dependency_names()
