@@ -136,14 +136,14 @@ def _validated_plan(
 def _selection_level(plan: _DecisionPlan, family: Any) -> float | Fraction | None:
     """The level a family's selection runs at, or None when none is declared.
 
-    A sequential e-BH family runs at the exact rational ``q`` of its population registration. The
-    display float on the family is that ``q`` rounded, and the rounding can cross a selection
-    boundary; other families keep their declared float level.
+    A whole-window sequential e-BH family runs at the exact rational ``q`` of its population
+    registration. The display float on the family is that ``q`` rounded, and the rounding can
+    cross a selection boundary; other families keep their declared float level.
     """
     multiplicity = family.family
     if multiplicity is None or multiplicity.q is None:
         return None
-    if multiplicity.correction != "e_bh":
+    if multiplicity.correction != "e_bh" or family.view != "run":
         return multiplicity.q
     member = next(iter(family.members), None)
     if member is None:
