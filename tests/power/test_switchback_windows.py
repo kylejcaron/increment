@@ -794,6 +794,16 @@ def test_shared_ratio_history_plans_from_the_roster_mean():
     )
 
 
+def test_shared_history_pools_stretches_of_the_plan_length():
+    # Roster-mean windows split into two stretches of four: SS 45 and 2 at df 3 each, so 47/6 at df 6.
+    baseline = _history(
+        (MATCHED_Y, MATCHED_Y), independence_unit="shared_block", windows_per_unit=4
+    )
+    assert baseline.sd_control == pytest.approx(
+        math.sqrt(_pilot_variance_bound(47 / 6, 6)), rel=1e-12
+    )
+
+
 def test_history_accepts_numpy_scalars_from_a_frame():
     # Dataframe reads arrive as NumPy scalars; every value here is exact in float32.
     recorded = np.array([MATCHED_Y, MATCHED_Y], dtype=np.float32)
@@ -821,14 +831,19 @@ def test_history_of_int64_counts_matches_python_ints():
         ("history_shape", {"observed": ((1.0,) * 8, (1.0,) * 7)}),
         ("history_shape", {"observed": ((1.0,) * 8,), "denominators": ((1.0,) * 7,)}),
         ("history_shape", {"observed": ()}),
+        ("history_shape", {"observed": None}),
+        ("history_shape", {"observed": (1.0,) * 8}),
+        ("history_shape", {"observed": ("12345678",)}),
+        ("history_shape", {"observed": ((1.0,) * 8,), "denominators": (1.0,) * 8}),
         ("invalid_plan_length", {"observed": ((1.0,) * 8,), "windows_per_unit": 8.0}),
         ("invalid_plan_length", {"observed": ((1.0,) * 8,), "windows_per_unit": True}),
         ("invalid_history_value", {"observed": ((math.nan,) * 8,)}),
         ("invalid_history_value", {"observed": ((math.inf,) * 8,)}),
         ("invalid_history_value", {"observed": ((1.0,) * 8,), "denominators": ((math.nan,) * 8,)}),
         ("invalid_history_value", {"observed": ((1.0, "x") + (3.0,) * 6,)}),
-        ("invalid_history_value", {"observed": (1.0, 2.0)}),
-        ("invalid_history_value", {"observed": ("12345678",)}),
+        ("invalid_history_value", {"observed": ((True,) + (1.0,) * 7,)}),
+        ("invalid_history_value", {"observed": (np.ones(8, dtype=bool),)}),
+        ("invalid_history_value", {"observed": (("12345678",) + (1.0,) * 7,)}),
     ],
 )
 def test_history_refusal_names_the_reason(reason, kwargs):

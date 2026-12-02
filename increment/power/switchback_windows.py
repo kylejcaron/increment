@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import math
 import sys
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
 from typing import Any, Literal
@@ -79,11 +79,22 @@ def _pooled_sd(arms: Sequence[tuple[int, Fraction]]) -> float:
 _Series = tuple[tuple[Fraction, ...], tuple[Fraction, ...] | None]
 
 
+def _is_row(value: object) -> bool:
+    return isinstance(value, Iterable) and not isinstance(value, (str, bytes))
+
+
 def _exact_rows(rows: Sequence[Sequence[float]], field: str) -> list[tuple[Fraction, ...]]:
     """Each recorded row as exact fractions; a non-numeric or non-finite cell is a coded refusal."""
+    if not isinstance(rows, Iterable) or not all(_is_row(row) for row in rows):
+        _invalid(
+            "baseline",
+            "Recorded history must be a sequence of per-unit windows.",
+            field=field,
+            reason="history_shape",
+        )
 
     def exact(value: Any) -> Fraction:
-        if isinstance(value, (str, bytes)):
+        if isinstance(value, (str, bytes, bool, np.bool_)):
             raise TypeError("recorded values must be numbers")
         # Fraction keeps a NumPy integer's fixed-width numerator; convert before exact arithmetic.
         return Fraction(value.item() if isinstance(value, np.generic) else value)
