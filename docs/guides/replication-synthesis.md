@@ -321,6 +321,10 @@ If the archive refuses a request:
   change, for the registered experiment the refusal names (its own `control=` or
   `treatment=` now equals the program's other arm). Declare the two arms the
   experiment compared, or correct that experiment with `register(..., replace=True)`.
+  (A program change while one of its experiments has a recorded run refuses
+  `duplicate_entry` first, as above.)
+- `model.field.range` from `remove_run`: `at` is earlier than when the run was
+  added to the archive (its `pinned_at`). Pass the date you actually removed it.
 - A `synthesis.*` code from `records` on a run `add_run` accepted, such as a run
   with more than two arms: build the set with `experiments=` leaving it out and
   say so in `inclusion_rule`, or `remove_run` it and add a run analyzed with the
