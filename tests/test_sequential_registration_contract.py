@@ -2402,7 +2402,8 @@ def test_frozen_writer_text_prefix_refuses_new_release_continuation():
                 experiment, resolver, finalized=True, as_of=date(2025, 1, 3), previous=legacy
             )
         assert refused.value.code == "sequential.continuation.legacy"
-        assert refused.value.context["reason"]
+        assert refused.value.context["stored_version"] == 2
+        assert refused.value.context["continuing_version"] == 3
     finally:
         connection.disconnect()
 
@@ -2504,4 +2505,28 @@ def test_warehouse_checkpoint_refuses_frame_continuation():
             previous=warehouse,
         )
     assert refused.value.code == "sequential.continuation.rewrite"
-    assert refused.value.context["reason"]
+    assert refused.value.context["stored_version"] == 3
+    assert refused.value.context["continuing_version"] == 2
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize(
+    ("stored", "continuing", "code"),
+    [(2, 3, "sequential.continuation.legacy"), (3, 2, "sequential.continuation.rewrite")],
+)
+def test_link_refuses_a_version_mismatch_before_comparing_records(stored, continuing, code):
+    """Linking a snapshot to a parent of another proof version refuses on version alone.
+
+    Both snapshots are otherwise identical, so the refusal can only come from the version
+    guard that runs before any record is compared.
+    """
+    from increment.sequential_source import link_snapshot
+
+    warehouse = _exact_second_warehouse_snapshot()
+    parent = warehouse.model_copy(update={"version": stored})
+    child = warehouse.model_copy(update={"version": continuing})
+    with pytest.raises(CodedError) as refused:
+        link_snapshot(child, parent)
+    assert refused.value.code == code
+    assert refused.value.context["stored_version"] == stored
+    assert refused.value.context["continuing_version"] == continuing

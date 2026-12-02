@@ -1036,25 +1036,30 @@ _PROOF_VERSION: Mapping[_Writer, Literal[2, 3]] = {"frame": 2, "warehouse": 3}
 _SNAPSHOT_VERSIONS = (2, 3)
 
 
-def _refuse_writer_mismatch(previous: SequentialSnapshot | None, writer: _Writer) -> None:
-    """Decide continuation from the stored proof version and the continuing writer's kind.
+def _refuse_version_mismatch(previous: SequentialSnapshot | None, version: int) -> None:
+    """Decide continuation from the stored proof version and the continuing proof version.
 
-    A version 2 checkpoint cannot continue from warehouse or artifact data: its exposure
-    proofs use the earlier instant text. A version 3 checkpoint cannot continue from a frame
-    source: the sources differ. Both refusals happen before any record is compared.
+    A version 2 checkpoint cannot continue into version 3 (warehouse or artifact data): its
+    exposure proofs use the earlier instant text. A version 3 checkpoint cannot continue into
+    version 2 (frame data): the sources differ. Both refusals happen before any record is
+    compared.
     """
     if previous is None:
         return
-    if previous.version == 2 and writer == "warehouse":
+    if previous.version == 2 and version == 3:
         sequential_refuse(
             "continuation.legacy",
             "a checkpoint written before canonical exposure proofs cannot continue from "
             "warehouse or artifact data",
+            stored_version=previous.version,
+            continuing_version=version,
         )
-    if previous.version == 3 and writer == "frame":
+    if previous.version == 3 and version == 2:
         sequential_refuse(
             "continuation.rewrite",
             "a warehouse or artifact checkpoint cannot continue from a frame source",
+            stored_version=previous.version,
+            continuing_version=version,
         )
 
 
@@ -1082,7 +1087,7 @@ def _capture_sequential_diagnostic_snapshot(  # noqa: PLR0915
     their proofs extend the immutable parent without rereading its observations.
     """
     version = _PROOF_VERSION[writer]
-    _refuse_writer_mismatch(previous, writer)
+    _refuse_version_mismatch(previous, version)
     from increment.estimation._sequential_likelihood import BernoulliState, GaussianState
 
     rid = _capture_registration(
