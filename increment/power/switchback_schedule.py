@@ -9,8 +9,9 @@ from scipy.stats import binom
 
 from increment._unit_cycle import unit_cycle_admission_rule
 from increment.errors import InvalidRequestError
+from increment.power._switchback_guards import _invalid
 from increment.power._validation import _as_count
-from increment.power.switchback import _check_n, _invalid, _window_law_refusal
+from increment.power.switchback import _check_n, _window_law_refusal
 from increment.power.switchback_windows import window_schedule_refusal_probability
 from increment.semantics.assignment import (
     BernoulliWindowOrder,

@@ -15,7 +15,12 @@ from increment._unit_cycle import window_admission_rule
 from increment.errors import CodedError, InvalidRequestError
 from increment.estimation.decision_types import ContrastDecisionProcedure
 from increment.estimation.switchback_windows import series_moments, window_difference, window_ratio
-from increment.power.switchback import SwitchbackBaseline
+from increment.power.switchback import (
+    SwitchbackBaseline,
+    switchback_achieved_power,
+    switchback_minimum_detectable_effect,
+    switchback_required_blocks_or_units,
+)
 from increment.power.switchback_profiles import (
     SwitchbackConversionBaseline,
     SwitchbackTrajectoryBaseline,
@@ -25,7 +30,9 @@ from increment.power.switchback_windows import (
     SwitchbackWindowBaseline,
     SwitchbackWindowPowerResult,
     _closed_form_variance,
+    switchback_window_minimum_detectable_effect,
     switchback_window_power,
+    switchback_window_required_size,
 )
 from increment.semantics.assignment import (
     BernoulliWindowOrder,
@@ -415,3 +422,128 @@ def test_one_sided_power_uses_the_favorable_tail():
     result = switchback_window_power(4, 1.0, _baseline(0.5, 48), _procedure(alternative="greater"))
     expected = norm.cdf(1.0 / math.sqrt(1 / 12) - t.isf(0.05, 184))
     assert result.power == pytest.approx(expected * result.admission_probability, rel=1e-12)
+
+
+def _call_window_solver(solver, baseline, procedure):
+    if solver == "minimum_detectable_effect":
+        return switchback_minimum_detectable_effect(4, baseline, procedure, target_power=0.8)
+    return switchback_required_blocks_or_units(1.0, baseline, procedure, target_power=0.8)
+
+
+def test_mde_four_units_is_the_closed_form():
+    r = switchback_window_minimum_detectable_effect(
+        4, _baseline(0.5, 48), _procedure(alpha=0.05), target_power=0.8
+    )
+    admission = 1 - (2 * 49 / 2**48) ** 4  # B = 1 - (1 - A)^4 with 1 - A = 2*49/2^48
+    expected = math.sqrt(1 / 12) * (t.isf(0.025, 184) - norm.isf(0.8 / admission))
+    assert r.n == 4
+    assert r.delta == pytest.approx(expected, rel=1e-12)
+
+
+def test_power_at_the_mde_is_the_target():
+    baseline, procedure = _baseline(0.5, 48), _procedure(alpha=0.05)
+    mde = switchback_window_minimum_detectable_effect(4, baseline, procedure, target_power=0.8)
+    assert mde.delta is not None
+    power_at_mde = switchback_window_power(4, mde.delta, baseline, procedure).power
+    assert power_at_mde == pytest.approx(0.8, rel=1e-9)
+
+
+def test_mde_at_one_unit_is_unattained_when_admission_is_below_target():
+    # one unit at T = 4: B = A = 6/16 = .375 <= .8
+    mde = switchback_window_minimum_detectable_effect(
+        1, _baseline(0.5, 4), _procedure(), target_power=0.8
+    )
+    assert (mde.delta, mde.delta_unavailable_reason) == (None, "unattained")
+
+
+def test_required_size_at_one_unit_admission_is_finite():
+    # hand arithmetic: power .8001 at N = 86, .7954 at N = 85
+    baseline, procedure = _baseline(0.5, 4), _procedure(alpha=0.05)
+    size = switchback_window_required_size(1.0, baseline, procedure, target_power=0.8)
+    assert size.n == 86
+    assert size.power is not None and size.power >= 0.8
+    power_at_85 = switchback_window_power(85, 1.0, baseline, procedure).power
+    assert power_at_85 is not None and power_at_85 < 0.8
+
+
+def test_required_size_is_the_first_unit_count_reaching_target():
+    baseline, procedure = _baseline(0.5, 48), _procedure(alpha=0.05)
+    r = switchback_window_required_size(1.0, baseline, procedure, target_power=0.8)
+    assert r.n == 3  # power about .389, .678, .847 at N = 1, 2, 3
+    assert r.power is not None and r.power >= 0.8
+    power_before = switchback_window_power(2, 1.0, baseline, procedure).power
+    assert power_before is not None and power_before < 0.8
+
+
+def test_zero_effect_is_not_favorable():
+    r = switchback_window_required_size(0.0, _baseline(0.5, 48), _procedure(), target_power=0.8)
+    assert (r.n, r.n_unavailable_reason) == (None, "non_favorable_effect")
+
+
+def test_mde_below_the_expected_window_bound_is_unavailable():
+    # (1 - p) * 4 = 1 < 2
+    r = switchback_window_minimum_detectable_effect(
+        1, _baseline(0.75, 4), _procedure(), target_power=0.8
+    )
+    assert (r.delta, r.delta_unavailable_reason) == (None, "insufficient_expected_windows")
+    assert r.n == 1
+    assert r.admission_probability == pytest.approx(0.2109375)  # 6 * .75^2 * .25^2
+
+
+def test_unit_grain_required_size_below_the_expected_window_bound_is_unavailable():
+    r = switchback_window_required_size(1.0, _baseline(0.75, 4), _procedure(), target_power=0.8)
+    assert (r.n, r.n_unavailable_reason) == (None, "insufficient_expected_windows")
+
+
+def test_shared_required_size_skips_sizes_below_the_expected_window_bound():
+    baseline = _baseline(0.75, None, independence="shared_block")
+    r = switchback_window_required_size(20.0, baseline, _procedure(alpha=0.05), target_power=0.6)
+    assert r.n == 8
+    assert r.power == pytest.approx(0.632537841796875, rel=1e-6)  # A(8); Phi term is about 1
+
+
+def test_mde_at_p_three_quarters_matches_hand_arithmetic():
+    # p = .75, T = 8, sd = 2 in both arms, four units, two-sided alpha = .05, target .1
+    # a = P(2 <= Bin(8, .75) <= 6) = 20727 / 32768; B = 1 - (1 - a)^4; kbar = 4a / B
+    # V_kbar = 8 / (3 kbar); df_kbar = 40 kbar / 23
+    baseline, procedure = _baseline(0.75, 8), _procedure(alpha=0.05)
+    r = switchback_window_minimum_detectable_effect(4, baseline, procedure, target_power=0.1)
+    a = 20727 / 32768
+    ceiling = 1 - (1 - a) ** 4
+    kbar = 4 * a / ceiling
+    assert r.df == pytest.approx(40 * kbar / 23, rel=1e-12)
+    assert r.delta == pytest.approx(
+        math.sqrt(8 / (3 * kbar)) * (t.isf(0.025, 40 * kbar / 23) - norm.isf(0.1 / ceiling)),
+        rel=1e-12,
+    )
+
+
+def test_public_solvers_dispatch_window_baselines():
+    baseline, procedure = _baseline(0.5, 48), _procedure(alpha=0.05)
+    assert switchback_achieved_power(4, 1.0, baseline, procedure) == switchback_window_power(
+        4, 1.0, baseline, procedure
+    )
+    assert switchback_minimum_detectable_effect(
+        4, baseline, procedure, target_power=0.8
+    ) == switchback_window_minimum_detectable_effect(4, baseline, procedure, target_power=0.8)
+    assert switchback_required_blocks_or_units(
+        1.0, baseline, procedure, target_power=0.8
+    ) == switchback_window_required_size(1.0, baseline, procedure, target_power=0.8)
+
+
+@pytest.mark.parametrize("solver", ["minimum_detectable_effect", "required_size"])
+def test_forecast_adjusted_procedure_refuses_in_both_solvers(solver):
+    with pytest.raises(CodedError) as caught:
+        _call_window_solver(solver, _baseline(0.5, 48), _procedure(forecast_column="forecast"))
+    assert caught.value.code == "power.switchback.procedure"
+
+
+def test_mde_target_the_null_already_meets_returns_the_null():
+    # Power at the null is B * Phi(-t_crit) ~ .024 here, so target .02 is met at delta = null_abs.
+    procedure = _procedure()
+    result = switchback_window_minimum_detectable_effect(
+        4, _baseline(0.5, 48), procedure, target_power=0.02
+    )
+    assert result.delta == procedure.null_abs
+    assert result.delta_unavailable_reason is None
+    assert result.power is not None and result.power >= 0.02

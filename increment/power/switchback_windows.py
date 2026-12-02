@@ -9,6 +9,7 @@ that at least one series is kept.
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -17,13 +18,14 @@ from scipy.stats import norm, t
 from increment._unit_cycle import window_admission_rule
 from increment.errors import CodedModel
 from increment.estimation.decision_types import ContrastDecisionProcedure
-from increment.power._validation import _as_count
-from increment.power.switchback import (
+from increment.power._switchback_guards import (
     _check_delta,
+    _check_target,
     _invalid,
     _require_null_reasons,
     _search_sign,
 )
+from increment.power._validation import _as_count
 from increment.semantics.assignment import BernoulliWindowOrder, SwitchbackAssignment
 
 WindowUnavailableReason = Literal[
@@ -229,6 +231,95 @@ def _closed_form_variance(
     return scale / kept_units, kept_units * scale**2 / squares
 
 
+_MAX_SEARCH_COUNT = 2**20
+
+
+def _grain_minimum(baseline: SwitchbackWindowBaseline) -> int:
+    """Smallest count: four windows at shared grain, one unit at unit grain."""
+    return 4 if baseline.planning_grain == "shared_block" else 1
+
+
+def _window_result(
+    baseline: SwitchbackWindowBaseline,
+    procedure: ContrastDecisionProcedure,
+    reason: WindowUnavailableReason | None,
+    *,
+    n: int | None,
+    delta: float | None,
+    admission: float | None,
+    df: float | None,
+    standard_error: float | None,
+    power: float | None,
+) -> SwitchbackWindowPowerResult:
+    """Keep each given value; every null field carries `reason`."""
+
+    def tag(value: object) -> WindowUnavailableReason | None:
+        return None if value is not None else reason
+
+    return SwitchbackWindowPowerResult(
+        baseline=baseline,
+        procedure=procedure,
+        n=n,
+        delta=delta,
+        admission_probability=admission,
+        df=df,
+        standard_error=standard_error,
+        power=power,
+        n_unavailable_reason=tag(n),
+        delta_unavailable_reason=tag(delta),
+        admission_probability_unavailable_reason=tag(admission),
+        df_unavailable_reason=tag(df),
+        standard_error_unavailable_reason=tag(standard_error),
+        power_unavailable_reason=tag(power),
+    )
+
+
+@dataclass(frozen=True)
+class _Closed:
+    admission: float
+    df: float | None
+    standard_error: float | None
+    power: float | None
+    reason: WindowUnavailableReason | None
+
+
+def _closed(
+    n: int,
+    delta: float,
+    baseline: SwitchbackWindowBaseline,
+    procedure: ContrastDecisionProcedure,
+) -> _Closed:
+    """Closed-form values at a checked count; the caller has checked delta and procedure."""
+    admission, kept, windows = _series_plan(n, baseline)
+    sequence = baseline.assignment.sequence
+    assert isinstance(sequence, BernoulliWindowOrder)
+    p = sequence.probability_treated
+    if p * windows < 2 or (1 - p) * windows < 2:
+        return _Closed(admission, None, None, None, "insufficient_expected_windows")
+    variance, df = _closed_form_variance(kept, baseline, windows)
+    if df is None:
+        return _Closed(admission, None, None, None, "degenerate_zero_variance")
+    two_sided = procedure.alternative == "two-sided"
+    critical = t.isf(procedure.alpha / 2 if two_sided else procedure.alpha, df)
+    if two_sided:
+        distance = abs(delta - procedure.null_abs)
+    else:
+        distance = _search_sign(procedure) * (delta - procedure.null_abs)
+    standard_error = math.sqrt(variance)
+    power = admission * float(norm.cdf(distance / standard_error - critical))
+    return _Closed(admission, df, standard_error, power, None)
+
+
+def _closed_form_power(
+    n: int,
+    delta: float,
+    baseline: SwitchbackWindowBaseline,
+    procedure: ContrastDecisionProcedure,
+) -> float | None:
+    """Power at a checked count, or None when unavailable; the size search reads this."""
+    return _closed(n, delta, baseline, procedure).power
+
+
 def switchback_window_power(
     n: int,
     delta: float,
@@ -242,60 +333,120 @@ def switchback_window_power(
     and power, standard error and df are left unavailable.
     """
     delta = _check_delta(delta)
-    shared = baseline.planning_grain == "shared_block"
-    count = _check_window_count(n, minimum=4 if shared else 1)
+    count = _check_window_count(n, minimum=_grain_minimum(baseline))
     _check_procedure(baseline, procedure)
-    admission, kept, windows = _series_plan(count, baseline)
-    sequence = baseline.assignment.sequence
-    assert isinstance(sequence, BernoulliWindowOrder)
-    p = sequence.probability_treated
-    if p * windows < 2 or (1 - p) * windows < 2:
-        return SwitchbackWindowPowerResult(
-            baseline=baseline,
-            procedure=procedure,
-            n=count,
-            delta=delta,
-            admission_probability=admission,
-            df=None,
-            standard_error=None,
-            power=None,
-            df_unavailable_reason="insufficient_expected_windows",
-            standard_error_unavailable_reason="insufficient_expected_windows",
-            power_unavailable_reason="insufficient_expected_windows",
-        )
-    variance, df = _closed_form_variance(kept, baseline, windows)
-    if df is None:
-        return SwitchbackWindowPowerResult(
-            baseline=baseline,
-            procedure=procedure,
-            n=count,
-            delta=delta,
-            admission_probability=admission,
-            df=None,
-            standard_error=None,
-            power=None,
-            df_unavailable_reason="degenerate_zero_variance",
-            standard_error_unavailable_reason="degenerate_zero_variance",
-            power_unavailable_reason="degenerate_zero_variance",
-        )
-    two_sided = procedure.alternative == "two-sided"
-    critical = t.isf(procedure.alpha / 2 if two_sided else procedure.alpha, df)
-    if two_sided:
-        distance = abs(delta - procedure.null_abs)
-    else:
-        distance = _search_sign(procedure) * (delta - procedure.null_abs)
-    standard_error = math.sqrt(variance)
-    power = admission * float(norm.cdf(distance / standard_error - critical))
-    return SwitchbackWindowPowerResult(
-        baseline=baseline,
-        procedure=procedure,
+    closed = _closed(count, delta, baseline, procedure)
+    return _window_result(
+        baseline,
+        procedure,
+        closed.reason,
         n=count,
         delta=delta,
-        admission_probability=admission,
-        df=df,
-        standard_error=standard_error,
-        power=power,
+        admission=closed.admission,
+        df=closed.df,
+        standard_error=closed.standard_error,
+        power=closed.power,
     )
+
+
+def switchback_window_minimum_detectable_effect(
+    n: int,
+    baseline: SwitchbackWindowBaseline,
+    procedure: ContrastDecisionProcedure,
+    *,
+    target_power: float,
+) -> SwitchbackWindowPowerResult:
+    """Smallest favorable effect whose closed-form power reaches target_power at n.
+
+    The effect sits where the normal approximation of conditional power meets
+    target_power / B, with the t critical value of the kept-series df.
+    """
+    count = _check_window_count(n, minimum=_grain_minimum(baseline))
+    _check_target(target_power)
+    _check_procedure(baseline, procedure)
+    closed = _closed(count, procedure.null_abs, baseline, procedure)
+    if closed.reason is not None:
+        return _window_result(
+            baseline,
+            procedure,
+            closed.reason,
+            n=count,
+            delta=None,
+            admission=closed.admission,
+            df=closed.df,
+            standard_error=closed.standard_error,
+            power=None,
+        )
+    if closed.admission <= target_power:
+        return _window_result(
+            baseline,
+            procedure,
+            "unattained",
+            n=count,
+            delta=None,
+            admission=closed.admission,
+            df=closed.df,
+            standard_error=closed.standard_error,
+            power=None,
+        )
+    assert closed.df is not None and closed.standard_error is not None
+    two_sided = procedure.alternative == "two-sided"
+    critical = t.isf(procedure.alpha / 2 if two_sided else procedure.alpha, closed.df)
+    offset = critical - float(norm.isf(target_power / closed.admission))
+    effect = procedure.null_abs
+    if offset > 0:
+        effect += _search_sign(procedure) * closed.standard_error * offset
+    return switchback_window_power(count, effect, baseline, procedure)
+
+
+def switchback_window_required_size(
+    delta: float,
+    baseline: SwitchbackWindowBaseline,
+    procedure: ContrastDecisionProcedure,
+    *,
+    target_power: float,
+) -> SwitchbackWindowPowerResult:
+    """Smallest count whose closed-form power at delta reaches target_power.
+
+    Counts are scanned upward from the grain minimum; shared-grain counts whose
+    expected windows per arm fall below two are skipped. The scan stops only at
+    the size cap, which is a coded refusal.
+    """
+    _check_target(target_power)
+    shared = baseline.planning_grain == "shared_block"
+    minimum = _grain_minimum(baseline)
+    first = switchback_window_power(minimum, delta, baseline, procedure)
+    assert first.delta is not None
+    delta = first.delta
+
+    def failed(reason: WindowUnavailableReason) -> SwitchbackWindowPowerResult:
+        return _window_result(
+            baseline,
+            procedure,
+            reason,
+            n=None,
+            delta=delta,
+            admission=None,
+            df=None,
+            standard_error=None,
+            power=None,
+        )
+
+    if first.power_unavailable_reason == "degenerate_zero_variance":
+        return failed("degenerate_zero_variance")
+    if procedure.alternative == "two-sided":
+        favorable = delta != procedure.null_abs
+    else:
+        favorable = _search_sign(procedure) * (delta - procedure.null_abs) > 0
+    if not favorable:
+        return failed("non_favorable_effect")
+    if not shared and first.power_unavailable_reason == "insufficient_expected_windows":
+        return failed("insufficient_expected_windows")
+    for count in range(minimum, _MAX_SEARCH_COUNT + 1):
+        power = _closed_form_power(count, delta, baseline, procedure)
+        if power is not None and power >= target_power:
+            return switchback_window_power(count, delta, baseline, procedure)
+    return failed("unrepresentable")
 
 
 def window_schedule_refusal_probability(

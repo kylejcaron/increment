@@ -38,8 +38,9 @@ from increment._unit_cycle import (
 from increment.errors import CodedModel, InvalidRequestError
 from increment.estimation._tails import student_t_isf, tail_isf
 from increment.estimation.decision_types import ContrastDecisionProcedure, exact_fraction
+from increment.power._switchback_guards import _invalid
 from increment.power._validation import _as_count
-from increment.power.switchback import _invalid, _window_law_refusal
+from increment.power.switchback import _window_law_refusal
 from increment.semantics.assignment import BernoulliWindowOrder, SwitchbackAssignment
 from increment.semantics.unit_cycle import UnitCycleTApproximation
 
