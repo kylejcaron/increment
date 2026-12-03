@@ -463,3 +463,40 @@ def test_single_count_exposure_by_arm_is_a_coded_refusal():
         _assignment(6, 2, "unit_cycle").exposure_by_arm("A")
     assert caught.value.code == "source.frame.switchback.assignment"
     assert caught.value.context["reason"] == "single_count"
+
+
+def test_several_treatment_arms_without_a_mapping_keep_their_codes():
+    from increment._study import SwitchbackStudyEnvelope
+
+    with pytest.raises(InvalidRequestError) as frame:
+        _single_treatment(
+            Randomized(control_group="A", allocation={"A": 2 / 3, "B": 1 / 6, "C": 1 / 6}),
+            _assignment(6, 2, "unit_cycle"),
+            "A",
+            ("B", "C"),
+        )
+    assert frame.value.code == "source.frame.switchback.identification"
+    assert frame.value.context["reason"] == "invalid_allocation"
+    with pytest.raises(InvalidRequestError) as envelope:
+        SwitchbackStudyEnvelope(
+            identification=Randomized(
+                control_group="A", allocation={"A": 0.5, "B": 0.25, "C": 0.25}
+            ),
+            assignment=_assignment(6, 2, "unit_cycle"),
+        )
+    assert envelope.value.code == "facade.study.switchback_study.identification_exactly_one"
+
+
+def test_two_arm_design_without_allocation_keeps_todays_code():
+    from increment._study import SwitchbackStudyEnvelope
+
+    with pytest.raises(InvalidRequestError) as frame:
+        _switchback_groups(Randomized(control_group="A"), _assignment(6, 2, "unit_cycle"))
+    assert frame.value.code == "source.frame.switchback.identification"
+    assert frame.value.context["reason"] == "invalid_allocation"
+    with pytest.raises(InvalidRequestError) as envelope:
+        SwitchbackStudyEnvelope(
+            identification=Randomized(control_group="control"),
+            assignment=_assignment(6, 2, "unit_cycle"),
+        )
+    assert envelope.value.code == "facade.study.switchback_study.identification_allocation_exactly"
