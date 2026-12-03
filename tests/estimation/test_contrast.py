@@ -702,6 +702,7 @@ def test_constant_control_level_with_varying_effect_keeps_point_only():
 
 
 def test_proportional_replicates_have_zero_relative_variance():
+    # D = 0.2·C exactly: S_DD = 2, S_CC = 50, S_DC = 10 -> determinant 0, a/c = 0.2.
     row = _percent_row(_sample((2, 3, 4), (10, 15, 20)))
     assert (row.lift.value, row.relative_unavailable_reason) == (
         0.2,
