@@ -1964,13 +1964,17 @@ class SwitchbackColumns(_Base):
 
     unit: str = "unit"
     cycle: str = "cycle"
-    period: str = "period"
-    step: str = "step"
+    period: str | None = "period"
+    step: str | None = "step"
     group: str = "group"
 
     @model_validator(mode="after")
     def _distinct_roles(self) -> "SwitchbackColumns":
-        values = (self.unit, self.cycle, self.period, self.step, self.group)
+        values = tuple(
+            role
+            for role in (self.unit, self.cycle, self.period, self.step, self.group)
+            if role is not None
+        )
         if len(set(values)) != len(values):
             from increment._switchback_refusals import SWITCHBACK_COLUMNS
 
@@ -2045,6 +2049,51 @@ class SwitchbackDeclaration(_Base):
                 refuse(SWITCHBACK_CONTRAST_REFERENCE, metrics=metrics)
             refuse(SWITCHBACK_CONTRAST_REFERENCE, metrics=(), field="contrast_references")
         return value
+
+    @model_validator(mode="after")
+    def _refuse_omitted_window_roles(self) -> "SwitchbackDeclaration":
+        if self.columns is None:
+            return self
+        from increment._switchback_refusals import SWITCHBACK_COLUMNS
+
+        sequence, window = self.assignment.sequence, self.assignment.window
+        coin_flip = sequence.scheme == "bernoulli_window"
+        law = {
+            "scheme": sequence.scheme,
+            "washout_steps": window.washout_steps,
+            "observation_steps": window.observation_steps,
+            "carryover_order": window.carryover_order,
+        }
+        if self.columns.period is None and not coin_flip:
+            refuse(
+                SWITCHBACK_COLUMNS,
+                message="period is required unless the schedule is a per-window coin-flip schedule",
+                field="period",
+                reason="period_required",
+                **law,
+            )
+        one_step = window.washout_steps == 0 and window.observation_steps == 1
+        if self.columns.step is None and not (
+            coin_flip and one_step and window.carryover_order == 0
+        ):
+            refuse(
+                SWITCHBACK_COLUMNS,
+                message="step is required unless each window of the coin-flip schedule has one step",
+                field="step",
+                reason="step_required",
+                **law,
+            )
+        return self
+
+    @property
+    def period_column(self) -> str | None:
+        """The period column, or None when an explicit null declares the period constant."""
+        return "period" if self.columns is None else self.columns.period
+
+    @property
+    def step_column(self) -> str | None:
+        """The step column, or None when an explicit null declares each window one step."""
+        return "step" if self.columns is None else self.columns.step
 
     @field_validator("cycles", mode="before")
     @classmethod

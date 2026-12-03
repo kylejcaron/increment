@@ -940,9 +940,23 @@ def _omitted_roles_refuse() -> None:
             "step_required",
         ),
     )
+    from increment.semantics.models import SwitchbackDeclaration
+    from tests.test_switchback_warehouse_declaration import _switchback, _window_switchback
+
     for sequence, window, omitted, reason in cases:
         with pytest.raises(CodedError) as raised:
             _frame_without_roles(sequence, window=window, **omitted)
+        assert (raised.value.code, raised.value.context["reason"]) == (
+            "source.frame.switchback.columns",
+            reason,
+        )
+    warehouse_cases = (
+        (_switchback(columns={"period": None}), "period_required"),
+        (_window_switchback(washout_steps=1, columns={"step": None}), "step_required"),
+    )
+    for declaration, reason in warehouse_cases:
+        with pytest.raises(CodedError) as raised:
+            SwitchbackDeclaration.model_validate(declaration)
         assert (raised.value.code, raised.value.context["reason"]) == (
             "source.frame.switchback.columns",
             reason,

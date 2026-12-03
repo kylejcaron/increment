@@ -63,8 +63,22 @@ _RATIO = {
 }
 
 
+_COLUMNS: dict[str, object] = {
+    "unit": "store_id",
+    "cycle": "cycle",
+    "period": "period",
+    "step": "step",
+    "group": "arm",
+}
+
+
 def _window_declaration(
-    *, independence: str, cycles: int, probability: float = 0.5, forecasts: bool = False
+    *,
+    independence: str,
+    cycles: int,
+    probability: float = 0.5,
+    forecasts: bool = False,
+    columns: dict[str, object] = _COLUMNS,
 ) -> dict[str, object]:
     return _switchback(
         cycles=cycles,
@@ -76,13 +90,7 @@ def _window_declaration(
             },
             "window": {"washout_steps": 0, "observation_steps": 1},
         },
-        columns={
-            "unit": "store_id",
-            "cycle": "cycle",
-            "period": "period",
-            "step": "step",
-            "group": "arm",
-        },
+        columns=columns,
         **({"forecasts": "analytics.forecasts"} if forecasts else {}),
     )
 
@@ -150,6 +158,7 @@ def _window_definitions(
     metrics: list[dict[str, Any]] | None = None,
     primary: Any = None,
     forecasts: bool = False,
+    columns: dict[str, object] = _COLUMNS,
 ) -> dict[str, Any]:
     definitions: dict[str, Any] = _definitions(
         switchback=_window_declaration(
@@ -157,6 +166,7 @@ def _window_definitions(
             cycles=len(next(iter(units.values()))[0]),
             probability=probability,
             forecasts=forecasts,
+            columns=columns,
         ),
         metrics=metrics,
         primary=primary,
@@ -176,6 +186,19 @@ def _write_definitions(tmp_path, definitions: dict[str, Any]):
     return path
 
 
+def _drop_roles(con, roles: tuple[str, ...], *, forecasts: bool) -> None:
+    """Drop the named role columns from each warehouse table that carries them."""
+    tables = {
+        "period": ["analytics.assignments", "analytics.absent_outcomes"],
+        "step": ["analytics.absent_outcomes"],
+    }
+    for role in roles:
+        for table in tables[role]:
+            con.raw_sql(f"ALTER TABLE {table} DROP COLUMN {role}")
+        if role == "period" and forecasts:
+            con.raw_sql(f"ALTER TABLE analytics.forecasts DROP COLUMN {role}")
+
+
 def _warehouse_rows(
     tmp_path,
     units: dict[str, Any],
@@ -188,6 +211,8 @@ def _warehouse_rows(
     primary: Any = None,
     forecasts: bool = False,
     unobserved_revenue_windows=(),
+    columns: dict[str, object] = _COLUMNS,
+    missing_roles: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     ibis = pytest.importorskip("ibis")
     con = ibis.duckdb.connect()
@@ -195,6 +220,7 @@ def _warehouse_rows(
         _load_window_tables(con, units, unobserved_revenue_windows=unobserved_revenue_windows)
         if forecasts:
             _load_forecasts(con, units)
+        _drop_roles(con, missing_roles, forecasts=forecasts)
         definitions = _window_definitions(
             units,
             independence=independence,
@@ -204,6 +230,7 @@ def _warehouse_rows(
             metrics=metrics,
             primary=primary,
             forecasts=forecasts,
+            columns=columns,
         )
         experiment, reader = _load(_write_definitions(tmp_path, definitions), con)
         try:
@@ -687,4 +714,89 @@ def test_window_reducer_keeps_conversion_and_ratio_over_one_column_apart():
     assert series(combined["rate"]) == tuple(
         series_moments(arm, ys, ds)
         for arm, ys, ds in zip(treated, per_unit(numerators), per_unit(denominators), strict=True)
+    )
+
+
+_OMITTED_METRICS: dict[str, dict[str, Any]] = {
+    "orders": {},
+    "orders_per_session": {"metrics": [_RATIO], "primary": "ratio_orders"},
+    "orders_adj": {"forecasts": True, "primary": _ADJUSTED_PRIMARY},
+}
+_METRIC_KEY = {"orders": "orders", "orders_per_session": "ratio_orders", "orders_adj": "orders"}
+
+
+def _units_for(metric, independence):
+    # Forecast adjustment needs three treated and three control windows per series.
+    if metric == "orders_adj":
+        return (
+            {"b": B6}
+            if independence == "unit_cycle"
+            else {"a": B6, "b": (B6[0], (6, 8, 9, 5, 4, 6))}
+        )
+    return {"a": A6, "b": B6} if independence == "unit_cycle" else {"a": A6, "b": S6}
+
+
+def _omitted_row(tmp_path, units, *, independence, metric, columns, missing_roles=()):
+    options = _OMITTED_METRICS[metric]
+    rows = _warehouse_rows(
+        tmp_path,
+        units,
+        independence=independence,
+        columns=columns,
+        missing_roles=missing_roles,
+        **options,
+    )
+    row = rows[_METRIC_KEY[metric]]
+    return (row.estimate.value, row.standard_error, row.dof)
+
+
+@pytest.mark.parametrize("independence", ["unit_cycle", "shared_block"])
+@pytest.mark.parametrize("metric", ["orders", "orders_per_session", "orders_adj"])
+def test_warehouse_without_period_equals_constant_zero_period(tmp_path, independence, metric):
+    units = _units_for(metric, independence)
+    without = _omitted_row(
+        tmp_path,
+        units,
+        independence=independence,
+        metric=metric,
+        columns={**_COLUMNS, "period": None},
+        missing_roles=("period",),
+    )
+    zero = _omitted_row(tmp_path, units, independence=independence, metric=metric, columns=_COLUMNS)
+    assert without == zero
+
+
+@pytest.mark.parametrize("independence", ["unit_cycle", "shared_block"])
+@pytest.mark.parametrize("metric", ["orders", "orders_per_session", "orders_adj"])
+def test_warehouse_without_period_or_step_equals_constant_zero_columns(
+    tmp_path, independence, metric
+):
+    units = _units_for(metric, independence)
+    without = _omitted_row(
+        tmp_path,
+        units,
+        independence=independence,
+        metric=metric,
+        columns={**_COLUMNS, "period": None, "step": None},
+        missing_roles=("period", "step"),
+    )
+    zero = _omitted_row(tmp_path, units, independence=independence, metric=metric, columns=_COLUMNS)
+    assert without == zero
+
+
+def test_window_law_omitted_period_keeps_the_default_column(tmp_path):
+    from increment.errors import CodedError
+
+    columns = {key: value for key, value in _COLUMNS.items() if key != "period"}
+    with pytest.raises(CodedError) as caught:
+        _warehouse_rows(
+            tmp_path,
+            {"a": A6, "b": B6},
+            independence="unit_cycle",
+            columns=columns,
+            missing_roles=("period",),
+        )
+    assert (caught.value.code, caught.value.context["reason"]) == (
+        "source.frame.switchback.columns",
+        "missing_columns",
     )

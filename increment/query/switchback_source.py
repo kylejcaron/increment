@@ -9,6 +9,7 @@ from dataclasses import dataclass, replace
 from numbers import Integral
 from typing import Any, NoReturn, cast
 
+import ibis
 import numpy as np
 
 from increment._assignment_refusals import refuse_assignment_selection
@@ -96,6 +97,8 @@ class SwitchbackRelations:
     schedule: Any
     observations: Any | None
     forecasts: Any | None
+    period: str
+    step: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -105,6 +108,19 @@ class PreparedSwitchback:
     relations: SwitchbackRelations
     schedule: tuple[Any, ...]
     forecasts: dict[str, np.ndarray | MissingForecast]
+
+
+def _stand_in_column(role: str, *relations: Any) -> str:
+    """Name a constant column that none of the involved relations already carries."""
+    taken = {name for relation in relations if relation is not None for name in relation.columns}
+    name = f"_{role}_constant"
+    while name in taken:
+        name = f"_{name}"
+    return name
+
+
+def _with_constant_column(relation: Any, name: str) -> Any:
+    return relation.mutate(**{name: ibis.literal(0, type="int64")})
 
 
 class SwitchbackWarehouseSource:
@@ -197,24 +213,44 @@ class SwitchbackWarehouseSource:
         return metadata
 
     def resolve_relations(self) -> SwitchbackRelations:
-        """Resolve the declared names through Ibis' identifier-aware table API."""
+        """Resolve the declared names through Ibis' identifier-aware table API.
+
+        A role the declaration sets to null becomes a constant column that every
+        window reads the same, so the schedule needs no declared column for it.
+        """
         con = self._session.con
         declaration = self._declaration
+        roster = resolve_relation_table(con, declaration.roster)
+        schedule = resolve_relation_table(con, declaration.schedule)
+        observations = resolve_relation_table(con, declaration.observations)
+        forecasts = (
+            None
+            if declaration.forecasts is None
+            else resolve_relation_table(con, declaration.forecasts)
+        )
+        period, step = declaration.period_column, declaration.step_column
+        if period is None:
+            period = _stand_in_column("period", schedule, observations, forecasts)
+            schedule = _with_constant_column(schedule, period)
+            observations = _with_constant_column(observations, period)
+            if forecasts is not None:
+                forecasts = _with_constant_column(forecasts, period)
+        if step is None:
+            step = _stand_in_column("step", schedule, observations, forecasts)
+            observations = _with_constant_column(observations, step)
         return SwitchbackRelations(
-            roster=resolve_relation_table(con, declaration.roster),
-            schedule=resolve_relation_table(con, declaration.schedule),
-            observations=resolve_relation_table(con, declaration.observations),
-            forecasts=(
-                None
-                if declaration.forecasts is None
-                else resolve_relation_table(con, declaration.forecasts)
-            ),
+            roster=roster,
+            schedule=schedule,
+            observations=observations,
+            forecasts=forecasts,
+            period=period,
+            step=step,
         )
 
     def prepare_schedule_for_relations(self, relations: SwitchbackRelations) -> tuple[Any, ...]:
         """Validate assignment evidence once for a pinned relation scope."""
         roster, schedule = relations.roster, relations.schedule
-        unit, cycle, period, _step, group = self._role_columns()
+        unit, cycle, period, _step, group = self._role_columns(relations)
         self._require_relation_columns(roster, (unit,), "roster")
         self._require_relation_columns(schedule, (unit, cycle, period, group), "schedule")
         return self._validate_schedule(
@@ -226,13 +262,13 @@ class SwitchbackWarehouseSource:
             group,
         )
 
-    def _role_columns(self) -> tuple[str, str, str, str, str]:
+    def _role_columns(self, relations: SwitchbackRelations) -> tuple[str, str, str, str, str]:
         columns = self._declaration.columns
         return (
             "unit" if columns is None else columns.unit,
             "cycle" if columns is None else columns.cycle,
-            "period" if columns is None else columns.period,
-            "step" if columns is None else columns.step,
+            relations.period,
+            relations.step,
             "group" if columns is None else columns.group,
         )
 
@@ -272,7 +308,7 @@ class SwitchbackWarehouseSource:
         roster, schedule = relations.roster, relations.schedule
         observations = relations.observations
         assert observations is not None
-        unit, cycle, period, step, group = self._role_columns()
+        unit, cycle, period, step, group = self._role_columns(relations)
         conversion = metric.type == "conversion"
         ratio = metric.type == "ratio"
         aggregation = "any" if conversion else "ratio" if ratio else "sum"
@@ -424,7 +460,7 @@ class SwitchbackWarehouseSource:
         """Validate metric-independent observation keys for a captured schedule."""
         schedule, observations = relations.schedule, relations.observations
         assert observations is not None
-        unit, cycle, period, step, _ = self._role_columns()
+        unit, cycle, period, step, _ = self._role_columns(relations)
         self._validate_observations(
             observations.select(unit, cycle, period, step),
             schedule.select(unit, cycle, period),
@@ -1053,7 +1089,7 @@ class SwitchbackWarehouseSource:
             return {}
         forecasts = relations.forecasts
         assert forecasts is not None
-        unit, cycle, period, _step, _group = self._role_columns()
+        unit, cycle, period, _step, _group = self._role_columns(relations)
         (
             units,
             _assignment,
@@ -1171,7 +1207,7 @@ class SwitchbackWarehouseSource:
     ) -> tuple[Any, SwitchbackRelations]:
         """Capture only roles and requested outcomes; assignment checks omit outcomes."""
         relations = self.resolve_relations()
-        unit, cycle, period, step, group = self._role_columns()
+        unit, cycle, period, step, group = self._role_columns(relations)
         projected: dict[str, Any] = {}
         if assignment_only:
             self._require_relation_columns(relations.roster, (unit,), "roster")
@@ -1244,6 +1280,8 @@ class SwitchbackWarehouseSource:
                 schedule=captured("switchback:schedule"),
                 observations=captured("switchback:observations"),
                 forecasts=captured("switchback:forecasts"),
+                period=relations.period,
+                step=relations.step,
             )
         except BaseException:
             pinned.drop_materialized()

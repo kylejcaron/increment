@@ -4515,3 +4515,100 @@ def test_cuped_metric_with_missing_response_has_same_unavailable_row_on_both_rou
     assert dict(row.failure_context)["missing_count"] == 1
     assert row.forecast_column == "forecast"
     assert row.estimate is None
+
+
+_WINDOW_SEQUENCE = {
+    "scheme": "bernoulli_window",
+    "probability_treated": 0.5,
+    "independence_unit": "unit_cycle",
+}
+
+
+def _window_switchback(
+    *,
+    washout_steps: int = 0,
+    observation_steps: int = 1,
+    carryover_order: int = 0,
+    **changes: object,
+) -> dict[str, object]:
+    return _switchback(
+        assignment={
+            "sequence": _WINDOW_SEQUENCE,
+            "window": {
+                "washout_steps": washout_steps,
+                "observation_steps": observation_steps,
+                "carryover_order": carryover_order,
+            },
+        },
+        **changes,
+    )
+
+
+def test_null_period_refuses_for_other_laws():
+    with pytest.raises(CodedError) as caught:
+        SwitchbackDeclaration.model_validate(_switchback(columns={"period": None}))
+    assert (caught.value.code, caught.value.context["reason"]) == (
+        "source.frame.switchback.columns",
+        "period_required",
+    )
+    assert caught.value.context["field"] == "period"
+
+
+@pytest.mark.parametrize(
+    ("washout_steps", "observation_steps", "carryover_order"),
+    [(0, 2, 0), (1, 1, 0), (0, 2, 1)],
+)
+def test_null_step_refuses_unless_each_window_has_one_step(
+    washout_steps, observation_steps, carryover_order
+):
+    with pytest.raises(CodedError) as caught:
+        SwitchbackDeclaration.model_validate(
+            _window_switchback(
+                washout_steps=washout_steps,
+                observation_steps=observation_steps,
+                carryover_order=carryover_order,
+                columns={"step": None},
+            )
+        )
+    assert (caught.value.code, caught.value.context["reason"]) == (
+        "source.frame.switchback.columns",
+        "step_required",
+    )
+    assert caught.value.context["field"] == "step"
+
+
+def test_null_period_and_step_are_accepted_for_one_step_window_law():
+    declaration = SwitchbackDeclaration.model_validate(
+        _window_switchback(columns={"period": None, "step": None})
+    )
+    assert (declaration.period_column, declaration.step_column) == (None, None)
+
+
+def test_omitted_roles_keep_the_default_column_names():
+    declared = SwitchbackDeclaration.model_validate(
+        _switchback(columns={"unit": "store_id", "cycle": "window", "group": "arm"})
+    )
+    assert (declared.period_column, declared.step_column) == ("period", "step")
+    bare = SwitchbackDeclaration.model_validate(_switchback())
+    assert (bare.period_column, bare.step_column) == ("period", "step")
+
+
+def test_null_roles_dump_as_written_and_omitted_roles_dump_unchanged():
+    nulled = SwitchbackDeclaration.model_validate(
+        _window_switchback(columns={"period": None, "step": None})
+    ).model_dump(mode="json")
+    assert nulled["columns"]["period"] is None
+    assert nulled["columns"]["step"] is None
+    omitted = SwitchbackDeclaration.model_validate(
+        _switchback(columns={"unit": "store_id", "cycle": "window", "group": "arm"})
+    ).model_dump(mode="json")
+    assert omitted["columns"] == {
+        "unit": "store_id",
+        "cycle": "window",
+        "period": "period",
+        "step": "step",
+        "group": "arm",
+    }
+    assert "columns" not in SwitchbackDeclaration.model_validate(_switchback()).model_dump(
+        mode="json"
+    )
