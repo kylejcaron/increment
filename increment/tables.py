@@ -640,19 +640,25 @@ def _identity_keys(frame: Any, *, headline: Sequence[_TrendIdentity] = ()) -> li
             return [absent] * len(frame)
         return [default if _is_missing(value) else value for value in frame[name].to_list()]
 
-    def headline_value(field: str, segment: object) -> object:
-        found = {getattr(key, field) for key in headline if key.segment == segment} - {None}
-        return next(iter(found)) if len(found) == 1 else None
+    def headline_by_segment(field: str) -> dict[object, object]:
+        found: dict[object, set[object]] = {}
+        for key in headline:
+            value = getattr(key, field)
+            if value is not None:
+                found.setdefault(key.segment, set()).add(value)
+        return {
+            segment: next(iter(ids)) if len(ids) == 1 else None for segment, ids in found.items()
+        }
 
     segments = values("segment")
     if "dimension" in frame.columns:
         dimensions = values("dimension")
     else:
-        dimensions = [headline_value("dimension", segment) for segment in segments]
+        dimensions = [headline_by_segment("dimension").get(segment) for segment in segments]
     if "source" in frame.columns:
         sources = values("source")
     else:
-        sources = [headline_value("source", segment) for segment in segments]
+        sources = [headline_by_segment("source").get(segment) for segment in segments]
     return [
         _TrendIdentity(*row)
         for row in zip(
