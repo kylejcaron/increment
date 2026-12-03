@@ -206,13 +206,6 @@ def _bind_definitions(
         )
 
         sequence = experiment.design.assignment.sequence
-        if (
-            isinstance(design, Randomized)
-            and design.allocation is None
-            and isinstance(sequence, BernoulliWindowOrder)
-        ):
-            # The run re-validates these labels against the pinned schedule before any read.
-            design = window_identification_from_schedule(con, experiment.design, design, sequence)
         forecast_columns = validate_switchback_metric_admission(
             metrics,
             experiment.plan,
@@ -229,6 +222,15 @@ def _bind_definitions(
             forecast_columns=forecast_columns,
             forecasts_from_plan=True,
         )
+        session = WarehouseSession(con, defs, source_snapshot_evidence=source_snapshot_evidence)
+        verify_sql_admission_matches_execution(defs, con)
+        if (
+            isinstance(design, Randomized)
+            and design.allocation is None
+            and isinstance(sequence, BernoulliWindowOrder)
+        ):
+            # The run re-validates these labels against the pinned schedule before any read.
+            design = window_identification_from_schedule(con, experiment.design, design, sequence)
         context = ContrastContext(
             study_id=experiment.name,
             study=SwitchbackStudyEnvelope(
@@ -244,8 +246,6 @@ def _bind_definitions(
             procedures=procedures,
             contrast_references=references,
         )
-        session = WarehouseSession(con, defs, source_snapshot_evidence=source_snapshot_evidence)
-        verify_sql_admission_matches_execution(defs, con)
         session.drop_materialized()
         source = SwitchbackWarehouseSource(session, experiment.design, context)
         binding = bind_source(

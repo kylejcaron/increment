@@ -373,6 +373,12 @@ def test_warehouse_window_health_reads_window_law_without_outcomes(tmp_path, mon
     assert check.context["observed"] == {"control": 7, "treatment": 5}
 
 
+def _assert_window_expected_weights(context) -> None:
+    """The window law's probability is 0.5, so each arm owes weight 0.5."""
+    expected = (context["expected_control_weight"], context["expected_treatment_weight"])
+    assert expected == (0.5, 0.5)
+
+
 def test_warehouse_window_invalid_allocation_refuses_at_load(tmp_path):
     from increment._study import SWITCHBACK_IDENTIFICATION
 
@@ -395,6 +401,7 @@ def test_warehouse_window_invalid_allocation_refuses_at_load(tmp_path):
         con.disconnect()
     assert raised.value.code == SWITCHBACK_IDENTIFICATION.code
     assert raised.value.context["reason"] == "invalid_allocation"
+    _assert_window_expected_weights(raised.value.context)
 
 
 def test_warehouse_window_refuses_when_schedule_has_no_treatment_arm(tmp_path):
@@ -416,6 +423,7 @@ def test_warehouse_window_refuses_when_schedule_has_no_treatment_arm(tmp_path):
         con.disconnect()
     assert raised.value.code == SWITCHBACK_IDENTIFICATION.code
     assert raised.value.context["reason"] == "invalid_allocation"
+    _assert_window_expected_weights(raised.value.context)
 
 
 @pytest.mark.parametrize(
@@ -548,6 +556,20 @@ _WINDOW_LAW_REQUESTS = {
 }
 
 
+def _request_window_law_interaction(definitions: Any, interaction: str) -> None:
+    """Add the one warehouse field that requests *interaction* to the window-law declaration."""
+    field, value = _WINDOW_LAW_REQUESTS[interaction]
+    experiment = definitions["experiments"][0]
+    if field == "winsorization":
+        definitions["metrics"][0][field] = value
+    elif field in ("inference", "q", "primary"):
+        experiment["plan"][field] = value
+    elif field == "contrast_references":
+        experiment["design"][field] = value
+    else:
+        experiment[field] = value
+
+
 def test_warehouse_window_law_refusal_requests_match_the_record():
     refusing = {
         name
@@ -559,25 +581,13 @@ def test_warehouse_window_law_refusal_requests_match_the_record():
 
 @pytest.mark.parametrize("interaction", sorted(_WINDOW_LAW_REQUESTS))
 def test_warehouse_window_law_interactions_refuse(tmp_path, interaction):
-    import yaml
-
-    field, value = _WINDOW_LAW_REQUESTS[interaction]
     ibis = pytest.importorskip("ibis")
     con = ibis.duckdb.connect()
     try:
         _load_window_tables(con, {"a": A6, "b": B6})
         definitions: Any = _window_definitions({"a": A6, "b": B6}, independence="unit_cycle")
-        experiment = definitions["experiments"][0]
-        if field == "winsorization":
-            definitions["metrics"][0][field] = value
-        elif field in ("inference", "q", "primary"):
-            experiment["plan"][field] = value
-        elif field == "contrast_references":
-            experiment["design"][field] = value
-        else:
-            experiment[field] = value
-        path = tmp_path / "definitions.yaml"
-        path.write_text(yaml.safe_dump(definitions), encoding="utf-8")
+        _request_window_law_interaction(definitions, interaction)
+        path = _write_definitions(tmp_path, definitions)
         with pytest.raises(CodedError) as raised:
             experiment_obj, reader = _load(path, con)
             try:
@@ -613,6 +623,35 @@ def test_warehouse_shared_block_invalid_allocation_refuses_at_load(tmp_path):
         con.disconnect()
     assert raised.value.code == SWITCHBACK_IDENTIFICATION.code
     assert raised.value.context["reason"] == "invalid_allocation"
+    _assert_window_expected_weights(raised.value.context)
+
+
+@pytest.mark.parametrize("interaction", ["sequential", "winsorization"])
+def test_window_law_plan_refusal_precedes_schedule_identification(tmp_path, interaction):
+    ibis = pytest.importorskip("ibis")
+    units = {"a": A6, "b": B6}
+    con = ibis.duckdb.connect()
+    try:
+        _load_window_tables(con, units)
+        con.raw_sql(
+            "UPDATE analytics.assignments SET arm = 'third' "
+            "WHERE store_id = 'a' AND cycle = 0 AND period = 0"
+        )
+        con.raw_sql("DROP TABLE analytics.absent_outcomes")
+        definitions: Any = _window_definitions(
+            units, independence="unit_cycle", omit_allocation=True
+        )
+        _request_window_law_interaction(definitions, interaction)
+        path = _write_definitions(tmp_path, definitions)
+        with pytest.raises(CodedError) as raised:
+            experiment, reader = _load(path, con)
+            try:
+                view_readout(experiment, reader)
+            finally:
+                reader.close()
+    finally:
+        con.disconnect()
+    assert raised.value.code == WINDOW_LAW_SWITCHBACK_INTERACTIONS[interaction].warehouse.code
 
 
 def _warehouse_envelope_allocation(tmp_path, units, *, probability: float):
