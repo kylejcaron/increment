@@ -179,6 +179,14 @@ def headline_endpoint(value: Any, row: Mapping[str, Any]) -> str | None:
     return None if value in (-inf, inf) else headline_number(value, row)
 
 
+def retained_set_unavailable(row: Mapping[str, Any]) -> Any:
+    """The relative reason for the retained set, or None once a percent point is shown.
+
+    The card then displays the additive interval beside the point; the reason stays in the caveats.
+    """
+    return None if not is_missing(row.get("lift")) else row.get("relative_unavailable_reason")
+
+
 def complete_confidence_set_text(row: Mapping[str, Any]) -> str | None:
     """Escaped full description of the retained confidence set, or None when it adds nothing.
 
@@ -190,7 +198,7 @@ def complete_confidence_set_text(row: Mapping[str, Any]) -> str | None:
         row.get("confidence_set"),
         relative=row.get("relative_confidence_set"),
         binomial=row.get("binomial_set"),
-        unavailable=row.get("relative_unavailable_reason"),
+        unavailable=retained_set_unavailable(row),
         scale=str(row.get("value_scale", "relative")),
         lift=row.get("lift"),
     )
@@ -208,7 +216,9 @@ def confidence_set_text(row: Mapping[str, Any]) -> str | None:
         and interval_endpoints(row) is not None
     ):
         return None
-    text = _display_confidence_set(row)
+    text = _display_confidence_set(
+        {**row, "relative_unavailable_reason": retained_set_unavailable(row)}
+    )
     return esc(text) if text else None
 
 

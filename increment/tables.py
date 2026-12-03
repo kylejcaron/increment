@@ -1529,7 +1529,7 @@ def _format_confidence_set(
             return ""
         geometry = "unbounded" if unbounded else "bounded"
         intervals = ((interval.lower.value, interval.upper.value),)
-    elif not _is_missing(unavailable) and _is_missing(lift):
+    elif not _is_missing(unavailable):
         return f"unavailable: {unavailable}"
     else:
         return ""

@@ -76,7 +76,11 @@ instructions for the current API.
   switchback results from before this change read with
   `relative_unavailable_reason="not_recorded"`. This is a pre-1.0 column change
   with no deprecation period. Readout rows also carry `coverage_alpha`, the noncoverage
-  budget of the displayed interval (2α for a one-sided bounded percent set). Contrast
+  budget of the displayed interval (2α for a one-sided bounded percent set), the additive
+  interval fields `abs_lb`, `abs_ub`, `abs_alpha`, `abs_diff`, `abs_open_side`,
+  `abs_interval_available` and `abs_reference_kind`, and `decision_available`,
+  `mean_control`, `relative_confidence_set`, `relative_error_code` and
+  `relative_error_context`. Contrast
   result frames gain `lift`, `lift_lb`, `lift_ub`, `mean_control` and
   `relative_unavailable_reason`.
 

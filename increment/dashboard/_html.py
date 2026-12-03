@@ -79,6 +79,7 @@ from increment.dashboard._format import (
     result_caveats,
     retained_coverage_alpha,
     retained_coverage_alpha_for_row,
+    retained_set_unavailable,
     robust_fence,
     share_text,
     tail_word,
@@ -1750,7 +1751,7 @@ def _geometry_explanations(snapshot: DashboardSnapshot, row: Mapping[str, Any]) 
         row.get("confidence_set"),
         relative=row.get("relative_confidence_set"),
         binomial=row.get("binomial_set"),
-        unavailable=row.get("relative_unavailable_reason"),
+        unavailable=retained_set_unavailable(row),
         scale=str(row.get("value_scale") or "relative"),
         lift=row.get("lift"),
     )

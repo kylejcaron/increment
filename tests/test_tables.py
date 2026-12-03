@@ -3896,6 +3896,35 @@ def test_readout_table_shows_confidence_set_for_a_real_unavailable_reason():
     assert "Confidence set" in html
 
 
+def test_percent_lift_without_a_set_names_the_unavailable_reason():
+    from increment.tables import _format_confidence_set
+
+    text = _format_confidence_set(
+        None,
+        relative=None,
+        binomial=None,
+        unavailable="zero_variance",
+        scale="relative",
+        lift=2.0,
+    )
+    assert text == "unavailable: zero_variance"
+
+
+def test_one_sided_switchback_additive_interval_keeps_its_open_side():
+    from increment._display import _readout_interval
+
+    row = {
+        "role": "primary",
+        "abs_lb": 0.1,
+        "abs_ub": None,
+        "abs_alpha": 0.1,
+        "abs_open_side": "upper",
+        "alternative": "greater",
+        "inference": "fixed",
+    }
+    assert _readout_interval(row, absolute=True).open_side == "upper"
+
+
 def test_readout_table_retains_typed_daily_value_interval_alpha():
     pytest.importorskip("coeftable")
     from datetime import date
