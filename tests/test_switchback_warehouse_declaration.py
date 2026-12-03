@@ -15,7 +15,7 @@ from increment.semantics.assignment import (
     SwitchbackAssignment,
     SwitchbackWindow,
 )
-from increment.semantics.models import RelationLocator, SwitchbackColumns, SwitchbackDeclaration
+from increment.semantics.models import RelationLocator, SwitchbackDeclaration
 
 pytestmark = pytest.mark.integration
 
@@ -156,7 +156,17 @@ def test_switchback_declaration_rejects_nonpositive_horizon():
 
 def test_switchback_columns_reject_conflicting_role_aliases():
     with pytest.raises(CodedError) as raised:
-        SwitchbackColumns(unit="id", cycle="cycle", period="period", step="step", group="id")
+        SwitchbackDeclaration.model_validate(
+            _switchback(
+                columns={
+                    "unit": "id",
+                    "cycle": "cycle",
+                    "period": "period",
+                    "step": "step",
+                    "group": "id",
+                }
+            )
+        )
     assert raised.value.code == "source.frame.switchback.columns"
     assert raised.value.context["reason"] == "overlapping_roles"
 
@@ -4728,6 +4738,69 @@ def test_calendar_declaration_accepts_an_omitted_or_null_step_role():
     SwitchbackDeclaration.model_validate(
         _calendar_switchback(columns={**_CALENDAR_COLUMNS, "step": None})
     )
+
+
+def test_calendar_omitted_step_dumps_and_revalidates_as_null():
+    omitted = SwitchbackDeclaration.model_validate(_calendar_switchback())
+    null = SwitchbackDeclaration.model_validate(
+        _calendar_switchback(columns={**_CALENDAR_COLUMNS, "step": None})
+    )
+    dumped = omitted.model_dump(mode="json", by_alias=True)
+    assert dumped == null.model_dump(mode="json", by_alias=True)
+    revalidated = SwitchbackDeclaration.model_validate(dumped)
+    assert revalidated.model_dump(mode="json", by_alias=True) == dumped
+
+
+def test_calendar_group_on_the_effective_timestamp_column_refuses_overlap():
+    with pytest.raises(CodedError) as raised:
+        SwitchbackDeclaration.model_validate(
+            _calendar_switchback(columns={"unit": "store_id", "group": "timestamp"})
+        )
+    assert raised.value.code == "source.frame.switchback.columns"
+    assert raised.value.context["reason"] == "overlapping_roles"
+
+
+def test_calendar_does_not_count_the_unused_step_role():
+    SwitchbackDeclaration.model_validate(
+        _calendar_switchback(columns={"unit": "store_id", "group": "step"})
+    )
+
+
+_COUNT_ON_VALUED_FACT = [
+    {
+        "type": "mean",
+        "name": "orders",
+        "entity": "store_id",
+        "fact": "purchase",
+        "aggregation": "count",
+    }
+]
+_MAX_ON_OCCURRENCE_FACT = [
+    {
+        "type": "mean",
+        "name": "orders",
+        "entity": "store_id",
+        "fact": "exposure",
+        "aggregation": "max",
+    }
+]
+
+
+@pytest.mark.parametrize(
+    "metrics",
+    [_COUNT_ON_VALUED_FACT, _MAX_ON_OCCURRENCE_FACT],
+    ids=("count_on_valued_fact", "max_on_occurrence_fact"),
+)
+def test_calendar_admits_only_occurrence_counts(tmp_path, metrics):
+    ibis = pytest.importorskip("ibis")
+    con = ibis.duckdb.connect()
+    try:
+        with pytest.raises(CodedError) as raised:
+            _bind(tmp_path, con, _calendar_switchback(), metrics=metrics)
+        assert raised.value.code == "source.frame.switchback.metric"
+        assert raised.value.context["reason"] == "unsupported_measure"
+    finally:
+        con.disconnect()
 
 
 def test_calendar_horizon_past_the_last_instant_refuses_on_load(tmp_path):

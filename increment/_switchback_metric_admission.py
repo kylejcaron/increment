@@ -10,6 +10,7 @@ from increment.errors import refuse
 
 if TYPE_CHECKING:
     from increment._metric_specs import MetricSpec
+    from increment.semantics.assignment import SwitchbackAssignment
 
 type Reject = Callable[..., NoReturn]
 
@@ -171,14 +172,18 @@ def validate_switchback_metric_admission(
     schedule: Any = None,
     pre_assignment_forecasts: Any = None,
     warehouse_forecasts: bool | None = None,
-    occurrence_facts: frozenset[str] = frozenset(),
-    calendar: bool = False,
+    assignment: SwitchbackAssignment | None = None,
+    fact_columns: Iterable[tuple[str, str | None]] = (),
 ) -> dict[str, str]:
     """Reject unsupported metric, plan, and forecast declarations for switchbacks.
 
     ``warehouse_forecasts`` is None on the dataframe route. On the warehouse route it says
     whether the declaration carries a ``forecasts`` relation, and CUPED is read from plan entries.
+    ``assignment`` is None on the dataframe route. ``fact_columns`` pairs each warehouse fact
+    with its value column; a fact with no column is an occurrence fact, which a calendar counts.
     """
+    calendar = assignment is not None and assignment.calendar is not None
+    occurrence_facts = frozenset(name for name, column in fact_columns if column is None)
     metrics = tuple(metrics)
     unsupported = [
         metric.name for metric in metrics if metric.type not in ("mean", "conversion", "ratio")
