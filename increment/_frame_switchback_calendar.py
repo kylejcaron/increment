@@ -158,6 +158,14 @@ def _free_name(base: str, taken: list[str]) -> str:
     return name
 
 
+def _temp_prefix(columns: list[str]) -> str:
+    """Return a prefix that no name in ``columns`` starts with."""
+    prefix = "__"
+    while any(column.startswith(prefix) for column in columns):
+        prefix += "_"
+    return prefix
+
+
 def _scalar_kind(value: object) -> str:
     if isinstance(value, bool):
         return "bool"
@@ -343,23 +351,31 @@ def _backend_aggregates(
 ) -> nw.DataFrame[Any]:
     """Aggregate the backend-resident columns of ``read`` per step in one group-by."""
     # Derived columns are computed before the group-by, which pandas and pyarrow accept
-    # only for plain aggregations.
+    # only for plain aggregations. Their names start with a prefix that no input column
+    # starts with, so they never overwrite an input column.
+    prefix = _temp_prefix(frame.columns)
     derived: list[nw.Expr] = []
     aggs: list[nw.Expr] = [nw.len().alias(_ROWS)]
     if group is not None:
+        label = f"{prefix}group"
+        label_value = nw.col(group)
+        # Categorical labels have no min() on pandas or pyarrow, so their text is compared.
+        if isinstance(frame.schema[group], nw.Categorical):
+            label_value = label_value.cast(nw.String)
+        derived.append(label_value.alias(label))
         aggs += [
             nw.col(group).n_unique().alias(_GROUPS),
-            nw.col(group).min().alias(_LABEL),
+            nw.col(label).min().alias(_LABEL),
         ]
     for column in read:
         if not _is_backend(frame.schema[column]):
             continue
         index = read.index(column)
-        missing = f"__missing_{index}"
+        missing = f"{prefix}missing_{index}"
         derived.append(nw.col(column).is_null().cast(nw.Int64).alias(missing))
         aggs.append(nw.col(missing).sum().alias(f"__nulls_{index}"))
         if column in sum_metric:
-            widened = f"__widened_{index}"
+            widened = f"{prefix}widened_{index}"
             derived.append(_widened(nw.col(column), frame.schema[column]).alias(widened))
             aggs += [
                 nw.col(widened).sum().alias(f"__sum_{index}"),
@@ -367,7 +383,7 @@ def _backend_aggregates(
                 nw.col(column).max().alias(f"__max_{index}"),
             ]
         if column in any_output:
-            hit = f"__hit_{index}"
+            hit = f"{prefix}hit_{index}"
             is_hit = nw.col(column) if kinds[column] == "bool" else nw.col(column) != 0
             derived.append(is_hit.alias(hit))
             aggs.append(nw.col(hit).any().alias(f"__any_{index}"))

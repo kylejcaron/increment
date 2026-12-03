@@ -300,13 +300,22 @@ def test_narrow_integer_total_is_not_wrapped_at_its_width():
     assert combined.frame["orders"].to_list() == [3 * 10**9]
 
 
-def test_events_in_one_step_with_different_group_labels_refuse():
-    native = pl.DataFrame({**_events("orders", [1, 1]), "arm": ["control", "treatment"]})
+def _arm_frame(backend, arms):
+    """Two orders, one per arm label, with the label held in each backend's categorical type."""
+    data = _events("orders", [1] * len(arms))
+    if backend == "polars":
+        return pl.DataFrame({**data, "arm": pl.Series(arms, dtype=pl.Categorical)})
+    if backend == "pandas":
+        return pd.DataFrame({**data, "arm": pd.Categorical(arms)})
+    return pa.table({**data, "arm": pa.array(arms).dictionary_encode()})
+
+
+@pytest.mark.parametrize("backend", ["polars", "pandas", "pyarrow"])
+def test_events_in_one_step_with_different_group_labels_refuse(backend):
     with pytest.raises(InvalidRequestError) as raised:
-        combine_step_events(
-            nw.from_native(native, eager_only=True),
-            specs=[MetricSpec(name="orders")],
-            keys=KEYS,
+        _combine_native(
+            _arm_frame(backend, ["control", "treatment"]),
+            [MetricSpec(name="orders")],
             group="arm",
         )
     assert (raised.value.code, raised.value.context["reason"]) == (
@@ -315,15 +324,26 @@ def test_events_in_one_step_with_different_group_labels_refuse():
     )
 
 
-def test_events_in_one_step_with_one_group_label_keep_it():
-    native = pl.DataFrame({**_events("orders", [1, 1]), "arm": ["control", "control"]})
+@pytest.mark.parametrize("backend", ["polars", "pandas", "pyarrow"])
+def test_events_in_one_step_with_one_group_label_keep_it(backend):
     combined = combine_step_events(
-        nw.from_native(native, eager_only=True),
+        nw.from_native(_arm_frame(backend, ["control", "control"]), eager_only=True),
         specs=[MetricSpec(name="orders")],
         keys=KEYS,
         group="arm",
     )
     assert combined.frame["arm"].to_list() == ["control"]
+
+
+@pytest.mark.parametrize("native", [pl.DataFrame, pd.DataFrame, pa.table])
+def test_read_column_named_like_a_temporary_refuses_its_overflow(native):
+    events = {**_events("orders", [1, 2]), "__missing_0": [2**62, 2**62]}
+    with pytest.raises(InvalidRequestError) as raised:
+        _combine_native(native(events), [MetricSpec(name="orders"), MetricSpec(name="__missing_0")])
+    assert (raised.value.context["metric"], raised.value.context["reason"]) == (
+        "__missing_0",
+        "aggregated_outcome_overflow",
+    )
 
 
 def test_non_finite_float_event_refuses():
