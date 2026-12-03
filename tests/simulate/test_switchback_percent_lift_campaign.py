@@ -225,6 +225,22 @@ def test_run_cell_drops_no_event_populations_and_lists_every_reason():
         reps=200,
     )
     record = run_cell(cell)
-    assert record["dropped_no_events"] > 0
-    assert record["admitted"] >= record["dropped_no_events"]
+    assert 0 < record["dropped_no_events"] < record["admitted"]
     assert set(record["reason_shares"]) == {*REASONS, "kept"}
+
+
+def test_run_cell_without_analysed_replicates_lists_every_reason():
+    """With no analysed replicate, shares are null and every reason is listed at zero."""
+    cell = _cell(
+        "independent",
+        outcome="conversion",
+        base=0.0,
+        n=4,
+        cv=1.2,
+        effect=CONVERSION_EFFECT,
+        reps=50,
+    )
+    record = run_cell(cell)
+    assert record["dropped_no_events"] == record["admitted"]
+    assert record["bounded_share"] is None
+    assert record["reason_shares"] == {**dict.fromkeys(REASONS, 0.0), "kept": 0.0}

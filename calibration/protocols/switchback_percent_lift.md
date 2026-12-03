@@ -8,7 +8,7 @@ reproduces its bounds on vectorized replicates. The equivalence test
 ## Estimand
 
 Target: θ = ΣY1/ΣY0 − 1 over the replicate's population, the relative lift the Fieller set bounds.
-Additive target: δ = ΣY1 − ΣY0 (the difference the additive interval bounds).
+Additive target: δ = mean of (Y1 − Y0) over units, cycles and periods (the mean that `D_i` estimates).
 
 ## Grid
 
@@ -56,10 +56,12 @@ untreated in the replicate.
 
 ## Record fields
 
-Each cell writes one JSON record (`<cell.id>.json`): cell parameters, `admitted`, `bounded_share`,
-`unbounded_set_share`, `coverage_relative`, `coverage_relative_all`, `coverage_additive`,
-`median_width`, `disagreement`, `reason_shares` (every reason plus `kept`), `eligible`,
-`judged`, `passes`, `wall_seconds`, `seed`, `reps`.
+Each cell writes one JSON record (`<cell.id>.json`): cell parameters, `admitted` (assignment-law share
+of all replicates), `dropped_no_events` (admitted replicates with no control-arm event), `bounded_share`
+(share of admitted, non-dropped replicates with a published bound), `unbounded_set_share`,
+`coverage_relative`, `coverage_relative_all`, `coverage_additive`, `median_width`, `disagreement`,
+`reason_shares` (every reason plus `kept`, over analysed replicates), `eligible`, `judged`, `passes`,
+`wall_seconds`, `seed`, `reps`.
 
 ## Timing
 
@@ -81,7 +83,7 @@ Verdict: ACCEPTED. 256 judged cells, all 256 pass. Minimum relative coverage amo
 0.946 (target 0.93). Additive and relative tests disagree on 0 replicates across all cells. No judged
 cell failed, so the escalation rule did not trigger.
 
-Per law and outcome (coverage over judged cells only; shares are medians over all cells in the group):
+Per law and outcome (coverage over judged cells only; bounded and unbounded-set shares are medians over all cells in the group; zero_variance and dropped_no_events are maxima):
 
 | outcome | law | cells | judged | passed | min coverage (judged) | median bounded | median unbounded set | max zero_variance | max dropped_no_events |
 |---|---|---|---|---|---|---|---|---|---|
@@ -98,5 +100,5 @@ Per law and outcome (coverage over judged cells only; shares are medians over al
 
 Additive coverage over all cells: minimum 0.935, median 0.963. The 144 unjudged cells are all
 ineligible (order probability 0.8 or conversion base 0.05); no eligible cell fell below the 5% bounded floor.
-Unbounded-set shares and zero-variance shares are reported per cell in the records; the table gives their maxima.
+Per-cell unbounded-set and zero-variance shares are in the records; the table gives their medians and maxima as labelled.
 Full records: `calibration/results/switchback_percent_lift/` (400 JSON files).
