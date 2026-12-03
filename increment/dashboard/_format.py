@@ -64,6 +64,11 @@ def is_missing(value: Any) -> bool:
     return value is None or (isinstance(value, float) and value != value)
 
 
+def is_switchback_contrast_row(row: Mapping[str, Any]) -> bool:
+    """True for a switchback contrast readout row, current or saved before percent lift."""
+    return "mean_control" in row or row.get("relative_unavailable_reason") == "not_recorded"
+
+
 def allocation_grain_label(allocation: SRMResult, *, plural: bool = True) -> str:
     """Return the actual sampling grain used by the SRM result."""
     if allocation.grain == "cluster":
@@ -488,6 +493,8 @@ def _result_caveats(rows: Iterable[Mapping[str, Any]], *, omit_table_footnotes: 
         elif not is_missing(row.get("binomial_set")):
             continue
         elif is_missing(row.get("lift")):
+            if is_switchback_contrast_row(row) and not is_missing(row.get("abs_diff")):
+                continue  # The additive effect decides; a missing percent point is not a gap.
             caveats.append(f"<strong>{metric}</strong>: {missing_html('no estimate available')}")
         elif interval_endpoints(row) is None:
             caveats.append(f"<strong>{metric}</strong>: no interval available for this estimate.")

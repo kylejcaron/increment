@@ -883,6 +883,29 @@ def test_switchback_contrast_is_sampling_available_and_renders_its_effect():
     )
 
 
+def test_switchback_point_only_and_ratio_rows_read_the_scale_each_has():
+    from tests.percent_lift_rows import point_only_row, ratio_row
+
+    point = point_only_row()
+    point_text = render_readout_text(interpret_readout([point], None))
+    point_line = next(
+        line
+        for line in point_text.splitlines()
+        if line.startswith(f"{point.metric} interpretation:")
+    )
+    shown = [float(v) for v in re.findall(r"(-?\d+(?:\.\d+)?(?:e[+-]?\d+)?)%", point_line)]
+    assert point.lift is not None
+    assert shown == pytest.approx([point.lift.value * 100], rel=1e-5)
+    assert f"{point.metric} relative unavailable" not in point_text
+
+    ratio = ratio_row()
+    ratio_text = render_readout_text(interpret_readout([ratio], None))
+    reason = ratio.relative_unavailable_reason
+    assert f"{ratio.metric} relative unavailable: {reason}." in ratio_text
+    assert ratio.estimate is not None
+    assert f"{ratio.estimate.value:.6g}" in ratio_text
+
+
 def test_decision_line_uses_interpreted_control_group():
     results = _run_mean(_mean_frame(), control="holdout")
     text = render_readout_text(interpret_readout(results, results.metadata))

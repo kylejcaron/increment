@@ -68,6 +68,14 @@ instructions for the current API.
   no pair of experiments overlaps in the analysis window.
 - Dashboard rendering avoids repeated searches through the same saved results.
   Estimates, intervals and saved-data formats are unchanged.
+- Switchback readout rows put the percent lift in `lift`, `lower`, `higher` and
+  `level`, with `value_scale="relative"`. The additive effect moves to
+  `abs_diff`, `abs_lb`, `abs_ub` and `abs_alpha`, with `decision_scale="absolute"`.
+  Rows without a percent point (ratio, forecast-adjusted, nonpositive control or
+  zero denominator) keep `lift` empty and show the additive effect. Saved
+  switchback results from before this change read with
+  `relative_unavailable_reason="not_recorded"`. This is a pre-1.0 column change
+  with no deprecation period.
 
 ## Earlier release notes
 

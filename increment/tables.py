@@ -375,28 +375,37 @@ def contrast_results_to_readout(
     rows: list[dict[str, ReadoutValue]] = []
     for result in results:
         estimate = result.estimate
+        lift = result.lift
         stat_sig = contrast_stat_sig(result)
-        lower = None if estimate is None else estimate.lb
-        upper = None if estimate is None else estimate.ub
+        abs_lower = None if estimate is None else estimate.lb
+        abs_upper = None if estimate is None else estimate.ub
         rows.append(
             {
                 "metric": result.metric,
                 "method": result.method,
                 "method_role": result.method_role,
-                "lift": None if estimate is None else estimate.value,
-                "lower": lower,
-                "higher": upper,
-                "level": None if estimate is None else estimate.level,
+                "lift": None if lift is None else lift.value,
+                "lower": None if lift is None else lift.lb,
+                "higher": None if lift is None else lift.ub,
+                "level": None if lift is None else lift.level,
                 "stat_sig": stat_sig,
                 "group_id": result.treatment_group,
                 "control_group": result.control_group,
                 "treatment_group": result.treatment_group,
                 "null_lift": 0.0,
                 "null_abs": result.null_abs,
-                "abs_lb": lower,
-                "abs_ub": upper,
+                "abs_lb": abs_lower,
+                "abs_ub": abs_upper,
+                "abs_diff": None if estimate is None else estimate.value,
+                "abs_interval_available": abs_lower is not None or abs_upper is not None,
+                "abs_alpha": None if estimate is None else estimate.alpha,
+                "abs_reference_kind": (
+                    "t" if result.reference in ("unit_t_approximation", "block_t") else None
+                ),
+                "abs_reference_df": result.dof,
                 "estimand": result.estimand,
-                "value_scale": "absolute",
+                "value_scale": "relative",
+                "decision_scale": "absolute",
                 "preferred_direction": result.preferred_direction,
                 "note": result.identifying_assumption,
                 "identifying_assumption": result.identifying_assumption,
@@ -422,8 +431,13 @@ def contrast_results_to_readout(
                 "dof": result.dof,
                 "alternative": result.alternative,
                 "alpha": result.alpha,
-                "coverage_alpha": None if estimate is None else estimate.alpha,
-                "open_side": None if estimate is None else estimate.open_side,
+                "coverage_alpha": None if estimate is None else _retained_coverage_alpha(result),
+                "open_side": None if lift is None else lift.open_side,
+                "relative_confidence_set": result.relative_confidence_set,
+                "relative_unavailable_reason": result.relative_unavailable_reason,
+                "relative_error_code": result.relative_error_code,
+                "relative_error_context": result.relative_error_context,
+                "mean_control": result.mean_control,
                 "dof_unavailable_reason": result.dof_unavailable_reason,
                 "standard_error_unavailable_reason": result.standard_error_unavailable_reason,
                 "mean_slope": result.mean_slope,
@@ -832,21 +846,56 @@ def _failure_disclosure(
     return f"{code_text}: {context_text}"
 
 
+def _displayed_coverage(frame: Any) -> tuple[list[Any], list[Any], list[Any]] | None:
+    """Per-row (level, alpha, one_sided) of the interval each row displays.
+
+    A row with a percent interval shows that one. A row without one shows its additive interval,
+    so the coverage note still names that interval's alpha.
+    """
+    levels = _column_values(frame, "__interval_level") or _column_values(frame, "level")
+    if levels is None:
+        return None
+    n = len(levels)
+    lift_alphas = (
+        _column_values(frame, "__interval_alpha")
+        or _column_values(frame, "coverage_alpha")
+        or [None] * n
+    )
+    lift_sides = _column_values(frame, "__interval_one_sided") or [False] * n
+    additive_levels = _column_values(frame, "__abs_interval_level") or [None] * n
+    additive_alphas = _column_values(frame, "__abs_interval_alpha") or [None] * n
+    additive_sides = _column_values(frame, "__abs_interval_one_sided") or [False] * n
+    displayed = [
+        (level, alpha, side)
+        if not _is_missing(level)
+        else (additive_level, additive_alpha, additive_side)
+        for level, alpha, side, additive_level, additive_alpha, additive_side in zip(
+            levels,
+            lift_alphas,
+            lift_sides,
+            additive_levels,
+            additive_alphas,
+            additive_sides,
+            strict=True,
+        )
+    ]
+    return (
+        [item[0] for item in displayed],
+        [item[1] for item in displayed],
+        [item[2] for item in displayed],
+    )
+
+
 def _interval_level_note(
     frame: Any, *, show_interval_level: bool, has_confidence_sets: bool
 ) -> str | None:
     """Header disclosure when every row shares one non-default retained coverage."""
     if not show_interval_level:
         return None
-    levels = _column_values(frame, "__interval_level") or _column_values(frame, "level")
-    if levels is None:
+    coverage = _displayed_coverage(frame)
+    if coverage is None:
         return None
-    alpha_values = (
-        _column_values(frame, "__interval_alpha")
-        or _column_values(frame, "coverage_alpha")
-        or [None] * len(levels)
-    )
-    sides = _column_values(frame, "__interval_one_sided") or [False] * len(levels)
+    levels, alpha_values, sides = coverage
     coverages = {
         (float(level), None if _is_missing(alpha) else cast(float, alpha), one_sided)
         for level, alpha, one_sided in zip(levels, alpha_values, sides, strict=True)
@@ -983,14 +1032,9 @@ def _rendered_metadata_columns(
         ]
     columns["Result"] = results
     columns.update(_row_availability_columns(frame))
-    levels = _column_values(frame, "__interval_level") or _column_values(frame, "level")
-    if show_interval_level and levels is not None:
-        alpha_values = (
-            _column_values(frame, "__interval_alpha")
-            or _column_values(frame, "coverage_alpha")
-            or [None] * n
-        )
-        sides = _column_values(frame, "__interval_one_sided") or [False] * n
+    coverage = _displayed_coverage(frame)
+    if show_interval_level and coverage is not None:
+        levels, alpha_values, sides = coverage
         identities = [
             (float(level), None if _is_missing(alpha) else cast(float, alpha), one_sided)
             for level, alpha, one_sided in zip(levels, alpha_values, sides, strict=True)

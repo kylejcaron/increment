@@ -202,6 +202,11 @@ def test_to_frame_supports_declared_backends(backend):
         "decision_scope_complete",
         "decision_scope_reason_code",
         "decision_scope_reason_context",
+        "lift",
+        "lift_lb",
+        "lift_ub",
+        "mean_control",
+        "relative_unavailable_reason",
         "coherence",
         "effective_modes",
         "provider_owned",
@@ -244,13 +249,18 @@ def test_empty_to_frame_retains_typed_schema(backend):
     frame = cast(Any, ContrastResults().to_frame(backend=backend))
     columns = list(frame.columns) if backend != "pyarrow" else frame.column_names
     assert columns[0] == "metric"
-    assert columns[-7:] == [
+    assert columns[-12:] == [
         "analysis_population",
         "source_snapshot_id",
         "metric_type",
         "decision_scope_complete",
         "decision_scope_reason_code",
         "decision_scope_reason_context",
+        "lift",
+        "lift_lb",
+        "lift_ub",
+        "mean_control",
+        "relative_unavailable_reason",
         "view_partial",
     ]
     assert len(frame) == 0
@@ -823,3 +833,21 @@ def test_a_row_without_percent_lift_keys_reads_as_not_recorded():
     assert row.estimate is not None and row.estimate.value == 2.0
     # Written back exactly as read.
     assert json.loads(row.model_dump_json()) == payload
+
+
+def test_switchback_frame_appends_percent_lift_columns():
+    import narwhals as nw
+
+    from increment.estimation.contrast_results import CONTRAST_FRAME_COLUMNS
+    from tests.percent_lift_rows import bounded_row
+
+    percent = ("lift", "lift_lb", "lift_ub", "mean_control", "relative_unavailable_reason")
+    assert tuple(CONTRAST_FRAME_COLUMNS[-5:]) == percent
+    frame = nw.from_native(
+        ContrastResults([bounded_row()]).to_frame(backend="polars"), eager_only=True
+    )
+    assert list(frame.columns[: len(CONTRAST_FRAME_COLUMNS)]) == list(CONTRAST_FRAME_COLUMNS)
+    values = frame.to_dict(as_series=False)
+    assert values["lift"] == [2 / 11]
+    assert values["mean_control"] == [11.0]
+    assert values["estimate"] == [2.0]

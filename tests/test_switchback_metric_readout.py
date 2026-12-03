@@ -244,7 +244,7 @@ def test_constant_fixed_count_effect_keeps_point_but_not_a_test_in_saved_reports
 
     report = ReadoutResults.model_validate_json(saved.readout().model_dump_json())
     row = next(r for r in estimates_to_readout(report) if r["metric"] == "constant")
-    assert row["lift"] == 2
+    assert row["lift"] is None and row["abs_diff"] == 2
     assert row["lower"] is row["higher"] is row["stat_sig"] is row["p_value"] is None
     assert row["available_cell_count"] == 1 and row["decision_scope_complete"] is False
     assert isinstance(row["failure_context"], str) and json.loads(row["failure_context"]) == context
@@ -316,7 +316,7 @@ def test_legacy_zero_se_report_preserves_identity_without_claiming_sampling(tmp_
             projection["available_cell_count"],
             projection["unavailable_cell_count"],
         ) == (1, 0, 1)
-    assert frame["estimate"] == table["lift"] == 2
+    assert frame["estimate"] == table["abs_diff"] == 2
     assert table["lower"] is table["higher"] is table["level"] is table["stat_sig"] is None
     bare_frame = ContrastResults([row]).to_frame(backend="polars")
     assert isinstance(bare_frame, pl.DataFrame)
@@ -490,7 +490,8 @@ def _assert_selected_legacy_scope(selected):
     assert selected.metadata.scope.decision_complete("assigned") is False
     (frame,) = selected.to_frame(backend="polars").to_dicts()
     (table,) = estimates_to_readout(selected)
-    assert frame["estimate"] == table["lift"] == 1.5
+    assert frame["estimate"] == table["abs_diff"] == 1.5
+    assert table["lift"] is None
     for projection in (frame, table):
         assert projection["sampling_available"] and projection["point_available"]
         standard_error = projection["standard_error"]
@@ -726,7 +727,7 @@ def test_switchback_guardrail_tests_unrounded_effect(kind, n, steps, sign, varia
     expected_p = t.sf((2 * steps / n) / math.sqrt(variance), df)
     restored = ReadoutResults.model_validate_json(analyzed.readout().model_dump_json())
     (row,) = estimates_to_readout(restored)
-    assert row["lift"] == sign * (margin - unit) and row["null_abs"] == sign * margin
+    assert row["abs_diff"] == sign * (margin - unit) and row["null_abs"] == sign * margin
     assert row["standard_error"] == pytest.approx(unit * math.sqrt(variance), abs=0.0)
     assert row["p_value"] == pytest.approx(expected_p)
     assert row["stat_sig"] is False and analyzed.decisions.cells[0].status == "retain"
@@ -866,3 +867,28 @@ def test_absent_measurements_require_the_recorded_missing_step(context):
             }
         )
     assert caught.value.code == "estimation.contrast.reference_metadata"
+
+
+def test_saved_switchback_readout_from_before_percent_lift_reads_not_recorded():
+    from increment.estimation.contrast_results import ContrastResult
+    from increment.tables import contrast_results_to_readout
+
+    fixture = Path(__file__).parent / "fixtures" / "switchback_legacy"
+    saved_json = (fixture / "base-readout.json").read_text()
+    original = json.loads(saved_json)
+    row_json = json.dumps(original["rows"][0], separators=(",", ":"))
+    row = ContrastResult.model_validate_json(row_json)
+    assert (row.relative_unavailable_reason, row.lift, row.mean_control) == (
+        "not_recorded",
+        None,
+        None,
+    )
+    assert (
+        row.estimate is not None and row.estimate.value == original["rows"][0]["estimate"]["value"]
+    )
+    assert json.loads(ReadoutResults.model_validate_json(saved_json).model_dump_json()) == original
+
+    (readout_row,) = contrast_results_to_readout([row])
+    assert readout_row["lift"] is None
+    assert readout_row["relative_unavailable_reason"] == "not_recorded"
+    assert readout_row["abs_diff"] == row.estimate.value

@@ -948,8 +948,9 @@ class ContrastResult(_FixedCountMetadata):
         return self
 
     def __repr__(self) -> str:
-        """Show the additive contrast identity and its interval, not its full evidence model."""
+        """Show the additive contrast and its percent lift, not the full evidence model."""
         estimate = self.estimate
+        lift = self.lift
         if estimate is None:
             interval = "unavailable"
         elif estimate.open_side == "lower" and estimate.ub is not None:
@@ -958,12 +959,17 @@ class ContrastResult(_FixedCountMetadata):
             interval = f"({estimate.lb!r}, +inf)"
         else:
             interval = f"({estimate.lb!r}, {estimate.ub!r})"
+        if lift is None:
+            lift_text = f"lift=unavailable({self.relative_unavailable_reason!r})"
+        else:
+            lift_text = f"lift={lift.value!r} ({lift.lb!r}, {lift.ub!r})"
         return (
             f"ContrastResult(metric={self.metric!r}, control={self.control_group!r}, "
             f"treatment={self.treatment_group!r}, method={self.method!r}, "
             f"role={self.role!r}, estimand={self.estimand!r}, "
             f"population={self.analysis_population!r}, inference={self.inference!r}, "
-            f"scale='absolute', estimate={None if estimate is None else estimate.value!r}, interval={interval}, "
+            f"scale='absolute', estimate={None if estimate is None else estimate.value!r}, "
+            f"interval={interval}, {lift_text}, "
             f"alternative={self.alternative!r}, null_abs={self.null_abs!r}, "
             f"randomization_law={self.randomization_law!r}, "
             f"independence_grain={self.independence_grain!r}, "
@@ -1041,6 +1047,11 @@ CONTRAST_FRAME_COLUMNS = (
     "decision_scope_complete",
     "decision_scope_reason_code",
     "decision_scope_reason_context",
+    "lift",
+    "lift_lb",
+    "lift_ub",
+    "mean_control",
+    "relative_unavailable_reason",
 )
 
 
@@ -1296,6 +1307,11 @@ class ContrastResults(list[ContrastResult]):
                     data["lb"].append(None if estimate is None else estimate.lb)
                     data["ub"].append(None if estimate is None else estimate.ub)
                     data["open_side"].append(None if estimate is None else estimate.open_side)
+                elif name == "lift":
+                    lift = result.lift
+                    data["lift"].append(None if lift is None else lift.value)
+                    data["lift_lb"].append(None if lift is None else lift.lb)
+                    data["lift_ub"].append(None if lift is None else lift.ub)
                 elif name in {"reference_spec", "provenance"}:
                     value = getattr(result, name)
                     data[name].append(
@@ -1345,6 +1361,10 @@ class ContrastResults(list[ContrastResult]):
                 "refusal_probability_upper",
                 "residual_cutoff",
                 "residual_p_value",
+                "lift",
+                "lift_lb",
+                "lift_ub",
+                "mean_control",
             }
             else nw.Int64()
             if name

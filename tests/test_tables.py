@@ -3156,9 +3156,12 @@ def test_estimates_to_readout_adapts_switchback_contrast_results(
     )
     rows = adapter(ContrastResults([result]))
     assert rows[0]["metric"] == "revenue"
-    assert rows[0]["lift"] == 1.0
-    assert rows[0]["lower"] == 0.5
-    assert rows[0]["higher"] == 1.5
+    assert rows[0]["lift"] is None
+    assert rows[0]["lower"] is None and rows[0]["higher"] is None
+    assert rows[0]["relative_unavailable_reason"] == "not_recorded"
+    assert rows[0]["abs_diff"] == 1.0
+    assert rows[0]["abs_lb"] == 0.5
+    assert rows[0]["abs_ub"] == 1.5
     assert rows[0]["randomization_law"] == randomization_law
     assert rows[0]["independence_grain"] == independence_grain
     assert rows[0]["carryover_order"] == carryover_order
@@ -3851,7 +3854,7 @@ def test_readout_table_retains_typed_contrast_interval_alpha():
 
     html = readout_table(ContrastResults([result])).gt().as_raw_html()
 
-    assert "all intervals 100% (α=1e-17)" in html
+    assert "100% (α=1e-17)" in html
 
 
 def test_readout_table_retains_typed_daily_value_interval_alpha():
@@ -4254,3 +4257,63 @@ def test_restored_collection_keeps_recorded_query_failure_in_table_and_csv():
     assert json.loads(exported["posterior_queries"]) == [query]
     assert pd.isna(exported["posterior_query_0_value"])
     assert json.loads(exported["posterior_query_0_context"]) == query["context"]
+
+
+class TestSwitchbackPercentLiftReadout:
+    """Switchback rows show percent lift beside the additive effect."""
+
+    def test_readout_row_uses_the_parallel_lift_columns(self):
+        from increment.tables import contrast_results_to_readout
+        from tests.percent_lift_rows import bounded_row
+
+        result = bounded_row()
+        row = contrast_results_to_readout([result])[0]
+        assert (row["lift"], row["value_scale"], row["decision_scale"]) == (
+            2 / 11,
+            "relative",
+            "absolute",
+        )
+        assert result.estimate is not None
+        assert (row["abs_diff"], row["abs_lb"], row["abs_ub"]) == (
+            2.0,
+            result.estimate.lb,
+            result.estimate.ub,
+        )
+        assert row["lower"] == pytest.approx(-0.0498461187, rel=1e-8)
+        assert row["higher"] == pytest.approx(0.3792842, rel=1e-6)
+
+    def test_point_only_row_keeps_the_percent_point_without_bounds(self):
+        from increment.tables import contrast_results_to_readout
+        from tests.percent_lift_rows import point_only_row
+
+        row = contrast_results_to_readout([point_only_row()])[0]
+        assert row["lift"] == 2.0
+        assert row["lower"] is None and row["higher"] is None
+        assert row["abs_diff"] == 2.0
+
+    def test_ratio_row_has_no_percent_point_and_keeps_the_additive_effect(self):
+        from increment.tables import contrast_results_to_readout
+        from tests.percent_lift_rows import ratio_row
+
+        result = ratio_row()
+        row = contrast_results_to_readout([result])[0]
+        assert row["lift"] is None
+        assert result.estimate is not None
+        assert row["abs_diff"] == result.estimate.value
+
+    def test_readout_table_renders_percent_and_additive_columns(self):
+        from increment.tables import contrast_results_to_readout, readout_table
+        from tests.percent_lift_rows import bounded_row
+
+        html = readout_table(contrast_results_to_readout([bounded_row()])).gt().as_raw_html()
+        assert "18.2%" in html
+        assert "Additive effect" in html
+
+    def test_one_sided_coverage_comes_from_the_displayed_interval(self):
+        from increment.tables import _retained_coverage_alpha
+        from tests.percent_lift_rows import bounded_row, point_only_row
+
+        weak = point_only_row("greater")
+        assert _retained_coverage_alpha(bounded_row("greater")) == 0.1
+        assert weak.estimate is not None
+        assert _retained_coverage_alpha(weak) == weak.estimate.alpha
