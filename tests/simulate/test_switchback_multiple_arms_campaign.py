@@ -20,6 +20,7 @@ from calibration.switchback_multiple_arms import (
     ANCHORS,
     CHUNK_ELEMENTS,
     GRID,
+    NULL_REPS,
     arm_contrast,
     clopper_pearson,
     counted_rejections,
@@ -374,24 +375,29 @@ def test_clopper_pearson_bounds_match_beta_quantiles():
 
 
 @pytest.mark.parametrize(
-    ("key", "expected"),
+    ("key", "null_expected", "partial_expected"),
     [
-        ("0.01", 0.0119),
-        ("0.01/2", 0.0064),
-        ("0.01/4", 0.0035),
-        ("0.01/6", 0.0025),
-        ("0.05", 0.0540),
-        ("0.05/2", 0.0279),
-        ("0.05/4", 0.0146),
-        ("0.05/6", 0.0101),
-        ("0.10", 0.1055),
-        ("0.10/2", 0.0540),
-        ("0.10/4", 0.0279),
-        ("0.10/6", 0.0191),
+        ("0.01", 0.0119, 0.0139),
+        ("0.01/2", 0.0064, 0.0079),
+        ("0.01/4", 0.0035, 0.0045),
+        ("0.01/6", 0.0025, 0.0035),
+        ("0.05", 0.0540, 0.0583),
+        ("0.05/2", 0.0279, 0.0309),
+        ("0.05/4", 0.0146, 0.0169),
+        ("0.05/6", 0.0101, 0.0119),
+        ("0.10", 0.1055, 0.1111),
+        ("0.10/2", 0.0540, 0.0583),
+        ("0.10/4", 0.0279, 0.0309),
+        ("0.10/6", 0.0191, 0.0217),
     ],
 )
-def test_detection_resolution_matches_the_protocol_table(key, expected):
-    assert detectable_inflation(level_for(key)) == pytest.approx(expected, abs=5e-5)
+def test_detection_resolution_matches_the_protocol_table(key, null_expected, partial_expected):
+    assert detectable_inflation(level_for(key), reps=NULL_REPS) == pytest.approx(
+        null_expected, abs=5e-5
+    )
+    assert detectable_inflation(level_for(key), reps=ALTERNATIVE_REPS) == pytest.approx(
+        partial_expected, abs=5e-5
+    )
 
 
 def test_zero_standard_error_rep_is_recorded_as_non_rejection():
