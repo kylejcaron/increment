@@ -92,10 +92,15 @@ def _render_contrast_reference(
     *, metrics: tuple[str, ...], field: str | None = None, reason: str | None = None
 ) -> str:
     if reason == "window_law_reference":
+        subject, remedy = (
+            (f"contrast references requested for {metrics}", " for those metrics")
+            if metrics
+            else ("contrast references", "")
+        )
         return (
-            f"contrast references requested for {metrics} are not available under per-window "
-            "coin-flip switchbacks: their estimate is a window-level Welch t-test with no "
-            "unit-cycle reference. Remove contrast_references for those metrics."
+            f"{subject} are not available under per-window coin-flip switchbacks: their "
+            "estimate is a window-level Welch t-test with no unit-cycle reference. "
+            f"Remove contrast_references{remedy}."
         )
     requested = (
         f"contrast references requested for {metrics} are"

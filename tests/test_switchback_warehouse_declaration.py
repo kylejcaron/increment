@@ -368,7 +368,7 @@ def test_window_law_contrast_references_refuse_without_named_metrics():
             _switchback(assignment=assignment, contrast_references=None)
         )
     assert raised.value.code == "source.switchback.contrast_reference"
-    assert raised.value.context == {"metrics": (), "field": "contrast_references"}
+    assert raised.value.context == {"metrics": (), "reason": "window_law_reference"}
 
 
 def test_saved_warehouse_switchback_with_envelope_refuses_instead_of_t_interval(tmp_path):
