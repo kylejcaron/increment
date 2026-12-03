@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
+from fractions import Fraction
 from operator import index
-from typing import TYPE_CHECKING, Literal, SupportsIndex, overload
+from typing import TYPE_CHECKING, Any, Final, Literal, SupportsIndex, get_args, overload
 
 import narwhals as nw
 from narwhals.typing import IntoDataFrame
@@ -36,6 +37,7 @@ from increment.estimation.readout_types import (
 from increment.estimation.results import (
     Estimate,
     RejectionSide,
+    RelativeConfidenceSet,
     contrast_p_value,
     contrast_stat_sig,
 )
@@ -125,6 +127,53 @@ def _contrast_identity(
     return "switchback_unit_t_approximation", "unit_t_approximation", estimand
 
 
+# Percent lift is the additive point over the control level. Its reason names why the
+# ratio cannot be kept as an interval or a point.
+PERCENT_LIFT_UNAVAILABLE: Final = "estimation.contrast.percent_lift_unavailable"
+PercentLiftConstruction = Literal["ratio", "forecast_adjusted", "variance_envelope", "several_arms"]
+ContrastRelativeReason = Literal[
+    "unsupported_construction",
+    "control_level_unrecorded",
+    "not_recorded",
+    "unobserved_response",
+    "zero_standard_error",
+    "insufficient_replicates",
+    "numeric_range",
+    "zero_denominator",
+    "nonpositive_arm_mean",
+    "zero_variance",
+    "zero_relative_variance",
+    "joint_covariance_indefinite",
+    "joint_covariance_unrepresentable",
+    "relative_unrepresentable",
+]
+_PERCENT_LIFT_KEYS = frozenset(
+    {
+        "lift",
+        "mean_control",
+        "relative_confidence_set",
+        "relative_unavailable_reason",
+        "relative_error_code",
+        "relative_error_context",
+    }
+)
+_PERCENT_LIFT_NO_CONTROL = frozenset(
+    {"unsupported_construction", "control_level_unrecorded", "not_recorded", "unobserved_response"}
+)
+_PERCENT_LIFT_POINT = frozenset(
+    {
+        "zero_standard_error",
+        "insufficient_replicates",
+        "numeric_range",
+        "zero_variance",
+        "zero_relative_variance",
+        "joint_covariance_indefinite",
+        "joint_covariance_unrepresentable",
+    }
+)
+_PERCENT_LIFT_ARM = frozenset({"zero_denominator", "nonpositive_arm_mean", "zero_variance"})
+
+
 _REFUSALS = {
     "estimation.contrast.assignment_metadata": RefusalSpec(
         "estimation.contrast.assignment_metadata",
@@ -164,6 +213,12 @@ _REFUSALS = {
         "estimation.contrast.retained_window",
         InvalidRequestError,
         template="retained_steps={retained_steps} must equal observation_steps={observation_steps} minus carryover_order={carryover_order} and be positive",
+    ),
+    "estimation.contrast.percent_lift_state": RefusalSpec(
+        "estimation.contrast.percent_lift_state",
+        InvalidRequestError,
+        template="percent-lift fields of {metric} do not describe its additive contrast",
+        keys=frozenset({"relative_unavailable_reason"}),
     ),
 }
 
@@ -416,17 +471,47 @@ class ContrastResult(_FixedCountMetadata):
     failure_context: Mapping[str, object] | None = Field(
         default=None, exclude_if=lambda v: v is None
     )
+    #: Percent lift: the additive point over the control level, with its Fieller set or the
+    #: reason it is unavailable. Rows saved before these fields read as ``not_recorded``.
+    lift: Estimate | None = Field(default=None, exclude_if=lambda v: v is None)
+    mean_control: float | None = Field(
+        default=None, allow_inf_nan=False, exclude_if=lambda v: v is None
+    )
+    relative_confidence_set: RelativeConfidenceSet | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
+    relative_unavailable_reason: ContrastRelativeReason | None = Field(
+        default=None, exclude_if=lambda v: v in (None, "not_recorded")
+    )
+    relative_error_code: Literal["estimation.contrast.percent_lift_unavailable"] | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
+    relative_error_context: Mapping[str, object] | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _mark_unrecorded_percent_lift(cls, data: Any) -> Any:
+        if isinstance(data, Mapping) and _PERCENT_LIFT_KEYS.isdisjoint(data):
+            return {**data, "relative_unavailable_reason": "not_recorded"}
+        return data
 
     @model_validator(mode="after")
     def _freeze_scope_context(self):
-        for name in ("decision_scope_reason_context", "failure_context"):
+        for name in ("decision_scope_reason_context", "failure_context", "relative_error_context"):
             context = getattr(self, name)
             if context is not None:
                 canonical_json_bytes(thaw(context))
                 object.__setattr__(self, name, freeze(context))
         return self
 
-    @field_serializer("failure_context", "decision_scope_reason_context", when_used="json")
+    @field_serializer(
+        "failure_context",
+        "decision_scope_reason_context",
+        "relative_error_context",
+        when_used="json",
+    )
     def _dump_reason_context(self, value):
         return thaw(value)
 
@@ -606,8 +691,92 @@ class ContrastResult(_FixedCountMetadata):
             return estimate is not None
         return reason in ("numeric_range", "insufficient_replicates")
 
+    def _valid_percent_lift(self) -> bool:
+        """Whether the percent-lift fields describe this row's additive contrast."""
+        reason = self.relative_unavailable_reason
+        if reason is None:
+            return self._valid_kept_percent_set()
+        if self.relative_confidence_set is not None:
+            return False
+        if reason == "not_recorded":
+            if self.relative_error_code is not None or self.relative_error_context is not None:
+                return False
+        else:
+            context = self.relative_error_context
+            if self.relative_error_code != PERCENT_LIFT_UNAVAILABLE or context is None:
+                return False
+            if context.get("reason") != reason or context.get("metric") != self.metric:
+                return False
+            if reason in _PERCENT_LIFT_ARM and context.get("arm") != self.control_group:
+                return False
+            construction = context.get("construction")
+            if reason == "unsupported_construction" and construction not in get_args(
+                PercentLiftConstruction
+            ):
+                return False
+        return self._valid_percent_point(reason)
+
+    def _valid_kept_percent_set(self) -> bool:
+        relative = self.relative_confidence_set
+        estimate, lift, control = self.estimate, self.lift, self.mean_control
+        if relative is None or estimate is None or lift is None or control is None:
+            return False
+        if self.relative_error_code is not None or self.relative_error_context is not None:
+            return False
+        reference = relative.reference
+        return (
+            reference.kind == "t"
+            and reference.df == self.dof
+            and reference.a == estimate.value
+            and reference.c == control
+            and control > 0
+            and relative.alpha == self.alpha
+            and relative.alternative == self.alternative
+            and relative.geometry not in ("empty", "unavailable")
+            and lift == relative.estimate()
+        )
+
+    def _valid_percent_point(self, reason: ContrastRelativeReason) -> bool:
+        control, lift = self.mean_control, self.lift
+        if reason in _PERCENT_LIFT_NO_CONTROL:
+            if control is not None:
+                return False
+        elif control is None:
+            return False
+        elif reason == "zero_denominator":
+            if control != 0:
+                return False
+        elif reason == "nonpositive_arm_mean":
+            if control >= 0:
+                return False
+        elif control <= 0:
+            return False
+        if lift is None:
+            return True
+        if reason not in _PERCENT_LIFT_POINT or self.estimate is None or control is None:
+            return False
+        if (
+            lift.lb is not None
+            or lift.ub is not None
+            or lift.level is not None
+            or lift.alpha is not None
+            or lift.open_side is not None
+        ):
+            return False
+        try:
+            exact = float(Fraction(self.estimate.value) / Fraction(control))
+        except (OverflowError, ValueError):
+            return False
+        return lift.value == exact
+
     @model_validator(mode="after")
     def _consistent_design(self) -> ContrastResult:
+        if not self._valid_percent_lift():
+            refuse(
+                _REFUSALS["estimation.contrast.percent_lift_state"],
+                metric=self.metric,
+                relative_unavailable_reason=self.relative_unavailable_reason,
+            )
         _validate_retained_window(self.observation_steps, self.retained_steps, self.carryover_order)
         _validate_assignment_metadata(self.randomization_law, self.independence_grain)
         self._validate_exposure(self.randomization_law, self.probability_ct)
