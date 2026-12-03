@@ -4786,11 +4786,21 @@ _MAX_ON_OCCURRENCE_FACT = [
     }
 ]
 
+_SUM_ON_OCCURRENCE_FACT = [
+    {
+        "type": "mean",
+        "name": "orders",
+        "entity": "store_id",
+        "fact": "exposure",
+        "aggregation": "sum",
+    }
+]
+
 
 @pytest.mark.parametrize(
     "metrics",
-    [_COUNT_ON_VALUED_FACT, _MAX_ON_OCCURRENCE_FACT],
-    ids=("count_on_valued_fact", "max_on_occurrence_fact"),
+    [_COUNT_ON_VALUED_FACT, _MAX_ON_OCCURRENCE_FACT, _SUM_ON_OCCURRENCE_FACT],
+    ids=("count_on_valued_fact", "max_on_occurrence_fact", "sum_on_occurrence_fact"),
 )
 def test_calendar_admits_only_occurrence_counts(tmp_path, metrics):
     ibis = pytest.importorskip("ibis")
@@ -5035,6 +5045,7 @@ def _dense_events(
     drop: tuple[str, int, int, int] | None = None,
     values: dict[tuple[str, int, int, int], int] | None = None,
     counts: dict[tuple[str, int, int, int], int] | None = None,
+    silent: tuple[str, int, int] | None = None,
 ) -> list[tuple[str, datetime, int]]:
     """One event per retained step of every period; step 0 is washout and gets none.
 
@@ -5050,7 +5061,7 @@ def _dense_events(
             for period in range(periods):
                 for step in (1, 2):
                     key = (store, cycle, period, step)
-                    if key == drop:
+                    if key == drop or key[:3] == silent:
                         continue
                     index = 3 * periods * cycle + 3 * period + step
                     for k in range(counts.get(key, 1)):
@@ -5060,16 +5071,21 @@ def _dense_events(
 
 
 def _boundary_events(law: str = "independent_bernoulli_order") -> list[tuple[str, datetime]]:
-    """One event before the horizon, five inside, one at its end (excluded)."""
+    """Microsecond-precision events at the horizon edges and at the 3-hour period boundary.
+
+    One event before the horizon, five inside (the start, one microsecond before and at the
+    period boundary, 7.5 hours in, and one microsecond before the end), and one at the end.
+    """
     end = _horizon_end(law)
+    micro = timedelta(microseconds=1)
     return [
-        ("a", _START - timedelta(seconds=1)),
         ("a", _START),
-        ("a", _START + timedelta(minutes=59, seconds=59)),
-        ("b", _START + timedelta(hours=5, minutes=30)),
-        ("b", end - timedelta(hours=1)),
-        ("b", end - timedelta(seconds=1)),
-        ("a", end),
+        ("a", _START + timedelta(hours=3) - micro),
+        ("a", _START + timedelta(hours=3)),
+        ("b", _START + timedelta(hours=7, minutes=30)),
+        ("b", end - micro),
+        ("a", _START - micro),
+        ("b", end),
     ]
 
 
@@ -5279,7 +5295,10 @@ def test_calendar_placement_matches_frame_route(tmp_path, law, column_type):
         *_warehouse_setup(tmp_path, law=law, events=events, column_type=column_type)
     )
     frame = _readout(*_frame_setup(law=law, events=events, column_type=column_type))
-    assert warehouse["orders"].estimate.value == pytest.approx(frame["orders"].estimate.value)
+    warehouse_orders, frame_orders = warehouse["orders"], frame["orders"]
+    assert warehouse_orders.estimate.value == pytest.approx(frame_orders.estimate.value)
+    assert warehouse_orders.standard_error == pytest.approx(frame_orders.standard_error, rel=1e-12)
+    assert warehouse_orders.dof == frame_orders.dof
 
 
 def _warehouse_horizon(tmp_path, monkeypatch, events):
@@ -5342,7 +5361,17 @@ def test_missing_step_has_the_same_first_key_on_both_routes(tmp_path):
     )
 
 
-def test_unplaceable_warehouse_events_refuse_before_outcome_reads(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    ("events", "reason"),
+    [
+        (_dense_events() + [("a", None, 1)], "null_timestamp"),
+        ([("a", _START - timedelta(hours=1), 1)], "no_events_in_horizon"),
+    ],
+    ids=("null_timestamp", "no_events_in_horizon"),
+)
+def test_unplaceable_warehouse_events_refuse_before_outcome_reads(
+    tmp_path, monkeypatch, events, reason
+):
     from increment.query.switchback_source import SwitchbackWarehouseSource
 
     reads: list[int] = []
@@ -5353,7 +5382,6 @@ def test_unplaceable_warehouse_events_refuse_before_outcome_reads(tmp_path, monk
         return original(self, *args, **kwargs)
 
     monkeypatch.setattr(SwitchbackWarehouseSource, "contrast_stats_for_relations", count)
-    events = _dense_events() + [("a", None, 1)]
     warehouse = _error_of(
         lambda: _readout(
             *_warehouse_setup(tmp_path, law="independent_bernoulli_order", events=events)
@@ -5362,7 +5390,12 @@ def test_unplaceable_warehouse_events_refuse_before_outcome_reads(tmp_path, monk
     frame = _error_of(
         lambda: _readout(*_frame_setup(law="independent_bernoulli_order", events=events))
     )
-    assert warehouse.context["reason"] == frame.context["reason"] == "null_timestamp"
+    assert warehouse.code == frame.code
+    # Each route names its own timestamp column; every other refusal field must match.
+    warehouse_context = {k: v for k, v in warehouse.context.items() if k != "column"}
+    frame_context = {k: v for k, v in frame.context.items() if k != "column"}
+    assert warehouse_context == frame_context
+    assert warehouse.context["reason"] == reason
     assert reads == []
 
 
@@ -5449,7 +5482,9 @@ def test_all_events_outside_the_horizon_refuse_alike_on_both_routes(tmp_path):
             *_frame_setup(law="independent_bernoulli_order", events=events)
         )
     )
-    assert warehouse.context["reason"] == frame.context["reason"] == "no_events_in_horizon"
+    assert warehouse.code == frame.code
+    assert dict(warehouse.context) == dict(frame.context)
+    assert warehouse.context["reason"] == "no_events_in_horizon"
     for route in (warehouse, frame):
         assert route.context["events_before_start"] == 1
         assert route.context["events_after_end"] == 1
@@ -5458,7 +5493,7 @@ def test_all_events_outside_the_horizon_refuse_alike_on_both_routes(tmp_path):
 
 
 def test_conversion_and_count_on_one_column_match_across_routes(tmp_path):
-    events = _dense_events(values={("b", 1, 0, 2): 2})
+    events = _dense_events(values={("a", 0, 1, 2): 2}, silent=("b", 1, 0))
     metrics = ("orders", "ordered")
     warehouse = _readout(
         *_warehouse_setup(
@@ -5469,7 +5504,14 @@ def test_conversion_and_count_on_one_column_match_across_routes(tmp_path):
         *_frame_setup(law="independent_bernoulli_order", events=events, metrics=metrics)
     )
     for name in metrics:
+        assert warehouse[name].failure_code is None
+        assert frame[name].failure_code is None
         assert warehouse[name].estimate.value == pytest.approx(frame[name].estimate.value)
+        assert warehouse[name].standard_error == pytest.approx(
+            frame[name].standard_error, rel=1e-12
+        )
+        assert warehouse[name].dof == frame[name].dof
+    assert warehouse["ordered"].standard_error > 0
 
 
 def test_occurrence_count_matches_a_constant_frame_column(tmp_path):
@@ -5482,4 +5524,7 @@ def test_occurrence_count_matches_a_constant_frame_column(tmp_path):
     frame = _readout(
         *_frame_setup(law="independent_bernoulli_order", events=events, occurrence=True)
     )
-    assert warehouse["orders"].estimate.value == pytest.approx(frame["orders"].estimate.value)
+    warehouse_orders, frame_orders = warehouse["orders"], frame["orders"]
+    assert warehouse_orders.estimate.value == pytest.approx(frame_orders.estimate.value)
+    assert warehouse_orders.standard_error == pytest.approx(frame_orders.standard_error, rel=1e-12)
+    assert warehouse_orders.dof == frame_orders.dof

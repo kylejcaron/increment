@@ -1929,7 +1929,7 @@ def test_switchback_definitions_match_the_dataframe_oracle(postgres_con, tmp_pat
     assert warehouse_status.context == frame_status.context
 
 
-def test_switchback_calendar_matches_the_dataframe_oracle(postgres_con, tmp_path):
+def test_switchback_calendar_matches_the_dataframe_oracle(postgres_con, tmp_path, monkeypatch):
     """A calendar switchback on live PostgreSQL places TIMESTAMPTZ events into 24-hour steps
     anchored at 2026-03-07T08:00Z (local midnight in America/Los_Angeles) while the session
     runs in that zone. The 2026-03-08 clock change does not move step boundaries, the horizon
@@ -1947,7 +1947,9 @@ def test_switchback_calendar_matches_the_dataframe_oracle(postgres_con, tmp_path
         from_switchback_frame,
         run,
     )
+    from increment._frame_switchback_calendar import EventHorizon
     from increment.errors import IncrementWarning
+    from increment.query.switchback_source import SwitchbackWarehouseSource
     from increment.semantics.assignment import (
         IndependentBernoulliOrder,
         SwitchbackAssignment,
@@ -1984,6 +1986,10 @@ def test_switchback_calendar_matches_the_dataframe_oracle(postgres_con, tmp_path
         ("s2", end, 50),
         ("s2", end - dt.timedelta(seconds=1), 7),
     ]
+    # The clocks go forward on 2026-03-08 (02:00 PST to 03:00 PDT). 2026-03-09T07:30Z is 00:30
+    # PDT, 47.5 hours after the start in UTC; on local wall-clock time it is 48.5 hours after
+    # local midnight, so a placement that reads local wall-clock time puts it in step 2.
+    events.append(("s1", dt.datetime(2026, 3, 9, 7, 30, tzinfo=dt.UTC), 1000))
     schema = f"switchback_calendar_{uuid4().hex}"
     statements = (
         f'CREATE SCHEMA "{schema}"',
@@ -2093,6 +2099,15 @@ def test_switchback_calendar_matches_the_dataframe_oracle(postgres_con, tmp_path
             calendar=SwitchbackCalendar(start=start, step=day),
         ),
     )
+    horizons = []
+    original_horizon = SwitchbackWarehouseSource._check_horizon
+
+    def record_horizon(self, pinned):
+        horizon = original_horizon(self, pinned)
+        horizons.append(horizon)
+        return horizon
+
+    monkeypatch.setattr(SwitchbackWarehouseSource, "_check_horizon", record_horizon)
     try:
         for statement in statements:
             with postgres_con.raw_sql(statement):
@@ -2111,6 +2126,9 @@ def test_switchback_calendar_matches_the_dataframe_oracle(postgres_con, tmp_path
         postgres_con.raw_sql("SET TIME ZONE 'UTC'")
         with postgres_con.raw_sql(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'):
             pass
+    # Eleven events are inside the horizon: eight dense ones, the start, the final second, and
+    # the clock-change event. One is before it and one is at its end.
+    assert horizons[-1] == EventHorizon(before_start=1, inside=11, after_end=1)
     actual, expected = warehouse_cells["purchase"].summary, frame_cells["purchase"].summary
     assert actual is not None and expected is not None
     for field in ("point", "lower", "upper"):
