@@ -163,11 +163,16 @@ def test_fixed_count_contrast_matches_shipped_route(schedule, shared, alternativ
 @pytest.mark.integration
 @pytest.mark.parametrize("alternative", ["two-sided", "greater", "less"])
 @pytest.mark.parametrize("shared", [False, True])
-def test_one_position_per_arm_matches_shipped_route_on_frame(shared, alternative):
-    counts = SCHEDULES["K6_A2_B2_C2"]
-    labels, totals = _one_seed(counts=counts, units=4, cycles=14, shared=shared, seed=11)
-    ours = arm_contrast(labels, totals, "B", "A", shared=shared, alternative=alternative)
-    row = _from_switchback_frame_on_positions(labels, totals, "B", "A", alternative, shared=shared)
+@pytest.mark.parametrize(
+    ("schedule", "arm"),
+    [("K6_A2_B2_C2", "B"), ("K6_A2_B2_C2", "C"), ("K4_A2_B1_C1", "B"), ("K4_A2_B1_C1", "C")],
+)
+def test_fixed_count_contrast_matches_shipped_frame_route(schedule, arm, shared, alternative):
+    labels, totals = _one_seed(
+        counts=SCHEDULES[schedule], units=4, cycles=14, shared=shared, seed=11
+    )
+    ours = arm_contrast(labels, totals, arm, "A", shared=shared, alternative=alternative)
+    row = _from_switchback_frame_on_positions(labels, totals, arm, "A", alternative, shared=shared)
     assert float(row.estimate.value) == pytest.approx(ours.point[0], rel=REL)
     assert float(row.standard_error) == pytest.approx(ours.se[0], rel=REL)
     assert float(row.dof) == pytest.approx(ours.dof[0], rel=REL)
