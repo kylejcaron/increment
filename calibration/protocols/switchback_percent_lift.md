@@ -39,8 +39,7 @@ For each replicate, with `n` units (or blocks) and `dof = n−1`:
   `joint_covariance_unrepresentable`, `joint_covariance_indefinite`,
   `zero_relative_variance`, `relative_unrepresentable` (finite-set failure). Empty string otherwise.
 - Published bounds only where the reason is empty and `c > 0` with `A = c² − q²var_c > 0`.
-- A cell is judged when it is eligible (fixed or paired order randomization, and continuous or base ≥ 0.3)
-  and the bounded share is at least 0.05.
+- A cell is judged when it is eligible: order probability 0.5 or a fixed-count schedule, and a continuous outcome or a conversion with base rate at least 0.3; and at least 5% of its admitted draws are bounded. Cells at order probability 0.8 and conversions with base rate 0.05 are measured and published, not judged.
 - A cell passes when judged, relative coverage among published bounds ≥ 0.93, and the additive
   and relative tests never disagree on the same replicate (disagreement = 0).
 
