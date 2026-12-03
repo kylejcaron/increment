@@ -10432,15 +10432,8 @@ def _custom_comparisons_whole_window_case() -> ParityCase:  # noqa: PLR0915
                 {"value": metric_name}
             )
             if shape == "panel":
-                first = frame.with_columns(
-                    (nw.col(metric_name) / 2).alias(metric_name),
-                    nw.lit(dt.date(2025, 2, 14)).alias("date"),
-                )
-                second = frame.with_columns(
-                    (nw.col(metric_name) / 2).alias(metric_name),
-                    nw.lit(dt.date(2025, 2, 15)).alias("date"),
-                )
-                frame = nw.concat([first, second], how="vertical")
+                # One row per unit: the case's frozen consumer inputs record this panel shape.
+                frame = frame.with_columns(nw.lit(dt.date(2025, 2, 14)).alias("date"))
         finally:
             _close_parity_binding(_track_connection(_track_cleanup(native, cleanup), con))
         metrics = [
