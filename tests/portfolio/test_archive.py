@@ -958,6 +958,13 @@ def test_excluded_experiments_leave_the_set_and_are_named_in_its_inclusion_rule(
         "inclusion_rule",
     )
 
+    # Generated exclusion text is not a reason for leaving out a later registration.
+    generated_only = _replication_set(archive, inclusion_rule=None)
+    _register(archive, "central")
+    with pytest.raises(CodedError) as excinfo:
+        archive.records(ParquetResultsStore(tmp_path / "runs"), generated_only)
+    assert _code(excinfo) == "portfolio.archive.replication_set_mismatch"
+
 
 def test_exclusion_is_saved_in_utc_and_survives_correcting_the_registration(tmp_path):
     path = tmp_path / "archive.json"

@@ -655,10 +655,6 @@ class ExperimentArchive:
                     name=experiment_id,
                     action="leave it out of experiments=; the set records its exclusion",
                 )
-        owned = sorted(
-            (item for item in self._entries.items() if item[1].program == program),
-            key=lambda item: item[0],
-        )
         if self._leaves_out_registered(program, {eid for eid, _ in entries}) and (
             inclusion_rule is None
         ):
@@ -668,11 +664,7 @@ class ExperimentArchive:
                 model="ExperimentArchive.replication_set",
                 field="inclusion_rule",
             )
-        exclusions = "; ".join(
-            _exclusion_text(experiment_id, entry)
-            for experiment_id, entry in owned
-            if entry.excluded is not None
-        )
+        exclusions = self._exclusions(program)
         if exclusions:
             stated = "" if inclusion_rule is None else f"{inclusion_rule}; "
             inclusion_rule = stated + exclusions
@@ -724,7 +716,7 @@ class ExperimentArchive:
         members_ids = {member.experiment_id for member in members}
         if (
             self._leaves_out_registered(program, members_ids)
-            and replications.inclusion_rule is None
+            and self._stated_rule(program, replications.inclusion_rule) is None
         ):
             refuse(
                 _SET_MISMATCH,
@@ -741,6 +733,28 @@ class ExperimentArchive:
                 reason = f"member {member.experiment_id!r} differs from its registration"
                 refuse(_SET_MISMATCH, reason=reason)
         return tuple(self._record(store, member, replications.scale) for member in members)
+
+    def _exclusions(self, program: str) -> str:
+        """The text each set of ``program`` appends for its excluded experiments."""
+        return "; ".join(
+            _exclusion_text(experiment_id, entry)
+            for experiment_id, entry in sorted(self._entries.items())
+            if entry.program == program and entry.excluded is not None
+        )
+
+    def _stated_rule(self, program: str, inclusion_rule: str | None) -> str | None:
+        """The part of ``inclusion_rule`` the analyst wrote, without the generated exclusions."""
+        generated = self._exclusions(program)
+        if not generated or inclusion_rule is None:
+            return inclusion_rule
+        if inclusion_rule == generated:
+            return None
+        suffix = f"; {generated}"
+        return (
+            inclusion_rule.removesuffix(suffix)
+            if inclusion_rule.endswith(suffix)
+            else inclusion_rule
+        )
 
     def corpus(
         self,
