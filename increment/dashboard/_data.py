@@ -323,6 +323,9 @@ class DashboardSnapshot:
     breakouts: tuple[tuple[str | None, str], ...]
     estimates: tuple[LiftEstimate, ...]
     readout_rows: tuple[Mapping[str, ReadoutValue], ...]
+    display_readout_rows: tuple[Mapping[str, ReadoutValue], ...] = field(
+        init=False, repr=False, compare=False
+    )
     allocation: SRMResult | None
     allocation_refusal: tuple[str, str] | None
     allocation_history: tuple[Mapping[str, RowValue], ...]
@@ -362,6 +365,11 @@ class DashboardSnapshot:
         object.__setattr__(
             self,
             "readout_rows",
+            tuple(_freeze(row) for row in self.readout_rows),
+        )
+        object.__setattr__(
+            self,
+            "display_readout_rows",
             tuple(_freeze(_dashboard_row(row)) for row in self.readout_rows),
         )
         object.__setattr__(self, "group_data", tuple(self.group_data))
@@ -1136,7 +1144,7 @@ def _dashboard_row(row: Mapping[str, Any]) -> Mapping[str, Any]:
         "lower": row.get("abs_lb"),
         "higher": row.get("abs_ub"),
         "level": None if alpha is None else 1.0 - float(alpha),
-        "open_side": None,
+        "open_side": row.get("abs_open_side"),
     }
 
 
@@ -1292,7 +1300,7 @@ def decision_rows(
 ) -> tuple[Mapping[str, Any], ...]:
     """Decision rows for one population; triggered is the default when captured."""
     selected = population or _default_population(snapshot)
-    rows = snapshot.readout_rows
+    rows = snapshot.display_readout_rows
     if selected != _default_population(snapshot):
         rows = enriched_rows(
             snapshot.population_collections.get(

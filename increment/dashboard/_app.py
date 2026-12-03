@@ -837,7 +837,7 @@ def _meta(snapshot: DashboardSnapshot) -> str:
     if allocation is not None:
         units = sum(allocation.observed.values())
         parts.append(f"{count_text(units)} {population} {allocation_grain_label(allocation)}")
-    kinds = sorted({str(row.get("inference", "fixed")) for row in snapshot.readout_rows})
+    kinds = sorted({str(row.get("inference", "fixed")) for row in snapshot.display_readout_rows})
     parts.append(", ".join(inference_word(kind) for kind in kinds) or "fixed-horizon")
     if snapshot.config.source_label:
         parts.append(snapshot.config.source_label)
@@ -994,7 +994,7 @@ def report_explanation(
     snapshot: DashboardSnapshot, *, catalog: ReferenceCatalog | None = None
 ) -> dict[str, str]:
     """Keep material qualifications visible and routine specifications in reference."""
-    rows: tuple[Mapping[str, Any], ...] = snapshot.readout_rows
+    rows: tuple[Mapping[str, Any], ...] = snapshot.display_readout_rows
     methods: list[str] = []
     limitations: list[str] = []
     several_arms = len({row.get("group_id") for row in rows}) > 1

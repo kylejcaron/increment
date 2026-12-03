@@ -1110,7 +1110,9 @@ def _primary_card(snapshot: DashboardSnapshot) -> str:
     row_estimate = next(
         (
             estimate
-            for estimate, readout in zip(snapshot.estimates, snapshot.readout_rows, strict=True)
+            for estimate, readout in zip(
+                snapshot.estimates, snapshot.display_readout_rows, strict=True
+            )
             if readout is row
         ),
         None,
@@ -1939,7 +1941,7 @@ def results_table(
     rows = _cautioned_rows(
         (
             {**row, "coverage_alpha": retained_coverage_alpha_for_row(snapshot, row)}
-            for row in snapshot.readout_rows
+            for row in snapshot.display_readout_rows
         ),
         _snapshot_cautions(snapshot),
         compact=catalog is not None,
@@ -1984,7 +1986,7 @@ def results_table(
         )
         + _caveats_list(_result_table_caveats(rows))
         + _selection_qualification_notes(
-            snapshot.readout_rows,
+            snapshot.display_readout_rows,
             name=lambda row: f"{row.get('metric')} · {row.get('group_id')}",
         )
     )
@@ -2226,7 +2228,7 @@ def _overview_issues(snapshot: DashboardSnapshot, breakout: tuple[str | None, st
 def results_notes(snapshot: DashboardSnapshot) -> str:
     """Interval reading guide and the declared inference per role."""
     return _geometry_disclosure(
-        snapshot, snapshot.readout_rows, label=INTERVALS_DISCLOSURE
+        snapshot, snapshot.display_readout_rows, label=INTERVALS_DISCLOSURE
     ) + _disclosure(
         "Methods & assumptions",
         '<div class="inc-dashboard-evidence-stack">'
@@ -2307,10 +2309,10 @@ def results_warnings(snapshot: DashboardSnapshot) -> str:
 
 def _role_disclosures(snapshot: DashboardSnapshot) -> list[str]:
     rows_by_role: dict[str, list[Mapping[str, Any]]] = {}
-    for row in snapshot.readout_rows:
+    for row in snapshot.display_readout_rows:
         enriched = {**row, "coverage_alpha": retained_coverage_alpha_for_row(snapshot, row)}
         rows_by_role.setdefault(str(row.get("role") or "unassigned"), []).append(enriched)
-    all_rows = snapshot.readout_rows
+    all_rows = snapshot.display_readout_rows
     several_arms = len({row.get("group_id") for row in all_rows}) > 1
     several_methods = len({(row.get("method"), row.get("method_role")) for row in all_rows}) > 1
     items = []
@@ -2914,7 +2916,9 @@ def _metric_caveat_entries(
 ) -> list[tuple[str, str]]:
     entries: list[tuple[str, str]] = []
     caveat_rows = [
-        candidate for candidate in snapshot.readout_rows if candidate.get("metric") == model.name
+        candidate
+        for candidate in snapshot.display_readout_rows
+        if candidate.get("metric") == model.name
     ]
     source_rows = caveat_rows or [row]
     caveat_rows = _cautioned_rows(source_rows, _snapshot_cautions(snapshot, overview=True))
@@ -3029,9 +3033,9 @@ def render_explore(
             completed_windows_only=completed_windows_only,
         )
     rows = (
-        snapshot.readout_rows
+        snapshot.display_readout_rows
         if metric is None
-        else tuple(row for row in snapshot.readout_rows if row.get("metric") == metric)
+        else tuple(row for row in snapshot.display_readout_rows if row.get("metric") == metric)
     )
     headline = _geometry_disclosure(snapshot, rows, label=f"{INTERVALS_DISCLOSURE} (headline)")
     body = headline + body

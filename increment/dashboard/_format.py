@@ -146,13 +146,13 @@ def tail_word(row: Mapping[str, Any]) -> str:
 
 def population_label(snapshot: DashboardSnapshot) -> str:
     populations = sorted(
-        {str(row.get("analysis_population", "assigned")) for row in snapshot.readout_rows}
+        {str(row.get("analysis_population", "assigned")) for row in snapshot.display_readout_rows}
     )
     return esc(", ".join(f"{name} population" for name in populations) or "assigned population")
 
 
 def inference_label(snapshot: DashboardSnapshot) -> str:
-    kinds = sorted({str(row.get("inference", "fixed")) for row in snapshot.readout_rows})
+    kinds = sorted({str(row.get("inference", "fixed")) for row in snapshot.display_readout_rows})
     return esc(", ".join(inference_word(kind) for kind in kinds) or "fixed-horizon")
 
 
@@ -251,7 +251,9 @@ def retained_coverage_alpha_for_row(
     estimate = next(
         (
             estimate
-            for estimate, readout in zip(snapshot.estimates, snapshot.readout_rows, strict=True)
+            for estimate, readout in zip(
+                snapshot.estimates, snapshot.display_readout_rows, strict=True
+            )
             if readout is row
         ),
         None,
@@ -493,8 +495,6 @@ def _result_caveats(rows: Iterable[Mapping[str, Any]], *, omit_table_footnotes: 
         elif not is_missing(row.get("binomial_set")):
             continue
         elif is_missing(row.get("lift")):
-            if is_switchback_contrast_row(row) and not is_missing(row.get("abs_diff")):
-                continue  # The additive effect decides; a missing percent point is not a gap.
             caveats.append(f"<strong>{metric}</strong>: {missing_html('no estimate available')}")
         elif interval_endpoints(row) is None:
             caveats.append(f"<strong>{metric}</strong>: no interval available for this estimate.")

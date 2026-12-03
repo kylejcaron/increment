@@ -75,7 +75,10 @@ instructions for the current API.
   zero denominator) keep `lift` empty and show the additive effect. Saved
   switchback results from before this change read with
   `relative_unavailable_reason="not_recorded"`. This is a pre-1.0 column change
-  with no deprecation period.
+  with no deprecation period. Readout rows also carry `coverage_alpha`, the noncoverage
+  budget of the displayed interval (2α for a one-sided bounded percent set). Contrast
+  result frames gain `lift`, `lift_lb`, `lift_ub`, `mean_control` and
+  `relative_unavailable_reason`.
 
 ## Earlier release notes
 
