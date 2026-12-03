@@ -1235,6 +1235,7 @@ def test_exclude_and_add_run_refusals_leave_the_archive_unchanged(saved):
 @pytest.mark.integration
 def test_excluding_a_seen_result_refuses_an_outcome_independent_set_or_corpus(saved):
     archive = _with_runs(saved)
+    before = _replication_set(archive, experiments=MARKETS[1:], inclusion_rule="launched")
     archive.remove_run("east", at=LATER, note="window misconfigured")
     archive.exclude("east", reason="window misconfigured; not rerun", at=LATER)
     selected = archive.corpus(saved.store, "checkout-v1", selection="outcome_selected")
@@ -1252,6 +1253,7 @@ def test_excluding_a_seen_result_refuses_an_outcome_independent_set_or_corpus(sa
         lambda: _replication_set(archive, inclusion_rule=None),
         lambda: _replication_set(archive, experiments=MARKETS[1:3], inclusion_rule="launched"),
         lambda: _corpus(archive, saved.store),
+        lambda: archive.records(saved.store, before),
     ):
         with pytest.raises(InvalidRequestError) as excinfo:
             claim()

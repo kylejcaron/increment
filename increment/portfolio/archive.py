@@ -713,6 +713,8 @@ class ExperimentArchive:
         program = programs.pop()
         if replications.target_settings != self._programs[program].population:
             refuse(_SET_MISMATCH, reason="its target settings are not the program's population")
+        if replications.selection == "outcome_independent":
+            self._refuse_seen_exclusions(program)
         _, entries = self._select(program, [member.experiment_id for member in members])
         for experiment_id, entry in entries:
             if entry.excluded is not None:
