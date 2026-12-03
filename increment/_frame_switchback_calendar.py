@@ -13,6 +13,7 @@ import narwhals as nw
 from increment._switchback_refusals import (
     SWITCHBACK_COLUMNS,
     SWITCHBACK_METRIC,
+    SWITCHBACK_MISSINGNESS,
     SWITCHBACK_NUMERIC,
     SWITCHBACK_SCHEDULE,
     refuse_switchback_calendar,
@@ -408,6 +409,14 @@ def _refuse_mixed_labels(
             )
 
 
+def _has_missing_label(frame: nw.DataFrame[Any], group: str) -> bool:
+    """Whether ``group`` holds a null, or a NaN in a float column."""
+    missing = nw.col(group).is_null()
+    if frame.schema[group] in (nw.Float32, nw.Float64):
+        missing = missing | nw.col(group).is_nan()
+    return bool(frame.select(missing.any()).item())
+
+
 def combine_step_events(
     frame: nw.DataFrame[Any],
     *,
@@ -420,7 +429,15 @@ def combine_step_events(
     A column read by a mean or ratio is summed over the step's events. A column
     read only by conversions records whether any event occurred. A column read by
     both keeps its sum, and its Boolean copy is named ``__any_<column>``.
+    A null or NaN label in ``group`` refuses before any step is combined.
     """
+    if group is not None and _has_missing_label(frame, group):
+        refuse(
+            SWITCHBACK_MISSINGNESS,
+            message=f"switchback group column {group!r} contains null/NaN values",
+            column=group,
+            reason="null_group",
+        )
     sum_metric: dict[str, str] = {}
     conversion_metric: dict[str, str] = {}
     for spec in specs:
