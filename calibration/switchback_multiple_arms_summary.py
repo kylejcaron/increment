@@ -30,6 +30,7 @@ from calibration.switchback_multiple_arms import (
 )
 
 ARMS = ("B", "C")
+SHARED_BLOCK_UNIT_CAP = 40
 Group = tuple[str, str, str, str]
 COUNT_ORDER = (
     "counts[i][j] is [k_B, k_C, k_familywise] for LEVEL_KEYS[j] of record i: the counted "
@@ -271,7 +272,8 @@ def admission_markdown(result: Admission, anchors: Mapping[Group, bool]) -> str:
         "",
         "Each group is (schedule, grain, alternative, level key). The frontier is the set "
         "of minimal admitted (units, cycles) cells. `Unbounded` is whether the group's "
-        "anchor cell (60 units, 112 cycles) passed.",
+        "anchor cell (60 units, 112 cycles) passed. A shared_block group whose anchor passed "
+        "reads `yes, units ≤ 40`: its units stop at the Milestone 2 cap.",
         "",
         "| Schedule | Grain | Alternative | Level key | Frontier (units, cycles) | Unbounded |",
         "|---|---|---|---|---|---|",
@@ -279,7 +281,12 @@ def admission_markdown(result: Admission, anchors: Mapping[Group, bool]) -> str:
     for group, sizes in result.frontier.items():
         schedule, grain, alternative, key = group
         shown = "; ".join(f"({u}, {c})" for u, c in sizes)
-        unbounded = "yes" if anchors[group] else "no"
+        if not anchors[group]:
+            unbounded = "no"
+        elif grain == "shared_block":
+            unbounded = f"yes, units ≤ {SHARED_BLOCK_UNIT_CAP}"
+        else:
+            unbounded = "yes"
         lines.append(f"| {schedule} | {grain} | {alternative} | {key} | {shown} | {unbounded} |")
     lines += [
         "",

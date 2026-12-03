@@ -4,7 +4,7 @@ Generated from `switchback_multiple_arms.summary.json` by `calibration/switchbac
 
 ## Admitted frontier (216 groups)
 
-Each group is (schedule, grain, alternative, level key). The frontier is the set of minimal admitted (units, cycles) cells. `Unbounded` is whether the group's anchor cell (60 units, 112 cycles) passed.
+Each group is (schedule, grain, alternative, level key). The frontier is the set of minimal admitted (units, cycles) cells. `Unbounded` is whether the group's anchor cell (60 units, 112 cycles) passed. A shared_block group whose anchor passed reads `yes, units ≤ 40`: its units stop at the Milestone 2 cap.
 
 | Schedule | Grain | Alternative | Level key | Frontier (units, cycles) | Unbounded |
 |---|---|---|---|---|---|
@@ -44,42 +44,42 @@ Each group is (schedule, grain, alternative, level key). The frontier is the set
 | K6_A2_B2_C2 | unit_cycle | less | 0.10/2 | (40, 14) | yes |
 | K6_A2_B2_C2 | unit_cycle | less | 0.10/4 | (40, 14) | yes |
 | K6_A2_B2_C2 | unit_cycle | less | 0.10/6 | (4, 14) | yes |
-| K6_A2_B2_C2 | shared_block | two-sided | 0.01 | (4, 14) | yes |
-| K6_A2_B2_C2 | shared_block | two-sided | 0.01/2 | (4, 14) | yes |
-| K6_A2_B2_C2 | shared_block | two-sided | 0.01/4 | (4, 56); (40, 14) | yes |
-| K6_A2_B2_C2 | shared_block | two-sided | 0.01/6 | (4, 14) | yes |
-| K6_A2_B2_C2 | shared_block | two-sided | 0.05 | (4, 28); (10, 14) | yes |
-| K6_A2_B2_C2 | shared_block | two-sided | 0.05/2 | (4, 28); (10, 14) | yes |
-| K6_A2_B2_C2 | shared_block | two-sided | 0.05/4 | (4, 14) | yes |
-| K6_A2_B2_C2 | shared_block | two-sided | 0.05/6 | (4, 14) | yes |
-| K6_A2_B2_C2 | shared_block | two-sided | 0.10 | (4, 14) | yes |
-| K6_A2_B2_C2 | shared_block | two-sided | 0.10/2 | (4, 28); (10, 14) | yes |
-| K6_A2_B2_C2 | shared_block | two-sided | 0.10/4 | (4, 28); (10, 14) | yes |
-| K6_A2_B2_C2 | shared_block | two-sided | 0.10/6 | (4, 14) | yes |
-| K6_A2_B2_C2 | shared_block | greater | 0.01 | (4, 14) | yes |
-| K6_A2_B2_C2 | shared_block | greater | 0.01/2 | (4, 14) | yes |
-| K6_A2_B2_C2 | shared_block | greater | 0.01/4 | (4, 56) | yes |
-| K6_A2_B2_C2 | shared_block | greater | 0.01/6 | (4, 14) | yes |
-| K6_A2_B2_C2 | shared_block | greater | 0.05 | (4, 56); (10, 14) | yes |
-| K6_A2_B2_C2 | shared_block | greater | 0.05/2 | (4, 14) | yes |
-| K6_A2_B2_C2 | shared_block | greater | 0.05/4 | (4, 14) | yes |
-| K6_A2_B2_C2 | shared_block | greater | 0.05/6 | (4, 14) | yes |
-| K6_A2_B2_C2 | shared_block | greater | 0.10 | (4, 56); (10, 28) | yes |
-| K6_A2_B2_C2 | shared_block | greater | 0.10/2 | (4, 56); (10, 14) | yes |
-| K6_A2_B2_C2 | shared_block | greater | 0.10/4 | (4, 14) | yes |
-| K6_A2_B2_C2 | shared_block | greater | 0.10/6 | (4, 14) | yes |
+| K6_A2_B2_C2 | shared_block | two-sided | 0.01 | (4, 14) | yes, units ≤ 40 |
+| K6_A2_B2_C2 | shared_block | two-sided | 0.01/2 | (4, 14) | yes, units ≤ 40 |
+| K6_A2_B2_C2 | shared_block | two-sided | 0.01/4 | (4, 56); (40, 14) | yes, units ≤ 40 |
+| K6_A2_B2_C2 | shared_block | two-sided | 0.01/6 | (4, 14) | yes, units ≤ 40 |
+| K6_A2_B2_C2 | shared_block | two-sided | 0.05 | (4, 28); (10, 14) | yes, units ≤ 40 |
+| K6_A2_B2_C2 | shared_block | two-sided | 0.05/2 | (4, 28); (10, 14) | yes, units ≤ 40 |
+| K6_A2_B2_C2 | shared_block | two-sided | 0.05/4 | (4, 14) | yes, units ≤ 40 |
+| K6_A2_B2_C2 | shared_block | two-sided | 0.05/6 | (4, 14) | yes, units ≤ 40 |
+| K6_A2_B2_C2 | shared_block | two-sided | 0.10 | (4, 14) | yes, units ≤ 40 |
+| K6_A2_B2_C2 | shared_block | two-sided | 0.10/2 | (4, 28); (10, 14) | yes, units ≤ 40 |
+| K6_A2_B2_C2 | shared_block | two-sided | 0.10/4 | (4, 28); (10, 14) | yes, units ≤ 40 |
+| K6_A2_B2_C2 | shared_block | two-sided | 0.10/6 | (4, 14) | yes, units ≤ 40 |
+| K6_A2_B2_C2 | shared_block | greater | 0.01 | (4, 14) | yes, units ≤ 40 |
+| K6_A2_B2_C2 | shared_block | greater | 0.01/2 | (4, 14) | yes, units ≤ 40 |
+| K6_A2_B2_C2 | shared_block | greater | 0.01/4 | (4, 56) | yes, units ≤ 40 |
+| K6_A2_B2_C2 | shared_block | greater | 0.01/6 | (4, 14) | yes, units ≤ 40 |
+| K6_A2_B2_C2 | shared_block | greater | 0.05 | (4, 56); (10, 14) | yes, units ≤ 40 |
+| K6_A2_B2_C2 | shared_block | greater | 0.05/2 | (4, 14) | yes, units ≤ 40 |
+| K6_A2_B2_C2 | shared_block | greater | 0.05/4 | (4, 14) | yes, units ≤ 40 |
+| K6_A2_B2_C2 | shared_block | greater | 0.05/6 | (4, 14) | yes, units ≤ 40 |
+| K6_A2_B2_C2 | shared_block | greater | 0.10 | (4, 56); (10, 28) | yes, units ≤ 40 |
+| K6_A2_B2_C2 | shared_block | greater | 0.10/2 | (4, 56); (10, 14) | yes, units ≤ 40 |
+| K6_A2_B2_C2 | shared_block | greater | 0.10/4 | (4, 14) | yes, units ≤ 40 |
+| K6_A2_B2_C2 | shared_block | greater | 0.10/6 | (4, 14) | yes, units ≤ 40 |
 | K6_A2_B2_C2 | shared_block | less | 0.01 | (4, 14) | no |
-| K6_A2_B2_C2 | shared_block | less | 0.01/2 | (4, 14) | yes |
-| K6_A2_B2_C2 | shared_block | less | 0.01/4 | (4, 14) | yes |
-| K6_A2_B2_C2 | shared_block | less | 0.01/6 | (4, 14) | yes |
-| K6_A2_B2_C2 | shared_block | less | 0.05 | (4, 14) | yes |
-| K6_A2_B2_C2 | shared_block | less | 0.05/2 | (10, 14) | yes |
-| K6_A2_B2_C2 | shared_block | less | 0.05/4 | (4, 14) | yes |
+| K6_A2_B2_C2 | shared_block | less | 0.01/2 | (4, 14) | yes, units ≤ 40 |
+| K6_A2_B2_C2 | shared_block | less | 0.01/4 | (4, 14) | yes, units ≤ 40 |
+| K6_A2_B2_C2 | shared_block | less | 0.01/6 | (4, 14) | yes, units ≤ 40 |
+| K6_A2_B2_C2 | shared_block | less | 0.05 | (4, 14) | yes, units ≤ 40 |
+| K6_A2_B2_C2 | shared_block | less | 0.05/2 | (10, 14) | yes, units ≤ 40 |
+| K6_A2_B2_C2 | shared_block | less | 0.05/4 | (4, 14) | yes, units ≤ 40 |
 | K6_A2_B2_C2 | shared_block | less | 0.05/6 | (4, 14) | no |
-| K6_A2_B2_C2 | shared_block | less | 0.10 | (4, 14) | yes |
-| K6_A2_B2_C2 | shared_block | less | 0.10/2 | (4, 14) | yes |
-| K6_A2_B2_C2 | shared_block | less | 0.10/4 | (10, 14) | yes |
-| K6_A2_B2_C2 | shared_block | less | 0.10/6 | (10, 14) | yes |
+| K6_A2_B2_C2 | shared_block | less | 0.10 | (4, 14) | yes, units ≤ 40 |
+| K6_A2_B2_C2 | shared_block | less | 0.10/2 | (4, 14) | yes, units ≤ 40 |
+| K6_A2_B2_C2 | shared_block | less | 0.10/4 | (10, 14) | yes, units ≤ 40 |
+| K6_A2_B2_C2 | shared_block | less | 0.10/6 | (10, 14) | yes, units ≤ 40 |
 | K4_A2_B1_C1 | unit_cycle | two-sided | 0.01 | (4, 14) | yes |
 | K4_A2_B1_C1 | unit_cycle | two-sided | 0.01/2 | (4, 56); (40, 14) | yes |
 | K4_A2_B1_C1 | unit_cycle | two-sided | 0.01/4 | (10, 56); (40, 14) | yes |
@@ -116,42 +116,42 @@ Each group is (schedule, grain, alternative, level key). The frontier is the set
 | K4_A2_B1_C1 | unit_cycle | less | 0.10/2 | (4, 28); (40, 14) | yes |
 | K4_A2_B1_C1 | unit_cycle | less | 0.10/4 | (4, 14) | no |
 | K4_A2_B1_C1 | unit_cycle | less | 0.10/6 | (4, 14) | yes |
-| K4_A2_B1_C1 | shared_block | two-sided | 0.01 | (4, 56) | yes |
-| K4_A2_B1_C1 | shared_block | two-sided | 0.01/2 | (4, 56) | yes |
-| K4_A2_B1_C1 | shared_block | two-sided | 0.01/4 | (4, 56) | yes |
-| K4_A2_B1_C1 | shared_block | two-sided | 0.01/6 | (4, 56) | yes |
-| K4_A2_B1_C1 | shared_block | two-sided | 0.05 | (4, 56) | yes |
-| K4_A2_B1_C1 | shared_block | two-sided | 0.05/2 | (4, 56) | yes |
-| K4_A2_B1_C1 | shared_block | two-sided | 0.05/4 | (4, 56) | yes |
-| K4_A2_B1_C1 | shared_block | two-sided | 0.05/6 | (40, 56) | yes |
-| K4_A2_B1_C1 | shared_block | two-sided | 0.10 | (4, 56) | yes |
-| K4_A2_B1_C1 | shared_block | two-sided | 0.10/2 | (4, 56) | yes |
-| K4_A2_B1_C1 | shared_block | two-sided | 0.10/4 | (4, 56) | yes |
-| K4_A2_B1_C1 | shared_block | two-sided | 0.10/6 | (4, 56) | yes |
-| K4_A2_B1_C1 | shared_block | greater | 0.01 | (4, 14) | yes |
-| K4_A2_B1_C1 | shared_block | greater | 0.01/2 | (4, 14) | yes |
-| K4_A2_B1_C1 | shared_block | greater | 0.01/4 | (4, 14) | yes |
-| K4_A2_B1_C1 | shared_block | greater | 0.01/6 | (4, 14) | yes |
-| K4_A2_B1_C1 | shared_block | greater | 0.05 | (4, 14) | yes |
-| K4_A2_B1_C1 | shared_block | greater | 0.05/2 | (4, 14) | yes |
-| K4_A2_B1_C1 | shared_block | greater | 0.05/4 | (4, 14) | yes |
-| K4_A2_B1_C1 | shared_block | greater | 0.05/6 | (4, 14) | yes |
+| K4_A2_B1_C1 | shared_block | two-sided | 0.01 | (4, 56) | yes, units ≤ 40 |
+| K4_A2_B1_C1 | shared_block | two-sided | 0.01/2 | (4, 56) | yes, units ≤ 40 |
+| K4_A2_B1_C1 | shared_block | two-sided | 0.01/4 | (4, 56) | yes, units ≤ 40 |
+| K4_A2_B1_C1 | shared_block | two-sided | 0.01/6 | (4, 56) | yes, units ≤ 40 |
+| K4_A2_B1_C1 | shared_block | two-sided | 0.05 | (4, 56) | yes, units ≤ 40 |
+| K4_A2_B1_C1 | shared_block | two-sided | 0.05/2 | (4, 56) | yes, units ≤ 40 |
+| K4_A2_B1_C1 | shared_block | two-sided | 0.05/4 | (4, 56) | yes, units ≤ 40 |
+| K4_A2_B1_C1 | shared_block | two-sided | 0.05/6 | (40, 56) | yes, units ≤ 40 |
+| K4_A2_B1_C1 | shared_block | two-sided | 0.10 | (4, 56) | yes, units ≤ 40 |
+| K4_A2_B1_C1 | shared_block | two-sided | 0.10/2 | (4, 56) | yes, units ≤ 40 |
+| K4_A2_B1_C1 | shared_block | two-sided | 0.10/4 | (4, 56) | yes, units ≤ 40 |
+| K4_A2_B1_C1 | shared_block | two-sided | 0.10/6 | (4, 56) | yes, units ≤ 40 |
+| K4_A2_B1_C1 | shared_block | greater | 0.01 | (4, 14) | yes, units ≤ 40 |
+| K4_A2_B1_C1 | shared_block | greater | 0.01/2 | (4, 14) | yes, units ≤ 40 |
+| K4_A2_B1_C1 | shared_block | greater | 0.01/4 | (4, 14) | yes, units ≤ 40 |
+| K4_A2_B1_C1 | shared_block | greater | 0.01/6 | (4, 14) | yes, units ≤ 40 |
+| K4_A2_B1_C1 | shared_block | greater | 0.05 | (4, 14) | yes, units ≤ 40 |
+| K4_A2_B1_C1 | shared_block | greater | 0.05/2 | (4, 14) | yes, units ≤ 40 |
+| K4_A2_B1_C1 | shared_block | greater | 0.05/4 | (4, 14) | yes, units ≤ 40 |
+| K4_A2_B1_C1 | shared_block | greater | 0.05/6 | (4, 14) | yes, units ≤ 40 |
 | K4_A2_B1_C1 | shared_block | greater | 0.10 | (4, 14) | no |
-| K4_A2_B1_C1 | shared_block | greater | 0.10/2 | (4, 14) | yes |
-| K4_A2_B1_C1 | shared_block | greater | 0.10/4 | (4, 14) | yes |
-| K4_A2_B1_C1 | shared_block | greater | 0.10/6 | (4, 14) | yes |
-| K4_A2_B1_C1 | shared_block | less | 0.01 | (4, 14) | yes |
-| K4_A2_B1_C1 | shared_block | less | 0.01/2 | (4, 56) | yes |
-| K4_A2_B1_C1 | shared_block | less | 0.01/4 | (4, 56) | yes |
-| K4_A2_B1_C1 | shared_block | less | 0.01/6 | (4, 14) | yes |
-| K4_A2_B1_C1 | shared_block | less | 0.05 | (4, 28); (10, 14) | yes |
-| K4_A2_B1_C1 | shared_block | less | 0.05/2 | (4, 14) | yes |
-| K4_A2_B1_C1 | shared_block | less | 0.05/4 | (4, 14) | yes |
-| K4_A2_B1_C1 | shared_block | less | 0.05/6 | (4, 14) | yes |
-| K4_A2_B1_C1 | shared_block | less | 0.10 | (4, 14) | yes |
-| K4_A2_B1_C1 | shared_block | less | 0.10/2 | (4, 28); (10, 14) | yes |
-| K4_A2_B1_C1 | shared_block | less | 0.10/4 | (4, 14) | yes |
-| K4_A2_B1_C1 | shared_block | less | 0.10/6 | (4, 14) | yes |
+| K4_A2_B1_C1 | shared_block | greater | 0.10/2 | (4, 14) | yes, units ≤ 40 |
+| K4_A2_B1_C1 | shared_block | greater | 0.10/4 | (4, 14) | yes, units ≤ 40 |
+| K4_A2_B1_C1 | shared_block | greater | 0.10/6 | (4, 14) | yes, units ≤ 40 |
+| K4_A2_B1_C1 | shared_block | less | 0.01 | (4, 14) | yes, units ≤ 40 |
+| K4_A2_B1_C1 | shared_block | less | 0.01/2 | (4, 56) | yes, units ≤ 40 |
+| K4_A2_B1_C1 | shared_block | less | 0.01/4 | (4, 56) | yes, units ≤ 40 |
+| K4_A2_B1_C1 | shared_block | less | 0.01/6 | (4, 14) | yes, units ≤ 40 |
+| K4_A2_B1_C1 | shared_block | less | 0.05 | (4, 28); (10, 14) | yes, units ≤ 40 |
+| K4_A2_B1_C1 | shared_block | less | 0.05/2 | (4, 14) | yes, units ≤ 40 |
+| K4_A2_B1_C1 | shared_block | less | 0.05/4 | (4, 14) | yes, units ≤ 40 |
+| K4_A2_B1_C1 | shared_block | less | 0.05/6 | (4, 14) | yes, units ≤ 40 |
+| K4_A2_B1_C1 | shared_block | less | 0.10 | (4, 14) | yes, units ≤ 40 |
+| K4_A2_B1_C1 | shared_block | less | 0.10/2 | (4, 28); (10, 14) | yes, units ≤ 40 |
+| K4_A2_B1_C1 | shared_block | less | 0.10/4 | (4, 14) | yes, units ≤ 40 |
+| K4_A2_B1_C1 | shared_block | less | 0.10/6 | (4, 14) | yes, units ≤ 40 |
 | K3_A1_B1_C1 | unit_cycle | two-sided | 0.01 | (4, 14) | yes |
 | K3_A1_B1_C1 | unit_cycle | two-sided | 0.01/2 | (4, 14) | yes |
 | K3_A1_B1_C1 | unit_cycle | two-sided | 0.01/4 | (4, 14) | yes |
@@ -188,42 +188,42 @@ Each group is (schedule, grain, alternative, level key). The frontier is the set
 | K3_A1_B1_C1 | unit_cycle | less | 0.10/2 | (4, 28) | yes |
 | K3_A1_B1_C1 | unit_cycle | less | 0.10/4 | (4, 14) | yes |
 | K3_A1_B1_C1 | unit_cycle | less | 0.10/6 | (4, 14) | yes |
-| K3_A1_B1_C1 | shared_block | two-sided | 0.01 | (4, 14) | yes |
-| K3_A1_B1_C1 | shared_block | two-sided | 0.01/2 | (4, 14) | yes |
-| K3_A1_B1_C1 | shared_block | two-sided | 0.01/4 | (4, 14) | yes |
-| K3_A1_B1_C1 | shared_block | two-sided | 0.01/6 | (4, 14) | yes |
-| K3_A1_B1_C1 | shared_block | two-sided | 0.05 | (4, 14) | yes |
-| K3_A1_B1_C1 | shared_block | two-sided | 0.05/2 | (4, 14) | yes |
-| K3_A1_B1_C1 | shared_block | two-sided | 0.05/4 | (4, 14) | yes |
-| K3_A1_B1_C1 | shared_block | two-sided | 0.05/6 | (4, 14) | yes |
-| K3_A1_B1_C1 | shared_block | two-sided | 0.10 | (4, 14) | yes |
-| K3_A1_B1_C1 | shared_block | two-sided | 0.10/2 | (4, 14) | yes |
-| K3_A1_B1_C1 | shared_block | two-sided | 0.10/4 | (4, 14) | yes |
-| K3_A1_B1_C1 | shared_block | two-sided | 0.10/6 | (4, 14) | yes |
-| K3_A1_B1_C1 | shared_block | greater | 0.01 | (4, 14) | yes |
-| K3_A1_B1_C1 | shared_block | greater | 0.01/2 | (40, 14) | yes |
-| K3_A1_B1_C1 | shared_block | greater | 0.01/4 | (4, 14) | yes |
-| K3_A1_B1_C1 | shared_block | greater | 0.01/6 | (4, 28) | yes |
-| K3_A1_B1_C1 | shared_block | greater | 0.05 | (4, 14) | yes |
-| K3_A1_B1_C1 | shared_block | greater | 0.05/2 | (4, 56); (40, 14) | yes |
-| K3_A1_B1_C1 | shared_block | greater | 0.05/4 | (4, 14) | yes |
-| K3_A1_B1_C1 | shared_block | greater | 0.05/6 | (4, 28); (40, 14) | yes |
-| K3_A1_B1_C1 | shared_block | greater | 0.10 | (4, 14) | yes |
-| K3_A1_B1_C1 | shared_block | greater | 0.10/2 | (4, 14) | yes |
-| K3_A1_B1_C1 | shared_block | greater | 0.10/4 | (4, 56); (40, 14) | yes |
-| K3_A1_B1_C1 | shared_block | greater | 0.10/6 | (4, 14) | yes |
-| K3_A1_B1_C1 | shared_block | less | 0.01 | (10, 28) | yes |
-| K3_A1_B1_C1 | shared_block | less | 0.01/2 | (4, 28) | yes |
-| K3_A1_B1_C1 | shared_block | less | 0.01/4 | (4, 14) | yes |
-| K3_A1_B1_C1 | shared_block | less | 0.01/6 | (4, 14) | yes |
-| K3_A1_B1_C1 | shared_block | less | 0.05 | (4, 14) | yes |
-| K3_A1_B1_C1 | shared_block | less | 0.05/2 | (4, 28) | yes |
-| K3_A1_B1_C1 | shared_block | less | 0.05/4 | (4, 28) | yes |
-| K3_A1_B1_C1 | shared_block | less | 0.05/6 | (4, 28) | yes |
-| K3_A1_B1_C1 | shared_block | less | 0.10 | (4, 14) | yes |
-| K3_A1_B1_C1 | shared_block | less | 0.10/2 | (4, 14) | yes |
-| K3_A1_B1_C1 | shared_block | less | 0.10/4 | (4, 28) | yes |
-| K3_A1_B1_C1 | shared_block | less | 0.10/6 | (4, 28) | yes |
+| K3_A1_B1_C1 | shared_block | two-sided | 0.01 | (4, 14) | yes, units ≤ 40 |
+| K3_A1_B1_C1 | shared_block | two-sided | 0.01/2 | (4, 14) | yes, units ≤ 40 |
+| K3_A1_B1_C1 | shared_block | two-sided | 0.01/4 | (4, 14) | yes, units ≤ 40 |
+| K3_A1_B1_C1 | shared_block | two-sided | 0.01/6 | (4, 14) | yes, units ≤ 40 |
+| K3_A1_B1_C1 | shared_block | two-sided | 0.05 | (4, 14) | yes, units ≤ 40 |
+| K3_A1_B1_C1 | shared_block | two-sided | 0.05/2 | (4, 14) | yes, units ≤ 40 |
+| K3_A1_B1_C1 | shared_block | two-sided | 0.05/4 | (4, 14) | yes, units ≤ 40 |
+| K3_A1_B1_C1 | shared_block | two-sided | 0.05/6 | (4, 14) | yes, units ≤ 40 |
+| K3_A1_B1_C1 | shared_block | two-sided | 0.10 | (4, 14) | yes, units ≤ 40 |
+| K3_A1_B1_C1 | shared_block | two-sided | 0.10/2 | (4, 14) | yes, units ≤ 40 |
+| K3_A1_B1_C1 | shared_block | two-sided | 0.10/4 | (4, 14) | yes, units ≤ 40 |
+| K3_A1_B1_C1 | shared_block | two-sided | 0.10/6 | (4, 14) | yes, units ≤ 40 |
+| K3_A1_B1_C1 | shared_block | greater | 0.01 | (4, 14) | yes, units ≤ 40 |
+| K3_A1_B1_C1 | shared_block | greater | 0.01/2 | (40, 14) | yes, units ≤ 40 |
+| K3_A1_B1_C1 | shared_block | greater | 0.01/4 | (4, 14) | yes, units ≤ 40 |
+| K3_A1_B1_C1 | shared_block | greater | 0.01/6 | (4, 28) | yes, units ≤ 40 |
+| K3_A1_B1_C1 | shared_block | greater | 0.05 | (4, 14) | yes, units ≤ 40 |
+| K3_A1_B1_C1 | shared_block | greater | 0.05/2 | (4, 56); (40, 14) | yes, units ≤ 40 |
+| K3_A1_B1_C1 | shared_block | greater | 0.05/4 | (4, 14) | yes, units ≤ 40 |
+| K3_A1_B1_C1 | shared_block | greater | 0.05/6 | (4, 28); (40, 14) | yes, units ≤ 40 |
+| K3_A1_B1_C1 | shared_block | greater | 0.10 | (4, 14) | yes, units ≤ 40 |
+| K3_A1_B1_C1 | shared_block | greater | 0.10/2 | (4, 14) | yes, units ≤ 40 |
+| K3_A1_B1_C1 | shared_block | greater | 0.10/4 | (4, 56); (40, 14) | yes, units ≤ 40 |
+| K3_A1_B1_C1 | shared_block | greater | 0.10/6 | (4, 14) | yes, units ≤ 40 |
+| K3_A1_B1_C1 | shared_block | less | 0.01 | (10, 28) | yes, units ≤ 40 |
+| K3_A1_B1_C1 | shared_block | less | 0.01/2 | (4, 28) | yes, units ≤ 40 |
+| K3_A1_B1_C1 | shared_block | less | 0.01/4 | (4, 14) | yes, units ≤ 40 |
+| K3_A1_B1_C1 | shared_block | less | 0.01/6 | (4, 14) | yes, units ≤ 40 |
+| K3_A1_B1_C1 | shared_block | less | 0.05 | (4, 14) | yes, units ≤ 40 |
+| K3_A1_B1_C1 | shared_block | less | 0.05/2 | (4, 28) | yes, units ≤ 40 |
+| K3_A1_B1_C1 | shared_block | less | 0.05/4 | (4, 28) | yes, units ≤ 40 |
+| K3_A1_B1_C1 | shared_block | less | 0.05/6 | (4, 28) | yes, units ≤ 40 |
+| K3_A1_B1_C1 | shared_block | less | 0.10 | (4, 14) | yes, units ≤ 40 |
+| K3_A1_B1_C1 | shared_block | less | 0.10/2 | (4, 14) | yes, units ≤ 40 |
+| K3_A1_B1_C1 | shared_block | less | 0.10/4 | (4, 28) | yes, units ≤ 40 |
+| K3_A1_B1_C1 | shared_block | less | 0.10/6 | (4, 28) | yes, units ≤ 40 |
 
 ## Passing but not upward-closed (166 cells, not admitted)
 

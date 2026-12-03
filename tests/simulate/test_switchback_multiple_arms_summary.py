@@ -266,3 +266,11 @@ def test_committed_admission_table_is_the_rendered_one(summary):
         admission(summary["design_cells"]), anchor_pass(summary["design_cells"])
     )
     assert ADMISSION.read_text() == rendered
+
+
+def test_shared_block_frontier_rows_carry_the_unit_cap():
+    frontier = ADMISSION.read_text().split("## Passing")[0]
+    rows = [line for line in frontier.splitlines() if "| shared_block |" in line]
+    assert rows
+    assert all(line.endswith(("| yes, units ≤ 40 |", "| no |")) for line in rows)
+    assert any(line.endswith("| yes, units ≤ 40 |") for line in rows)
