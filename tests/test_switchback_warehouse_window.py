@@ -14,6 +14,7 @@ from increment.estimation.multiplicity import row_multiplicity_status
 from increment.semantics.assignment import SwitchbackWindow
 from increment.workflows import health_check
 from tests.analysis_factory import view_readout
+from tests.parity_harness.matrix import WINDOW_LAW_SWITCHBACK_INTERACTIONS
 from tests.test_switchback_warehouse_declaration import _definitions, _load, _switchback
 from tests.test_switchback_window_frame import (
     A6,
@@ -532,26 +533,35 @@ def test_warehouse_window_two_primaries_one_failing_keeps_each_decision(tmp_path
         assert row_multiplicity_status(failing[name]) == "declared_plan"
 
 
-# Interaction -> the refusal code the spec's interaction table assigns on the window law.
-_WINDOW_LAW_REFUSALS = {
-    "clustering": ("cluster", "randomization_id", "source.frame.switchback.assignment"),
-    "sequential": ("inference", {"kind": "always_valid"}, "source.frame.switchback.plan"),
-    "winsorization": ("winsorization", {"upper_value": 10}, "source.frame.switchback.metric"),
-    "breakouts": ("breakouts", [{"property": "region"}], "source.frame.switchback.plan"),
-    "multiplicity_policy": ("q", 0.05, "source.frame.switchback.plan"),
+# Interaction -> the one warehouse field that requests it. Codes come from the matrix record.
+_WINDOW_LAW_REQUESTS = {
+    "cuped_without_forecasts": ("primary", _ADJUSTED_PRIMARY),
+    "clustering": ("cluster", "randomization_id"),
+    "sequential": ("inference", {"kind": "always_valid"}),
+    "winsorization": ("winsorization", {"upper_value": 10}),
+    "breakouts": ("breakouts", [{"property": "region"}]),
+    "multiplicity_policy": ("q", 0.05),
     "contrast_references": (
         "contrast_references",
         {"orders": {"kind": "unit_cycle_residual_variance_v1"}},
-        "source.switchback.contrast_reference",
     ),
 }
 
 
-@pytest.mark.parametrize("interaction", sorted(_WINDOW_LAW_REFUSALS))
+def test_warehouse_window_law_refusal_requests_match_the_record():
+    refusing = {
+        name
+        for name, interaction in WINDOW_LAW_SWITCHBACK_INTERACTIONS.items()
+        if interaction.warehouse.code is not None
+    }
+    assert set(_WINDOW_LAW_REQUESTS) == refusing
+
+
+@pytest.mark.parametrize("interaction", sorted(_WINDOW_LAW_REQUESTS))
 def test_warehouse_window_law_interactions_refuse(tmp_path, interaction):
     import yaml
 
-    field, value, code = _WINDOW_LAW_REFUSALS[interaction]
+    field, value = _WINDOW_LAW_REQUESTS[interaction]
     ibis = pytest.importorskip("ibis")
     con = ibis.duckdb.connect()
     try:
@@ -560,7 +570,7 @@ def test_warehouse_window_law_interactions_refuse(tmp_path, interaction):
         experiment = definitions["experiments"][0]
         if field == "winsorization":
             definitions["metrics"][0][field] = value
-        elif field in ("inference", "q"):
+        elif field in ("inference", "q", "primary"):
             experiment["plan"][field] = value
         elif field == "contrast_references":
             experiment["design"][field] = value
@@ -576,7 +586,7 @@ def test_warehouse_window_law_interactions_refuse(tmp_path, interaction):
                 reader.close()
     finally:
         con.disconnect()
-    assert raised.value.code == code
+    assert raised.value.code == WINDOW_LAW_SWITCHBACK_INTERACTIONS[interaction].warehouse.code
     if interaction == "contrast_references":
         assert raised.value.context["reason"] == "window_law_reference"
 

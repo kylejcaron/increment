@@ -108,6 +108,7 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 | Logged-policy contrast | [not expressible (conditional)](#capability-ingresses-logged-policy-contrast-from_unit_summary) | [not expressible (conditional)](#capability-ingresses-logged-policy-contrast-from_unit_panel) | [not expressible (conditional)](#capability-ingresses-logged-policy-contrast-from_switchback_panel) | [not expressible (conditional)](#capability-ingresses-logged-policy-contrast-from_definitions) | [not expressible (conditional)](#capability-ingresses-logged-policy-contrast-from_unit_day_artifact) | [not expressible (conditional)](#capability-ingresses-logged-policy-contrast-from_moments) |
 | TabularPolicy persistence (JSON dump and validate) | [not comparable (conditional)](#capability-ingresses-tabular-policy-persistence-from_unit_summary) | [not comparable (conditional)](#capability-ingresses-tabular-policy-persistence-from_unit_panel) | [not comparable (conditional)](#capability-ingresses-tabular-policy-persistence-from_switchback_panel) | [not comparable (conditional)](#capability-ingresses-tabular-policy-persistence-from_definitions) | [not comparable (conditional)](#capability-ingresses-tabular-policy-persistence-from_unit_day_artifact) | [not comparable (conditional)](#capability-ingresses-tabular-policy-persistence-from_moments) |
 | Switchback contrast by method, dataframe and warehouse definitions | [not measured](#capability-ingresses-switchback-warehouse-interactions-from_unit_summary) | [not measured](#capability-ingresses-switchback-warehouse-interactions-from_unit_panel) | [supported / refused / not expressible (conditional)](#capability-ingresses-switchback-warehouse-interactions-from_switchback_panel) | [supported / refused (conditional)](#capability-ingresses-switchback-warehouse-interactions-from_definitions) | [not measured](#capability-ingresses-switchback-warehouse-interactions-from_unit_day_artifact) | [not measured](#capability-ingresses-switchback-warehouse-interactions-from_moments) |
+| Per-window coin-flip switchback by method | [not measured](#capability-ingresses-switchback-window-interactions-from_unit_summary) | [not measured](#capability-ingresses-switchback-window-interactions-from_unit_panel) | [supported / refused (conditional)](#capability-ingresses-switchback-window-interactions-from_switchback_panel) | [supported / refused (conditional)](#capability-ingresses-switchback-window-interactions-from_definitions) | [not measured](#capability-ingresses-switchback-window-interactions-from_unit_day_artifact) | [not measured](#capability-ingresses-switchback-window-interactions-from_moments) |
 | Mixed-covariate CUPED × scalar cuped | [supported](#capability-ingresses-cuped-linear-interaction-scalar_cuped-from_unit_summary) | [supported](#capability-ingresses-cuped-linear-interaction-scalar_cuped-from_unit_panel) | [source limited](#capability-ingresses-cuped-linear-interaction-scalar_cuped-from_switchback_panel) | [supported](#capability-ingresses-cuped-linear-interaction-scalar_cuped-from_definitions) | [supported](#capability-ingresses-cuped-linear-interaction-scalar_cuped-from_unit_day_artifact) | [supported](#capability-ingresses-cuped-linear-interaction-scalar_cuped-from_moments) |
 | Mixed-covariate CUPED × ratio | [supported](#capability-ingresses-cuped-linear-interaction-ratio-from_unit_summary) | [supported](#capability-ingresses-cuped-linear-interaction-ratio-from_unit_panel) | [source limited](#capability-ingresses-cuped-linear-interaction-ratio-from_switchback_panel) | [supported](#capability-ingresses-cuped-linear-interaction-ratio-from_definitions) | [supported](#capability-ingresses-cuped-linear-interaction-ratio-from_unit_day_artifact) | [supported](#capability-ingresses-cuped-linear-interaction-ratio-from_moments) |
 | Mixed-covariate CUPED × clustering | [unfinished](#capability-ingresses-cuped-linear-interaction-clustering-from_unit_summary) | [source limited](#capability-ingresses-cuped-linear-interaction-clustering-from_unit_panel) | [source limited](#capability-ingresses-cuped-linear-interaction-clustering-from_switchback_panel) | [unfinished](#capability-ingresses-cuped-linear-interaction-clustering-from_definitions) | [unfinished](#capability-ingresses-cuped-linear-interaction-clustering-from_unit_day_artifact) | [source limited](#capability-ingresses-cuped-linear-interaction-clustering-from_moments) |
@@ -7999,14 +8000,6 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 
 **Stage:** declaration
 
-**Condition:** Per-window coin-flip law (Bernoulli window)
-
-**Status:** supported
-
-**Reason:** the per-window law supplies the mean's point, standard error and degrees of freedom
-
-**Stage:** declaration
-
 **Condition:** Clustered assignment
 
 **Status:** not expressible
@@ -8121,14 +8114,6 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 
 **Stage:** declaration
 
-**Condition:** Per-window coin-flip law (Bernoulli window)
-
-**Status:** supported
-
-**Reason:** point, standard error and degrees of freedom match the dataframe route under unit-cycle and shared-block independence
-
-**Stage:** request
-
 **Condition:** Clustered assignment
 
 **Status:** refused
@@ -8232,6 +8217,293 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 **Status:** not measured
 
 **Reason:** a switchback contrast needs a switchback schedule
+
+
+<span id="capability-ingresses-switchback-window-interactions"></span>
+
+### Per-window coin-flip switchback by method
+
+<span id="capability-ingresses-switchback-window-interactions-from_unit_summary"></span>
+
+#### Per-window coin-flip switchback by method — Unit summary
+
+**Recorded path:** `from_unit_summary`
+
+**Status:** not measured
+
+**Reason:** a per-window switchback needs a window schedule
+
+<span id="capability-ingresses-switchback-window-interactions-from_unit_panel"></span>
+
+#### Per-window coin-flip switchback by method — Unit panel
+
+**Recorded path:** `from_unit_panel`
+
+**Status:** not measured
+
+**Reason:** a per-window switchback needs a window schedule
+
+<span id="capability-ingresses-switchback-window-interactions-from_switchback_panel"></span>
+
+#### Per-window coin-flip switchback by method — Switchback panel
+
+**Recorded path:** `from_switchback_panel`
+
+**Condition:** Unadjusted mean
+
+**Status:** supported
+
+**Reason:** the per-window law supplies the mean's point, standard error and degrees of freedom
+
+**Stage:** request
+
+**Condition:** Ratio metric
+
+**Status:** supported
+
+**Reason:** ratio metrics run under the window law; interval coverage is not simulated
+
+**Stage:** request
+
+**Condition:** Forecast-adjusted mean
+
+**Status:** supported
+
+**Reason:** forecast adjustment runs under the window law with at least three windows per arm
+
+**Stage:** request
+
+**Condition:** Forecast adjustment without a forecasts relation
+
+**Status:** refused
+
+**Classification:** SOURCE
+
+**Codes:** `source.frame.switchback.metric`
+
+**Reason:** a CUPED mean on a window switchback needs a pre-assignment forecast table
+
+**Stage:** declaration
+
+**Condition:** Clustered assignment
+
+**Status:** refused
+
+**Classification:** CONSTRUCTION
+
+**Codes:** `source.frame.switchback.assignment`
+
+**Reason:** from_switchback_frame takes no cluster argument; the warehouse declaration refuses it
+
+**Stage:** declaration
+
+**Condition:** Sequential inference
+
+**Status:** refused
+
+**Classification:** SOURCE
+
+**Codes:** `source.frame.switchback.plan`
+
+**Reason:** switchback contrasts support fixed inference only
+
+**Stage:** declaration
+
+**Condition:** Winsorization
+
+**Status:** refused
+
+**Classification:** SOURCE
+
+**Codes:** `source.frame.switchback.metric`
+
+**Reason:** switchback aggregation applies no winsorization
+
+**Stage:** declaration
+
+**Condition:** Breakouts
+
+**Status:** refused
+
+**Classification:** SOURCE
+
+**Codes:** `source.frame.switchback.plan`
+
+**Reason:** from_switchback_frame takes no breakout argument; the warehouse declaration refuses it
+
+**Stage:** declaration
+
+**Condition:** Several primary metrics
+
+**Status:** supported
+
+**Reason:** each metric keeps its own fixed-horizon decision and availability
+
+**Stage:** request
+
+**Condition:** Explicit multiplicity policy
+
+**Status:** refused
+
+**Classification:** SOURCE
+
+**Codes:** `source.frame.switchback.plan`
+
+**Reason:** a switchback contrast tests one absolute difference per metric and supplies no family correction
+
+**Stage:** declaration
+
+**Condition:** Prospective variance-envelope reference
+
+**Status:** refused
+
+**Codes:** `source.switchback.contrast_reference`
+
+**Reason:** the window law has no reference envelope; it keeps the default Student-t reference
+
+**Stage:** declaration
+
+<span id="capability-ingresses-switchback-window-interactions-from_definitions"></span>
+
+#### Per-window coin-flip switchback by method — Definitions
+
+**Recorded path:** `from_definitions`
+
+**Condition:** Unadjusted mean
+
+**Status:** supported
+
+**Reason:** point, standard error and degrees of freedom match the dataframe route under unit-cycle and shared-block independence
+
+**Stage:** request
+
+**Condition:** Ratio metric
+
+**Status:** supported
+
+**Reason:** ratio metrics run under the window law; interval coverage is not simulated
+
+**Stage:** request
+
+**Condition:** Forecast-adjusted mean
+
+**Status:** supported
+
+**Reason:** forecast adjustment runs under the window law with at least three windows per arm
+
+**Stage:** request
+
+**Condition:** Forecast adjustment without a forecasts relation
+
+**Status:** refused
+
+**Classification:** SOURCE
+
+**Codes:** `source.frame.switchback.metric`
+
+**Reason:** a CUPED metric on a window switchback needs a pre-assignment forecasts relation
+
+**Stage:** declaration
+
+**Condition:** Clustered assignment
+
+**Status:** refused
+
+**Classification:** CONSTRUCTION
+
+**Codes:** `source.frame.switchback.assignment`
+
+**Reason:** a window is the randomized unit, so an arm-cluster declaration has no meaning
+
+**Stage:** declaration
+
+**Condition:** Sequential inference
+
+**Status:** refused
+
+**Classification:** SOURCE
+
+**Codes:** `source.frame.switchback.plan`
+
+**Reason:** switchback contrasts support fixed inference only
+
+**Stage:** declaration
+
+**Condition:** Winsorization
+
+**Status:** refused
+
+**Classification:** SOURCE
+
+**Codes:** `source.frame.switchback.metric`
+
+**Reason:** switchback aggregation applies no winsorization
+
+**Stage:** declaration
+
+**Condition:** Breakouts
+
+**Status:** refused
+
+**Classification:** SOURCE
+
+**Codes:** `source.frame.switchback.plan`
+
+**Reason:** switchback contrast evidence has no breakout view
+
+**Stage:** declaration
+
+**Condition:** Several primary metrics
+
+**Status:** supported
+
+**Reason:** each metric keeps its own fixed-horizon decision and availability
+
+**Stage:** request
+
+**Condition:** Explicit multiplicity policy
+
+**Status:** refused
+
+**Classification:** SOURCE
+
+**Codes:** `source.frame.switchback.plan`
+
+**Reason:** a switchback contrast tests one absolute difference per metric and supplies no family correction
+
+**Stage:** declaration
+
+**Condition:** Prospective variance-envelope reference
+
+**Status:** refused
+
+**Codes:** `source.switchback.contrast_reference`
+
+**Reason:** the window law has no reference envelope; it keeps the default Student-t reference
+
+**Stage:** declaration
+
+**Note:** window schedule declared in warehouse definitions
+
+<span id="capability-ingresses-switchback-window-interactions-from_unit_day_artifact"></span>
+
+#### Per-window coin-flip switchback by method — Unit-day artifact
+
+**Recorded path:** `from_unit_day_artifact`
+
+**Status:** not measured
+
+**Reason:** a per-window switchback needs a window schedule
+
+<span id="capability-ingresses-switchback-window-interactions-from_moments"></span>
+
+#### Per-window coin-flip switchback by method — Portable moments
+
+**Recorded path:** `from_moments`
+
+**Status:** not measured
+
+**Reason:** a per-window switchback needs a window schedule
 
 
 <span id="capability-ingresses-cuped-linear-interaction-scalar_cuped"></span>

@@ -28,6 +28,7 @@ from increment.semantics.models import InferenceSpec, MultiplicitySpec, Winsoriz
 from increment.semantics.unit_cycle import UnitCycleTApproximation
 from increment.workflows import planning_baseline
 from tests.analysis_factory import view_readout
+from tests.parity_harness.matrix import WINDOW_LAW_SWITCHBACK_INTERACTIONS
 
 # Frame fixtures are small, so the thin-arm and left-out-unit warnings fire here.
 # Their codes and context are asserted in test_readouts_switchback.py.
@@ -185,7 +186,8 @@ def _frame_experiment(  # noqa: PLR0913
     references = {}
     if contrast_reference is not None:
         references = dict.fromkeys(metrics, contrast_reference)
-    forecasts = _forecast_rows(units) if "orders_adj" in metrics else None
+    with_forecasts = interaction != "cuped_without_forecasts"
+    forecasts = _forecast_rows(units) if "orders_adj" in metrics and with_forecasts else None
     rows = _name_roles(
         _window_rows(
             units, window=window, washout_outcome=washout_outcome, sessions_zero=sessions_zero
@@ -332,17 +334,39 @@ def test_shared_series_with_one_control_window_refuses():
     assert outcome.context["failing_unit_count"] == 2
 
 
-@pytest.mark.parametrize(
-    ("interaction", "code"),
-    [
-        ("sequential", "source.frame.switchback.plan"),
-        ("winsorization", "source.frame.switchback.metric"),
-        ("multiplicity_policy", "source.frame.switchback.plan"),
-    ],
-)
-def test_window_law_interactions_refuse(interaction, code):
-    outcome = _run_window_frame_outcome(units={"a": A6, "b": B6}, interaction=interaction)
-    assert outcome.code == code
+# Refusing requests the frame route can carry. Clustering and breakouts have no argument on
+# from_switchback_frame, so they are recorded but not exercised here.
+_FRAME_WINDOW_LAW_REQUESTS = {
+    "cuped_without_forecasts": {
+        "metrics": ("orders_adj",),
+        "interaction": "cuped_without_forecasts",
+    },
+    "sequential": {"interaction": "sequential"},
+    "winsorization": {"interaction": "winsorization"},
+    "multiplicity_policy": {"interaction": "multiplicity_policy"},
+    "contrast_references": {"contrast_reference": UnitCycleTApproximation()},
+}
+_FRAME_NOT_REQUESTABLE = {"clustering", "breakouts"}
+
+
+def test_window_law_refusal_requests_match_the_record():
+    refusing = {
+        name
+        for name, interaction in WINDOW_LAW_SWITCHBACK_INTERACTIONS.items()
+        if interaction.frame is not None and interaction.frame.code is not None
+    }
+    assert set(_FRAME_WINDOW_LAW_REQUESTS) | _FRAME_NOT_REQUESTABLE == refusing
+
+
+@pytest.mark.parametrize("interaction", sorted(_FRAME_WINDOW_LAW_REQUESTS))
+def test_window_law_interactions_refuse(interaction):
+    record = WINDOW_LAW_SWITCHBACK_INTERACTIONS[interaction].frame
+    assert record is not None
+    outcome = _run_window_frame_outcome(
+        units={"a": A6, "b": B6}, **_FRAME_WINDOW_LAW_REQUESTS[interaction]
+    )
+    assert outcome is not None
+    assert outcome.code == record.code
 
 
 def test_shared_roster_disagreement_refuses():

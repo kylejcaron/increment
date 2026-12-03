@@ -56,6 +56,7 @@ if TYPE_CHECKING:
         PowerCurvePoint,
         PowerResult,
         SwitchbackPowerResult,
+        SwitchbackWindowPowerResult,
     )
     from increment.power.unit_cycle import (
         UnitCycleFailureCount,
@@ -116,6 +117,7 @@ __all__ = [
     "RolloutSegments",
     "PowerResult",
     "SwitchbackPowerResult",
+    "SwitchbackWindowPowerResult",
     "UnitCycleFailureCount",
     "UnitCycleLawMoments",
     "UnitCyclePowerLowerBoundResult",
@@ -189,6 +191,7 @@ _LAZY_IMPORTS = {
     "RolloutSegments": ("increment.breakout.rollout", "RolloutSegments"),
     "PowerResult": ("increment.power", "PowerResult"),
     "SwitchbackPowerResult": ("increment.power", "SwitchbackPowerResult"),
+    "SwitchbackWindowPowerResult": ("increment.power", "SwitchbackWindowPowerResult"),
     "UnitCycleFailureCount": ("increment.power.unit_cycle", "UnitCycleFailureCount"),
     "UnitCycleLawMoments": ("increment.power.unit_cycle", "UnitCycleLawMoments"),
     "UnitCyclePowerLowerBoundResult": ("increment.power", "UnitCyclePowerLowerBoundResult"),

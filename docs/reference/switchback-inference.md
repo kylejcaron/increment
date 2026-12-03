@@ -235,10 +235,10 @@ checks the number of treated positions and realized support, not equality
 of pattern frequencies. It is not an SRM test and contains no p-value or anytime-valid
 guarantee. Unit-arm checks do not apply to switchback order randomization. For a per-window
 switchback (`from_switchback_frame` with `BernoulliWindowOrder`), `health_check`
-tests the assigned window counts with the same gate and always-valid tail the
+tests the assigned window counts with the same gate and always-valid test the
 readout's integrity check uses. On the warehouse route the same test runs on the assignment-only
-diagnostic captured with the schedule, so `health_check` reads no outcome data. For an
-independent-order switchback, `health_check` reports assignment balance as unavailable
+diagnostic captured with the schedule, so `health_check` reads no outcome data. For any
+other switchback law, `health_check` reports assignment balance as unavailable
 (`integrity.switchback_assignment_law`), and `srm` refuses with
 `facade.analysis.contrast_unavailable`.
 
@@ -587,6 +587,47 @@ even though prefixes are shared. This method is
 `simultaneous_n_bernoulli_hoeffding`. Availability is recomputed at every
 prefix without assuming monotonicity. Replay the selected certificate
 with default fixed-query power and `mc_error=mc_error_per_n`.
+
+## Per-window coin-flip planning
+
+A per-window design (`BernoulliWindowOrder`) plans from a `SwitchbackWindowBaseline`.
+It holds the window standard deviations by arm and `windows_per_unit`, which is
+required at unit grain and absent for a shared schedule. `sd_treated` defaults to
+`sd_control`. Recorded untreated history (`SwitchbackWindowBaseline.from_control_windows`)
+and a pilot (`planning_baseline`) both give 80% upper bounds on the pooled spread,
+not point estimates.
+
+Units with fewer than two windows in an arm are dropped, so the number of kept units
+is random. With per-unit admission probability `A` and `N` units, the planner
+replaces the exact distribution of the kept count with its expected value:
+
+    K̄ = N·A / (1 − (1 − A)^N),        B = 1 − (1 − A)^N
+
+Power is `B` times the normal-tail power at `K̄` kept units. This approximates the
+exact distribution of the kept count. `admission_probability` reports `B`.
+
+### Per-window interval coverage
+
+The calibration in `calibration/protocols/switchback_windows.md` simulates the Welch t
+interval and the forecast-adjusted (Lin) interval under per-window coin flips: 2,000
+repetitions per cell, Gaussian outcomes, AR(1) correlation `ρ` between windows. Only
+Gaussian outcomes were simulated; skewed or heavy-tailed outcomes were not.
+
+- Every rule-applicable cell (34 cells whose expected minority-arm window count is at
+  least 40) has Welch coverage between .9405 and .9585 against nominal .95.
+- Shared schedule, 48 windows, p = .8 (9.6 minority windows) is the known weak spot.
+  Welch coverage is .9269 at ρ = 0 and .9375 at ρ = .95, and the Welch size is .0741
+  at ρ = 0 against nominal .05. The normal quantile gives .911 and .923. This cell is
+  reported but not gated; treat its intervals as too narrow.
+- Unit grain with 2 or 4 units, 48 windows, p = .8 (19.2 and 38.4 minority windows):
+  Welch coverage .937 to .950. Reported, not gated.
+- The forecast-adjusted interval is available in fewer than 2,000 repetitions in nine
+  cells, because a kept unit with exactly two windows in an arm makes it unavailable.
+  `coverage_forecast_adjusted` is computed on the available repetitions only.
+- The extra diagnostic cell (20 units, 14 windows, p = .8, minority count 56) refuses no
+  repetitions under Welch. The forecast-adjusted interval is usable in 11 of 2,000, so its
+  coverage is not an estimate.
+- Ratio metrics are supported, but their interval coverage is not simulated.
 
 ## Response meaning and independent certification
 

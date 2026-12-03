@@ -410,6 +410,7 @@ RolloutSegment: Read one segment's rollout evidence.
 RolloutSegments: Read every segment's rollout evidence.
 PowerResult: Read a power solver's answer.
 SwitchbackPowerResult: Read a switchback power solver's answer.
+SwitchbackWindowPowerResult: Read the power, standard error and refusal chance of a per-window coin-flip switchback.
 UnitCycleFailureCount: Read Monte Carlo failure counts of a unit-cycle power model.
 UnitCycleLawMoments: Read the population moments of a unit-cycle law.
 UnitCyclePowerLowerBoundResult: Read a certified unit-cycle power lower bound.
