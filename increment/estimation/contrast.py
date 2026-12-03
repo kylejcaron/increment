@@ -1311,6 +1311,8 @@ def _row_construction(stats: _MetricDesign) -> PercentLiftConstruction | None:
         return "ratio"
     if stats.forecast_column is not None:
         return "forecast_adjusted"
+    if stats.randomization_law == "bernoulli_window":
+        return "window_difference"
     return None
 
 

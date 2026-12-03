@@ -1696,7 +1696,7 @@ _PERCENT_POINT_ONLY_ROWS = {
 }
 
 
-def _percent_contrast_row(rows, *, null_abs=0.0):
+def _percent_contrast_row(rows, *, null_abs=0.0, alternative="two-sided"):
     from increment.estimation.contrast import estimate_contrast
     from increment.estimation.decision_types import ContrastDecisionProcedure
     from increment.semantics.assignment import IndependentBernoulliOrder
@@ -1707,7 +1707,7 @@ def _percent_contrast_row(rows, *, null_abs=0.0):
         metric="y",
         reference=UnitCycleTApproximation(),
         role="primary",
-        alternative="two-sided",
+        alternative=alternative,
         null_abs=null_abs,
         alpha=0.05,
     )
@@ -1745,3 +1745,12 @@ def test_percent_lift_does_not_replace_the_additive_null():
     assert text is not None
     assert f"Percent lift {row.lift.value:.1%}" in text
     assert f"Additive null {0.5:.6g} is tested on the additive scale." in text
+
+
+@pytest.mark.parametrize("alternative", ["two-sided", "greater"])
+def test_point_only_percent_keeps_the_additive_coverage_alpha(alternative):
+    from increment.tables import estimates_to_readout
+
+    row = _percent_contrast_row(_PERCENT_POINT_ONLY_ROWS, alternative=alternative)
+    (readout,) = estimates_to_readout([row])
+    assert readout["coverage_alpha"] == row.estimate.alpha

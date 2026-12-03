@@ -130,7 +130,9 @@ def _contrast_identity(
 # Percent lift is the additive point over the control level. Its reason names why the
 # ratio cannot be kept as an interval or a point.
 PERCENT_LIFT_UNAVAILABLE: Final = "estimation.contrast.percent_lift_unavailable"
-PercentLiftConstruction = Literal["ratio", "forecast_adjusted", "variance_envelope", "several_arms"]
+PercentLiftConstruction = Literal[
+    "ratio", "forecast_adjusted", "variance_envelope", "several_arms", "window_difference"
+]
 ContrastRelativeReason = Literal[
     "unsupported_construction",
     "control_level_unrecorded",

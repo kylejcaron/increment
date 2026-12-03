@@ -736,12 +736,16 @@ def test_evidence_without_control_moments_reports_control_level_unrecorded():
             ),
             "forecast_adjusted",
         ),
+        (
+            lambda: _make_window_stats(A, B),
+            "window_difference",
+        ),
         (lambda: unit_stats(metric="orders"), "variance_envelope"),
     ],
 )
 def test_unbuilt_constructions_keep_the_additive_row(build, construction):
     stats = build()
-    if construction == "ratio":
+    if construction in ("ratio", "window_difference"):
         procedure = _window_procedure()
     elif construction == "forecast_adjusted":
         procedure = _window_procedure(forecast_column="forecast")

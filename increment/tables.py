@@ -1419,7 +1419,7 @@ def _retained_coverage_alpha(estimate: Any) -> float | None:
     if confidence_set is not None:
         return confidence_set.alpha
     lift = getattr(estimate, "lift", None)
-    if lift is not None:
+    if lift is not None and lift.alpha is not None:
         return lift.alpha
     binomial = getattr(estimate, "binomial_set", None)
     if binomial is not None:
