@@ -19,7 +19,7 @@ from pydantic import (
 )
 
 from increment._switchback_refusals import SWITCHBACK_ASSIGNMENT, SWITCHBACK_IDENTIFICATION
-from increment.errors import CodedModel, InvalidRequestError, raiser, refusals, refuse
+from increment.errors import CodedModel, InvalidRequestError, RefusalSpec, raiser, refusals, refuse
 
 
 def refuse_assignment_invalid(reason: str, *, details: object = None) -> NoReturn:
@@ -36,15 +36,28 @@ def refuse_assignment_replay_mismatch(*, details: object = None) -> NoReturn:
     refuse(details=details)
 
 
+def _render_fixed_count(*, periods_per_cycle: int, treated_periods: int, scalar: bool) -> str:
+    advice = (
+        " For two periods use IndependentBernoulliOrder or SharedScheduleOrder with probability_ct=0.5."
+        if scalar
+        else ""
+    )
+    return (
+        f"Cannot choose {treated_periods} treated positions in a fixed-count cycle of "
+        f"{periods_per_cycle} periods: use at least three periods and leave the control arm at least one position."
+        f"{advice}"
+    )
+
+
 _REFUSALS = refusals(
     InvalidRequestError,
     {
         "definition.assignment.reject_bool": "expected an int, got a bool",
         "definition.assignment.carryover_order_type": "carryover_order must be a non-boolean int",
-        "definition.assignment.fixed_count": (
-            "Cannot choose {treated_periods} treated positions in a fixed-count cycle of "
-            "{periods_per_cycle} periods: use at least three periods and leave the control arm at least one position."
-            "{two_arm_advice}"
+        "definition.assignment.fixed_count": RefusalSpec(
+            "definition.assignment.fixed_count",
+            InvalidRequestError,
+            render=_render_fixed_count,
         ),
         "definition.assignment.carryover_order_range": "carryover_order={carryover_order} must satisfy 0 <= carryover_order < observation_steps={observation_steps}; an order at or past observation_steps would discard the entire retained window",
         "definition.assignment.bernoulli_window_periods": "a bernoulli_window cycle is one window: use periods_per_cycle=1 (got {periods_per_cycle})",
@@ -304,16 +317,11 @@ class SwitchbackAssignment(_AssignmentModel):
         if isinstance(self.sequence, FixedCountOrder) and (
             self.periods_per_cycle < 3 or self.sequence.treated_total >= self.periods_per_cycle
         ):
-            two_arm_advice = (
-                " For two periods use IndependentBernoulliOrder or SharedScheduleOrder with probability_ct=0.5."
-                if isinstance(self.sequence.treated_periods, int)
-                else ""
-            )
             _raise(
                 "definition.assignment.fixed_count",
                 periods_per_cycle=self.periods_per_cycle,
                 treated_periods=self.sequence.treated_total,
-                two_arm_advice=two_arm_advice,
+                scalar=isinstance(self.sequence.treated_periods, int),
             )
         if isinstance(self.sequence, BernoulliWindowOrder) and self.periods_per_cycle != 1:
             _raise(

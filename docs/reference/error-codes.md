@@ -3200,13 +3200,13 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-<p>Cannot choose {treated_periods} treated positions in a fixed-count cycle of {periods_per_cycle} periods: use at least three periods and leave the control arm at least one position. For two periods use IndependentBernoulliOrder or SharedScheduleOrder with probability_ct=0.5.</p>
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/semantics/assignment.py#L39).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
 **Error class:** `InvalidRequestError`
 
-**Context keys:** `periods_per_cycle`, `treated_periods`
+**Context keys:** `periods_per_cycle`, `scalar`, `treated_periods`
 
 **Registering modules:** `increment.semantics.assignment`
 
