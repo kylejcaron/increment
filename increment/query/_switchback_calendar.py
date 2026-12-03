@@ -7,7 +7,7 @@ cycle, and its cycle the index divided by the steps per cycle. Naive timestamps 
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
 import ibis
@@ -28,11 +28,6 @@ OCCURRENCE_COLUMN = "__events"
 _MICROSECOND = timedelta(microseconds=1)
 
 
-def _naive_bound(ts: Any, value: datetime) -> Any:
-    """The instant *value* as a literal of the naive UTC expression *ts*."""
-    return _utc_timestamp_literal(ts, value)
-
-
 def horizon_filter(
     observations: Any, *, timestamp: str, assignment: SwitchbackAssignment, cycles: int
 ) -> Any:
@@ -40,8 +35,8 @@ def horizon_filter(
     start, end = switchback_calendar_bounds(assignment, cycles)
     ts = _naive_utc(observations[timestamp])
     return observations.filter(
-        ts >= _naive_bound(ts, start),
-        ts < _naive_bound(ts, end),
+        ts >= _utc_timestamp_literal(ts, start),
+        ts < _utc_timestamp_literal(ts, end),
     )
 
 
@@ -51,8 +46,8 @@ def horizon_counts(
     """One row counting the events that are null, before the horizon, inside it, or after it."""
     start, end = switchback_calendar_bounds(assignment, cycles)
     ts = _naive_utc(observations[timestamp])
-    before = ts < _naive_bound(ts, start)
-    after = ts >= _naive_bound(ts, end)
+    before = ts < _utc_timestamp_literal(ts, start)
+    after = ts >= _utc_timestamp_literal(ts, end)
     inside = ~before & ~after
 
     def count(predicate: Any) -> Any:
@@ -114,7 +109,7 @@ def calendar_steps(
         raise AssertionError("calendar_steps needs a declared calendar")
     unit, cycle, period, step = roles
     ts = _naive_utc(observations[timestamp])
-    since_start = ts.delta(_naive_bound(ts, calendar.start), unit="microsecond")
+    since_start = ts.delta(_utc_timestamp_literal(ts, calendar.start), unit="microsecond")
     index = since_start // (calendar.step // _MICROSECOND)
     steps_per_period = assignment.window.steps_per_period
     periods = assignment.periods_per_cycle

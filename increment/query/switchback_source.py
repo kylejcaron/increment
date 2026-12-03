@@ -136,6 +136,13 @@ def _with_constant_column(relation: Any, name: str) -> Any:
     return relation.mutate(**{name: ibis.literal(0, type="int64")})
 
 
+def _fact_names(metric: Metric) -> tuple[str, ...]:
+    """The fact names a metric reads: numerator and denominator for a ratio."""
+    if metric.type == "ratio":
+        return (metric.numerator.fact, metric.denominator.fact)
+    return (metric.fact,)
+
+
 class SwitchbackWarehouseSource:
     """Switchback relation owner with a run-wide warehouse capture."""
 
@@ -335,15 +342,7 @@ class SwitchbackWarehouseSource:
 
     def _value_facts(self, metrics: tuple[Metric, ...]) -> tuple[str, ...]:
         """Fact names read from value columns; calendar occurrence facts read none."""
-        names = dict.fromkeys(
-            fact
-            for metric in metrics
-            for fact in (
-                (metric.numerator.fact, metric.denominator.fact)
-                if metric.type == "ratio"
-                else (metric.fact,)
-            )
-        )
+        names = dict.fromkeys(fact for metric in metrics for fact in _fact_names(metric))
         if not self._calendar_declared():
             return tuple(names)
         return tuple(name for name in names if self._fact(name).column is not None)
@@ -1288,16 +1287,9 @@ class SwitchbackWarehouseSource:
         observations = relations.observations
         assert observations is not None
         unit, cycle, period, step, _group = self._role_columns(relations)
-        facts = (
-            fact
-            for metric in metrics
-            for fact in (
-                (metric.numerator.fact, metric.denominator.fact)
-                if metric.type == "ratio"
-                else (metric.fact,)
-            )
+        occurrence = any(
+            self._fact(fact).column is None for metric in metrics for fact in _fact_names(metric)
         )
-        occurrence = any(self._fact(fact).column is None for fact in facts)
         stepped = calendar_steps(
             observations,
             timestamp=self._timestamp_column(),
