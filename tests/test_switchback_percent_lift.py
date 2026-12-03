@@ -76,7 +76,7 @@ def _rows(law: str, metric_type: str) -> list[dict[str, Any]]:
     return rows
 
 
-def _task2_fixed_rows() -> list[dict[str, Any]]:
+def _fixed_count_hand_rows() -> list[dict[str, Any]]:
     """K = 3, m = 1, unit-cycle, one cycle: a (T12, C10, C11), b (C8, T9, C7), c (C6, C8, T10)."""
     table = {
         "a": (("treatment", 12), ("control", 10), ("control", 11)),
@@ -316,10 +316,10 @@ def test_warehouse_and_frame_percent_lift_agree(tmp_path, law, metric_type):
 
 
 def test_fixed_count_percent_lift_matches_hand_value(tmp_path):
-    # K = 3, m = 1, units a, b, c from the Task 2 hand example:
+    # K = 3, m = 1, units a, b, c, one cycle.
     # D = (1.5, 1.5, 3), Δ̂ = 2, μ̂_C = 25/3, θ̂ = 2 / (25/3) = 0.24.
     warehouse, frame = _both_routes(
-        tmp_path, law="fixed_count_unit", metric_type="mean", rows=_task2_fixed_rows()
+        tmp_path, law="fixed_count_unit", metric_type="mean", rows=_fixed_count_hand_rows()
     )
     for result in (warehouse, frame):
         assert result.estimate.value == pytest.approx(2.0, rel=1e-15)
