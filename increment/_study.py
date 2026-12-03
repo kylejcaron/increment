@@ -67,6 +67,8 @@ def _arm_map_defect(
     assignment: SwitchbackAssignment,
     treated: Mapping[str, int],
 ) -> AllocationDefect | None:
+    # Each exposure is count / K computed once in exposure_by_arm; allow at most one ulp of drift.
+    expected = assignment.exposure_by_arm(control)
     if control not in allocation or set(allocation) != {control, *treated}:
         return "invalid_allocation"
     weights: dict[str, float] = {}
@@ -77,8 +79,6 @@ def _arm_map_defect(
         weights[arm] = weight
     if not math.isclose(sum(weights.values()), 1.0, rel_tol=0.0, abs_tol=1e-12):
         return "not_normalized"
-    # Each exposure is count / K computed once in exposure_by_arm; allow at most one ulp of drift.
-    expected = assignment.exposure_by_arm(control)
     if all(
         abs(weights[arm] - exposure) <= math.ulp(exposure) for arm, exposure in expected.items()
     ):

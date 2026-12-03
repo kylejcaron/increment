@@ -373,6 +373,30 @@ def test_multi_arm_allocation_within_one_ulp_is_accepted():
     assert (control, treatments) == ("A", ("B", "C"))
 
 
+def test_multi_arm_allocation_two_ulps_off_is_refused():
+    drift = math.nextafter(math.nextafter(1 / 3, 1.0), 1.0) - 1 / 3
+    with pytest.raises(InvalidRequestError) as caught:
+        _switchback_groups(
+            Randomized(
+                control_group="A",
+                allocation={"A": 1 / 3 + drift, "B": 1 / 3, "C": 1 / 3 - drift},
+            ),
+            _arm_assignment(6, {"B": 2, "C": 2}),
+        )
+    assert caught.value.code == "source.frame.switchback.identification"
+    assert caught.value.context["reason"] == "unequal_allocation"
+
+
+def test_control_in_per_arm_counts_refuses_before_allocation_checks():
+    with pytest.raises(InvalidRequestError) as caught:
+        _switchback_groups(
+            Randomized(control_group="A", allocation={"A": 0.5, "B": 0.4}),
+            _arm_assignment(6, {"A": 1, "B": 2}),
+        )
+    assert caught.value.code == "source.frame.switchback.assignment"
+    assert caught.value.context["reason"] == "control_in_per_arm_counts"
+
+
 def test_mapping_keys_must_equal_non_control_arms():
     with pytest.raises(InvalidRequestError) as caught:
         _switchback_groups(
