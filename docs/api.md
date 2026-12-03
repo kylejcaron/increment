@@ -316,13 +316,19 @@ values.
   dataframe and warehouse routes. `ContrastResults.to_frame()` adds `lift`, `lift_lb`,
   `lift_ub`, `mean_control` and `relative_unavailable_reason` and keeps `estimate`, `lb` and
   `ub`. Switchback readouts put percent lift in `lift`, `lower` and `higher`, and the additive
-  effect in `abs_diff`, `abs_lb` and `abs_ub`. Ratio and CUPED-adjusted rows, and dataframe rows
-  with a declared variance envelope, carry `estimation.contrast.percent_lift_unavailable`. A
-  warehouse declared variance envelope and a relative margin are refused. Saved results read as
-  `not_recorded` until
+  effect in `abs_diff`, `abs_lb` and `abs_ub`. This replaces the additive effect in `lift` for
+  switchback rows, a pre-1.0 column change. Rows without a percent point (ratio, forecast-adjusted,
+  nonpositive control or zero denominator) keep `lift` empty and show the additive effect.
+  Readout rows carry `coverage_alpha`, the noncoverage budget of the displayed interval (2α for a
+  one-sided bounded percent set). The dashboard card shows percent lift, or the additive effect
+  when there is no percent point. Ratio and CUPED-adjusted rows, and dataframe rows with a declared
+  variance envelope, carry `estimation.contrast.percent_lift_unavailable`. A warehouse declared
+  variance envelope and a relative margin are refused. Saved results read as `not_recorded` until
   they are run again. `source_snapshot_id` is unchanged; result payload digests change for new
   runs. The switchback planner gains `mde_relative` and `relative_bounds_probability` for a
-  baseline that records `mean_control` and `sd_control`, such as a replicate-level `SwitchbackBaseline`.
+  baseline that records `mean_control` and `sd_control`, such as a pilot-fitted
+  `SwitchbackBaseline`. Without a control level, `SwitchbackPowerResult` reports `not_requested`
+  in `mde_relative_unavailable_reason` and `relative_bounds_probability_unavailable_reason`.
 
 - Warehouse definitions and published unit-day artifacts now warn when a
   scalar CUPED covariate with `missing="impute"` or `missing="zero"` has

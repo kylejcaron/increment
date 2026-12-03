@@ -185,7 +185,9 @@ sums of squares and cross-products:
 - the set is the θ with (Δ̂ − θμ̂_C)² ≤ q²(var_a − 2θ·cov + θ²·var_c).
 
 The set is bounded exactly when μ̂_C² > q²·var_c. The displayed interval is the central
-inversion, so a one-sided test also shows both percent bounds, at coverage 1 − 2α.
+inversion, so a one-sided test also shows both percent bounds, at coverage 1 − 2α. The
+additive interval for paired and fixed-count rows is central at 1 − 2α too; window, ratio
+and CUPED additive intervals stay open on one side.
 
 The reason is the first condition that applies, in this order:
 
@@ -193,7 +195,7 @@ The reason is the first condition that applies, in this order:
 |---|---|---|---|
 | 1 | Ratio, forecast-adjusted or variance-envelope (dataframe route) | `unsupported_construction` | none |
 | 2 | Additive row has no point | the additive reason | none |
-| 3 | No control level recorded | `control_level_unrecorded` | none |
+| 3 | No finite control level recorded | `control_level_unrecorded` | none |
 | 4 | μ̂_C = 0 | `zero_denominator` | none |
 | 5 | μ̂_C < 0 on a signed metric | `nonpositive_arm_mean` | none |
 | 6 | Δ̂/μ̂_C overflows binary64 | `relative_unrepresentable` | none |
@@ -208,10 +210,13 @@ Row 8 withholds bounds because a zero estimated spread from few replicates is no
 zero: the set would treat the control level as known. Row 11 keeps the set with no reason.
 The additive row is never changed by any of these conditions.
 
-Calibration is in `calibration/protocols/switchback_percent_lift_table.md`. With an 80% order
-probability and a fixed additive effect, the nominal 95% percent interval covered the true
-value in 89–94% of runs. With conversions near 5%, bounds appeared in under 1% to about 10% of
-runs with 4 replicates, and in about 1% to 42% with 6.
+The calibration protocol, `calibration/protocols/switchback_percent_lift.md`, is accepted: all
+256 judged cells pass, and the weakest has relative coverage 0.9458. The table,
+`calibration/protocols/switchback_percent_lift_table.md`, lists every cell. Cells at 80% order
+probability are published but not judged. For continuous outcomes with a fixed additive effect,
+the nominal 95% percent interval covered the true value in 89–94% of runs. With conversions near
+5%, bounds appeared in under 1% to about 10% of runs with 4 replicates, and in about 1% to 42%
+with 6.
 
 ### Market and geo units
 
@@ -644,10 +649,10 @@ A replicate baseline with `mean_control` (μ_C) and `sd_control` (σ_C) gives tw
 figures on `SwitchbackPowerResult`. A replicate-level pilot fills both. A window baseline has no
 `mean_control`, and a baseline built by hand may omit them; both figures then stay unset.
 
-- `mde_relative = mde_abs / mean_control`: the minimum detectable effect as a fraction of
-  the control level. It is null with `mde_relative_unavailable_reason` when the inputs are
-  missing; the reason is `not_requested`, the additive reason, or `unrepresentable` when the
-  ratio overflows binary64.
+- `mde_relative = mde_abs / mean_control`: the minimum detectable total effect over the control
+  level, not measured from the null, as a fraction of that level (0.12 is 12%). It is null with
+  `mde_relative_unavailable_reason` when the inputs are missing; the reason is `not_requested`,
+  the additive reason, or `unrepresentable` when the ratio overflows binary64.
 - `relative_bounds_probability`: the chance the percent-lift interval has bounds, computed
   as `admission × F̄_nct(q; n−1, λ)` with λ = √n·μ_C/σ_C. It is null with
   `relative_bounds_probability_unavailable_reason` when the request is `not_requested`, the

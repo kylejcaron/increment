@@ -515,6 +515,14 @@ def _run_case(tmp_path: Any, key: str, route: str) -> tuple[str, Any]:
     return "request", outcome
 
 
+# The construction named in `relative_error_context` for each unsupported cell that reaches a row.
+_UNSUPPORTED_CONSTRUCTION = {
+    "ratio": "ratio",
+    "cuped": "forecast_adjusted",
+    "contrast_references": "variance_envelope",
+}
+
+
 @pytest.mark.parametrize("key", sorted(SWITCHBACK_PERCENT_LIFT))
 @pytest.mark.parametrize("route", ("frame", "warehouse"))
 def test_percent_lift_record_matches_measured_behaviour(tmp_path, key, route):
@@ -531,3 +539,4 @@ def test_percent_lift_record_matches_measured_behaviour(tmp_path, key, route):
     else:
         assert outcome.relative_error_code == verdict.code
         assert outcome.relative_unavailable_reason == "unsupported_construction"
+        assert outcome.relative_error_context["construction"] == _UNSUPPORTED_CONSTRUCTION[key]

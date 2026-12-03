@@ -13,8 +13,8 @@ instructions for the current API.
 ## Switchback planning in percent of the control level
 
 - `SwitchbackBaseline` accepts optional `mean_control` and `sd_control`, the pilot
-  control level and its spread. Pilot-fitted baselines fill both when the control
-  level is positive and there are at least two independent replicates.
+  control level and its spread. Pilot-fitted `SwitchbackBaseline` objects fill both when
+  the control level is positive and there are at least two replicates.
 - `SwitchbackPowerResult` adds `mde_relative`, the absolute MDE divided by the
   control level, and `relative_bounds_probability`, the chance that percent-lift
   bounds are finite. Both are numeric nulls with reasons, and both are
@@ -92,7 +92,8 @@ instructions for the current API.
   `mean_control`, `relative_confidence_set`, `relative_error_code` and
   `relative_error_context`. Contrast
   result frames gain `lift`, `lift_lb`, `lift_ub`, `mean_control` and
-  `relative_unavailable_reason`.
+  `relative_unavailable_reason`. The dashboard card shows percent lift, or the additive effect
+  when there is no percent point.
 
 ## Earlier release notes
 
