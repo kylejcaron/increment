@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import warnings
 from collections.abc import Sequence
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -13,6 +14,7 @@ from increment.errors import CodedError, IncrementWarning
 from increment.semantics.assignment import (
     IndependentBernoulliOrder,
     SwitchbackAssignment,
+    SwitchbackCalendar,
     SwitchbackWindow,
 )
 from increment.semantics.models import RelationLocator, SwitchbackColumns, SwitchbackDeclaration
@@ -4659,3 +4661,26 @@ _BASE_DELIVERY_FEE_DUMP = {
 def test_existing_switchback_declaration_dump_is_unchanged():
     declaration = SwitchbackDeclaration.model_validate(_GUIDE_DELIVERY_FEE_DESIGN)
     assert declaration.model_dump(mode="json") == _BASE_DELIVERY_FEE_DUMP
+
+
+@pytest.mark.parametrize("step", [None, "step"])
+def test_warehouse_switchback_refuses_a_calendar_until_events_are_placed(step):
+    with pytest.raises(CodedError) as raised:
+        SwitchbackDeclaration(
+            assignment=SwitchbackAssignment(
+                sequence=IndependentBernoulliOrder(),
+                window=SwitchbackWindow(washout_steps=0, observation_steps=1),
+                calendar=SwitchbackCalendar(
+                    start=datetime(2026, 3, 2, tzinfo=UTC), step=timedelta(hours=1)
+                ),
+            ),
+            cycles=2,
+            roster="warehouse.analytics.roster",
+            schedule="warehouse.analytics.assignments",
+            observations="warehouse.analytics.observations",
+            columns=SwitchbackColumns(
+                unit="store_id", cycle="cycle", period="period", step=step, group="arm"
+            ),
+        )
+    assert raised.value.code == "source.frame.switchback.plan"
+    assert raised.value.context["reason"] == "calendar_from_definitions"

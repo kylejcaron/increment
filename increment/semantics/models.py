@@ -2052,9 +2052,16 @@ class SwitchbackDeclaration(_Base):
 
     @model_validator(mode="after")
     def _refuse_switchback_step_roles(self) -> "SwitchbackDeclaration":
+        from increment._switchback_refusals import SWITCHBACK_PLAN, refuse_switchback_step_roles
+
+        if self.assignment.calendar is not None:
+            refuse(
+                SWITCHBACK_PLAN,
+                message="warehouse switchbacks do not place events on a calendar",
+                reason="calendar_from_definitions",
+            )
         if self.columns is None:
             return self
-        from increment._switchback_refusals import refuse_switchback_step_roles
 
         refuse_switchback_step_roles(
             period=self.columns.period,

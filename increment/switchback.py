@@ -1969,15 +1969,34 @@ def _read_switchback_observations(
     period: str,
     step: str,
     group: str,
-) -> tuple[nw.DataFrame[Any], dict[str, MissingSwitchbackResponse]]:
-    """Reconcile the frame with its schedule, then validate the unit and group labels."""
+    timestamp: str | None,
+    axes: tuple[str, str, str] | None,
+) -> tuple[
+    nw.DataFrame[Any],
+    dict[str, MissingSwitchbackResponse],
+    EventHorizon | None,
+    Sequence[MetricSpec],
+]:
+    """Place calendar events, reconcile the frame with its schedule, then validate the labels."""
     from increment._frame_validation import _validate_switchback_labels, eager_frame
 
+    placed, horizon, reading = _place_calendar_events(
+        frame,
+        timestamp=timestamp,
+        cycles=None if schedule is None else schedule.cycles,
+        axes=axes,
+        assignment=assignment,
+        unit=unit,
+        cycle=cycle,
+        period=period,
+        group=group,
+        specs=specs,
+    )
     nwf, missing = reconcile_switchback_observations(
-        eager_frame(frame),
+        eager_frame(placed),
         schedule=schedule,
         assignment=assignment,
-        specs=specs,
+        specs=reading,
         unit=unit,
         cycle=cycle,
         period=period,
@@ -1994,7 +2013,7 @@ def _read_switchback_observations(
         reject_unit=_reject_domain,
         reject_group=_reject_columns,
     )
-    return nwf, missing
+    return nwf, missing, horizon, reading
 
 
 def _window_identification_from_observed(
@@ -2234,7 +2253,9 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
     timestamps must all strictly precede the earliest ``assigned_at``.
     ``period`` may be omitted only for a per-window coin-flip schedule, where each window is its
     own period. For that schedule, ``step`` may also be omitted when each window has one step and
-    no washout.
+    no washout. With a declared calendar, pass ``timestamp`` instead of ``step``: events are placed
+    on the calendar's cycle, period and step. Events before the calendar start or after its
+    horizon are counted in the diagnostics and excluded from the estimate.
     """
     from increment._frame_validation import (
         _validate_switchback_domains,
@@ -2286,18 +2307,6 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
             *(name for spec in specs for name in (spec.y_column, spec.denominator)),
         ),
     )
-    frame, horizon, reading = _place_calendar_events(
-        frame,
-        timestamp=timestamp,
-        cycles=None if schedule is None else schedule.cycles,
-        axes=axes,
-        assignment=assignment,
-        unit=unit,
-        cycle=cycle,
-        period=period,
-        group=group,
-        specs=specs,
-    )
 
     # An omitted window allocation comes from the observed labels, so the groups check waits for the
     # frame read. The window-law reference refusal and the plan compile need no labels, so they run
@@ -2317,12 +2326,14 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
             frame,
             schedule=schedule,
             assignment=assignment,
-            specs=reading,
+            specs=specs,
             unit=unit,
             cycle=cycle,
             period=period,
             step=step,
             group=group,
+            timestamp=timestamp,
+            axes=axes,
         )
         identification = _window_identification_from_observed(
             identification, assignment, assignment.sequence, observed[0], group
@@ -2344,16 +2355,18 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
             contrast_references=references,
             forecast_columns=forecasts,
         )
-    nwf, missing = observed or _read_switchback_observations(
+    nwf, missing, horizon, reading = observed or _read_switchback_observations(
         frame,
         schedule=schedule,
         assignment=assignment,
-        specs=reading,
+        specs=specs,
         unit=unit,
         cycle=cycle,
         period=period,
         step=step,
         group=group,
+        timestamp=timestamp,
+        axes=axes,
     )
     context = ContrastContext(
         study_id=experiment_id,
