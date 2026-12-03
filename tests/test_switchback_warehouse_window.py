@@ -482,7 +482,7 @@ def test_warehouse_window_two_primaries_one_failing_keeps_each_decision(tmp_path
         independence="shared_block",
         metrics=metrics,
         primary=primary,
-        unobserved_revenue_windows=(("a", 0),),
+        unobserved_revenue_windows=(("a", 1),),
     )
     assert healthy["orders"].estimate is not None
     assert (
@@ -492,6 +492,10 @@ def test_warehouse_window_two_primaries_one_failing_keeps_each_decision(tmp_path
     ) == pytest.approx(
         (healthy["orders"].estimate.value, healthy["orders"].standard_error, healthy["orders"].dof),
         rel=1e-12,
+    )
+    assert (failing["orders"].treated_windows, failing["orders"].control_windows) == (
+        healthy["orders"].treated_windows,
+        healthy["orders"].control_windows,
     )
     assert failing["revenue"].estimate is None
     assert failing["revenue"].failure_context["reason"] == "unobserved_response"
