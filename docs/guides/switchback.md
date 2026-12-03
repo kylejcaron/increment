@@ -450,8 +450,15 @@ Rules that matter when reading event tables:
   at local midnight on 2026-03-07, and `2026-03-09T00:30-07:00` is in step 1:
 
 ```python
+from datetime import UTC, datetime, timedelta
 start = datetime(2026, 3, 7, 0, 0, tzinfo=pacific)
-print((datetime(2026, 3, 9, 0, 30, tzinfo=pacific) - start) // timedelta(hours=24))
+event_time = datetime(2026, 3, 9, 0, 30, tzinfo=pacific)
+print((event_time.astimezone(UTC) - start.astimezone(UTC)) // timedelta(hours=24))
+```
+
+<!-- output -->
+```text
+1
 ```
 
 - Naive timestamps are read as UTC. A calendar `start` without a zone is
@@ -474,8 +481,9 @@ total. The planner subtracts the fitted shift from treated pilot windows,
 resamples entire blocks (both stores together), then redraws the positions
 under the 4-of-5 law. Match the prospective decision: the zero null is
 two-sided, and the plan splits its alpha across the three primary metrics.
-Sizing a fixed-count mean needs a completed pilot or hand-built profiles;
-a first study without either relies on the schedule check alone.
+Sizing a fixed-count mean needs a completed pilot, untreated history drawn under
+the same law, or hand-built profiles; a first study without one of these relies
+on the schedule check alone.
 
 ```python
 procedure = ContrastDecisionProcedure(
