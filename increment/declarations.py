@@ -609,6 +609,15 @@ def estimator_id_for_selector(name: str) -> str | None:
     )
 
 
+def estimand_for_selector(name: str) -> str:
+    """The estimand the registered observational selector declares."""
+    estimator_id = estimator_id_for_selector(name)
+    if estimator_id is None:
+        ADJUSTMENTS.get(name)
+        raise AssertionError("unreachable")
+    return _ESTIMATORS[estimator_id].estimand
+
+
 def is_observational_name(name: str) -> bool:
     return estimator_id_for_selector(name) is not None
 

@@ -17,6 +17,7 @@ from increment._source_identity import source_identity
 from increment._source_types import declared_evidence
 from increment.breakout.estimates import LiftEstimates
 from increment.decision import evidence_request_procedure
+from increment.declarations import estimand_for_selector
 from increment.errors import CapabilityError, CodedError
 from increment.estimation.adjust import weight_diagnostics_projection
 from increment.estimation.assignment_integrity import assignment_integrity
@@ -321,27 +322,25 @@ def observational_expected(selected, configs, design, plan, *, value_scale, arms
             if group_id == control:
                 continue
             for method in methods:
+                estimand = (
+                    "itt" if _is_unadjusted_method(method) else estimand_for_selector(method.name)
+                )
                 cells.append(
                     ExpectedCell(
                         metric.name,
                         group_id,
                         method.name,
                         roles[method.name],
-                        "plr_slope"
-                        if method.name == "dml"
-                        else "itt"
-                        if _is_unadjusted_method(method)
-                        else "ate",
+                        estimand,
                         plan.procedures[metric.name].alternative,
                         (value_scale or {}).get(metric.name, "relative"),
                         tuple(
                             name
                             for name, present in (
-                                ("ate", method.name == "dml"),
+                                ("ate", estimand not in {"ate", "itt"}),
                                 (
                                     "overlap_subpopulation_ate",
-                                    trimmed_target_possible
-                                    and method.name not in {"dml", "unadjusted"},
+                                    trimmed_target_possible and estimand == "ate",
                                 ),
                             )
                             if present

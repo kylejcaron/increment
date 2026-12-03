@@ -813,8 +813,9 @@ def estimate_ate(  # noqa: PLR0913
     separately.
 
     `value_scale` is the per-metric reporting selector (e.g.
-    `{"latency_delta": "absolute"}`): it reports that metric as the
-    additive ATE in its own units, remedying the near-zero-control-mean
+    `{"latency_delta": "absolute"}`): it reports that metric in its own
+    units, the additive ATE for iptw and aipw or the partially-linear slope
+    for dml, remedying the near-zero-control-mean
     refusal (`tau / mu0` is unidentified within 4 SEs of 0, but `tau`
     itself is identified there). Absolute rows carry no `abs_diff`/
     `abs_se` sidecar and, with `prior=None`, posterior `Normal(tau, se)`
@@ -1224,7 +1225,7 @@ def _estimate_ate_data(  # noqa: PLR0913
                             refused_failures[hypothesis] = DecisionFailure(
                                 hypothesis,
                                 exc.code,
-                                dict(exc.context),
+                                {**exc.context, "method": method.name},
                             )
     if _raise_if_empty and not results and not any_attempted and selected and not refused_failures:
         _refuse("estimation.adjust.estimate_ate_every")

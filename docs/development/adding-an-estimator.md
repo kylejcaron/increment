@@ -12,6 +12,8 @@ Missing bundled provider declarations refuse with
 
 `Method.name` is a selector for observational estimator refs and a result label; randomized lift uses `variance_reduction` to choose its estimator id. Observational plugins can use `ADJUSTMENTS.register(name, fn)` as the compatibility registration API, or register an `EstimatorRef` and its implementation directly. Do not infer a method from display text or add aliases.
 
+The estimand a registered observational selector reports is the one its `EstimatorRef` declares; readouts derive expected cells and ATE/overlap alternates from that declaration, never from the selector name.
+
 `increment/_moment_plan.py` distinguishes counts, references, centered first moments, and centered second/cross moments. These cannot replace unit records or reconstruct membership and arbitrary distributions. Evidence is distinct too: reasons, guarantees, diagnostics, and source availability answer different questions from numeric moments. Preserve these distinctions through source, estimator, result, serialization, and presentation.
 
 Artifact query contracts live in `increment.query.artifact_ports`; core loaders

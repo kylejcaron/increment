@@ -1543,5 +1543,5 @@ def _infer_adjusted_contrast(
             "small-cluster calibration is unresolved."
         )
         note = f"{note}; {covariance_note}" if note else covariance_note
-    note = _compose_absolute_note(note, request.metric.name, request.value_scale)
+    note = _compose_absolute_note(note, request.metric.name, request.value_scale, estimand)
     return estimate.model_copy(update={"note": note}) if note is not None else estimate

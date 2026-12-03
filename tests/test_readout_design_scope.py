@@ -7,6 +7,7 @@ import pytest
 
 from increment import MetricSpec, from_frame, run, runnable
 from increment.breakout.estimates import LiftEstimates
+from increment.decide import decide
 from increment.errors import IncrementWarning
 from increment.estimation.readout_types import CellKey, ReadoutResults
 from increment.estimation.results import LiftEstimate
@@ -576,3 +577,163 @@ def test_single_refused_metric_returns_unavailable_row():
         for refusal in status.static_refusals
     }
     assert "readout.estimate_lift_every" not in static_codes
+
+
+def test_custom_plr_alias_returns_only_slope_cells_matching_builtin_dml():
+    from increment.estimation._adjust.dml import dml_estimate
+    from increment.estimation.engine import Method
+    from tests.estimation.registry_helpers import registered_estimand_alias
+
+    analysis = _observational(
+        _observational_frame(drop_second_metric_in=None),
+        metrics=(MetricSpec(name="rev", type="mean"),),
+    )
+    builtin = view_readout(*analysis, decision_method=Method(name="dml"))
+    with registered_estimand_alias("plr_alias", "plr_slope", dml_estimate):
+        alias = view_readout(*analysis, decision_method=Method(name="plr_alias"))
+    assert {cell.estimand for cell in alias.metadata.scope.cells} == {"plr_slope"}
+    assert all(row.failure_code is None for row in alias)
+    assert {row.estimand for row in alias} == {"plr_slope"}
+    expected = {(row.metric, row.group_id): row.require_lift().value for row in builtin}
+    actual = {(row.metric, row.group_id): row.require_lift().value for row in alias}
+    assert actual == pytest.approx(expected)
+
+
+def test_custom_plr_alias_frame_carries_no_phantom_ate_row():
+    from increment.estimation._adjust.dml import dml_estimate
+    from increment.estimation.engine import Method
+    from tests.estimation.registry_helpers import registered_estimand_alias
+
+    analysis = _observational(
+        _observational_frame(drop_second_metric_in=None),
+        metrics=(MetricSpec(name="rev", type="mean"),),
+    )
+    with registered_estimand_alias("plr_alias", "plr_slope", dml_estimate):
+        alias = view_readout(*analysis, decision_method=Method(name="plr_alias"))
+    frame = nw.from_native(alias.to_frame(), eager_only=True)
+    assert frame["failure_code"].null_count() == frame.shape[0]
+    assert set(frame["estimand"].to_list()) == {"plr_slope"}
+
+
+def test_custom_plr_alias_refusal_on_ratio_keeps_its_declared_cell():
+    from increment.estimation._adjust.dml import dml_estimate
+    from increment.estimation.engine import Method
+    from tests.estimation.registry_helpers import registered_estimand_alias
+
+    frame = _observational_frame(drop_second_metric_in=None)
+    frame["den"] = 1.0 + frame["x1"].abs()
+    analysis = _observational(
+        frame,
+        metrics=(
+            MetricSpec(name="rev", type="mean"),
+            MetricSpec(name="rpu", type="ratio", numerator="rev", denominator="den"),
+        ),
+    )
+    with registered_estimand_alias("plr_alias", "plr_slope", dml_estimate):
+        with pytest.warns(IncrementWarning, match="skipping metric 'rpu'"):
+            alias = view_readout(*analysis, decision_method=Method(name="plr_alias"))
+    rows = list(alias)
+    assert {row.estimand for row in rows} == {"plr_slope"}
+    assert all(row.failure_code is None for row in rows if row.metric == "rev")
+    assert {row.failure_code for row in rows if row.metric == "rpu"} == {
+        "estimation.adjust_common.supported_ratio_metric"
+    }
+
+
+def _identity_frame(*, covariate_changed):
+    j = np.arange(200)
+    treated = j >= 100
+    x = (j % 5 < np.where(treated, 1, 4)).astype(int) if covariate_changed else j % 2
+    return pd.DataFrame(
+        {
+            "unit": j,
+            "arm": np.where(treated, "T", "C"),
+            "x": x,
+            "y": 10 + j % 5 + treated.astype(int),
+        }
+    )
+
+
+def test_registered_iptw_alias_identity_tracks_the_covariates_it_consumes():
+    from increment.estimation._adjust.iptw import iptw_estimate
+    from increment.estimation.engine import Method
+    from tests.estimation.registry_helpers import registered_estimand_alias
+
+    design = Observational(control_group="C", adjustment=AdjustmentSet(covariates=("x",)))
+    snapshot_ids = {}
+    with registered_estimand_alias("plain_iptw", "ate", iptw_estimate):
+        for method in ("iptw", "plain_iptw"):
+            for changed in (False, True):
+                analysis = from_frame(
+                    _identity_frame(covariate_changed=changed),
+                    shape="summary",
+                    unit="unit",
+                    group="arm",
+                    metrics=[MetricSpec(name="y", type="mean")],
+                    design=design,
+                )
+                (row,) = view_readout(*analysis, decision_method=Method(name=method))
+                snapshot_ids[method, changed] = row.source_snapshot_id
+    assert snapshot_ids["iptw", False] != snapshot_ids["iptw", True]
+    assert snapshot_ids["plain_iptw", False] != snapshot_ids["plain_iptw", True]
+
+
+def _declared_primary_observational_run(tmp_path, method_name):
+    from increment import AnalysisPlan, RunResult
+    from increment.semantics.models import ExperimentMetric, MethodSpec
+    from increment.store import ParquetResultsStore
+
+    plan = AnalysisPlan(
+        primary=ExperimentMetric(metric="rev", decision_method=MethodSpec(name=method_name))
+    )
+    experiment, resolver = from_frame(
+        _observational_frame(drop_second_metric_in=None),
+        shape="summary",
+        unit="unit",
+        group="arm",
+        metrics=[MetricSpec(name="rev", type="mean", preferred_direction="increase")],
+        design=Observational(control_group="C", adjustment=AdjustmentSet(covariates=("x1", "x2"))),
+        plan=plan,
+        experiment_id="kdpt",
+    )
+    store = ParquetResultsStore(tmp_path / "runs")
+    result = run(experiment, resolver, run_id="kdpt-run", results_store=store)
+    handle = store.open_run("kdpt", result.run.analysis_spec_hash, "kdpt-run")
+    reopened = RunResult.from_handle(handle, registration=experiment.registration)
+    return result, reopened, handle, experiment
+
+
+@pytest.mark.parametrize(("method_name", "estimand"), [("iptw", "ate"), ("dml", "plr_slope")])
+def test_declared_primary_observational_run_blocks_on_integrity_after_persistence(
+    tmp_path, method_name, estimand
+):
+    result, reopened, handle, experiment = _declared_primary_observational_run(
+        tmp_path, method_name
+    )
+
+    program = (result.decisions.program.status, result.decisions.program.reason_codes)
+    assert program == ("block", ("integrity.not_applicable",))
+    assert reopened.decisions.program == result.decisions.program
+    assert decide(handle, experiment.registration).program == result.decisions.program
+    for run_result in (result, reopened):
+        assert {cell.identity.key.estimand for cell in run_result.envelope.cells} == {estimand}
+        assert all(cell.summary is not None for cell in run_result.envelope.cells)
+
+
+def test_custom_plr_alias_primary_blocks_on_integrity_not_phantom_ate(tmp_path):
+    from increment.estimation._adjust.dml import dml_estimate
+    from tests.estimation.registry_helpers import registered_estimand_alias
+
+    with registered_estimand_alias("plr_alias", "plr_slope", dml_estimate):
+        result, reopened, handle, experiment = _declared_primary_observational_run(
+            tmp_path, "plr_alias"
+        )
+        live = decide(handle, experiment.registration).program
+
+    program = (result.decisions.program.status, result.decisions.program.reason_codes)
+    assert program == ("block", ("integrity.not_applicable",))
+    assert reopened.decisions.program == result.decisions.program
+    assert live == result.decisions.program
+    for run_result in (result, reopened):
+        assert {cell.identity.key.estimand for cell in run_result.envelope.cells} == {"plr_slope"}
+        assert all(cell.summary is not None for cell in run_result.envelope.cells)
