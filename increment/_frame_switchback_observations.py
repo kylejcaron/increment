@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field
 from numbers import Integral
 from typing import TYPE_CHECKING, Any, Final, Literal, NoReturn
@@ -424,6 +424,34 @@ def _align(
     return aligned.with_columns(*zeros).drop(idx)
 
 
+def _validate_response_columns(
+    frame: nw.DataFrame[Any],
+    *,
+    roles: Sequence[tuple[str, str]],
+    specs: Sequence[MetricSpec],
+    identities: Collection[str],
+    reject_columns: _Reject,
+) -> None:
+    """Refuse missing role or response columns, and responses that read an identity column."""
+    # Pre-assignment forecasts are a separate input, never inferred from outcome rows.
+    outcomes = tuple(
+        spec.model_copy(update={"decision_method": None, "sensitivity_methods": ()})
+        if spec._methods
+        else spec
+        for spec in specs
+    )
+    _validate_columns(frame, roles=roles, metrics=outcomes, reject=reject_columns)
+    for spec in specs:
+        for col in (spec.y_column, spec.denominator):
+            if col in identities:
+                reject_columns(
+                    message="An observation identity column is not a measured response.",
+                    name=col,
+                    metric=spec.name,
+                    reason="metric_overlaps_column",
+                )
+
+
 def reconcile_switchback_observations(
     frame: nw.DataFrame[Any],
     *,
@@ -460,23 +488,9 @@ def reconcile_switchback_observations(
         )
         if group not in frame.columns:
             roles = tuple((role, name) for role, name in roles if role != "group")
-    # Pre-assignment forecasts are a separate input, never inferred from outcome rows.
-    outcomes = tuple(
-        spec.model_copy(update={"decision_method": None, "sensitivity_methods": ()})
-        if spec._methods
-        else spec
-        for spec in specs
+    _validate_response_columns(
+        frame, roles=roles, specs=specs, identities=identities, reject_columns=reject_columns
     )
-    _validate_columns(frame, roles=roles, metrics=outcomes, reject=reject_columns)
-    for spec in specs:
-        for col in (spec.y_column, spec.denominator):
-            if col in identities:
-                reject_columns(
-                    message="An observation identity column is not a measured response.",
-                    name=col,
-                    metric=spec.name,
-                    reason="metric_overlaps_column",
-                )
     if arms is None:
         return frame, {}
     window = assignment.window
