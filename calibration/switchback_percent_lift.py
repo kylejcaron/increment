@@ -244,7 +244,7 @@ def percent_lift_batch(deltas, controls, alpha: float = ALPHA) -> LiftBatch:
             exact == 0 and c[r] != 0 and _zero_relative_variance(a[r], c[r], m2_a, m2_c, c2)
         )
 
-    bounded = (c > 0) & (A > 0)
+    bounded = (c > 0) & (A > 0) & (var_c > 0)
     finite_set = np.isfinite(lower) & np.isfinite(upper)
     conditions = [
         (c == 0, "zero_denominator"),

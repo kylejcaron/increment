@@ -222,6 +222,15 @@ def test_degenerate_rows_match_estimate_contrast():
     assert {"zero_relative_variance", "zero_variance", "zero_denominator", ""} <= set(reasons)
 
 
+def test_zero_control_spread_has_no_calibration_bounds():
+    """Zero control spread withholds bounds, as the planner's zero-spread rule does."""
+    deltas = np.array([[1.0, 2.0, 3.0, 4.0]])
+    controls = np.full((1, 4), 5.0)
+    batch = percent_lift_batch(deltas, controls)
+    assert batch.reason[0] == "zero_variance"
+    assert not batch.bounded[0]
+
+
 def test_run_cell_drops_no_event_populations_and_lists_every_reason():
     """No-event populations are dropped and counted; every reason appears in the shares."""
     cell = _cell(

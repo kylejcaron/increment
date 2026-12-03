@@ -44,7 +44,7 @@ For each replicate, with `n` units (or blocks) and `dof = n−1`:
   `joint_covariance_indefinite`, `zero_relative_variance`, `joint_covariance_unrepresentable`,
   `relative_unrepresentable` (finite-set failure). Empty string otherwise.
 - Degenerate-covariance tests (`joint_covariance_indefinite`, `zero_relative_variance`) use exact rational arithmetic on the same float moments the shipped estimator reads, whenever the determinant lies within 1e-9 of its terms.
-- Published bounds only where the reason is empty and `c > 0` with `A = c² − q²var_c > 0`.
+- Published bounds only where the reason is empty and `c > 0`, `var_c > 0`, and `A = c² − q²var_c > 0`.
 - A cell is judged when it is eligible: order probability 0.5 or a fixed-count schedule, and a continuous outcome or a conversion with base rate at least 0.3; and at least 5% of its admitted, non-dropped draws are bounded (`bounded_share`). Cells at order probability 0.8 and conversions with base rate 0.05 are measured and published, not judged.
 - A cell passes when judged, relative coverage among published bounds ≥ 0.93, and the additive and relative tests at zero never disagree on the same replicate (disagreement = 0). The relative test rejects zero exactly when zero lies outside the Fieller set.
 
@@ -70,10 +70,10 @@ replicates with a published bound), `bounded_count` (number of those published b
 Order note: the projection below was computed after the run, from that run's own `wall_seconds`
 in the records. It is not a timing probe taken before the run.
 
-Run on the final code: 42.3 s wall for all 400 cells (41.5 s summed `wall_seconds`). The slowest
-class is conversion with `fixed_count_unit`, whose records average 0.288 s per cell, so
-400 × 0.288 s ≈ 115 s. This is an upper bound; the measured total is 42.3 s. The largest single
-cell took 0.711 s. `--time-one` is not the projection basis.
+Run on the final code: 45.4 s wall for all 400 cells (42.8 s summed `wall_seconds`). The slowest
+class is conversion with `fixed_count_unit`, whose records average 0.298 s per cell, so
+400 × 0.298 s ≈ 119 s. This is an upper bound; the measured total is 45.4 s. The largest single
+cell took 0.722 s. `--time-one` is not the projection basis.
 
 ## Running
 
