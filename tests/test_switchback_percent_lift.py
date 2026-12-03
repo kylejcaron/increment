@@ -9,6 +9,7 @@ import pytest
 
 from increment.errors import CodedError, IncrementWarning
 from tests._switchback_lift_agreement import assert_lift_agrees
+from tests.parity_harness.matrix import SWITCHBACK_PERCENT_LIFT
 
 pytestmark = pytest.mark.integration
 
@@ -72,6 +73,7 @@ def _rows(law: str, metric_type: str) -> list[dict[str, Any]]:
                         "step": 0,
                         "arm": "treatment" if is_treated else "control",
                         "purchase": _value(metric_type, unit_index, cycle, period, is_treated),
+                        "session": 1 + unit_index + period,
                     }
                 )
     return rows
@@ -85,7 +87,15 @@ def _fixed_count_hand_rows() -> list[dict[str, Any]]:
         "c": (("control", 6), ("control", 8), ("treatment", 10)),
     }
     return [
-        {"store": unit, "cycle": 0, "period": period, "step": 0, "arm": arm, "purchase": value}
+        {
+            "store": unit,
+            "cycle": 0,
+            "period": period,
+            "step": 0,
+            "arm": arm,
+            "purchase": value,
+            "session": 1,
+        }
         for unit, cells in table.items()
         for period, (arm, value) in enumerate(cells)
     ]
@@ -118,33 +128,54 @@ def _create_tables(con: Any, rows: list[dict[str, Any]]) -> None:
     con.raw_sql(f"INSERT INTO analytics.assignments VALUES {assignments}")
     con.raw_sql(
         "CREATE TABLE analytics.absent_outcomes "
-        "(store VARCHAR, cycle INTEGER, period INTEGER, step INTEGER, purchase BIGINT)"
+        "(store VARCHAR, cycle INTEGER, period INTEGER, step INTEGER, purchase BIGINT, "
+        "session BIGINT)"
     )
     observations = ", ".join(
-        f"('{row['store']}', {row['cycle']}, {row['period']}, 0, {row['purchase']})" for row in rows
+        f"('{row['store']}', {row['cycle']}, {row['period']}, 0, {row['purchase']}, "
+        f"{row['session']})"
+        for row in rows
     )
     con.raw_sql(f"INSERT INTO analytics.absent_outcomes VALUES {observations}")
 
 
-def _definitions(law: str, metric_type: str, rows: list[dict[str, Any]], primary: Any) -> dict:
+def _definitions(
+    law: str,
+    metric_type: str,
+    rows: list[dict[str, Any]],
+    primary: Any,
+    design_extra: dict[str, Any] | None = None,
+) -> dict:
     periods_per_cycle = _SHAPE[law][2]
     allocation = (
         {"control": 2 / 3, "treatment": 1 / 3}
         if law.startswith("fixed_count")
         else {"control": 0.5, "treatment": 0.5}
     )
-    metric: dict[str, Any] = (
-        {
+    metrics_by_type: dict[str, dict[str, Any]] = {
+        "mean": {
             "type": "mean",
             "name": "orders",
             "entity": "store_id",
             "fact": "purchase",
             "aggregation": "sum",
-        }
-        if metric_type == "mean"
-        else {"type": "conversion", "name": "orders", "entity": "store_id", "fact": "purchase"}
-    )
-    return {
+        },
+        "conversion": {
+            "type": "conversion",
+            "name": "orders",
+            "entity": "store_id",
+            "fact": "purchase",
+        },
+        "ratio": {
+            "type": "ratio",
+            "name": "orders",
+            "entity": "store_id",
+            "numerator": {"fact": "purchase", "aggregation": "sum"},
+            "denominator": {"fact": "session", "aggregation": "sum"},
+        },
+    }
+    metric = metrics_by_type[metric_type]
+    definitions: dict[str, Any] = {
         "dialect": "duckdb",
         "fact_sources": [
             {
@@ -155,6 +186,7 @@ def _definitions(law: str, metric_type: str, rows: list[dict[str, Any]], primary
                 "facts": [
                     {"name": "exposure", "column": None},
                     {"name": "purchase", "column": "purchase"},
+                    {"name": "session", "column": "session"},
                 ],
             }
         ],
@@ -192,6 +224,8 @@ def _definitions(law: str, metric_type: str, rows: list[dict[str, Any]], primary
             }
         ],
     }
+    definitions["experiments"][0]["design"].update(design_extra or {})
+    return definitions
 
 
 def _warehouse_result(
@@ -201,6 +235,7 @@ def _warehouse_result(
     metric_type: str,
     rows: list[dict[str, Any]],
     primary: Any = None,
+    design_extra: dict[str, Any] | None = None,
 ):
     import yaml
 
@@ -208,7 +243,7 @@ def _warehouse_result(
     from increment.builders import from_definitions
 
     path = tmp_path / "definitions.yaml"
-    path.write_text(yaml.safe_dump(_definitions(law, metric_type, rows, primary)))
+    path.write_text(yaml.safe_dump(_definitions(law, metric_type, rows, primary, design_extra)))
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", IncrementWarning)
         experiment, reader = from_definitions(path, con, experiment_name="exp")
@@ -220,9 +255,10 @@ def _warehouse_result(
 
 def _frame_result(
     law: str,
-    metric_type: Literal["mean", "conversion"],
+    metric_type: Literal["mean", "conversion", "ratio"],
     rows: list[dict[str, Any]],
     plan: Any = None,
+    reference: Any = None,
 ):
     import polars as pl
 
@@ -255,7 +291,11 @@ def _frame_result(
         period="period",
         step="step",
         group="arm",
-        metrics=(MetricSpec(name="orders", type=metric_type, value_column="purchase"),),
+        metrics=(
+            MetricSpec(name="orders", type="ratio", numerator="purchase", denominator="session")
+            if metric_type == "ratio"
+            else MetricSpec(name="orders", type=metric_type, value_column="purchase"),
+        ),
         identification=Randomized(control_group="control", allocation=allocation),
         assignment=SwitchbackAssignment(
             periods_per_cycle=_SHAPE[law][2],
@@ -263,7 +303,9 @@ def _frame_result(
             window=SwitchbackWindow(washout_steps=0, observation_steps=1),
         ),
         contrast_references=(
-            {"orders": UnitCycleTApproximation()} if law == "independent" else None
+            {"orders": reference if reference is not None else UnitCycleTApproximation()}
+            if law == "independent" and metric_type != "ratio"
+            else None
         ),
         plan=plan,
     )
@@ -290,6 +332,29 @@ def _both_routes(
         con.disconnect()
     frame = _frame_result(law, metric_type, rows)
     return warehouse, frame
+
+
+def _route_result(
+    tmp_path: Any,
+    route: str,
+    *,
+    law: str,
+    metric_type: Literal["mean", "conversion", "ratio"],
+    rows: list[dict[str, Any]],
+    reference: Any = None,
+    design_extra: dict[str, Any] | None = None,
+):
+    """One route's ContrastResult. ``reference`` applies to the frame route and ``design_extra``
+    to the warehouse route; a refusal propagates as the CodedError it raises."""
+    if route == "frame":
+        return _frame_result(law, metric_type, rows, reference=reference)
+    ibis = pytest.importorskip("ibis")
+    con = ibis.duckdb.connect()
+    try:
+        _create_tables(con, rows)
+        return _warehouse_result(tmp_path, con, law, metric_type, rows, design_extra=design_extra)
+    finally:
+        con.disconnect()
 
 
 @pytest.mark.parametrize("metric_type", _METRIC_TYPES)
@@ -374,3 +439,59 @@ def _load_with_margin(tmp_path: Any, route: str, margin: float) -> CodedError:
 def test_relative_margin_is_refused_on_both_routes(tmp_path, route):
     err = _load_with_margin(tmp_path, route, margin=0.05)
     assert (err.code, err.context["reason"]) == ("source.frame.switchback.plan", "relative_margin")
+
+
+def _run_case(tmp_path: Any, key: str, route: str):
+    """The outcome of one recorded percent-lift case on one route: a ContrastResult, or the
+    CodedError the route raises."""
+    from tests.estimation.test_unit_cycle_envelope import envelope
+    from tests.test_switchback_warehouse_declaration import _cuped_routes
+
+    try:
+        if key in ("unadjusted_mean", "conversion"):
+            metric_type = "mean" if key == "unadjusted_mean" else "conversion"
+            law = "independent" if metric_type == "mean" else "shared"
+            rows = _rows(law, metric_type)
+            return _route_result(tmp_path, route, law=law, metric_type=metric_type, rows=rows)
+        if key == "ratio":
+            rows = _rows("independent", "mean")
+            return _route_result(tmp_path, route, law="independent", metric_type="ratio", rows=rows)
+        if key == "cuped":
+            warehouse, frame = _cuped_routes(
+                tmp_path, law="shared_schedule", forecast_type="DOUBLE"
+            )
+            return (warehouse if route == "warehouse" else frame)["orders_adj"]
+        if key == "contrast_references":
+            return _route_result(
+                tmp_path,
+                route,
+                law="independent",
+                metric_type="mean",
+                rows=_rows("independent", "mean"),
+                reference=envelope(p=0.5, cycles=3, metric="orders"),
+                design_extra={
+                    "contrast_references": {"orders": {"kind": "unit_cycle_residual_variance_v1"}}
+                },
+            )
+        if key == "relative_margin":
+            return _load_with_margin(tmp_path, route, margin=0.05)
+    except CodedError as err:
+        return err
+    raise KeyError(key)
+
+
+@pytest.mark.parametrize("key", sorted(SWITCHBACK_PERCENT_LIFT))
+@pytest.mark.parametrize("route", ("frame", "warehouse"))
+def test_percent_lift_record_matches_measured_behaviour(tmp_path, key, route):
+    interaction = SWITCHBACK_PERCENT_LIFT[key]
+    verdict = interaction.warehouse if route == "warehouse" else interaction.frame
+    assert verdict is not None
+    outcome = _run_case(tmp_path, key, route)
+    if verdict.status == "supported":
+        assert outcome.relative_unavailable_reason is None
+        assert outcome.lift.lb is not None
+    elif isinstance(outcome, CodedError):
+        assert outcome.code == verdict.code
+    else:
+        assert outcome.relative_error_code == verdict.code
+        assert outcome.relative_unavailable_reason == "unsupported_construction"

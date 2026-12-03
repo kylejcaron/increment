@@ -510,6 +510,101 @@ WINDOW_LAW_SWITCHBACK_INTERACTIONS: Mapping[str, SwitchbackInteraction] = {
     ),
 }
 
+_PERCENT_LIFT_TESTS = "tests/test_switchback_percent_lift.py"
+_PERCENT_LIFT_EVIDENCE = (
+    f"{_PERCENT_LIFT_TESTS}::test_percent_lift_record_matches_measured_behaviour"
+)
+_PERCENT_LIFT_UNAVAILABLE = "estimation.contrast.percent_lift_unavailable"
+# Tracker for each switchback percent-lift row that is not yet supported.
+_T_PERCENT_LIFT = "2v8r"
+_PERCENT_LIFT_ADDITIVE = "the additive effect is unchanged"
+
+
+def _percent_lift_supported(reason: str) -> SwitchbackVerdict:
+    return SwitchbackVerdict("supported", None, reason, _PERCENT_LIFT_EVIDENCE, "request")
+
+
+def _percent_lift_unfinished(code: str, reason: str, stage: Stage) -> SwitchbackVerdict:
+    return SwitchbackVerdict(
+        "unfinished", code, reason, _PERCENT_LIFT_EVIDENCE, stage, _T_PERCENT_LIFT
+    )
+
+
+# Percent of the control level on a switchback contrast, by method interaction. Both routes
+# are named for every row.
+SWITCHBACK_PERCENT_LIFT: Mapping[str, SwitchbackInteraction] = {
+    "unadjusted_mean": SwitchbackInteraction(
+        "Percent of control: unadjusted mean",
+        _percent_lift_supported(
+            "the percent of the control level is reported where it is positive"
+        ),
+        frame=_percent_lift_supported(
+            "the percent of the control level is reported where it is positive"
+        ),
+    ),
+    "conversion": SwitchbackInteraction(
+        "Percent of control: conversion",
+        _percent_lift_supported(
+            "the percent of the control rate is reported when control has events"
+        ),
+        frame=_percent_lift_supported(
+            "the percent of the control rate is reported when control has events"
+        ),
+    ),
+    "ratio": SwitchbackInteraction(
+        "Percent of control: ratio metric",
+        _percent_lift_unfinished(
+            _PERCENT_LIFT_UNAVAILABLE,
+            f"the percent is withheld for a ratio metric; {_PERCENT_LIFT_ADDITIVE}",
+            "request",
+        ),
+        frame=_percent_lift_unfinished(
+            _PERCENT_LIFT_UNAVAILABLE,
+            f"the percent is withheld for a ratio metric; {_PERCENT_LIFT_ADDITIVE}",
+            "request",
+        ),
+    ),
+    "cuped": SwitchbackInteraction(
+        "Percent of control: CUPED-adjusted mean",
+        _percent_lift_unfinished(
+            _PERCENT_LIFT_UNAVAILABLE,
+            f"the percent is withheld for a CUPED-adjusted metric; {_PERCENT_LIFT_ADDITIVE}",
+            "declaration",
+        ),
+        frame=_percent_lift_unfinished(
+            _PERCENT_LIFT_UNAVAILABLE,
+            f"the percent is withheld for a CUPED-adjusted metric; {_PERCENT_LIFT_ADDITIVE}",
+            "request",
+        ),
+    ),
+    "contrast_references": SwitchbackInteraction(
+        "Percent of control: declared variance envelope",
+        _percent_lift_unfinished(
+            "source.switchback.contrast_reference",
+            "the warehouse route refuses a declared variance envelope before any estimate",
+            "request",
+        ),
+        frame=_percent_lift_unfinished(
+            _PERCENT_LIFT_UNAVAILABLE,
+            "the percent is withheld when a declared variance envelope replaces the reference",
+            "request",
+        ),
+    ),
+    "relative_margin": SwitchbackInteraction(
+        "Percent of control: margin",
+        _percent_lift_unfinished(
+            "source.frame.switchback.plan",
+            "a margin stated as a percent of control is not accepted",
+            "declaration",
+        ),
+        frame=_percent_lift_unfinished(
+            "source.frame.switchback.plan",
+            "a margin stated as a percent of control is not accepted",
+            "declaration",
+        ),
+    ),
+}
+
 
 @dataclass(frozen=True)
 class Cell:
