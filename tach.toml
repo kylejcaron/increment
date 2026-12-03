@@ -2283,6 +2283,7 @@ expose = [
   "Backend",
   "ConversionInference",
   "Correction",
+  "CONTROL_MOMENT_FIELDS",
   "default_frame_backend",
   "MultiplicityCorrection",
   "MetricType",

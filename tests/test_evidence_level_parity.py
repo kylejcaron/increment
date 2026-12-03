@@ -1158,7 +1158,7 @@ def test_frozen_cuped_and_quantile_inputs_match_independent_source_rows():
 
     from tests.estimation.test_cuped_linear import _reference
     from tests.parity_harness import matrix_data
-    from tests.parity_harness.expected_differences import without_gained_fit_fields
+    from tests.parity_harness.expected_differences import without_gained_fields
 
     units = _historical_input("cuped_unit_panel_input.json")
     live_units = _acquired_coordinate(units.scenario_id, units.ingress, units.baseline_revision)
@@ -1201,7 +1201,7 @@ def test_frozen_cuped_and_quantile_inputs_match_independent_source_rows():
     )
     frozen_envelope = fit_record["answer"]["envelope"]
     _assert_input_value(
-        without_gained_fit_fields(frozen_envelope, live_record["answer"]["envelope"]),
+        without_gained_fields(frozen_envelope, live_record["answer"]["envelope"]),
         frozen_envelope,
     )
     answer = fit_record["answer"]
@@ -1876,7 +1876,7 @@ def _assert_coordinate_inputs(live, frozen):
         through_observation_end,
         with_declared_favorable_sides,
         with_expected_difference,
-        without_gained_fit_fields,
+        without_gained_fields,
         without_metric_outcome_columns,
     )
 
@@ -1909,7 +1909,7 @@ def _assert_coordinate_inputs(live, frozen):
         differences=CONSUMER_INPUT_DIFFERENCES,
     )
     _assert_input_value(
-        without_gained_fit_fields(
+        without_gained_fields(
             expected_inputs,
             without_metric_outcome_columns(
                 expected_inputs, _source_input_identity_projection(live)
@@ -1944,7 +1944,7 @@ def _assert_coordinate_inputs(live, frozen):
                         for field in _RAW_REFERENCE_FIELDS:
                             if row[field] is not None:
                                 row[field] = "independently-validated-raw-reduction"
-    _assert_input_value(without_gained_fit_fields(expected, actual), expected)
+    _assert_input_value(without_gained_fields(expected, actual), expected)
 
 
 def _same_input_leaf(actual, expected, path):

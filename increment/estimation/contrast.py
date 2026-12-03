@@ -636,12 +636,55 @@ def _unit_centered_comoment(
     return controls[0], control_mean, control_m2, c2
 
 
+def _control_moments(
+    part: ContrastPartition, units: Sequence[str]
+) -> tuple[float, float, float, float] | None:
+    """Control moments of a partition, or None when they are not representable.
+
+    Control levels are optional evidence: an unrepresentable level leaves the
+    control moments unrecorded rather than refusing the additive partition.
+    """
+    if not part.unit_control_levels:
+        return None
+    try:
+        control = _unit_centered_comoment(
+            [part.unit_deltas[unit] for unit in units],
+            [part.unit_control_levels[unit] for unit in units],
+        )
+    except (OverflowError, ValueError):
+        return None
+    return control if all(math.isfinite(value) for value in control) else None
+
+
+def _merged_control_moments(
+    control_a: Sequence[float],
+    control_b: Sequence[float],
+    weight_b: float,
+    cross_scale: float,
+    scaled_delta: float,
+) -> tuple[float, float, float, float] | None:
+    """Chan-merge two control moment sets, or None when the merge is not representable."""
+    ref_ca, mean_ca, m2_ca, c2_a = control_a
+    ref_cb, mean_cb, m2_cb, c2_b = control_b
+    try:
+        delta_control = math.fsum((ref_cb, -ref_ca, mean_cb, -mean_ca))
+        scaled_control = delta_control * cross_scale
+        merged = (
+            ref_ca,
+            math.fsum((mean_ca, delta_control * weight_b)),
+            math.fsum((m2_ca, m2_cb, scaled_control * scaled_control)),
+            math.fsum((c2_a, c2_b, scaled_delta * scaled_control)),
+        )
+    except (OverflowError, ValueError):
+        return None
+    return merged if all(math.isfinite(value) for value in merged) else None
+
+
 def _partition_moments(
     part: ContrastPartition,
 ) -> tuple[int, int, float, float, float, tuple[float, float, float, float] | None]:
     units = sorted(part.unit_deltas)
     n_units = len(units)
-    control = None
     try:
         if part.randomization_law == "independent_bernoulli_order":
             reference, mean_residual, m2_delta = _unit_centered_moments(
@@ -652,18 +695,13 @@ def _partition_moments(
             residuals = [part.unit_deltas[unit] - reference for unit in units]
             mean_residual = math.fsum(residuals) / n_units
             m2_delta = math.fsum((residual - mean_residual) ** 2 for residual in residuals)
-        if part.unit_control_levels:
-            control = _unit_centered_comoment(
-                [part.unit_deltas[unit] for unit in units],
-                [part.unit_control_levels[unit] for unit in units],
-            )
     except (OverflowError, ValueError):
         _raise("estimation.contrast.contrast_partition_centered")
-    n_cycles = sum(part.cycles_by_unit.values())
-    moments = (reference, mean_residual, m2_delta, *(control or ()))
+    moments = (reference, mean_residual, m2_delta)
     if not all(math.isfinite(value) for value in moments):
         _raise("estimation.contrast.contrast_partition_centered")
-    return n_units, n_cycles, reference, mean_residual, m2_delta, control
+    n_cycles = sum(part.cycles_by_unit.values())
+    return n_units, n_cycles, reference, mean_residual, m2_delta, _control_moments(part, units)
 
 
 def reduce_contrast_partitions(parts: Sequence[ContrastPartition]) -> ContrastStats:
@@ -758,21 +796,9 @@ def reduce_contrast_partitions(parts: Sequence[ContrastPartition]) -> ContrastSt
         if control_a is None or control_b is None:
             control_a = None
         else:
-            ref_ca, mean_ca, m2_ca, c2_a = control_a
-            ref_cb, mean_cb, m2_cb, c2_b = control_b
-            delta_control = math.fsum((ref_cb, -ref_ca, mean_cb, -mean_ca))
-            scaled_control = delta_control * cross_scale
-            merged_control = (
-                ref_ca,
-                math.fsum((mean_ca, delta_control * (n_b / n_total))),
-                math.fsum((m2_ca, m2_cb, scaled_control * scaled_control)),
-                math.fsum((c2_a, c2_b, scaled_delta * scaled_control)),
+            control_a = _merged_control_moments(
+                control_a, control_b, n_b / n_total, cross_scale, scaled_delta
             )
-            if not all(
-                math.isfinite(value) for value in (delta_control, scaled_control, *merged_control)
-            ):
-                _raise("estimation.contrast.contrast_reduction_delta_mean_finite")
-            control_a = merged_control
         n_a = n_total
         cycles_a += cycles_b
         mean_a = merged_mean

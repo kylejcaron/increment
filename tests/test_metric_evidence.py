@@ -38,7 +38,7 @@ from tests.parity_harness.expected_differences import (
     with_declared_favorable_sides,
     without_absent_relative_posterior_state,
     without_gained_arm_facts,
-    without_gained_fit_fields,
+    without_gained_fields,
     without_guardrail_segments,
     without_value_row_scale,
 )
@@ -355,7 +355,7 @@ def _assert_export_moment_rows_close(expected_rows, actual_rows, declared):
             expected_payload = json.loads(expected_fit)
             _compare_aggregate(
                 expected_payload,
-                without_gained_fit_fields(expected_payload, json.loads(actual_fit)),
+                without_gained_fields(expected_payload, json.loads(actual_fit)),
             )
 
 
@@ -515,7 +515,7 @@ def test_identity_fixtures_unchanged(tmp_path):  # noqa: PLR0915
         )
         _assert_replay_rows_close(
             frozen_fit_payload,
-            without_gained_fit_fields(frozen_fit_payload, _warehouse_fit_payload(live_cube)),
+            without_gained_fields(frozen_fit_payload, _warehouse_fit_payload(live_cube)),
         )
         _assert_export_moment_rows_close(
             _frozen_export_rows("mixed_warehouse"),

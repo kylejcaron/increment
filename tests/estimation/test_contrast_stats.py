@@ -505,6 +505,48 @@ def test_finite_partition_centered_overflow_is_coded(values, shared):
     assert caught.value.code == "estimation.contrast.contrast_partition_centered"
 
 
+def _control_quad(stats) -> tuple[object, object, object, object]:
+    return (
+        stats.reference_control,
+        stats.mean_control_residual,
+        stats.m2_control,
+        stats.c2_delta_control,
+    )
+
+
+@pytest.mark.parametrize("shared", [False, True])
+def test_unrepresentable_control_levels_leave_the_additive_row_and_unset_control(shared):
+    # The control residual 2e308 is not binary64, so control moments are unrecorded.
+    # The additive row is unchanged: D = (2, 3) gives reference 2, mean residual 0.5, m2 0.5.
+    partition = part(
+        unit_deltas={"a": 2.0, "b": 3.0},
+        unit_control_levels={"a": 1e308, "b": -1e308},
+        cycles_by_unit={"a": 2, "b": 2},
+        **(
+            {"randomization_law": "shared_schedule", "independence_grain": "shared_block"}
+            if shared
+            else {}
+        ),
+    )
+    stats = reduce_contrast_partitions([partition])
+    assert (stats.reference_delta, stats.mean_residual, stats.m2_delta) == (2.0, 0.5, 0.5)
+    assert _control_quad(stats) == (None, None, None, None)
+
+
+def test_merged_control_overflow_leaves_control_unset():
+    # Each partition's control moments are finite; the merge shifts the control reference by 2e308.
+    stats = reduce_contrast_partitions(
+        [
+            part(unit_deltas={"a": 2.0}, unit_control_levels={"a": 1e308}, cycles_by_unit={"a": 2}),
+            part(
+                unit_deltas={"b": 3.0}, unit_control_levels={"b": -1e308}, cycles_by_unit={"b": 2}
+            ),
+        ]
+    )
+    assert (stats.reference_delta, stats.mean_residual) == (2.0, 0.5)
+    assert _control_quad(stats) == (None, None, None, None)
+
+
 def _stats_fields() -> dict[str, Any]:
     """A valid ContrastStats payload with no control moments recorded."""
     return reduce_contrast_partitions([part()]).model_dump()

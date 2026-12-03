@@ -18,6 +18,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass, field
 from typing import Any, cast
 
+from increment._literals import CONTROL_MOMENT_FIELDS
 from tests.parity_harness.comparison import TOLERANCE, nested_close
 
 BinomialCounts = tuple[int, int, int, int]
@@ -1450,17 +1451,12 @@ def with_expected_difference(
 _GAINED_AFTER_CAPTURE = {
     "_projections": ("covariate_mean_differences", "within_arm_scatter"),
     "triangular_factor": ("within_arm_scatter",),
-    "reference_delta": (
-        "reference_control",
-        "mean_control_residual",
-        "m2_control",
-        "c2_delta_control",
-    ),
+    "reference_delta": CONTROL_MOMENT_FIELDS,
 }
 FIT_FIELDS_GAINED_AFTER_CAPTURE = _GAINED_AFTER_CAPTURE["_projections"]
 
 
-def without_gained_fit_fields(expected: Any, actual: Any) -> Any:
+def without_gained_fields(expected: Any, actual: Any) -> Any:
     """``actual`` without the fields its frozen ``expected`` value predates.
 
     Only a mapping marked by an entry of ``_GAINED_AFTER_CAPTURE`` (a CUPED fit, a fit state,
@@ -1470,8 +1466,7 @@ def without_gained_fit_fields(expected: Any, actual: Any) -> Any:
     """
     if isinstance(expected, Mapping) and isinstance(actual, Mapping):
         projected = {
-            key: without_gained_fit_fields(expected.get(key), value)
-            for key, value in actual.items()
+            key: without_gained_fields(expected.get(key), value) for key, value in actual.items()
         }
         for marker, gained in _GAINED_AFTER_CAPTURE.items():
             if marker in actual and marker in expected:
@@ -1485,8 +1480,7 @@ def without_gained_fit_fields(expected: Any, actual: Any) -> Any:
         and len(expected) == len(actual)
     ):
         paired = [
-            without_gained_fit_fields(left, right)
-            for left, right in zip(expected, actual, strict=True)
+            without_gained_fields(left, right) for left, right in zip(expected, actual, strict=True)
         ]
         return tuple(paired) if isinstance(actual, tuple) else paired
     return actual

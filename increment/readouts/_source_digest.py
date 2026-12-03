@@ -6,6 +6,7 @@ from hashlib import sha256
 from typing import Any
 
 from increment._canonical import canonical_json_bytes
+from increment._literals import CONTROL_MOMENT_FIELDS
 
 _FLOAT_INPUT_FIELDS = {"dimension_value", "ds", "n_control", "n_treat", "segment"}
 
@@ -46,10 +47,7 @@ def input_evidence(value: Any, *, field: str | None = None) -> Any:
                 "mean_control",
                 "mean_treat",
                 # Control-level moments are derived from the same retained rows.
-                "reference_control",
-                "mean_control_residual",
-                "m2_control",
-                "c2_delta_control",
+                *CONTROL_MOMENT_FIELDS,
                 # Rendered text: identity keeps codes and structured context.
                 "display",
                 "note",

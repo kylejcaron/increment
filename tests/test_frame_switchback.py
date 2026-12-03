@@ -2278,3 +2278,51 @@ def test_additive_evidence_is_unchanged_by_control_levels():
         0.5,
         (3, 1),
     )
+
+
+def _control_quad(stats) -> tuple[object, object, object, object]:
+    return (
+        stats.reference_control,
+        stats.mean_control_residual,
+        stats.m2_control,
+        stats.c2_delta_control,
+    )
+
+
+def test_unrepresentable_independent_control_level_leaves_the_additive_row():
+    # p = 0.2, CT cycles (C, T) = (1e308, 1e308): the control level 2.5e308 is not binary64.
+    # Each unit contrasts equal values, so the additive row is exactly zero.
+    stats = _reduce_rows(
+        IndependentBernoulliOrder(probability_ct=0.2),
+        {"a": [("CT", (1e308, 1e308))], "b": [("CT", (1e308, 1e308))]},
+    )
+    assert (stats.reference_delta, stats.mean_residual, stats.m2_delta) == (0.0, 0.0, 0.0)
+    assert stats.exact_delta_total == (0, 1)
+    assert _control_quad(stats) == (None, None, None, None)
+
+
+def test_unrepresentable_fixed_count_control_totals_leave_the_additive_row():
+    # K = 3, m = 1, unit-cycle: unit a controls at +1e308, unit b at -1e308. Their control
+    # residual 2e308 is not binary64; each unit's treated and control totals cancel to zero.
+    stats = _reduce_rows(
+        FixedCountOrder(treated_periods=1, independence_unit="unit_cycle"),
+        {
+            "a": [("TCC", (1e308, 1e308, 1e308))],
+            "b": [("TCC", (-1e308, -1e308, -1e308))],
+        },
+    )
+    assert (stats.reference_delta, stats.mean_residual, stats.m2_delta) == (0.0, 0.0, 0.0)
+    assert stats.exact_delta_total == (0, 1)
+    assert _control_quad(stats) == (None, None, None, None)
+
+
+def test_unrepresentable_independent_unit_levels_leave_the_additive_row():
+    # p = 0.5 (weight 1): unit control levels +1e308 and -1e308. Their residual 2e308 is not
+    # binary64; each unit contrasts equal values, so the additive row is exactly zero.
+    stats = _reduce_rows(
+        IndependentBernoulliOrder(probability_ct=0.5),
+        {"a": [("CT", (1e308, 1e308))], "b": [("CT", (-1e308, -1e308))]},
+    )
+    assert (stats.reference_delta, stats.mean_residual, stats.m2_delta) == (0.0, 0.0, 0.0)
+    assert stats.exact_delta_total == (0, 1)
+    assert _control_quad(stats) == (None, None, None, None)

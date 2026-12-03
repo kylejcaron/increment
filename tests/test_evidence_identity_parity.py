@@ -14,6 +14,7 @@ from typing import Any, cast
 
 import pytest
 
+from increment._literals import CONTROL_MOMENT_FIELDS
 from increment.result_envelope import ResultCell
 from tests.analysis_factory import held_source
 from tests.parity_harness import registrations_line5 as _line5
@@ -511,14 +512,6 @@ def _without_snapshot_identity(value: Any, *, clear_content_digest: bool = False
     return value
 
 
-_CONTROL_LEVEL_KEYS = (
-    "reference_control",
-    "mean_control_residual",
-    "m2_control",
-    "c2_delta_control",
-)
-
-
 def _post_capture_row_projection(expected: Any, actual: Any) -> Any:
     if isinstance(expected, Mapping) and isinstance(actual, Mapping):
         projected = {
@@ -543,7 +536,7 @@ def _post_capture_row_projection(expected: Any, actual: Any) -> Any:
             projected.pop("value_scale")
         if "reference_delta" in expected and "reference_control" not in expected:
             # Recorded answers predate the control-level moments.
-            for key in _CONTROL_LEVEL_KEYS:
+            for key in CONTROL_MOMENT_FIELDS:
                 projected.pop(key, None)
         if "lift" in expected and "metric" in expected:
             projected, _ = _retained_capture_projection(expected, projected)

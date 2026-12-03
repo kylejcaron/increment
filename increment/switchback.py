@@ -1303,18 +1303,10 @@ def _build_stats(
             else exact_values
         )
         ct_sums, tc_sums = _exact_branch_sums(branch_values, ct, rows=1)
-        try:
-            levels = _arm_averages(
-                np.asarray(exact_values).reshape(treated.shape), treated, assignment
-            )
-        except (OverflowError, ValueError):
-            reject_numeric(
-                message=f"metric {spec.name!r}: control level cannot be represented",
-                metric=spec.name,
-                reason="centered_contrast_reduction_overflow",
-            )
+        control_levels = _representable_control_levels(
+            np.asarray(exact_values).reshape(treated.shape), treated, assignment
+        )
         deltas: dict[str, float] = {}
-        control_levels: dict[str, float] = {}
         exact_deltas: dict[str, tuple[int, int]] = {}
         cycles_by_unit: dict[str, int] = {}
         for index in order:
@@ -1325,7 +1317,6 @@ def _build_stats(
                 )
                 # Round once, after exact cancellation of the weighted terms.
                 cycle_average = float(exact_average)
-                control_level = float(levels[index][1])
             except OverflowError:
                 reject_numeric(
                     message=(
@@ -1336,9 +1327,13 @@ def _build_stats(
                     reason="cycle_contribution_overflow",
                 )
             deltas[token] = cycle_average
-            control_levels[token] = control_level
             exact_deltas[token] = (exact_average.numerator, exact_average.denominator)
             cycles_by_unit[token] = n_cycles
+        unit_control_levels = (
+            {}
+            if control_levels is None
+            else {tokens[index]: control_levels[index] for index in order}
+        )
         window = summaries.window
         partition = ContrastPartition(
             metric=spec.name,
@@ -1352,7 +1347,7 @@ def _build_stats(
             control_group=summaries.control_group,
             treatment_group=summaries.treatment_group,
             unit_deltas=deltas,
-            unit_control_levels=control_levels,
+            unit_control_levels=unit_control_levels,
             exact_unit_deltas=exact_deltas,
             cycles_by_unit=cycles_by_unit,
             unit_slopes=slopes,
@@ -1446,18 +1441,10 @@ def _build_shared_stats(
             if isinstance(observations, np.ndarray) and observations.dtype.kind in "fiu"
             else None
         )
-        try:
-            levels = _arm_averages(
-                np.asarray(observations).reshape(treated.shape), treated, assignment
-            )
-        except (OverflowError, ValueError):
-            reject_numeric(
-                message=f"metric {spec.name!r}: control level cannot be represented",
-                metric=spec.name,
-                reason="centered_contrast_reduction_overflow",
-            )
+        control_levels = _representable_control_levels(
+            np.asarray(observations).reshape(treated.shape), treated, assignment
+        )
         block_deltas: dict[str, float] = {}
-        block_controls: dict[str, float] = {}
         block_sizes: dict[str, int] = {}
         for offset, current_cycle in enumerate(cycles):
             try:
@@ -1472,7 +1459,6 @@ def _build_shared_stats(
                         exact_total += _exact_signed_total(((1, second), (-1, first)))
                 exact_delta = exact_total / (n_units * exact_weights[offset])
                 x_b = float(exact_delta)
-                control_level = float(levels[offset][1])
             except OverflowError:
                 reject_numeric(
                     message=f"metric {spec.name!r}: shared-block contribution overflowed",
@@ -1492,8 +1478,12 @@ def _build_shared_stats(
                 )
             token = str(current_cycle)
             block_deltas[token] = x_b
-            block_controls[token] = control_level
             block_sizes[token] = n_units
+        block_controls = (
+            {}
+            if control_levels is None
+            else {str(cycle): level for cycle, level in zip(cycles, control_levels, strict=True)}
+        )
         window = summaries.window
         partition = ContrastPartition(
             metric=spec.name,
@@ -1907,6 +1897,38 @@ def _pilot_profiles(
     return observed, align(schedule.treated, draw_order)
 
 
+def _representable_control_levels(
+    observations: np.ndarray, treated: np.ndarray, assignment: SwitchbackAssignment
+) -> list[float] | None:
+    """Per-replicate control-arm levels, or None when any is not representable.
+
+    Control levels are optional evidence: None leaves the control moments unrecorded
+    and never refuses the additive row.
+    """
+    try:
+        levels = _arm_averages(observations, treated, assignment)
+        return [float(control) for _, control in levels]
+    except (OverflowError, ValueError):
+        return None
+
+
+def _fixed_count_control_moments(
+    sums: Sequence[Fraction], n: int, per_replicate: int, m: int, k: int
+) -> tuple[float, float, float, float] | None:
+    """Control moments from the exact group sums, or None when not representable.
+
+    Replicate i has control level C_i = S_control / ((k - m) * per_replicate) and
+    treated level T_i = S_treated / (m * per_replicate); its contrast is T_i - C_i.
+    """
+    levels = [sums[2 * i] / ((k - m) * per_replicate) for i in range(n)]
+    deltas = [sums[2 * i + 1] / (m * per_replicate) - level for i, level in enumerate(levels)]
+    try:
+        moments = _unit_centered_comoment([float(d) for d in deltas], [float(c) for c in levels])
+    except (OverflowError, ValueError):
+        return None
+    return moments if all(math.isfinite(value) for value in moments) else None
+
+
 def _fixed_count_stats(
     assignment: SwitchbackAssignment,
     specs: Sequence[MetricSpec],
@@ -1943,16 +1965,14 @@ def _fixed_count_stats(
             numerators = ((k - m) * sums[2 * i + 1] - m * sums[2 * i] for i in range(n))
             total, m2 = _fixed_count_moments(numerators, n, per_replicate * m * (k - m))
             point = float(total / n)
-            levels = _arm_averages(cell_values, treated, assignment)
-            control_ref, control_mean, control_m2, control_c2 = _unit_centered_comoment(
-                [float(t - c) for t, c in levels], [float(c) for _, c in levels]
-            )
         except (OverflowError, ValueError):
             _reject_numeric(
                 message=f"metric {spec.name!r}: centered contrast cannot be represented",
                 metric=spec.name,
                 reason="centered_contrast_reduction_overflow",
             )
+        control = _fixed_count_control_moments(sums, n, per_replicate, m, k)
+        control_ref, control_mean, control_m2, control_c2 = control or (None, None, None, None)
         stats[spec.name] = ContrastStats(
             metric=spec.name,
             aggregation="any" if spec.type == "conversion" else "sum",
