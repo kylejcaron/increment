@@ -328,8 +328,8 @@ class SwitchbackAssignment(_AssignmentModel):
                 refuse(
                     SWITCHBACK_ASSIGNMENT,
                     message=(
-                        "per-arm treated counts have one exposure per arm; "
-                        "read exposure_by_arm(control) instead"
+                        "per-arm treated counts have one exposure per arm, so a single "
+                        "exposure is undefined"
                     ),
                     treated_periods=self.sequence.treated_periods,
                     reason="per_arm_counts",
@@ -345,6 +345,14 @@ class SwitchbackAssignment(_AssignmentModel):
             sequence.treated_periods, dict
         ):
             raise TypeError("exposure_by_arm is defined only for per-arm fixed counts")
+        if control in sequence.treated_periods:
+            refuse(
+                SWITCHBACK_ASSIGNMENT,
+                message="the control arm cannot also carry a per-arm treated count",
+                control_group=control,
+                treated_periods=sequence.treated_periods,
+                reason="control_in_per_arm_counts",
+            )
         k = self.periods_per_cycle
         treatments = {arm: count / k for arm, count in sequence.treated_periods.items()}
         return {control: (k - sequence.treated_total) / k, **treatments}

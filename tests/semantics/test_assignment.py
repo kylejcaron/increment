@@ -409,3 +409,10 @@ def test_omitted_allocation_is_derived_from_per_arm_counts():
         assignment=_fixed_count(3, {"B": 1, "C": 1}),
     )
     assert envelope.identification.allocation == {"A": 1 / 3, "B": 1 / 3, "C": 1 / 3}
+
+
+def test_control_cannot_also_carry_a_per_arm_count():
+    with pytest.raises(InvalidRequestError) as caught:
+        _fixed_count(6, {"A": 1, "B": 2}).exposure_by_arm("A")
+    assert caught.value.code == "source.frame.switchback.assignment"
+    assert caught.value.context["reason"] == "control_in_per_arm_counts"
