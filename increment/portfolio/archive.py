@@ -1,0 +1,867 @@
+"""Record each program and experiment once, in one archive file the team commits."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import secrets
+import stat
+from collections.abc import Mapping, Sequence
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Annotated, Literal, Self, cast
+
+from pydantic import (
+    AfterValidator,
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    ValidationError,
+    model_validator,
+)
+from pydantic_core import PydanticCustomError
+
+from increment._canonical import canonical_json_loads
+from increment._replication_evidence import _TARGET
+from increment.errors import (
+    MODEL_FIELD_REFUSALS,
+    CodedError,
+    CodedModel,
+    InvalidRequestError,
+    RefusalSpec,
+    WireFormatError,
+    refuse,
+)
+from increment.kernel.ports import RunRecord
+from increment.portfolio.corpus import _RUN, TrialEvidence, TrialRegistration
+from increment.portfolio.joint import _REPLAY, JointCapture
+from increment.store import ResultsStore, RunHandle
+from increment.synthesis import Member, Replication, ReplicationSet, capture
+
+_VERSION = 1
+
+_Name = Annotated[str, StringConstraints(strict=True, min_length=1)]
+_Hash = Annotated[str, StringConstraints(strict=True, pattern=r"^sha256:[0-9a-f]{64}$")]
+_Count = Annotated[int, Field(strict=True, ge=0)]
+_Time = Annotated[AwareDatetime, AfterValidator(lambda value: value.astimezone(UTC))]
+
+_MISSING = RefusalSpec(
+    "portfolio.archive.missing_entry",
+    InvalidRequestError,
+    template="The experiment archive has no {kind} {name!r}; {action}.",
+)
+_DUPLICATE = RefusalSpec(
+    "portfolio.archive.duplicate_entry",
+    InvalidRequestError,
+    template="The experiment archive already has {kind} {name!r}; {action}.",
+)
+_SET_MISMATCH = RefusalSpec(
+    "portfolio.archive.replication_set_mismatch",
+    InvalidRequestError,
+    template=(
+        "The replication set does not match the archive: {reason}. "
+        "Build the set with ExperimentArchive.replication_set."
+    ),
+)
+_SCHEMA = RefusalSpec(
+    "portfolio.archive.unsupported_schema",
+    WireFormatError,
+    template=(
+        "Cannot read the experiment archive {path}: {reason}. A file from a newer "
+        "version needs a newer Increment; restore a damaged file from version control."
+    ),
+)
+_CHANGED = RefusalSpec(
+    "portfolio.archive.changed_on_disk",
+    InvalidRequestError,
+    template=(
+        "The experiment archive {path} changed on disk after it was opened; "
+        "open it again, repeat your change and save."
+    ),
+)
+_REPLACE_WITH_RUN = "it has a recorded run; remove the run with remove_run first"
+_SAME_ARMS = "same treatment and control"
+_OWNER_ONLY = 0o600
+
+
+class _Record(CodedModel, BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
+
+
+class ArchivedMetric(_Record):
+    """One metric a program measures, with the assumptions synthesis relies on."""
+
+    definition: _Name
+    unit: _Name
+    untransformed: bool
+    finite_variance: bool | None = None
+    positive_ratio_scale: bool | None = None
+
+    def __init__(
+        self,
+        definition: str,
+        unit: str,
+        *,
+        untransformed: bool,
+        finite_variance: bool | None = None,
+        positive_ratio_scale: bool | None = None,
+    ) -> None:
+        CodedModel.__init__(
+            self,
+            definition=definition,
+            unit=unit,
+            untransformed=untransformed,
+            finite_variance=finite_variance,
+            positive_ratio_scale=positive_ratio_scale,
+        )
+
+
+class _Program(_Record):
+    intervention_class: _Name
+    intervention: _Name
+    comparator: _Name
+    population: _Name
+    observation_window: _Name
+    randomization_unit: _Name
+    control: _Name
+    treatment: _Name
+    one_fixed_look: bool
+    independent_units: bool
+    metrics: dict[_Name, ArchivedMetric]
+
+
+class _RunRow(_Record):
+    analysis_spec_hash: _Name
+    run_id: _Name
+    manifest_hash: _Hash
+    pinned_at: _Time
+
+
+class _RemovedRun(_RunRow):
+    removed_at: _Time
+    note: _Name
+
+
+class _Entry(_Record):
+    program: _Name
+    setting: _Name
+    independence_group: _Name
+    protocol_id: _Name
+    registered_at: _Time
+    planned_control: _Count | None = None
+    planned_treatment: _Count | None = None
+    enrollment_start: _Time | None = None
+    control: _Name | None = None
+    treatment: _Name | None = None
+    run: _RunRow | None = None
+    removed_runs: tuple[_RemovedRun, ...] = ()
+
+    @model_validator(mode="after")
+    def _sorted_unique_removals(self) -> Self:
+        removed = tuple(sorted(self.removed_runs, key=lambda row: (row.removed_at, row.run_id)))
+        keys = {(row.removed_at, row.run_id) for row in removed}
+        if len(keys) != len(removed):
+            raise PydanticCustomError(
+                "duplicate_removal", "a run is removed twice at the same time"
+            )
+        object.__setattr__(self, "removed_runs", removed)
+        return self
+
+
+class _File(_Record):
+    schema_version: Annotated[int, Field(strict=True, ge=1, le=_VERSION)]
+    programs: dict[_Name, _Program]
+    experiments: dict[_Name, _Entry]
+
+
+def _digest(payload: bytes) -> str:
+    return hashlib.sha256(payload).hexdigest()
+
+
+def _read(path: Path) -> tuple[_File, str]:
+    payload = path.read_bytes()
+    try:
+        data = canonical_json_loads(payload.decode("utf-8"))
+    except ValueError as exc:
+        refuse(_SCHEMA, path=str(path), reason=str(exc))
+    if not isinstance(data, dict):
+        refuse(_SCHEMA, path=str(path), reason="the file is not a JSON object")
+    try:
+        archive = _File.model_validate_json(json.dumps(data, allow_nan=False), strict=True)
+    except ValidationError as exc:
+        error = exc.errors()[0]
+        location = ".".join(str(part) for part in error["loc"])
+        refuse(_SCHEMA, path=str(path), reason=f"{location}: {error['msg']}")
+    except (CodedError, ValueError) as exc:
+        refuse(_SCHEMA, path=str(path), reason=str(exc))
+    for experiment_id, entry in archive.experiments.items():
+        if entry.program not in archive.programs:
+            reason = f"experiment {experiment_id!r} names program {entry.program!r}, which is not in the file"
+            refuse(_SCHEMA, path=str(path), reason=reason)
+    return archive, _digest(payload)
+
+
+def _require_name(model: str, field: str, value: object) -> None:
+    """Refuse a program name or experiment ID the file cannot store, before any change."""
+    if not isinstance(value, str):
+        refuse(
+            MODEL_FIELD_REFUSALS["model.field.type"],
+            model=model,
+            field=field,
+            value=value,
+            constraint="a string",
+        )
+    if not value:
+        refuse(
+            MODEL_FIELD_REFUSALS["model.field.length"],
+            model=model,
+            field=field,
+            value=value,
+            constraint="at least one character",
+        )
+
+
+def _build[RecordT: _Record](record: type[RecordT], method: str, **fields: object) -> RecordT:
+    """Build an internal record; a field refusal names the public ``method``, not the record."""
+    try:
+        return record(**fields)
+    except InvalidRequestError as exc:
+        if exc.code not in MODEL_FIELD_REFUSALS or exc.context.get("model") != record.__name__:
+            raise
+        refuse(MODEL_FIELD_REFUSALS[exc.code], **(dict(exc.context) | {"model": method}))
+
+
+def _require_aware(model: str, field: str, value: object) -> None:
+    if not isinstance(value, datetime) or value.utcoffset() is None:
+        refuse(
+            MODEL_FIELD_REFUSALS["model.field.type"],
+            model=model,
+            field=field,
+            value=value,
+            constraint="a timezone-aware datetime",
+        )
+
+
+class ExperimentArchive:
+    """Programs and experiments recorded once, saved as deterministic JSON.
+
+    Start one with ``create`` or load one with ``open``. The file holds declarations
+    and run references, never outcomes, so it can be committed. ``paired_dir``
+    (default ``paired/`` beside the file) is where paired outcome summaries are kept;
+    it is never written into the file.
+    """
+
+    __slots__ = ("_digest", "_entries", "_paired_dir", "_path", "_programs")
+
+    def __init__(
+        self,
+        *,
+        _path: Path,
+        _paired_dir: Path,
+        _programs: dict[str, _Program],
+        _entries: dict[str, _Entry],
+        _digest: str | None,
+    ) -> None:
+        self._path = _path
+        self._paired_dir = _paired_dir
+        self._programs = _programs
+        self._entries = _entries
+        self._digest = _digest
+
+    @staticmethod
+    def _paths(path: Path | str, paired_dir: Path | str | None) -> tuple[Path, Path]:
+        resolved = Path(path).resolve()
+        paired = resolved.parent / "paired" if paired_dir is None else Path(paired_dir).resolve()
+        return resolved, paired
+
+    @classmethod
+    def create(cls, path: Path | str, *, paired_dir: Path | str | None = None) -> ExperimentArchive:
+        """Start an empty archive at ``path``, which must not exist yet."""
+        resolved, paired = cls._paths(path, paired_dir)
+        if resolved.exists():
+            refuse(
+                _DUPLICATE,
+                kind="file",
+                name=str(resolved),
+                action="open it with ExperimentArchive.open",
+            )
+        return cls(_path=resolved, _paired_dir=paired, _programs={}, _entries={}, _digest=None)
+
+    @classmethod
+    def open(cls, path: Path | str, *, paired_dir: Path | str | None = None) -> ExperimentArchive:
+        """Load a saved archive; files any earlier version wrote open unchanged."""
+        resolved, paired = cls._paths(path, paired_dir)
+        try:
+            archive, digest = _read(resolved)
+        except FileNotFoundError:
+            refuse(
+                _MISSING,
+                kind="file",
+                name=str(resolved),
+                action="start it with ExperimentArchive.create",
+            )
+        return cls(
+            _path=resolved,
+            _paired_dir=paired,
+            _programs=dict(archive.programs),
+            _entries=dict(archive.experiments),
+            _digest=digest,
+        )
+
+    def add_program(  # noqa: PLR0913
+        self,
+        name: str,
+        *,
+        intervention_class: str,
+        intervention: str,
+        comparator: str,
+        population: str,
+        observation_window: str,
+        randomization_unit: str,
+        control: str,
+        treatment: str,
+        one_fixed_look: bool,
+        independent_units: bool,
+        metrics: Mapping[str, ArchivedMetric],
+        replace: bool = False,
+    ) -> None:
+        """Record the facts every experiment of one program shares.
+
+        ``name`` is the definition version; ``intervention_class`` groups its revisions.
+        ``replace=True`` corrects a program none of whose experiments has a run; with a
+        run recorded, it may only add metrics.
+        """
+        _require_name("ExperimentArchive.add_program", "name", name)
+        program = _build(
+            _Program,
+            "ExperimentArchive.add_program",
+            intervention_class=intervention_class,
+            intervention=intervention,
+            comparator=comparator,
+            population=population,
+            observation_window=observation_window,
+            randomization_unit=randomization_unit,
+            control=control,
+            treatment=treatment,
+            one_fixed_look=one_fixed_look,
+            independent_units=independent_units,
+            metrics=dict(metrics),
+        )
+        if control == treatment:
+            refuse(
+                _TARGET,
+                experiment_id=name,
+                reason=f"program {name} declares the same treatment and control",
+            )
+        current = self._programs.get(name)
+        if current is not None:
+            if not replace:
+                refuse(
+                    _DUPLICATE,
+                    kind="program",
+                    name=name,
+                    action="pass replace=True to correct its declared fields",
+                )
+            has_run = any(
+                entry.run is not None for entry in self._entries.values() if entry.program == name
+            )
+            if has_run and not _only_adds_metrics(current, program):
+                refuse(
+                    _DUPLICATE,
+                    kind="program",
+                    name=name,
+                    action=(
+                        "an experiment of it has a recorded run; remove that run with "
+                        "remove_run first, or change only by adding metrics"
+                    ),
+                )
+        for experiment_id, entry in self._entries.items():
+            if entry.program == name and len(set(_arms(program, entry))) == 1:
+                refuse(_TARGET, experiment_id=experiment_id, reason=_SAME_ARMS)
+        self._programs[name] = program
+
+    def register(
+        self,
+        experiment_id: str,
+        *,
+        program: str,
+        setting: str,
+        independence_group: str,
+        protocol_id: str,
+        registered_at: datetime,
+        planned_control: int | None = None,
+        planned_treatment: int | None = None,
+        enrollment_start: datetime | None = None,
+        control: str | None = None,
+        treatment: str | None = None,
+        replace: bool = False,
+    ) -> None:
+        """Record one experiment of a program, without a run.
+
+        Arms default to the program's. ``replace=True`` corrects an experiment that has
+        no recorded run and keeps its removed runs.
+        """
+        _require_name("ExperimentArchive.register", "program", program)
+        if program not in self._programs:
+            refuse(
+                _MISSING,
+                kind="program",
+                name=program,
+                action="add it with add_program first",
+            )
+        _require_name("ExperimentArchive.register", "experiment_id", experiment_id)
+        _require_aware("ExperimentArchive.register", "registered_at", registered_at)
+        if enrollment_start is not None:
+            _require_aware("ExperimentArchive.register", "enrollment_start", enrollment_start)
+        current = self._entries.get(experiment_id)
+        entry = _build(
+            _Entry,
+            "ExperimentArchive.register",
+            program=program,
+            setting=setting,
+            independence_group=independence_group,
+            protocol_id=protocol_id,
+            registered_at=registered_at,
+            planned_control=planned_control,
+            planned_treatment=planned_treatment,
+            enrollment_start=enrollment_start,
+            control=control,
+            treatment=treatment,
+            removed_runs=() if current is None else current.removed_runs,
+        )
+        if len(set(_arms(self._programs[program], entry))) == 1:
+            refuse(_TARGET, experiment_id=experiment_id, reason=_SAME_ARMS)
+        if current is not None:
+            if not replace:
+                refuse(
+                    _DUPLICATE,
+                    kind="experiment",
+                    name=experiment_id,
+                    action="pass replace=True to correct its declared fields",
+                )
+            if current.run is not None:
+                refuse(_DUPLICATE, kind="experiment", name=experiment_id, action=_REPLACE_WITH_RUN)
+        self._entries[experiment_id] = entry
+
+    def add_run(
+        self, store: ResultsStore, run: RunRecord, *, paired: JointCapture | None = None
+    ) -> None:
+        """Check a saved run against its experiment and record it, pinned now.
+
+        The run is reopened from ``store`` by its key, so it must be saved there; the
+        reopened run is the one checked and recorded. Pass ``paired`` exactly when the
+        run was saved from a ``JointCapture``; its summary is written to ``paired_dir``.
+        """
+        experiment_id = run.experiment_id
+        entry = self._entries.get(experiment_id)
+        if entry is None:
+            refuse(_MISSING, kind="experiment", name=experiment_id, action="register it first")
+        if entry.run is not None:
+            refuse(
+                _DUPLICATE,
+                kind="a run for experiment",
+                name=experiment_id,
+                action="remove it with remove_run before adding another",
+            )
+        handle = store.open_run(experiment_id, run.analysis_spec_hash, run.run_id)
+        reopened = handle.run
+        if (paired is None) != (reopened.joint_evidence_sha256 is None):
+            reason = (
+                "the run was saved with paired outcomes; pass the JointCapture it was saved "
+                "from as paired="
+                if paired is None
+                else "the run was saved without paired outcomes; omit paired="
+            )
+            refuse(_RUN, experiment_id=experiment_id, reason=reason)
+        payload = None if paired is None else paired.to_payload()
+        joint = None if payload is None else JointCapture.replay(payload, run=handle)
+        registration = self._registration(experiment_id, reopened.manifest_hash)
+        TrialEvidence.capture(registration, reopened, joint=joint)
+        if payload is not None:
+            self._write_paired(payload, reopened.manifest_hash)
+        row = _RunRow(
+            analysis_spec_hash=reopened.analysis_spec_hash,
+            run_id=reopened.run_id,
+            manifest_hash=reopened.manifest_hash,
+            pinned_at=datetime.now(UTC),
+        )
+        self._entries[experiment_id] = entry.model_copy(update={"run": row})
+
+    def remove_run(self, experiment_id: str, *, at: datetime, note: str) -> None:
+        """Move an experiment's run to its removed runs; the experiment stays, without a run.
+
+        ``at`` and ``note`` record when and why; ``at`` cannot precede the time the run
+        was pinned. A run removed by mistake can be added again and removed later; the
+        same run cannot be removed twice at one ``at``.
+        """
+        _require_aware("ExperimentArchive.remove_run", "at", at)
+        _require_name("ExperimentArchive.remove_run", "note", note)
+        entry = self._entries.get(experiment_id)
+        if entry is None:
+            refuse(_MISSING, kind="experiment", name=experiment_id, action="register it first")
+        if entry.run is None:
+            refuse(
+                _MISSING,
+                kind="run for experiment",
+                name=experiment_id,
+                action="add it with add_run first",
+            )
+        if at < entry.run.pinned_at:
+            refuse(
+                MODEL_FIELD_REFUSALS["model.field.range"],
+                model="ExperimentArchive.remove_run",
+                field="at",
+                value=at,
+                constraint=f"on or after {entry.run.pinned_at.isoformat()}, when the run was added",
+            )
+        removed = _RemovedRun(**dict(entry.run), removed_at=at, note=note)
+        if any(
+            (row.removed_at, row.run_id) == (removed.removed_at, removed.run_id)
+            for row in entry.removed_runs
+        ):
+            refuse(
+                _DUPLICATE,
+                kind="removed run",
+                name=removed.run_id,
+                action="it was already removed at that time; pass a different at=",
+            )
+        self._entries[experiment_id] = _Entry.model_validate(
+            dict(entry) | {"run": None, "removed_runs": (*entry.removed_runs, removed)}
+        )
+
+    def replication_set(  # noqa: PLR0913
+        self,
+        program: str,
+        *,
+        metric: str,
+        experiments: Sequence[str] | None = None,
+        model: Literal["common", "exchangeable"],
+        scale: Literal["difference", "log_ratio"],
+        selection: Literal["outcome_independent", "outcome_selected", "unknown"],
+        inclusion_rule: str | None = None,
+        dependence: Literal["independent", "dependent", "unknown"] = "independent",
+        independence_basis: str | None = None,
+        model_rationale: str | None = None,
+        setting_effects: Literal["approximately_normal", "unspecified"] = "unspecified",
+        setting_effects_rationale: str | None = None,
+        new_setting_independent_draw: bool = False,
+    ) -> ReplicationSet:
+        """Build the ``ReplicationSet`` that ``synthesize`` takes, one member per experiment.
+
+        Members are the program's experiments, or the listed ones, and stay the same as
+        runs are added or removed. ``target_settings`` is the program's population; the
+        other arguments are your judgments, passed to ``ReplicationSet`` as given.
+        """
+        declared, entries = self._select(program, experiments)
+        if self._leaves_out_registered(program, {eid for eid, _ in entries}) and (
+            inclusion_rule is None
+        ):
+            # A registered experiment left out of the set must be accounted for in writing.
+            refuse(
+                MODEL_FIELD_REFUSALS["model.field.missing"],
+                model="ExperimentArchive.replication_set",
+                field="inclusion_rule",
+            )
+        return ReplicationSet(
+            members=self._members(program, entries, metric),
+            model=model,
+            scale=scale,
+            target_settings=declared.population,
+            inclusion_rule=inclusion_rule,
+            selection=selection,
+            dependence=dependence,
+            independence_basis=independence_basis,
+            model_rationale=model_rationale,
+            setting_effects=setting_effects,
+            setting_effects_rationale=setting_effects_rationale,
+            new_setting_independent_draw=new_setting_independent_draw,
+        )
+
+    def records(self, store: ResultsStore, replications: ReplicationSet) -> tuple[Replication, ...]:
+        """Read each member's recorded run from ``store``, for ``synthesize``.
+
+        ``replications`` must be a set this archive builds. An experiment without a run is
+        missing with reason ``run_not_added``, whose context names the latest removed run's
+        ``removed_at`` and ``note``. Paired summaries are not read.
+        """
+        members = replications.members
+        programs: set[str] = set()
+        for member in members:
+            entry = self._entries.get(member.experiment_id)
+            if entry is None:
+                refuse(
+                    _MISSING,
+                    kind="experiment",
+                    name=member.experiment_id,
+                    action="register it first",
+                )
+            programs.add(entry.program)
+        if not programs:
+            return ()
+        if len(programs) > 1:
+            names = ", ".join(repr(name) for name in sorted(programs))
+            refuse(_SET_MISMATCH, reason=f"its experiments belong to the programs {names}")
+        program = programs.pop()
+        if replications.target_settings != self._programs[program].population:
+            refuse(_SET_MISMATCH, reason="its target settings are not the program's population")
+        members_ids = {member.experiment_id for member in members}
+        if (
+            self._leaves_out_registered(program, members_ids)
+            and replications.inclusion_rule is None
+        ):
+            refuse(
+                _SET_MISMATCH,
+                reason="it leaves out a registered experiment without an inclusion_rule",
+            )
+        _, entries = self._select(program, [member.experiment_id for member in members])
+        for member, built in zip(
+            members, self._members(program, entries, members[0].metric), strict=True
+        ):
+            if member != built:
+                reason = f"member {member.experiment_id!r} differs from its registration"
+                refuse(_SET_MISMATCH, reason=reason)
+        return tuple(self._record(store, member, replications.scale) for member in members)
+
+    def _record(
+        self, store: ResultsStore, member: Member, scale: Literal["difference", "log_ratio"]
+    ) -> Replication:
+        entry = self._entries[member.experiment_id]
+        if entry.run is None:
+            context: dict[str, object] = {}
+            if entry.removed_runs:
+                # Removed runs are sorted by removal time, so the last was removed latest.
+                latest = entry.removed_runs[-1].model_dump(mode="json")
+                context = {"removed_at": latest["removed_at"], "note": latest["note"]}
+            reason = {"code": "run_not_added", "context": context}
+            return Replication(member=member, scale=scale, status="missing", reason=reason)
+        handle, _ = self._open_checked(store, member.experiment_id, paired=False)
+        return capture(member, handle.envelope(), scale=scale)
+
+    def _leaves_out_registered(self, program: str, included: set[str]) -> bool:
+        """Whether a registered experiment of ``program`` is missing from ``included``."""
+        return any(
+            entry.program == program and experiment_id not in included
+            for experiment_id, entry in self._entries.items()
+        )
+
+    def _select(
+        self, program: str, experiments: Sequence[str] | None
+    ) -> tuple[_Program, tuple[tuple[str, _Entry], ...]]:
+        """Return a program and its experiments, or the listed ones, refusing any it lacks.
+
+        ``experiments`` must list each ID once, as a sequence rather than one string.
+        """
+        declared = self._programs.get(program)
+        if declared is None:
+            refuse(_MISSING, kind="program", name=program, action="add it with add_program first")
+        if experiments is None:
+            owned = (item for item in self._entries.items() if item[1].program == program)
+            return declared, tuple(sorted(owned, key=lambda item: item[0]))
+        if isinstance(experiments, str):
+            refuse(
+                MODEL_FIELD_REFUSALS["model.field.type"],
+                model="ExperimentArchive",
+                field="experiments",
+                value=experiments,
+                constraint="a sequence of experiment IDs, not one string",
+            )
+        selected: dict[str, _Entry] = {}
+        for experiment_id in experiments:
+            entry = self._entries.get(experiment_id)
+            if entry is None or entry.program != program:
+                refuse(
+                    _MISSING,
+                    kind=f"experiment in program {program!r} named",
+                    name=experiment_id,
+                    action="register it in that program, or leave it out of experiments=",
+                )
+            if experiment_id in selected:
+                refuse(
+                    _DUPLICATE,
+                    kind="selected experiment",
+                    name=experiment_id,
+                    action="list each experiment once in experiments=",
+                )
+            selected[experiment_id] = entry
+        return declared, tuple(selected.items())
+
+    def _members(
+        self, program: str, entries: Sequence[tuple[str, _Entry]], metric: str
+    ) -> tuple[Member, ...]:
+        declared = self._programs[program]
+        measure = declared.metrics.get(metric)
+        if measure is None:
+            refuse(
+                _MISSING,
+                kind=f"metric in program {program!r} named",
+                name=metric,
+                action="declare it with add_program(..., replace=True), adding it to metrics",
+            )
+        members = []
+        for experiment_id, entry in entries:
+            control, treatment = _arms(declared, entry)
+            members.append(
+                Member(
+                    experiment_id=experiment_id,
+                    metric=metric,
+                    treatment=treatment,
+                    control=control,
+                    setting=entry.setting,
+                    independence_group=entry.independence_group,
+                    protocol_id=entry.protocol_id,
+                    intervention=declared.intervention,
+                    comparator=declared.comparator,
+                    metric_definition=measure.definition,
+                    metric_unit=measure.unit,
+                    observation_window=declared.observation_window,
+                    randomization_unit=declared.randomization_unit,
+                    fixed_terminal=declared.one_fixed_look,
+                    independent_units=declared.independent_units,
+                    untransformed=measure.untransformed,
+                    finite_variance=measure.finite_variance,
+                    positive_ratio_scale=measure.positive_ratio_scale,
+                    planned_n_control=entry.planned_control,
+                    planned_n_treat=entry.planned_treatment,
+                    enrollment_start=entry.enrollment_start,
+                    intervention_class=declared.intervention_class,
+                )
+            )
+        return tuple(members)
+
+    def _registration(self, experiment_id: str, expected_manifest: str | None) -> TrialRegistration:
+        entry = self._entries[experiment_id]
+        declared = self._programs[entry.program]
+        control, treatment = _arms(declared, entry)
+        return TrialRegistration(
+            experiment_id=experiment_id,
+            definition_version=entry.program,
+            expected_manifest=expected_manifest,
+            intervention_class=declared.intervention_class,
+            population=declared.population,
+            observation_window=declared.observation_window,
+            independence_group=entry.independence_group,
+            control=control,
+            treatment=treatment,
+        )
+
+    def _open_checked(
+        self, store: ResultsStore, experiment_id: str, *, paired: bool
+    ) -> tuple[RunHandle, TrialEvidence]:
+        """Open an experiment's recorded run and check it as ``TrialEvidence.capture`` does.
+
+        With ``paired``, a run saved with paired outcomes is replayed against its summary.
+        """
+        row = self._entries[experiment_id].run
+        if row is None:
+            refuse(
+                _MISSING,
+                kind="run for experiment",
+                name=experiment_id,
+                action="add it with add_run first",
+            )
+        handle = store.open_run(experiment_id, row.analysis_spec_hash, row.run_id)
+        if handle.run.manifest_hash != row.manifest_hash:
+            refuse(
+                _RUN,
+                experiment_id=experiment_id,
+                reason=(
+                    "the stored run no longer has the manifest hash the archive recorded; "
+                    "remove the run with remove_run and add the stored one"
+                ),
+            )
+        joint = None
+        if paired and handle.run.joint_evidence_sha256 is not None:
+            path = self._paired_path(row.manifest_hash)
+            try:
+                payload = canonical_json_loads(path.read_bytes().decode("utf-8"))
+            except FileNotFoundError:
+                refuse(
+                    _MISSING,
+                    kind="paired summary for experiment",
+                    name=experiment_id,
+                    action=f"restore {path} from backup, or capture it again and replace the run",
+                )
+            except (OSError, ValueError):
+                refuse(_REPLAY, reason=f"the paired summary {path} cannot be read as JSON")
+            # replay refuses a payload that is not a paired summary object.
+            joint = JointCapture.replay(cast("Mapping[str, object]", payload), run=handle)
+        registration = self._registration(experiment_id, row.manifest_hash)
+        return handle, TrialEvidence.capture(registration, handle.run, joint=joint)
+
+    def _paired_path(self, manifest_hash: str) -> Path:
+        return self._paired_dir / f"{manifest_hash.removeprefix('sha256:')}.json"
+
+    def _write_paired(self, payload: Mapping[str, object], manifest_hash: str) -> None:
+        """Write a replayed paired summary; the manifest hash fixes its only valid content."""
+        path = self._paired_path(manifest_hash)
+        content = (json.dumps(payload, sort_keys=True, allow_nan=False) + "\n").encode("utf-8")
+        try:
+            if path.read_bytes() == content:
+                return
+        except FileNotFoundError:
+            path.parent.mkdir(parents=True, exist_ok=True)
+        _write_atomic(path, content, mode=_OWNER_ONLY)
+
+    def save(self) -> None:
+        """Write the archive, refusing if it changed on disk or its directory is missing."""
+        try:
+            on_disk = _digest(self._path.read_bytes())
+            mode = stat.S_IMODE(self._path.stat().st_mode)
+        except FileNotFoundError:
+            on_disk, mode = None, None
+        if on_disk != self._digest:
+            refuse(_CHANGED, path=str(self._path))
+        if not self._path.parent.is_dir():
+            refuse(
+                _MISSING,
+                kind="directory",
+                name=str(self._path.parent),
+                action="create the directory first, then save again",
+            )
+        data = _File(
+            schema_version=_VERSION, programs=self._programs, experiments=self._entries
+        ).model_dump(mode="json")
+        payload = (
+            json.dumps(data, sort_keys=True, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
+        ).encode("utf-8")
+        _write_atomic(self._path, payload, mode=mode)
+        self._digest = _digest(payload)
+
+
+def _arms(program: _Program, entry: _Entry) -> tuple[str, str]:
+    """Return an experiment's control and treatment; each defaults to its program's."""
+    control = program.control if entry.control is None else entry.control
+    treatment = program.treatment if entry.treatment is None else entry.treatment
+    return control, treatment
+
+
+def _only_adds_metrics(current: _Program, proposed: _Program) -> bool:
+    unchanged_fields = current.model_dump(exclude={"metrics"}) == proposed.model_dump(
+        exclude={"metrics"}
+    )
+    kept_metrics = all(
+        proposed.metrics.get(name) == metric for name, metric in current.metrics.items()
+    )
+    return unchanged_fields and kept_metrics
+
+
+def _write_atomic(path: Path, payload: bytes, *, mode: int | None) -> None:
+    """Replace ``path`` with ``payload``, giving it ``mode``, or the umask default for ``None``."""
+    temporary = path.with_name(f".{path.name}.{secrets.token_hex(8)}.tmp")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+    # Start owner-only and set ``mode`` before writing, so no one outside it sees the content.
+    descriptor = os.open(temporary, flags, 0o666 if mode is None else _OWNER_ONLY)
+    try:
+        with os.fdopen(descriptor, "wb") as handle:
+            if mode is not None:
+                os.chmod(temporary, mode)
+            handle.write(payload)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+    except BaseException:
+        Path(temporary).unlink(missing_ok=True)
+        raise

@@ -103,6 +103,19 @@ The commands below run from this repository.
   uv run --extra tables marimo edit examples/hte.py
   ```
 
+- **`replication_synthesis.py`**: combine the same checkout test run separately
+  in six countries. The shared program and every country are registered in an
+  experiment archive first; each saved run is added as its country reports.
+  Combining while one country is still running shows that country listed as
+  missing and the combined result withheld; once it reports, the notebook
+  shows each country's own estimate, the combined effect and the range
+  expected in a new country, with a forest plot. Uses `ExperimentArchive` and
+  `synthesize`; needs the `tables` extra:
+
+  ```bash
+  uv run --extra tables marimo edit examples/replication_synthesis.py
+  ```
+
 ## Encouragement design
 
 `encouragement.py` demonstrates randomized encouragement with imperfect

@@ -154,6 +154,8 @@ values.
 
 - Combined replication results flag differences in saved metric hashes. Matching hashes do not establish that the experiments measured the same outcome.
 - [Reuse saved experiments](guides/reuse-experiment-history.md) for replication estimates, cross-metric relationships and a prior for a new experiment.
+- `ReplicationSet`'s `inclusion_rule`, `independence_basis` and `model_rationale` are optional, and `dependence` defaults to `"independent"`.
+- `increment.portfolio.ExperimentArchive` records each program and experiment once in one file you commit, checks each saved run against its registration, and builds the replication set and records for `synthesize`. See [results in a store](guides/replication-synthesis.md#results-in-a-store).
 
 - Correct small relative mean effects that rounded to zero, paired effects that
   depended on row order, delayed-outcome differences that lost small gaps, and
@@ -1748,6 +1750,14 @@ does not rerun an experiment or decide whether to launch.
 ::: increment.portfolio.FrontierGuardrail
 
 ::: increment.portfolio.FrontierReport
+
+### Experiment archive
+
+See [results in a store](guides/replication-synthesis.md#results-in-a-store).
+
+::: increment.portfolio.ExperimentArchive
+
+::: increment.portfolio.ArchivedMetric
 
 ### Cross-experiment evidence
 
