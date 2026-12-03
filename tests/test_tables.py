@@ -3922,7 +3922,10 @@ def test_one_sided_switchback_additive_interval_keeps_its_open_side():
         "alternative": "greater",
         "inference": "fixed",
     }
-    assert _readout_interval(row, absolute=True).open_side == "upper"
+    interval = _readout_interval(row, absolute=True)
+    assert interval.open_side == "upper"
+    assert interval.one_sided
+    assert interval.level == pytest.approx(0.9)
 
 
 def test_readout_table_retains_typed_daily_value_interval_alpha():
