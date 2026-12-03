@@ -859,8 +859,10 @@ switchback_required_blocks_or_units(delta, baseline, procedure, *, target_power)
 independent **blocks** for shared schedules, with `df = n - 1` and
 `2 <= n <= 2**53`. Neither cycles nor roster size multiply `n`; the summary
 already averages within the independent replicate, and one cycle per unit is
-valid. `delta` and the MDE are **absolute** effects; there is no relative or
-standardized MDE. For a shared schedule the moment approximation multiplies
+valid. `delta` and the MDE are **absolute** effects. `mde_relative` divides the MDE by
+the pilot control level: it is the total effect in percent of control, including any
+`null_abs` shift. It is not the null-relative `PowerResult.mde_relative`, and it is
+`not_requested` without control inputs. For a shared schedule the moment approximation multiplies
 power by the probability of realizing both orders (`admission_probability`).
 The independent-order model sets this factor to `1.0`. Unlike a profile
 simulation, this calculation does not replay every order split or failed fit.
@@ -908,6 +910,13 @@ assignment, window, cycles, roster or shift model requires a newly
 derived summary. The power layer takes no raw observations and does no
 source reduction.
 
+`mean_control` and `sd_control` are optional pilot control inputs: the control level and
+the spread of its planning mean, on the grain of the independent replicates (units, or
+blocks for shared schedules). Set both or neither; `mean_control` is finite and positive
+and `sd_control` is finite and nonnegative. Ordinary pilot planning fills them from the
+control moments when the level is positive and at least two replicates exist; otherwise
+both stay unset.
+
 Ordinary planning fits the reference effect from the pilot mean. On the
 source, a caller may provide `delta_ref=reference_effect` for a
 deliberately matched scenario, but need not provide specialist reference
@@ -926,8 +935,8 @@ additive total-effect domain and must contain `delta_ref`.
 ### `SwitchbackPowerResult` and MDE inversion
 
 `SwitchbackPowerResult` retains `baseline`, `procedure`, `n`, `df`,
-`delta`, `standard_error`, `power`, `mde_abs`, and
-`admission_probability`. Every missing number has its own
+`delta`, `standard_error`, `power`, `mde_abs`, `admission_probability`,
+`mde_relative`, and `relative_bounds_probability`. Every missing number has its own
 `*_unavailable_reason` (the MDE reason is `mde_unavailable_reason`).
 Achieved-power and required-N queries leave `mde_abs=None` with reason
 `not_requested`; neither uses an implicit target power. An MDE query
@@ -935,6 +944,13 @@ reports the first representable favorable absolute effect, including the
 null itself when its variance is positive and its power meets the
 explicit target. The result and its nested metadata are immutable and
 serialize to JSON with numeric nulls.
+
+`relative_bounds_probability` is the chance that the percent-lift bounds are finite:
+`P(sqrt(n) * mean_control / sd_control > t_crit)` times `admission_probability`, where
+`t_crit` is the Student-t critical value on `n-1` df at `alpha/2` (two-sided) or `alpha`
+(one-sided), and the probability is the noncentral-t upper tail. Zero control spread
+reports `0`. Both relative fields are numeric nulls with reasons, and both are
+`not_requested` without control inputs.
 
 MDE inversion classifies the variance quadratic analytically and solves
 its noncentrality equation with a cancellation-safe quadratic formula.

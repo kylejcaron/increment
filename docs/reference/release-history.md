@@ -10,6 +10,16 @@ The notes describe behavior at the time each change was made. Later changes may
 supersede them; old names and call forms below are historical, not runnable
 instructions for the current API.
 
+## Switchback planning in percent of the control level
+
+- `SwitchbackBaseline` accepts optional `mean_control` and `sd_control`, the pilot
+  control level and its spread. Pilot-fitted baselines fill both when the control
+  level is positive and there are at least two independent replicates.
+- `SwitchbackPowerResult` adds `mde_relative`, the absolute MDE divided by the
+  control level, and `relative_bounds_probability`, the chance that percent-lift
+  bounds are finite. Both are numeric nulls with reasons, and both are
+  `not_requested` without control inputs.
+
 ## Interaction preparation and related corrections
 
 - Interaction tables name a mean metric's unit from `DashboardConfig.metric_units`.

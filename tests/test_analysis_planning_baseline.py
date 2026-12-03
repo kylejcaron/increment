@@ -2424,6 +2424,75 @@ class TestPlanningBaselineOnSwitchback:
         assert flipped.mean_control is None
         assert flipped.sd_control is None
 
+    @staticmethod
+    def _shared_example(roster):
+        import polars as pl
+
+        block_order = (
+            ("control", "treatment"),
+            ("control", "treatment"),
+            ("treatment", "control"),
+            ("treatment", "control"),
+        )
+        unit_offset = {"u0": 0.0, "u1": 0.5, "u2": 1.0}
+        rows = []
+        for unit in roster:
+            for cycle, order in enumerate(block_order):
+                for period, group in enumerate(order):
+                    value = 10.0 + cycle * cycle + unit_offset[unit.removesuffix("-clone")]
+                    if group == "treatment":
+                        value += 2.0
+                    rows.append(
+                        {
+                            "unit": unit,
+                            "cycle": cycle,
+                            "period": period,
+                            "step": 0,
+                            "group": group,
+                            "orders": value,
+                        }
+                    )
+        return pl.DataFrame(rows)
+
+    @pytest.mark.integration
+    def test_shared_schedule_pilot_spread_counts_blocks_not_units(self):
+        from increment.semantics.assignment import (
+            SharedScheduleOrder,
+            SwitchbackAssignment,
+            SwitchbackWindow,
+        )
+        from increment.semantics.design import Randomized
+
+        identification = Randomized(
+            control_group="control", allocation={"control": 0.5, "treatment": 0.5}
+        )
+        assignment = SwitchbackAssignment(
+            sequence=SharedScheduleOrder(probability_ct=0.5),
+            window=SwitchbackWindow(washout_steps=0, observation_steps=1),
+        )
+
+        def pilot(roster):
+            return planning_baseline(
+                *from_switchback_frame(
+                    self._shared_example(roster),
+                    unit="unit",
+                    cycle="cycle",
+                    period="period",
+                    step="step",
+                    group="group",
+                    metrics={"orders": "mean"},
+                    identification=identification,
+                    assignment=assignment,
+                ),
+                "orders",
+            )
+
+        original = pilot(["u0", "u1", "u2"])
+        cloned = pilot(["u0", "u1", "u2", "u0-clone", "u1-clone", "u2-clone"])
+        assert original.sd_control is not None and original.sd_control > 0
+        assert cloned.mean_control == pytest.approx(original.mean_control, rel=1e-12)
+        assert cloned.sd_control == pytest.approx(original.sd_control, rel=1e-12)
+
 
 class TestPlanningBaselineOnMoments:
     """from_moments declares no trigger and carries no per-unit rows."""

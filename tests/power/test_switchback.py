@@ -977,6 +977,14 @@ def test_zero_control_spread_gives_zero_relative_bounds_probability():
     assert row.relative_bounds_probability == 0.0
 
 
+def test_one_sided_relative_bounds_probability_uses_the_full_alpha_tail():
+    row = achieved(
+        6, 1.0, baseline(mean_control=10.0, sd_control=20.0), procedure(alternative="greater")
+    )
+    expected = nct.sf(t.isf(0.05, 5), 5, math.sqrt(6) * 10.0 / 20.0)
+    assert row.relative_bounds_probability == pytest.approx(expected, rel=1e-9)
+
+
 def test_relative_fields_are_not_requested_without_control_inputs():
     row = achieved(6, 1.0, baseline(), procedure())
     assert row.relative_bounds_probability is None
