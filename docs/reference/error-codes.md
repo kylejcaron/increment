@@ -13842,6 +13842,54 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Registering modules:** `increment.estimation.sitewide`
 
+<span id="estimation.switchback.denominators_mixed"></span>
+
+### `estimation.switchback.denominators_mixed`
+
+**Cause and message:**
+
+<p>partitions must both carry denominators or neither</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** —
+
+**Registering modules:** `increment.estimation.switchback_windows`
+
+<span id="estimation.switchback.denominators_required"></span>
+
+### `estimation.switchback.denominators_required`
+
+**Cause and message:**
+
+<p>ratio estimators need denominators in every window</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** —
+
+**Registering modules:** `increment.estimation.switchback_windows`
+
+<span id="estimation.switchback.window_alignment"></span>
+
+### `estimation.switchback.window_alignment`
+
+**Cause and message:**
+
+<p>window arms, outcomes, denominators and forecasts must align one entry per window within each series; observed lengths {lengths}</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `lengths`
+
+**Registering modules:** `increment.estimation.switchback_windows`
+
 <span id="estimation.tails.unresolvable"></span>
 
 ### `estimation.tails.unresolvable`
@@ -16080,7 +16128,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/builders.py#L51).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/builders.py#L50).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
