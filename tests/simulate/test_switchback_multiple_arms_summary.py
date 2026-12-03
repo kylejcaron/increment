@@ -181,6 +181,18 @@ def _verdicts(records):
     return {key: cells[0]["levels"][key][0] for key in LEVEL_KEYS}
 
 
+def test_summarize_record_reads_each_slot():
+    record = _raw_record("null", 0.0, 0.0, type_one_k=0, partial_k=0, unavailable={"B": 0, "C": 0})
+    for j, key in enumerate(LEVEL_KEYS):
+        record[key]["type_one_by_comparison"] = {
+            "B": _block(100 + j, 20_000),
+            "C": _block(200 + j, 20_000),
+        }
+        record[key]["familywise"] = _block(300 + j, 20_000)
+    counts = summarize_record(record)["counts"]
+    assert counts == [[100 + j, 200 + j, 300 + j] for j in range(len(LEVEL_KEYS))]
+
+
 @pytest.mark.parametrize(("type_one_k", "partial_k"), [(0, 0), (1500, 0), (0, 1500), (1500, 1500)])
 def test_design_cell_verdicts_match_passes(type_one_k, partial_k):
     records = _raw_cell(type_one_k=type_one_k, partial_k=partial_k)
