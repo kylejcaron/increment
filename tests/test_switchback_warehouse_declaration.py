@@ -329,6 +329,7 @@ _INTERACTION_REQUESTS: dict[str, Any] = {
 }
 
 
+@pytest.mark.grid("each recorded refusal under integer and calendar placement")
 @pytest.mark.parametrize("calendar", [False, True])
 @pytest.mark.parametrize("interaction", sorted(_INTERACTION_REQUESTS))
 def test_warehouse_switchback_method_interactions_refuse(tmp_path, interaction, calendar):
