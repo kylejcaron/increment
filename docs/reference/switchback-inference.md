@@ -210,10 +210,11 @@ Row 8 withholds bounds because a zero estimated spread from few replicates is no
 zero: the set would treat the control level as known. Row 11 keeps the set with no reason.
 The additive row is never changed by any of these conditions.
 
-On a per-window design (`BernoulliWindowOrder`), the replicates are the kept units, and the
-pair (Δ̂, μ̂_C) is the weighted difference and the weighted control mean, with weights
-w_u = (n_1u + n_0u) / Σ_v (n_1v + n_0v) over the kept units. With s²_au the sample variance
-of arm a's windows in unit u and n_au its window count:
+On a per-window design (`BernoulliWindowOrder`), the replicates are windows. Each kept series is
+one kept unit at unit grain, or the roster-mean series at shared-block grain. The pair (Δ̂, μ̂_C)
+is the weighted difference and the weighted control mean, with weights
+w_u = (n_1u + n_0u) / Σ_v (n_1v + n_0v) over the kept series. With s²_au the sample variance of
+arm a's windows in series u and n_au its window count:
 
 - var_a = Σ w_u² (s²_1u/n_1u + s²_0u/n_0u),
 - var_c = Σ w_u² s²_0u/n_0u, and cov = −var_c, because Δ̂ and μ̂_C both use the control arm.

@@ -265,7 +265,7 @@ When `lift` is empty or has no bounds, read `relative_unavailable_reason`:
 - `zero_variance`: the control level shows no spread across stores or blocks (windows for a window design), while the effect does. Few replicates can show no spread by chance, so the point is kept and the bounds are withheld.
 - `zero_standard_error` and the other additive reasons: the additive effect has no test, so the percent has no test either.
 - `zero_relative_variance`, `joint_covariance_indefinite` or `joint_covariance_unrepresentable`: the effect and the control level have no usable joint spread for the percent, so the bounds are withheld. The point is kept.
-- `relative_unrepresentable`: the bounds are too large to store.
+- `relative_unrepresentable`: the percent point or its bounds cannot be represented, or the bounds describe no set. The row then has no point.
 - `unsupported_construction`: this metric or design has no percent lift yet.
 - `control_level_unrecorded`: the result has no usable control level. None was recorded, or the recorded level is not a finite number.
 - `not_recorded`: the result was saved before percent lift existed. Run it again.
@@ -525,7 +525,7 @@ A per-window row reports `lift` as the percent of the control mean, or of the co
 for conversions, over the kept units. It is the ratio of the weighted effect to the weighted
 control level, so it describes the kept windows as a whole, not the average of per-store
 percents. Its bounds come from the joint uncertainty of the effect and the control level.
-When the control level is too imprecise to rule out zero, the bounds are empty; the point is
+When the control level is too imprecise to rule out zero, the bounds are missing; the point is
 kept. Window ratio and forecast-adjusted rows report no percent lift yet; their additive
 effect and interval are unchanged.
 

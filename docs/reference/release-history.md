@@ -19,13 +19,18 @@ instructions for the current API.
   control level, and `relative_bounds_probability`, the chance that percent-lift
   bounds are finite. Both are numeric nulls with reasons, and both are
   `not_requested` without control inputs.
+- `SwitchbackWindowBaseline` gains `mean_control`, filled from a pilot with a positive control
+  level and a non-ratio metric.
+- `SwitchbackWindowPowerResult` adds `mde_relative` and `relative_bounds_probability`, with
+  `mde_relative_unavailable_reason` and `relative_bounds_probability_unavailable_reason`. Both
+  reasons are `not_requested` without a control level.
 
 ## Per-window switchback percent lift
 
 - `BernoulliWindowOrder` switchbacks report percent lift for unadjusted means and conversions,
   on both the dataframe and warehouse routes, in the same `lift`, `lift_lb` and `lift_ub`
-  fields as the other switchback designs. The bounds are the Fieller set over the kept units'
-  window moments. Window ratio and forecast-adjusted rows report
+  fields as the other switchback designs. The bounds are the Fieller set over the window
+  moments of each kept series. Window ratio and forecast-adjusted rows report
   `estimation.contrast.percent_lift_unavailable` with `unsupported_construction`, and their
   additive effect is unchanged.
 
@@ -87,6 +92,9 @@ instructions for the current API.
   no pair of experiments overlaps in the analysis window.
 - Dashboard rendering avoids repeated searches through the same saved results.
   Estimates, intervals and saved-data formats are unchanged.
+
+## Switchback percent lift
+
 - Switchback readout rows put the percent lift in `lift`, `lower`, `higher` and
   `level`, with `value_scale="relative"`. The additive effect moves to
   `abs_diff`, `abs_lb`, `abs_ub` and `abs_alpha`, with `decision_scale="absolute"`.

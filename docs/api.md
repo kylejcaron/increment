@@ -350,11 +350,12 @@ values.
   omitted for this law (one step per window); an omitted allocation is derived as
   `{control: 1 - p, treatment: p}`. Ratio metrics are supported, but their interval coverage is
   not simulated; see the [per-window interval coverage](reference/switchback-inference.md#per-window-interval-coverage).
+  `SwitchbackWindowBaseline` gains `mean_control` from a pilot with a positive control level and a non-ratio metric. `SwitchbackWindowPowerResult` gains `mde_relative` and `relative_bounds_probability`, with `mde_relative_unavailable_reason` and `relative_bounds_probability_unavailable_reason`; without a control level these report `not_requested`.
 
 - Per-window percent lift: a `BernoulliWindowOrder` switchback reports `lift`, `lift_lb` and
   `lift_ub` for unadjusted means and conversions, on both the dataframe and warehouse routes,
   with the same fields as the other switchback designs. Its bounds are the Fieller set over the
-  kept units' window moments. Window ratio and forecast-adjusted rows keep `lift` empty with
+  window moments of each kept series. Window ratio and forecast-adjusted rows keep `lift` empty with
   `estimation.contrast.percent_lift_unavailable`; their additive effect is unchanged. See the
   [percent of the control level](reference/switchback-inference.md#percent-of-the-control-level)
   reference.
