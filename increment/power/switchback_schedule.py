@@ -9,8 +9,10 @@ from scipy.stats import binom
 
 from increment._unit_cycle import unit_cycle_admission_rule
 from increment.errors import InvalidRequestError
+from increment.power._switchback_guards import _invalid
 from increment.power._validation import _as_count
-from increment.power.switchback import _check_n, _invalid
+from increment.power.switchback import _check_n, _window_law_refusal
+from increment.power.switchback_windows import window_schedule_refusal_probability
 from increment.semantics.assignment import (
     BernoulliWindowOrder,
     FixedCountOrder,
@@ -43,7 +45,10 @@ def _fixed_count_probability(k: int, m: int, draws: int) -> float:
 def switchback_schedule_refusal_probability(
     assignment: SwitchbackAssignment, n: int, *, cycles_per_unit: int = 1
 ) -> float:
-    """Schedule-only refusal for n >= 2 units or blocks; N=n*cycles_per_unit at unit grain.
+    """Schedule-only refusal for n units or blocks; N=n*cycles_per_unit at unit grain.
+
+    Per-window coin-flip orders need n >= 1 units with cycles_per_unit >= 4 windows each,
+    or n >= 4 windows for a shared schedule.
 
     For 3<=K<=512, sum (-1)^(a+b+1) C(K,a)C(K-a,b)[C(K-a-b,m-b)/C(K,m)]^N.
     Precision ceil(K log10(3))+30 gives <1e-15 relative error before float underflow;
@@ -51,6 +56,8 @@ def switchback_schedule_refusal_probability(
     """
     if not isinstance(assignment, SwitchbackAssignment):
         _invalid("baseline", "Provide a switchback assignment with its window.", field="assignment")
+    if isinstance(assignment.sequence, BernoulliWindowOrder):
+        return window_schedule_refusal_probability(assignment.sequence, n, cycles_per_unit)
     n = _check_n(n)
     cycles = _as_count(cycles_per_unit)
     shared = assignment.sequence.independence_unit == "shared_block"
@@ -77,7 +84,7 @@ def switchback_schedule_refusal_probability(
         except (DecimalException, OverflowError):
             _invalid("n", "The draw count cannot be represented by this calculation.", value=draws)
     if isinstance(sequence, BernoulliWindowOrder):
-        raise AssertionError("per-window law is handled by its own path")
+        _window_law_refusal()
     try:
         rule = unit_cycle_admission_rule(draws, sequence.probability_ct)
         minimum = max(rule.minimum_ct, 1) if shared else rule.minimum_ct

@@ -323,6 +323,8 @@
   "increment.power.SwitchbackPowerResult": {},
   "increment.power.SwitchbackProfilePlan": {},
   "increment.power.SwitchbackTrajectoryBaseline": {},
+  "increment.power.SwitchbackWindowBaseline": {},
+  "increment.power.SwitchbackWindowPowerResult": {},
   "increment.power.UnitCyclePowerLowerBoundResult": {},
   "increment.power.achieved_power": {},
   "increment.power.joint_q_power_fixed": {},

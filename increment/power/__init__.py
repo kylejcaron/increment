@@ -69,6 +69,10 @@ from increment.power.switchback_profiles import (
     switchback_profile_plan,
 )
 from increment.power.switchback_schedule import switchback_schedule_refusal_probability
+from increment.power.switchback_windows import (
+    SwitchbackWindowBaseline,
+    SwitchbackWindowPowerResult,
+)
 from increment.power.unit_cycle import (
     UnitCyclePowerLowerBoundResult,
     unit_cycle_power_lower_bound,
@@ -83,6 +87,8 @@ __all__ = [
     "switchback_profile_plan",
     "switchback_schedule_refusal_probability",
     "SwitchbackPowerResult",
+    "SwitchbackWindowBaseline",
+    "SwitchbackWindowPowerResult",
     "switchback_achieved_power",
     "switchback_minimum_detectable_effect",
     "switchback_required_blocks_or_units",

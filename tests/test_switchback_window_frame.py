@@ -16,6 +16,8 @@ from increment.declarations import Method
 from increment.errors import CodedError
 from increment.estimation.multiplicity import row_multiplicity_status
 from increment.estimation.results import contrast_p_value
+from increment.power.core import _pilot_variance_bound
+from increment.power.switchback_windows import SwitchbackWindowBaseline
 from increment.semantics.assignment import (
     BernoulliWindowOrder,
     SwitchbackAssignment,
@@ -24,6 +26,7 @@ from increment.semantics.assignment import (
 from increment.semantics.design import Randomized
 from increment.semantics.models import InferenceSpec, MultiplicitySpec, Winsorization
 from increment.semantics.unit_cycle import UnitCycleTApproximation
+from increment.workflows import planning_baseline
 from tests.analysis_factory import view_readout
 
 # Frame fixtures are small, so the thin-arm and left-out-unit warnings fire here.
@@ -234,6 +237,14 @@ def _run_window_frame_outcome(**options) -> _Outcome:
         return _Outcome(row=_frame_route(**options))
     except CodedError as error:
         return _Outcome(code=error.code, context=dict(error.context))
+
+
+def _window_pilot_baseline(*, units, independence_unit, metric="orders"):
+    """The planning baseline a per-window coin-flip pilot of *units* returns for *metric*."""
+    experiment, reader = _frame_experiment(
+        units, independence_unit=independence_unit, metrics=(metric,)
+    )
+    return planning_baseline(experiment, reader, metric)
 
 
 def test_frame_route_reports_hand_derived_two_store_estimate():
@@ -571,3 +582,46 @@ def test_declared_allocation_defect_refuses_before_the_group_column_is_read(monk
         "source.frame.switchback.identification",
         "unequal_allocation",
     )
+
+
+def test_ratio_pilot_with_a_zero_treated_denominator_is_refused_for_planning():
+    experiment, reader = _frame_experiment(
+        {"a": A6, "b": B6},
+        independence_unit="unit_cycle",
+        metrics=("orders_per_session",),
+        sessions_zero=(("a", True),),
+    )
+    with pytest.raises(CodedError) as caught:
+        planning_baseline(experiment, reader, "orders_per_session")
+    assert (caught.value.code, caught.value.context["reason"]) == (
+        "source.frame.switchback.metric",
+        "zero_denominator",
+    )
+
+
+def test_ratio_pilot_plans_from_its_linearized_spreads():
+    baseline = _window_pilot_baseline(
+        units={"a": A6, "b": B6}, independence_unit="unit_cycle", metric="orders_per_session"
+    )
+    assert isinstance(baseline, SwitchbackWindowBaseline)
+    assert baseline.windows_per_unit == 6
+    # Sessions are 2 in every window, so each contribution is (orders - mean) / 2 and the
+    # orders spreads 10/3 (df 3) and 4/5 (df 5) scale by 1/4.
+    assert (baseline.sd_treated, baseline.sd_control) == pytest.approx(
+        (
+            math.sqrt(_pilot_variance_bound(5 / 6, 3)),
+            math.sqrt(_pilot_variance_bound(1 / 5, 5)),
+        ),
+        rel=1e-12,
+    )
+
+
+def test_unit_left_out_of_the_pilot_leaves_the_spreads_unchanged():
+    with_excluded = _window_pilot_baseline(
+        units={"a": A6, "b": B_ONE}, independence_unit="unit_cycle"
+    )
+    alone = _window_pilot_baseline(units={"a": A6}, independence_unit="unit_cycle")
+    assert (with_excluded.sd_treated, with_excluded.sd_control) == pytest.approx(
+        (alone.sd_treated, alone.sd_control), rel=1e-12
+    )
+    assert with_excluded.windows_per_unit == 6

@@ -38,9 +38,10 @@ from increment._unit_cycle import (
 from increment.errors import CodedModel, InvalidRequestError
 from increment.estimation._tails import student_t_isf, tail_isf
 from increment.estimation.decision_types import ContrastDecisionProcedure, exact_fraction
+from increment.power._switchback_guards import _invalid
 from increment.power._validation import _as_count
-from increment.power.switchback import _invalid
-from increment.semantics.assignment import SwitchbackAssignment
+from increment.power.switchback import _window_law_refusal
+from increment.semantics.assignment import BernoulliWindowOrder, SwitchbackAssignment
 from increment.semantics.unit_cycle import UnitCycleTApproximation
 
 # Bound simulated window arrays independently of the requested number of draws.
@@ -138,7 +139,7 @@ def _pilot(
         _invalid("baseline", "The pilot must contain at least two independent units or blocks.")
     draws = z[0] if shared else z.reshape(-1, y.shape[2])
     if seq.scheme == "bernoulli_window":
-        raise AssertionError("per-window law is handled by its own path")
+        _window_law_refusal()
     if seq.scheme == "fixed_count":
         if not (draws.any(axis=0) & ~draws.all(axis=0)).all():
             _invalid("baseline", "Pilot assignments must expose each position to both arms.")
@@ -164,6 +165,8 @@ class SwitchbackTrajectoryBaseline(_ProfileBaseline):
 
     @model_validator(mode="after")
     def _shape(self):
+        if isinstance(self.assignment.sequence, BernoulliWindowOrder):
+            _window_law_refusal()
         if self.assignment.sequence.scheme != "fixed_count":
             _invalid("baseline", "Use the paired moment planner for paired mean outcomes.")
         a, b = len(self.roster), self.cycles_per_unit
@@ -257,7 +260,7 @@ class SwitchbackConversionBaseline(_ProfileBaseline):
         hits = data.y.astype(bool) & ~data.z
         seq = assignment.sequence
         if seq.scheme == "bernoulli_window":
-            raise AssertionError("per-window law is handled by its own path")
+            _window_law_refusal()
         if seq.scheme == "fixed_count":
             risk = int(hits.sum()) / int((~data.z).sum())
         else:
@@ -359,7 +362,7 @@ def _admission(b: _Baseline, z: np.ndarray) -> np.ndarray:
     # z is attempts × independent replicates × assignment draws × positions.
     seq = b.assignment.sequence
     if seq.scheme == "bernoulli_window":
-        raise AssertionError("per-window law is handled by its own path")
+        _window_law_refusal()
     if seq.scheme == "fixed_count":
         return np.all(z.any(axis=(1, 2)) & ~z.all(axis=(1, 2)), axis=-1)
     return _paired_admission(
@@ -392,7 +395,7 @@ def _assignments(b: _Baseline, rng: np.random.Generator, batch: int, n: int) -> 
     shape = (batch, n, g, k)
     seq = b.assignment.sequence
     if seq.scheme == "bernoulli_window":
-        raise AssertionError("per-window law is handled by its own path")
+        _window_law_refusal()
     if seq.scheme == "fixed_count":
         # Generator.permuted independently shuffles each slice, without floating rank/tie bias.
         return rng.permuted(np.broadcast_to(np.arange(k) < seq.treated_periods, shape), axis=-1)
@@ -564,7 +567,7 @@ def _conversion_draws(
     sums = np.stack(((ct * diff).sum(axis=2), ((~ct) * -diff).sum(axis=2)), axis=-1)
     pairs, inverse = np.unique(sums.reshape(-1, 2), axis=0, return_inverse=True)
     if seq.scheme == "bernoulli_window":
-        raise AssertionError("per-window law is handled by its own path")
+        _window_law_refusal()
     prob = Fraction(seq.probability_ct)
     wct, wtc = 1 / (2 * g * prob), 1 / (2 * g * (1 - prob))
     values = np.array([_as_float(int(a) * wct + int(c) * wtc) for a, c in pairs])
