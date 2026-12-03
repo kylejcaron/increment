@@ -4,7 +4,7 @@ from types import MappingProxyType
 from typing import Any, cast
 
 import pytest
-from hypothesis import given
+from hypothesis import assume, example, given
 from hypothesis import strategies as st
 
 from increment.errors import CodedError, InvalidRequestError
@@ -570,40 +570,75 @@ def test_control_moments_are_stable_at_large_offsets():
     assert (stats.m2_control, stats.c2_delta_control) == (2.0, 2.0)
 
 
+def _exact_comoments(rows: list[tuple[int, int]]) -> tuple[Fraction, Fraction]:
+    """Exact S_CC and S_DC for integer (delta, control) rows."""
+    n = len(rows)
+    sum_d = sum((Fraction(d) for d, _ in rows), Fraction(0))
+    sum_c = sum((Fraction(c) for _, c in rows), Fraction(0))
+    s_cc = sum((Fraction(c) * c for _, c in rows), Fraction(0)) - sum_c * sum_c / n
+    s_dc = sum((Fraction(d) * c for d, c in rows), Fraction(0)) - sum_d * sum_c / n
+    return s_cc, s_dc
+
+
+@example(
+    rows=[(999999, 2), (-1, -999999), (-1000000, 2), (1, -1), (-1, 0), (1, 0), (0, 999999)],
+    cut=5,
+)
 @given(
     st.lists(
         st.tuples(st.integers(-(10**6), 10**6), st.integers(-(10**6), 10**6)),
         min_size=3,
         max_size=9,
     ),
-    st.data(),
+    st.integers(1, 8),
 )
-def test_control_moments_do_not_depend_on_partition_split(rows, data):
+def test_control_moments_do_not_depend_on_partition_split(rows, cut):
+    assume(cut < len(rows))
     keys = [f"u{i}" for i in range(len(rows))]
     deltas = {key: float(d) for key, (d, _) in zip(keys, rows, strict=True)}
     controls = {key: float(c) for key, (_, c) in zip(keys, rows, strict=True)}
-    cycles = dict.fromkeys(keys, 2)
     whole = reduce_contrast_partitions(
-        [part(unit_deltas=deltas, unit_control_levels=controls, cycles_by_unit=cycles)]
-    )
-    cut = data.draw(st.integers(1, len(rows) - 1))
-    pieces = []
-    for group in (keys[:cut], keys[cut:]):
-        pieces.append(
+        [
             part(
-                unit_deltas={key: deltas[key] for key in group},
-                unit_control_levels={key: controls[key] for key in group},
-                cycles_by_unit=dict.fromkeys(group, 2),
+                unit_deltas=deltas,
+                unit_control_levels=controls,
+                cycles_by_unit=dict.fromkeys(keys, 2),
             )
+        ]
+    )
+    pieces = [
+        part(
+            unit_deltas={key: deltas[key] for key in group},
+            unit_control_levels={key: controls[key] for key in group},
+            cycles_by_unit=dict.fromkeys(group, 2),
         )
+        for group in (keys[:cut], keys[cut:])
+    ]
     split = reduce_contrast_partitions(pieces)
-    assert split.m2_control == pytest.approx(whole.m2_control, rel=1e-12)
-    assert split.c2_delta_control == pytest.approx(whole.c2_delta_control, rel=1e-12)
+    s_cc, s_dc = _exact_comoments(rows)
+    # Each merge rounds on the order of n ulps of the data's magnitude squared.
+    magnitude = max(abs(d) for d, _ in rows) + max(abs(c) for _, c in rows)
+    tolerance = 1e-15 * len(rows) * magnitude**2
+    for result in (whole, split):
+        assert result.m2_control is not None
+        assert result.c2_delta_control is not None
+        assert abs(result.m2_control - float(s_cc)) <= tolerance
+        assert abs(result.c2_delta_control - float(s_dc)) <= tolerance
 
 
 def test_control_levels_must_match_unit_keys():
-    with pytest.raises(CodedError):
+    with pytest.raises(InvalidRequestError) as caught:
         part(unit_deltas={"a": 2.0, "b": 3.0}, unit_control_levels={"a": 10.0})
+    assert caught.value.code == "unit_cycle.sufficient_state"
+    assert caught.value.context["reason"] == "unit_control_levels_keys"
+
+
+@pytest.mark.parametrize("level", [math.nan, math.inf, -math.inf])
+def test_control_levels_must_be_finite(level):
+    with pytest.raises(InvalidRequestError) as caught:
+        part(unit_deltas={"a": 2.0, "b": 3.0}, unit_control_levels={"a": 10.0, "b": level})
+    assert caught.value.code == "unit_cycle.sufficient_state"
+    assert caught.value.context["reason"] == "invalid_unit_control_levels"
 
 
 def test_contrast_stats_refuse_partial_control_moments():
@@ -612,3 +647,34 @@ def test_contrast_stats_refuse_partial_control_moments():
     with pytest.raises(CodedError) as caught:
         ContrastStats.model_validate({**_stats_fields(), "reference_control": 1.0})
     assert caught.value.context["reason"] == "incomplete_control_moments"
+
+
+def test_unset_control_fields_are_omitted_from_dumps():
+    stats = reduce_contrast_partitions([part()])
+    for field in (
+        "reference_control",
+        "mean_control_residual",
+        "m2_control",
+        "c2_delta_control",
+    ):
+        assert field not in stats.model_dump()
+    assert "unit_control_levels" not in part().model_dump()
+
+
+def test_control_second_moment_overflow_is_coded():
+    partition = part(
+        unit_deltas={"a": 0.0, "b": 1.0},
+        unit_control_levels={"a": 0.0, "b": 1e200},
+        cycles_by_unit={"a": 2, "b": 2},
+    )
+    with pytest.raises(InvalidRequestError) as caught:
+        reduce_contrast_partitions([partition])
+    assert caught.value.code == "estimation.contrast.contrast_partition_centered"
+
+
+def test_control_merge_overflow_is_coded():
+    left = part(unit_deltas={"a": 0.0}, unit_control_levels={"a": 0.0}, cycles_by_unit={"a": 2})
+    right = part(unit_deltas={"b": 0.0}, unit_control_levels={"b": 1e200}, cycles_by_unit={"b": 2})
+    with pytest.raises(InvalidRequestError) as caught:
+        reduce_contrast_partitions([left, right])
+    assert caught.value.code == "estimation.contrast.contrast_reduction_delta_mean_finite"
