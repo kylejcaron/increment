@@ -1,3 +1,6 @@
+from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
+
 import pytest
 from pydantic import TypeAdapter, ValidationError
 
@@ -9,7 +12,9 @@ from increment.semantics.assignment import (
     ParallelAssignment,
     SharedScheduleOrder,
     SwitchbackAssignment,
+    SwitchbackCalendar,
     SwitchbackWindow,
+    switchback_calendar_bounds,
 )
 from increment.semantics.design import Randomized
 
@@ -216,3 +221,85 @@ def test_switchback_window_rejects_carryover_order_at_or_past_observation_steps(
 def test_switchback_window_default_carryover_order_is_zero():
     window = SwitchbackWindow(washout_steps=1, observation_steps=2)
     assert window.carryover_order == 0
+
+
+def _paired(calendar: SwitchbackCalendar | None = None) -> SwitchbackAssignment:
+    return SwitchbackAssignment(
+        sequence=IndependentBernoulliOrder(),
+        window=SwitchbackWindow(washout_steps=1, observation_steps=2),
+        calendar=calendar,
+    )
+
+
+def test_assignment_without_calendar_keeps_its_canonical_json():
+    # Literal captured at 63bbb165; the hash of every existing switchback depends on it.
+    assert _paired().model_dump_json() == (
+        '{"kind":"switchback","periods_per_cycle":2,"sequence":{"scheme":"independent_bernoulli_order",'
+        '"probability_ct":0.5,"independence_unit":"unit_cycle"},"window":{"washout_steps":1,'
+        '"observation_steps":2,"carryover_order":0}}'
+    )
+
+
+def test_two_spellings_of_one_start_instant_are_one_calendar():
+    local = SwitchbackCalendar(
+        start=datetime(2026, 3, 2, tzinfo=ZoneInfo("America/Los_Angeles")), step=timedelta(hours=1)
+    )
+    utc = SwitchbackCalendar(
+        start=datetime(2026, 3, 2, 8, tzinfo=UTC), step=timedelta(seconds=3600)
+    )
+    assert local == utc
+    assert local.model_dump(mode="json") == {"start": "2026-03-02T08:00:00Z", "step": "PT3600S"}
+
+
+def test_calendar_reads_yaml_spellings_and_round_trips():
+    calendar = SwitchbackCalendar.model_validate(
+        {"start": "2026-03-02T00:00:00-08:00", "step": "P1D"}
+    )
+    assert (calendar.start, calendar.step) == (
+        datetime(2026, 3, 2, 8, tzinfo=UTC),
+        timedelta(days=1),
+    )
+    assert SwitchbackCalendar.model_validate(calendar.model_dump(mode="json")) == calendar
+    half = SwitchbackCalendar(
+        start=datetime(2026, 3, 2, tzinfo=UTC), step=timedelta(milliseconds=500)
+    )
+    assert half.model_dump(mode="json")["step"] == "PT0.5S"
+
+
+@pytest.mark.parametrize(
+    ("start", "step", "reason"),
+    [
+        (datetime(2026, 3, 2), timedelta(hours=1), "naive_start"),
+        ("2026-03-02", timedelta(hours=1), "naive_start"),
+        (datetime(2026, 3, 2, tzinfo=UTC), timedelta(0), "nonpositive_step"),
+        (datetime(2026, 3, 2, tzinfo=UTC), -timedelta(hours=1), "nonpositive_step"),
+    ],
+)
+def test_invalid_calendar_refuses_with_one_code(start, step, reason):
+    with pytest.raises(InvalidRequestError) as raised:
+        SwitchbackCalendar(start=start, step=step)
+    assert (raised.value.code, raised.value.context["reason"]) == (
+        "definition.assignment.calendar",
+        reason,
+    )
+
+
+def test_calendar_bounds_span_cycles_periods_and_steps():
+    # 2 cycles x 2 periods x (1 washout + 2 observation) steps x 1 hour = 12 hours.
+    calendar = SwitchbackCalendar(
+        start=datetime(2026, 3, 2, 8, tzinfo=UTC), step=timedelta(hours=1)
+    )
+    assert switchback_calendar_bounds(_paired(calendar), 2) == (
+        datetime(2026, 3, 2, 8, tzinfo=UTC),
+        datetime(2026, 3, 2, 20, tzinfo=UTC),
+    )
+
+
+def test_horizon_past_the_last_representable_instant_refuses():
+    calendar = SwitchbackCalendar(start=datetime(9999, 12, 1, tzinfo=UTC), step=timedelta(days=1))
+    with pytest.raises(InvalidRequestError) as raised:
+        switchback_calendar_bounds(_paired(calendar), 100)
+    assert (raised.value.code, raised.value.context["field"]) == (
+        "source.frame.switchback.observation_design",
+        "cycles",
+    )

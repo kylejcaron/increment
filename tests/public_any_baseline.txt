@@ -180,6 +180,7 @@
   "increment.estimators.SummaryStats": {},
   "increment.estimators.SwitchbackAssignment": {},
   "increment.estimators.SwitchbackBaseline": {},
+  "increment.estimators.SwitchbackCalendar": {},
   "increment.estimators.SwitchbackStudyEnvelope": {},
   "increment.estimators.SwitchbackWindow": {},
   "increment.estimators.TabularPolicy": {},

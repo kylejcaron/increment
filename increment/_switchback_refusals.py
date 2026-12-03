@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Any, NoReturn
 
 from increment.errors import CapabilityError, InvalidRequestError, RefusalSpec, refuse
@@ -155,3 +156,55 @@ def refuse_omitted_window_roles(
             reason="step_required",
             **law,
         )
+
+
+def calendar_instant_json(value: datetime) -> str:
+    """Write an instant the way a calendar declares it: UTC, with a ``Z`` suffix."""
+    return value.astimezone(UTC).isoformat().replace("+00:00", "Z")
+
+
+def _render_calendar(
+    *,
+    reason: str,
+    column: str | None = None,
+    dtype: str | None = None,
+    null_count: int | None = None,
+    events_before_start: int | None = None,
+    events_after_end: int | None = None,
+    horizon_start: str | None = None,
+    horizon_end: str | None = None,
+    **_: Any,
+) -> str:
+    if reason == "not_a_timestamp":
+        return (
+            f"Switchback calendar column {column!r} has type {dtype}, not a timestamp. "
+            "Cast it to a timestamp type with a time zone before declaring the calendar."
+        )
+    if reason == "null_timestamp":
+        return (
+            f"Switchback calendar column {column!r} has {null_count} null timestamps. "
+            "Remove or fill them before declaring the calendar."
+        )
+    if reason == "no_events_in_horizon":
+        return (
+            f"No events fall in the switchback horizon {horizon_start} to {horizon_end}: "
+            f"{events_before_start} events are before its start and {events_after_end} after its end. "
+            "Check the calendar start, the step length and the time zone of the event times."
+        )
+    return f"Invalid switchback calendar: {reason}."
+
+
+SWITCHBACK_CALENDAR = RefusalSpec(
+    "source.frame.switchback.calendar",
+    InvalidRequestError,
+    _render_calendar,
+)
+
+
+def refuse_switchback_calendar(reason: str, **context: object) -> NoReturn:
+    """Refuse a switchback calendar that cannot be applied to the event times."""
+    for key in ("horizon_start", "horizon_end"):
+        value = context.get(key)
+        if isinstance(value, datetime):
+            context[key] = calendar_instant_json(value)
+    refuse(SWITCHBACK_CALENDAR, reason=reason, **context)

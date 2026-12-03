@@ -122,6 +122,7 @@ _EXPORTS = {
     "SharedScheduleOrder": ("increment.semantics.assignment", "SharedScheduleOrder"),
     "SwitchbackWindow": ("increment.semantics.assignment", "SwitchbackWindow"),
     "SwitchbackAssignment": ("increment.semantics.assignment", "SwitchbackAssignment"),
+    "SwitchbackCalendar": ("increment.semantics.assignment", "SwitchbackCalendar"),
     "ParallelStudyEnvelope": ("increment._study", "ParallelStudyEnvelope"),
     "SwitchbackStudyEnvelope": ("increment._study", "SwitchbackStudyEnvelope"),
     "StudyEnvelope": ("increment._study", "StudyEnvelope"),
@@ -302,6 +303,9 @@ if TYPE_CHECKING:
         SwitchbackAssignment as SwitchbackAssignment,
     )
     from increment.semantics.assignment import (
+        SwitchbackCalendar as SwitchbackCalendar,
+    )
+    from increment.semantics.assignment import (
         SwitchbackWindow as SwitchbackWindow,
     )
     from increment.semantics.sequential import (
@@ -458,6 +462,7 @@ __all__ = [
     "SharedScheduleOrder",
     "SwitchbackWindow",
     "SwitchbackAssignment",
+    "SwitchbackCalendar",
     "ParallelStudyEnvelope",
     "SwitchbackStudyEnvelope",
     "StudyEnvelope",

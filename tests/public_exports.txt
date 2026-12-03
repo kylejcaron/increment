@@ -245,6 +245,7 @@ BernoulliWindowOrder: Flip an independent coin for each switchback window.
 FixedCountOrder: Randomly treat a fixed number of periods in each switchback cycle.
 SwitchbackWindow: Declare a switchback washout and observation window.
 SwitchbackAssignment: Declare a switchback assignment mechanism.
+SwitchbackCalendar: Declare when a switchback starts and how long each step lasts.
 ParallelStudyEnvelope: Bind a parallel design to its study identity.
 SwitchbackStudyEnvelope: Bind a switchback design to its study identity.
 StudyEnvelope: Type either study envelope.
