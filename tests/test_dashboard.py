@@ -677,6 +677,27 @@ def test_switchback_decision_tone_reads_the_additive_bounds(
 
 
 @pytest.mark.slow
+def test_switchback_decision_tone_is_adverse_when_the_additive_interval_is_below_the_margin(
+    storefront: DashboardSnapshot,
+) -> None:
+    (readout,) = contrast_results_to_readout([bounded_row()])
+    # Shift the row's own additive upper bound below the zero margin: the whole interval is adverse.
+    upper = _number(readout, "abs_ub") - 5.0
+    row = _dashboard_row(
+        {
+            **dict(readout),
+            "metric": storefront.primary_metric,
+            "role": "guardrail",
+            "null_abs": 0.0,
+            "alternative": "greater",
+            "abs_ub": upper,
+        }
+    )
+
+    assert _is_adverse(row) is True
+
+
+@pytest.mark.slow
 def test_primary_headline_keeps_directionless_significance_neutral(
     storefront: DashboardSnapshot,
 ) -> None:
