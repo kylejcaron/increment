@@ -16144,7 +16144,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/builders.py#L50).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/builders.py#L51).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -25212,7 +25212,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `message`
 
-**Registering modules:** `increment._switchback_refusals`, `increment.switchback`
+**Registering modules:** `increment._switchback_draw`, `increment._switchback_refusals`, `increment.switchback`
 
 <span id="source.frame.switchback.assignment_unrecorded"></span>
 
@@ -25236,7 +25236,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/_switchback_refusals.py#L169).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/_switchback_refusals.py#L204).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -25260,7 +25260,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `message`
 
-**Registering modules:** `increment._switchback_refusals`, `increment.query.switchback_source`, `increment.switchback`
+**Registering modules:** `increment._frame_switchback_calendar`, `increment._switchback_refusals`, `increment.query.switchback_source`, `increment.switchback`
 
 <span id="source.frame.switchback.domain"></span>
 
@@ -25324,7 +25324,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `message`
 
-**Registering modules:** `increment._switchback_metric_admission`, `increment._switchback_refusals`, `increment.query.switchback_source`, `increment.switchback`
+**Registering modules:** `increment._frame_switchback_calendar`, `increment._switchback_metric_admission`, `increment._switchback_refusals`, `increment.query.switchback_source`, `increment.switchback`
 
 <span id="source.frame.switchback.missingness"></span>
 
@@ -25340,7 +25340,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `message`
 
-**Registering modules:** `increment._switchback_refusals`, `increment.query.switchback_source`, `increment.switchback`
+**Registering modules:** `increment._frame_switchback_calendar`, `increment._switchback_refusals`, `increment.query.switchback_source`, `increment.switchback`
 
 <span id="source.frame.switchback.numeric"></span>
 
@@ -25356,7 +25356,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `message`
 
-**Registering modules:** `increment._switchback_refusals`, `increment.query.switchback_source`, `increment.switchback`
+**Registering modules:** `increment._frame_switchback_calendar`, `increment._switchback_refusals`, `increment.query.switchback_source`, `increment.switchback`
 
 <span id="source.frame.switchback.observation_design"></span>
 
@@ -25372,7 +25372,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `field`, `reason`
 
-**Registering modules:** `increment._frame_switchback_observations`, `increment._switchback_refusals`, `increment.semantics.assignment`
+**Registering modules:** `increment._frame_switchback_observations`, `increment._frame_switchback_schedule`, `increment._switchback_refusals`, `increment.semantics.assignment`, `increment.switchback`
 
 <span id="source.frame.switchback.plan"></span>
 
@@ -25420,7 +25420,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `message`
 
-**Registering modules:** `increment._switchback_refusals`, `increment.query.switchback_source`, `increment.switchback`
+**Registering modules:** `increment._frame_switchback_calendar`, `increment._frame_switchback_schedule`, `increment._switchback_refusals`, `increment.query.switchback_source`, `increment.switchback`
 
 <span id="source.frame.switchback.units"></span>
 

@@ -329,6 +329,40 @@ WAREHOUSE_SWITCHBACK_INTERACTIONS: Mapping[str, SwitchbackInteraction] = {
             "request",
         ),
     ),
+    "clock_time": SwitchbackInteraction(
+        "Events placed by clock time",
+        SwitchbackVerdict(
+            "supported",
+            None,
+            "a declared calendar places timestamped events in steps as the dataframe route does",
+            f"{_WAREHOUSE_SWITCHBACK_TESTS}::test_calendar_placement_matches_frame_route",
+            "request",
+        ),
+        frame=SwitchbackVerdict(
+            "supported",
+            None,
+            "a declared calendar places timestamped events and combines events in one step",
+            "tests/test_frame_switchback.py::test_calendar_route_matches_the_integer_route_on_the_same_events",
+            "request",
+        ),
+    ),
+    "burnout": SwitchbackInteraction(
+        "Discard at the end of each period",
+        SwitchbackVerdict(
+            "supported",
+            None,
+            "burn-out steps are validated and never retained",
+            f"{_WAREHOUSE_SWITCHBACK_TESTS}::test_warehouse_burnout_rows_match_frame_route",
+            "request",
+        ),
+        frame=SwitchbackVerdict(
+            "supported",
+            None,
+            "burn-out steps are validated and never retained",
+            "tests/test_switchback_observations.py::test_logged_responses_in_burnout_steps_are_accepted_and_never_retained",
+            "request",
+        ),
+    ),
 }
 
 _WINDOW_LAW_FRAME_TESTS = "tests/test_switchback_window_frame.py"
@@ -506,6 +540,23 @@ WINDOW_LAW_SWITCHBACK_INTERACTIONS: Mapping[str, SwitchbackInteraction] = {
             "source.switchback.contrast_reference",
             "the window law has no reference envelope; it keeps the default Student-t reference",
             f"{_WINDOW_LAW_FRAME_TESTS}::test_window_law_interactions_refuse",
+        ),
+    ),
+    "clock_time": SwitchbackInteraction(
+        "Events placed by clock time",
+        SwitchbackVerdict(
+            "supported",
+            None,
+            "a declared calendar places timestamped events in windows as the dataframe route does",
+            f"{_WAREHOUSE_SWITCHBACK_TESTS}::test_calendar_placement_matches_frame_route",
+            "request",
+        ),
+        frame=SwitchbackVerdict(
+            "supported",
+            None,
+            "a declared calendar places timestamped events in windows as the integer route does",
+            "tests/test_frame_switchback.py::test_calendar_route_matches_the_integer_route_on_the_same_events",
+            "request",
         ),
     ),
 }

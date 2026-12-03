@@ -329,8 +329,9 @@ _INTERACTION_REQUESTS: dict[str, Any] = {
 }
 
 
+@pytest.mark.parametrize("calendar", [False, True])
 @pytest.mark.parametrize("interaction", sorted(_INTERACTION_REQUESTS))
-def test_warehouse_switchback_method_interactions_refuse(tmp_path, interaction):
+def test_warehouse_switchback_method_interactions_refuse(tmp_path, interaction, calendar):
     import yaml
 
     from tests.parity_harness.matrix import WAREHOUSE_SWITCHBACK_INTERACTIONS
@@ -343,7 +344,7 @@ def test_warehouse_switchback_method_interactions_refuse(tmp_path, interaction):
     assert set(_INTERACTION_REQUESTS) == refusing
     ibis = pytest.importorskip("ibis")
     con = ibis.duckdb.connect()
-    definitions: Any = _definitions()
+    definitions: Any = _definitions(switchback=_calendar_switchback() if calendar else None)
     _INTERACTION_REQUESTS[interaction](definitions)
     path = tmp_path / "definitions.yaml"
     path.write_text(yaml.safe_dump(definitions), encoding="utf-8")
@@ -5039,10 +5040,10 @@ def _arm(law: str, store: str, cycle: int, period: int) -> str:
     return first if law == "shared_schedule" or store == "a" else second
 
 
-def _schedule_rows(law: str) -> list[dict[str, object]]:
+def _schedule_rows(law: str, stores: Sequence[str] = ("a", "b")) -> list[dict[str, object]]:
     return [
         {"store": store, "cycle": cycle, "period": period, "arm": _arm(law, store, cycle, period)}
-        for store in ("a", "b")
+        for store in stores
         for cycle in range(_cycles(law))
         for period in range(_periods(law))
     ]
@@ -5109,6 +5110,27 @@ def _sql_instant(at: datetime, column_type: str) -> str:
     return f"TIMESTAMPTZ '{at.isoformat()}'"
 
 
+def _calendar_forecast_rows(
+    law: str, forecast_type: str, stores: Sequence[str]
+) -> list[dict[str, object]]:
+    """Pre-assignment forecasts for every store, cycle and period of ``law``, keyed by ``store``."""
+    from datetime import date
+
+    return [
+        {
+            "store": store,
+            "cycle": cycle,
+            "period": period,
+            "forecast_at": date(2025, 12, 31),
+            "assigned_at": date(2026, 1, 1),
+            "forecast": _cuped_forecast(index, cycle, period, forecast_type),
+        }
+        for index, store in enumerate(stores)
+        for cycle in range(_cycles(law))
+        for period in range(_periods(law))
+    ]
+
+
 def _warehouse_setup(
     tmp_path,
     *,
@@ -5119,15 +5141,17 @@ def _warehouse_setup(
     metrics: Sequence[str] = ("orders",),
     occurrence: bool = False,
     extra_columns: Sequence[str] = (),
+    forecast_type: str | None = None,
+    stores: Sequence[str] = ("a", "b"),
 ) -> tuple[Any, Any]:
     ibis = pytest.importorskip("ibis")
     con = ibis.duckdb.connect()
     con.raw_sql("CREATE TABLE main.stores (store_id VARCHAR)")
-    con.raw_sql("INSERT INTO main.stores VALUES ('a'), ('b')")
+    con.raw_sql("INSERT INTO main.stores VALUES " + ", ".join(f"('{s}')" for s in stores))
     con.raw_sql(
         "CREATE TABLE main.log (store_id VARCHAR, cycle INTEGER, period INTEGER, arm VARCHAR)"
     )
-    for row in _schedule_rows(law):
+    for row in _schedule_rows(law, stores):
         con.raw_sql(
             f"INSERT INTO main.log VALUES ('{row['store']}', {row['cycle']}, "
             f"{row['period']}, '{row['arm']}')"
@@ -5171,6 +5195,18 @@ def _warehouse_setup(
         else [catalogue[name] for name in metrics]
     )
     changes = {"complete_event_metrics": [d["name"] for d in definitions]} if complete else {}
+    if forecast_type is not None:
+        con.raw_sql(
+            "CREATE TABLE main.forecasts (store_id VARCHAR, cycle INTEGER, period INTEGER, "
+            f"forecast_at DATE, assigned_at DATE, forecast {forecast_type})"
+        )
+        for row in _calendar_forecast_rows(law, forecast_type, stores):
+            con.raw_sql(
+                f"INSERT INTO main.forecasts VALUES ('{row['store']}', {row['cycle']}, "
+                f"{row['period']}, DATE '2025-12-31', DATE '2026-01-01', "
+                f"{_sql_literal(row['forecast'])})"
+            )
+        changes["forecasts"] = "main.forecasts"
     declaration = _switchback(
         assignment={
             "sequence": _LAW_SEQUENCES[law],
@@ -5191,7 +5227,11 @@ def _warehouse_setup(
         declaration,
         metrics=definitions,
         fact_column="order_count",
-        primary=[d["name"] for d in definitions],
+        primary=(
+            [_cuped_primary("orders")]
+            if forecast_type is not None
+            else [d["name"] for d in definitions]
+        ),
         allocation=_allocation(law),
     )
 
@@ -5234,11 +5274,14 @@ def _frame_setup(
     metrics: Sequence[str] = ("orders",),
     occurrence: bool = False,
     extra_columns: Sequence[str] = (),
+    forecast_type: str | None = None,
+    stores: Sequence[str] = ("a", "b"),
 ) -> tuple[Any, Any]:
     import polars as pl
 
     from increment import from_switchback_frame
     from increment._frame_switchback_observations import SwitchbackObservationSchedule
+    from increment.declarations import Method
     from increment.frame import MetricSpec
     from increment.semantics.design import Randomized
 
@@ -5249,18 +5292,20 @@ def _frame_setup(
     if occurrence:
         specs = [MetricSpec(name="orders", type="mean", value_column="orders", missing=missing)]
     else:
+        adjust = {"decision_method": Method.cuped(covariates="forecast")}
         specs = [
             MetricSpec(
                 name=name,
                 type="conversion" if name == "ordered" else "mean",
                 value_column="order_count",
                 missing=missing,
+                **(adjust if forecast_type is not None else {}),
             )
             for name in metrics
         ]
     schedule = SwitchbackObservationSchedule(
-        assignments=pl.DataFrame(_schedule_rows(law)),
-        units=("a", "b"),
+        assignments=pl.DataFrame(_schedule_rows(law, stores)),
+        units=tuple(stores),
         cycles=_cycles(law),
         complete_event_metrics=tuple(spec.name for spec in specs) if complete else (),
     )
@@ -5275,6 +5320,11 @@ def _frame_setup(
         identification=Randomized(control_group="control", allocation=_allocation(law)),
         assignment=_frame_assignment(law),
         schedule=schedule,
+        pre_assignment_forecasts=(
+            None
+            if forecast_type is None
+            else pl.DataFrame(_calendar_forecast_rows(law, forecast_type, stores))
+        ),
     )
 
 
@@ -5310,6 +5360,31 @@ def test_calendar_placement_matches_frame_route(tmp_path, law, column_type):
     )
     frame = _readout(*_frame_setup(law=law, events=events, column_type=column_type))
     warehouse_orders, frame_orders = warehouse["orders"], frame["orders"]
+    assert warehouse_orders.estimate.value == pytest.approx(frame_orders.estimate.value)
+    assert warehouse_orders.standard_error == pytest.approx(frame_orders.standard_error, rel=1e-12)
+    assert warehouse_orders.dof == frame_orders.dof
+
+
+@pytest.mark.parametrize("forecast_type", ["BIGINT", "DOUBLE"])
+def test_warehouse_calendar_forecast_adjusted_mean_matches_frame_route(tmp_path, forecast_type):
+    law = "independent_bernoulli_order"
+    stores = tuple("abcdefghijkl")
+    events = [
+        (store, at, 1 + (index + at.hour) % 5)
+        for index, store in enumerate(stores)
+        for s, at, _ in _dense_events(law)
+        if s == "a"
+    ]
+    warehouse = _readout(
+        *_warehouse_setup(
+            tmp_path, law=law, events=events, forecast_type=forecast_type, stores=stores
+        )
+    )
+    frame = _readout(
+        *_frame_setup(law=law, events=events, forecast_type=forecast_type, stores=stores)
+    )
+    warehouse_orders, frame_orders = warehouse["orders"], frame["orders"]
+    assert warehouse_orders.method == frame_orders.method == "switchback_cuped_jackknife_t"
     assert warehouse_orders.estimate.value == pytest.approx(frame_orders.estimate.value)
     assert warehouse_orders.standard_error == pytest.approx(frame_orders.standard_error, rel=1e-12)
     assert warehouse_orders.dof == frame_orders.dof
