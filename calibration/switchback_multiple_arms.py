@@ -314,6 +314,19 @@ def detectable_inflation(level: float, *, reps: int = NULL_REPS) -> float:
     return float(brentq(lambda q: binom.sf(k - 1, reps, q) - 0.5, 1e-9, 1.0 - 1e-9))
 
 
+def counted_rejections(
+    p: np.ndarray, point: np.ndarray, level: float, effects: np.ndarray
+) -> np.ndarray:
+    """Rejections that count toward each comparison's rate, shape (reps, comparisons).
+
+    A null comparison (effect 0) counts any rejection. A non-null comparison counts
+    only a rejection whose point estimate has the sign of its effect: a significant
+    estimate in the wrong direction is not power.
+    """
+    correct_sign = np.sign(point) == np.sign(effects)
+    return (p <= level) & (correct_sign | (effects == 0.0))
+
+
 _EXPECTED_SETS = {("null", rho, 0.0) for rho in RHOS} | {
     ("alternative", rho, carryover) for rho in RHOS for carryover in CARRYOVERS
 }
@@ -325,11 +338,18 @@ def passes(records: Sequence[Mapping[str, Any]], *, alpha: str) -> bool:
     Null records: the 99% lower bound of each comparison's ``type_one_by_comparison``
     is at most the level. Alternative records: the lower bound of the null arm's
     ``partial_null_by_comparison`` is at most the level. Familywise and power are
-    reported and never judged.
+    reported and never judged. The records must come from one design cell, and no
+    replicate may lack a standard error: such a replicate is counted as a non-rejection,
+    which would quietly lower the rates.
     """
     found = {(record["kind"], record["rho"], record["carryover"]) for record in records}
     if found != _EXPECTED_SETS or len(found) != len(records):
         raise ValueError("passes needs one null and one alternative record per rho and carryover")
+    fields = ("schedule", "units", "cycles", "grain", "alternative")
+    if len({tuple(record[name] for name in fields) for record in records}) != 1:
+        raise ValueError("passes needs records from one design cell")
+    if any(count for record in records for count in record["unavailable"].values()):
+        raise ValueError("a replicate had no standard error; its rate would be lowered")
     level = level_for(alpha)
     for record in records:
         entry = record[alpha]
@@ -352,6 +372,7 @@ def run_cell(cell: Cell, *, reps: int) -> dict[str, Any]:
     shared = cell.grain == "shared_block"
     comparisons = [arm for arm in counts if arm != "A"]
     null_arms = np.array([cell.effects[arm] == 0.0 for arm in comparisons])
+    effect_values = np.array([cell.effects[arm] for arm in comparisons])
     chunk = max(1, CHUNK_ELEMENTS // (cell.units * cell.cycles * sum(counts.values())))
     levels = {key: level_for(key) for key in LEVEL_KEYS}
     rejections = {key: np.zeros(len(comparisons), dtype=np.int64) for key in LEVEL_KEYS}
@@ -376,9 +397,9 @@ def run_cell(cell: Cell, *, reps: int) -> dict[str, Any]:
         unavailable += np.stack([~c.available for c in contrasts], axis=-1).sum(axis=0)
         point_total += point.sum(axis=0)
         for key, level in levels.items():
-            rejected = p <= level
-            rejections[key] += rejected.sum(axis=0)
-            familywise[key] += int(familywise_error(rejected, point, null_arms).sum())
+            counted = counted_rejections(p, point, level, effect_values)
+            rejections[key] += counted.sum(axis=0)
+            familywise[key] += int(familywise_error(counted, point, null_arms).sum())
         done += size
 
     def block(count: int) -> dict[str, object]:
@@ -398,6 +419,7 @@ def run_cell(cell: Cell, *, reps: int) -> dict[str, Any]:
         "effects": dict(cell.effects),
         "seed": seed,
         "reps": reps,
+        "chunk": chunk,
         "bias_b_vs_a": float(point_total[comparisons.index("B")] / reps - cell.effects["B"]),
         "unavailable": {arm: int(unavailable[i]) for i, arm in enumerate(comparisons)},
     }

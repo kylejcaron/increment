@@ -16,10 +16,13 @@ import pytest
 from scipy.stats import beta
 
 from calibration.switchback_multiple_arms import (
+    ALTERNATIVE_REPS,
     ANCHORS,
+    CHUNK_ELEMENTS,
     GRID,
     arm_contrast,
     clopper_pearson,
+    counted_rejections,
     detectable_inflation,
     draw_schedule,
     familywise_error,
@@ -259,10 +262,24 @@ def _block(lo):
 
 
 def _records(
-    *, alpha, type_one_lo=None, partial_null_by_comparison_lo=0.0, familywise_lo=0.0, power=0.0
+    *,
+    alpha,
+    type_one_lo=None,
+    partial_null_by_comparison_lo=0.0,
+    familywise_lo=0.0,
+    power=0.0,
+    unavailable=None,
 ):
     """A complete record set for one design cell at one level key."""
     type_one_lo = {"B": 0.0, "C": 0.0} if type_one_lo is None else type_one_lo
+    unavailable = {"B": 0, "C": 0} if unavailable is None else unavailable
+    design = {
+        "schedule": "K3_A1_B1_C1",
+        "units": 4,
+        "cycles": 14,
+        "grain": "unit_cycle",
+        "alternative": "two-sided",
+    }
     level = level_for(alpha)
     records = []
     for rho in (0.0, 0.5):
@@ -271,7 +288,8 @@ def _records(
             "familywise": _block(familywise_lo),
             "type_one_by_comparison": {arm: _block(lo) for arm, lo in type_one_lo.items()},
         }
-        records.append({"kind": "null", "rho": rho, "carryover": 0.0, alpha: null_entry})
+        null_record = {"kind": "null", "rho": rho, "carryover": 0.0, "unavailable": unavailable}
+        records.append({**null_record, **design, alpha: null_entry})
     for rho in (0.0, 0.5):
         for carryover in (0.0, 0.5):
             alt_entry = {
@@ -280,9 +298,13 @@ def _records(
                 "partial_null_by_comparison": {"C": _block(partial_null_by_comparison_lo)},
                 "power_by_comparison": {"B": _block(power)},
             }
-            records.append(
-                {"kind": "alternative", "rho": rho, "carryover": carryover, alpha: alt_entry}
-            )
+            alt_record = {
+                "kind": "alternative",
+                "rho": rho,
+                "carryover": carryover,
+                "unavailable": unavailable,
+            }
+            records.append({**alt_record, **design, alpha: alt_entry})
     return records
 
 
@@ -442,3 +464,33 @@ def test_campaign_refuses_to_overwrite_existing_records(tmp_path):
     with pytest.raises(FileExistsError):
         main(["--out", str(tmp_path), "--cells", "null K3 U4 C14 unit two-sided rho=0.5"])
     assert (tmp_path / "records.jsonl").read_text() == "kept\n"
+
+
+def test_wrong_sign_rejection_of_a_non_null_arm_is_not_power():
+    p = np.array([[0.001, 0.001], [0.001, 0.001]])
+    point = np.array([[-3.0, 3.0], [3.0, -3.0]])
+    counted = counted_rejections(p, point, 0.01, np.array([2.0, 0.0]))
+    # B (effect +2) counts only with a positive point; C is null, so any sign counts
+    assert counted.tolist() == [[False, True], [True, True]]
+
+
+def test_pass_rule_rejects_records_from_different_cells():
+    records = _records(alpha="0.05")
+    records[0] = {**records[0], "units": 10}
+    with pytest.raises(ValueError):
+        passes(records, alpha="0.05")
+
+
+def test_pass_rule_refuses_replicates_without_a_standard_error():
+    with pytest.raises(ValueError):
+        passes(_records(alpha="0.05", unavailable={"B": 1, "C": 0}), alpha="0.05")
+
+
+def test_chunk_is_recorded_with_the_record():
+    assert run_cell(_SMALL, reps=500)["chunk"] == CHUNK_ELEMENTS // (4 * 14 * 3)
+
+
+def test_partial_null_verdicts_resolve_at_alternative_reps():
+    # partial-null verdicts draw ALTERNATIVE_REPS replicates, so they resolve more coarsely
+    coarse = detectable_inflation(level_for("0.05"), reps=ALTERNATIVE_REPS)
+    assert coarse > detectable_inflation(level_for("0.05"))
