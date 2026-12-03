@@ -12,7 +12,7 @@ Use `summarize_program` to answer two questions at a historical cutoff: what did
 
 For each archive entry, record when its expected manifest was pinned (`pinned_at`) and when the run first became available (`available_at`). Both times must be before the cutoff; the time the run was computed is not enough. Supply the one archive entry designated by your historical catalog. If the run is missing, supply the recorded `unavailable_reason` instead of a run and pin. Do not substitute a newer catalog row for a historical one whose version is unknown.
 
-See [reuse saved experiments](reuse-experiment-history.md) for a runnable example of building the corpus from an archive.
+For current runs, [reuse saved experiments](reuse-experiment-history.md) builds the corpus with `ExperimentArchive.corpus`, which reads each experiment's current run. A report as of a cutoff needs the run pinned at that cutoff, so build its corpus with steps 2-3 above. The archive does not record availability dates, so keep the dated `TrialAvailability` entries.
 
 This example uses your catalog records and a results store you've already opened. Each catalog entry has either an exact saved-run location and manifest pin, or a recorded missing reason.
 

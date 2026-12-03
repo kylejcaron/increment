@@ -1,4 +1,4 @@
-"""Collect original sampling evidence without maintaining a second experiment catalog."""
+"""Original experiment evidence; build it from an archive with ``ExperimentArchive.corpus``."""
 
 from __future__ import annotations
 

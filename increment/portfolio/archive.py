@@ -36,7 +36,7 @@ from increment.errors import (
     refuse,
 )
 from increment.kernel.ports import RunRecord
-from increment.portfolio.corpus import _RUN, TrialEvidence, TrialRegistration
+from increment.portfolio.corpus import _RUN, EvidenceCorpus, TrialEvidence, TrialRegistration
 from increment.portfolio.joint import _REPLAY, JointCapture
 from increment.store import ResultsStore, RunHandle
 from increment.synthesis import Member, Replication, ReplicationSet, capture
@@ -82,7 +82,18 @@ _CHANGED = RefusalSpec(
         "open it again, repeat your change and save."
     ),
 )
+_SEEN_EXCLUSION = RefusalSpec(
+    "portfolio.archive.outcome_dependent_exclusion",
+    InvalidRequestError,
+    template=(
+        "Experiments {experiments!r} were excluded after a run was removed, so leaving "
+        'them out depends on results already seen; pass selection="outcome_selected". '
+        "An exclusion cannot be undone: to add a rerun's result, register the rerun under "
+        "a new experiment ID and add its run; the selection stays outcome_selected."
+    ),
+)
 _REPLACE_WITH_RUN = "it has a recorded run; remove the run with remove_run first"
+_EXCLUDED = "excluded experiment"
 _SAME_ARMS = "same treatment and control"
 _OWNER_ONLY = 0o600
 
@@ -145,6 +156,11 @@ class _RemovedRun(_RunRow):
     note: _Name
 
 
+class _Exclusion(_Record):
+    at: _Time
+    reason: _Name
+
+
 class _Entry(_Record):
     program: _Name
     setting: _Name
@@ -158,9 +174,10 @@ class _Entry(_Record):
     treatment: _Name | None = None
     run: _RunRow | None = None
     removed_runs: tuple[_RemovedRun, ...] = ()
+    excluded: _Exclusion | None = None
 
     @model_validator(mode="after")
-    def _sorted_unique_removals(self) -> Self:
+    def _sorted_removals_and_no_run_when_excluded(self) -> Self:
         removed = tuple(sorted(self.removed_runs, key=lambda row: (row.removed_at, row.run_id)))
         keys = {(row.removed_at, row.run_id) for row in removed}
         if len(keys) != len(removed):
@@ -168,6 +185,8 @@ class _Entry(_Record):
                 "duplicate_removal", "a run is removed twice at the same time"
             )
         object.__setattr__(self, "removed_runs", removed)
+        if self.excluded is not None and self.run is not None:
+            raise PydanticCustomError("excluded_with_run", "an excluded experiment has a run")
         return self
 
 
@@ -402,7 +421,7 @@ class ExperimentArchive:
         """Record one experiment of a program, without a run.
 
         Arms default to the program's. ``replace=True`` corrects an experiment that has
-        no recorded run and keeps its removed runs.
+        no recorded run and keeps its removed runs and exclusion.
         """
         _require_name("ExperimentArchive.register", "program", program)
         if program not in self._programs:
@@ -431,6 +450,7 @@ class ExperimentArchive:
             control=control,
             treatment=treatment,
             removed_runs=() if current is None else current.removed_runs,
+            excluded=None if current is None else current.excluded,
         )
         if len(set(_arms(self._programs[program], entry))) == 1:
             refuse(_TARGET, experiment_id=experiment_id, reason=_SAME_ARMS)
@@ -444,6 +464,22 @@ class ExperimentArchive:
                 )
             if current.run is not None:
                 refuse(_DUPLICATE, kind="experiment", name=experiment_id, action=_REPLACE_WITH_RUN)
+            if program != current.program and (current.excluded or current.removed_runs):
+                # Its exclusion or removed runs belong to the original program's record.
+                refuse(
+                    _DUPLICATE,
+                    kind="experiment",
+                    name=experiment_id,
+                    action="its history stays with its program; register it under a new ID",
+                )
+            if current.excluded is not None and registered_at > current.excluded.at:
+                refuse(
+                    MODEL_FIELD_REFUSALS["model.field.range"],
+                    model="ExperimentArchive.register",
+                    field="registered_at",
+                    value=registered_at,
+                    constraint=f"on or before its exclusion at {current.excluded.at.isoformat()}",
+                )
         self._entries[experiment_id] = entry
 
     def add_run(
@@ -459,6 +495,13 @@ class ExperimentArchive:
         entry = self._entries.get(experiment_id)
         if entry is None:
             refuse(_MISSING, kind="experiment", name=experiment_id, action="register it first")
+        if entry.excluded is not None:
+            refuse(
+                _DUPLICATE,
+                kind=_EXCLUDED,
+                name=experiment_id,
+                action="it is excluded, so a run cannot be added to it",
+            )
         if entry.run is not None:
             refuse(
                 _DUPLICATE,
@@ -532,6 +575,49 @@ class ExperimentArchive:
             dict(entry) | {"run": None, "removed_runs": (*entry.removed_runs, removed)}
         )
 
+    def exclude(self, experiment_id: str, *, reason: str, at: datetime) -> None:
+        """Leave an experiment out of every replication set and corpus.
+
+        ``reason`` and ``at`` record why and when; each set states them in its
+        ``inclusion_rule``. ``at`` cannot precede the registration or the latest run
+        removal. A recorded run must be removed first; once a removed run exists its
+        result was seen, so the program's sets and corpus can no longer claim
+        ``selection="outcome_independent"``. An exclusion cannot be undone.
+        """
+        _require_aware("ExperimentArchive.exclude", "at", at)
+        _require_name("ExperimentArchive.exclude", "reason", reason)
+        entry = self._entries.get(experiment_id)
+        if entry is None:
+            refuse(_MISSING, kind="experiment", name=experiment_id, action="register it first")
+        if entry.run is not None:
+            refuse(
+                _DUPLICATE,
+                kind="a run for experiment",
+                name=experiment_id,
+                action="remove it with remove_run first, which records when and why",
+            )
+        if entry.excluded is not None:
+            refuse(
+                _DUPLICATE,
+                kind=_EXCLUDED,
+                name=experiment_id,
+                action=f"it was excluded on {entry.excluded.at.date().isoformat()}",
+            )
+        earliest, when = entry.registered_at, "when the experiment was registered"
+        if entry.removed_runs and entry.removed_runs[-1].removed_at > earliest:
+            removed = entry.removed_runs[-1]
+            earliest, when = removed.removed_at, f"when its run {removed.run_id} was removed"
+        if at < earliest:
+            refuse(
+                MODEL_FIELD_REFUSALS["model.field.range"],
+                model="ExperimentArchive.exclude",
+                field="at",
+                value=at,
+                constraint=f"on or after {earliest.isoformat()}, {when}",
+            )
+        exclusion = _Exclusion(at=at, reason=reason)
+        self._entries[experiment_id] = entry.model_copy(update={"excluded": exclusion})
+
     def replication_set(  # noqa: PLR0913
         self,
         program: str,
@@ -551,11 +637,24 @@ class ExperimentArchive:
     ) -> ReplicationSet:
         """Build the ``ReplicationSet`` that ``synthesize`` takes, one member per experiment.
 
-        Members are the program's experiments, or the listed ones, and stay the same as
-        runs are added or removed. ``target_settings`` is the program's population; the
-        other arguments are your judgments, passed to ``ReplicationSet`` as given.
+        Members are the program's experiments other than excluded ones, or the listed
+        ones, and stay the same as runs are added or removed. Each excluded experiment is
+        appended to ``inclusion_rule`` with its reason and date. ``target_settings`` is
+        the program's population; the other arguments are your judgments, passed to
+        ``ReplicationSet`` as given, except that ``selection="outcome_independent"``
+        refuses once an experiment was excluded after a run was removed.
         """
         declared, entries = self._select(program, experiments)
+        if selection == "outcome_independent":
+            self._refuse_seen_exclusions(program)
+        for experiment_id, entry in entries:
+            if entry.excluded is not None:
+                refuse(
+                    _DUPLICATE,
+                    kind=_EXCLUDED,
+                    name=experiment_id,
+                    action="leave it out of experiments=; the set records its exclusion",
+                )
         if self._leaves_out_registered(program, {eid for eid, _ in entries}) and (
             inclusion_rule is None
         ):
@@ -565,6 +664,10 @@ class ExperimentArchive:
                 model="ExperimentArchive.replication_set",
                 field="inclusion_rule",
             )
+        exclusions = self._exclusions(program)
+        if exclusions:
+            stated = "" if inclusion_rule is None else f"{inclusion_rule}; "
+            inclusion_rule = stated + exclusions
         return ReplicationSet(
             members=self._members(program, entries, metric),
             model=model,
@@ -583,9 +686,10 @@ class ExperimentArchive:
     def records(self, store: ResultsStore, replications: ReplicationSet) -> tuple[Replication, ...]:
         """Read each member's recorded run from ``store``, for ``synthesize``.
 
-        ``replications`` must be a set this archive builds. An experiment without a run is
-        missing with reason ``run_not_added``, whose context names the latest removed run's
-        ``removed_at`` and ``note``. Paired summaries are not read.
+        ``replications`` must be a set this archive builds, without excluded experiments.
+        An experiment without a run is missing with reason ``run_not_added``, whose
+        context names the latest removed run's ``removed_at`` and ``note``. Paired
+        summaries are not read.
         """
         members = replications.members
         programs: set[str] = set()
@@ -607,16 +711,19 @@ class ExperimentArchive:
         program = programs.pop()
         if replications.target_settings != self._programs[program].population:
             refuse(_SET_MISMATCH, reason="its target settings are not the program's population")
+        if replications.selection == "outcome_independent":
+            self._refuse_seen_exclusions(program)
         members_ids = {member.experiment_id for member in members}
-        if (
-            self._leaves_out_registered(program, members_ids)
-            and replications.inclusion_rule is None
-        ):
+        stated = self._stated_rule(program, replications.inclusion_rule)
+        if self._leaves_out_registered(program, members_ids) and stated is None:
             refuse(
                 _SET_MISMATCH,
                 reason="it leaves out a registered experiment without an inclusion_rule",
             )
         _, entries = self._select(program, [member.experiment_id for member in members])
+        for experiment_id, entry in entries:
+            if entry.excluded is not None:
+                refuse(_SET_MISMATCH, reason=f"member {experiment_id!r} is excluded")
         for member, built in zip(
             members, self._members(program, entries, members[0].metric), strict=True
         ):
@@ -624,6 +731,71 @@ class ExperimentArchive:
                 reason = f"member {member.experiment_id!r} differs from its registration"
                 refuse(_SET_MISMATCH, reason=reason)
         return tuple(self._record(store, member, replications.scale) for member in members)
+
+    def _exclusions(self, program: str) -> str:
+        """The text each set of ``program`` appends for its excluded experiments."""
+        return "; ".join(
+            _exclusion_text(experiment_id, entry)
+            for experiment_id, entry in sorted(self._entries.items())
+            if entry.program == program and entry.excluded is not None
+        )
+
+    def _stated_rule(self, program: str, inclusion_rule: str | None) -> str | None:
+        """The part of ``inclusion_rule`` the analyst wrote, without the generated exclusions.
+
+        A set built before the program's latest exclusion lacks its current note; it
+        refuses, so an outdated note is never read as the analyst's reason.
+        """
+        generated = self._exclusions(program)
+        if not generated:
+            return inclusion_rule
+        if inclusion_rule == generated:
+            return None
+        suffix = f"; {generated}"
+        if inclusion_rule is None or not inclusion_rule.endswith(suffix):
+            refuse(_SET_MISMATCH, reason="it was built before a later exclusion")
+        return inclusion_rule.removesuffix(suffix)
+
+    def corpus(
+        self,
+        store: ResultsStore,
+        program: str,
+        *,
+        selection: Literal["outcome_independent", "outcome_selected"],
+    ) -> EvidenceCorpus:
+        """Read each experiment's recorded run from ``store`` into an ``EvidenceCorpus``.
+
+        Trials are the program's experiments other than excluded ones. A run saved with
+        paired outcomes is replayed against its summary in ``paired_dir``. An experiment
+        without a run is unavailable with reason ``run_not_added``.
+        ``selection="outcome_independent"`` refuses once an experiment was excluded after
+        a run was removed, because its result was seen.
+        """
+        _, entries = self._select(program, None)
+        # Refuse an unsupported or contradicted selection before any run is read.
+        EvidenceCorpus(trials=(), selection=selection)
+        if selection == "outcome_independent":
+            self._refuse_seen_exclusions(program)
+        trials = tuple(
+            TrialEvidence(
+                registration=self._registration(experiment_id, None),
+                unavailable_reason="run_not_added",
+            )
+            if entry.run is None
+            else self._open_checked(store, experiment_id, paired=True)[1]
+            for experiment_id, entry in entries
+        )
+        return EvidenceCorpus(trials=trials, selection=selection)
+
+    def _refuse_seen_exclusions(self, program: str) -> None:
+        """Refuse an outcome-independent claim when an excluded experiment's result was seen."""
+        seen = tuple(
+            experiment_id
+            for experiment_id, entry in sorted(self._entries.items())
+            if entry.program == program and entry.excluded is not None and entry.removed_runs
+        )
+        if seen:
+            refuse(_SEEN_EXCLUSION, experiments=seen)
 
     def _record(
         self, store: ResultsStore, member: Member, scale: Literal["difference", "log_ratio"]
@@ -641,9 +813,9 @@ class ExperimentArchive:
         return capture(member, handle.envelope(), scale=scale)
 
     def _leaves_out_registered(self, program: str, included: set[str]) -> bool:
-        """Whether a registered experiment of ``program`` is missing from ``included``."""
+        """Whether a registered, non-excluded experiment of ``program`` is not ``included``."""
         return any(
-            entry.program == program and experiment_id not in included
+            entry.program == program and entry.excluded is None and experiment_id not in included
             for experiment_id, entry in self._entries.items()
         )
 
@@ -652,13 +824,18 @@ class ExperimentArchive:
     ) -> tuple[_Program, tuple[tuple[str, _Entry], ...]]:
         """Return a program and its experiments, or the listed ones, refusing any it lacks.
 
-        ``experiments`` must list each ID once, as a sequence rather than one string.
+        Without a list, excluded experiments are left out. ``experiments`` must list each
+        ID once, as a sequence rather than one string.
         """
         declared = self._programs.get(program)
         if declared is None:
             refuse(_MISSING, kind="program", name=program, action="add it with add_program first")
         if experiments is None:
-            owned = (item for item in self._entries.items() if item[1].program == program)
+            owned = (
+                item
+                for item in self._entries.items()
+                if item[1].program == program and item[1].excluded is None
+            )
             return declared, tuple(sorted(owned, key=lambda item: item[0]))
         if isinstance(experiments, str):
             refuse(
@@ -829,6 +1006,19 @@ class ExperimentArchive:
         ).encode("utf-8")
         _write_atomic(self._path, payload, mode=mode)
         self._digest = _digest(payload)
+
+
+def _exclusion_text(experiment_id: str, entry: _Entry) -> str:
+    exclusion = cast(_Exclusion, entry.excluded)
+    text = (
+        f"Excluded: {experiment_id} ({exclusion.reason}, excluded {exclusion.at.date().isoformat()}"
+    )
+    if entry.removed_runs:
+        removed = entry.removed_runs[-1]
+        text += (
+            f", after its run {removed.run_id} was removed {removed.removed_at.date().isoformat()}"
+        )
+    return text + ")"
 
 
 def _arms(program: _Program, entry: _Entry) -> tuple[str, str]:

@@ -11,6 +11,7 @@ from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import polars as pl
 import pytest
 
@@ -18,10 +19,14 @@ from increment import MetricSpec, Randomized, from_frame, run
 from increment.errors import CodedError, InvalidRequestError
 from increment.portfolio import (
     ArchivedMetric,
+    EvidenceCorpus,
     ExperimentArchive,
     JointCapture,
     JointProtocol,
+    TrialEvidence,
+    TrialRegistration,
     capture_joint,
+    estimate_trial_relationship,
 )
 from increment.results import AnalysisEnvelope
 from increment.store import ParquetResultsStore, Run
@@ -115,6 +120,7 @@ def _entry_file(eid, **changes):
         "planned_control": 200,
         "planned_treatment": 200,
         "enrollment_start": None,
+        "excluded": None,
         "control": None,
         "treatment": None,
         "run": None,
@@ -390,6 +396,11 @@ def _unknown_program(data):
     return json.dumps(data)
 
 
+def _excluded_with_run(data):
+    data["experiments"]["east"]["excluded"] = data["experiments"]["west"]["excluded"]
+    return json.dumps(data)
+
+
 @pytest.mark.parametrize(
     "change",
     [
@@ -401,6 +412,7 @@ def _unknown_program(data):
         _duplicate_id,
         _duplicate_removal,
         _unknown_program,
+        _excluded_with_run,
     ],
     ids=[
         "version-0",
@@ -411,6 +423,7 @@ def _unknown_program(data):
         "duplicate-id",
         "duplicate-removal",
         "unknown-program",
+        "excluded-with-run",
     ],
 )
 def test_unreadable_versions_fields_and_hashes_refuse(tmp_path, change):
@@ -905,6 +918,90 @@ def test_leaving_out_a_registered_experiment_requires_an_inclusion_rule(tmp_path
     assert _code(excinfo) == "portfolio.archive.replication_set_mismatch"
 
 
+def test_correcting_an_excluded_registration_cannot_date_it_after_the_exclusion(tmp_path):
+    archive = ExperimentArchive.create(tmp_path / "archive.json")
+    _add_program(archive)
+    _register(archive, "west")
+    excluded_at = datetime(2026, 1, 10, tzinfo=UTC)
+    archive.exclude("west", reason="canceled before launch", at=excluded_at)
+    with pytest.raises(InvalidRequestError) as excinfo:
+        _register(archive, "west", registered_at=datetime(2026, 1, 11, tzinfo=UTC), replace=True)
+    assert _code(excinfo) == "model.field.range"
+    _register(archive, "west", setting="West", replace=True)
+
+
+def test_excluded_experiments_leave_the_set_and_are_named_in_its_inclusion_rule(tmp_path):
+    archive = ExperimentArchive.create(tmp_path / "archive.json")
+    _add_program(archive)
+    for eid in MARKETS:
+        _register(archive, eid)
+    minus_five = timezone(timedelta(hours=-5))
+    west_at = datetime(2026, 1, 9, 21, tzinfo=minus_five)
+    archive.exclude("west", reason="canceled before launch", at=west_at)
+    archive.exclude("north", reason="registered by mistake", at=datetime(2026, 1, 7, tzinfo=UTC))
+    generated = (
+        "Excluded: north (registered by mistake, excluded 2026-01-07); "
+        "Excluded: west (canceled before launch, excluded 2026-01-10)"
+    )
+    kept = (_member("east"), _member("south"))
+    assert _replication_set(archive, inclusion_rule=None) == _roster(kept, inclusion_rule=generated)
+    stated = _replication_set(archive, inclusion_rule="markets that launched")
+    assert stated == _roster(kept, inclusion_rule=f"markets that launched; {generated}")
+
+    with pytest.raises(InvalidRequestError) as excinfo:
+        _replication_set(archive, experiments=["east", "west"], inclusion_rule="east and west")
+    assert _code(excinfo) == "portfolio.archive.duplicate_entry"
+    with pytest.raises(InvalidRequestError) as excinfo:
+        _replication_set(archive, experiments=["east"], inclusion_rule=None)
+    assert (_code(excinfo), excinfo.value.context["field"]) == (
+        "model.field.missing",
+        "inclusion_rule",
+    )
+
+    # Generated exclusion text is not a reason for leaving out a later registration.
+    generated_only = _replication_set(archive, inclusion_rule=None)
+    _register(archive, "central")
+    with pytest.raises(CodedError) as excinfo:
+        archive.records(ParquetResultsStore(tmp_path / "runs"), generated_only)
+    assert _code(excinfo) == "portfolio.archive.replication_set_mismatch"
+
+    # A set built before a later exclusion cannot pass its old note off as a reason.
+    _register(archive, "zz")
+    archive.exclude("zz", reason="registered by mistake", at=LATER)
+    with pytest.raises(CodedError) as excinfo:
+        archive.records(ParquetResultsStore(tmp_path / "runs"), generated_only)
+    assert _code(excinfo) == "portfolio.archive.replication_set_mismatch"
+
+    # Even when every left-out experiment is excluded, an outdated note refuses.
+    archive.exclude("central", reason="registered by mistake", at=LATER)
+    current = _replication_set(archive, inclusion_rule=None)
+    archive.records(ParquetResultsStore(tmp_path / "runs"), current)
+    _register(archive, "zzz")
+    archive.exclude("zzz", reason="registered by mistake", at=LATER)
+    with pytest.raises(CodedError) as excinfo:
+        archive.records(ParquetResultsStore(tmp_path / "runs"), current)
+    assert _code(excinfo) == "portfolio.archive.replication_set_mismatch"
+
+
+def test_exclusion_is_saved_in_utc_and_survives_correcting_the_registration(tmp_path):
+    path = tmp_path / "archive.json"
+    archive = ExperimentArchive.create(path)
+    _add_program(archive)
+    _register(archive, "west")
+    plus_two = timezone(timedelta(hours=2))
+    archive.exclude(
+        "west", reason="canceled before launch", at=datetime(2026, 1, 9, 17, tzinfo=plus_two)
+    )
+    _register(archive, "west", setting="west coast", replace=True)
+    archive.save()
+    excluded = {"at": "2026-01-09T15:00:00Z", "reason": "canceled before launch"}
+    expected = _entry_file("west", setting="west coast", excluded=excluded)
+    assert json.loads(path.read_text())["experiments"] == {"west": expected}
+    written = path.read_bytes()
+    ExperimentArchive.open(path).save()
+    assert path.read_bytes() == written
+
+
 @pytest.mark.integration
 def test_archive_replication_set_and_records_equal_the_hand_built_ones(saved):
     archive = _with_runs(saved)
@@ -1081,6 +1178,224 @@ def test_overridden_arms_reach_member_and_registration(saved):
     assert records[-1] == _captured(west, saved.runs["west-arms"])
 
 
+def _trial_registration(eid, manifest, control="current", treatment="new"):
+    """The reuse guide's registration, as its hand-written replay builds it."""
+    return TrialRegistration(
+        experiment_id=eid,
+        expected_manifest=manifest,
+        definition_version="checkout-v1",
+        intervention_class="checkout",
+        population="eligible checkout accounts",
+        observation_window="first seven days after assignment",
+        independence_group=eid,
+        control=control,
+        treatment=treatment,
+    )
+
+
+def _trial(eid, saved_run, joint=None, **arms):
+    registration = _trial_registration(eid, saved_run.manifest_hash, **arms)
+    return TrialEvidence.capture(registration, saved_run, joint=joint)
+
+
+def _unavailable(eid):
+    return TrialEvidence(
+        registration=_trial_registration(eid, None), unavailable_reason="run_not_added"
+    )
+
+
+def _corpus(archive, store, **changes):
+    return archive.corpus(store, "checkout-v1", selection="outcome_independent", **changes)
+
+
+@pytest.mark.integration
+def test_archive_corpus_equals_the_hand_built_corpus(saved):
+    corpus = _corpus(_with_runs(saved), saved.store)
+    hand_built = EvidenceCorpus(
+        trials=tuple(_trial(eid, saved.runs[eid], saved.paired[eid]) for eid in MARKETS),
+        selection="outcome_independent",
+    )
+    assert corpus == hand_built
+    relationship = estimate_trial_relationship(corpus, metrics=METRICS)
+    assert relationship.experiment_ids == MARKETS
+    np.testing.assert_allclose(
+        relationship.observed_covariance, np.cov(EFFECTS, rowvar=False), atol=1e-9, rtol=0
+    )
+
+
+@pytest.mark.integration
+def test_corpus_marks_an_experiment_without_a_run_unavailable(saved):
+    archive = _with_runs(saved, MARKETS[:3])
+    three = tuple(_trial(eid, saved.runs[eid], saved.paired[eid]) for eid in MARKETS[:3])
+    assert _corpus(archive, saved.store).trials == (*three, _unavailable("west"))
+
+
+@pytest.mark.integration
+def test_exclude_and_add_run_refusals_leave_the_archive_unchanged(saved):
+    path = saved.root / "archive.json"
+    archive = _archive(saved)
+    archive.add_run(saved.store, saved.runs["east"], paired=saved.paired["east"])
+    archive.exclude("west", reason="canceled before launch", at=LATER)
+    archive.save()
+    written = path.read_bytes()
+    attempts = (
+        ("central", LATER, "never registered", "portfolio.archive.missing_entry"),
+        ("east", LATER, "its result looked wrong", "portfolio.archive.duplicate_entry"),
+        ("west", LATER, "excluded twice", "portfolio.archive.duplicate_entry"),
+        ("north", datetime(2026, 2, 1), "naive time", "model.field.type"),
+        ("north", LATER, "", "model.field.length"),
+        ("north", REGISTERED - timedelta(days=1), "before registration", "model.field.range"),
+    )
+    for eid, at, reason, code in attempts:
+        with pytest.raises(InvalidRequestError) as excinfo:
+            archive.exclude(eid, reason=reason, at=at)
+        assert _code(excinfo) == code
+    with pytest.raises(InvalidRequestError) as excinfo:
+        archive.add_run(saved.store, saved.runs["west"], paired=saved.paired["west"])
+    assert _code(excinfo) == "portfolio.archive.duplicate_entry"
+    assert not _summary_path(saved, saved.runs["west"]).exists()
+    archive.save()
+    assert path.read_bytes() == written
+
+    archive.remove_run("east", at=LATER, note="window misconfigured")
+    with pytest.raises(InvalidRequestError) as excinfo:
+        archive.exclude("east", reason="not rerun", at=LATER - timedelta(seconds=1))
+    assert (_code(excinfo), excinfo.value.context["field"]) == ("model.field.range", "at")
+
+
+@pytest.mark.integration
+def test_excluding_a_seen_result_refuses_an_outcome_independent_set_or_corpus(saved):
+    archive = _with_runs(saved)
+    before = _replication_set(archive, experiments=MARKETS[1:], inclusion_rule="launched")
+    archive.remove_run("east", at=LATER, note="window misconfigured")
+    archive.exclude("east", reason="window misconfigured; not rerun", at=LATER)
+    _add_program(archive, name="checkout-v2")
+    with pytest.raises(InvalidRequestError) as excinfo:
+        _register(archive, "east", program="checkout-v2", replace=True)
+    assert _code(excinfo) == "portfolio.archive.duplicate_entry"
+    selected = archive.corpus(saved.store, "checkout-v1", selection="outcome_selected")
+    assert selected.trials == tuple(
+        _trial(eid, saved.runs[eid], saved.paired[eid]) for eid in MARKETS[1:]
+    )
+    rule = _replication_set(archive, inclusion_rule=None, selection="outcome_selected")
+    removed_run = saved.runs["east"].run_id
+    assert rule.inclusion_rule is not None
+    assert f"after its run {removed_run} was removed" in rule.inclusion_rule
+
+    # The claim refuses before any run is read.
+    shutil.rmtree(saved.root / "runs")
+    for claim in (
+        lambda: _replication_set(archive, inclusion_rule=None),
+        lambda: _replication_set(archive, experiments=MARKETS[1:3], inclusion_rule="launched"),
+        lambda: _corpus(archive, saved.store),
+        lambda: archive.records(saved.store, before),
+    ):
+        with pytest.raises(InvalidRequestError) as excinfo:
+            claim()
+        assert (_code(excinfo), excinfo.value.context["experiments"]) == (
+            "portfolio.archive.outcome_dependent_exclusion",
+            ("east",),
+        )
+
+
+@pytest.mark.integration
+def test_excluding_a_never_run_experiment_lets_synthesis_and_relationships_run(saved):
+    archive = _with_runs(saved, MARKETS[:3])
+    stale = _replication_set(archive)
+    with pytest.raises(CodedError) as excinfo:
+        estimate_trial_relationship(_corpus(archive, saved.store), metrics=METRICS)
+    assert _code(excinfo) == "portfolio.relationship.trial_ineligible"
+
+    archive.exclude("west", reason="canceled before launch", at=LATER)
+    replications = _replication_set(archive, inclusion_rule=None)
+    records = archive.records(saved.store, replications)
+    assert records == _expected(saved, _roster(_roster().members[:3]))
+    pooled = synthesize(replications, records)
+    assert pooled.mean.point == pytest.approx((0.6 - 0.4 + 0.5) / 3, abs=1e-10)
+    corpus = _corpus(archive, saved.store)
+    assert corpus.trials == tuple(
+        _trial(eid, saved.runs[eid], saved.paired[eid]) for eid in MARKETS[:3]
+    )
+    assert estimate_trial_relationship(corpus, metrics=METRICS).experiment_ids == MARKETS[:3]
+    with pytest.raises(CodedError) as excinfo:
+        archive.records(saved.store, stale)
+    assert _code(excinfo) == "portfolio.archive.replication_set_mismatch"
+
+
+@pytest.mark.integration
+def test_corpus_refuses_a_missing_unreadable_or_foreign_paired_summary(saved):
+    archive = _with_runs(saved)
+    summary = _summary_path(saved, saved.runs["east"])
+    north = _summary_path(saved, saved.runs["north"])
+    damages = (
+        (summary.unlink, "portfolio.archive.missing_entry"),
+        (lambda: summary.write_text("{not json"), "portfolio.joint.replay_mismatch"),
+        (lambda: shutil.copyfile(north, summary), "portfolio.joint.replay_mismatch"),
+    )
+    for damage, code in damages:
+        damage()
+        with pytest.raises(CodedError) as excinfo:
+            _corpus(archive, saved.store)
+        assert _code(excinfo) == code
+
+
+@pytest.mark.integration
+def test_corpus_replays_after_a_run_is_replaced(saved):
+    archive = _with_runs(saved)
+    east, rerun = saved.runs["east"], saved.runs["east-paired-rerun"]
+    assert rerun.manifest_hash != east.manifest_hash
+    archive.remove_run("east", at=LATER, note="window misconfigured")
+    archive.add_run(saved.store, rerun, paired=saved.paired["east-paired-rerun"])
+    _summary_path(saved, east).unlink()
+    east_trial = _corpus(archive, saved.store).trials[0]
+    assert east_trial == _trial("east", rerun, saved.paired["east-paired-rerun"])
+
+
+@pytest.mark.integration
+def test_corpus_succeeds_on_the_archive_left_by_a_refused_save(saved):
+    path = saved.root / "archive.json"
+    _archive(saved).save()
+    first, second = ExperimentArchive.open(path), ExperimentArchive.open(path)
+    for archive in (first, second):
+        archive.add_run(saved.store, saved.runs["east"], paired=saved.paired["east"])
+    second.add_run(saved.store, saved.runs["north"], paired=saved.paired["north"])
+    first.save()
+    with pytest.raises(CodedError) as excinfo:
+        second.save()
+    assert _code(excinfo) == "portfolio.archive.changed_on_disk"
+
+    trials = _corpus(ExperimentArchive.open(path), saved.store).trials
+    east = _trial("east", saved.runs["east"], saved.paired["east"])
+    assert trials == (east, *(_unavailable(eid) for eid in MARKETS[1:]))
+
+
+@pytest.mark.integration
+def test_corpus_carries_overridden_arms(saved):
+    archive = _archive(saved)
+    _register(archive, "west", control="legacy", treatment="fast", replace=True)
+    archive.add_run(saved.store, saved.runs["west-arms"])
+    west = _corpus(archive, saved.store).trials[-1]
+    assert west == _trial("west", saved.runs["west-arms"], control="legacy", treatment="fast")
+
+
+@pytest.mark.integration
+def test_corpus_refuses_a_run_that_differs_from_the_recorded_manifest(saved):
+    archive = _with_runs(saved)
+    archive.save()
+    path = saved.root / "archive.json"
+    data = json.loads(path.read_text())
+    data["experiments"]["east"]["run"]["manifest_hash"] = saved.runs["north"].manifest_hash
+    path.write_text(_canonical(data))
+    with pytest.raises(CodedError) as excinfo:
+        _corpus(ExperimentArchive.open(path), saved.store)
+    assert _code(excinfo) == "portfolio.corpus.run_mismatch"
+
+    shutil.rmtree(saved.root / "runs")
+    with pytest.raises(CodedError) as excinfo:
+        _corpus(archive, saved.store)
+    assert _code(excinfo) == "store.run.not_found"
+
+
 @pytest.mark.integration
 def test_program_change_over_a_recorded_run_refuses_before_checking_arms(saved):
     """The recovery order the guide gives: remove the run first, then fix the arms."""
@@ -1104,3 +1419,20 @@ def test_unusable_selection_refuses_before_reading_runs(saved):
         with pytest.raises(CodedError) as excinfo:
             _replication_set(archive, experiments=experiments)
         assert _code(excinfo) == code
+
+    unsupported: Any = "unknown"
+    with pytest.raises(CodedError) as excinfo:
+        archive.corpus(saved.store, "checkout-v1", selection=unsupported)
+    assert _code(excinfo) == "model.field.literal"
+
+
+@pytest.mark.integration
+def test_corpus_reads_a_run_saved_without_paired_evidence(saved):
+    """The format released versions write; its experiment has no paired summary to look up."""
+    archive = _archive(saved)
+    rerun = saved.runs["east-rerun"]
+    archive.add_run(saved.store, rerun)
+    assert not (saved.root / "paired").exists()
+    east = _corpus(archive, saved.store).trials[0]
+    assert east == _trial("east", rerun)
+    assert east.covariance is None

@@ -272,11 +272,11 @@ run on a summary frame or warehouse definitions. If the correction leaves
 no variation in one metric or produces an invalid covariance, the result
 keeps the observed estimates and returns `None` for the corrected matrix.
 
-Use your organization's historical catalog or archive to find the original
-experiment ID, definition version, analysis spec hash, run ID, and expected
-manifest. Open that saved run and pass its archived definition version and
-expected manifest to `TrialRegistration`. `TrialEvidence.capture` checks the run's
-manifest; it relies on your archive to supply the matching definition
-version. Don't use today's catalog row to fill a missing historical link.
+Build the corpus from an experiment archive with `ExperimentArchive.corpus`, as
+in [reuse saved experiments](reuse-experiment-history.md). It registers each
+experiment from the archive, opens its recorded run, checks the run's manifest
+with `TrialEvidence.capture` and replays its paired summary. Without an archive,
+pass each run's original definition version and expected manifest to
+`TrialRegistration`; don't use today's catalog row to fill a missing historical link.
 `from_json` checks a corpus's structure, not who produced it. Protect the
 file like the original outcomes.

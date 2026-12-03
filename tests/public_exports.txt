@@ -317,7 +317,7 @@ DecisionRow: Read one experiment's declaration and observed deployment state.
 DecisionSummary: Read declared-win fractions and observed deployment counts.
 DeploymentEvent: Record an actual launch or confirmation of no launch through a date.
 EvidenceCorpus: Save and reopen original results for a registered experiment roster.
-ExperimentArchive: Record each program and experiment once and build replication sets from saved runs.
+ExperimentArchive: Record each program, experiment and exclusion once and build replication sets and evidence corpora from saved runs.
 ExperimentStop: Record that an experiment stopped before a final declaration.
 FixedCutEValueReceipt: Pin the original evidence for one registered reading.
 FrontierGuardrail: Set an inclusive minimum or maximum for an additive effect.
