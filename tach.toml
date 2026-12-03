@@ -2168,6 +2168,7 @@ depends_on = ["increment._optional"]
 from = ["increment.compatibility"]
 expose = [
   "ARM_COMPATIBILITY_REFUSALS",
+  "_primary_arm_level",
   "SEQUENTIAL_CUPED_REFUSAL",
   "ClusterFloor",
   "IndependentBlockFloor",
@@ -2444,7 +2445,7 @@ depends_on = [
   "increment._analysis_config", "increment._binding", "increment._cuped_evidence",
   "increment._frame_validation", "increment._study",
   "increment._frame_switchback_observations",
-  "increment.decision", "increment.errors", "increment.frame",
+  "increment.decision", "increment.errors", "increment.frame", "increment._switchback_metric_admission",
   "increment.kernel", "increment.kernel.contracts",
   "increment.plan", "increment.query", "increment.semantics",
   "increment.query.switchback_source",

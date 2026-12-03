@@ -19,8 +19,10 @@ if TYPE_CHECKING:
 
     from increment._frame_switchback_observations import SwitchbackObservationSchedule
     from increment._metric_specs import MetricsArg
+    from increment._study import SwitchbackStudyEnvelope
     from increment.artifacts import SourceSnapshotEvidence
     from increment.decision import ContrastSource
+    from increment.estimation.decision_types import ContrastDecisionProcedure
     from increment.frame import IntoDataFrame
     from increment.query.artifact_contract import ArtifactStore
     from increment.query.session import WarehouseSession
@@ -37,6 +39,12 @@ from increment._analysis_config import UNSET, _Unset
 from increment._binding import ExperimentReader, SourceBinding, resolver_for
 from increment._frame_switchback_observations import resolve_declaration
 from increment._optional import require_warehouse
+from increment._switchback_metric_admission import (
+    _BASE_ALPHAS,
+    _MAX_PRIMARIES,
+    admit_multi_arm_design,
+    refuse_multi_arm_design,
+)
 from increment.errors import InvalidRequestError, RefusalSpec, raiser, refusals
 from increment.kernel.contracts import _refuse
 from increment.kernel.experiment import Experiment
@@ -149,6 +157,52 @@ def bind_source(
     return SourceBinding(state)
 
 
+def _admit_multi_arm_registration(
+    study: SwitchbackStudyEnvelope,
+    procedures: Mapping[str, ContrastDecisionProcedure],
+    *,
+    plan: AnalysisPlan | None = None,
+) -> None:
+    """Refuse a several-arm registration the committed multi-arm admission table does not cover.
+
+    Runs before any frame or table is read. The plan-level limits (at most three primary
+    metrics, and a plan alpha at a base level) hold whenever several arms are declared. The
+    design is judged only when the study declares its roster; a warehouse registration declares
+    none, so its design is judged at the schedule read.
+    """
+    from increment.switchback import _switchback_groups
+
+    control, treatments = _switchback_groups(study.identification, study.assignment)
+    if len(treatments) < 2:
+        return
+    primaries = [name for name, procedure in procedures.items() if procedure.role == "primary"]
+    if len(primaries) > _MAX_PRIMARIES:
+        refuse_multi_arm_design(
+            message=(
+                f"at most {_MAX_PRIMARIES} primary metrics can be evaluated for a multi-arm "
+                f"design; got {len(primaries)}"
+            ),
+            metric=primaries,
+            nearest_admitted=None,
+        )
+    if plan is not None and plan.alpha not in _BASE_ALPHAS:
+        refuse_multi_arm_design(
+            message=f"a multi-arm design admits plan alpha {_BASE_ALPHAS}; got {plan.alpha}",
+            metric=None,
+            nearest_admitted=None,
+        )
+    roster = study.observation_design
+    if roster is None or roster.units is None:
+        return
+    admit_multi_arm_design(
+        study.assignment,
+        control=control,
+        units=len(roster.units),
+        cycles=roster.cycles,
+        metric_tests={name: (p.alternative, p.alpha, p.role) for name, p in procedures.items()},
+    )
+
+
 def _bind_definitions(
     experiment_name: str,
     definitions_path: str | Path,
@@ -222,6 +276,9 @@ def _bind_definitions(
         references = default_unit_cycle_references(
             [metric for metric in metrics if metric.name not in forecast_columns], sequence
         )
+        groups = None
+        if experiment.design.assignment.per_arm_fixed_count:
+            groups = _switchback_groups(cast(Randomized, design), experiment.design.assignment)
         procedures = compile_contrast_procedures(
             experiment.plan,
             metrics,
@@ -229,11 +286,26 @@ def _bind_definitions(
             contrast_references=references,
             forecast_columns=forecast_columns,
             forecasts_from_plan=True,
+            treatment_arms=() if groups is None else groups[1],
         )
-        if experiment.design.assignment.per_arm_fixed_count:
-            # Several-arm analysis is not routed yet: a per-arm mapping refuses before any read.
+        if groups is not None:
+            # Several-arm analysis is not routed yet: admission runs, then the per-arm mapping
+            # refuses before any read.
+            control, treatments = groups
             randomized = cast(Randomized, design)
-            control, treatments = _switchback_groups(randomized, experiment.design.assignment)
+            _admit_multi_arm_registration(
+                SwitchbackStudyEnvelope(
+                    identification=randomized,
+                    assignment=experiment.design.assignment,
+                    observation_design=SwitchbackObservationDesign(
+                        units=None,
+                        cycles=experiment.design.cycles,
+                        complete_event_metrics=experiment.design.complete_event_metrics,
+                    ),
+                ),
+                procedures,
+                plan=experiment.plan,
+            )
             _single_treatment(randomized, experiment.design.assignment, control, treatments)
         session = WarehouseSession(con, defs, source_snapshot_evidence=source_snapshot_evidence)
         verify_sql_admission_matches_execution(defs, con)

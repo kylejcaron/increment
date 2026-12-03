@@ -12,12 +12,18 @@ import polars as pl
 import pytest
 
 from increment import from_switchback_frame
-from increment.errors import InvalidRequestError
+from increment._study import SwitchbackObservationDesign, SwitchbackStudyEnvelope
+from increment._switchback_metric_admission import MULTI_ARM_ADMISSION, _nearest_admitted
+from increment.builders import _admit_multi_arm_registration
+from increment.compatibility import _conservative_divide
+from increment.decision import compile_contrast_procedures
+from increment.errors import CodedError, InvalidRequestError
 from increment.estimation.contrast_results import ContrastResult
 from increment.estimation.decision_types import ContrastDecisionProcedure, PValueEvidence
 from increment.estimation.results import contrast_p_value, contrast_rejection_side
 from increment.estimators import FixedCountOrder, SwitchbackAssignment, SwitchbackWindow
 from increment.semantics.design import Randomized
+from increment.semantics.models import AnalysisPlan, ExperimentMetric, MeanMetric
 from increment.semantics.unit_cycle import UnitCycleTApproximation
 from increment.switchback import _single_treatment, _switchback_groups
 from increment.workflows import assignment_diagnostic
@@ -536,3 +542,81 @@ def test_two_arm_experiment_json_unchanged():
     ).read_text(encoding="utf-8")
     # The fixture ends with the newline the end-of-file hook requires; to_json() does not.
     assert _two_arm_experiment().to_json() == expected.removesuffix("\n")
+
+
+def _three_arm_design():
+    return Randomized(control_group="A", allocation={"A": 1 / 3, "B": 1 / 3, "C": 1 / 3})
+
+
+def _metric(name):
+    return MeanMetric(name=name, entity="user", fact="revenue", aggregation="sum")
+
+
+def _nearest_from_committed_table(grain):
+    return _nearest_admitted(
+        MULTI_ARM_ADMISSION,
+        control_count=2,
+        treatment_counts=(2, 2),
+        periods_per_cycle=6,
+        grain=grain,
+        alternative="two-sided",
+        level=0.05,
+        units=2,
+        cycles=28,
+    )
+
+
+def test_registration_refuses_unadmitted_multi_arm_design():
+    study = SwitchbackStudyEnvelope(
+        identification=_three_arm_design(),
+        assignment=_arm_assignment(6, {"B": 2, "C": 2}),
+        observation_design=SwitchbackObservationDesign(
+            units=("s1", "s2"), cycles=28, complete_event_metrics=()
+        ),
+    )
+    procedures = compile_contrast_procedures(
+        None, (_metric("orders"),), path="frame/contrast", treatment_arms=("B", "C")
+    )
+    with pytest.raises(CodedError) as caught:
+        _admit_multi_arm_registration(study, procedures, plan=None)
+    assert (caught.value.code, caught.value.context["reason"]) == (
+        "source.frame.switchback.identification",
+        "multi_arm_design_not_evaluated",
+    )
+    assert caught.value.context["nearest_admitted"] == _nearest_from_committed_table("unit_cycle")
+
+
+def test_primary_level_is_split_over_primaries_and_arms():
+    plan = AnalysisPlan(
+        alpha=0.05,
+        alternative="greater",
+        primary=("orders", "visits"),
+        guardrails=(ExperimentMetric(metric="latency", margin_abs=0.02),),
+    )
+    procedures = compile_contrast_procedures(
+        plan,
+        (
+            _metric("orders"),
+            _metric("visits"),
+            MeanMetric(
+                name="latency",
+                entity="user",
+                fact="revenue",
+                aggregation="sum",
+                preferred_direction="decrease",
+            ),
+        ),
+        path="frame/contrast",
+        treatment_arms=("B", "C"),
+    )
+    assert procedures["orders"].role == procedures["visits"].role == "primary"
+    assert procedures["orders"].alpha == procedures["visits"].alpha == _conservative_divide(0.05, 4)
+    assert procedures["latency"].alpha == 0.05
+
+
+def test_single_arm_primary_level_is_unchanged():
+    plan = AnalysisPlan(alpha=0.05, alternative="greater", primary=("orders", "visits"))
+    procedures = compile_contrast_procedures(
+        plan, (_metric("orders"), _metric("visits")), path="frame/contrast"
+    )
+    assert procedures["orders"].alpha == _conservative_divide(0.05, 2)
