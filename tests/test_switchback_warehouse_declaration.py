@@ -5737,3 +5737,43 @@ def test_warehouse_burnout_rows_match_frame_route(tmp_path):
         frame_reader.close()
         warehouse_reader.close()
         con.disconnect()
+
+
+def test_several_arm_mapping_refuses_in_builders_before_any_read(tmp_path):
+    ibis = pytest.importorskip("ibis")
+    declaration = _switchback(
+        assignment={
+            "periods_per_cycle": 3,
+            "sequence": {
+                "scheme": "fixed_count",
+                "treated_periods": {"B": 1, "C": 1},
+                "independence_unit": "unit_cycle",
+            },
+            "window": {"washout_steps": 0, "observation_steps": 1},
+        }
+    )
+    con = ibis.duckdb.connect()
+    with pytest.raises(CodedError) as caught:
+        _bind(tmp_path, con, declaration, allocation={"control": 1 / 3, "B": 1 / 3, "C": 1 / 3})
+    assert caught.value.code == "source.frame.switchback.identification"
+    assert caught.value.context["reason"] == "invalid_allocation"
+
+
+def test_single_key_per_arm_mapping_refuses_in_builders(tmp_path):
+    ibis = pytest.importorskip("ibis")
+    declaration = _switchback(
+        assignment={
+            "periods_per_cycle": 3,
+            "sequence": {
+                "scheme": "fixed_count",
+                "treated_periods": {"B": 1},
+                "independence_unit": "unit_cycle",
+            },
+            "window": {"washout_steps": 0, "observation_steps": 1},
+        }
+    )
+    con = ibis.duckdb.connect()
+    with pytest.raises(CodedError) as caught:
+        _bind(tmp_path, con, declaration, allocation={"control": 2 / 3, "B": 1 / 3})
+    assert caught.value.code == "source.frame.switchback.identification"
+    assert caught.value.context["reason"] == "invalid_allocation"

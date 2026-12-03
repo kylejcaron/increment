@@ -18,7 +18,7 @@ from increment.estimation.results import contrast_p_value, contrast_rejection_si
 from increment.estimators import FixedCountOrder, SwitchbackAssignment, SwitchbackWindow
 from increment.semantics.design import Randomized
 from increment.semantics.unit_cycle import UnitCycleTApproximation
-from increment.switchback import _switchback_groups
+from increment.switchback import _single_treatment, _switchback_groups
 from increment.workflows import assignment_diagnostic
 from tests.analysis_factory import bound_source, contrast_rows, view_readout
 
@@ -420,3 +420,46 @@ def test_per_arm_schedule_draw_refuses_without_a_schedule_draw():
         )
     assert caught.value.code == "source.frame.switchback.assignment"
     assert caught.value.context["reason"] == "no_schedule_draw"
+
+
+def test_per_arm_mapping_refuses_for_a_single_named_arm():
+    with pytest.raises(InvalidRequestError) as caught:
+        _single_treatment(
+            Randomized(control_group="A", allocation={"A": 2 / 3, "B": 1 / 3}),
+            _arm_assignment(3, {"B": 1}),
+            "A",
+            ("B",),
+        )
+    assert caught.value.code == "source.frame.switchback.identification"
+    assert caught.value.context["reason"] == "invalid_allocation"
+
+
+def test_per_arm_mapping_refuses_for_several_arms():
+    with pytest.raises(InvalidRequestError) as caught:
+        _single_treatment(
+            Randomized(control_group="A", allocation={"A": 1 / 3, "B": 1 / 3, "C": 1 / 3}),
+            _arm_assignment(3, {"B": 1, "C": 1}),
+            "A",
+            ("B", "C"),
+        )
+    assert caught.value.code == "source.frame.switchback.identification"
+    assert caught.value.context["reason"] == "invalid_allocation"
+
+
+def test_scalar_fixed_count_still_routes_its_lone_treatment():
+    assert (
+        _single_treatment(
+            Randomized(control_group="A", allocation={"A": 0.5, "B": 0.5}),
+            _assignment(6, 2, "unit_cycle"),
+            "A",
+            ("B",),
+        )
+        == "B"
+    )
+
+
+def test_single_count_exposure_by_arm_is_a_coded_refusal():
+    with pytest.raises(InvalidRequestError) as caught:
+        _assignment(6, 2, "unit_cycle").exposure_by_arm("A")
+    assert caught.value.code == "source.frame.switchback.assignment"
+    assert caught.value.context["reason"] == "single_count"
