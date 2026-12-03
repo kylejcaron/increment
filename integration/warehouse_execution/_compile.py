@@ -469,6 +469,62 @@ experiments:
       columns: {unit: store_id, cycle: cycle, period: period, step: step, group: arm}
 """
 
+_SWITCHBACK_CALENDAR_DEFINITIONS = """
+dialect: duckdb
+fact_sources:
+  - name: events
+    sql: SELECT * FROM main.sb_events
+    timestamp_column: event_at
+    entities: [store_id]
+    facts:
+      - {name: exposure, column: null}
+      - {name: purchase, column: purchase}
+      - {name: converted, column: converted}
+exposures: [{name: assignment, fact: exposure}]
+metrics:
+  - {type: mean, name: orders, entity: store_id, fact: purchase, aggregation: sum}
+  - {type: mean, name: visits, entity: store_id, fact: exposure, aggregation: count}
+  - {type: conversion, name: converted, entity: store_id, fact: converted}
+experiments:
+  - name: switchback_calendar
+    exposure: assignment
+    unit: store_id
+    start: "2026-01-01"
+    end: "2026-01-07"
+    control_group: control
+    allocation: {control: 0.5, treatment: 0.5}
+    plan: {primary: [orders, visits, converted]}
+    design:
+      mechanism: switchback
+      assignment:
+        sequence: {scheme: independent_bernoulli_order}
+        window: {washout_steps: 0, observation_steps: 1}
+        calendar: {start: "2026-01-01T00:00:00Z", step: PT1H}
+      cycles: 2
+      roster: main.sb_roster
+      schedule: main.sb_assignments
+      observations: main.sb_events
+      columns: {unit: store_id, cycle: cycle, period: period, group: arm, timestamp: event_at}
+"""
+
+
+def _create_calendar_events(con) -> None:
+    """Create ``sb_events``: hourly UTC events per store, two extra in store b's hour two."""
+    con.raw_sql(
+        "CREATE TABLE sb_events (store_id VARCHAR, event_at TIMESTAMP, "
+        "purchase BIGINT, converted BIGINT)"
+    )
+    events = []
+    for unit_index, unit in enumerate(("a", "b", "c")):
+        for hour in range(4):
+            value = 1 + unit_index + hour
+            stamp = f"TIMESTAMP '2026-01-01 {hour:02d}:30:00'"
+            events.append(f"('{unit}', {stamp}, {value}, {value % 2})")
+            if (unit, hour) == ("b", 2):
+                events.append("('b', TIMESTAMP '2026-01-01 02:10:00', 2, 0)")
+                events.append("('b', TIMESTAMP '2026-01-01 02:50:00', 3, 1)")
+    con.raw_sql("INSERT INTO sb_events VALUES " + ", ".join(events))
+
 
 @cache
 def _capture_switchback_expressions():
@@ -526,6 +582,7 @@ def _capture_switchback_expressions():
                     f"{1.0 + unit_index + 0.5 * cycle + 0.25 * period})"
                 )
     con.raw_sql("INSERT INTO sb_forecasts VALUES " + ", ".join(forecasts))
+    _create_calendar_events(con)
     expressions = []
     backend_type = type(con)
     originals = {name: getattr(backend_type, name) for name in ("execute", "to_pyarrow")}
@@ -542,15 +599,19 @@ def _capture_switchback_expressions():
         setattr(backend_type, name, capturing(original))
     try:
         with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "switchback.yaml"
-            path.write_text(_SWITCHBACK_DEFINITIONS)
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore", IncrementWarning)
-                experiment, reader = from_definitions(path, con, experiment_name="switchback")
-            try:
-                run(experiment, reader)
-            finally:
-                reader.close()
+            for name, text in (
+                ("switchback", _SWITCHBACK_DEFINITIONS),
+                ("switchback_calendar", _SWITCHBACK_CALENDAR_DEFINITIONS),
+            ):
+                path = Path(directory) / f"{name}.yaml"
+                path.write_text(text)
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore", IncrementWarning)
+                    experiment, reader = from_definitions(path, con, experiment_name=name)
+                try:
+                    run(experiment, reader)
+                finally:
+                    reader.close()
     finally:
         for name, original in originals.items():
             setattr(backend_type, name, original)

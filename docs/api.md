@@ -10,6 +10,8 @@ are in `increment.power`.
 
 ::: increment.from_switchback_frame
 
+::: increment.draw_switchback_schedule
+
 ::: increment.load_definitions
 
 ::: increment.from_definitions
@@ -332,6 +334,29 @@ values.
   omitted for this law (one step per window); an omitted allocation is derived as
   `{control: 1 - p, treatment: p}`. Ratio metrics are supported, but their interval coverage is
   not simulated; see the [per-window interval coverage](reference/switchback-inference.md#per-window-interval-coverage).
+
+- Switchback calendars: `SwitchbackCalendar` (from `increment.estimators`) and
+  `SwitchbackAssignment(calendar=...)` place timestamped events into steps through
+  `from_switchback_frame(..., timestamp=..., schedule=...)` and the warehouse switchback
+  declaration (`assignment.calendar`, `columns.timestamp`). Events outside the horizon are
+  counted in `assignment_diagnostic` (`events_before_start`, `events_after_end`).
+  `draw_switchback_schedule` (from `increment`) draws a seeded schedule log that carries its
+  assignment and identification, so `from_switchback_frame` takes `identification` and
+  `assignment` as optional when given that schedule. `SwitchbackWindow(burnout_steps=...)`
+  discards steps before a scheduled switch and reports `burnout_steps` and `burnout_rows`
+  when nonzero. A warehouse switchback under a calendar admits `aggregation: count` on a fact
+  with `column: null`, which counts the event rows in each step. New codes:
+  `source.frame.switchback.calendar` and `definition.assignment.calendar`;
+  `source.frame.switchback.observation_design` and `source.frame.switchback.columns` gain
+  reasons, and so do `source.frame.switchback.schedule` (`no_supported_draw`) and
+  `source.frame.switchback.assignment` (`no_schedule_draw`,
+  `fixed_count_orders_exceed_draw_space`). Existing declarations and their hashes are
+  unchanged.
+
+- Switchback refusal order: `overlapping_roles` is now reported after the step-role and
+  period refusals, so a declaration with several problems reports the earlier one first.
+  Under a calendar the timestamp column counts as a role: naming it also as unit, cycle,
+  period or group refuses with `overlapping_roles`.
 
 - Configured interaction reports can be prepared from shared original history
   with `prepare_interactions`; registered archive and launch tools remain
@@ -1191,6 +1216,8 @@ sequential plans refuse with `facade.analysis.exploratory_metrics_sequential`.
 ::: increment.estimators.SwitchbackWindow
 
 ::: increment.estimators.SwitchbackAssignment
+
+::: increment.estimators.SwitchbackCalendar
 
 ::: increment.estimators.ParallelStudyEnvelope
 

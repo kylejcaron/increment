@@ -51,7 +51,7 @@ from increment.errors import (
     refusals,
     refuse,
 )
-from increment.semantics.assignment import SwitchbackAssignment
+from increment.semantics.assignment import SwitchbackAssignment, switchback_calendar_bounds
 from increment.semantics.design import (
     ALLOCATION_SCHEME_INCOMPATIBLE,
     AllocationScheme,
@@ -1967,23 +1967,7 @@ class SwitchbackColumns(_Base):
     period: str | None = "period"
     step: str | None = "step"
     group: str = "group"
-
-    @model_validator(mode="after")
-    def _distinct_roles(self) -> "SwitchbackColumns":
-        values = tuple(
-            role
-            for role in (self.unit, self.cycle, self.period, self.step, self.group)
-            if role is not None
-        )
-        if len(set(values)) != len(values):
-            from increment._switchback_refusals import SWITCHBACK_COLUMNS
-
-            refuse(
-                SWITCHBACK_COLUMNS,
-                message="switchback role columns must be distinct",
-                reason="overlapping_roles",
-            )
-        return self
+    timestamp: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 def _switchback_relation(value: object) -> object:
@@ -2050,20 +2034,72 @@ class SwitchbackDeclaration(_Base):
             refuse(SWITCHBACK_CONTRAST_REFERENCE, metrics=(), field="contrast_references")
         return value
 
+    @model_validator(mode="before")
+    @classmethod
+    def _calendar_step_is_null_when_omitted(cls, value: Any) -> Any:
+        # A calendar sets each event's step, so an omitted step column is written as null:
+        # the default name would dump as a declared step and refuse on re-validation.
+        if not isinstance(value, Mapping):
+            return value
+        assignment = value.get("assignment")
+        calendar = (
+            assignment.get("calendar")
+            if isinstance(assignment, Mapping)
+            else getattr(assignment, "calendar", None)
+        )
+        columns = value.get("columns")
+        if calendar is None or columns is None:
+            return value
+        if isinstance(columns, SwitchbackColumns):
+            if "step" in columns.model_fields_set:
+                return value
+            columns = columns.model_dump(exclude_unset=True)
+        elif not isinstance(columns, Mapping) or "step" in columns:
+            return value
+        return {**value, "columns": {**columns, "step": None}}
+
     @model_validator(mode="after")
-    def _refuse_omitted_window_roles(self) -> "SwitchbackDeclaration":
+    def _refuse_switchback_step_roles(self) -> "SwitchbackDeclaration":
+        from increment._switchback_refusals import SWITCHBACK_COLUMNS, refuse_switchback_step_roles
+
         if self.columns is None:
             return self
-        from increment._switchback_refusals import refuse_omitted_window_roles
 
-        refuse_omitted_window_roles(
-            period=self.columns.period,
-            step=self.columns.step,
+        columns = self.columns
+        calendar = self.assignment.calendar is not None
+        refuse_switchback_step_roles(
+            period=columns.period,
+            step=columns.step,
+            timestamp=columns.timestamp,
+            calendar=calendar,
+            frame=False,
             scheme=self.assignment.sequence.scheme,
             washout_steps=self.assignment.window.washout_steps,
             observation_steps=self.assignment.window.observation_steps,
             carryover_order=self.assignment.window.carryover_order,
+            burnout_steps=self.assignment.window.burnout_steps,
         )
+        # A calendar keys each event by its effective timestamp column and sets its step, so the
+        # unused step role does not count toward distinctness.
+        if calendar:
+            timestamp = "timestamp" if columns.timestamp is None else columns.timestamp
+            roles = (columns.unit, columns.cycle, columns.period, columns.group, timestamp)
+        else:
+            roles = (
+                columns.unit,
+                columns.cycle,
+                columns.period,
+                columns.step,
+                columns.group,
+                columns.timestamp,
+            )
+        present = tuple(role for role in roles if role is not None)
+        if len(set(present)) != len(present):
+            refuse(
+                SWITCHBACK_COLUMNS,
+                message="switchback role columns must be distinct",
+                reason="overlapping_roles",
+            )
         return self
 
     @property
@@ -3722,8 +3758,15 @@ class Definitions(_Base):
             for name in experiment.metric_names
             if name in index.metric_by_name
         )
+        calendar = declaration.assignment.calendar is not None
+        if calendar:
+            switchback_calendar_bounds(declaration.assignment, declaration.cycles)
         validate_switchback_metric_admission(
-            metrics, experiment.plan, warehouse_forecasts=declaration.forecasts is not None
+            metrics,
+            experiment.plan,
+            warehouse_forecasts=declaration.forecasts is not None,
+            assignment=declaration.assignment,
+            fact_columns=index.fact_to_column.items(),
         )
         declared_metrics = {metric.name for metric in metrics}
         undeclared_complete = tuple(

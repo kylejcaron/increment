@@ -6,11 +6,19 @@ import hashlib
 import json
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal, NoReturn
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_serializer,
+    field_validator,
+    model_validator,
+)
 
-from increment.errors import CodedModel, InvalidRequestError, raiser, refusals
+from increment.errors import CodedModel, InvalidRequestError, raiser, refusals, refuse
 
 
 def refuse_assignment_invalid(reason: str, *, details: object = None) -> NoReturn:
@@ -40,6 +48,7 @@ _REFUSALS = refusals(
         ),
         "definition.assignment.carryover_order_range": "carryover_order={carryover_order} must satisfy 0 <= carryover_order < observation_steps={observation_steps}; an order at or past observation_steps would discard the entire retained window",
         "definition.assignment.bernoulli_window_periods": "a bernoulli_window cycle is one window: use periods_per_cycle=1 (got {periods_per_cycle})",
+        "definition.assignment.calendar": ("Invalid switchback calendar: {route}.", ("reason",)),
     },
 )
 _raise = raiser(_REFUSALS)
@@ -132,13 +141,18 @@ class SwitchbackWindow(_AssignmentModel):
     carryover_order``. ``carryover_order=0`` is the plain
     no-residual-carryover-after-washout case. Declaring an order is an
     assumption, not something a balance diagnostic can prove true.
+
+    ``burnout_steps`` names steps at the end of every period, after the
+    retained window, that are logged but never retained for inference.
+    A period spans ``steps_per_period`` steps, burn-out included.
     """
 
     washout_steps: int = Field(ge=0)
     observation_steps: int = Field(ge=1)
     carryover_order: int = 0
+    burnout_steps: int = Field(default=0, ge=0, exclude_if=lambda v: v == 0)
 
-    @field_validator("washout_steps", "observation_steps", mode="before")
+    @field_validator("washout_steps", "observation_steps", "burnout_steps", mode="before")
     @classmethod
     def _validate_steps(cls, v: object) -> object:
         return _reject_bool(v)
@@ -165,12 +179,64 @@ class SwitchbackWindow(_AssignmentModel):
             )
         return self
 
+    @property
+    def steps_per_period(self) -> int:
+        return self.washout_steps + self.observation_steps + self.burnout_steps
+
+
+class SwitchbackCalendar(_AssignmentModel):
+    """When a switchback starts and how long each step lasts, in clock time.
+
+    ``start`` is stored in UTC, so every spelling of one instant declares the
+    same calendar. ``step`` is a positive duration.
+    """
+
+    start: datetime
+    step: timedelta
+
+    @field_validator("start")
+    @classmethod
+    def _utc_start(cls, v: datetime) -> datetime:
+        if v.utcoffset() is None:
+            _raise(
+                "definition.assignment.calendar",
+                reason="naive_start",
+                route="give start a time zone, e.g. datetime(2026, 3, 2, 8, tzinfo=UTC)",
+            )
+        return v.astimezone(UTC)
+
+    @field_validator("step")
+    @classmethod
+    def _positive_step(cls, v: timedelta) -> timedelta:
+        if v <= timedelta(0):
+            _raise(
+                "definition.assignment.calendar",
+                reason="nonpositive_step",
+                route="use a positive step, e.g. timedelta(hours=1)",
+            )
+        return v
+
+    @field_serializer("start", when_used="json")
+    def _serialize_start(self, v: datetime) -> str:
+        from increment._switchback_refusals import calendar_instant_json
+
+        return calendar_instant_json(v)
+
+    @field_serializer("step", when_used="json")
+    def _serialize_step(self, v: timedelta) -> str:
+        # Exact ISO 8601 seconds: whole seconds, plus a fraction only when nonzero.
+        seconds, micros = divmod(v // timedelta(microseconds=1), 1_000_000)
+        if micros == 0:
+            return f"PT{seconds}S"
+        return f"PT{seconds}.{micros:06d}".rstrip("0") + "S"
+
 
 class SwitchbackAssignment(_AssignmentModel):
     kind: Literal["switchback"] = "switchback"
     periods_per_cycle: int = Field(default=2, strict=True)
     sequence: AssignmentSequence
     window: SwitchbackWindow
+    calendar: SwitchbackCalendar | None = Field(default=None, exclude_if=lambda v: v is None)
 
     @model_validator(mode="before")
     @classmethod
@@ -234,6 +300,27 @@ class SwitchbackAssignment(_AssignmentModel):
             m, k = self.sequence.treated_periods, self.periods_per_cycle
             return (k - m) / k, m / k
         return 0.5, 0.5
+
+
+def switchback_calendar_bounds(
+    assignment: SwitchbackAssignment, cycles: int
+) -> tuple[datetime, datetime]:
+    """Clock-time span from the calendar start across ``cycles`` cycles of the assignment."""
+    calendar = assignment.calendar
+    if calendar is None:
+        raise AssertionError("switchback_calendar_bounds needs a declared calendar")
+    horizon_steps = cycles * assignment.periods_per_cycle * assignment.window.steps_per_period
+    try:
+        end = calendar.start + calendar.step * horizon_steps
+    except OverflowError:
+        from increment._switchback_refusals import SWITCHBACK_OBSERVATION_DESIGN
+
+        refuse(
+            SWITCHBACK_OBSERVATION_DESIGN,
+            reason="the horizon ends past the last representable instant; use fewer cycles or a shorter step",
+            field="cycles",
+        )
+    return calendar.start, end
 
 
 Assignment = Annotated[ParallelAssignment | SwitchbackAssignment, Field(discriminator="kind")]
@@ -445,5 +532,7 @@ __all__ = [
     "ParallelAssignment",
     "SharedScheduleOrder",
     "SwitchbackAssignment",
+    "SwitchbackCalendar",
     "SwitchbackWindow",
+    "switchback_calendar_bounds",
 ]

@@ -23,6 +23,7 @@ from increment.power.switchback_windows import SwitchbackWindowBaseline
 from increment.semantics.assignment import (
     BernoulliWindowOrder,
     SwitchbackAssignment,
+    SwitchbackCalendar,
     SwitchbackWindow,
 )
 from increment.semantics.design import Randomized
@@ -147,6 +148,8 @@ def _frame_experiment(  # noqa: PLR0913
     step="step",
     with_schedule=False,
     extra_columns=None,
+    calendar=None,
+    timestamp=None,
 ):
     window = window or SwitchbackWindow(washout_steps=0, observation_steps=1)
     specs = []
@@ -185,6 +188,7 @@ def _frame_experiment(  # noqa: PLR0913
             probability_treated=probability, independence_unit=independence_unit
         ),
         window=window,
+        calendar=calendar,
     )
     references = {}
     if contrast_reference is not None:
@@ -205,6 +209,7 @@ def _frame_experiment(  # noqa: PLR0913
         cycle="cycle",
         period=period,
         step=step,
+        timestamp=timestamp,
         group="group",
         metrics=specs,
         identification=Randomized(control_group="control", allocation=allocation),
@@ -404,6 +409,28 @@ def test_window_law_reference_refuses_before_the_outcome_column_is_read(monkeypa
     )
     outcome = _run_window_frame_outcome(
         units={"a": A6, "b": B6}, contrast_reference=UnitCycleTApproximation()
+    )
+    assert (outcome.code, outcome.context["reason"]) == (
+        "source.switchback.contrast_reference",
+        "window_law_reference",
+    )
+
+
+def test_calendar_placement_never_precedes_the_window_law_refusal():
+    # Every event time is null, so placing events would refuse on the calendar. The window-law
+    # refusal needs no data read and must come first.
+    calendar = SwitchbackCalendar(
+        start=datetime.datetime(2026, 3, 2, tzinfo=datetime.UTC),
+        step=datetime.timedelta(hours=1),
+    )
+    outcome = _run_window_frame_outcome(
+        units={"a": A6, "b": B6},
+        contrast_reference=UnitCycleTApproximation(),
+        calendar=calendar,
+        with_schedule=True,
+        timestamp="at",
+        step=None,
+        extra_columns={"at": None},
     )
     assert (outcome.code, outcome.context["reason"]) == (
         "source.switchback.contrast_reference",

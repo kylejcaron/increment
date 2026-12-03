@@ -40,6 +40,7 @@ from_definitions: Build an experiment and reader from warehouse definitions, or 
 load_definitions: List experiments and their declared metrics from YAML without connecting.
 from_unit_day_artifact: Build an experiment and reader from a unit-day artifact.
 from_switchback_frame: Build an experiment and reader from a switchback panel.
+draw_switchback_schedule: Draw a reproducible switchback schedule from a seed.
 SwitchbackObservationSchedule: Match observed outcomes to a known assignment roster and horizon.
 from_moments: Build an experiment and reader from retained moments.
 render: Display qualified result cells for review.
@@ -245,6 +246,7 @@ BernoulliWindowOrder: Flip an independent coin for each switchback window.
 FixedCountOrder: Randomly treat a fixed number of periods in each switchback cycle.
 SwitchbackWindow: Declare a switchback washout and observation window.
 SwitchbackAssignment: Declare a switchback assignment mechanism.
+SwitchbackCalendar: Declare when a switchback starts and how long each step lasts.
 ParallelStudyEnvelope: Bind a parallel design to its study identity.
 SwitchbackStudyEnvelope: Bind a switchback design to its study identity.
 StudyEnvelope: Type either study envelope.

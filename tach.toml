@@ -257,6 +257,11 @@ layer = "core"
 depends_on = ["increment.errors"]
 
 [[modules]]
+path = "increment._switchback_draw"
+layer = "core"
+depends_on = ["increment.semantics", "increment._switchback_refusals", "increment.errors"]
+
+[[modules]]
 path = "increment._fact_resolution_refusals"
 layer = "core"
 depends_on = ["increment.errors"]
@@ -1346,6 +1351,22 @@ depends_on = [
 ]
 
 [[modules]]
+path = "increment._frame_switchback_schedule"
+layer = "core"
+depends_on = [
+  "increment._frame_switchback_observations", "increment._frame_validation", "increment._literals",
+  "increment._switchback_draw", "increment._switchback_refusals", "increment.errors",
+  "increment.semantics", "increment.switchback",
+]
+
+[[modules]]
+path = "increment._frame_switchback_calendar"
+layer = "core"
+depends_on = [
+  "increment._frame_validation", "increment._switchback_refusals", "increment.errors", "increment.semantics",
+]
+
+[[modules]]
 path = "increment._frame_validation"
 layer = "core"
 depends_on = ["increment._evidence_types", "increment._labels", "increment._metric_specs", "increment.errors", "increment.plan", "increment.semantics", "increment.sources", "increment.estimation.armstats", "increment.estimation._readout_refusals", "increment.estimation.diagnostics"]
@@ -1389,6 +1410,7 @@ layer = "core"
 depends_on = [
   "increment._source_types", "increment._assignment_refusals", "increment._evidence_types",
   "increment._frame_validation", "increment._metric_specs", "increment._study",
+  "increment._frame_switchback_calendar",
   "increment._frame_switchback_metrics", "increment._frame_switchback_observations", "increment.power.switchback_profiles",
   "increment.decision", "increment.errors", "increment.power.switchback", "increment.semantics",
   "increment._unit_cycle", "increment._frame_ledger", "increment.estimation.contrast_results", "increment.estimation.contrast",
@@ -1429,6 +1451,11 @@ depends_on = [
 path = "increment.query._timestamps"
 layer = "core"
 depends_on = []
+
+[[modules]]
+path = "increment.query._switchback_calendar"
+layer = "core"
+depends_on = ["increment._frame_switchback_calendar", "increment._switchback_refusals", "increment.query._timestamps", "increment.semantics"]
 
 [[modules]]
 path = "increment.query._artifact_float"
@@ -1490,6 +1517,8 @@ depends_on = [
   "increment._metric_specs",
   "increment._source_types",
   "increment._switchback_refusals",
+  "increment._frame_switchback_calendar",
+  "increment.query._switchback_calendar",
   "increment._assignment_refusals",
   "increment.errors",
   "increment.estimation.contrast",
@@ -2414,6 +2443,7 @@ depends_on = [
   "increment._optional",
   "increment._analysis_config", "increment._binding", "increment._cuped_evidence",
   "increment._frame_validation", "increment._study",
+  "increment._frame_switchback_observations",
   "increment.decision", "increment.errors", "increment.frame",
   "increment.kernel", "increment.kernel.contracts",
   "increment.plan", "increment.query", "increment.semantics",

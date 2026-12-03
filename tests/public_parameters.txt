@@ -43,7 +43,9 @@ covered_from: Earliest timestamp covered by these records.
 covariate: Pre-exposure covariate column or covariate definition.
 covariate_missing: Policy for missing covariate values.
 credible_level: Posterior probability level for allocation bands.
+complete_event_metrics: Metrics whose event feed records every event, so a step without events counts as zero.
 cycle: Column identifying switchback cycles.
+cycles: Number of cycles in the planned switchback horizon.
 cycles_per_unit: Number of independent schedule draws per unit; one for shared schedules.
 date: Column containing observation dates.
 day_domain: Ordered observation days requested for a temporal view.
@@ -134,7 +136,7 @@ row: Single relation row.
 provider: Source supplying typed statistical evidence.
 rows: Collection of rows.
 schema: Field schema describing serialized data.
-seed: Random seed for deterministic resampling.
+seed: Random seed for deterministic resampling or schedule draws.
 sensitivity_methods: Alternative analysis methods used for sensitivity checks.
 site_volume_coverage: Coverage declaration for site-volume evidence.
 skip_file_prefixes: File prefixes ignored when locating warning sources.
@@ -148,7 +150,7 @@ source_mapping: Mapping from source columns to analysis fields.
 source_snapshot_evidence: Source cutoff and completeness evidence.
 spec: Specification describing behavior or input shape.
 stacklevel: Warning call-site stack depth.
-step: Column identifying steps within a switchback period; omitted for a per-window coin-flip schedule with one step per window.
+step: Column identifying steps within a switchback period; omitted for a per-window coin-flip schedule with one step per window, and not allowed with a declared calendar.
 store: Policy for materializing warehouse reductions.
 study_id: Stable identifier for the study.
 summary: Per-arm summary statistics.
@@ -160,10 +162,12 @@ tau_prior_scale: Prior scale for segment-level heterogeneity.
 threshold_risk_ratio: Confounding risk ratio the sensitivity bound is evaluated against.
 through_day: Last observation day included in a temporal view.
 time_basis: Calendar or cohort basis for a temporal view.
+timestamp: Column holding each event's time, for a switchback with a declared calendar.
 trace: Logged policy decisions and outcomes.
 transformations: Declared transformations applied to the source.
 triggered: Whether the sequential analysis has triggered.
 unit: Column identifying experimental units.
+units: Roster of units a switchback schedule covers.
 unit_id: Stable identifier for the assignment unit.
 unit_counts: Counts of units by arm.
 units_per_week: Weekly unit volume used for planning.

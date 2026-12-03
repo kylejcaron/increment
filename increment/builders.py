@@ -35,6 +35,7 @@ if TYPE_CHECKING:
 
 from increment._analysis_config import UNSET, _Unset
 from increment._binding import ExperimentReader, SourceBinding, resolver_for
+from increment._frame_switchback_observations import resolve_declaration
 from increment._optional import require_warehouse
 from increment.errors import InvalidRequestError, RefusalSpec, raiser, refusals
 from increment.kernel.contracts import _refuse
@@ -209,6 +210,10 @@ def _bind_definitions(
             metrics,
             experiment.plan,
             warehouse_forecasts=experiment.design.forecasts is not None,
+            assignment=experiment.design.assignment,
+            fact_columns=(
+                (fact.name, fact.column) for source in defs.fact_sources for fact in source.facts
+            ),
         )
         references = default_unit_cycle_references(
             [metric for metric in metrics if metric.name not in forecast_columns], sequence
@@ -435,10 +440,11 @@ def _bind_switchback(  # noqa: PLR0913
     cycle: str,
     period: str | None = None,
     step: str | None = None,
+    timestamp: str | None = None,
     group: str,
     metrics: MetricsArg,
-    identification: Randomized,
-    assignment: SwitchbackAssignment,
+    identification: Randomized | None = None,
+    assignment: SwitchbackAssignment | None = None,
     experiment_id: str = "frame",
     plan: AnalysisPlan | None = None,
     contrast_references: Mapping[str, UnitCycleReference] | None = None,
@@ -447,12 +453,15 @@ def _bind_switchback(  # noqa: PLR0913
 ) -> SourceBinding:
     from increment.switchback import from_switchback_panel
 
+    identification, assignment = resolve_declaration(schedule, identification, assignment)
+
     source = from_switchback_panel(
         frame,
         unit=unit,
         cycle=cycle,
         period=period,
         step=step,
+        timestamp=timestamp,
         group=group,
         metrics=metrics,
         identification=identification,
@@ -1024,22 +1033,29 @@ def from_switchback_frame(  # noqa: PLR0913
     cycle: str,
     period: str | None = None,
     step: str | None = None,
+    timestamp: str | None = None,
     group: str,
     metrics: MetricsArg,
-    identification: Randomized,
-    assignment: SwitchbackAssignment,
+    identification: Randomized | None = None,
+    assignment: SwitchbackAssignment | None = None,
     experiment_id: str = "frame",
     plan: AnalysisPlan | None = None,
     contrast_references: Mapping[str, UnitCycleReference] | None = None,
     schedule: SwitchbackObservationSchedule | None = None,
     pre_assignment_forecasts: IntoDataFrame | None = None,
 ) -> tuple[Experiment, ExperimentReader]:
+    """Bind a switchback frame and return its experiment and reader.
+
+    ``identification`` and ``assignment`` may be omitted when ``schedule`` came from
+    ``draw_switchback_schedule``, which supplies them.
+    """
     binding = _bind_switchback(
         frame,
         unit=unit,
         cycle=cycle,
         period=period,
         step=step,
+        timestamp=timestamp,
         group=group,
         metrics=metrics,
         identification=identification,

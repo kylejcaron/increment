@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from datetime import UTC, datetime, timedelta
 from fractions import Fraction
 from typing import Any, cast
 
@@ -10,7 +11,7 @@ import numpy as np
 import polars as pl
 import pytest
 
-from increment import AnalysisPlan, from_switchback_frame
+from increment import AnalysisPlan, SwitchbackObservationSchedule, from_switchback_frame
 from increment.artifacts import artifact_context
 from increment.errors import CapabilityError, CodedError, InvalidRequestError
 from increment.estimation.contrast import ContrastStats
@@ -19,15 +20,18 @@ from increment.estimation.engine import Method
 from increment.estimation.inference import Normal
 from increment.frame import MetricSpec, from_switchback_panel
 from increment.semantics.assignment import (
+    BernoulliWindowOrder,
     IndependentBernoulliOrder,
     ParallelAssignment,
     SharedScheduleOrder,
     SwitchbackAssignment,
+    SwitchbackCalendar,
     SwitchbackWindow,
 )
 from increment.semantics.design import Randomized
 from increment.semantics.models import InferenceSpec, Winsorization
 from increment.semantics.unit_cycle import UnitCycleTApproximation
+from increment.workflows import assignment_diagnostic
 from tests.analysis_factory import view_readout
 from tests.capability_consumers_scalar import (
     IMPUTE_POOLED_MEAN,
@@ -646,7 +650,12 @@ def test_exhausted_admission_budget_refuses_before_response_reduction(monkeypatc
 
 
 def _assignment(
-    *, washout: int = 1, observation: int = 2, p_ct: float = 0.75, carryover_order: int = 0
+    *,
+    washout: int = 1,
+    observation: int = 2,
+    p_ct: float = 0.75,
+    carryover_order: int = 0,
+    burnout: int = 0,
 ):
     return SwitchbackAssignment(
         sequence=IndependentBernoulliOrder(probability_ct=p_ct),
@@ -654,6 +663,7 @@ def _assignment(
             washout_steps=washout,
             observation_steps=observation,
             carryover_order=carryover_order,
+            burnout_steps=burnout,
         ),
     )
 
@@ -2144,3 +2154,419 @@ def test_switchback_unbounded_retention_refuses_before_sequential_monitoring():
     assert isinstance(raised, CapabilityError)
     assert raised.context["reason"] == "unsupported_metric_type"
     assert raised.context["metrics"] == ("d7",)
+
+
+START = datetime(2026, 3, 2, 8, tzinfo=UTC)
+STORES = ("a", "b")
+
+
+def _log(periods_per_cycle: int = 2, cycles: int = 2) -> pl.DataFrame:
+    """A deterministic assignment log: every unit follows the same arms, as a shared block requires."""
+    return pl.DataFrame(
+        [
+            {
+                "store": store,
+                "cycle": cycle,
+                "period": period,
+                "arm": "control" if (cycle + period) % 2 == 0 else "treatment",
+            }
+            for store in STORES
+            for cycle in range(cycles)
+            for period in range(periods_per_cycle)
+        ]
+    )
+
+
+def _calendar_assignment(sequence=None, periods_per_cycle=2):
+    sequence = IndependentBernoulliOrder() if sequence is None else sequence
+    return SwitchbackAssignment(
+        sequence=sequence,
+        periods_per_cycle=periods_per_cycle,
+        window=SwitchbackWindow(washout_steps=0, observation_steps=1),
+        calendar=SwitchbackCalendar(start=START, step=timedelta(hours=1)),
+    )
+
+
+def _events() -> tuple[pl.DataFrame, dict[tuple[str, int], int]]:
+    # Period index i = 2 * cycle + period starts at START + i hours. Counts per (store, i):
+    counts = {
+        ("a", 0): 2,
+        ("a", 1): 4,
+        ("a", 2): 5,
+        ("a", 3): 1,
+        ("b", 0): 6,
+        ("b", 1): 3,
+        ("b", 2): 2,
+        ("b", 3): 7,
+    }
+    events = pl.DataFrame(
+        [
+            {"store": s, "at": START + timedelta(hours=i, minutes=7 * k), "orders": 1}
+            for (s, i), n in counts.items()
+            for k in range(n)
+        ]
+    )
+    return events, counts
+
+
+def _build(
+    events,
+    *,
+    assignment=None,
+    timestamp=None,
+    step=None,
+    period="period",
+    complete=True,
+    metrics=None,
+    periods_per_cycle=2,
+    cycles=2,
+    identification=None,
+    log=None,
+):
+    metrics = metrics or [MetricSpec(name="orders", missing="zero" if complete else "error")]
+    return from_switchback_frame(
+        events,
+        unit="store",
+        cycle="cycle",
+        period=period,
+        step=step,
+        group="arm",
+        timestamp=timestamp,
+        metrics=metrics,
+        identification=_identification() if identification is None else identification,
+        assignment=assignment or _calendar_assignment(periods_per_cycle=periods_per_cycle),
+        schedule=SwitchbackObservationSchedule(
+            assignments=_log(periods_per_cycle, cycles) if log is None else log,
+            units=STORES,
+            cycles=cycles,
+            complete_event_metrics=tuple(m.name for m in metrics) if complete else (),
+        ),
+    )
+
+
+def _readout(events, **options):
+    experiment, reader = _build(events, **options)
+    with reader:
+        return {row.metric: row for row in view_readout(experiment, reader)}
+
+
+def _readout_with_outcomes(events, *, metrics):
+    """Readout rows plus the aliased outcome columns the frame source declares."""
+    experiment, reader = _build(events, timestamp="at", metrics=metrics)
+    with reader:
+        rows = {row.metric: row for row in view_readout(experiment, reader)}
+        outcomes = reader._source.declaration_identity().get("outcome_columns", ())
+    return experiment, outcomes, rows
+
+
+def _summary(row):
+    estimate = row.estimate
+    interval = None if estimate is None else (estimate.value, estimate.lb, estimate.ub)
+    return (interval, row.standard_error, row.dof, row.n_units, row.n_cycles)
+
+
+@pytest.mark.parametrize(
+    ("sequence", "periods_per_cycle"),
+    [
+        (IndependentBernoulliOrder(), 2),
+        (BernoulliWindowOrder(probability_treated=0.5, independence_unit="unit_cycle"), 1),
+        (BernoulliWindowOrder(probability_treated=0.5, independence_unit="shared_block"), 1),
+    ],
+)
+@pytest.mark.filterwarnings("ignore:.*windows in the estimate")
+def test_calendar_route_matches_the_integer_route_on_the_same_events(sequence, periods_per_cycle):
+    events, counts = _events()
+    cycles = 4 // periods_per_cycle
+    by_step = pl.DataFrame(
+        [
+            {
+                "store": s,
+                "cycle": i // periods_per_cycle,
+                "period": i % periods_per_cycle,
+                "step": 0,
+                "orders": n,
+            }
+            for (s, i), n in counts.items()
+        ]
+    )
+    assignment = _calendar_assignment(sequence, periods_per_cycle)
+    calendar_row = _readout(
+        events,
+        assignment=assignment,
+        timestamp="at",
+        periods_per_cycle=periods_per_cycle,
+        cycles=cycles,
+    )["orders"]
+    integer_row = _readout(
+        by_step,
+        assignment=assignment.model_copy(update={"calendar": None}),
+        step="step",
+        periods_per_cycle=periods_per_cycle,
+        cycles=cycles,
+    )["orders"]
+    assert _summary(calendar_row) == _summary(integer_row)
+
+
+@pytest.mark.parametrize(
+    ("calendar", "step", "timestamp", "reason"),
+    [
+        (True, None, None, "timestamp_required"),
+        (False, "step", "at", "timestamp_without_calendar"),
+        (True, "step", "at", "step_with_calendar"),
+        (False, None, None, "step_required"),
+    ],
+)
+def test_calendar_and_step_roles_are_exclusive(calendar, step, timestamp, reason):
+    events, _ = _events()
+    events = events.with_columns(step=pl.lit(0))
+    assignment = _calendar_assignment() if calendar else _assignment(washout=1, observation=2)
+    with pytest.raises(InvalidRequestError) as raised:
+        from_switchback_frame(
+            events,
+            unit="store",
+            cycle="cycle",
+            period="period",
+            step=step,
+            group="arm",
+            timestamp=timestamp,
+            metrics=[MetricSpec(name="orders", missing="zero")],
+            identification=_identification(),
+            assignment=assignment,
+        )
+    assert raised.value.code == "source.frame.switchback.columns"
+    assert raised.value.context["reason"] == reason
+
+
+def test_calendar_accepts_a_null_step():
+    events, _ = _events()
+    row = _readout(events, timestamp="at")["orders"]
+    assert row.estimate is not None
+
+
+@pytest.mark.parametrize("dropped", ["orders", "store", "at"])
+def test_calendar_refuses_a_missing_role_or_metric_column_before_placement(dropped):
+    events, _ = _events()
+    with pytest.raises(InvalidRequestError) as raised:
+        _build(events.drop(dropped), timestamp="at")
+    assert raised.value.code == "source.frame.switchback.columns"
+    assert raised.value.context["reason"] == "missing_column"
+
+
+@pytest.mark.parametrize("role", ["store", "cycle", "period", "arm", "at"])
+def test_calendar_refuses_a_metric_named_like_a_placement_column(role):
+    events, _ = _events()
+    events = events.with_columns(pl.col("orders").alias(role))
+    with pytest.raises(InvalidRequestError) as raised:
+        _build(events, timestamp="at", metrics=[MetricSpec(name=role, missing="zero")])
+    assert raised.value.code == "source.frame.switchback.columns"
+    assert raised.value.context["reason"] == "metric_overlaps_column"
+
+
+@pytest.mark.parametrize("independence_unit", ["unit_cycle", "shared_block"])
+@pytest.mark.filterwarnings("ignore:.*windows in the estimate")
+def test_calendar_coin_flip_without_period_matches_the_integer_route(independence_unit):
+    events, counts = _events()
+    sequence = BernoulliWindowOrder(probability_treated=0.5, independence_unit=independence_unit)
+    by_step = pl.DataFrame(
+        [{"store": s, "cycle": i, "step": 0, "orders": n} for (s, i), n in counts.items()]
+    )
+    options = {
+        "identification": Randomized(control_group="control"),
+        "periods_per_cycle": 1,
+        "cycles": 4,
+        "period": None,
+        "log": _log(periods_per_cycle=1, cycles=4).drop("period"),
+    }
+    calendar_row = _readout(
+        events,
+        assignment=_calendar_assignment(sequence, 1),
+        timestamp="at",
+        **options,
+    )["orders"]
+    integer_row = _readout(
+        by_step,
+        assignment=_calendar_assignment(sequence, 1).model_copy(update={"calendar": None}),
+        step="step",
+        **options,
+    )["orders"]
+    assert _summary(calendar_row) == _summary(integer_row)
+
+
+def test_calendar_requires_the_assignment_log():
+    events, _ = _events()
+    with pytest.raises(InvalidRequestError) as raised:
+        from_switchback_frame(
+            events,
+            unit="store",
+            cycle="cycle",
+            period="period",
+            group="arm",
+            timestamp="at",
+            metrics=[MetricSpec(name="orders", missing="zero")],
+            identification=_identification(),
+            assignment=_calendar_assignment(),
+        )
+    assert raised.value.code == "source.frame.switchback.observation_design"
+    assert raised.value.context["field"] == "schedule"
+
+
+def test_events_outside_horizon_are_counted_not_analyzed():
+    events, _ = _events()
+    extra = pl.DataFrame(
+        [
+            {"store": "a", "at": START - timedelta(minutes=1), "orders": 50},
+            {"store": "b", "at": START + timedelta(hours=4), "orders": 50},
+            {"store": "b", "at": START + timedelta(days=2), "orders": 50},
+        ]
+    )
+    experiment, reader = _build(pl.concat([events, extra]), timestamp="at")
+    with reader:
+        diagnostic = assignment_diagnostic(experiment, reader)
+        rows = {row.metric: row for row in view_readout(experiment, reader)}
+    assert (diagnostic.events_before_start, diagnostic.events_after_end) == (1, 2)
+    expected = _readout(events, timestamp="at")["orders"]
+    assert rows["orders"].estimate.value == expected.estimate.value
+
+
+def test_empty_event_table_still_checks_the_schedule():
+    empty = pl.DataFrame(
+        schema={"store": pl.String, "at": pl.Datetime("us", "UTC"), "orders": pl.Int64}
+    )
+    experiment, reader = _build(empty, timestamp="at")
+    with reader:
+        assert experiment is not None
+
+
+@pytest.mark.parametrize("complete", [True, False])
+def test_a_step_without_events_is_zero_only_for_a_complete_feed(complete):
+    events, _ = _events()
+    events = events.filter(
+        ~(
+            (pl.col("store") == "b")
+            & (pl.col("at") >= START + timedelta(hours=1))
+            & (pl.col("at") < START + timedelta(hours=2))
+        )
+    )
+    row = _readout(events, timestamp="at", complete=complete)["orders"]
+    if complete:
+        assert row.estimate is not None
+    else:
+        assert row.failure_code == "source.frame.switchback.response_unobserved"
+        assert list(row.failure_context["first_missing_key"]) == ["b", 0, 1, 0]
+
+
+def test_conversion_sharing_a_count_column_matches_a_separate_indicator_column():
+    events, _ = _events()
+    # b's cycle 0, period 1 has no order, so "ordered" is false there and true elsewhere.
+    events = events.filter(
+        ~(
+            (pl.col("store") == "b")
+            & (pl.col("at") >= START + timedelta(hours=1))
+            & (pl.col("at") < START + timedelta(hours=2))
+        )
+    )
+    shared = [
+        MetricSpec(name="orders", missing="zero"),
+        MetricSpec(name="ordered", type="conversion", value_column="orders", missing="zero"),
+    ]
+    separate = [
+        MetricSpec(name="orders", missing="zero"),
+        MetricSpec(name="ordered", type="conversion", value_column="any_order", missing="zero"),
+    ]
+    experiment, outcomes, rows = _readout_with_outcomes(events, metrics=shared)
+    _, _, expected = _readout_with_outcomes(
+        events.with_columns(any_order=pl.lit(1)), metrics=separate
+    )
+    for name in ("orders", "ordered"):
+        assert _summary(rows[name]) == _summary(expected[name])
+    assert outcomes == (("ordered", "orders"),)
+    assert "__any_orders" not in experiment.to_json()
+
+
+def test_event_columns_named_like_the_axes_do_not_change_the_result():
+    events, _ = _events()
+    clashing = events.with_columns(cycle=pl.lit(9), period=pl.lit(9), step=pl.lit(9))
+    plain = _readout(events, timestamp="at")["orders"]
+    noisy = _readout(clashing, timestamp="at")["orders"]
+    assert _summary(noisy) == _summary(plain)
+
+
+def test_undeclared_contrast_reference_refuses_before_calendar_placement():
+    from tests.estimation.test_unit_cycle_envelope import envelope
+
+    events, _ = _events()
+    # Null timestamps would fail calendar placement, so reaching it would change the code.
+    unplaced = events.with_columns(at=pl.lit(None, dtype=events.schema["at"]))
+    with pytest.raises(CodedError) as raised:
+        from_switchback_panel(
+            unplaced,
+            unit="store",
+            cycle="cycle",
+            period="period",
+            group="arm",
+            timestamp="at",
+            metrics=[MetricSpec(name="orders", missing="zero")],
+            identification=_identification(),
+            assignment=_calendar_assignment(),
+            schedule=SwitchbackObservationSchedule(
+                assignments=_log(), units=STORES, cycles=2, complete_event_metrics=("orders",)
+            ),
+            contrast_references={"other": envelope(metric="other", cycles=2)},
+        )
+    assert raised.value.code == "unit_cycle.reference_mismatch"
+    assert raised.value.context["reason"] == "undeclared_metric"
+
+
+def test_dense_route_requires_every_burnout_row():
+    rows = [row for row in _rows() if row["step"] != 2]
+    with pytest.raises(InvalidRequestError) as raised:
+        _source(rows, assignment=_assignment(washout=1, observation=1, burnout=1))
+    assert raised.value.code == "source.frame.switchback.domain"
+    assert raised.value.context["reason"] == "unexpected_domain"
+
+
+def test_burnout_rows_leave_dense_contrast_moments_unchanged():
+    # One washout, two retained steps, one burn-out step carrying +1000 outcomes.
+    burnout = [
+        dict(row, step=3, mean=cast(float, row["mean"]) + 1000.0, converted=True)
+        for row in _rows()
+        if row["step"] == 2
+    ]
+    plain = _source(assignment=_assignment(washout=1, observation=2))
+    logged = _source(_rows() + burnout, assignment=_assignment(washout=1, observation=2, burnout=1))
+    for name in ("mean", "converted"):
+        expected = plain.contrast_stats(next(m for m in plain.context.metrics if m.name == name))
+        actual = logged.contrast_stats(next(m for m in logged.context.metrics if m.name == name))
+        assert actual.reference_delta == expected.reference_delta
+        assert actual.m2_delta == expected.m2_delta
+        assert actual.exact_delta_total == expected.exact_delta_total
+
+
+def test_omitted_step_refuses_when_burnout_is_one():
+    frame = pl.DataFrame(
+        {
+            "unit": ["a", "b"],
+            "cycle": [0, 0],
+            "period": [0, 0],
+            "arm": ["control", "treatment"],
+            "orders": [1.0, 2.0],
+        }
+    )
+    with pytest.raises(InvalidRequestError) as raised:
+        from_switchback_frame(
+            frame,
+            unit="unit",
+            cycle="cycle",
+            period="period",
+            group="arm",
+            metrics=(MetricSpec(name="orders", value_column="orders"),),
+            identification=_identification(),
+            assignment=SwitchbackAssignment(
+                sequence=BernoulliWindowOrder(
+                    probability_treated=0.5, independence_unit="unit_cycle"
+                ),
+                window=SwitchbackWindow(washout_steps=0, observation_steps=1, burnout_steps=1),
+            ),
+        )
+    assert raised.value.code == "source.frame.switchback.columns"
+    assert raised.value.context["reason"] == "step_required"

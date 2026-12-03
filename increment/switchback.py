@@ -18,12 +18,17 @@ import narwhals as nw
 import numpy as np
 from pydantic import ConfigDict, Field, model_validator
 
+from increment._frame_switchback_calendar import EventHorizon, combine_step_events, place_events
 from increment._frame_switchback_metrics import (
     forecast_data,
     reduce_joint_metrics,
     validate_metric_columns,
 )
-from increment._frame_switchback_observations import reconcile_switchback_observations
+from increment._frame_switchback_observations import (
+    _validate_response_columns,
+    carry_draw_fields,
+    reconcile_switchback_observations,
+)
 from increment._frame_validation import (
     MissingForecast as MissingForecast,
 )
@@ -49,7 +54,8 @@ from increment._switchback_refusals import (
 )
 from increment._switchback_refusals import (
     SWITCHBACK_CONTRAST_REFERENCE,
-    refuse_omitted_window_roles,
+    SWITCHBACK_OBSERVATION_DESIGN,
+    refuse_switchback_step_roles,
 )
 from increment._switchback_refusals import (
     SWITCHBACK_DOMAIN as _SWITCHBACK_DOMAIN,
@@ -210,13 +216,17 @@ class SwitchbackAssignmentDiagnostic(_FixedCountMetadata):
     observation_steps: int = Field(ge=1)
     retained_steps: int = Field(ge=1)
     washout_rows: int = Field(ge=0)
+    burnout_rows: int = Field(default=0, ge=0, exclude_if=lambda v: v == 0)
     observation_rows: int = Field(ge=1)
     retained_rows: int = Field(ge=1)
     carryover_order: int = Field(ge=0)
+    burnout_steps: int = Field(default=0, ge=0, exclude_if=lambda v: v == 0)
     identifying_assumption: Literal["no_residual_carryover_after_discarded_steps"] = (
         "no_residual_carryover_after_discarded_steps"
     )
     integrity_failures: tuple[str, ...] = ()
+    events_before_start: int | None = Field(default=None, ge=0, exclude_if=lambda v: v is None)
+    events_after_end: int | None = Field(default=None, ge=0, exclude_if=lambda v: v is None)
 
     @model_validator(mode="after")
     def _consistent_design(self) -> SwitchbackAssignmentDiagnostic:
@@ -780,9 +790,10 @@ def _retained_blocks(
 ) -> _RetainedBlocks:
     """Group retained observation steps by unit-cycle-period.
 
-    Retained steps satisfy ``step >= washout_steps + carryover_order``: the
-    declared washout, plus any additional post-washout steps still assumed
-    contaminated, are both discarded before grouping.
+    Retained steps satisfy ``washout_steps + carryover_order <= step <
+    washout_steps + observation_steps``: the declared washout and any additional
+    post-washout steps still assumed contaminated are discarded. Burn-out steps
+    at the end of each period are logged but dropped before grouping.
 
     Discarding and ordering run in the frame engine over whole columns.
     Ordering by the key columns and then by the row index leaves every block
@@ -796,8 +807,8 @@ def _retained_blocks(
     schema = frame.schema
     selected = frame.select(*dict.fromkeys((*keys, step, *measures)))
     retain_from_step = washout_steps + carryover_order
-    if retain_from_step:
-        selected = selected.filter(nw.col(step) >= retain_from_step)
+    retain_to_step = washout_steps + observation_steps
+    selected = selected.filter((nw.col(step) >= retain_from_step) & (nw.col(step) < retain_to_step))
     ordered = selected.with_row_index("__row_order__").sort(*keys, "__row_order__")
     rows = observation_steps - carryover_order
     per_unit = len(cycles) * periods_per_cycle * rows
@@ -1812,8 +1823,10 @@ def admit_switchback_assignment(
         n_blocks=len(cycles) if shared else None,
         washout_steps=window.washout_steps,
         observation_steps=window.observation_steps,
+        burnout_steps=window.burnout_steps,
         retained_steps=window.observation_steps - window.carryover_order,
         washout_rows=scheduled_periods * window.washout_steps,
+        burnout_rows=scheduled_periods * window.burnout_steps,
         observation_rows=scheduled_periods * window.observation_steps,
         retained_rows=scheduled_periods * (window.observation_steps - window.carryover_order),
         carryover_order=window.carryover_order,
@@ -1965,15 +1978,34 @@ def _read_switchback_observations(
     period: str,
     step: str,
     group: str,
-) -> tuple[nw.DataFrame[Any], dict[str, MissingSwitchbackResponse]]:
-    """Reconcile the frame with its schedule, then validate the unit and group labels."""
+    timestamp: str | None,
+    axes: tuple[str, str, str] | None,
+) -> tuple[
+    nw.DataFrame[Any],
+    dict[str, MissingSwitchbackResponse],
+    EventHorizon | None,
+    Sequence[MetricSpec],
+]:
+    """Place calendar events, reconcile the frame with its schedule, then validate the labels."""
     from increment._frame_validation import _validate_switchback_labels, eager_frame
 
+    placed, horizon, reading = _place_calendar_events(
+        frame,
+        timestamp=timestamp,
+        cycles=None if schedule is None else schedule.cycles,
+        axes=axes,
+        assignment=assignment,
+        unit=unit,
+        cycle=cycle,
+        period=period,
+        group=group,
+        specs=specs,
+    )
     nwf, missing = reconcile_switchback_observations(
-        eager_frame(frame),
+        eager_frame(placed),
         schedule=schedule,
         assignment=assignment,
-        specs=specs,
+        specs=reading,
         unit=unit,
         cycle=cycle,
         period=period,
@@ -1990,7 +2022,7 @@ def _read_switchback_observations(
         reject_unit=_reject_domain,
         reject_group=_reject_columns,
     )
-    return nwf, missing
+    return nwf, missing, horizon, reading
 
 
 def _window_identification_from_observed(
@@ -2105,13 +2137,107 @@ def _stand_in_omitted_roles(
     if period is None:
         frame = _with_constant_column(frame, stand_in_period)
         if schedule is not None:
-            schedule = replace(
+            schedule = carry_draw_fields(
                 schedule,
-                assignments=_with_constant_column(schedule.assignments, stand_in_period),
+                replace(
+                    schedule,
+                    assignments=_with_constant_column(schedule.assignments, stand_in_period),
+                ),
             )
         if forecasts is not None:
             forecasts = _with_constant_column(forecasts, stand_in_period)
     return frame, schedule, forecasts, stand_in_period, stand_in_step
+
+
+def _calendar_axes(frame: IntoDataFrame) -> tuple[str, str, str]:
+    """Internal cycle, period and step column names for a calendar, none present in the frame."""
+    from increment._frame_validation import eager_frame
+
+    taken = set(eager_frame(frame).columns)
+
+    def fresh(axis: str) -> str:
+        name = f"__{axis}"
+        while name in taken:
+            name = f"_{name}"
+        taken.add(name)
+        return name
+
+    return fresh("cycle"), fresh("period"), fresh("step")
+
+
+def _place_calendar_events(
+    frame: IntoDataFrame,
+    *,
+    timestamp: str | None,
+    cycles: int | None,
+    axes: tuple[str, str, str] | None,
+    assignment: SwitchbackAssignment,
+    unit: str,
+    cycle: str,
+    period: str,
+    group: str,
+    specs: Sequence[MetricSpec],
+) -> tuple[IntoDataFrame, EventHorizon | None, Sequence[MetricSpec]]:
+    """Place each event on the calendar, then combine each step's events into one row.
+
+    Without a calendar, timestamp, or schedule the frame and specs pass through unchanged. The
+    placed cycle and period take their declared names; the step keeps its internal name, which
+    the reader takes as the step column.
+    """
+    if axes is None or cycles is None or timestamp is None:
+        return frame, None, specs
+    from increment._frame_validation import eager_frame
+
+    eager = eager_frame(frame)
+    _validate_response_columns(
+        eager,
+        roles=(("unit", unit), ("timestamp", timestamp)),
+        specs=specs,
+        identities={unit, cycle, period, group, timestamp},
+        reject_columns=_reject_columns,
+    )
+
+    cycle_axis, period_axis, step_axis = axes
+    placed, horizon = place_events(
+        eager,
+        timestamp=timestamp,
+        assignment=assignment,
+        cycles=cycles,
+        cycle=cycle_axis,
+        period=period_axis,
+        step=step_axis,
+    )
+    combined = combine_step_events(
+        placed,
+        specs=specs,
+        keys=(unit, cycle_axis, period_axis, step_axis),
+        group=group if group in placed.columns else None,
+    )
+    placed_frame = combined.frame.rename({cycle_axis: cycle, period_axis: period})
+    return placed_frame.to_native(), horizon, combined.reducer_specs
+
+
+def _refuse_calendar_without_log(
+    assignment: SwitchbackAssignment, schedule: SwitchbackObservationSchedule | None
+) -> None:
+    """A declared calendar places events against the assignment log, so the log is required."""
+    if assignment.calendar is not None and schedule is None:
+        refuse(
+            SWITCHBACK_OBSERVATION_DESIGN,
+            field="schedule",
+            reason="a calendar needs a separate assignment log",
+        )
+
+
+def _with_horizon_counts(
+    diagnostics: SwitchbackAssignmentDiagnostic, horizon: EventHorizon | None
+) -> SwitchbackAssignmentDiagnostic:
+    """Count the events a calendar placed outside its horizon; absent without a calendar."""
+    if horizon is None:
+        return diagnostics
+    return diagnostics.model_copy(
+        update={"events_before_start": horizon.before_start, "events_after_end": horizon.after_end}
+    )
 
 
 def from_switchback_panel(  # noqa: PLR0913, PLR0915
@@ -2121,6 +2247,7 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
     cycle: str,
     period: str | None = None,
     step: str | None = None,
+    timestamp: str | None = None,
     group: str,
     metrics: MetricsArg,
     identification: Randomized,
@@ -2140,14 +2267,18 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
     subset of treated positions in each cycle.
 
     Each period retains ``observation_steps - carryover_order`` steps starting
-    at ``washout_steps + carryover_order``. Identification assumes no residual
+    at ``washout_steps + carryover_order``. Burn-out steps at the end of each period are
+    logged but never retained. Identification assumes no residual
     carryover after the discarded steps. Ratios use treated and control ratios
     of retained totals. For a CUPED mean, ``pre_assignment_forecasts`` supplies
     one forecast of that total per unit, cycle and period. Its ``forecast_at``
     timestamps must all strictly precede the earliest ``assigned_at``.
     ``period`` may be omitted only for a per-window coin-flip schedule, where each window is its
-    own period. For that schedule, ``step`` may also be omitted when each window has one step and
-    no washout.
+    own period. For that schedule, ``step`` may also be omitted when each window has one step,
+    no washout and no burn-out. With a declared calendar, pass ``timestamp`` instead of
+    ``step``: events are placed on the calendar's cycle, period and step. Events before the
+    calendar start or after its horizon are counted in the diagnostics and excluded from the
+    estimate.
     """
     from increment._frame_validation import (
         _validate_switchback_domains,
@@ -2160,14 +2291,19 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
 
     require_eager_frame(frame, constructor="from_switchback_panel")
     _validate_panel_declarations(identification, assignment)
-    refuse_omitted_window_roles(
+    refuse_switchback_step_roles(
         period=period,
         step=step,
+        timestamp=timestamp,
+        calendar=assignment.calendar is not None,
+        frame=True,
         scheme=assignment.sequence.scheme,
         washout_steps=assignment.window.washout_steps,
         observation_steps=assignment.window.observation_steps,
         carryover_order=assignment.window.carryover_order,
+        burnout_steps=assignment.window.burnout_steps,
     )
+    _refuse_calendar_without_log(assignment, schedule)
     schema = eager_frame(frame).schema if _metrics_need_schema(metrics) else None
     window_omitted = (
         isinstance(assignment.sequence, BernoulliWindowOrder) and identification.allocation is None
@@ -2177,18 +2313,21 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
     specs = coerce_metrics(metrics, schema=schema)
 
     forecasts = _validate_metric_declarations(specs, plan, schedule, pre_assignment_forecasts)
+    axes = _calendar_axes(frame) if assignment.calendar is not None else None
     frame, schedule, pre_assignment_forecasts, period, step = _stand_in_omitted_roles(
         frame,
         schedule=schedule,
         forecasts=pre_assignment_forecasts if forecasts else None,
         period=period,
-        step=step,
+        step=step if axes is None else axes[2],
         declared=(
             unit,
             cycle,
             group,
             period,
             step,
+            timestamp,
+            *(axes or ()),
             *(name for spec in specs for name in (spec.y_column, spec.denominator)),
         ),
     )
@@ -2217,6 +2356,8 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
             period=period,
             step=step,
             group=group,
+            timestamp=timestamp,
+            axes=axes,
         )
         identification = _window_identification_from_observed(
             identification, assignment, assignment.sequence, observed[0], group
@@ -2238,7 +2379,7 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
             contrast_references=references,
             forecast_columns=forecasts,
         )
-    nwf, missing = observed or _read_switchback_observations(
+    nwf, missing, horizon, reading = observed or _read_switchback_observations(
         frame,
         schedule=schedule,
         assignment=assignment,
@@ -2248,6 +2389,8 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
         period=period,
         step=step,
         group=group,
+        timestamp=timestamp,
+        axes=axes,
     )
     context = ContrastContext(
         study_id=experiment_id,
@@ -2258,9 +2401,14 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
     )
 
     window = assignment.window
-    total_steps = window.washout_steps + window.observation_steps
-    step_domain = range(
-        0 if schedule is None else window.washout_steps + window.carryover_order, total_steps
+    # Schedule reconciliation keeps only retained steps; the dense route keeps every step of a period.
+    step_domain = (
+        range(0, window.steps_per_period)
+        if schedule is None
+        else range(
+            window.washout_steps + window.carryover_order,
+            window.washout_steps + window.observation_steps,
+        )
     )
 
     cycles, _, _ = _validate_switchback_domains(
@@ -2280,7 +2428,7 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
         ):
             _unit_refuse("unit_cycle.reference_mismatch", reason="cycles_per_unit")
 
-    available = [spec for spec in specs if spec.name not in missing]
+    available = [spec for spec in reading if spec.name not in missing]
     ordinary = [spec for spec in available if spec.type != "ratio" and spec.name not in forecasts]
     joint = [spec for spec in available if spec.type == "ratio" or spec.name in forecasts]
     _validate_switchback_metric_values(
@@ -2333,6 +2481,7 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
     )
 
     diagnostics = admit_switchback_assignment(realized, assignment, cycles, control, treatment)
+    diagnostics = _with_horizon_counts(diagnostics, horizon)
 
     for name, reference in references.items():
         if isinstance(reference, UnitCycleVarianceEnvelope):
@@ -2386,9 +2535,13 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
         exclude={
             "schedule_complete",
             "washout_rows",
+            "burnout_steps",
+            "burnout_rows",
             "observation_rows",
             "retained_rows",
             "integrity_failures",
+            "events_before_start",
+            "events_after_end",
         }
     )
     metadata.update(control_group=control, treatment_group=treatment)
