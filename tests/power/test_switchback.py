@@ -396,6 +396,15 @@ def test_metadata_refusal_and_no_companion_mde():
     assert row.model_dump(mode="json")["power"] is None
 
 
+def test_metadata_mismatch_withholds_relative_bounds_probability():
+    row = achieved(
+        6, 1.0, baseline(mean_control=10.0, sd_control=20.0), procedure(metric="different")
+    )
+    assert row.power_unavailable_reason == "metadata_mismatch"
+    assert row.relative_bounds_probability is None
+    assert row.relative_bounds_probability_unavailable_reason == "metadata_mismatch"
+
+
 def test_conversion_bounds_do_not_authorize_additive_shift_variance():
     with pytest.raises(InvalidRequestError) as error:
         baseline(

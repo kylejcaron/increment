@@ -519,13 +519,14 @@ def _relative_bounds_probability(
 
     q is the Student-t critical value on n-1 df: alpha/2 two-sided, alpha one-sided.
     The noncentral survival function evaluates this upper tail directly, not as 1 - alpha.
-    A degenerate additive variance at the requested effect withholds the bounds.
+    A degenerate additive variance at the requested effect, or a metadata mismatch (the
+    baseline describes another procedure), withholds the bounds.
     """
     if baseline.mean_control is None or baseline.sd_control is None:
         return None, "not_requested"
     if n is None or admission_probability is None:
         return None, reason
-    if reason == "degenerate_zero_variance":
+    if reason in {"degenerate_zero_variance", "metadata_mismatch"}:
         return None, reason
     if baseline.sd_control == 0:
         return 0.0, None

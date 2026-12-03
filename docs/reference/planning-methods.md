@@ -952,7 +952,8 @@ serialize to JSON with numeric nulls.
 `t_crit` is the Student-t critical value on `n-1` df at `alpha/2` (two-sided) or `alpha`
 (one-sided), and the probability is the noncentral-t upper tail. Zero control spread
 reports `0`. When the additive variance at the requested effect is zero, the relative
-bounds probability is null with reason `degenerate_zero_variance`. Both relative fields
+bounds probability is null with reason `degenerate_zero_variance`, and null with reason
+`metadata_mismatch` when the procedure's metric differs from the baseline's. Both relative fields
 are numeric nulls with reasons, and both are `not_requested` without control inputs.
 
 MDE inversion classifies the variance quadratic analytically and solves
