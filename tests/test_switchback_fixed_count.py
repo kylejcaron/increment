@@ -533,4 +533,5 @@ def test_two_arm_experiment_json_unchanged():
     expected = (
         Path(__file__).parent / "fixtures" / "switchback_two_arm_experiment_prechange.json"
     ).read_text(encoding="utf-8")
-    assert _two_arm_experiment().to_json() == expected
+    # The fixture ends with the newline the end-of-file hook requires; to_json() does not.
+    assert _two_arm_experiment().to_json() == expected.removesuffix("\n")
