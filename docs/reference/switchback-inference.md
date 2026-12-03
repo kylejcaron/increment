@@ -59,7 +59,8 @@ log that carries its assignment and identification. Passing it as `schedule=` le
 `from_switchback_frame` omit both, and a different assignment or identification is refused.
 The log's `draw_seed` and `draw_procedure` columns record which draw made it; the procedure
 is versioned (`increment.switchback.schedule.v1`), so a change to the draw gets a new name.
-`draw_attempts` reports the redraws used, up to 100. The draw is not an assignment service:
+`draw_attempts` reports the attempts used, up to 100; 1 means the first draw passed
+and no redraw was needed. The draw is not an assignment service:
 it produces a seeded log before launch, and the log is saved beside the data.
 
 **Warehouse definitions.** A switchback `design` in experiment definitions
@@ -375,8 +376,10 @@ Switchback construction failures expose these stable codes:
   no time zone) or `nonpositive_step`.
 - **`source.frame.switchback.observation_design`:** the schedule log does not fit the analysis:
   a calendar without `schedule=`, a drawn log whose assignment or identification differs,
-  an invalid `seed`, or a role column named `period_start` or `period_end` (with a calendar),
-  `draw_seed` or `draw_procedure`.
+  an invalid `seed`, a role column named `period_start` or `period_end` (with a calendar),
+  `draw_seed` or `draw_procedure`, or, with a calendar, a `cycles` whose horizon end
+  (`start + cycles * periods_per_cycle * steps_per_period * step`) is not a representable
+  instant (field `cycles`; use fewer cycles or a shorter step).
 
 - **`source.switchback.float_fact`:** warehouse switchback facts with a
   floating-point type are refused to preserve exact period totals. Cast the

@@ -59,6 +59,13 @@ when enough steps remain. A mean sums the retained values in each period.
 A conversion is one indicator: did **any** event occur in those steps?
 Lengthen the windows or the washout when carryover outlasts the discarded steps.
 
+Use `burnout_steps` when an outcome starts in one step and finishes in a later
+one. An order placed at 9:58 is counted in the step that contains 9:58; if its
+delivery arrives at 10:20, after that step has ended, the delivery falls in a
+later period whose arm can differ. Burn-out steps at the end of each period
+absorb that tail: they are logged but never retained. Instant outcomes need
+no burn-out.
+
 !!! warning "Discard enough time for carryover to end"
     The assumption `no_residual_carryover_after_discarded_steps` must hold
     for the retained steps. Increment checks the logged schedule, not
@@ -247,8 +254,9 @@ a new reader to use corrected measurements.
 assignment and identification, so the randomization is not hand-written.
 Its result carries the seed, the attempt count and the procedure name. Pass
 it as `schedule=` and `from_switchback_frame` takes the assignment and
-identification from it: the frame call needs neither, and a declaration that
-disagrees with the drawn log is refused.
+identification from it: the frame call needs neither. On the dataframe route,
+a declaration that disagrees with the drawn log is refused. The warehouse route
+cannot detect a mismatch; see [the warehouse section](#or-declare-the-calendar-and-skip-the-view).
 
 ```python
 print(schedule.seed, schedule.draw_attempts, schedule.procedure)
@@ -436,6 +444,15 @@ with reader:
 print(readout.select("metric", "estimate", "dof").to_dicts())
 ```
 
+Each treated period totals 9 orders and each control period 3, so the estimate
+is a difference of 6.0 orders per period. The two stores are the independent
+units, which leaves 1 degree of freedom.
+
+<!-- output -->
+```text
+[{'metric': 'orders', 'estimate': 6.0, 'dof': 1.0}]
+```
+
 Rules that matter when reading event tables:
 
 - Events in one step combine. A mean or total uses the sum of the values. A
@@ -535,17 +552,34 @@ see [Size a test from untreated history](#size-a-test-from-untreated-history).
 
 ### Size a test from untreated history
 
-Draw the planned test's schedule over the history units, with the same
-assignment and window, so the logged arms match what the planner resamples.
-The history is untreated, so every arm difference in it is noise: the
-baseline measures the variance a real test would see, not an effect.
+Draw the history on the planned test's calendar: the same law, window and
+30-minute step, with an earlier start. Only the start differs. Each cycle
+spans 5 hours (five periods of two 30-minute steps), so 28 cycles cover 140
+hours. The history is untreated, so every arm difference in it is noise: the
+baseline measures the variance a real test would see, not an effect. The
+fitted reference is the drawn labels' chance contrast; the planner removes it
+as it does for any pilot.
 
 ```python
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+from increment.estimators import SwitchbackCalendar
+
+history_assignment = SwitchbackAssignment(
+    periods_per_cycle=5,
+    sequence=FixedCountOrder(treated_periods=4, independence_unit="shared_block"),
+    window=SwitchbackWindow(washout_steps=1, observation_steps=1),
+    calendar=SwitchbackCalendar(
+        start=datetime(2026, 1, 5, 8, 0, tzinfo=ZoneInfo("America/Los_Angeles")),
+        step=timedelta(minutes=30),
+    ),
+)
 history_schedule = draw_switchback_schedule(
-    assignment,
+    history_assignment,
     design,
     units=stores,
-    cycles=n_blocks,
+    cycles=28,
     seed=31,
     unit="store",
     cycle="block",
@@ -553,16 +587,21 @@ history_schedule = draw_switchback_schedule(
     group="arm",
     backend="polars",
 )
-history = history_schedule.assignments.with_columns(
-    step=pl.lit(1),
+# One event per drawn row, 40 minutes into its period: the retained step.
+history = history_schedule.assignments.select(
+    "store",
+    "block",
+    "position",
+    "arm",
+    ordered_at=pl.col("period_start") + pl.duration(minutes=40),
     orders=40 + pl.col("block") % 7 + 2 * pl.col("position") % 3,
-).select("store", "block", "position", "step", "orders")
+)
 history_experiment, history_reader = from_switchback_frame(
     history,
     unit="store",
     cycle="block",
     period="position",
-    step="step",
+    timestamp="ordered_at",
     group="arm",
     metrics=[m for m in metrics if m.name == "orders"],
     plan=AnalysisPlan(primary="orders", alternative="two-sided", alpha=alpha),
@@ -939,6 +978,15 @@ design: `calendar` gives the start and the step, and `columns.timestamp`
 names the order time. Increment places each order in its step, so the view
 and its join are not needed. The raw orders table is the observations
 relation.
+
+The `design.assignment` block must be the assignment that drew the log. Copy it
+from the same Python declaration with `assignment.model_dump(mode="json")`, which
+gives the portable form. The warehouse route cannot detect a mismatch: the
+declared YAML is used as written. To audit a log, read its `draw_seed` and
+`draw_procedure` columns, which record which draw made it.
+
+A fact declared `column: null` marks an occurrence only: it has no value to sum,
+so its metric must use `aggregation: count`, as `orders` does below.
 
 ```python
 CALENDAR_DEFINITIONS = """\

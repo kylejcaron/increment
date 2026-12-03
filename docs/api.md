@@ -347,6 +347,11 @@ values.
   `source.frame.switchback.columns` gain reasons. Existing declarations and their hashes are
   unchanged.
 
+- Switchback refusal order: `overlapping_roles` is now reported after the step-role and
+  period refusals, so a declaration with several problems reports the earlier one first.
+  Under a calendar the timestamp column counts as a role: naming it also as unit, cycle,
+  period or group refuses with `overlapping_roles`.
+
 - Configured interaction reports can be prepared from shared original history
   with `prepare_interactions`; registered archive and launch tools remain
   separate. See the [combined repair notes](reference/release-history.md#interaction-preparation-and-related-corrections).
