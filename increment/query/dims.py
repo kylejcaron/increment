@@ -64,8 +64,8 @@ def _as_ranges(dim: DimSource, tbl: ir.Table, *, fact_aware: bool) -> ir.Table:
 
     Normalizes all three physical shapes to one ranged, sentinel-closed
     form, renaming property columns so the join step never touches raw
-    column names. Aware bounds compare directly against an aware fact;
-    against a naive fact they are converted to naive UTC.
+    column names. Instants compare directly only when the fact and both bounds are aware;
+    otherwise the aware values are converted to naive UTC.
     """
     assert dim.validity is not None
     props = {p.name: tbl[p.column] for p in dim.properties}
@@ -76,15 +76,11 @@ def _as_ranges(dim: DimSource, tbl: ir.Table, *, fact_aware: bool) -> ir.Table:
     else:
         assert dim.validity.valid_from is not None and dim.validity.valid_to is not None
         valid_from, valid_to = tbl[dim.validity.valid_from], tbl[dim.validity.valid_to]
-    bounds_aware = _is_aware(valid_from)
-    if not fact_aware:
+    direct = fact_aware and _is_aware(valid_from) and _is_aware(valid_to)
+    if not direct:
         valid_from, valid_to = _naive_utc(valid_from), _naive_utc(valid_to)
     # The sentinel carries the bounds' zone when they stay aware, so the coalesce keeps one type.
-    sentinel = (
-        VALID_TO_SENTINEL.replace(tzinfo=dt.UTC)
-        if bounds_aware and fact_aware
-        else VALID_TO_SENTINEL
-    )
+    sentinel = VALID_TO_SENTINEL.replace(tzinfo=dt.UTC) if direct else VALID_TO_SENTINEL
     return tbl.select(
         tbl[dim.entity],
         valid_from=valid_from,
@@ -172,7 +168,7 @@ def join_dims(
         else:
             proj = _as_ranges(dim, tbl, fact_aware=_is_aware(out[ts_column]))
             _reject_overlapping_ranges(dim, proj, execute)
-            # Aware bounds stay aware only against an aware fact; any other pairing is naive UTC.
+            # Projected bounds are aware only when the fact and both bounds are; else naive UTC.
             fact_ts = out[ts_column] if _is_aware(proj.valid_from) else _naive_utc(out[ts_column])
             joined = out.left_join(
                 proj,

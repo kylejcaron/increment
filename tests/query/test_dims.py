@@ -191,35 +191,56 @@ _MIXED_CLOCK_FACTS = [
 ]
 
 
-@pytest.mark.parametrize("fact_aware", [True, False], ids=["aware_fact", "aware_dim"])
-@pytest.mark.parametrize("shape", ["ranged", "changelog"])
-def test_mixed_clock_dim_resolves_utc_version_in_every_session_zone(con, shape, fact_aware):
-    # A naive timestamp is UTC, so the same instant must select the same version whichever
-    # side carries the time zone and whatever the session time zone is.
-    dim_aware = not fact_aware
+def _mixed_clock_fact(con, *, aware):
     facts = [(u, at) for u, at, _ in _MIXED_CLOCK_FACTS]
-    fact = con.create_table(
+    return con.create_table(
         "fact_mixed",
         pa.table(
             {
                 "user_id": [u for u, _ in facts],
-                "ts": _instants([at for _, at in facts], aware=fact_aware),
+                "ts": _instants([at for _, at in facts], aware=aware),
                 "amount": [float(i) for i in range(len(facts))],
             }
         ),
     )
+
+
+def _ranged_mixed_dim(con, *, from_aware, to_aware):
+    return con.create_table(
+        "dim_mixed_ranged",
+        pa.table(
+            {
+                "user_id": ["u1", "u1"],
+                "plan": ["free", "pro"],
+                "valid_from": _instants([_VERSION_FROM, _VERSION_CLOSE], aware=from_aware),
+                "valid_to": _instants([_VERSION_CLOSE, None], aware=to_aware),
+            }
+        ),
+    )
+
+
+def _assert_plan_in_every_session_zone(con, fact, model, dim):
+    out = join_dims(fact, ts_column="ts", dims=[(model, dim)]).order_by("ts")
+    expected = [plan for _, _, plan in _MIXED_CLOCK_FACTS]
+    for zone in ("UTC", "America/Los_Angeles", "Asia/Tokyo"):
+        con.raw_sql(f"SET TimeZone = '{zone}'")
+        assert _col(out.execute(), "plan") == expected, zone
+
+
+@pytest.mark.parametrize(
+    ("fact_aware", "dim_aware"),
+    [(True, False), (False, True), (True, True)],
+    ids=["aware_fact", "aware_dim", "both_aware"],
+)
+@pytest.mark.parametrize("shape", ["ranged", "changelog"])
+def test_mixed_clock_dim_resolves_utc_version_in_every_session_zone(
+    con, shape, fact_aware, dim_aware
+):
+    # A naive timestamp is UTC, so the same instant must select the same version whichever
+    # side carries the time zone and whatever the session time zone is.
+    fact = _mixed_clock_fact(con, aware=fact_aware)
     if shape == "ranged":
-        dim = con.create_table(
-            "dim_mixed_ranged",
-            pa.table(
-                {
-                    "user_id": ["u1", "u1"],
-                    "plan": ["free", "pro"],
-                    "valid_from": _instants([_VERSION_FROM, _VERSION_CLOSE], aware=dim_aware),
-                    "valid_to": _instants([_VERSION_CLOSE, None], aware=dim_aware),
-                }
-            ),
-        )
+        dim = _ranged_mixed_dim(con, from_aware=dim_aware, to_aware=dim_aware)
         model = _ranged_dim_model()
     else:
         dim = con.create_table(
@@ -233,11 +254,21 @@ def test_mixed_clock_dim_resolves_utc_version_in_every_session_zone(con, shape, 
             ),
         )
         model = _changelog_dim_model()
-    out = join_dims(fact, ts_column="ts", dims=[(model, dim)]).order_by("ts")
-    expected = [plan for _, _, plan in _MIXED_CLOCK_FACTS]
-    for zone in ("UTC", "America/Los_Angeles", "Asia/Tokyo"):
-        con.raw_sql(f"SET TimeZone = '{zone}'")
-        assert _col(out.execute(), "plan") == expected, zone
+    _assert_plan_in_every_session_zone(con, fact, model, dim)
+
+
+@pytest.mark.parametrize(
+    ("fact_aware", "from_aware", "to_aware"),
+    [(True, True, False), (True, False, True), (False, True, False)],
+    ids=["aware_from_naive_to", "naive_from_aware_to", "naive_fact_aware_from"],
+)
+def test_mixed_bound_zones_resolve_utc_version_in_every_session_zone(
+    con, fact_aware, from_aware, to_aware
+):
+    # A range whose bounds disagree on time zone still selects the UTC version of each instant.
+    fact = _mixed_clock_fact(con, aware=fact_aware)
+    dim = _ranged_mixed_dim(con, from_aware=from_aware, to_aware=to_aware)
+    _assert_plan_in_every_session_zone(con, fact, _ranged_dim_model(), dim)
 
 
 def test_plain_dim_duplicate_rows_rejected_before_fanout(con):
