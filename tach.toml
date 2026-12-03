@@ -1396,6 +1396,7 @@ layer = "core"
 depends_on = [
   "increment._source_types", "increment._assignment_refusals", "increment._evidence_types",
   "increment._frame_validation", "increment._metric_specs", "increment._study",
+  "increment._frame_switchback_calendar",
   "increment._frame_switchback_metrics", "increment._frame_switchback_observations", "increment.power.switchback_profiles",
   "increment.decision", "increment.errors", "increment.power.switchback", "increment.semantics",
   "increment._unit_cycle", "increment._frame_ledger", "increment.estimation.contrast_results", "increment.estimation.contrast",

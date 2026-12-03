@@ -2051,14 +2051,17 @@ class SwitchbackDeclaration(_Base):
         return value
 
     @model_validator(mode="after")
-    def _refuse_omitted_window_roles(self) -> "SwitchbackDeclaration":
+    def _refuse_switchback_step_roles(self) -> "SwitchbackDeclaration":
         if self.columns is None:
             return self
-        from increment._switchback_refusals import refuse_omitted_window_roles
+        from increment._switchback_refusals import refuse_switchback_step_roles
 
-        refuse_omitted_window_roles(
+        refuse_switchback_step_roles(
             period=self.columns.period,
             step=self.columns.step,
+            timestamp=None,
+            calendar=self.assignment.calendar is not None,
+            frame=False,
             scheme=self.assignment.sequence.scheme,
             washout_steps=self.assignment.window.washout_steps,
             observation_steps=self.assignment.window.observation_steps,

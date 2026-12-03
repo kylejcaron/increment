@@ -18,6 +18,7 @@ import narwhals as nw
 import numpy as np
 from pydantic import ConfigDict, Field, model_validator
 
+from increment._frame_switchback_calendar import EventHorizon, combine_step_events, place_events
 from increment._frame_switchback_metrics import (
     forecast_data,
     reduce_joint_metrics,
@@ -49,7 +50,8 @@ from increment._switchback_refusals import (
 )
 from increment._switchback_refusals import (
     SWITCHBACK_CONTRAST_REFERENCE,
-    refuse_omitted_window_roles,
+    SWITCHBACK_OBSERVATION_DESIGN,
+    refuse_switchback_step_roles,
 )
 from increment._switchback_refusals import (
     SWITCHBACK_DOMAIN as _SWITCHBACK_DOMAIN,
@@ -217,6 +219,8 @@ class SwitchbackAssignmentDiagnostic(_FixedCountMetadata):
         "no_residual_carryover_after_discarded_steps"
     )
     integrity_failures: tuple[str, ...] = ()
+    events_before_start: int | None = Field(default=None, ge=0, exclude_if=lambda v: v is None)
+    events_after_end: int | None = Field(default=None, ge=0, exclude_if=lambda v: v is None)
 
     @model_validator(mode="after")
     def _consistent_design(self) -> SwitchbackAssignmentDiagnostic:
@@ -2114,6 +2118,88 @@ def _stand_in_omitted_roles(
     return frame, schedule, forecasts, stand_in_period, stand_in_step
 
 
+def _calendar_axes(frame: IntoDataFrame) -> tuple[str, str, str]:
+    """Internal cycle, period and step column names for a calendar, none present in the frame."""
+    from increment._frame_validation import eager_frame
+
+    taken = set(eager_frame(frame).columns)
+
+    def fresh(axis: str) -> str:
+        name = f"__{axis}"
+        while name in taken:
+            name = f"_{name}"
+        taken.add(name)
+        return name
+
+    return fresh("cycle"), fresh("period"), fresh("step")
+
+
+def _place_calendar_events(
+    frame: IntoDataFrame,
+    *,
+    timestamp: str | None,
+    cycles: int | None,
+    axes: tuple[str, str, str] | None,
+    assignment: SwitchbackAssignment,
+    unit: str,
+    cycle: str,
+    period: str,
+    group: str,
+    specs: Sequence[MetricSpec],
+) -> tuple[IntoDataFrame, EventHorizon | None, Sequence[MetricSpec]]:
+    """Place each event on the calendar, then combine each step's events into one row.
+
+    Without a calendar, timestamp, or schedule the frame and specs pass through unchanged. The
+    placed cycle and period take their declared names; the step keeps its internal name, which
+    the reader takes as the step column.
+    """
+    if axes is None or cycles is None or timestamp is None:
+        return frame, None, specs
+    from increment._frame_validation import eager_frame
+
+    cycle_axis, period_axis, step_axis = axes
+    placed, horizon = place_events(
+        eager_frame(frame),
+        timestamp=timestamp,
+        assignment=assignment,
+        cycles=cycles,
+        cycle=cycle_axis,
+        period=period_axis,
+        step=step_axis,
+    )
+    combined = combine_step_events(
+        placed,
+        specs=specs,
+        keys=(unit, cycle_axis, period_axis, step_axis),
+        group=group if group in placed.columns else None,
+    )
+    placed_frame = combined.frame.rename({cycle_axis: cycle, period_axis: period})
+    return placed_frame.to_native(), horizon, combined.reducer_specs
+
+
+def _refuse_calendar_without_log(
+    assignment: SwitchbackAssignment, schedule: SwitchbackObservationSchedule | None
+) -> None:
+    """A declared calendar places events against the assignment log, so the log is required."""
+    if assignment.calendar is not None and schedule is None:
+        refuse(
+            SWITCHBACK_OBSERVATION_DESIGN,
+            field="schedule",
+            reason="calendar_without_assignment_log",
+        )
+
+
+def _with_horizon_counts(
+    diagnostics: SwitchbackAssignmentDiagnostic, horizon: EventHorizon | None
+) -> SwitchbackAssignmentDiagnostic:
+    """Count the events a calendar placed outside its horizon; absent without a calendar."""
+    if horizon is None:
+        return diagnostics
+    return diagnostics.model_copy(
+        update={"events_before_start": horizon.before_start, "events_after_end": horizon.after_end}
+    )
+
+
 def from_switchback_panel(  # noqa: PLR0913, PLR0915
     frame: IntoDataFrame,
     *,
@@ -2121,6 +2207,7 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
     cycle: str,
     period: str | None = None,
     step: str | None = None,
+    timestamp: str | None = None,
     group: str,
     metrics: MetricsArg,
     identification: Randomized,
@@ -2160,14 +2247,18 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
 
     require_eager_frame(frame, constructor="from_switchback_panel")
     _validate_panel_declarations(identification, assignment)
-    refuse_omitted_window_roles(
+    refuse_switchback_step_roles(
         period=period,
         step=step,
+        timestamp=timestamp,
+        calendar=assignment.calendar is not None,
+        frame=True,
         scheme=assignment.sequence.scheme,
         washout_steps=assignment.window.washout_steps,
         observation_steps=assignment.window.observation_steps,
         carryover_order=assignment.window.carryover_order,
     )
+    _refuse_calendar_without_log(assignment, schedule)
     schema = eager_frame(frame).schema if _metrics_need_schema(metrics) else None
     window_omitted = (
         isinstance(assignment.sequence, BernoulliWindowOrder) and identification.allocation is None
@@ -2177,20 +2268,35 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
     specs = coerce_metrics(metrics, schema=schema)
 
     forecasts = _validate_metric_declarations(specs, plan, schedule, pre_assignment_forecasts)
+    axes = _calendar_axes(frame) if assignment.calendar is not None else None
     frame, schedule, pre_assignment_forecasts, period, step = _stand_in_omitted_roles(
         frame,
         schedule=schedule,
         forecasts=pre_assignment_forecasts if forecasts else None,
         period=period,
-        step=step,
+        step=step if axes is None else axes[2],
         declared=(
             unit,
             cycle,
             group,
             period,
             step,
+            timestamp,
+            *(axes or ()),
             *(name for spec in specs for name in (spec.y_column, spec.denominator)),
         ),
+    )
+    frame, horizon, reading = _place_calendar_events(
+        frame,
+        timestamp=timestamp,
+        cycles=None if schedule is None else schedule.cycles,
+        axes=axes,
+        assignment=assignment,
+        unit=unit,
+        cycle=cycle,
+        period=period,
+        group=group,
+        specs=specs,
     )
 
     # An omitted window allocation comes from the observed labels, so the groups check waits for the
@@ -2211,7 +2317,7 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
             frame,
             schedule=schedule,
             assignment=assignment,
-            specs=specs,
+            specs=reading,
             unit=unit,
             cycle=cycle,
             period=period,
@@ -2242,7 +2348,7 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
         frame,
         schedule=schedule,
         assignment=assignment,
-        specs=specs,
+        specs=reading,
         unit=unit,
         cycle=cycle,
         period=period,
@@ -2280,7 +2386,7 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
         ):
             _unit_refuse("unit_cycle.reference_mismatch", reason="cycles_per_unit")
 
-    available = [spec for spec in specs if spec.name not in missing]
+    available = [spec for spec in reading if spec.name not in missing]
     ordinary = [spec for spec in available if spec.type != "ratio" and spec.name not in forecasts]
     joint = [spec for spec in available if spec.type == "ratio" or spec.name in forecasts]
     _validate_switchback_metric_values(
@@ -2333,6 +2439,7 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
     )
 
     diagnostics = admit_switchback_assignment(realized, assignment, cycles, control, treatment)
+    diagnostics = _with_horizon_counts(diagnostics, horizon)
 
     for name, reference in references.items():
         if isinstance(reference, UnitCycleVarianceEnvelope):
@@ -2389,6 +2496,8 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
             "observation_rows",
             "retained_rows",
             "integrity_failures",
+            "events_before_start",
+            "events_after_end",
         }
     )
     metadata.update(control_group=control, treatment_group=treatment)

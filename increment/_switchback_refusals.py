@@ -122,16 +122,25 @@ SWITCHBACK_CONTRAST_REFERENCE = RefusalSpec(
 )
 
 
-def refuse_omitted_window_roles(
+def refuse_switchback_step_roles(
     *,
     period: str | None,
     step: str | None,
+    timestamp: str | None,
+    calendar: bool,
+    frame: bool,
     scheme: str,
     washout_steps: int,
     observation_steps: int,
     carryover_order: int,
 ) -> None:
-    """Refuse an omitted period or step unless the window law makes it a constant."""
+    """Refuse step and timestamp roles that conflict with the calendar, or are missing.
+
+    A declared calendar gives each event its step, so a step column cannot accompany it.
+    An events frame on a calendar needs the timestamp column, and a timestamp without a
+    calendar has nothing to read it. An omitted period or step needs the window law to make
+    it a constant.
+    """
     coin_flip = scheme == "bernoulli_window"
     law = {
         "scheme": scheme,
@@ -139,6 +148,30 @@ def refuse_omitted_window_roles(
         "observation_steps": observation_steps,
         "carryover_order": carryover_order,
     }
+    if calendar and frame and timestamp is None:
+        refuse(
+            SWITCHBACK_COLUMNS,
+            message="a declared calendar needs a timestamp column on each event",
+            field="timestamp",
+            reason="timestamp_required",
+            **law,
+        )
+    if timestamp is not None and not calendar:
+        refuse(
+            SWITCHBACK_COLUMNS,
+            message="a timestamp column needs a declared calendar",
+            field="timestamp",
+            reason="timestamp_without_calendar",
+            **law,
+        )
+    if calendar and step is not None:
+        refuse(
+            SWITCHBACK_COLUMNS,
+            message="a declared calendar sets each event's step; drop the step column",
+            field="step",
+            reason="step_with_calendar",
+            **law,
+        )
     if period is None and not coin_flip:
         refuse(
             SWITCHBACK_COLUMNS,
@@ -148,7 +181,7 @@ def refuse_omitted_window_roles(
             **law,
         )
     one_step = washout_steps == 0 and observation_steps == 1
-    if step is None and not (coin_flip and one_step and carryover_order == 0):
+    if step is None and not calendar and not (coin_flip and one_step and carryover_order == 0):
         refuse(
             SWITCHBACK_COLUMNS,
             message="step is required unless each window of the coin-flip schedule has one step",
