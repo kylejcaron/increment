@@ -64,10 +64,11 @@ def _(mo):
       country is likely to fall. It is wider than the combined interval because
       the true effect can differ from country to country.
 
-    The steps follow the order that keeps the combination honest. First record
-    the program and register every country in an **experiment archive**, before
-    any result is in. Then, as each country's test ends, analyze it as usual,
-    save its run and add the run to the archive. Then combine. The notebook
+    The steps follow the order that keeps the combination honest. First write
+    down how each country will be analyzed, record the program and register
+    every country in an **experiment archive**, before any result is in. Then,
+    as each country's test ends, analyze it as planned, save its run and add the
+    run to the archive. Then combine. The notebook
     plays this out as a timeline: five countries finish first and the shop
     tries to combine while Brazil's test is still running; then Brazil reports
     and the shop combines again.
@@ -154,19 +155,58 @@ def _(COUNTRIES, accounts, mo, pl, true_effect):
 
 
 @app.cell
-def _(ParquetResultsStore, Path, tempfile):
-    # One scratch folder for this session's saved runs and archive file; it is
-    # removed when the notebook closes.
+def _(Path, tempfile):
+    # Scratch space for this session, removed when the notebook closes.
     workspace = tempfile.TemporaryDirectory(prefix="increment-replications-")
-    folder = Path(workspace.name)
-    store = ParquetResultsStore(folder / "runs")
-    return folder, store, workspace
+    scratch = Path(workspace.name)
+    return scratch, workspace
 
 
 @app.cell
 def _(mo):
     mo.md(r"""
-    ## Step 1. Register the program and every country before any result
+    ## Step 1. Write down each country's analysis
+
+    Before any test starts, fix how each country will be analyzed: its
+    experiment ID, the arms, the metric, and the ordinary single-experiment
+    analysis, `from_frame` then `run` with a results store, which saves the
+    run. The archive later uses the experiment ID to match a saved run to its
+    country.
+    """)
+    return
+
+
+@app.cell
+def _(COUNTRIES, MetricSpec, Randomized, accounts, from_frame, mo, run):
+    experiment_ids = {country: f"checkout-{spec[0]}" for country, spec in COUNTRIES.items()}
+    design = Randomized(
+        control_group="current",
+        allocation={"current": 0.5, "new": 0.5},
+        allocation_scheme="independent",
+    )
+    metric = MetricSpec(name="revenue", type="mean")
+
+    def analyze(country, store):
+        """Analyze one country's test when it ends and save the run in ``store``."""
+        experiment, reader = from_frame(
+            accounts[country],
+            shape="summary",
+            unit="account",
+            group="arm",
+            experiment_id=experiment_ids[country],
+            design=design,
+            metrics=[metric],
+        )
+        return run(experiment, reader, results_store=store)
+
+    mo.show_code(position="above")
+    return analyze, experiment_ids, metric
+
+
+@app.cell
+def _(mo):
+    mo.md(r"""
+    ## Step 2. Register the program and every country before any result
 
     `add_program` writes down once what every country's test shares. `register`
     adds one entry per country, with its planned sample size, before any of its
@@ -178,7 +218,24 @@ def _(mo):
 
 
 @app.cell
-def _(ArchivedMetric, COUNTRIES, ExperimentArchive, UTC, datetime, folder, mo):
+def _(
+    ArchivedMetric,
+    COUNTRIES,
+    ExperimentArchive,
+    ParquetResultsStore,
+    Path,
+    UTC,
+    datetime,
+    experiment_ids,
+    metric,
+    mo,
+    scratch,
+    tempfile,
+):
+    # A new, empty folder holds the archive file and the saved runs, so the
+    # timeline starts over whenever anything above changes.
+    folder = Path(tempfile.mkdtemp(dir=scratch))
+    store = ParquetResultsStore(folder / "runs")
     archive_path = folder / "archive.json"
     archive = ExperimentArchive.create(archive_path)
     archive.add_program(
@@ -194,7 +251,7 @@ def _(ArchivedMetric, COUNTRIES, ExperimentArchive, UTC, datetime, folder, mo):
         one_fixed_look=True,  # each test is analyzed once, at its planned end
         independent_units=True,  # accounts are assigned independently
         metrics={
-            "revenue": ArchivedMetric(
+            metric.name: ArchivedMetric(
                 "28-day revenue per assigned account",
                 "USD per account",
                 untransformed=True,
@@ -203,7 +260,6 @@ def _(ArchivedMetric, COUNTRIES, ExperimentArchive, UTC, datetime, folder, mo):
             )
         },
     )
-    experiment_ids = {country: f"checkout-{spec[0]}" for country, spec in COUNTRIES.items()}
     for setting, experiment_id in experiment_ids.items():
         planned = COUNTRIES[setting][1]
         archive.register(
@@ -218,45 +274,7 @@ def _(ArchivedMetric, COUNTRIES, ExperimentArchive, UTC, datetime, folder, mo):
         )
     archive.save()
     mo.show_code(position="above")
-    return archive_path, experiment_ids
-
-
-@app.cell
-def _(mo):
-    mo.md(r"""
-    ## Step 2. Analyze a country when its test ends
-
-    This is the ordinary single-experiment analysis: `from_frame`, then `run`
-    with a results store, which saves the run. Each country uses the
-    experiment ID it was registered under, which the archive uses to match the
-    saved run to the country.
-    """)
-    return
-
-
-@app.cell
-def _(MetricSpec, Randomized, accounts, experiment_ids, from_frame, mo, run, store):
-    design = Randomized(
-        control_group="current",
-        allocation={"current": 0.5, "new": 0.5},
-        allocation_scheme="independent",
-    )
-
-    def analyze(country):
-        """Analyze one country's test and save the run in the store."""
-        experiment, reader = from_frame(
-            accounts[country],
-            shape="summary",
-            unit="account",
-            group="arm",
-            experiment_id=experiment_ids[country],
-            design=design,
-            metrics=[MetricSpec(name="revenue", type="mean")],
-        )
-        return run(experiment, reader, results_store=store)
-
-    mo.show_code(position="above")
-    return (analyze,)
+    return archive_path, store
 
 
 @app.cell
@@ -280,7 +298,7 @@ def _(COUNTRIES, ExperimentArchive, analyze, archive_path, mo, store):
     archive_with_five = ExperimentArchive.open(archive_path)
     own_results = {}
     for country in first_five:
-        result = analyze(country)
+        result = analyze(country, store)
         archive_with_five.add_run(store, result.run)
         own_results[country] = result.readout()[0]
     archive_with_five.save()
@@ -373,36 +391,30 @@ def _(mo):
 
 
 @app.cell
-def _(
-    ExperimentArchive,
-    analyze,
-    archive_path,
-    experiment_ids,
-    json,
-    mo,
-    pl,
-    records_before,
-    store,
-):
-    brazil = analyze("Brazil")
+def _(ExperimentArchive, analyze, archive_path, json, mo, own_results, store):
+    brazil = analyze("Brazil", store)
     archive_with_all = ExperimentArchive.open(archive_path)
     archive_with_all.add_run(store, brazil.run)
     archive_with_all.save()
-    brazil_own = brazil.readout()[0]
-
-    # Brazil in the archive before (Step 4) and after this step.
-    brazil_before = next(r for r in records_before if r.member.setting == "Brazil")
+    own_estimates = own_results | {"Brazil": brazil.readout()[0]}
     archive_file = json.loads(archive_path.read_text())
+    mo.show_code(position="above")
+    return archive_file, archive_with_all, own_estimates
+
+
+@app.cell(hide_code=True)
+def _(archive_file, experiment_ids, pl, records_before):
+    # Brazil in the archive in Step 4 and after Step 5.
+    brazil_before = next(r for r in records_before if r.member.setting == "Brazil")
     brazil_after = archive_file["experiments"][experiment_ids["Brazil"]]["run"]
-    brazil_change = pl.DataFrame(
+    pl.DataFrame(
         {
             "Brazil": ["in Step 4", "now"],
             "status": [f"{brazil_before.status} ({brazil_before.reason.code})", "run added"],
             "run ID": [None, brazil_after["run_id"]],
         }
     )
-    mo.show_code(brazil_change, position="above")
-    return archive_file, archive_with_all, brazil_own
+    return
 
 
 @app.cell
@@ -436,11 +448,10 @@ def _(combined, mo):
 
 
 @app.cell(hide_code=True)
-def _(COUNTRIES, brazil_own, combined, ct, experiment_ids, own_results, pl, true_effect):
+def _(COUNTRIES, combined, ct, experiment_ids, own_estimates, pl, true_effect):
     def usd(value):
         return f"{'-' if value < 0 else '+'}${abs(value):.2f}"
 
-    own_estimates = own_results | {"Brazil": brazil_own}
     omission = {s.experiment_id: s.omission_point for s in combined.studies}
     forest_rows = [
         {
