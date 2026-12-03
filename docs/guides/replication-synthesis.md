@@ -312,7 +312,9 @@ If the archive refuses a request:
 - `portfolio.joint.replay_mismatch` from `add_run`: the paired capture belongs to
   another run; pass this run's capture.
 - `portfolio.archive.replication_set_mismatch`: the set was edited or built
-  elsewhere; build it again with `replication_set`.
+  elsewhere, or another experiment was registered after it was built; build it
+  again with `replication_set` (list the experiments with `experiments=` and say
+  why the new one is left out in `inclusion_rule` if it should not count).
 - `portfolio.archive.unsupported_schema`: a file from a newer version needs a
   newer Increment; restore a damaged file from version control.
 - `store.run.not_found` from `add_run`: the run may not have been saved. Rerun
