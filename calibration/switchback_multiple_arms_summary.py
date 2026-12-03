@@ -18,12 +18,11 @@ from pathlib import Path
 from typing import Any
 
 from calibration.switchback_multiple_arms import (
+    _EXPECTED_SETS,
     ANCHOR_UNITS,
-    CARRYOVERS,
     CONFIDENCE,
     CYCLES,
     LEVEL_KEYS,
-    RHOS,
     UNITS,
     clopper_pearson,
     level_for,
@@ -92,11 +91,6 @@ def _identity(cell: str) -> tuple[str, float, float]:
     return kind, float(rho[3:]), float(carryover[5:])
 
 
-_EXPECTED = {("null", rho, 0.0) for rho in RHOS} | {
-    ("alternative", rho, carryover) for rho in RHOS for carryover in CARRYOVERS
-}
-
-
 def design_cells(records: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     """Per design cell and level key: [pass, largest rule lower bound].
 
@@ -112,7 +106,7 @@ def design_cells(records: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     cells = []
     for (schedule, units, cycles, grain, alternative), members in grouped.items():
         found = {_identity(record["cell"]) for record in members}
-        if found != _EXPECTED or len(found) != len(members):
+        if found != _EXPECTED_SETS or len(found) != len(members):
             raise ValueError(
                 "a design cell needs one null and one alternative record per rho and carryover"
             )
@@ -203,7 +197,8 @@ def error_table(
 class Admission:
     """Admission outcome over the grid.
 
-    ``frontier`` maps each group to its minimal admitted (units, cycles) cells.
+    ``frontier`` maps each group with an admitted cell to its minimal admitted
+    (units, cycles) cells.
     ``not_closed`` lists (group, (units, cycles), bound) for passing cells that are not
     admitted. ``admitted`` and ``failed`` count grid rows.
     """
@@ -246,13 +241,15 @@ def admission(cells: Sequence[Mapping[str, Any]]) -> Admission:
                 admitted_count += 1
             else:
                 not_closed.append((group, (units, cycles), bound))
-        frontier[group] = sorted(
+        minimal = sorted(
             size
             for size in admitted
             if not any(
                 other != size and other[0] <= size[0] and other[1] <= size[1] for other in admitted
             )
         )
+        if minimal:
+            frontier[group] = minimal
     return Admission(frontier, not_closed, admitted_count, failed_count)
 
 
@@ -296,7 +293,7 @@ def admission_markdown(result: Admission, anchors: Mapping[Group, bool]) -> str:
         lines.append(f"| {schedule} | {grain} | {alternative} | {key} | {shown} | {unbounded} |")
     lines += [
         "",
-        f"## Passing but not upward-closed ({len(result.not_closed)} cells, not admitted)",
+        f"## Passing but not upward-closed ({len(result.not_closed)} rows, not admitted)",
         "",
         "| Schedule | Grain | Alternative | Level key | Units | Cycles | Max rule CI99 lower |",
         "|---|---|---|---|---:|---:|---:|",

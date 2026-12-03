@@ -225,7 +225,7 @@ Each group is (schedule, grain, alternative, level key). The frontier is the set
 | K3_A1_B1_C1 | shared_block | less | 0.10/4 | (4, 28) | yes, units ≤ 40 |
 | K3_A1_B1_C1 | shared_block | less | 0.10/6 | (4, 28) | yes, units ≤ 40 |
 
-## Passing but not upward-closed (166 cells, not admitted)
+## Passing but not upward-closed (166 rows, not admitted)
 
 | Schedule | Grain | Alternative | Level key | Units | Cycles | Max rule CI99 lower |
 |---|---|---|---|---:|---:|---:|

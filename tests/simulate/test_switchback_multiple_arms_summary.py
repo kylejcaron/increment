@@ -14,8 +14,10 @@ import pytest
 from calibration.switchback_multiple_arms import (
     CARRYOVERS,
     CONFIDENCE,
+    CYCLES,
     LEVEL_KEYS,
     RHOS,
+    UNITS,
     clopper_pearson,
     level_for,
     passes,
@@ -32,11 +34,17 @@ from calibration.switchback_multiple_arms_summary import (
 PROTOCOLS = Path(__file__).resolve().parents[2] / "calibration" / "protocols"
 SUMMARY = PROTOCOLS / "switchback_multiple_arms.summary.json"
 ADMISSION = PROTOCOLS / "switchback_multiple_arms.admission.md"
+PROTOCOL = PROTOCOLS / "switchback_multiple_arms.md"
 
 
 @pytest.fixture(scope="module")
 def summary():
     return json.loads(SUMMARY.read_text())
+
+
+@pytest.fixture(scope="module")
+def error_rows(summary):
+    return error_table(summary["records"], summary["design_cells"])
 
 
 def test_design_cell_verdicts_recompute_from_counts(summary):
@@ -91,7 +99,7 @@ ERROR_ROWS = [
     ERROR_ROWS,
 )
 def test_error_table_rows_match_the_protocol(
-    summary,
+    error_rows,
     key,
     familywise,
     type_one,
@@ -104,9 +112,7 @@ def test_error_table_rows_match_the_protocol(
     grid,
     anchor,
 ):
-    row = next(
-        r for r in error_table(summary["records"], summary["design_cells"]) if r["level"] == key
-    )
+    row = next(r for r in error_rows if r["level"] == key)
     assert row["null_grid_max_familywise"] == pytest.approx(familywise, abs=ROUNDING)
     assert row["null_grid_max_type_one"] == pytest.approx(type_one, abs=ROUNDING)
     assert row["null_grid_max_type_one_ci99_lo"] == pytest.approx(type_one_lo, abs=ROUNDING)
@@ -117,6 +123,25 @@ def test_error_table_rows_match_the_protocol(
     assert row["partial_null_anchor_max"] == pytest.approx(anchor_partial, abs=ROUNDING)
     assert row["grid_cells_passing"] == grid
     assert row["anchor_cells_passing"] == anchor
+
+
+def test_grid_pass_counts_match_the_protocol(summary):
+    passed: dict[tuple[str, str, str], list[int]] = {}
+    for cell in summary["design_cells"]:
+        if cell["units"] in UNITS and cell["cycles"] in CYCLES:
+            group = (cell["schedule"], cell["grain"], cell["alternative"])
+            row = passed.setdefault(group, [0] * len(LEVEL_KEYS))
+            for j, key in enumerate(LEVEL_KEYS):
+                row[j] += cell["levels"][key][0]
+    section = PROTOCOL.read_text().split("Grid pass counts")[1].split("Anchor verdicts")[0]
+    rows = [
+        [cell.strip() for cell in line.strip().strip("|").split("|")]
+        for line in section.splitlines()
+        if line.startswith("| K")
+    ]
+    assert len(rows) == 18
+    for schedule, grain, alternative, *counts in rows:
+        assert [int(count) for count in counts] == passed[(schedule, grain, alternative)]
 
 
 def _block(k, reps):
@@ -246,6 +271,20 @@ def test_admission_counts_match_the_protocol(summary):
     assert result.failed == 89
     assert len(result.not_closed) == 166
     assert result.admitted + len(result.not_closed) + result.failed == 1944
+
+
+def test_group_without_admitted_cell_has_no_frontier_row(summary):
+    group = ("K4_A2_B1_C1", "unit_cycle", "less", "0.01/2")
+    assert group in admission(summary["design_cells"]).frontier
+    cells = []
+    for cell in summary["design_cells"]:
+        if (cell["schedule"], cell["grain"], cell["alternative"]) == group[:3]:
+            levels = {**cell["levels"], group[3]: [False, *cell["levels"][group[3]][1:]]}
+            cell = {**cell, "levels": levels}
+        cells.append(cell)
+    result = admission(cells)
+    assert group not in result.frontier
+    assert len(result.frontier) == 215
 
 
 EXPECTED_UNBOUNDED = [
