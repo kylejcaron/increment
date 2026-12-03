@@ -1,3 +1,4 @@
+import math
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from zoneinfo import ZoneInfo
@@ -10,7 +11,7 @@ import pytest
 
 from increment._frame_switchback_calendar import EventHorizon, combine_step_events, place_events
 from increment._metric_specs import MetricSpec
-from increment.errors import InvalidRequestError
+from increment.errors import CapabilityError, InvalidRequestError
 from increment.semantics.assignment import (
     IndependentBernoulliOrder,
     SwitchbackAssignment,
@@ -268,6 +269,84 @@ def test_integer_step_total_outside_64_bits_refuses():
         "source.frame.switchback.numeric",
         "aggregated_outcome_overflow",
     )
+
+
+def test_narrow_integer_total_is_not_wrapped_at_its_width():
+    native = pl.DataFrame(_events("orders", [10**9] * 3), schema_overrides={"orders": pl.Int32})
+    combined = combine_step_events(
+        nw.from_native(native, eager_only=True),
+        specs=[MetricSpec(name="orders")],
+        keys=KEYS,
+        group=None,
+    )
+    assert combined.frame["orders"].to_list() == [3 * 10**9]
+
+
+def test_events_in_one_step_with_different_group_labels_refuse():
+    native = pl.DataFrame({**_events("orders", [1, 1]), "arm": ["control", "treatment"]})
+    with pytest.raises(InvalidRequestError) as raised:
+        combine_step_events(
+            nw.from_native(native, eager_only=True),
+            specs=[MetricSpec(name="orders")],
+            keys=KEYS,
+            group="arm",
+        )
+    assert (raised.value.code, raised.value.context["reason"]) == (
+        "source.frame.switchback.schedule",
+        "observation_arm_mismatch",
+    )
+
+
+def test_events_in_one_step_with_one_group_label_keep_it():
+    native = pl.DataFrame({**_events("orders", [1, 1]), "arm": ["control", "control"]})
+    combined = combine_step_events(
+        nw.from_native(native, eager_only=True),
+        specs=[MetricSpec(name="orders")],
+        keys=KEYS,
+        group="arm",
+    )
+    assert combined.frame["arm"].to_list() == ["control"]
+
+
+def test_non_finite_float_event_refuses():
+    with pytest.raises(InvalidRequestError) as raised:
+        _combine(_events("revenue", [1.0, float("nan")]), [MetricSpec(name="revenue")])
+    assert (raised.value.code, raised.value.context["reason"]) == (
+        "source.frame.switchback.numeric",
+        "nonfinite_numeric",
+    )
+
+
+def test_quantile_metric_refuses_as_unsupported_in_switchback_frames():
+    spec = MetricSpec(name="median", type="quantile", value_column="revenue", quantile=0.5)
+    with pytest.raises(CapabilityError) as raised:
+        _combine(_events("revenue", [1.0, 2.0]), [spec])
+    assert (raised.value.code, raised.value.context["reason"]) == (
+        "source.frame.switchback.metric",
+        "unsupported_type",
+    )
+
+
+def test_pandas_float_events_sum_to_the_correctly_rounded_total():
+    values = [0.1, 0.2, 0.3]
+    combined = combine_step_events(
+        nw.from_native(pd.DataFrame(_events("revenue", values)), eager_only=True),
+        specs=[MetricSpec(name="revenue")],
+        keys=KEYS,
+        group=None,
+    )
+    assert combined.frame["revenue"].to_list() == [math.fsum(values)]
+
+
+def test_pandas_object_decimal_events_sum_exactly():
+    native = pd.DataFrame(_events("refund", pd.Series([Decimal("0.1")] * 3, dtype=object)))
+    combined = combine_step_events(
+        nw.from_native(native, eager_only=True),
+        specs=[MetricSpec(name="refund")],
+        keys=KEYS,
+        group=None,
+    )
+    assert combined.frame["refund"].to_list() == [Decimal("0.3")]
 
 
 @pytest.mark.benchmark

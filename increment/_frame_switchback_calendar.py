@@ -193,6 +193,16 @@ def _is_backend(dtype: Any) -> bool:
     return isinstance(dtype, nw.Boolean) or bool(dtype.is_integer())
 
 
+_NARROW_INTEGERS = (nw.Int8, nw.Int16, nw.Int32, nw.UInt8, nw.UInt16, nw.UInt32)
+
+
+def _widened(column: nw.Expr, dtype: Any) -> nw.Expr:
+    """Widen sub-64-bit integers, which the backend would otherwise sum at their own width."""
+    if isinstance(dtype, _NARROW_INTEGERS):
+        return column.cast(nw.Int64)
+    return column
+
+
 def _is_finite(value: object) -> bool:
     if isinstance(value, Decimal):
         return value.is_finite()
@@ -392,7 +402,7 @@ def combine_step_events(
         aggs.append(nw.col(column).null_count().alias(f"__nulls_{index}"))
         if column in sum_metric:
             aggs += [
-                nw.col(column).sum().alias(f"__sum_{index}"),
+                _widened(nw.col(column), frame.schema[column]).sum().alias(f"__sum_{index}"),
                 nw.col(column).min().alias(f"__min_{index}"),
                 nw.col(column).max().alias(f"__max_{index}"),
             ]
