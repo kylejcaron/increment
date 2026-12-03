@@ -881,13 +881,23 @@ class SequentialSnapshot(_State):
 
 def resolve_capture_parent(previous, live):
     """The parent a capture continues. Without an explicit parent it is the live
-    snapshot. An explicit parent that differs from a live snapshot carrying a
-    freeze must continue that freeze; an older or disconnected parent would drop
-    it, so it is refused. Restoring a genuine checkpoint keeps working."""
+    snapshot. While the live snapshot holds a freeze, an explicit parent must
+    continue that live snapshot: a parent captured before the freeze, or one that
+    rewinds the live prefix, would drop the committed stop, so it is refused and
+    the live snapshot is kept. Omitting previous= continues the live snapshot."""
     if previous is None:
         return live
     if live is not None and previous is not live and live.frozen:
-        previous.verify_parent(live)
+        try:
+            previous.verify_parent(live)
+        except CodedError as error:
+            if error.code != "sequential.continuation.rewrite":
+                raise
+            sequential_refuse(
+                "continuation.rewrite",
+                "the explicit previous= does not continue this reader's frozen checkpoint; "
+                "omit previous= to continue it, or pass sequential_snapshot(experiment, reader)",
+            )
     return previous
 
 
