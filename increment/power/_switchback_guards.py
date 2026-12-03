@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping
-from typing import NoReturn
+from typing import Literal, NoReturn
 
 from pydantic import BaseModel
 
@@ -129,3 +129,23 @@ def _search_sign(procedure: ContrastDecisionProcedure) -> int:
     ):
         return -1
     return 1
+
+
+RelativeReason = Literal["not_requested", "unrepresentable"]
+
+
+def relative_mde[Reason: str](
+    mean_control: float | None, delta: float | None, reason: Reason | None
+) -> tuple[float | None, Reason | RelativeReason | None]:
+    """The effect in percent of the control level; null with `reason` when delta is null.
+
+    Shared by the replicate and window planners. `mean_control` is the pilot control level.
+    """
+    if mean_control is None:
+        return None, "not_requested"
+    if delta is None:
+        return None, reason
+    value = delta / mean_control
+    if not math.isfinite(value):
+        return None, "unrepresentable"
+    return value, None

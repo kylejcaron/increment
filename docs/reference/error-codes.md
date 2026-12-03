@@ -8802,6 +8802,22 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Registering modules:** `increment.estimation.contrast_results`
 
+<span id="estimation.contrast.percent_lift_state"></span>
+
+### `estimation.contrast.percent_lift_state`
+
+**Cause and message:**
+
+<p>percent-lift fields of {metric} do not describe its additive contrast</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `metric`, `relative_unavailable_reason`
+
+**Registering modules:** `increment.estimation.contrast_results`
+
 <span id="estimation.contrast.procedure_alpha"></span>
 
 ### `estimation.contrast.procedure_alpha`

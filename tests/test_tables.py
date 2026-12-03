@@ -3156,9 +3156,12 @@ def test_estimates_to_readout_adapts_switchback_contrast_results(
     )
     rows = adapter(ContrastResults([result]))
     assert rows[0]["metric"] == "revenue"
-    assert rows[0]["lift"] == 1.0
-    assert rows[0]["lower"] == 0.5
-    assert rows[0]["higher"] == 1.5
+    assert rows[0]["lift"] is None
+    assert rows[0]["lower"] is None and rows[0]["higher"] is None
+    assert rows[0]["relative_unavailable_reason"] == "not_recorded"
+    assert rows[0]["abs_diff"] == 1.0
+    assert rows[0]["abs_lb"] == 0.5
+    assert rows[0]["abs_ub"] == 1.5
     assert rows[0]["randomization_law"] == randomization_law
     assert rows[0]["independence_grain"] == independence_grain
     assert rows[0]["carryover_order"] == carryover_order
@@ -3851,7 +3854,120 @@ def test_readout_table_retains_typed_contrast_interval_alpha():
 
     html = readout_table(ContrastResults([result])).gt().as_raw_html()
 
-    assert "all intervals 100% (α=1e-17)" in html
+    assert "additive intervals 100% (α=1e-17)" in html
+
+
+def test_readout_table_shows_confidence_set_for_a_real_unavailable_reason():
+    pytest.importorskip("coeftable")
+    from increment.estimation.contrast_results import ContrastResult, ContrastResults
+
+    result = ContrastResult(
+        metric="revenue",
+        control_group="control",
+        treatment_group="treatment",
+        estimand="retained_window_total_difference",
+        aggregation="sum",
+        probability_ct=0.5,
+        randomization_law="independent_bernoulli_order",
+        independence_grain="unit_cycle",
+        carryover_order=0,
+        observation_steps=3,
+        retained_steps=3,
+        estimate=Estimate(value=0.1, lb=0.0, ub=0.2, level=1.0, alpha=1e-17),
+        alternative="two-sided",
+        null_abs=0.0,
+        alpha=1e-17,
+        n_units=2,
+        n_cycles=2,
+        standard_error=0.25,
+        dof=1.0,
+        reference_spec=UnitCycleTApproximation(),
+        relative_unavailable_reason="unsupported_construction",
+        relative_error_code="estimation.contrast.percent_lift_unavailable",
+        relative_error_context={
+            "reason": "unsupported_construction",
+            "metric": "revenue",
+            "construction": "forecast_adjusted",
+        },
+    )
+
+    html = readout_table(ContrastResults([result])).gt().as_raw_html()
+
+    assert "Confidence set" in html
+
+
+def test_percent_lift_without_a_set_names_the_unavailable_reason():
+    from increment.tables import _format_confidence_set
+
+    text = _format_confidence_set(
+        None,
+        relative=None,
+        binomial=None,
+        unavailable="zero_variance",
+        scale="relative",
+        lift=2.0,
+    )
+    assert text == "unavailable: zero_variance"
+
+
+def _one_sided_additive_estimate():
+    from increment.estimation.results import Estimate
+
+    return Estimate(value=2.0, lb=0.3, ub=None, open_side="upper", alpha=0.1, level=0.9)
+
+
+def test_one_sided_switchback_additive_interval_renders_one_sided_beside_percent_lift():
+    pytest.importorskip("coeftable")
+    from increment.estimation.contrast_results import ContrastResults
+    from tests.percent_lift_rows import bounded_row
+
+    result = bounded_row("greater").model_copy(update={"estimate": _one_sided_additive_estimate()})
+
+    html = readout_table(ContrastResults([result])).gt().as_raw_html()
+
+    assert "90% one-sided" in html
+
+
+def test_one_sided_switchback_without_percent_lift_labels_the_additive_interval():
+    pytest.importorskip("coeftable")
+    from increment.estimation.contrast_results import ContrastResult, ContrastResults
+    from increment.semantics.unit_cycle import UnitCycleTApproximation
+
+    result = ContrastResult(
+        metric="revenue",
+        control_group="control",
+        treatment_group="treatment",
+        estimand="retained_window_total_difference",
+        aggregation="sum",
+        probability_ct=0.5,
+        randomization_law="independent_bernoulli_order",
+        independence_grain="unit_cycle",
+        carryover_order=0,
+        observation_steps=3,
+        retained_steps=3,
+        estimate=_one_sided_additive_estimate(),
+        alternative="greater",
+        null_abs=0.0,
+        alpha=0.1,
+        n_units=2,
+        n_cycles=2,
+        standard_error=0.25,
+        dof=1.0,
+        reference_spec=UnitCycleTApproximation(),
+        relative_unavailable_reason="unsupported_construction",
+        relative_error_code="estimation.contrast.percent_lift_unavailable",
+        relative_error_context={
+            "reason": "unsupported_construction",
+            "metric": "revenue",
+            "construction": "forecast_adjusted",
+        },
+    )
+
+    html = readout_table(ContrastResults([result])).gt().as_raw_html()
+
+    assert "90% one-sided" in html
+    assert "lift interval" not in html
+    assert "additive intervals" in html
 
 
 def test_readout_table_retains_typed_daily_value_interval_alpha():
@@ -4254,3 +4370,80 @@ def test_restored_collection_keeps_recorded_query_failure_in_table_and_csv():
     assert json.loads(exported["posterior_queries"]) == [query]
     assert pd.isna(exported["posterior_query_0_value"])
     assert json.loads(exported["posterior_query_0_context"]) == query["context"]
+
+
+class TestSwitchbackPercentLiftReadout:
+    """Switchback rows show percent lift beside the additive effect."""
+
+    def test_readout_row_uses_the_parallel_lift_columns(self):
+        from increment.tables import contrast_results_to_readout
+        from tests.percent_lift_rows import bounded_row
+
+        result = bounded_row()
+        row = contrast_results_to_readout([result])[0]
+        assert (row["lift"], row["value_scale"], row["decision_scale"]) == (
+            2 / 11,
+            "relative",
+            "absolute",
+        )
+        assert result.estimate is not None
+        assert (row["abs_diff"], row["abs_lb"], row["abs_ub"]) == (
+            2.0,
+            result.estimate.lb,
+            result.estimate.ub,
+        )
+        assert row["lower"] == pytest.approx(-0.0498461187, rel=1e-8)
+        assert row["higher"] == pytest.approx(0.3792842, rel=1e-6)
+
+    def test_point_only_row_keeps_the_percent_point_without_bounds(self):
+        from increment.tables import contrast_results_to_readout
+        from tests.percent_lift_rows import point_only_row
+
+        row = contrast_results_to_readout([point_only_row()])[0]
+        assert row["lift"] == 2.0
+        assert row["lower"] is None and row["higher"] is None
+        assert row["abs_diff"] == 2.0
+
+    def test_ratio_row_has_no_percent_point_and_keeps_the_additive_effect(self):
+        from increment.tables import contrast_results_to_readout
+        from tests.percent_lift_rows import ratio_row
+
+        result = ratio_row()
+        row = contrast_results_to_readout([result])[0]
+        assert row["lift"] is None
+        assert result.estimate is not None
+        assert row["abs_diff"] == result.estimate.value
+
+    def test_readout_table_renders_percent_and_additive_columns(self):
+        from increment.tables import contrast_results_to_readout, readout_table
+        from tests.percent_lift_rows import bounded_row
+
+        html = readout_table(contrast_results_to_readout([bounded_row()])).gt().as_raw_html()
+        assert "18.2%" in html
+        assert "Additive effect" in html
+
+    def test_one_sided_coverage_comes_from_the_displayed_interval(self):
+        from increment.tables import _retained_coverage_alpha
+        from tests.percent_lift_rows import bounded_row, point_only_row
+
+        weak = point_only_row("greater")
+        assert _retained_coverage_alpha(bounded_row("greater")) == 0.1
+        assert weak.estimate is not None
+        assert _retained_coverage_alpha(weak) == weak.estimate.alpha
+
+    def test_switchback_rows_carry_the_additive_interval_kind_and_decision_flag(self):
+        from increment.tables import contrast_results_to_readout
+        from tests.percent_lift_rows import bounded_row, point_only_row, ratio_row
+
+        bounded = contrast_results_to_readout([bounded_row()])[0]
+        assert bounded["abs_reference_kind"] == "t"
+        assert bounded["decision_available"] is True
+
+        ratio = contrast_results_to_readout([ratio_row()])[0]
+        assert ratio["abs_reference_kind"] == "t"
+        assert ratio["decision_available"] is False
+
+        weak = point_only_row("greater")
+        assert weak.estimate is not None
+        row = contrast_results_to_readout([weak])[0]
+        assert row["abs_open_side"] == weak.estimate.open_side

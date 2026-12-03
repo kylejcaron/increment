@@ -8,9 +8,9 @@ from types import MappingProxyType
 import numpy as np
 import pytest
 from scipy.integrate import quad
-from scipy.stats import chi, norm, t
+from scipy.stats import chi, nct, norm, t
 
-from increment.errors import InvalidRequestError
+from increment.errors import CodedError, InvalidRequestError
 from increment.estimation.decision_types import ContrastDecisionProcedure
 from increment.power import (
     SwitchbackBaseline,
@@ -394,6 +394,15 @@ def test_metadata_refusal_and_no_companion_mde():
     assert row.standard_error_unavailable_reason == "metadata_mismatch"
     assert row.mde_unavailable_reason == "not_requested"
     assert row.model_dump(mode="json")["power"] is None
+
+
+def test_metadata_mismatch_withholds_relative_bounds_probability():
+    row = achieved(
+        6, 1.0, baseline(mean_control=10.0, sd_control=20.0), procedure(metric="different")
+    )
+    assert row.power_unavailable_reason == "metadata_mismatch"
+    assert row.relative_bounds_probability is None
+    assert row.relative_bounds_probability_unavailable_reason == "metadata_mismatch"
 
 
 def test_conversion_bounds_do_not_authorize_additive_shift_variance():
@@ -950,3 +959,72 @@ def test_single_shared_block_now_refuses_at_construction_not_only_at_planning():
     assert error.value.code == "source.frame.switchback.schedule"
     assert error.value.context["reason"] == "shared_schedule_missing_cycle_order"
     assert error.value.context["n_blocks"] == 1
+
+
+def test_relative_mde_is_the_absolute_mde_over_the_control_level():
+    row = mde(12, baseline(mean_control=40.0, sd_control=12.0), procedure(), target_power=0.8)
+    assert row.mde_abs is not None
+    assert row.mde_relative * 40.0 == pytest.approx(row.mde_abs, rel=1e-15)
+
+
+def test_relative_bounds_probability_is_the_noncentral_upper_tail():
+    row = achieved(6, 1.0, baseline(mean_control=10.0, sd_control=20.0), procedure())
+    expected = nct.sf(t.isf(0.025, 5), 5, math.sqrt(6) * 10.0 / 20.0)
+    assert row.relative_bounds_probability == pytest.approx(expected, rel=1e-9)
+    assert row.relative_bounds_probability_unavailable_reason is None
+
+
+def test_shared_schedule_relative_bounds_probability_is_scaled_by_admission():
+    b = _shared_baseline(0.5, mean_control=100.0, sd_control=60.0)
+    row = achieved(10, 1.0, b, procedure())
+    expected = (1 - 2 * 0.5**10) * nct.sf(t.isf(0.025, 9), 9, math.sqrt(10) * 100.0 / 60.0)
+    assert row.relative_bounds_probability == pytest.approx(expected, rel=1e-9)
+
+
+def test_zero_control_spread_gives_zero_relative_bounds_probability():
+    row = achieved(6, 1.0, baseline(mean_control=10.0, sd_control=0.0), procedure())
+    assert row.relative_bounds_probability == 0.0
+
+
+def test_degenerate_additive_variance_withholds_relative_bounds():
+    b = baseline(sd_a=0.0, sd_g=0.0, rho=0.0, mean_control=10.0, sd_control=20.0)
+    row = achieved(6, 0.0, b, procedure())
+    assert row.power_unavailable_reason == "degenerate_zero_variance"
+    assert row.relative_bounds_probability is None
+    assert row.relative_bounds_probability_unavailable_reason == "degenerate_zero_variance"
+
+
+def test_one_sided_relative_bounds_probability_uses_the_full_alpha_tail():
+    row = achieved(
+        6, 1.0, baseline(mean_control=10.0, sd_control=20.0), procedure(alternative="greater")
+    )
+    expected = nct.sf(t.isf(0.05, 5), 5, math.sqrt(6) * 10.0 / 20.0)
+    assert row.relative_bounds_probability == pytest.approx(expected, rel=1e-9)
+
+
+def test_relative_fields_are_not_requested_without_control_inputs():
+    row = achieved(6, 1.0, baseline(), procedure())
+    assert row.relative_bounds_probability is None
+    assert row.relative_bounds_probability_unavailable_reason == "not_requested"
+    sized = mde(12, baseline(), procedure(), target_power=0.8)
+    assert sized.mde_relative is None
+    assert sized.mde_relative_unavailable_reason == "not_requested"
+    assert "mean_control" not in baseline().model_dump(mode="json")
+
+
+@pytest.mark.parametrize(
+    ("changes", "field"),
+    [
+        ({"mean_control": 0.0, "sd_control": 1.0}, "mean_control"),
+        ({"mean_control": -1.0, "sd_control": 1.0}, "mean_control"),
+        ({"mean_control": math.inf, "sd_control": 1.0}, "mean_control"),
+        ({"mean_control": 10.0, "sd_control": -1.0}, "sd_control"),
+        ({"mean_control": 10.0, "sd_control": math.inf}, "sd_control"),
+        ({"sd_control": 1.0}, "sd_control"),
+    ],
+)
+def test_control_inputs_must_be_finite_and_consistent(changes, field):
+    with pytest.raises(CodedError) as error:
+        baseline(**changes)
+    assert error.value.code == "power.switchback.baseline"
+    assert error.value.context["field"] == field

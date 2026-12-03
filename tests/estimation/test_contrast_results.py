@@ -1,10 +1,15 @@
+import copy
+import json
+import pickle
 from typing import Any, cast
 
 import pytest
 
 from increment.decision import ContrastDecisionProcedure
+from increment.errors import CodedError
 from increment.estimation.contrast import ContrastStats, estimate_contrast
 from increment.estimation.contrast_results import ContrastResult, ContrastResults
+from increment.estimation.results import Estimate, JointContrastReference, relative_confidence_set
 from increment.semantics.unit_cycle import UnitCycleTApproximation
 
 
@@ -197,6 +202,11 @@ def test_to_frame_supports_declared_backends(backend):
         "decision_scope_complete",
         "decision_scope_reason_code",
         "decision_scope_reason_context",
+        "lift",
+        "lift_lb",
+        "lift_ub",
+        "mean_control",
+        "relative_unavailable_reason",
         "coherence",
         "effective_modes",
         "provider_owned",
@@ -239,13 +249,18 @@ def test_empty_to_frame_retains_typed_schema(backend):
     frame = cast(Any, ContrastResults().to_frame(backend=backend))
     columns = list(frame.columns) if backend != "pyarrow" else frame.column_names
     assert columns[0] == "metric"
-    assert columns[-7:] == [
+    assert columns[-12:] == [
         "analysis_population",
         "source_snapshot_id",
         "metric_type",
         "decision_scope_complete",
         "decision_scope_reason_code",
         "decision_scope_reason_context",
+        "lift",
+        "lift_lb",
+        "lift_ub",
+        "mean_control",
+        "relative_unavailable_reason",
         "view_partial",
     ]
     assert len(frame) == 0
@@ -487,3 +502,360 @@ def test_order_count_sum_is_required_at_every_public_entry(shared, model, entry,
     }
     with pytest.raises(TypeError):
         cast("dict[str, object]", raised.value.context)[field] = 0
+
+
+def _unit_t_row(*, estimate_value, dof, **fields):
+    """A valid unit-cycle t row; percent-lift fields arrive through ``fields``."""
+    base: dict[str, Any] = {
+        "method": "switchback_unit_t_approximation",
+        "reference_spec": UnitCycleTApproximation(),
+        "reference": "unit_t_approximation",
+        "metric": "orders",
+        "control_group": "control",
+        "treatment_group": "treatment",
+        "estimand": "retained_window_total_difference",
+        "aggregation": "sum",
+        "probability_ct": 0.6,
+        "randomization_law": "independent_bernoulli_order",
+        "independence_grain": "unit_cycle",
+        "carryover_order": 0,
+        "observation_steps": 3,
+        "retained_steps": 3,
+        "estimate": Estimate(value=estimate_value, lb=0.5, ub=3.5, level=0.95),
+        "standard_error": 0.25,
+        "alternative": "two-sided",
+        "null_abs": 0.0,
+        "alpha": 0.05,
+        "n_units": 3,
+        "n_cycles": 6,
+        "ct_cycles": 4,
+        "tc_cycles": 2,
+        "dof": dof,
+    }
+    return ContrastResult(**(base | fields))
+
+
+def _bounded_row(**changes):
+    # D̄ = 2, C̄ = 11, var_a = var_c = 1/3, cov = 1/6, df = 2 (spec, replicate-law interval)
+    reference = JointContrastReference(
+        a=2.0, c=11.0, var_a=1 / 3, var_c=1 / 3, cov_ac=1 / 6, kind="t", df=2.0
+    )
+    relative = relative_confidence_set(reference, alpha=0.05)
+    fields = {
+        "lift": relative.estimate(),
+        "mean_control": 11.0,
+        "relative_confidence_set": relative,
+    }
+    return _unit_t_row(estimate_value=2.0, dof=2.0, **(fields | changes))
+
+
+def test_bounded_percent_lift_row_round_trips_json_pickle_and_deepcopy():
+    row = _bounded_row()
+    for restored in (
+        ContrastResult.model_validate_json(row.model_dump_json()),
+        pickle.loads(pickle.dumps(row)),
+        copy.deepcopy(row),
+    ):
+        assert restored == row
+        assert restored.lift == row.lift
+
+
+def test_percent_point_must_be_the_additive_point_over_the_control_level():
+    with pytest.raises(CodedError) as caught:
+        _bounded_row(mean_control=12.0)
+    assert caught.value.code == "estimation.contrast.percent_lift_state"
+
+
+@pytest.mark.parametrize(
+    ("reason", "mean_control", "lift", "context"),
+    [
+        (
+            "zero_variance",
+            11.0,
+            Estimate(value=2.0 / 11.0),
+            {"reason": "zero_variance", "metric": "orders", "arm": "control"},
+        ),
+        (
+            "zero_denominator",
+            0.0,
+            None,
+            {"reason": "zero_denominator", "metric": "orders", "arm": "control"},
+        ),
+        (
+            "nonpositive_arm_mean",
+            -11.0,
+            None,
+            {"reason": "nonpositive_arm_mean", "metric": "orders", "arm": "control"},
+        ),
+        (
+            "unsupported_construction",
+            None,
+            None,
+            {
+                "reason": "unsupported_construction",
+                "metric": "orders",
+                "construction": "forecast_adjusted",
+            },
+        ),
+    ],
+)
+def test_unavailable_percent_lift_rows_carry_reason_code_and_context(
+    reason, mean_control, lift, context
+):
+    row = _unit_t_row(
+        estimate_value=2.0,
+        dof=2.0,
+        lift=lift,
+        mean_control=mean_control,
+        relative_unavailable_reason=reason,
+        relative_error_code="estimation.contrast.percent_lift_unavailable",
+        relative_error_context=context,
+    )
+    assert row.relative_unavailable_reason == reason
+    assert row.relative_confidence_set is None
+    assert row.lift == lift
+    # A bounded lift beside the same reason contradicts it and refuses.
+    bounded = Estimate(value=2.0, lb=0.1, ub=0.3, level=0.95, alpha=0.05)
+    with pytest.raises(CodedError) as caught:
+        _unit_t_row(
+            estimate_value=2.0,
+            dof=2.0,
+            lift=bounded,
+            mean_control=mean_control,
+            relative_unavailable_reason=reason,
+            relative_error_code="estimation.contrast.percent_lift_unavailable",
+            relative_error_context=context,
+        )
+    assert caught.value.code == "estimation.contrast.percent_lift_state"
+
+
+_UNAVAILABLE = "estimation.contrast.percent_lift_unavailable"
+
+
+def test_point_only_lift_must_equal_the_exact_point_over_control():
+    # 2/11 is the exact additive point over the control level; 0.5 is wrong.
+    context = {"reason": "zero_variance", "metric": "orders", "arm": "control"}
+    row = _unit_t_row(
+        estimate_value=2.0,
+        dof=2.0,
+        lift=Estimate(value=2.0 / 11.0),
+        mean_control=11.0,
+        relative_unavailable_reason="zero_variance",
+        relative_error_code=_UNAVAILABLE,
+        relative_error_context=context,
+    )
+    assert row.lift.value == 2.0 / 11.0
+    with pytest.raises(CodedError) as caught:
+        _unit_t_row(
+            estimate_value=2.0,
+            dof=2.0,
+            lift=Estimate(value=0.5),
+            mean_control=11.0,
+            relative_unavailable_reason="zero_variance",
+            relative_error_code=_UNAVAILABLE,
+            relative_error_context=context,
+        )
+    assert caught.value.code == "estimation.contrast.percent_lift_state"
+
+
+def test_zero_variance_point_refuses_bounds_even_when_the_point_is_exact():
+    with pytest.raises(CodedError) as caught:
+        _unit_t_row(
+            estimate_value=2.0,
+            dof=2.0,
+            lift=Estimate(value=2.0 / 11.0, lb=0.1, ub=0.3, level=0.95, alpha=0.05),
+            mean_control=11.0,
+            relative_unavailable_reason="zero_variance",
+            relative_error_code=_UNAVAILABLE,
+            relative_error_context={
+                "reason": "zero_variance",
+                "metric": "orders",
+                "arm": "control",
+            },
+        )
+    assert caught.value.code == "estimation.contrast.percent_lift_state"
+
+
+@pytest.mark.parametrize(
+    ("code", "context"),
+    [
+        (_UNAVAILABLE, None),
+        (None, {"reason": "not_recorded", "metric": "orders"}),
+    ],
+)
+def test_not_recorded_rows_carry_no_code_or_context(code, context):
+    with pytest.raises(CodedError) as caught:
+        _unit_t_row(
+            estimate_value=2.0,
+            dof=2.0,
+            relative_unavailable_reason="not_recorded",
+            relative_error_code=code,
+            relative_error_context=context,
+        )
+    assert caught.value.code == "estimation.contrast.percent_lift_state"
+
+
+def test_context_arm_must_name_the_control_group():
+    row = _unit_t_row(
+        estimate_value=2.0,
+        dof=2.0,
+        mean_control=11.0,
+        relative_unavailable_reason="zero_variance",
+        relative_error_code=_UNAVAILABLE,
+        relative_error_context={"reason": "zero_variance", "metric": "orders", "arm": "control"},
+    )
+    assert row.relative_error_context["arm"] == row.control_group
+    with pytest.raises(CodedError) as caught:
+        _unit_t_row(
+            estimate_value=2.0,
+            dof=2.0,
+            mean_control=11.0,
+            relative_unavailable_reason="zero_variance",
+            relative_error_code=_UNAVAILABLE,
+            relative_error_context={
+                "reason": "zero_variance",
+                "metric": "orders",
+                "arm": "treatment",
+            },
+        )
+    assert caught.value.code == "estimation.contrast.percent_lift_state"
+
+
+def test_unsupported_construction_must_name_a_percent_lift_construction():
+    context = {"reason": "unsupported_construction", "metric": "orders"}
+    row = _unit_t_row(
+        estimate_value=2.0,
+        dof=2.0,
+        relative_unavailable_reason="unsupported_construction",
+        relative_error_code=_UNAVAILABLE,
+        relative_error_context=context | {"construction": "forecast_adjusted"},
+    )
+    assert row.relative_unavailable_reason == "unsupported_construction"
+    with pytest.raises(CodedError) as caught:
+        _unit_t_row(
+            estimate_value=2.0,
+            dof=2.0,
+            relative_unavailable_reason="unsupported_construction",
+            relative_error_code=_UNAVAILABLE,
+            relative_error_context=context | {"construction": "cuped"},
+        )
+    assert caught.value.code == "estimation.contrast.percent_lift_state"
+
+
+def test_context_metric_must_be_the_row_metric():
+    with pytest.raises(CodedError) as caught:
+        _unit_t_row(
+            estimate_value=2.0,
+            dof=2.0,
+            mean_control=11.0,
+            relative_unavailable_reason="zero_variance",
+            relative_error_code=_UNAVAILABLE,
+            relative_error_context={
+                "reason": "zero_variance",
+                "metric": "revenue",
+                "arm": "control",
+            },
+        )
+    assert caught.value.code == "estimation.contrast.percent_lift_state"
+
+
+@pytest.mark.parametrize("mean_control", [0.0, -11.0])
+def test_relative_unrepresentable_needs_a_positive_control_level(mean_control):
+    context = {"reason": "relative_unrepresentable", "metric": "orders"}
+    row = _unit_t_row(
+        estimate_value=2.0,
+        dof=2.0,
+        mean_control=11.0,
+        relative_unavailable_reason="relative_unrepresentable",
+        relative_error_code=_UNAVAILABLE,
+        relative_error_context=context,
+    )
+    assert row.mean_control == 11.0
+    with pytest.raises(CodedError) as caught:
+        _unit_t_row(
+            estimate_value=2.0,
+            dof=2.0,
+            mean_control=mean_control,
+            relative_unavailable_reason="relative_unrepresentable",
+            relative_error_code=_UNAVAILABLE,
+            relative_error_context=context,
+        )
+    assert caught.value.code == "estimation.contrast.percent_lift_state"
+
+
+def test_unbounded_set_is_kept_without_a_reason():
+    # a = 2, c = 1, var_a = var_c = 1/3, cov = -1/6, df = 2.
+    # c² − q²·var_c = 1 − 18.513/3 < 0, so the central set is disconnected: θ ≤ −1.7233 or θ ≥ −0.2436.
+    reference = JointContrastReference(
+        a=2.0, c=1.0, var_a=1 / 3, var_c=1 / 3, cov_ac=-1 / 6, kind="t", df=2.0
+    )
+    relative = relative_confidence_set(reference, alpha=0.05)
+    row = _unit_t_row(
+        estimate_value=2.0,
+        dof=2.0,
+        lift=relative.estimate(),
+        mean_control=1.0,
+        relative_confidence_set=relative,
+    )
+    assert row.relative_unavailable_reason is None
+    assert relative.geometry == "disconnected"
+    assert (row.lift.value, row.lift.lb, row.lift.ub) == (2.0, None, None)
+    # A reason beside a kept set contradicts it.
+    with pytest.raises(CodedError) as caught:
+        _unit_t_row(
+            estimate_value=2.0,
+            dof=2.0,
+            lift=Estimate(value=2.0),
+            mean_control=1.0,
+            relative_confidence_set=relative,
+            relative_unavailable_reason="zero_variance",
+        )
+    assert caught.value.code == "estimation.contrast.percent_lift_state"
+
+
+def test_a_row_without_percent_lift_keys_reads_as_not_recorded():
+    payload = json.loads(_bounded_row().model_dump_json())
+    for key in (
+        "lift",
+        "mean_control",
+        "relative_confidence_set",
+        "relative_unavailable_reason",
+        "relative_error_code",
+        "relative_error_context",
+    ):
+        payload.pop(key, None)
+    row = ContrastResult.model_validate(payload)
+    assert (row.relative_unavailable_reason, row.lift, row.mean_control) == (
+        "not_recorded",
+        None,
+        None,
+    )
+    assert row.estimate is not None and row.estimate.value == 2.0
+    # Written back exactly as read.
+    assert json.loads(row.model_dump_json()) == payload
+
+
+def test_switchback_frame_appends_percent_lift_columns():
+    import narwhals as nw
+
+    from increment.estimation.contrast_results import CONTRAST_FRAME_COLUMNS
+    from tests.percent_lift_rows import bounded_row
+
+    percent = ("lift", "lift_lb", "lift_ub", "mean_control", "relative_unavailable_reason")
+    assert tuple(CONTRAST_FRAME_COLUMNS[-5:]) == percent
+    frame = nw.from_native(
+        ContrastResults([bounded_row()]).to_frame(backend="polars"), eager_only=True
+    )
+    assert list(frame.columns[: len(CONTRAST_FRAME_COLUMNS)]) == list(CONTRAST_FRAME_COLUMNS)
+    values = frame.to_dict(as_series=False)
+    assert values["lift"] == [2 / 11]
+    assert values["mean_control"] == [11.0]
+    assert values["estimate"] == [2.0]
+
+
+def test_point_only_percent_lift_repr_shows_the_point_without_bounds():
+    from tests.percent_lift_rows import point_only_row
+
+    text = repr(point_only_row())
+    assert "lift=2.0" in text
+    assert "(None, None)" not in text

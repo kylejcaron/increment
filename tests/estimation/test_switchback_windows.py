@@ -12,6 +12,7 @@ from increment.estimation.switchback_windows import (
     moments,
     series_moments,
     window_arm_spread,
+    window_control_moments,
     window_difference,
     window_forecast_adjusted,
     window_ratio,
@@ -311,3 +312,18 @@ def test_ratio_without_denominators_refuses_with_the_required_code():
     with pytest.raises(CodedError) as exc:
         window_ratio((series,), alpha=0.05)
     assert exc.value.code == "estimation.switchback.denominators_required"
+
+
+A6 = ((True, True, False, False, False, False), (10, 12, 7, 9, 8, 8))  # control mean 8, s0² = 2/3
+B6 = ((True, True, True, False, False, False), (5, 9, 7, 4, 6, 5))  # control mean 5, s0² = 1
+
+
+def test_window_control_moments_two_stores():
+    # w = 1/2: μ̂_C = 13/2; var_c = ¼(1/6 + 1/3) = 1/8; cov = −1/8; var_a = ¼(1 + 1/6 + 4/3 + 1/3) = 17/24
+    series = (series_moments(*A6), series_moments(*B6))
+    assert window_control_moments(series) == (
+        Fraction(13, 2),
+        Fraction(17, 24),
+        Fraction(1, 8),
+        Fraction(-1, 8),
+    )

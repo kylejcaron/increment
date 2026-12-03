@@ -308,6 +308,12 @@ EXPECTED: dict[str, object] = {
         "minimum_cycles_per_unit": 2,
         "maximum_cycles_per_unit": 2,
         "exact_delta_total": (2, 1),
+        # Control levels, weighted 1/2 per cycle: u1 reads 1 and 2 (1.5), u2 reads 2 and 3 (2.5).
+        # With u1 first: reference 1.5; residuals 0, 1 give mean 0.5, M2 0.5; deltas 0, -2 give C2 -1.
+        "reference_control": 1.5,
+        "mean_control_residual": 0.5,
+        "m2_control": 0.5,
+        "c2_delta_control": -1.0,
     },
 }
 

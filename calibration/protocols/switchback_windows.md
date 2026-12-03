@@ -6,6 +6,8 @@ Do the per-window switchback intervals cover the true effect at nominal 95% when
 
 The target is the mean of τ over the kept units and their windows at unit grain, and the roster-mean τ at shared grain. The kept set varies by rep.
 
+The percent-lift target is θ = ΣY1/ΣY0 − 1 over the kept windows of each rep, where `Y1 = y0 + τ`. Its interval is the per-window Fieller set of the Hájek difference against the weighted control mean.
+
 ## Frozen grid
 
 - unit N ∈ {2, 4, 30} × T ∈ {48, 96, 336} × p ∈ {.5, .8} × AR(1) ρ ∈ {0, .95} (36 cells)
@@ -40,6 +42,10 @@ Report coverage against .95 and flag any cell below .93. `coverage` is the shipp
 Every cell whose expected minority-arm window count is at least 40 must have Welch `coverage` ≥ .93. The expected count is `N·T·min(p, 1−p)` at unit grain and `T·min(p, 1−p)` at shared grain. If any such cell fails, Task 9 does not start. The coordinator either raises the warning threshold to the smallest count at which every cell passes, or takes the table to the owner.
 
 The extra cell is diagnostic and sits outside the grid rule. Its minority count is 20 · 14 · .2 = 56, which is above 40, so the rule would otherwise apply to it. Hand value: `A = P(2 ≤ Bin(14, .8) ≤ 12) ≈ .802`, so kept units ≈ 16.0; zero-kept refusal `(1 − A)^20 ≈ 10⁻¹⁴`.
+
+### Percent-lift rule (fixed before the campaign)
+
+A cell is judged for the percent lift when its minority count (defined above) is at least 40 and its `bounded_share_relative` is at least .05, the share of admitted reps whose Fieller set is bounded. Every judged cell must have `coverage_relative` ≥ .93. A failing judged cell stops the run and is reported; the rule is not tuned. The verdict names the weakest judged cell (lowest `coverage_relative`) and its Monte Carlo SE, √(c(1−c)/n_bounded).
 
 ## Timing and projection (measured before the full run)
 
@@ -117,3 +123,9 @@ Acceptance: 34 grid cells are rule-applicable; 0 fail. The 10 grid cells below t
 - Welch is available in every rep of every cell except shared T = 48, p = .8, where 1,998 (ρ = 0) and 1,999 (ρ = .95) of 2,000 reps are available.
 - Lin is available in fewer than 2,000 reps in nine cells: unit N = 2, T = 48, p = .8 (1,994 and 1,995); unit N = 4, T = 48, p = .8 (1,986 and 1,987); unit N = 30, T = 48, p = .8 (1,907 and 1,909, that is 4.65% and 4.55% unavailable); shared T = 48, p = .8 (1,996 and 1,993); and the extra cell (11). The cause is a kept series with exactly two windows in one arm, except at shared T = 48, p = .8, where the reps with no kept series (2 at ρ = 0 and 1 at ρ = .95) also refuse Welch and count among the missing Lin reps. Every other cell has 2,000 available reps.
 - The extra diagnostic cell refused 0 of 2,000 reps under Welch (the hand value was ≈10⁻¹⁴). The Lin estimator was usable in only 11 reps (0.55%), because it requires every kept series to have ≥3 windows per arm. Its coverage of .909 rests on those 11 reps and is not an estimate. The cell is outside the acceptance rule.
+
+## Percent-lift result (2,000 reps per cell, run 2026-12-03)
+
+Per-cell percent-lift results for all 45 records are in `switchback_windows_percent_lift.md`, linked here. The additive columns above reproduce exactly in that run.
+
+Verdict: PASS. All 34 rule-applicable cells have `coverage_relative` ≥ .93. The weakest judged cell is unit N = 2, T = 336, p = .5, ρ = 0, at .9405 with Monte Carlo SE .0053 (n_bounded = 2,000), 2.0 SE above .93. Shared T = 48, p = .8, ρ = 0 is at .9269, below .93; it is outside the rule (minority 9.6), so it is the under-coverage reported above and is not gated.

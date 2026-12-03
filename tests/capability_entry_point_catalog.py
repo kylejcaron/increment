@@ -72,11 +72,16 @@ WINDOW_LAW = "window_law"
 
 @dataclass(frozen=True)
 class SwitchbackBinding:
-    """One recorded switchback method interaction: warehouse, or a law such as ``WINDOW_LAW``."""
+    """One recorded switchback method interaction: warehouse, or a law such as ``WINDOW_LAW``.
+
+    ``record`` names which table holds the verdict: the contrast interactions or the percent-lift
+    interactions.
+    """
 
     name: str
     ingress: str
     law: str | None = None
+    record: Literal["interactions", "percent_lift"] = "interactions"
 
 
 @dataclass(frozen=True)
@@ -226,15 +231,17 @@ def resolve_binding(binding: Binding) -> CellDisplay:
 def _switchback_peer(binding: SwitchbackBinding) -> MatrixBinding | SwitchbackVerdict:
     """The recorded verdict, or the matrix leg that records the dataframe peer."""
     from tests.parity_harness.matrix import (
+        SWITCHBACK_PERCENT_LIFT,
         WAREHOUSE_SWITCHBACK_INTERACTIONS,
         WINDOW_LAW_SWITCHBACK_INTERACTIONS,
     )
 
-    records = (
-        WINDOW_LAW_SWITCHBACK_INTERACTIONS
-        if binding.law == WINDOW_LAW
-        else WAREHOUSE_SWITCHBACK_INTERACTIONS
-    )
+    if binding.record == "percent_lift":
+        records = SWITCHBACK_PERCENT_LIFT
+    elif binding.law == WINDOW_LAW:
+        records = WINDOW_LAW_SWITCHBACK_INTERACTIONS
+    else:
+        records = WAREHOUSE_SWITCHBACK_INTERACTIONS
     try:
         interaction = records[binding.name]
     except KeyError as exc:
@@ -2023,9 +2030,37 @@ def _switchback_window_row() -> EntryRow:
     )
 
 
+def _switchback_percent_lift_row() -> EntryRow:
+    from tests.parity_harness.matrix import SWITCHBACK_PERCENT_LIFT
+
+    def clauses(ingress: str) -> tuple[CellClause, ...]:
+        return tuple(
+            CellClause(
+                interaction.label,
+                SwitchbackBinding(name, ingress, record="percent_lift"),
+            )
+            for name, interaction in SWITCHBACK_PERCENT_LIFT.items()
+        )
+
+    parallel = _unmeasured("a percent of control needs a switchback schedule")
+    return _row(
+        "switchback-percent-lift",
+        "Percent of the control level on a switchback contrast, by method",
+        {
+            S: (parallel,),
+            P: (parallel,),
+            SB: clauses(SB),
+            D: clauses(D),
+            A: (parallel,),
+            M: (parallel,),
+        },
+        notes={D: "switchback design declared in warehouse definitions"},
+    )
+
+
 ENTRY_ROWS: tuple[EntryRow, ...] = (
     _INGRESS_ROWS
-    + (_switchback_warehouse_row(), _switchback_window_row())
+    + (_switchback_warehouse_row(), _switchback_window_row(), _switchback_percent_lift_row())
     + _AUXILIARY_ROWS
     + _STORED_STATE_ROWS
     + _cuped_interaction_rows()

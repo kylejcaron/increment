@@ -64,6 +64,11 @@ def is_missing(value: Any) -> bool:
     return value is None or (isinstance(value, float) and value != value)
 
 
+def is_switchback_contrast_row(row: Mapping[str, Any]) -> bool:
+    """True for a switchback contrast readout row, current or saved before percent lift."""
+    return "mean_control" in row or row.get("relative_unavailable_reason") == "not_recorded"
+
+
 def allocation_grain_label(allocation: SRMResult, *, plural: bool = True) -> str:
     """Return the actual sampling grain used by the SRM result."""
     if allocation.grain == "cluster":
@@ -141,13 +146,13 @@ def tail_word(row: Mapping[str, Any]) -> str:
 
 def population_label(snapshot: DashboardSnapshot) -> str:
     populations = sorted(
-        {str(row.get("analysis_population", "assigned")) for row in snapshot.readout_rows}
+        {str(row.get("analysis_population", "assigned")) for row in snapshot.display_readout_rows}
     )
     return esc(", ".join(f"{name} population" for name in populations) or "assigned population")
 
 
 def inference_label(snapshot: DashboardSnapshot) -> str:
-    kinds = sorted({str(row.get("inference", "fixed")) for row in snapshot.readout_rows})
+    kinds = sorted({str(row.get("inference", "fixed")) for row in snapshot.display_readout_rows})
     return esc(", ".join(inference_word(kind) for kind in kinds) or "fixed-horizon")
 
 
@@ -174,6 +179,18 @@ def headline_endpoint(value: Any, row: Mapping[str, Any]) -> str | None:
     return None if value in (-inf, inf) else headline_number(value, row)
 
 
+def retained_set_unavailable(row: Mapping[str, Any]) -> Any:
+    """The relative reason for the retained set, or None for a switchback additive card.
+
+    A switchback row whose headline is the additive effect (``value_scale == "absolute"``) shows
+    the additive interval beside the point; its relative reason stays in the caveats. Every other
+    row keeps its own reason, so a validated point with an unavailable relative set reports why.
+    """
+    if is_switchback_contrast_row(row) and row.get("value_scale") == "absolute":
+        return None
+    return row.get("relative_unavailable_reason")
+
+
 def complete_confidence_set_text(row: Mapping[str, Any]) -> str | None:
     """Escaped full description of the retained confidence set, or None when it adds nothing.
 
@@ -185,7 +202,7 @@ def complete_confidence_set_text(row: Mapping[str, Any]) -> str | None:
         row.get("confidence_set"),
         relative=row.get("relative_confidence_set"),
         binomial=row.get("binomial_set"),
-        unavailable=row.get("relative_unavailable_reason"),
+        unavailable=retained_set_unavailable(row),
         scale=str(row.get("value_scale", "relative")),
         lift=row.get("lift"),
     )
@@ -203,7 +220,9 @@ def confidence_set_text(row: Mapping[str, Any]) -> str | None:
         and interval_endpoints(row) is not None
     ):
         return None
-    text = _display_confidence_set(row)
+    text = _display_confidence_set(
+        {**row, "relative_unavailable_reason": retained_set_unavailable(row)}
+    )
     return esc(text) if text else None
 
 
@@ -246,7 +265,9 @@ def retained_coverage_alpha_for_row(
     estimate = next(
         (
             estimate
-            for estimate, readout in zip(snapshot.estimates, snapshot.readout_rows, strict=True)
+            for estimate, readout in zip(
+                snapshot.estimates, snapshot.display_readout_rows, strict=True
+            )
             if readout is row
         ),
         None,

@@ -2,9 +2,9 @@
 
 Use a switchback when treatment changes over time within a store, city or
 market. The question is additive: *how many more orders per store and
-retained window?* An 80% treatment schedule does not make the answer a
-percent lift. The example below reads the assignment log, compares three
-metrics and uses the orders pilot to size a future study.
+retained window?* The readout also reports the same effect as a percent of the control
+level where the design supports it. The example below reads the assignment log, compares
+three metrics and uses the orders pilot to size a future study.
 
 ## Supported contract
 
@@ -241,6 +241,50 @@ The reader keeps the pilot values measured at construction. Editing the
 original dataframe later doesn't change planning or the readout; build
 a new reader to use corrected measurements.
 
+### Read the effect as a percent of control
+
+Each contrast row also reports `lift`, the effect as a fraction of the control level:
+`0.12` means 12% above control. `mean_control` is the control level it divides by, and
+`lift_lb` and `lift_ub` are its bounds when the data give them. The additive effect, its
+interval and its decision do not change.
+
+A one-sided test still shows both percent bounds, at coverage 1 − 2α, because the percent interval is central. Paired and fixed-count additive intervals are also central at 1 − 2α under a one-sided test. Window, ratio and CUPED additive intervals stay open on one side.
+
+Percent lift is reported for unadjusted means and conversions, on both the dataframe and
+warehouse routes, for paired, fixed-count and per-window designs. Ratio metrics and
+CUPED-adjusted rows report no percent lift yet, on any design. On the
+dataframe route a declared variance envelope gives a row with no percent lift; the warehouse
+route refuses a declared variance envelope when the design loads. A margin stated as a percent
+of control is refused when the design is declared. On a row without percent lift `lift` is
+empty and `relative_unavailable_reason` names the cause.
+
+When `lift` is empty or has no bounds, read `relative_unavailable_reason`:
+
+- `zero_denominator`: the control level is exactly zero, so a percent has no meaning.
+- `nonpositive_arm_mean`: the control level is negative on a metric that can go negative.
+- `zero_variance`: the control level shows no spread across stores or blocks (windows for a window design), while the effect does. Few replicates can show no spread by chance, so the point is kept and the bounds are withheld.
+- `zero_standard_error` and the other additive reasons: the additive effect has no test, so the percent has no test either.
+- `zero_relative_variance`, `joint_covariance_indefinite` or `joint_covariance_unrepresentable`: the effect and the control level have no usable joint spread for the percent, so the bounds are withheld. The point is kept.
+- `relative_unrepresentable`: the percent point or its bounds cannot be represented, or the bounds describe no set. The row then has no point.
+- `unsupported_construction`: this metric or design has no percent lift yet.
+- `control_level_unrecorded`: the result has no usable control level. None was recorded, or the recorded level is not a finite number.
+- `not_recorded`: the result was saved before percent lift existed. Run it again.
+
+A row can show a point with no bounds and no reason. That happens when the control level
+cannot be told apart from zero, so the data cannot rule out a control level small enough
+to make the percent unbounded. The point is still the best estimate. The missing bounds
+are not zero.
+
+The calibration protocol, `calibration/protocols/switchback_percent_lift.md`, is accepted:
+all 256 judged cells pass, and the weakest has relative coverage 0.9458. The table,
+`calibration/protocols/switchback_percent_lift_table.md`, shows how often a row has a point
+without bounds. With few stores and a noisy control level, that is common. Cells at 80%
+order probability are published but not judged. For continuous outcomes with a fixed additive
+effect, each unit-cycle drawn independently at 80% order probability, the nominal 95% percent
+interval covered the true value in 89–94% of runs. With conversions near 5%, bounds appeared
+in under 1% to about 10% of runs with 4 replicates (stores or blocks), and in about 1% to 42%
+with 6.
+
 ### Check the schedule before launch
 
 Every position must appear in both arms across the independent draws.
@@ -378,6 +422,71 @@ to take a later point. Neither answer says what happens between grid points.
 The bounds describe simulation error under this pilot model, not uncertainty
 about the pilot or the real test's false-positive rate.
 
+A pilot-fitted `SwitchbackBaseline` fills `mean_control` and `sd_control` when the pilot's control
+level is positive and there are at least two replicates. The planner then returns `mde_relative`,
+the minimum detectable total effect over the control level, not measured from the null, as a fraction, and
+`relative_bounds_probability`, the chance that the percent-lift interval will have bounds. The
+trajectory baseline from `planning_baseline` above has neither field, and
+`switchback_minimum_detectable_effect` accepts only a `SwitchbackBaseline`.
+
+The example below fits such a baseline from a two-unit pilot, each unit observed in two cycles,
+with an independent order drawn with `probability_ct=0.8`. Two units are too few for a real
+study; the example shows the fields, not a precise spread.
+
+```python
+from increment.estimators import IndependentBernoulliOrder
+from increment.power import switchback_minimum_detectable_effect
+
+cells = {
+    ("a", 0): ("CT", (10, 13)),
+    ("a", 1): ("TC", (14, 11)),
+    ("b", 0): ("CT", (8, 9)),
+    ("b", 1): ("CT", (12, 12)),
+}
+pilot_rows = [
+    {
+        "unit": unit,
+        "cycle": cycle,
+        "period": period,
+        "step": 0,
+        "group": "treatment" if arm == "T" else "control",
+        "orders": float(value),
+    }
+    for (unit, cycle), (arms, values) in cells.items()
+    for period, (arm, value) in enumerate(zip(arms, values, strict=True))
+]
+pilot_experiment, pilot_reader = from_switchback_frame(
+    pl.DataFrame(pilot_rows),
+    unit="unit",
+    cycle="cycle",
+    period="period",
+    step="step",
+    group="group",
+    metrics={"orders": "mean"},
+    identification=Randomized(
+        control_group="control", allocation={"control": 0.5, "treatment": 0.5}
+    ),
+    assignment=SwitchbackAssignment(
+        sequence=IndependentBernoulliOrder(probability_ct=0.8),
+        window=SwitchbackWindow(washout_steps=0, observation_steps=1),
+    ),
+)
+baseline = planning_baseline(pilot_experiment, pilot_reader, "orders")
+procedure = ContrastDecisionProcedure(
+    metric="orders", role="primary", alternative="two-sided", null_abs=0, alpha=0.05
+)
+sized = switchback_minimum_detectable_effect(12, baseline, procedure, target_power=0.8)
+print(
+    f"{sized.mde_relative:.3f} of control; "
+    f"relative bounds probability {sized.relative_bounds_probability:.3f}"
+)
+```
+
+<!-- output -->
+```text
+0.269 of control; relative bounds probability 0.998
+```
+
 For the same 4-of-5 design, suppose treatment does nothing and one slot
 is always busier than the others. Even with 48 blocks, the nominal 5% test
 can call a difference on 7.14% of assignments. See the [calendar and exact
@@ -411,6 +520,14 @@ kept unit with exactly two windows in an arm makes the whole metric unavailable
 The readout warns with `readouts.switchback.few_minority_windows` when the smaller arm has
 fewer than 40 windows. The [measured interval coverage](../reference/switchback-inference.md#per-window-interval-coverage)
 shows how the intervals hold up at each size.
+
+A per-window row reports `lift` as the percent of the control mean, or of the control rate
+for conversions, over the kept units. It is the ratio of the weighted effect to the weighted
+control level, so it describes the kept windows as a whole, not the average of per-store
+percents. Its bounds come from the joint uncertainty of the effect and the control level.
+When the control level is too imprecise to rule out zero, the bounds are missing; the point is
+kept. Window ratio and forecast-adjusted rows report no percent lift yet; their additive
+effect and interval are unchanged.
 
 ```python
 import random
@@ -520,6 +637,10 @@ completed pilot, with the same 80% upper bound. A per-window design pools each a
 separately by degrees of freedom: `sd_treated` from the treated arm's windows and `sd_control`
 from the control arm's windows.
 
+The window baseline from a non-ratio pilot with a positive control mean also fills `mean_control`:
+the window-weighted control level, the same figure the readout divides by. The planner then returns
+the percent figures too. A ratio pilot has no percent base, so the planner returns neither.
+
 ```python
 from increment.workflows import planning_baseline
 
@@ -547,8 +668,9 @@ takes the window assignment and reports the chance the planned schedule cannot b
 - **Carryover across windows is not in the data.** Nothing in the record shows it. When
   carryover lasts longer than the discarded steps, lengthen the windows or the washout.
 - **Coverage is calibrated for at least 40 minority windows.** Skewed outcomes were not
-  simulated. The shared 48-window, p = .8 cell (9.6 minority windows) covers .927 to .938
-  under Welch; it is reported but not gated.
+  simulated. The shared 48-window, p = .8 cell (9.6 minority windows) is a documented
+  under-coverage. Its additive interval covers .927 to .938 under Welch, and its window
+  percent-lift interval covers the same .927 and .938. It is reported but not gated.
 - **Planned kept units are an expectation.** Power uses the expected number of kept units,
   `K̄ = N·A / (1 − (1 − A)^N)`, where `A` is a unit's admission probability. This
   approximates the exact distribution of the kept count. The schedule refusal probability,
@@ -712,6 +834,7 @@ def read_orders():
 
 orders = read_orders()
 print(
+    f"{orders['lift']:+.1%} of control [{orders['lift_lb']:.1%}, {orders['lift_ub']:.1%}]; "
     f"{orders['estimate']:+.2f} orders [{orders['lb']:.2f}, {orders['ub']:.2f}]; "
     f"{orders['n_units']} stores, {orders['n_cycles']} store-cycles, dof {orders['dof']:.0f}"
 )
@@ -719,11 +842,12 @@ print(
 
 <!-- output -->
 ```text
-+2.67 orders [1.83, 3.51]; 6 stores, 24 store-cycles, dof 5
++10.0% of control [6.0%, 15.5%]; +2.67 orders [1.83, 3.51]; 6 stores, 24 store-cycles, dof 5
 ```
 
-A treated day had about 2.7 more orders per store than a control day, with
-a 95% interval of 1.8 to 3.5. The 24 store-cycles were drawn independently,
+A treated day had about 10% more orders than a control day, with a 95% interval of 6% to
+15.5%. In orders, that is about 2.7 more per store, with a 95% interval of 1.8 to 3.5. The
+24 store-cycles were drawn independently,
 but the interval averages each store's cycles and uses the variation
 between the 6 stores: 5 degrees of freedom. More orders per day do not add
 independent draws; more stores or more cycles per store do.

@@ -660,7 +660,7 @@ def _render_group_label(group, *, metadata_known: bool, show_source: bool) -> st
 def render_brief_qualification(row, family=None, *, alpha=None) -> str | None:
     """Return compact confidence and inference labels from retained result evidence."""
     labels = []
-    estimate = getattr(row, "lift", None) or getattr(row, "estimate", None)
+    estimate = _effect_estimate(row)
     display_alpha = alpha if alpha is not None else getattr(estimate, "alpha", None)
     family_definition = None if family is None else family.family
     procedure = getattr(row, "family_procedure", None) or getattr(
@@ -1567,6 +1567,34 @@ def _interval_interpretation(row, estimate, scale: str, *, contrast: bool):
     return f"Interpretation: {outcome}; {direction_note}."
 
 
+def _effect_estimate(row):
+    """Additive estimate for a contrast; otherwise the lift, falling back to the estimate."""
+    if hasattr(row, "control_group"):
+        return getattr(row, "estimate", None)
+    return getattr(row, "lift", None) or getattr(row, "estimate", None)
+
+
+def _percent_lift_sentence(row) -> str | None:
+    """State a contrast's percent lift, with its interval when one is retained."""
+    lift = row.lift
+    if lift is None:
+        return None
+    point = f"{lift.value:.1%}"
+    if lift.lb is None and lift.ub is None:
+        sentence = f"Percent lift {point}; no interval retained."
+    else:
+        level = f"{lift.level:.1%}"
+        if lift.lb is None:
+            sentence = f"Percent lift {point}; {level} interval up to {lift.ub:.1%}."
+        elif lift.ub is None:
+            sentence = f"Percent lift {point}; {level} interval from {lift.lb:.1%} upward."
+        else:
+            sentence = f"Percent lift {point}; {level} interval {lift.lb:.1%} to {lift.ub:.1%}."
+    if row.null_abs:
+        sentence += f" Additive null {row.null_abs:.6g} is tested on the additive scale."
+    return sentence
+
+
 def render_effect_interpretation(row) -> str | None:
     """Render a restrained interpretation from a row's retained interval and null."""
     if hasattr(row, "value") and not hasattr(row, "lift") and not hasattr(row, "estimate"):
@@ -1579,15 +1607,20 @@ def render_effect_interpretation(row) -> str | None:
         or getattr(row, "value_scale", "relative") == "absolute"
         else "relative"
     )
-    estimate = getattr(row, "lift", None) or getattr(row, "estimate", None)
+    estimate = _effect_estimate(row)
     interpretation = _interval_interpretation(row, estimate, scale, contrast=contrast)
     if (
         interpretation is not None
         and getattr(row, "sequential_result", None) is None
         and bool(getattr(row, "low_reliability", False))
     ):
-        return f"{interpretation} {LOW_RELIABILITY_CAVEAT}"
-    return interpretation
+        interpretation = f"{interpretation} {LOW_RELIABILITY_CAVEAT}"
+    percent = _percent_lift_sentence(row) if contrast else None
+    if interpretation is None:
+        return percent
+    if percent is None:
+        return interpretation
+    return f"{interpretation} {percent}"
 
 
 def _reason(context):
@@ -1962,8 +1995,9 @@ def _render_effect(row, *, qualify_method: bool = False):
     interpretation = render_effect_interpretation(row)
     if interpretation is not None:
         lines.append(f"{row.metric} {interpretation[0].lower()}{interpretation[1:]}")
+    # Contrast rows saved before percent lift read as the "not_recorded" sentinel: nothing to say.
     relative_reason = getattr(row, "relative_unavailable_reason", None)
-    if relative_reason:
+    if relative_reason and not (contrast and relative_reason == "not_recorded"):
         lines.append(f"{row.metric} relative unavailable: {relative_reason}.")
     if getattr(row, "abs_diff", None) is not None:
         low = getattr(row, "abs_lb", None)

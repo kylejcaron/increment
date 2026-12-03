@@ -19,6 +19,7 @@ import numpy as np
 from pydantic import ConfigDict, Field, model_validator
 
 from increment._frame_switchback_metrics import (
+    _arm_averages,
     forecast_data,
     reduce_joint_metrics,
     validate_metric_columns,
@@ -91,6 +92,7 @@ from increment.estimation.contrast import (
     UnavailableContrastStats,
     WindowContrastStats,
     _exact_sum,
+    _unit_centered_comoment,
     reduce_contrast_partitions,
 )
 from increment.estimation.contrast_results import (
@@ -531,6 +533,20 @@ class FrameSwitchbackSource:
                 delta_ref=fitted_reference,
             )
         assert moments is not None
+        mean_control: float | None = None
+        sd_control: float | None = None
+        replicates = stats.n_blocks if shared else stats.n_units
+        if (
+            stats.reference_control is not None
+            and stats.mean_control_residual is not None
+            and stats.m2_control is not None
+            and replicates is not None
+            and replicates >= 2
+        ):
+            level = float(math.fsum((stats.reference_control, stats.mean_control_residual)))
+            if level > 0:
+                mean_control = level
+                sd_control = math.sqrt(stats.m2_control / (replicates - 1))
         return SwitchbackBaseline(
             assignment=self.context.study.assignment,
             metric=stats.metric,
@@ -549,6 +565,8 @@ class FrameSwitchbackSource:
             sd_g=moments.sd_g,
             moment_source="pilot_estimated",
             rho=moments.rho,
+            mean_control=mean_control,
+            sd_control=sd_control,
         )
 
     def diagnostic_report(self) -> dict[str, object]:
@@ -1182,6 +1200,7 @@ def reduce_switchback_period_summaries(
         return _build_shared_stats(
             summaries,
             specs=specs,
+            assignment=assignment,
             probability_ct=sequence.probability_ct,
             randomization_law=sequence.scheme,
             independence_grain=sequence.independence_unit,
@@ -1190,6 +1209,7 @@ def reduce_switchback_period_summaries(
     return _build_stats(
         summaries,
         specs=specs,
+        assignment=assignment,
         probability_ct=sequence.probability_ct,
         randomization_law=sequence.scheme,
         independence_grain=sequence.independence_unit,
@@ -1234,6 +1254,7 @@ def _build_stats(
     summaries: RetainedPeriodSummaries,
     *,
     specs: Sequence[MetricSpec],
+    assignment: SwitchbackAssignment,
     probability_ct: float,
     randomization_law: Literal["independent_bernoulli_order", "shared_schedule"],
     independence_grain: IndependenceGrain,
@@ -1298,6 +1319,9 @@ def _build_stats(
             else exact_values
         )
         ct_sums, tc_sums = _exact_branch_sums(branch_values, ct, rows=1)
+        control_levels = _representable_control_levels(
+            np.asarray(exact_values).reshape(treated.shape), treated, assignment
+        )
         deltas: dict[str, float] = {}
         exact_deltas: dict[str, tuple[int, int]] = {}
         cycles_by_unit: dict[str, int] = {}
@@ -1321,6 +1345,11 @@ def _build_stats(
             deltas[token] = cycle_average
             exact_deltas[token] = (exact_average.numerator, exact_average.denominator)
             cycles_by_unit[token] = n_cycles
+        unit_control_levels = (
+            {}
+            if control_levels is None
+            else {tokens[index]: control_levels[index] for index in order}
+        )
         window = summaries.window
         partition = ContrastPartition(
             metric=spec.name,
@@ -1334,6 +1363,7 @@ def _build_stats(
             control_group=summaries.control_group,
             treatment_group=summaries.treatment_group,
             unit_deltas=deltas,
+            unit_control_levels=unit_control_levels,
             exact_unit_deltas=exact_deltas,
             cycles_by_unit=cycles_by_unit,
             unit_slopes=slopes,
@@ -1392,6 +1422,7 @@ def _build_shared_stats(
     summaries: RetainedPeriodSummaries,
     *,
     specs: Sequence[MetricSpec],
+    assignment: SwitchbackAssignment,
     probability_ct: float,
     randomization_law: Literal["independent_bernoulli_order", "shared_schedule"],
     independence_grain: IndependenceGrain,
@@ -1425,6 +1456,9 @@ def _build_shared_stats(
             _exact_shared_block_sums(observations, n_units=n_units, n_cycles=n_cycles, rows=rows)
             if isinstance(observations, np.ndarray) and observations.dtype.kind in "fiu"
             else None
+        )
+        control_levels = _representable_control_levels(
+            np.asarray(observations).reshape(treated.shape), treated, assignment
         )
         block_deltas: dict[str, float] = {}
         block_sizes: dict[str, int] = {}
@@ -1461,6 +1495,11 @@ def _build_shared_stats(
             token = str(current_cycle)
             block_deltas[token] = x_b
             block_sizes[token] = n_units
+        block_controls = (
+            {}
+            if control_levels is None
+            else {str(cycle): level for cycle, level in zip(cycles, control_levels, strict=True)}
+        )
         window = summaries.window
         partition = ContrastPartition(
             metric=spec.name,
@@ -1475,6 +1514,7 @@ def _build_shared_stats(
             treatment_group=summaries.treatment_group,
             washout_steps=window.washout_steps,
             unit_deltas=block_deltas,
+            unit_control_levels=block_controls,
             cycles_by_unit=block_sizes,
             ct_counts_by_unit={
                 str(cycle): int(is_ct) for cycle, is_ct in zip(cycles, block_ct, strict=True)
@@ -1873,6 +1913,38 @@ def _pilot_profiles(
     return observed, align(schedule.treated, draw_order)
 
 
+def _representable_control_levels(
+    observations: np.ndarray, treated: np.ndarray, assignment: SwitchbackAssignment
+) -> list[float] | None:
+    """Per-replicate control-arm levels, or None when any is not representable.
+
+    Control levels are optional evidence: None leaves the control moments unrecorded
+    and never refuses the additive row.
+    """
+    try:
+        levels = _arm_averages(observations, treated, assignment)
+        return [float(control) for _, control in levels]
+    except (OverflowError, ValueError):
+        return None
+
+
+def _fixed_count_control_moments(
+    sums: Sequence[Fraction], n: int, per_replicate: int, m: int, k: int
+) -> tuple[float, float, float, float] | None:
+    """Control moments from the exact group sums, or None when not representable.
+
+    Replicate i has control level C_i = S_control / ((k - m) * per_replicate) and
+    treated level T_i = S_treated / (m * per_replicate); its contrast is T_i - C_i.
+    """
+    levels = [sums[2 * i] / ((k - m) * per_replicate) for i in range(n)]
+    deltas = [sums[2 * i + 1] / (m * per_replicate) - level for i, level in enumerate(levels)]
+    try:
+        moments = _unit_centered_comoment([float(d) for d in deltas], [float(c) for c in levels])
+    except (OverflowError, ValueError):
+        return None
+    return moments if all(math.isfinite(value) for value in moments) else None
+
+
 def _fixed_count_stats(
     assignment: SwitchbackAssignment,
     specs: Sequence[MetricSpec],
@@ -1895,8 +1967,10 @@ def _fixed_count_stats(
     stats = {}
     for spec in specs:
         # Exact period totals may exceed binary64 when the centered contrast cancels them.
-        values = np.asarray(summaries.values[spec.name]).reshape(len(summaries.units), cycles, k)
-        values = values[order].ravel()
+        cell_values = np.asarray(summaries.values[spec.name]).reshape(
+            len(summaries.units), cycles, k
+        )[order]
+        values = cell_values.ravel()
         if values.dtype.kind == "O":
             sums = [Fraction(0)] * (2 * n)
             for group, value in zip(groups, values, strict=True):
@@ -1913,6 +1987,8 @@ def _fixed_count_stats(
                 metric=spec.name,
                 reason="centered_contrast_reduction_overflow",
             )
+        control = _fixed_count_control_moments(sums, n, per_replicate, m, k)
+        control_ref, control_mean, control_m2, control_c2 = control or (None, None, None, None)
         stats[spec.name] = ContrastStats(
             metric=spec.name,
             aggregation="any" if spec.type == "conversion" else "sum",
@@ -1936,6 +2012,10 @@ def _fixed_count_stats(
             mean_residual=0.0,
             exact_delta_total=total.as_integer_ratio(),
             m2_delta=m2,
+            reference_control=control_ref,
+            mean_control_residual=control_mean,
+            m2_control=control_m2,
+            c2_delta_control=control_c2,
         )
     return stats
 

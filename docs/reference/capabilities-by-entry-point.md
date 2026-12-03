@@ -109,6 +109,7 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 | TabularPolicy persistence (JSON dump and validate) | [not comparable (conditional)](#capability-ingresses-tabular-policy-persistence-from_unit_summary) | [not comparable (conditional)](#capability-ingresses-tabular-policy-persistence-from_unit_panel) | [not comparable (conditional)](#capability-ingresses-tabular-policy-persistence-from_switchback_panel) | [not comparable (conditional)](#capability-ingresses-tabular-policy-persistence-from_definitions) | [not comparable (conditional)](#capability-ingresses-tabular-policy-persistence-from_unit_day_artifact) | [not comparable (conditional)](#capability-ingresses-tabular-policy-persistence-from_moments) |
 | Switchback contrast by method, dataframe and warehouse definitions | [not measured](#capability-ingresses-switchback-warehouse-interactions-from_unit_summary) | [not measured](#capability-ingresses-switchback-warehouse-interactions-from_unit_panel) | [supported / refused / not expressible (conditional)](#capability-ingresses-switchback-warehouse-interactions-from_switchback_panel) | [supported / refused (conditional)](#capability-ingresses-switchback-warehouse-interactions-from_definitions) | [not measured](#capability-ingresses-switchback-warehouse-interactions-from_unit_day_artifact) | [not measured](#capability-ingresses-switchback-warehouse-interactions-from_moments) |
 | Per-window coin-flip switchback by method | [not measured](#capability-ingresses-switchback-window-interactions-from_unit_summary) | [not measured](#capability-ingresses-switchback-window-interactions-from_unit_panel) | [supported / refused / not expressible (conditional)](#capability-ingresses-switchback-window-interactions-from_switchback_panel) | [supported / refused (conditional)](#capability-ingresses-switchback-window-interactions-from_definitions) | [not measured](#capability-ingresses-switchback-window-interactions-from_unit_day_artifact) | [not measured](#capability-ingresses-switchback-window-interactions-from_moments) |
+| Percent of the control level on a switchback contrast, by method | [not measured](#capability-ingresses-switchback-percent-lift-from_unit_summary) | [not measured](#capability-ingresses-switchback-percent-lift-from_unit_panel) | [supported / refused (conditional)](#capability-ingresses-switchback-percent-lift-from_switchback_panel) | [supported / refused (conditional)](#capability-ingresses-switchback-percent-lift-from_definitions) | [not measured](#capability-ingresses-switchback-percent-lift-from_unit_day_artifact) | [not measured](#capability-ingresses-switchback-percent-lift-from_moments) |
 | Mixed-covariate CUPED × scalar cuped | [supported](#capability-ingresses-cuped-linear-interaction-scalar_cuped-from_unit_summary) | [supported](#capability-ingresses-cuped-linear-interaction-scalar_cuped-from_unit_panel) | [source limited](#capability-ingresses-cuped-linear-interaction-scalar_cuped-from_switchback_panel) | [supported](#capability-ingresses-cuped-linear-interaction-scalar_cuped-from_definitions) | [supported](#capability-ingresses-cuped-linear-interaction-scalar_cuped-from_unit_day_artifact) | [supported](#capability-ingresses-cuped-linear-interaction-scalar_cuped-from_moments) |
 | Mixed-covariate CUPED × ratio | [supported](#capability-ingresses-cuped-linear-interaction-ratio-from_unit_summary) | [supported](#capability-ingresses-cuped-linear-interaction-ratio-from_unit_panel) | [source limited](#capability-ingresses-cuped-linear-interaction-ratio-from_switchback_panel) | [supported](#capability-ingresses-cuped-linear-interaction-ratio-from_definitions) | [supported](#capability-ingresses-cuped-linear-interaction-ratio-from_unit_day_artifact) | [supported](#capability-ingresses-cuped-linear-interaction-ratio-from_moments) |
 | Mixed-covariate CUPED × clustering | [unfinished](#capability-ingresses-cuped-linear-interaction-clustering-from_unit_summary) | [source limited](#capability-ingresses-cuped-linear-interaction-clustering-from_unit_panel) | [source limited](#capability-ingresses-cuped-linear-interaction-clustering-from_switchback_panel) | [unfinished](#capability-ingresses-cuped-linear-interaction-clustering-from_definitions) | [unfinished](#capability-ingresses-cuped-linear-interaction-clustering-from_unit_day_artifact) | [source limited](#capability-ingresses-cuped-linear-interaction-clustering-from_moments) |
@@ -8500,6 +8501,297 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 **Status:** not measured
 
 **Reason:** a per-window switchback needs a window schedule
+
+
+<span id="capability-ingresses-switchback-percent-lift"></span>
+
+### Percent of the control level on a switchback contrast, by method
+
+<span id="capability-ingresses-switchback-percent-lift-from_unit_summary"></span>
+
+#### Percent of the control level on a switchback contrast, by method — Unit summary
+
+**Recorded path:** `from_unit_summary`
+
+**Status:** not measured
+
+**Reason:** a percent of control needs a switchback schedule
+
+<span id="capability-ingresses-switchback-percent-lift-from_unit_panel"></span>
+
+#### Percent of the control level on a switchback contrast, by method — Unit panel
+
+**Recorded path:** `from_unit_panel`
+
+**Status:** not measured
+
+**Reason:** a percent of control needs a switchback schedule
+
+<span id="capability-ingresses-switchback-percent-lift-from_switchback_panel"></span>
+
+#### Percent of the control level on a switchback contrast, by method — Switchback panel
+
+**Recorded path:** `from_switchback_panel`
+
+**Condition:** Percent of control: unadjusted mean
+
+**Status:** supported
+
+**Reason:** the percent of the control level is reported where it is positive
+
+**Stage:** request
+
+**Condition:** Percent of control: conversion
+
+**Status:** supported
+
+**Reason:** the percent of the control rate is reported when control has events
+
+**Stage:** request
+
+**Condition:** Percent of control: ratio metric
+
+**Status:** refused
+
+**Classification:** UNFINISHED
+
+**Codes:** `estimation.contrast.percent_lift_unavailable`
+
+**Reason:** the percent is withheld for a ratio metric; the additive effect is unchanged
+
+**Stage:** request
+
+**Tracked issue:** `2v8r`
+
+**Condition:** Percent of control: CUPED-adjusted mean
+
+**Status:** refused
+
+**Classification:** UNFINISHED
+
+**Codes:** `estimation.contrast.percent_lift_unavailable`
+
+**Reason:** the percent is withheld for a CUPED-adjusted metric; the additive effect is unchanged
+
+**Stage:** request
+
+**Tracked issue:** `2v8r`
+
+**Condition:** Percent of control: declared variance envelope
+
+**Status:** refused
+
+**Classification:** UNFINISHED
+
+**Codes:** `estimation.contrast.percent_lift_unavailable`
+
+**Reason:** the percent is withheld when a declared variance envelope replaces the reference
+
+**Stage:** request
+
+**Tracked issue:** `2v8r`
+
+**Condition:** Percent of control: margin
+
+**Status:** refused
+
+**Classification:** UNFINISHED
+
+**Codes:** `source.frame.switchback.plan`
+
+**Reason:** a margin stated as a percent of control is not accepted
+
+**Stage:** declaration
+
+**Tracked issue:** `2v8r`
+
+**Condition:** Percent of control: per-window mean
+
+**Status:** supported
+
+**Reason:** the per-window law reports the percent of the control level where it is positive
+
+**Stage:** request
+
+**Condition:** Percent of control: per-window conversion
+
+**Status:** supported
+
+**Reason:** the per-window law reports the percent of the control rate when control has events
+
+**Stage:** request
+
+**Condition:** Percent of control: per-window ratio metric
+
+**Status:** refused
+
+**Classification:** UNFINISHED
+
+**Codes:** `estimation.contrast.percent_lift_unavailable`
+
+**Reason:** the percent is withheld for a ratio metric; the additive effect is unchanged
+
+**Stage:** request
+
+**Tracked issue:** `2v8r`
+
+**Condition:** Percent of control: per-window CUPED-adjusted mean
+
+**Status:** refused
+
+**Classification:** UNFINISHED
+
+**Codes:** `estimation.contrast.percent_lift_unavailable`
+
+**Reason:** the percent is withheld for a CUPED-adjusted metric; the additive effect is unchanged
+
+**Stage:** request
+
+**Tracked issue:** `2v8r`
+
+<span id="capability-ingresses-switchback-percent-lift-from_definitions"></span>
+
+#### Percent of the control level on a switchback contrast, by method — Definitions
+
+**Recorded path:** `from_definitions`
+
+**Condition:** Percent of control: unadjusted mean
+
+**Status:** supported
+
+**Reason:** the percent of the control level is reported where it is positive
+
+**Stage:** request
+
+**Condition:** Percent of control: conversion
+
+**Status:** supported
+
+**Reason:** the percent of the control rate is reported when control has events
+
+**Stage:** request
+
+**Condition:** Percent of control: ratio metric
+
+**Status:** refused
+
+**Classification:** UNFINISHED
+
+**Codes:** `estimation.contrast.percent_lift_unavailable`
+
+**Reason:** the percent is withheld for a ratio metric; the additive effect is unchanged
+
+**Stage:** request
+
+**Tracked issue:** `2v8r`
+
+**Condition:** Percent of control: CUPED-adjusted mean
+
+**Status:** refused
+
+**Classification:** UNFINISHED
+
+**Codes:** `estimation.contrast.percent_lift_unavailable`
+
+**Reason:** the percent is withheld for a CUPED-adjusted metric; the additive effect is unchanged
+
+**Stage:** request
+
+**Tracked issue:** `2v8r`
+
+**Condition:** Percent of control: declared variance envelope
+
+**Status:** refused
+
+**Classification:** UNFINISHED
+
+**Codes:** `source.switchback.contrast_reference`
+
+**Reason:** the warehouse route refuses a declared variance envelope before any estimate
+
+**Stage:** declaration
+
+**Tracked issue:** `2v8r`
+
+**Condition:** Percent of control: margin
+
+**Status:** refused
+
+**Classification:** UNFINISHED
+
+**Codes:** `source.frame.switchback.plan`
+
+**Reason:** a margin stated as a percent of control is not accepted
+
+**Stage:** declaration
+
+**Tracked issue:** `2v8r`
+
+**Condition:** Percent of control: per-window mean
+
+**Status:** supported
+
+**Reason:** the per-window law reports the percent of the control level where it is positive
+
+**Stage:** request
+
+**Condition:** Percent of control: per-window conversion
+
+**Status:** supported
+
+**Reason:** the per-window law reports the percent of the control rate when control has events
+
+**Stage:** request
+
+**Condition:** Percent of control: per-window ratio metric
+
+**Status:** refused
+
+**Classification:** UNFINISHED
+
+**Codes:** `estimation.contrast.percent_lift_unavailable`
+
+**Reason:** the percent is withheld for a ratio metric; the additive effect is unchanged
+
+**Stage:** request
+
+**Tracked issue:** `2v8r`
+
+**Condition:** Percent of control: per-window CUPED-adjusted mean
+
+**Status:** refused
+
+**Classification:** UNFINISHED
+
+**Codes:** `estimation.contrast.percent_lift_unavailable`
+
+**Reason:** the percent is withheld for a CUPED-adjusted metric; the additive effect is unchanged
+
+**Stage:** request
+
+**Tracked issue:** `2v8r`
+
+**Note:** switchback design declared in warehouse definitions
+
+<span id="capability-ingresses-switchback-percent-lift-from_unit_day_artifact"></span>
+
+#### Percent of the control level on a switchback contrast, by method — Unit-day artifact
+
+**Recorded path:** `from_unit_day_artifact`
+
+**Status:** not measured
+
+**Reason:** a percent of control needs a switchback schedule
+
+<span id="capability-ingresses-switchback-percent-lift-from_moments"></span>
+
+#### Percent of the control level on a switchback contrast, by method — Portable moments
+
+**Recorded path:** `from_moments`
+
+**Status:** not measured
+
+**Reason:** a percent of control needs a switchback schedule
 
 
 <span id="capability-ingresses-cuped-linear-interaction-scalar_cuped"></span>

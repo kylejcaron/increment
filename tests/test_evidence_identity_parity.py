@@ -14,6 +14,7 @@ from typing import Any, cast
 
 import pytest
 
+from increment._literals import CONTROL_MOMENT_FIELDS
 from increment.result_envelope import ResultCell
 from tests.analysis_factory import held_source
 from tests.parity_harness import registrations_line5 as _line5
@@ -24,6 +25,7 @@ from tests.parity_harness.expected_differences import (
     with_declared_favorable_sides,
     with_expected_difference,
     without_gained_arm_facts,
+    without_percent_lift_fields,
     without_post_capture_family_size,
     without_unit_t_advisory,
     without_value_row_scale,
@@ -533,6 +535,11 @@ def _post_capture_row_projection(expected: Any, actual: Any) -> Any:
         ):
             assert actual.get("value_scale") == "absolute"
             projected.pop("value_scale")
+        if "reference_delta" in expected and "reference_control" not in expected:
+            # Recorded answers predate the control-level moments.
+            for key in CONTROL_MOMENT_FIELDS:
+                projected.pop(key, None)
+        projected = without_percent_lift_fields(expected, projected)
         if "lift" in expected and "metric" in expected:
             projected, _ = _retained_capture_projection(expected, projected)
         return projected
@@ -2130,3 +2137,23 @@ def test_aggregate_moment_inputs_match_at_practical_tolerance() -> None:
         _assert_outcome_matches(expected, outcome(0.0, 31.80729))
     with pytest.raises(AssertionError):
         _assert_outcome_matches(expected, outcome(1e-6, 31.807265452763186))
+
+
+# Recorded at 51a9cc4c (before control-level moments) by running this case there.
+# A regression pin, not a derived value: the id is a SHA-256 with no closed form.
+BASE_SWITCHBACK_SNAPSHOT_ID = (
+    "sha256:2dbc6d9ae3ad0b3cd60db31fab72e5de37d35f9b08ed55f6354bb0434948f39c"
+)
+
+
+def test_switchback_snapshot_id_is_unchanged_by_control_moments():
+    outcome = cast(
+        Mapping[str, Any],
+        _line1_actual_outcome(
+            "audit-switchback-neighboring-integers", "from_switchback_panel", scoped=True
+        ),
+    )
+    metadata: Mapping[str, Any] = outcome["metadata"]
+    ids = {cell["source_snapshot_id"] for cell in metadata["cells"]}
+    assert ids == {BASE_SWITCHBACK_SNAPSHOT_ID}
+    assert metadata["scope"]["snapshot_id"] == BASE_SWITCHBACK_SNAPSHOT_ID

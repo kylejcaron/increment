@@ -2,6 +2,7 @@
 experiment's own data and declared design, on every builder that can supply
 it."""
 
+import math
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -2346,6 +2347,151 @@ class TestPlanningBaselineOnSwitchback:
         )
         assert no_trigger == baseline
         assert "trigger_rate" not in SwitchbackBaseline.model_fields
+
+    @staticmethod
+    def _independent_example(sign=1.0):
+        """The p = 0.8 example: C_a = 16.875, C_b = 6.25."""
+        import polars as pl
+
+        cells = {
+            ("a", 0): ("CT", (10, 13)),
+            ("a", 1): ("TC", (14, 11)),
+            ("b", 0): ("CT", (8, 9)),
+            ("b", 1): ("CT", (12, 12)),
+        }
+        rows = []
+        for (unit, cycle), (arms, values) in cells.items():
+            for period, (arm, value) in enumerate(zip(arms, values, strict=True)):
+                rows.append(
+                    {
+                        "unit": unit,
+                        "cycle": cycle,
+                        "period": period,
+                        "step": 0,
+                        "group": "treatment" if arm == "T" else "control",
+                        "orders": sign * float(value),
+                    }
+                )
+        return pl.DataFrame(rows)
+
+    @pytest.mark.integration
+    def test_pilot_fills_the_control_level_and_its_spread(self):
+        from increment.decision import ContrastDecisionProcedure
+        from increment.power import switchback_minimum_detectable_effect
+        from increment.semantics.assignment import (
+            IndependentBernoulliOrder,
+            SwitchbackAssignment,
+            SwitchbackWindow,
+        )
+        from increment.semantics.design import Randomized
+
+        identification = Randomized(
+            control_group="control", allocation={"control": 0.5, "treatment": 0.5}
+        )
+        assignment = SwitchbackAssignment(
+            sequence=IndependentBernoulliOrder(probability_ct=0.8),
+            window=SwitchbackWindow(washout_steps=0, observation_steps=1),
+        )
+
+        def pilot(panel):
+            return planning_baseline(
+                *from_switchback_frame(
+                    panel,
+                    unit="unit",
+                    cycle="cycle",
+                    period="period",
+                    step="step",
+                    group="group",
+                    metrics={"orders": "mean"},
+                    identification=identification,
+                    assignment=assignment,
+                ),
+                "orders",
+            )
+
+        baseline = pilot(self._independent_example())
+        assert baseline.mean_control == pytest.approx(11.5625, rel=1e-15)
+        assert baseline.sd_control == pytest.approx(5.3125 * math.sqrt(2), rel=1e-15)
+
+        procedure = ContrastDecisionProcedure(
+            metric="orders", role="primary", alternative="two-sided", null_abs=0, alpha=0.05
+        )
+        sized = switchback_minimum_detectable_effect(12, baseline, procedure, target_power=0.8)
+        assert sized.mde_abs is not None
+        assert sized.mde_relative * baseline.mean_control == pytest.approx(sized.mde_abs, rel=1e-15)
+
+        flipped = pilot(self._independent_example(sign=-1.0))
+        assert flipped.mean_control is None
+        assert flipped.sd_control is None
+
+    @staticmethod
+    def _shared_example(roster):
+        import polars as pl
+
+        block_order = (
+            ("control", "treatment"),
+            ("control", "treatment"),
+            ("treatment", "control"),
+            ("treatment", "control"),
+        )
+        unit_offset = {"u0": 0.0, "u1": 0.5, "u2": 1.0}
+        rows = []
+        for unit in roster:
+            for cycle, order in enumerate(block_order):
+                for period, group in enumerate(order):
+                    value = 10.0 + cycle * cycle + unit_offset[unit.removesuffix("-clone")]
+                    if group == "treatment":
+                        value += 2.0
+                    rows.append(
+                        {
+                            "unit": unit,
+                            "cycle": cycle,
+                            "period": period,
+                            "step": 0,
+                            "group": group,
+                            "orders": value,
+                        }
+                    )
+        return pl.DataFrame(rows)
+
+    @pytest.mark.integration
+    def test_shared_schedule_pilot_spread_counts_blocks_not_units(self):
+        from increment.semantics.assignment import (
+            SharedScheduleOrder,
+            SwitchbackAssignment,
+            SwitchbackWindow,
+        )
+        from increment.semantics.design import Randomized
+
+        identification = Randomized(
+            control_group="control", allocation={"control": 0.5, "treatment": 0.5}
+        )
+        assignment = SwitchbackAssignment(
+            sequence=SharedScheduleOrder(probability_ct=0.5),
+            window=SwitchbackWindow(washout_steps=0, observation_steps=1),
+        )
+
+        def pilot(roster):
+            return planning_baseline(
+                *from_switchback_frame(
+                    self._shared_example(roster),
+                    unit="unit",
+                    cycle="cycle",
+                    period="period",
+                    step="step",
+                    group="group",
+                    metrics={"orders": "mean"},
+                    identification=identification,
+                    assignment=assignment,
+                ),
+                "orders",
+            )
+
+        original = pilot(["u0", "u1", "u2"])
+        cloned = pilot(["u0", "u1", "u2", "u0-clone", "u1-clone", "u2-clone"])
+        assert original.sd_control is not None and original.sd_control > 0
+        assert cloned.mean_control == pytest.approx(original.mean_control, rel=1e-12)
+        assert cloned.sd_control == pytest.approx(original.sd_control, rel=1e-12)
 
 
 class TestPlanningBaselineOnMoments:

@@ -18,6 +18,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass, field
 from typing import Any, cast
 
+from increment._literals import CONTROL_MOMENT_FIELDS
 from tests.parity_harness.comparison import TOLERANCE, nested_close
 
 BinomialCounts = tuple[int, int, int, int]
@@ -1443,28 +1444,29 @@ def with_expected_difference(
     return expected
 
 
-#: Mixed CUPED fields gained after the frozen captures, keyed by the field that marks the
-#: mapping holding them: a finalized fit (``_projections``) or a fitted payload's state
-#: (``triangular_factor``). A frozen value that predates them decodes with their empty
-#: defaults and is compared without them.
+#: Fields gained after the frozen captures, keyed by the field that marks the mapping
+#: holding them: a finalized fit (``_projections``), a fitted payload's state
+#: (``triangular_factor``), or a switchback contrast (``reference_delta``) that gained its
+#: control-level moments. A frozen value that predates them is compared without them.
 _GAINED_AFTER_CAPTURE = {
     "_projections": ("covariate_mean_differences", "within_arm_scatter"),
     "triangular_factor": ("within_arm_scatter",),
+    "reference_delta": CONTROL_MOMENT_FIELDS,
 }
 FIT_FIELDS_GAINED_AFTER_CAPTURE = _GAINED_AFTER_CAPTURE["_projections"]
 
 
-def without_gained_fit_fields(expected: Any, actual: Any) -> Any:
-    """``actual`` without the mixed CUPED fields its frozen ``expected`` value predates.
+def without_gained_fields(expected: Any, actual: Any) -> Any:
+    """``actual`` without the fields its frozen ``expected`` value predates.
 
-    Only a fit or fit-state mapping is projected, and only a field it gained after the
-    capture that the frozen mapping lacks. Every other value is left to the caller's
-    comparison. Lists and tuples pair by position.
+    Only a mapping marked by an entry of ``_GAINED_AFTER_CAPTURE`` (a CUPED fit, a fit state,
+    or a switchback contrast) is projected, and only a field it gained after the capture that
+    the frozen mapping lacks. Every other value is left to the caller's comparison. Lists and
+    tuples pair by position.
     """
     if isinstance(expected, Mapping) and isinstance(actual, Mapping):
         projected = {
-            key: without_gained_fit_fields(expected.get(key), value)
-            for key, value in actual.items()
+            key: without_gained_fields(expected.get(key), value) for key, value in actual.items()
         }
         for marker, gained in _GAINED_AFTER_CAPTURE.items():
             if marker in actual and marker in expected:
@@ -1478,8 +1480,7 @@ def without_gained_fit_fields(expected: Any, actual: Any) -> Any:
         and len(expected) == len(actual)
     ):
         paired = [
-            without_gained_fit_fields(left, right)
-            for left, right in zip(expected, actual, strict=True)
+            without_gained_fields(left, right) for left, right in zip(expected, actual, strict=True)
         ]
         return tuple(paired) if isinstance(actual, tuple) else paired
     return actual
@@ -1754,6 +1755,29 @@ def without_value_row_scale(expected: Any, actual: Any) -> Any:
         ]
         return tuple(paired) if isinstance(actual, tuple) else paired
     return actual
+
+
+PERCENT_LIFT_FIELDS = (
+    "lift",
+    "mean_control",
+    "relative_confidence_set",
+    "relative_unavailable_reason",
+    "relative_error_code",
+    "relative_error_context",
+)
+
+
+def without_percent_lift_fields(expected: Mapping[str, Any], actual: Mapping[str, Any]) -> dict:
+    """``actual`` without the percent-lift fields a switchback row predates.
+
+    A switchback row whose captured ``expected`` holds none of ``PERCENT_LIFT_FIELDS`` predates
+    percent lift, so those fields are projected. Every other row is returned unchanged.
+    """
+    if actual.get("assignment") != "switchback" or any(
+        key in expected for key in PERCENT_LIFT_FIELDS
+    ):
+        return dict(actual)
+    return {key: value for key, value in actual.items() if key not in PERCENT_LIFT_FIELDS}
 
 
 def without_metric_outcome_columns(expected: Any, actual: Any) -> Any:

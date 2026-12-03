@@ -1,4 +1,4 @@
-# Traced on commit: 9d30fddea39b9c90fe102af14e211d68c537a41d
+# Traced on commit: b7359f6fc720854517e1c2fe20b36fae647223cf
 increment
 increment._analysis_config
 increment._artifact_identity
@@ -136,6 +136,7 @@ increment.estimation.risk_difference
 increment.estimation.sequential
 increment.estimation.sequential_result
 increment.estimation.switchback_metrics
+increment.estimation.switchback_windows
 increment.estimation.variance
 increment.estimation.winsor
 increment.estimators
@@ -155,6 +156,7 @@ increment.power._binomial
 increment.power._noncentral_t
 increment.power._search
 increment.power._shared
+increment.power._switchback_guards
 increment.power._validation
 increment.power.core
 increment.power.curve
@@ -163,6 +165,7 @@ increment.power.sequential
 increment.power.switchback
 increment.power.switchback_profiles
 increment.power.switchback_schedule
+increment.power.switchback_windows
 increment.power.unit_cycle
 increment.query
 increment.query._artifact_float

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from fractions import Fraction
 from types import MappingProxyType
 from typing import Any, Literal
@@ -46,9 +47,11 @@ from increment.estimation.arm_contract import (
     ContrastCompatibilityRequest,
 )
 from increment.estimation.contrast_results import (
+    PERCENT_LIFT_UNAVAILABLE,
     ContrastAggregation,
     ContrastResult,
     IndependenceGrain,
+    PercentLiftConstruction,
     RandomizationLaw,
     _contrast_identity,
     _FixedCountMetadata,
@@ -73,9 +76,11 @@ from increment.estimation.results import (
     RejectionSide,
     _contrast_residual_p_value,
     _fraction_endpoint,
+    _joint_reference_from_exact,
     contrast_evidence_available,
     contrast_rejection_side,
     contrast_stat_sig,
+    relative_confidence_set,
 )
 from increment.estimation.switchback_metrics import (
     SwitchbackMetricFit,
@@ -84,6 +89,7 @@ from increment.estimation.switchback_metrics import (
 )
 from increment.estimation.switchback_windows import (
     SeriesMoments,
+    window_control_moments,
     window_difference,
     window_forecast_adjusted,
     window_ratio,
@@ -195,12 +201,23 @@ class ContrastPartition(CodedModel, BaseModel):
     cycles_by_unit: Mapping[str, int]
     unit_slopes: Mapping[str, float] = Field(default_factory=dict)
     ct_counts_by_unit: Mapping[str, int] = Field(default_factory=dict)
+    # Per-replicate control-arm level, keyed like unit_deltas; empty when absent.
+    unit_control_levels: Mapping[str, float] = Field(
+        default_factory=dict, exclude_if=lambda v: not v
+    )
 
     @field_validator("unit_slopes")
     @classmethod
     def _slopes(cls, value: Mapping[str, float]) -> Mapping[str, float]:
         if any(not math.isfinite(v) or v <= 0 for v in value.values()):
             _unit_refuse("unit_cycle.sufficient_state", reason="invalid_unit_slopes")
+        return MappingProxyType(dict(value))
+
+    @field_validator("unit_control_levels")
+    @classmethod
+    def _finite_control_levels(cls, value: Mapping[str, float]) -> Mapping[str, float]:
+        if any(not math.isfinite(level) for level in value.values()):
+            _unit_refuse("unit_cycle.sufficient_state", reason="invalid_unit_control_levels")
         return MappingProxyType(dict(value))
 
     @field_validator("exact_unit_deltas", mode="before")
@@ -223,7 +240,12 @@ class ContrastPartition(CodedModel, BaseModel):
         return MappingProxyType(dict(value))
 
     @field_serializer(
-        "unit_deltas", "exact_unit_deltas", "cycles_by_unit", "unit_slopes", "ct_counts_by_unit"
+        "unit_deltas",
+        "exact_unit_deltas",
+        "cycles_by_unit",
+        "unit_slopes",
+        "ct_counts_by_unit",
+        "unit_control_levels",
     )
     def _serialize_mappings(self, value: Mapping[str, object]) -> dict[str, object]:
         return dict(sorted(value.items()))
@@ -297,6 +319,8 @@ class ContrastPartition(CodedModel, BaseModel):
                 == self.ct_counts_by_unit.keys()
             ):
                 _unit_refuse("unit_cycle.sufficient_state", reason="unit_metadata_keys_or_counts")
+        if self.unit_control_levels and self.unit_control_levels.keys() != self.unit_deltas.keys():
+            _unit_refuse("unit_cycle.sufficient_state", reason="unit_control_levels_keys")
         if self.control_group == self.treatment_group:
             _raise("estimation.contrast.contrast_stats.control_group_treatment")
         return self
@@ -338,11 +362,37 @@ class ContrastStats(_FixedCountMetadata):
     maximum_cycles_per_unit: int | None = Field(default=None, ge=1, strict=True)
     # Divide by the number of independent units or shared blocks to recover the mean.
     exact_delta_total: tuple[int, int] | None = None
+    # Control-arm moments: the level is reference_control + mean_control_residual.
+    # Either all four are recorded or none is.
+    reference_control: float | None = Field(
+        default=None, allow_inf_nan=False, exclude_if=lambda v: v is None
+    )
+    mean_control_residual: float | None = Field(
+        default=None, allow_inf_nan=False, exclude_if=lambda v: v is None
+    )
+    m2_control: float | None = Field(
+        default=None, ge=0.0, allow_inf_nan=False, exclude_if=lambda v: v is None
+    )
+    c2_delta_control: float | None = Field(
+        default=None, allow_inf_nan=False, exclude_if=lambda v: v is None
+    )
 
     @field_validator("exact_delta_total", mode="before")
     @classmethod
     def _exact_total(cls, value: object) -> tuple[int, int] | None:
         return None if value is None else _canonical_exact_ratio(value)
+
+    @model_validator(mode="after")
+    def _control_moments_all_or_none(self) -> ContrastStats:
+        controls = (
+            self.reference_control,
+            self.mean_control_residual,
+            self.m2_control,
+            self.c2_delta_control,
+        )
+        if any(v is not None for v in controls) and any(v is None for v in controls):
+            _unit_refuse("unit_cycle.sufficient_state", reason="incomplete_control_moments")
+        return self
 
     @model_validator(mode="after")
     def _distinct_groups(self) -> ContrastStats:
@@ -572,7 +622,73 @@ def _unit_centered_moments(values: Any) -> tuple[Any, Any, Any]:
     return reference, mean, m2
 
 
-def _partition_moments(part: ContrastPartition) -> tuple[int, int, float, float, float]:
+def _unit_centered_comoment(
+    deltas: Sequence[float], controls: Sequence[float]
+) -> tuple[float, float, float, float]:
+    """Control reference, mean control residual, S_CC and S_DC for ordered replicates.
+
+    The first replicate is the shift for both series, and every sum is fsum.
+    """
+    delta_residuals = [delta - deltas[0] for delta in deltas]
+    control_residuals = [control - controls[0] for control in controls]
+    n_units = len(deltas)
+    delta_mean = math.fsum(delta_residuals) / n_units
+    control_mean = math.fsum(control_residuals) / n_units
+    control_m2 = math.fsum((residual - control_mean) ** 2 for residual in control_residuals)
+    c2 = math.fsum(
+        (delta - delta_mean) * (control - control_mean)
+        for delta, control in zip(delta_residuals, control_residuals, strict=True)
+    )
+    return controls[0], control_mean, control_m2, c2
+
+
+def _control_moments(
+    part: ContrastPartition, units: Sequence[str]
+) -> tuple[float, float, float, float] | None:
+    """Control moments of a partition, or None when they are not representable.
+
+    Control levels are optional evidence: an unrepresentable level leaves the
+    control moments unrecorded rather than refusing the additive partition.
+    """
+    if not part.unit_control_levels:
+        return None
+    try:
+        control = _unit_centered_comoment(
+            [part.unit_deltas[unit] for unit in units],
+            [part.unit_control_levels[unit] for unit in units],
+        )
+    except (OverflowError, ValueError):
+        return None
+    return control if all(math.isfinite(value) for value in control) else None
+
+
+def _merged_control_moments(
+    control_a: Sequence[float],
+    control_b: Sequence[float],
+    weight_b: float,
+    cross_scale: float,
+    scaled_delta: float,
+) -> tuple[float, float, float, float] | None:
+    """Chan-merge two control moment sets, or None when the merge is not representable."""
+    ref_ca, mean_ca, m2_ca, c2_a = control_a
+    ref_cb, mean_cb, m2_cb, c2_b = control_b
+    try:
+        delta_control = math.fsum((ref_cb, -ref_ca, mean_cb, -mean_ca))
+        scaled_control = delta_control * cross_scale
+        merged = (
+            ref_ca,
+            math.fsum((mean_ca, delta_control * weight_b)),
+            math.fsum((m2_ca, m2_cb, scaled_control * scaled_control)),
+            math.fsum((c2_a, c2_b, scaled_delta * scaled_control)),
+        )
+    except (OverflowError, ValueError):
+        return None
+    return merged if all(math.isfinite(value) for value in merged) else None
+
+
+def _partition_moments(
+    part: ContrastPartition,
+) -> tuple[int, int, float, float, float, tuple[float, float, float, float] | None]:
     units = sorted(part.unit_deltas)
     n_units = len(units)
     try:
@@ -587,11 +703,11 @@ def _partition_moments(part: ContrastPartition) -> tuple[int, int, float, float,
             m2_delta = math.fsum((residual - mean_residual) ** 2 for residual in residuals)
     except (OverflowError, ValueError):
         _raise("estimation.contrast.contrast_partition_centered")
-    n_cycles = sum(part.cycles_by_unit.values())
-    values = (reference, mean_residual, m2_delta)
-    if not all(math.isfinite(value) for value in values):
+    moments = (reference, mean_residual, m2_delta)
+    if not all(math.isfinite(value) for value in moments):
         _raise("estimation.contrast.contrast_partition_centered")
-    return n_units, n_cycles, reference, mean_residual, m2_delta
+    n_cycles = sum(part.cycles_by_unit.values())
+    return n_units, n_cycles, reference, mean_residual, m2_delta, _control_moments(part, units)
 
 
 def reduce_contrast_partitions(parts: Sequence[ContrastPartition]) -> ContrastStats:
@@ -617,7 +733,9 @@ def reduce_contrast_partitions(parts: Sequence[ContrastPartition]) -> ContrastSt
     shared = identity[3] == "shared_schedule"
     seen_units: set[str] = set()
     roster_sizes: set[int] = set()
-    normalized: list[tuple[ContrastPartition, tuple[int, int, float, float, float]]] = []
+    normalized: list[
+        tuple[ContrastPartition, tuple[int, int, float, float, float, tuple[float, ...] | None]]
+    ] = []
     for part in parts:
         current = (
             part.metric,
@@ -667,9 +785,9 @@ def reduce_contrast_partitions(parts: Sequence[ContrastPartition]) -> ContrastSt
         _raise("estimation.contrast.shared_roster_size_mismatch", roster_sizes=sorted(roster_sizes))
 
     normalized.sort(key=lambda item: min(item[0].unit_deltas))
-    n_a, cycles_a, ref_a, mean_a, m2_a = normalized[0][1]
+    n_a, cycles_a, ref_a, mean_a, m2_a, control_a = normalized[0][1]
     for _, state in normalized[1:]:
-        n_b, cycles_b, ref_b, mean_b, m2_b = state
+        n_b, cycles_b, ref_b, mean_b, m2_b, control_b = state
         n_total = n_a + n_b
         delta = math.fsum((ref_b, -ref_a, mean_b, -mean_a))
         cross_scale = math.sqrt(n_a) * math.sqrt(n_b / n_total)
@@ -681,6 +799,12 @@ def reduce_contrast_partitions(parts: Sequence[ContrastPartition]) -> ContrastSt
         merged_m2 = math.fsum((m2_a, m2_b, cross))
         if not math.isfinite(merged_m2):
             _raise("estimation.contrast.contrast_reduction_delta_mean_finite")
+        if control_a is None or control_b is None:
+            control_a = None
+        else:
+            control_a = _merged_control_moments(
+                control_a, control_b, n_b / n_total, cross_scale, scaled_delta
+            )
         n_a = n_total
         cycles_a += cycles_b
         mean_a = merged_mean
@@ -742,6 +866,10 @@ def reduce_contrast_partitions(parts: Sequence[ContrastPartition]) -> ContrastSt
         reference_delta=ref_a,
         mean_residual=mean_a,
         m2_delta=m2_a,
+        reference_control=None if control_a is None else control_a[0],
+        mean_control_residual=None if control_a is None else control_a[1],
+        m2_control=None if control_a is None else control_a[2],
+        c2_delta_control=None if control_a is None else control_a[3],
     )
 
 
@@ -859,6 +987,14 @@ def _envelope_result(
         else None
     )
     return ContrastResult(
+        **_percent_lift_fields(
+            metric=stats.metric,
+            control_group=stats.control_group,
+            alternative=alternative,
+            alpha=procedure.alpha,
+            point=estimate.value,
+            construction="variance_envelope",
+        ),
         metric=stats.metric,
         control_group=stats.control_group,
         treatment_group=stats.treatment_group,
@@ -1089,6 +1225,15 @@ def _t_reference_result(
         else "retained_window_conversion_difference"
     )
     return ContrastResult(
+        **_percent_lift_fields(
+            metric=stats.metric,
+            control_group=stats.control_group,
+            alternative=procedure.alternative,
+            alpha=procedure.alpha,
+            point=point,
+            control=_control_state(stats, replicates),
+            no_test_reason="zero_standard_error" if standard_error == 0.0 else None,
+        ),
         metric=stats.metric,
         control_group=stats.control_group,
         treatment_group=stats.treatment_group,
@@ -1129,6 +1274,157 @@ def _t_reference_result(
     )
 
 
+@dataclass(frozen=True, slots=True)
+class _ControlState:
+    """Exact control-arm moments behind a percent-lift Fieller set."""
+
+    level: float
+    df: float | None
+    var_a: Fraction
+    var_c: Fraction
+    cov_ac: Fraction
+
+
+def _control_state(stats: ContrastStats, replicates: int) -> _ControlState | None:
+    """The control level and replicate moments, or None when they are not recorded."""
+    if (
+        stats.reference_control is None
+        or stats.mean_control_residual is None
+        or stats.m2_control is None
+        or stats.c2_delta_control is None
+    ):
+        return None
+    try:
+        level = math.fsum((stats.reference_control, stats.mean_control_residual))
+    except OverflowError:
+        return None
+    if not math.isfinite(level):
+        return None
+    pairs = replicates * (replicates - 1)
+    return _ControlState(
+        level=level,
+        df=float(replicates - 1),
+        var_a=Fraction(stats.m2_delta) / pairs,
+        var_c=Fraction(stats.m2_control) / pairs,
+        cov_ac=Fraction(stats.c2_delta_control) / pairs,
+    )
+
+
+def _row_construction(stats: _MetricDesign) -> PercentLiftConstruction | None:
+    if stats.aggregation == "ratio":
+        return "ratio"
+    if stats.forecast_column is not None:
+        return "forecast_adjusted"
+    return None
+
+
+def _percent_row(
+    metric: str,
+    reason: str,
+    *,
+    lift: Estimate | None = None,
+    mean_control: float | None = None,
+    arm: str | None = None,
+    construction: PercentLiftConstruction | None = None,
+) -> dict[str, Any]:
+    context: dict[str, object] = {"metric": metric, "reason": reason}
+    if arm is not None:
+        context["arm"] = arm
+    if construction is not None:
+        context["construction"] = construction
+    return {
+        "lift": lift,
+        "mean_control": mean_control,
+        "relative_confidence_set": None,
+        "relative_unavailable_reason": reason,
+        "relative_error_code": PERCENT_LIFT_UNAVAILABLE,
+        "relative_error_context": context,
+    }
+
+
+_WINDOW_NO_POINT_REASONS = frozenset({"insufficient_replicates", "numeric_range"})
+
+
+def _no_point_reason(failure: DecisionFailure | None) -> str:
+    """The additive row's reason when no point was estimated."""
+    reason = None if failure is None else failure.context.get("reason")
+    if isinstance(reason, str) and reason in _WINDOW_NO_POINT_REASONS:
+        return reason
+    return "unobserved_response"
+
+
+def _percent_lift_fields(
+    *,
+    metric: str,
+    control_group: str,
+    alternative: str,
+    alpha: float,
+    point: float | None,
+    no_point_reason: str = "unobserved_response",
+    construction: PercentLiftConstruction | None = None,
+    control: _ControlState | None = None,
+    no_test_reason: str | None = None,
+) -> dict[str, Any]:
+    """Percent-lift fields for one row: a Fieller set, a point, or the reason for neither."""
+    if construction is not None:
+        return _percent_row(metric, "unsupported_construction", construction=construction)
+    if point is None:
+        return _percent_row(metric, no_point_reason)
+    if control is None:
+        return _percent_row(metric, "control_level_unrecorded")
+    level = control.level
+    if level == 0.0:
+        return _percent_row(metric, "zero_denominator", mean_control=0.0, arm=control_group)
+    if level < 0.0:
+        return _percent_row(metric, "nonpositive_arm_mean", mean_control=level, arm=control_group)
+    try:
+        value = float(Fraction(point) / Fraction(level))
+    except OverflowError:
+        return _percent_row(metric, "relative_unrepresentable", mean_control=level)
+    lift = Estimate(value=value)
+    if no_test_reason is not None:
+        return _percent_row(metric, no_test_reason, lift=lift, mean_control=level)
+    if control.var_a > 0 and control.var_c == 0:
+        return _percent_row(
+            metric, "zero_variance", lift=lift, mean_control=level, arm=control_group
+        )
+    assert control.df is not None
+    reference, reason = _joint_reference_from_exact(
+        a=point,
+        c=level,
+        var_a=control.var_a,
+        var_c=control.var_c,
+        cov_ac=control.cov_ac,
+        kind="t",
+        df=control.df,
+    )
+    if reference is None:
+        assert reason is not None
+        return _percent_row(metric, reason, lift=lift, mean_control=level)
+    relative = relative_confidence_set(reference, alpha=alpha, alternative=alternative)
+    kept = relative.estimate()
+    if kept is None or relative.geometry in ("empty", "unavailable"):
+        return _percent_row(metric, "relative_unrepresentable", mean_control=level)
+    return {
+        "lift": kept,
+        "mean_control": level,
+        "relative_confidence_set": relative,
+        "relative_unavailable_reason": None,
+        "relative_error_code": None,
+        "relative_error_context": None,
+    }
+
+
+def _window_control(stats: _MetricDesign, fit: SwitchbackMetricFit) -> _ControlState | None:
+    """The window difference's control level and moments; None for other constructions."""
+    if not isinstance(stats, WindowContrastStats) or fit.point is None:
+        return None
+    if _row_construction(stats) is not None:
+        return None
+    mean_c, var_a, var_c, cov_ac = window_control_moments(stats.series)
+    return _ControlState(level=float(mean_c), df=fit.dof, var_a=var_a, var_c=var_c, cov_ac=cov_ac)
+
+
 def _metric_row(
     stats: _MetricDesign,
     procedure: ContrastDecisionProcedure,
@@ -1139,6 +1435,8 @@ def _metric_row(
     residual_p_value: float | None = None,
     residual_side: RejectionSide | None = None,
     failure: DecisionFailure | None = None,
+    control: _ControlState | None = None,
+    no_test_reason: str | None = None,
 ) -> ContrastResult:
     method, reference, estimand = _contrast_identity(
         stats.randomization_law,
@@ -1149,6 +1447,18 @@ def _metric_row(
         procedure.alternative,
     )
     return ContrastResult(
+        **_percent_lift_fields(
+            metric=stats.metric,
+            control_group=stats.control_group,
+            alternative=procedure.alternative,
+            alpha=procedure.alpha,
+            point=None if estimate is None else estimate.value,
+            no_point_reason=_no_point_reason(failure),
+            construction=_row_construction(stats),
+            control=control,
+            no_test_reason=no_test_reason
+            or ("zero_standard_error" if control is not None and control.var_a == 0 else None),
+        ),
         **stats.model_dump(include=set(_MetricDesign.model_fields)),
         method=method,
         reference=reference,
@@ -1265,10 +1575,12 @@ def _metric_computation(
                 dof=fit.dof,
                 residual_p_value=p,
                 residual_side=side,
+                control=_window_control(stats, fit),
             )
             evidence = PValueEvidence(key, row.method, p, row.reference)
             return DecisionComputation(results=(row,), evidence={key: evidence}, failures={})
         fit = SwitchbackMetricFit(point=fit.point, reason="numeric_range")
+    control = _window_control(stats, fit)
     context: dict[str, object] = {"reason": fit.reason, "metric": stats.metric}
     if fit.arm is not None:
         context["arm"] = stats.treatment_group if fit.arm == "treatment" else stats.control_group
@@ -1277,7 +1589,17 @@ def _metric_computation(
     rows = (
         ()
         if fit.point is None
-        else (_metric_row(stats, procedure, Estimate(value=fit.point), se=row_se, failure=failure),)
+        else (
+            _metric_row(
+                stats,
+                procedure,
+                Estimate(value=fit.point),
+                se=row_se,
+                failure=failure,
+                control=control,
+                no_test_reason="numeric_range" if fit.reason == "numeric_range" else None,
+            ),
+        )
     )
     return DecisionComputation(results=rows, evidence={}, failures={key: failure})
 

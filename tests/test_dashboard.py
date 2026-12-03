@@ -16,6 +16,8 @@ from typing import Any
 import pytest
 
 from increment.errors import CodedError, InvalidRequestError
+from increment.estimation.contrast_results import ContrastResult
+from increment.tables import contrast_results_to_readout
 
 pytest.importorskip("coeftable")
 pytest.importorskip("marimo")
@@ -33,8 +35,14 @@ from increment.dashboard import (
     render_results,
 )
 from increment.dashboard._app import _render_entry, build_payload, document
-from increment.dashboard._data import enriched_rows
-from increment.dashboard._html import temporal_figure
+from increment.dashboard._data import _dashboard_row, enriched_rows, row_for_metric
+from increment.dashboard._format import complete_confidence_set_text, effect_html, interval_html
+from increment.dashboard._html import (
+    _RELATIVE_SET_EXPLANATIONS,
+    _geometry_explanations,
+    _is_adverse,
+    temporal_figure,
+)
 from increment.semantics.interaction_scan import PairKey
 from tests.dashboard_snapshots import (
     binomial_region,
@@ -43,6 +51,7 @@ from tests.dashboard_snapshots import (
     temporal_rows,
 )
 from tests.dashboard_snapshots import snapshot as make_snapshot
+from tests.percent_lift_rows import bounded_row, point_only_row, ratio_row
 
 
 @pytest.fixture(scope="module")
@@ -394,6 +403,298 @@ def test_primary_headline_colors_significant_results_by_declared_direction(
 
     assert f"inc-dashboard-primary--{tone}" in html
     assert f">{label}</span>" in html
+
+
+@pytest.mark.slow
+def test_primary_card_shows_additive_effect_when_no_percent_point(
+    storefront: DashboardSnapshot,
+) -> None:
+    snapshot = _with_primary_row(
+        storefront,
+        lift=None,
+        lower=None,
+        higher=None,
+        abs_diff=0.8,
+        abs_lb=0.1,
+        abs_ub=1.5,
+        abs_alpha=0.05,
+        abs_interval_available=True,
+        abs_reference_kind="t",
+        abs_reference_df=40,
+        relative_unavailable_reason="zero_standard_error",
+        value_scale="relative",
+        decision_scale="absolute",
+        mean_control=0.5,
+    )
+    html = render_header(snapshot).text
+
+    assert '<p class="inc-dashboard-card-label">Absolute effect vs control</p>' in html
+    assert '<span class="inc-dashboard-primary-estimate">+0.8</span>' in html
+
+
+def _legacy_contrast() -> ContrastResult:
+    """A saved switchback row from before percent lift, read as the readout loads it."""
+    path = Path(__file__).parent / "fixtures" / "switchback_legacy" / "base-readout.json"
+    saved = json.loads(path.read_text())["rows"][0]
+    return ContrastResult.model_validate_json(json.dumps(saved, separators=(",", ":")))
+
+
+def _signed(value: float, *, relative: bool = False) -> str:
+    text = f"{value:+.1%}" if relative else f"{value:+,.4g}"
+    return text.replace("-", "\u2212", 1)
+
+
+def _number(readout: dict[str, Any], key: str) -> float:
+    value = readout[key]
+    assert isinstance(value, float)
+    return value
+
+
+def _switchback_primary(snapshot: DashboardSnapshot, result: ContrastResult) -> DashboardSnapshot:
+    """The snapshot with its primary row replaced by a switchback readout row."""
+    (readout,) = contrast_results_to_readout([result])
+    return _with_primary_row(snapshot, **{k: v for k, v in readout.items() if k != "metric"})
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("result", [ratio_row(), _legacy_contrast()], ids=["ratio", "legacy"])
+def test_primary_card_keeps_the_additive_headline_without_a_percent_point(
+    storefront: DashboardSnapshot, result: ContrastResult
+) -> None:
+    (readout,) = contrast_results_to_readout([result])
+    effect = _signed(_number(readout, "abs_diff"))
+    html = render_header(_switchback_primary(storefront, result)).text
+
+    assert '<p class="inc-dashboard-card-label">Absolute effect vs control</p>' in html
+    assert f'<span class="inc-dashboard-primary-estimate">{effect}</span>' in html
+    assert "no estimate available" not in html
+
+
+@pytest.mark.slow
+def test_primary_card_shows_a_point_only_percent_lift_with_its_set(
+    storefront: DashboardSnapshot,
+) -> None:
+    result = point_only_row()
+    (readout,) = contrast_results_to_readout([result])
+    snapshot = _switchback_primary(storefront, result)
+    html = render_header(snapshot).text
+
+    assert '<p class="inc-dashboard-card-label">Relative lift vs control</p>' in html
+    point = _signed(_number(readout, "lift"), relative=True)
+    assert f'<span class="inc-dashboard-primary-estimate">{point}</span>' in html
+    assert "Point estimate unavailable" not in html
+    row = row_for_metric(snapshot, storefront.primary_metric)
+    assert row is not None
+    assert complete_confidence_set_text(row) is not None
+    assert _RELATIVE_SET_EXPLANATIONS["disconnected"] in _geometry_explanations(snapshot, row)
+
+
+@pytest.mark.slow
+def test_parallel_point_with_unavailable_relative_set_shows_the_reason(
+    storefront: DashboardSnapshot,
+) -> None:
+    from increment.estimation.armstats import ScoreStats
+    from increment.estimation.inference import infer_ate
+
+    prim = storefront.primary_metric
+    base = next(e for e in storefront.estimates if e.metric == prim)
+    estimate = infer_ate(
+        prim,
+        "treatment",
+        "unadjusted",
+        point=0.1,
+        scores=ScoreStats(metric=prim, contrast="treatment", n=64, sum_psi=0.0, sum_psi2=2.56),
+        alpha=0.05,
+        alternative="two-sided",
+        method_role="decision",
+        abs_diff=0.2,
+        abs_se=0.1,
+        abs_dof=7.5,
+        relative_unavailable_reason="joint_covariance_indefinite",
+    )
+    estimates = tuple(estimate if e is base else e for e in storefront.estimates)
+    snapshot = dataclasses.replace(
+        storefront, estimates=estimates, readout_rows=enriched_rows(estimates)
+    )
+    row = row_for_metric(snapshot, prim)
+    assert row is not None
+
+    html = render_header(snapshot).text
+
+    assert "unavailable: joint_covariance_indefinite" in html
+    assert "Relative evidence is unavailable: joint_covariance_indefinite." in (
+        _geometry_explanations(snapshot, row)
+    )
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("result", [ratio_row(), _legacy_contrast()], ids=["ratio", "legacy"])
+def test_switchback_effect_cell_falls_back_to_the_additive_effect(
+    storefront: DashboardSnapshot, result: ContrastResult
+) -> None:
+    (readout,) = contrast_results_to_readout([result])
+    snapshot = _switchback_primary(storefront, result)
+    row = row_for_metric(snapshot, snapshot.primary_metric)
+    assert row is not None
+
+    assert effect_html(row) == _signed(_number(readout, "abs_diff"))
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("result", [ratio_row(), _legacy_contrast()], ids=["ratio", "legacy"])
+def test_switchback_row_without_percent_point_has_no_missing_estimate_caveat(
+    storefront: DashboardSnapshot, result: ContrastResult
+) -> None:
+    html = render_header(_switchback_primary(storefront, result)).text
+
+    assert "no estimate available" not in html
+
+
+@pytest.mark.slow
+def test_geometry_explanation_for_switchback_ratio_row_states_the_additive_difference(
+    storefront: DashboardSnapshot,
+) -> None:
+    result = ratio_row()
+    (readout,) = contrast_results_to_readout([result])
+    snapshot = _switchback_primary(storefront, result)
+    row = row_for_metric(snapshot, snapshot.primary_metric)
+    assert row is not None
+    explanations = _geometry_explanations(snapshot, row)
+
+    assert f"Relative evidence is unavailable: {readout['relative_unavailable_reason']}." in (
+        explanations
+    )
+    assert any(text.startswith("Absolute difference (") for text in explanations)
+
+
+@pytest.mark.slow
+def test_primary_card_interval_shows_the_additive_bounds_under_a_real_reason(
+    storefront: DashboardSnapshot,
+) -> None:
+    snapshot = _with_primary_row(
+        storefront,
+        lift=None,
+        lower=None,
+        higher=None,
+        abs_diff=0.8,
+        abs_lb=0.1,
+        abs_ub=1.5,
+        abs_alpha=0.05,
+        abs_interval_available=True,
+        abs_reference_kind="t",
+        abs_reference_df=40,
+        relative_unavailable_reason="nonpositive_arm_mean",
+        value_scale="relative",
+        decision_scale="absolute",
+        mean_control=-0.5,
+    )
+    row = row_for_metric(snapshot, snapshot.primary_metric)
+    assert row is not None
+
+    shown = interval_html(row)
+    assert _signed(0.1) in shown and _signed(1.5) in shown
+    assert "unavailable" not in shown
+
+
+@pytest.mark.slow
+def test_one_sided_window_row_shows_the_open_additive_interval(
+    storefront: DashboardSnapshot,
+) -> None:
+    snapshot = _with_primary_row(
+        storefront,
+        lift=None,
+        lower=None,
+        higher=None,
+        abs_diff=0.8,
+        abs_lb=0.1,
+        abs_ub=None,
+        abs_alpha=0.1,
+        abs_interval_available=True,
+        abs_reference_kind="t",
+        abs_reference_df=40,
+        abs_open_side="upper",
+        alternative="greater",
+        relative_unavailable_reason="nonpositive_arm_mean",
+        value_scale="relative",
+        decision_scale="absolute",
+        mean_control=-0.5,
+    )
+    row = row_for_metric(snapshot, snapshot.primary_metric)
+    assert row is not None
+    assert row["open_side"] == "upper"
+
+    shown = interval_html(row)
+    assert _signed(0.1) in shown
+    assert "∞" in shown
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("result", [ratio_row(), _legacy_contrast()], ids=["ratio", "legacy"])
+def test_readout_csv_exports_the_readout_contract_for_switchback_rows(
+    storefront: DashboardSnapshot, result: ContrastResult
+) -> None:
+    (readout,) = contrast_results_to_readout([result])
+    snapshot = _switchback_primary(storefront, result)
+    reader = list(csv.DictReader(io.StringIO(readout_csv(snapshot).decode("utf-8"))))
+    row = next(csv_row for csv_row in reader if csv_row["metric"] == snapshot.primary_metric)
+
+    assert row["lift"] == ""
+    assert row["relative_unavailable_reason"] == readout["relative_unavailable_reason"]
+
+
+@pytest.mark.slow
+def test_primary_card_shows_the_percent_lift_with_its_bounded_set(
+    storefront: DashboardSnapshot,
+) -> None:
+    result = bounded_row()
+    (readout,) = contrast_results_to_readout([result])
+    html = render_header(_switchback_primary(storefront, result)).text
+
+    assert '<p class="inc-dashboard-card-label">Relative lift vs control</p>' in html
+    point = _signed(_number(readout, "lift"), relative=True)
+    assert f'<span class="inc-dashboard-primary-estimate">{point}</span>' in html
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("result", [bounded_row(), ratio_row()], ids=["bounded", "ratio"])
+def test_switchback_decision_tone_reads_the_additive_bounds(
+    storefront: DashboardSnapshot, result: ContrastResult
+) -> None:
+    (readout,) = contrast_results_to_readout([result])
+    row = _dashboard_row(
+        {
+            **dict(readout),
+            "metric": storefront.primary_metric,
+            "role": "guardrail",
+            "null_abs": 0.0,
+            "alternative": "greater",
+        }
+    )
+
+    # A "greater" guardrail at margin 0 is adverse only when its additive upper bound is below 0.
+    # bounded_row's additive upper bound is 4.48; ratio_row carries no additive bound.
+    assert _is_adverse(row) is False
+
+
+@pytest.mark.slow
+def test_switchback_decision_tone_is_adverse_when_the_additive_interval_is_below_the_margin(
+    storefront: DashboardSnapshot,
+) -> None:
+    (readout,) = contrast_results_to_readout([bounded_row()])
+    # Shift the row's own additive upper bound below the zero margin: the whole interval is adverse.
+    upper = _number(readout, "abs_ub") - 5.0
+    row = _dashboard_row(
+        {
+            **dict(readout),
+            "metric": storefront.primary_metric,
+            "role": "guardrail",
+            "null_abs": 0.0,
+            "alternative": "greater",
+            "abs_ub": upper,
+        }
+    )
+
+    assert _is_adverse(row) is True
 
 
 @pytest.mark.slow

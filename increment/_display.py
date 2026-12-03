@@ -135,9 +135,14 @@ def _readout_interval(row: Mapping[str, Any], *, absolute: bool = False) -> _Rea
     if alpha is None and not absolute:
         alpha = number("alpha")
     level = math.fsum((1.0, -alpha)) if absolute and alpha is not None else number("level")
-    raw_open = row.get("open_side") if not absolute else None
+    raw_open = row.get("abs_open_side") if absolute else row.get("open_side")
     open_side = raw_open if isinstance(raw_open, str) else None
     interval = _ReadoutInterval(lower, upper, level, alpha, open_side)
+    if absolute and level is not None:
+        if open_side == "upper" and lower is not None:
+            return _ReadoutInterval(lower, None, level, alpha, open_side, one_sided=True)
+        if open_side == "lower" and upper is not None:
+            return _ReadoutInterval(None, upper, level, alpha, open_side, one_sided=True)
     alternative = row.get("alternative")
     if (
         not isinstance(row.get("role"), str)

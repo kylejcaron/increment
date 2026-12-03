@@ -10,6 +10,30 @@ The notes describe behavior at the time each change was made. Later changes may
 supersede them; old names and call forms below are historical, not runnable
 instructions for the current API.
 
+## Switchback planning in percent of the control level
+
+- `SwitchbackBaseline` accepts optional `mean_control` and `sd_control`, the pilot
+  control level and its spread. Pilot-fitted `SwitchbackBaseline` objects fill both when
+  the control level is positive and there are at least two replicates.
+- `SwitchbackPowerResult` adds `mde_relative`, the absolute MDE divided by the
+  control level, and `relative_bounds_probability`, the chance that percent-lift
+  bounds are finite. Both are numeric nulls with reasons, and both are
+  `not_requested` without control inputs.
+- `SwitchbackWindowBaseline` gains `mean_control`, filled from a pilot with a positive control
+  level and a non-ratio metric.
+- `SwitchbackWindowPowerResult` adds `mde_relative` and `relative_bounds_probability`, with
+  `mde_relative_unavailable_reason` and `relative_bounds_probability_unavailable_reason`. Both
+  reasons are `not_requested` without a control level.
+
+## Per-window switchback percent lift
+
+- `BernoulliWindowOrder` switchbacks report percent lift for unadjusted means and conversions,
+  on both the dataframe and warehouse routes, in the same `lift`, `lift_lb` and `lift_ub`
+  fields as the other switchback designs. The bounds are the Fieller set over the window
+  moments of each kept series. Window ratio and forecast-adjusted rows report
+  `estimation.contrast.percent_lift_unavailable` with `unsupported_construction`, and their
+  additive effect is unchanged.
+
 ## Interaction preparation and related corrections
 
 - Interaction tables name a mean metric's unit from `DashboardConfig.metric_units`.
@@ -68,6 +92,25 @@ instructions for the current API.
   no pair of experiments overlaps in the analysis window.
 - Dashboard rendering avoids repeated searches through the same saved results.
   Estimates, intervals and saved-data formats are unchanged.
+
+## Switchback percent lift
+
+- Switchback readout rows put the percent lift in `lift`, `lower`, `higher` and
+  `level`, with `value_scale="relative"`. The additive effect moves to
+  `abs_diff`, `abs_lb`, `abs_ub` and `abs_alpha`, with `decision_scale="absolute"`.
+  Rows without a percent point (ratio, forecast-adjusted, nonpositive control or
+  zero denominator) keep `lift` empty and show the additive effect. Saved
+  switchback results from before this change read with
+  `relative_unavailable_reason="not_recorded"`. This is a pre-1.0 column change
+  with no deprecation period. Readout rows also carry `coverage_alpha`, the noncoverage
+  budget of the displayed interval (2α for a one-sided bounded percent set), the additive
+  interval fields `abs_lb`, `abs_ub`, `abs_alpha`, `abs_diff`, `abs_open_side`,
+  `abs_interval_available` and `abs_reference_kind`, and `decision_available`,
+  `mean_control`, `relative_confidence_set`, `relative_error_code` and
+  `relative_error_context`. Contrast
+  result frames gain `lift`, `lift_lb`, `lift_ub`, `mean_control` and
+  `relative_unavailable_reason`. The dashboard card shows percent lift, or the additive effect
+  when there is no percent point.
 
 ## Earlier release notes
 

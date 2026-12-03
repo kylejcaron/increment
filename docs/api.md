@@ -312,6 +312,24 @@ values.
 
 ### Current changes
 
+- Switchback results report percent lift for unadjusted means and conversions, on both the
+  dataframe and warehouse routes. `ContrastResults.to_frame()` adds `lift`, `lift_lb`,
+  `lift_ub`, `mean_control` and `relative_unavailable_reason` and keeps `estimate`, `lb` and
+  `ub`. Switchback readouts put percent lift in `lift`, `lower` and `higher`, and the additive
+  effect in `abs_diff`, `abs_lb` and `abs_ub`. This replaces the additive effect in `lift` for
+  switchback rows, a pre-1.0 column change. Rows without a percent point (ratio, forecast-adjusted,
+  nonpositive control or zero denominator) keep `lift` empty and show the additive effect.
+  Readout rows carry `coverage_alpha`, the noncoverage budget of the displayed interval (2α for a
+  one-sided bounded percent set). When a switchback row has a percent point but no percent bounds, `coverage_alpha` is the budget of the additive interval (`abs_lb`, `abs_ub`), not a percent interval. The dashboard card shows percent lift, or the additive effect
+  when there is no percent point. Ratio and CUPED-adjusted rows, and dataframe rows with a declared
+  variance envelope, carry `estimation.contrast.percent_lift_unavailable`. A warehouse declared
+  variance envelope and a relative margin are refused. Saved results read as `not_recorded` until
+  they are run again. `source_snapshot_id` is unchanged; result payload digests change for new
+  runs. The switchback planner gains `mde_relative` and `relative_bounds_probability` for a
+  baseline that records `mean_control` and `sd_control`, such as a pilot-fitted
+  `SwitchbackBaseline`. Without a control level, `SwitchbackPowerResult` reports `not_requested`
+  in `mde_relative_unavailable_reason` and `relative_bounds_probability_unavailable_reason`.
+
 - Warehouse definitions and published unit-day artifacts now warn when a
   scalar CUPED covariate with `missing="impute"` or `missing="zero"` has
   missing values, as dataframes already did. The warning
@@ -332,6 +350,15 @@ values.
   omitted for this law (one step per window); an omitted allocation is derived as
   `{control: 1 - p, treatment: p}`. Ratio metrics are supported, but their interval coverage is
   not simulated; see the [per-window interval coverage](reference/switchback-inference.md#per-window-interval-coverage).
+  `SwitchbackWindowBaseline` gains `mean_control` from a pilot with a positive control level and a non-ratio metric. `SwitchbackWindowPowerResult` gains `mde_relative` and `relative_bounds_probability`, with `mde_relative_unavailable_reason` and `relative_bounds_probability_unavailable_reason`; without a control level these report `not_requested`.
+
+- Per-window percent lift: a `BernoulliWindowOrder` switchback reports `lift`, `lift_lb` and
+  `lift_ub` for unadjusted means and conversions, on both the dataframe and warehouse routes,
+  with the same fields as the other switchback designs. Its bounds are the Fieller set over the
+  window moments of each kept series. Window ratio and forecast-adjusted rows keep `lift` empty with
+  `estimation.contrast.percent_lift_unavailable`; their additive effect is unchanged. See the
+  [percent of the control level](reference/switchback-inference.md#percent-of-the-control-level)
+  reference.
 
 - Configured interaction reports can be prepared from shared original history
   with `prepare_interactions`; registered archive and launch tools remain

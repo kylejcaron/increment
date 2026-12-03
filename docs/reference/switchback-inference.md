@@ -172,6 +172,72 @@ For both metrics, the test subtracts the declared threshold before rounding
 the effect for display. This matters when a guardrail sits within a few
 floating-point steps of the estimated effect.
 
+### Percent of the control level
+
+`lift` divides the additive effect Δ̂ by the control level μ̂_C (`mean_control`). Its
+interval inverts a Fieller set on the pair (Δ̂, μ̂_C), over the same independent replicates
+(units or blocks) and degrees of freedom as the additive interval. With n replicates, D_i
+and C_i the per-replicate effect and control level, and S_DD, S_CC and S_DC the centered
+sums of squares and cross-products:
+
+- var_a = S_DD/(n(n−1)), var_c = S_CC/(n(n−1)), cov = S_DC/(n(n−1));
+- q is the t quantile on n−1 degrees of freedom at α/2 (two-sided) or α (one-sided);
+- the set is the θ with (Δ̂ − θμ̂_C)² ≤ q²(var_a − 2θ·cov + θ²·var_c).
+
+The set is bounded exactly when μ̂_C² > q²·var_c. The displayed interval is the central
+inversion, so a one-sided test also shows both percent bounds, at coverage 1 − 2α. The
+additive interval for paired and fixed-count rows is central at 1 − 2α too; window, ratio
+and CUPED additive intervals stay open on one side.
+
+The reason is the first condition that applies, in this order:
+
+| # | Condition | `relative_unavailable_reason` | Point |
+|---|---|---|---|
+| 1 | Ratio, forecast-adjusted or variance-envelope (dataframe route) | `unsupported_construction` | none |
+| 2 | Additive row has no point | the additive reason | none |
+| 3 | No finite control level recorded | `control_level_unrecorded` | none |
+| 4 | μ̂_C = 0 | `zero_denominator` | none |
+| 5 | μ̂_C < 0 on a signed metric | `nonpositive_arm_mean` | none |
+| 6 | Δ̂/μ̂_C overflows binary64 | `relative_unrepresentable` | none |
+| 7 | Additive row has a point but no test | the additive reason | Δ̂/μ̂_C |
+| 8 | Var(μ̂_C) = 0 while Var(Δ̂) > 0 | `zero_variance` | Δ̂/μ̂_C |
+| 9 | Every D_i = θ̂C_i, so the covariance is not representable | `zero_relative_variance`, `joint_covariance_indefinite` or `joint_covariance_unrepresentable` | Δ̂/μ̂_C |
+| 10 | The set is `unavailable` or `empty`, or its estimate is null | `relative_unrepresentable` | none |
+| 11 | μ̂_C² ≤ q²·var_c: the central set is disconnected or all real numbers | none: the set is kept, and the percent bounds are null | Δ̂/μ̂_C, without bounds |
+| — | Saved before this change | `not_recorded`, set on read and never written back | none |
+
+Row 8 withholds bounds because a zero estimated spread from few replicates is not a known
+zero: the set would treat the control level as known. Row 11 keeps the set with no reason.
+The additive row is never changed by any of these conditions.
+
+On a per-window design (`BernoulliWindowOrder`), the replicates are windows. Each kept series is
+one kept unit at unit grain, or the roster-mean series at shared-block grain. The pair (Δ̂, μ̂_C)
+is the weighted difference and the weighted control mean, with weights
+w_u = (n_1u + n_0u) / Σ_v (n_1v + n_0v) over the kept series. With s²_au the sample variance of
+arm a's windows in series u and n_au its window count:
+
+- var_a = Σ w_u² (s²_1u/n_1u + s²_0u/n_0u),
+- var_c = Σ w_u² s²_0u/n_0u, and cov = −var_c, because Δ̂ and μ̂_C both use the control arm.
+
+The degrees of freedom are the additive Welch–Satterthwaite value, and the Fieller set and
+reason table above apply unchanged. The ratio of weighted sums means the percent describes
+the kept windows as a whole, not an average of per-unit percents. Window ratio and
+forecast-adjusted rows take condition 1 and report `unsupported_construction`.
+
+The calibration protocol, `calibration/protocols/switchback_percent_lift.md`, is accepted: all
+256 judged cells pass, and the weakest has relative coverage 0.9458. The table,
+`calibration/protocols/switchback_percent_lift_table.md`, lists every cell. Cells at 80% order
+probability are published but not judged. For continuous outcomes with a fixed additive effect,
+the nominal 95% percent interval covered the true value in 89–94% of runs. With conversions near
+5%, bounds appeared in under 1% to about 10% of runs with 4 replicates, and in about 1% to 42%
+with 6.
+
+The per-window percent-lift calibration, `calibration/protocols/switchback_windows_percent_lift.md`,
+covers the 45 grid records at 2,000 repetitions each. Its 34 judged cells have relative coverage
+between .9405 and .9585 against nominal .95, and the weakest is unit N = 2, T = 336, p = .5, ρ = 0.
+Every admitted repetition has a bounded set in every cell. The shared 48-window, p = .8 cell is
+reported with the additive interval, below.
+
 ### Market and geo units
 
 Set `unit` to the entity that drew its own schedule. For a geo experiment,
@@ -199,7 +265,16 @@ See [Reading results](result-fields.md) for contrast rows and
 - **`estimand`:** for example, `retained_window_total_difference` (a
   difference in totals), `retained_window_conversion_difference` (a
   probability difference), or `retained_window_ratio_difference` (a
-  difference in rates). None is relative lift.
+  difference in rates). The percent of the control level is in the fields below.
+- **`lift`, `lift_lb`, `lift_ub`:** the percent-lift point and bounds, stored as fractions
+  (0.12 is 12%). The point is null when the additive row has no point; a bound is null
+  when the set is unbounded.
+- **`mean_control`:** the control level that divides the effect; null when unrecorded.
+- **`relative_unavailable_reason`, `relative_error_code`, `relative_error_context`:**
+  set when percent lift is unavailable. The code is
+  `estimation.contrast.percent_lift_unavailable`, and the context names the metric,
+  the reason and either the arm or the construction. A result saved before this change
+  reads `not_recorded` until it is run again.
 - **`n_units`, `n_cycles`, `n_blocks`, `dof`:** roster and replicate counts.
   For a shared schedule, `n_units` is the roster size and
   `n_cycles=n_units*n_blocks`; roster size is not the inferential sample size.
@@ -588,6 +663,36 @@ even though prefixes are shared. This method is
 prefix without assuming monotonicity. Replay the selected certificate
 with default fixed-query power and `mc_error=mc_error_per_n`.
 
+### Relative minimum detectable effect
+
+A baseline with `mean_control` (μ_C) and `sd_control` (σ_C) gives two relative figures. A
+replicate-level pilot fills both on `SwitchbackPowerResult`. A pilot on a non-ratio window metric
+fills `mean_control` on `SwitchbackWindowBaseline` when the window-weighted control mean is
+positive; a ratio pilot records none, so both figures stay unset. A hand-built baseline gets both
+figures only if it sets `mean_control`.
+
+- `mde_relative = mde_abs / mean_control`: the minimum detectable total effect over the control
+  level, not measured from the null, as a fraction of that level (0.12 is 12%). It is null with
+  `mde_relative_unavailable_reason` when the inputs are missing; the reason is `not_requested`,
+  the additive reason, or `unrepresentable` when the ratio overflows binary64.
+- `relative_bounds_probability`: the chance the percent-lift interval has bounds, computed as
+  `admission × F̄_nct(q; df, λ)`, where `q` is the procedure's critical value at `df`. For a
+  replicate baseline, `df = n−1` and `λ = √n·μ_C/σ_C`. For a window baseline,
+  `λ = μ_C·√(K̄(1−p)T)/σ_C`, where `K̄` is the expected number of kept units, `p` the treated
+  probability and `T` the windows per unit (for a shared schedule, `K̄ = 1` and `T` is the total
+  window count), and `df` is the Welch df of the closed-form
+  variance. It is null with `relative_bounds_probability_unavailable_reason` when the request
+  is `not_requested`, the sample size or admission is missing, the additive variance at the
+  requested effect is zero (`degenerate_zero_variance`), the procedure's metric differs from
+  the baseline's (`metadata_mismatch`), or a window plan has fewer than two expected windows in
+  an arm (`insufficient_expected_windows`, so the Welch df is undefined). It can also be null
+  with `numerical_resolution` or `unrepresentable` when the probability cannot be resolved or
+  stored. It is 0.0 when σ_C is 0, unless the additive variance is zero or df is unavailable
+  (both give null).
+
+The two fields follow the runtime rules for bounds: a positive control level, and a withheld
+interval when the control spread is zero.
+
 ## Per-window coin-flip planning
 
 A per-window design (`BernoulliWindowOrder`) plans from a `SwitchbackWindowBaseline`.
@@ -595,7 +700,8 @@ It holds the window standard deviations by arm and `windows_per_unit`, which is
 required at unit grain and absent for a shared schedule. `sd_treated` defaults to
 `sd_control`. Recorded untreated history (`SwitchbackWindowBaseline.from_control_windows`)
 and a pilot (`planning_baseline`) both give 80% upper bounds on the pooled spread,
-not point estimates.
+not point estimates. A pilot on a non-ratio metric with a positive window-weighted control mean
+also records `mean_control`, the control level the runtime divides by; a ratio pilot records none.
 
 Units with fewer than two windows in an arm are dropped, so the number of kept units
 is random. With per-unit admission probability `A` and `N` units, the planner
@@ -618,8 +724,13 @@ Gaussian outcomes were simulated; skewed or heavy-tailed outcomes were not.
   least 40) has Welch coverage between .9405 and .9585 against nominal .95.
 - Shared schedule, 48 windows, p = .8 (9.6 minority windows) is the known weak spot.
   Welch coverage is .9269 at ρ = 0 and .9375 at ρ = .95, and the Welch size is .0741
-  at ρ = 0 against nominal .05. The normal quantile gives .911 and .923. This cell is
-  reported but not gated; treat its intervals as too narrow.
+  at ρ = 0 against nominal .05. The normal quantile gives .911 and .923. The window
+  percent-lift interval has the same relative coverage in this cell, .9269 and .9375, so
+  the under-coverage applies to both. This cell is reported but not gated; treat its
+  intervals as too narrow.
+- Percent-lift intervals were simulated on the same grid, in
+  `calibration/protocols/switchback_windows_percent_lift.md`. Coverage is in that report's
+  table, not repeated here.
 - Unit grain with 2 or 4 units, 48 windows, p = .8 (19.2 and 38.4 minority windows):
   Welch coverage .937 to .950. Reported, not gated.
 - The forecast-adjusted interval is available in fewer than 2,000 repetitions in nine

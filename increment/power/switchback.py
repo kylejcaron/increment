@@ -22,9 +22,11 @@ from typing import Literal, NoReturn, overload
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 from scipy.optimize import brentq
+from scipy.stats import nct
 
 from increment.compatibility import _conservative_divide
 from increment.errors import CodedModel, InvalidRequestError
+from increment.estimation._student_t import student_t_isf
 from increment.estimation.contrast_results import IndependenceGrain, RandomizationLaw
 from increment.estimation.decision_types import ContrastDecisionProcedure
 from increment.power._noncentral_t import _scalar_power_from_nc
@@ -40,6 +42,7 @@ from increment.power._switchback_guards import (
     _invalid,
     _require_null_reasons,
     _search_sign,
+    relative_mde,
 )
 from increment.power._validation import _as_count
 from increment.power.switchback_windows import (
@@ -88,6 +91,11 @@ class SwitchbackBaseline(CodedModel, BaseModel):
 
     Pilot-estimated moments and reference effects are plug-in estimates.
     Planning conditions on that fitted baseline, not known population moments.
+    mean_control and sd_control, when present, are the pilot control level and the standard
+    deviation of its order-weighted replicate control level C_i (weights 1/(2p) and
+    1/(2(1-p))) across independent replicates (units, or blocks for shared schedules), on
+    the scale of sd_a. Planning fills them from a pilot. They set the relative MDE and the
+    chance that percent-lift bounds are finite.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid", revalidate_instances="always")
@@ -110,6 +118,8 @@ class SwitchbackBaseline(CodedModel, BaseModel):
     moment_source: Literal["specified", "pilot_estimated"] = "specified"
     effect_model: Literal["constant_additive"] = "constant_additive"
     effect_bounds: tuple[float, float] | None = None
+    mean_control: float | None = Field(default=None, exclude_if=lambda value: value is None)
+    sd_control: float | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @field_validator("assignment", mode="before")
     @classmethod
@@ -218,6 +228,34 @@ class SwitchbackBaseline(CodedModel, BaseModel):
                     value=(self.delta_ref, self.effect_bounds),
                     constraint="delta_ref within effect_bounds",
                 )
+        if self.mean_control is not None and not (
+            math.isfinite(self.mean_control) and self.mean_control > 0
+        ):
+            _invalid(
+                "baseline",
+                "mean_control must be a finite positive control level",
+                field="mean_control",
+                value=self.mean_control,
+                constraint="finite and > 0",
+            )
+        if self.sd_control is not None and not (
+            math.isfinite(self.sd_control) and self.sd_control >= 0
+        ):
+            _invalid(
+                "baseline",
+                "sd_control must be a finite nonnegative spread",
+                field="sd_control",
+                value=self.sd_control,
+                constraint="finite and >= 0",
+            )
+        if (self.mean_control is None) != (self.sd_control is None):
+            _invalid(
+                "baseline",
+                "mean_control and sd_control must be provided together",
+                field="sd_control" if self.mean_control is None else "mean_control",
+                value=(self.mean_control, self.sd_control),
+                constraint="both control fields or neither",
+            )
         return self
 
     @property
@@ -241,8 +279,10 @@ class SwitchbackPowerResult(CodedModel, BaseModel):
     """Immutable power result with a separate reason for every numeric null.
 
     ``mde_abs`` is the absolute favorable effect delta, not a standardized or
-    relative lift. Achieved-power and required-N leave it null with
-    ``mde_unavailable_reason='not_requested'``; there is no default target.
+    relative lift. ``mde_relative`` is the total effect over the control level,
+    ``mde_abs / mean_control``, not measured from the null. Achieved-power and
+    required-N leave ``mde_abs`` null with ``mde_unavailable_reason='not_requested'``;
+    there is no default target.
     Full assignment/window, labels, assumptions and decision metadata are
     retained in ``baseline`` and ``procedure`` and in their JSON serialization.
     """
@@ -259,6 +299,8 @@ class SwitchbackPowerResult(CodedModel, BaseModel):
     power: float | None = Field(ge=0, le=1, allow_inf_nan=False)
     mde_abs: float | None = Field(allow_inf_nan=False)
     admission_probability: float | None = Field(ge=0.0, le=1.0, allow_inf_nan=False)
+    mde_relative: float | None = Field(allow_inf_nan=False)
+    relative_bounds_probability: float | None = Field(ge=0.0, le=1.0, allow_inf_nan=False)
     n_unavailable_reason: UnavailableReason | None = None
     df_unavailable_reason: UnavailableReason | None = None
     delta_unavailable_reason: UnavailableReason | None = None
@@ -266,6 +308,8 @@ class SwitchbackPowerResult(CodedModel, BaseModel):
     power_unavailable_reason: UnavailableReason | None = None
     mde_unavailable_reason: UnavailableReason | None = None
     admission_probability_unavailable_reason: UnavailableReason | None = None
+    mde_relative_unavailable_reason: UnavailableReason | None = None
+    relative_bounds_probability_unavailable_reason: UnavailableReason | None = None
 
     @model_validator(mode="after")
     def _consistent(self) -> SwitchbackPowerResult:
@@ -279,6 +323,8 @@ class SwitchbackPowerResult(CodedModel, BaseModel):
                 "power": "power_unavailable_reason",
                 "mde_abs": "mde_unavailable_reason",
                 "admission_probability": "admission_probability_unavailable_reason",
+                "mde_relative": "mde_relative_unavailable_reason",
+                "relative_bounds_probability": "relative_bounds_probability_unavailable_reason",
             },
         )
         if (self.n is None) != (self.df is None) or (self.n is not None and self.df != self.n - 1):
@@ -296,6 +342,18 @@ class SwitchbackPowerResult(CodedModel, BaseModel):
                 field="mde_abs/delta",
                 value=(self.mde_abs, self.delta),
                 constraint="mde_abs equals delta",
+            )
+        if self.mde_relative is not None and (
+            self.baseline.mean_control is None
+            or self.mde_abs is None
+            or self.mde_relative != self.mde_abs / self.baseline.mean_control
+        ):
+            _invalid(
+                "result",
+                "mde_relative must equal mde_abs over the control level",
+                field="mde_relative",
+                value=(self.mde_relative, self.mde_abs),
+                constraint="mde_relative = mde_abs / mean_control",
             )
         return self
 
@@ -318,6 +376,10 @@ def _result(
     se_reason: UnavailableReason | None = None,
 ) -> SwitchbackPowerResult:
     admission_probability = _admission_probability(n, baseline) if n is not None else None
+    mde_relative, mde_relative_reason = relative_mde(baseline.mean_control, mde, mde_reason)
+    relative_probability, relative_reason = _relative_bounds_probability(
+        n, baseline, procedure, admission_probability, reason
+    )
     return SwitchbackPowerResult(
         baseline=baseline,
         procedure=procedure,
@@ -328,6 +390,8 @@ def _result(
         power=power,
         mde_abs=mde,
         admission_probability=admission_probability,
+        mde_relative=mde_relative,
+        relative_bounds_probability=relative_probability,
         n_unavailable_reason=reason if n is None else None,
         df_unavailable_reason=reason if n is None else None,
         admission_probability_unavailable_reason=reason if n is None else None,
@@ -335,6 +399,8 @@ def _result(
         standard_error_unavailable_reason=(se_reason or reason) if se is None else None,
         power_unavailable_reason=reason if power is None else None,
         mde_unavailable_reason=mde_reason if mde is None else None,
+        mde_relative_unavailable_reason=mde_relative_reason,
+        relative_bounds_probability_unavailable_reason=relative_reason,
     )
 
 
@@ -427,6 +493,42 @@ def _admission_probability(n: int, baseline: SwitchbackBaseline) -> float:
     assert sequence.scheme == "shared_schedule"
     p = sequence.probability_ct
     return 1.0 - p**n - (1.0 - p) ** n
+
+
+def _relative_bounds_probability(
+    n: int | None,
+    baseline: SwitchbackBaseline,
+    procedure: ContrastDecisionProcedure,
+    admission_probability: float | None,
+    reason: UnavailableReason,
+) -> tuple[float | None, UnavailableReason | None]:
+    """Chance the percent-lift bounds are finite: P(sqrt(n)*mean_C/sd_C > q) times admission.
+
+    q is the Student-t critical value on n-1 df: alpha/2 two-sided, alpha one-sided.
+    The noncentral survival function evaluates this upper tail directly, not as 1 - alpha.
+    A degenerate additive variance at the requested effect, or a metadata mismatch (the
+    baseline describes another procedure), withholds the bounds.
+    """
+    if baseline.mean_control is None or baseline.sd_control is None:
+        return None, "not_requested"
+    if n is None or admission_probability is None:
+        return None, reason
+    if reason in {"degenerate_zero_variance", "metadata_mismatch"}:
+        return None, reason
+    if baseline.sd_control == 0:
+        return 0.0, None
+    tail = procedure.alpha / 2 if procedure.alternative == "two-sided" else procedure.alpha
+    try:
+        critical = student_t_isf(tail, n - 1)
+    except ArithmeticError:
+        return None, "numerical_resolution"
+    ncp = math.sqrt(n) * baseline.mean_control / baseline.sd_control
+    if not math.isfinite(critical) or not math.isfinite(ncp):
+        return None, "unrepresentable"
+    value = admission_probability * float(nct.sf(critical, n - 1, ncp))
+    if not math.isfinite(value) or not 0.0 <= value <= 1.0:
+        return None, "numerical_resolution"
+    return value, None
 
 
 def _variance(delta: Fraction, baseline: SwitchbackBaseline) -> Fraction:
@@ -851,6 +953,29 @@ def switchback_minimum_detectable_effect(
 
 
 def switchback_minimum_detectable_effect(
+    n: int,
+    baseline: SwitchbackBaseline | SwitchbackWindowBaseline,
+    procedure: ContrastDecisionProcedure,
+    *,
+    target_power: float,
+) -> SwitchbackPowerResult | SwitchbackWindowPowerResult:
+    """First favorable absolute effect attaining target_power, analytically inverted.
+
+    mde_relative is mde_abs over the control level. It is recomputed here on the
+    returned row, since several solver paths copy mde_abs without revalidating.
+    """
+    row = _minimum_detectable_effect(n, baseline, procedure, target_power=target_power)
+    if not isinstance(row, SwitchbackPowerResult):
+        return row
+    mde_relative, reason = relative_mde(
+        row.baseline.mean_control, row.mde_abs, row.mde_unavailable_reason
+    )
+    return row.model_copy(
+        update={"mde_relative": mde_relative, "mde_relative_unavailable_reason": reason}
+    )
+
+
+def _minimum_detectable_effect(
     n: int,
     baseline: SwitchbackBaseline | SwitchbackWindowBaseline,
     procedure: ContrastDecisionProcedure,

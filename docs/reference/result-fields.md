@@ -198,7 +198,7 @@ on result objects and tables.
 | Evidence | Returns | Row type | Scale |
 |---|---|---|---|
 | Arm comparisons: `from_frame` (summary or panel), `from_unit_day_artifact`, `from_definitions`, `from_moments` | `LiftEstimates` | `LiftEstimate` | Usually relative lift: `0.05` is 5% above control. Read each row's `value_scale`. |
-| Switchback: `from_switchback_frame` | `ContrastResults` | `ContrastResult` | Additive difference in the metric's own units. |
+| Switchback: `from_switchback_frame` | `ContrastResults` | `ContrastResult` | Additive difference in the metric's own units on the result object; the readout row reports the percent lift in `lift` (`value_scale="relative"`) and the additive effect in `abs_*`. |
 
 A `LiftEstimate` can be absolute. An encouragement design's additive LATE row
 and an observational metric reported with `run(value_scale={metric: "absolute"})`
@@ -208,8 +208,8 @@ sibling with the same estimand, so a LATE does not imply a scale. Check
 `r.value_scale` (and `r.estimand`) on every row, and never compare a relative lift
 with an additive value numerically.
 `LiftEstimates.to_frame` and the readout rows have a `value_scale` column.
-`ContrastResults.to_frame` does not, because every contrast is additive; only
-the readout adapter below adds `value_scale="absolute"` to contrast rows.
+`ContrastResults.to_frame` does not, because every contrast is additive on the result object; the readout adapter below sets
+`value_scale="relative"` on each `ContrastResult` row, with `lift` as the percent lift and the additive effect in `abs_*`.
 
 The `readout_table` coeftable keeps per-row estimate evidence compact:
 decision-scope completeness, partial-view state, integrity, availability,
@@ -1169,11 +1169,11 @@ rows:
 
 | Key | Meaning |
 |---|---|
-| `lift`, `lower`, `higher`, `level`, `open_side` | The row's estimate and interval. On a contrast row `lift` holds the additive estimate, so read it with `value_scale`. `open_side` comes from the row's `lift`, so a set-only row's open upper end shows only as `higher is None`. |
+| `lift`, `lower`, `higher`, `level`, `open_side` | The row's estimate and interval, on the scale `value_scale` names. On a `ContrastResult` row `lift` is the percent lift, and `lower` and `higher` are its bounds, both `None` when no percent interval exists (see `relative_unavailable_reason`). The additive effect is in `abs_diff`, `abs_lb`, and `abs_ub`. `open_side` comes from the row's `lift`, so a set-only row's open upper end shows only as `higher is None`. |
 | `coverage_alpha` | The displayed interval's stored noncoverage budget, such as `0.05` for 95% coverage. It survives when `level` rounds to `1.0`; null means the budget is unavailable. It is not a family allocation or a reconstructed complement. |
 | `stat_sig`, `null_lift`, `null_abs` | The verdict and the nulls it was tested against. |
-| `value_scale`, `estimand`, `inference`, `role`, `discovery` | Row identity and status. Contrast rows set `value_scale="absolute"` and `group_id=treatment_group`. |
-| `decision_scale`, `decision_available` | `LiftEstimate`, `BreakoutEstimate`, and `DailyLiftEstimate` only: the scale the verdict is made on (`"absolute"` for a declared absolute margin, an additive-zero decision, or a native absolute row; `"relative"` otherwise), and whether a `False` verdict is a genuine non-rejection rather than the absence of a test. |
+| `value_scale`, `estimand`, `inference`, `role`, `discovery` | Row identity and status. `ContrastResult` rows set `value_scale="relative"` and `group_id=treatment_group`. |
+| `decision_scale`, `decision_available` | `LiftEstimate`, `BreakoutEstimate`, and `DailyLiftEstimate` set the scale the verdict is made on (`"absolute"` for a declared absolute margin, an additive-zero decision, or a native absolute row; `"relative"` otherwise). `ContrastResult` rows always use `"absolute"`, because the verdict is on the additive effect. `decision_available` is whether a `False` verdict is a genuine non-rejection rather than the absence of a test. |
 | `sequential_*` | Added when the row is sequential. |
 
 ```python
@@ -1188,9 +1188,10 @@ assert unbounded["lift"] is None and unbounded["lower"] > 0
 assert unbounded["higher"] is None and unbounded["stat_sig"]
 
 additive = by_metric["value"]
-assert additive["value_scale"] == "absolute"
+assert additive["value_scale"] == "relative" and additive["decision_scale"] == "absolute"
 assert additive["group_id"] == additive["treatment_group"] == "treatment"
-assert additive["lower"] <= additive["lift"] <= additive["higher"]
+assert additive["lift"] is not None and additive["lower"] is None and additive["higher"] is None
+assert additive["abs_lb"] <= additive["abs_diff"] <= additive["abs_ub"]
 ```
 
 ??? info "Install notes"
