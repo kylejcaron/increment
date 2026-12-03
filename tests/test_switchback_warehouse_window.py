@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 
+from increment._binding import binding_for
 from increment.errors import CodedError
 from increment.estimation.multiplicity import row_multiplicity_status
 from increment.semantics.assignment import SwitchbackWindow
@@ -19,6 +20,7 @@ from tests.test_switchback_window_frame import (
     B6,
     B_ONE,
     S6,
+    _frame_experiment,
     _run_window_frame,
     _window_rows,
 )
@@ -540,6 +542,24 @@ def test_warehouse_shared_block_invalid_allocation_refuses_at_load(tmp_path):
     assert raised.value.context["reason"] == "invalid_allocation"
 
 
+def _warehouse_envelope_allocation(tmp_path, units, *, probability: float):
+    ibis = pytest.importorskip("ibis")
+    con = ibis.duckdb.connect()
+    try:
+        _load_window_tables(con, units)
+        definitions = _window_definitions(
+            units, independence="unit_cycle", probability=probability, omit_allocation=True
+        )
+        experiment, reader = _load(_write_definitions(tmp_path, definitions), con)
+        try:
+            envelope = binding_for(experiment, reader).source.context.study.identification
+            return envelope.allocation
+        finally:
+            reader.close()
+    finally:
+        con.disconnect()
+
+
 @pytest.mark.parametrize("probability", [0.3, 0.8])
 def test_warehouse_window_derives_omitted_allocation(tmp_path, probability):
     units = {"a": A6, "b": B6}
@@ -555,6 +575,10 @@ def test_warehouse_window_derives_omitted_allocation(tmp_path, probability):
         allocation=explicit_allocation,
     )["orders"]
     assert derived.estimate.value == pytest.approx(explicit.estimate.value, rel=1e-12)
+    frame_experiment, frame_resolver = _frame_experiment(units, probability=probability)
+    frame_envelope = binding_for(frame_experiment, frame_resolver).source.context.study
+    warehouse_allocation = _warehouse_envelope_allocation(tmp_path, units, probability=probability)
+    assert warehouse_allocation == frame_envelope.identification.allocation == explicit_allocation
 
 
 def test_window_reducer_keeps_conversion_and_ratio_over_one_column_apart():
