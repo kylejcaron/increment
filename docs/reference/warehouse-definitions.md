@@ -80,7 +80,7 @@ The event time used for every window. A timestamp without a time zone is read as
 
 ### `entities`
 
-Unit identifier columns; the experiment's `unit` must be one of them.
+Unit identifier columns; the experiment's `unit` must be one of them. A report metric (`MetricTrends`) reads at its declared `entity`, so every fact source it reads must list that entity here; otherwise the report refuses with `report.metric.unsupported`. Total metrics take no entity and are unaffected.
 
 ### `facts`
 

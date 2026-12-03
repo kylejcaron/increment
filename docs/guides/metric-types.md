@@ -161,6 +161,9 @@ inferential results.
 ??? info "Statistical details and limits"
     Winsorization is not supported for conversion, retention, ratio, quantile,
     active, or sitewide metrics. Daily, as-of, and cohort readouts are refused.
+    `MetricTrends` refuses any winsorized mean with `report.metric.unsupported`; it
+    never reports raw values under the capped name. Capped estimates come from
+    fixed-horizon experiment reads.
     For a single upper percentile, randomized fixed-horizon two-sided unit
     inference defaults to `pooled-size-route-v1`, a provisional size route between
     two constructions of the same estimand. Pools of at least 20,000 units whose
