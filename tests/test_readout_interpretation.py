@@ -858,6 +858,8 @@ def test_switchback_contrast_is_sampling_available_and_renders_its_effect():
 
     expected_verdict = contrast_results_to_readout([result])[0]["stat_sig"]
     assert f"stat_sig={expected_verdict}" in decision
+    assert result.relative_unavailable_reason == "not_recorded"
+    assert "relative unavailable" not in text
 
 
 def test_decision_line_uses_interpreted_control_group():

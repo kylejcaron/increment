@@ -1962,8 +1962,9 @@ def _render_effect(row, *, qualify_method: bool = False):
     interpretation = render_effect_interpretation(row)
     if interpretation is not None:
         lines.append(f"{row.metric} {interpretation[0].lower()}{interpretation[1:]}")
+    # Switchback contrasts print their percent-lift state in the lift reading, not here.
     relative_reason = getattr(row, "relative_unavailable_reason", None)
-    if relative_reason:
+    if relative_reason and not contrast:
         lines.append(f"{row.metric} relative unavailable: {relative_reason}.")
     if getattr(row, "abs_diff", None) is not None:
         low = getattr(row, "abs_lb", None)
