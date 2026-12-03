@@ -209,10 +209,9 @@ See [Reading results](result-fields.md) for contrast rows and
   fixed-count rows record `K`, `m` and `m/K` instead. `probability_ct`,
   `ct_cycles` and `tc_cycles` are null; CT and TC are not cycle types here.
 - **`aggregation`, `probability_ct`, `randomization_law`, `independence_grain`,
-  `carryover_order`, `observation_steps`, `burnout_steps`, `retained_steps`,
+  `carryover_order`, `observation_steps`, `retained_steps`,
   `identifying_assumption`:** the declared design, echoed;
-  `retained_steps=observation_steps-carryover_order`. `burnout_steps` is
-  omitted when it is zero.
+  `retained_steps=observation_steps-carryover_order`.
 - **`point_available`, `sampling_available`, `failure_code`, `failure_context`:**
   distinguish no answer from a point without a test. A missing retained
   response records `unobserved_response`, `missing_count`, `first_missing_key`

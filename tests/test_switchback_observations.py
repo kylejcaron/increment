@@ -587,3 +587,49 @@ def test_missing_responses_are_checked_only_on_retained_steps():
     status, _ = cell.components["sampling"]
     assert status.code == "source.frame.switchback.response_unobserved"
     assert status.context["missing_count"] == 8
+
+
+def test_burnout_steps_stay_out_of_mean_and_ratio_row_payloads():
+    from increment.tables import estimates_to_readout
+
+    observed = _observed().with_columns(
+        pl.when(pl.col("step") == 2)
+        .then(pl.col("orders") + 1000)
+        .otherwise(pl.col("orders"))
+        .alias("orders"),
+        pl.lit(1).alias("visits"),
+    )
+    mean = MetricSpec(name="orders", value_column="orders")
+    rate = MetricSpec(
+        name="rate", type="ratio", numerator="orders", denominator="visits", missing="zero"
+    )
+    experiment, reader = _build(
+        observed,
+        _schedule("rate"),
+        mean,
+        rate,
+        assignment=_assignment(p_ct=0.5, washout=1, observation=1, burnout=1),
+    )
+    with reader:
+        results = view_readout(experiment, reader)
+    assert len(results) == 2
+    for result in results:
+        assert "burnout_steps" not in result.model_dump()
+    for row in estimates_to_readout(results):
+        assert "burnout_steps" not in row
+
+
+def test_null_burnout_response_does_not_block_a_complete_retained_step():
+    # Step 1 is the retained step and is complete; burn-out step 2 is logged with a null outcome.
+    observed = _observed().with_columns(
+        pl.when(pl.col("step") == 2).then(None).otherwise(pl.col("orders")).alias("orders")
+    )
+    experiment, reader = _build(
+        observed,
+        _schedule(),
+        assignment=_assignment(p_ct=0.5, washout=1, observation=1, burnout=1),
+    )
+    with reader:
+        (cell,) = run(experiment, reader).cells
+    assert cell.summary is not None
+    assert cell.summary.point is not None

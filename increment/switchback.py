@@ -2535,6 +2535,7 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
         exclude={
             "schedule_complete",
             "washout_rows",
+            "burnout_steps",
             "burnout_rows",
             "observation_rows",
             "retained_rows",

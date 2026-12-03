@@ -4540,6 +4540,7 @@ def _window_switchback(
     washout_steps: int = 0,
     observation_steps: int = 1,
     carryover_order: int = 0,
+    burnout_steps: int = 0,
     **changes: object,
 ) -> dict[str, object]:
     return _switchback(
@@ -4549,6 +4550,7 @@ def _window_switchback(
                 "washout_steps": washout_steps,
                 "observation_steps": observation_steps,
                 "carryover_order": carryover_order,
+                "burnout_steps": burnout_steps,
             },
         },
         **changes,
@@ -4587,6 +4589,18 @@ def test_null_step_refuses_unless_each_window_has_one_step(
         "step_required",
     )
     assert caught.value.context["field"] == "step"
+    assert caught.value.context["scheme"] == "bernoulli_window"
+
+
+def test_null_step_refuses_when_burnout_is_one():
+    with pytest.raises(CodedError) as caught:
+        SwitchbackDeclaration.model_validate(
+            _window_switchback(burnout_steps=1, columns={"step": None})
+        )
+    assert (caught.value.code, caught.value.context["reason"]) == (
+        "source.frame.switchback.columns",
+        "step_required",
+    )
     assert caught.value.context["scheme"] == "bernoulli_window"
 
 

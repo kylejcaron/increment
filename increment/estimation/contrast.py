@@ -414,7 +414,6 @@ class _MetricDesign(_FixedCountMetadata):
     carryover_order: int = Field(ge=0, strict=True)
     observation_steps: int = Field(ge=1, strict=True)
     retained_steps: int = Field(ge=1, strict=True)
-    burnout_steps: int = Field(default=0, ge=0, strict=True, exclude_if=lambda v: v == 0)
     identifying_assumption: Literal["no_residual_carryover_after_discarded_steps"] = (
         "no_residual_carryover_after_discarded_steps"
     )

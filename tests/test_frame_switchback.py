@@ -2526,6 +2526,23 @@ def test_dense_route_requires_every_burnout_row():
     assert raised.value.context["reason"] == "unexpected_domain"
 
 
+def test_burnout_rows_leave_dense_contrast_moments_unchanged():
+    # One washout, two retained steps, one burn-out step carrying +1000 outcomes.
+    burnout = [
+        dict(row, step=3, mean=cast(float, row["mean"]) + 1000.0, converted=True)
+        for row in _rows()
+        if row["step"] == 2
+    ]
+    plain = _source(assignment=_assignment(washout=1, observation=2))
+    logged = _source(_rows() + burnout, assignment=_assignment(washout=1, observation=2, burnout=1))
+    for name in ("mean", "converted"):
+        expected = plain.contrast_stats(next(m for m in plain.context.metrics if m.name == name))
+        actual = logged.contrast_stats(next(m for m in logged.context.metrics if m.name == name))
+        assert actual.reference_delta == expected.reference_delta
+        assert actual.m2_delta == expected.m2_delta
+        assert actual.exact_delta_total == expected.exact_delta_total
+
+
 def test_omitted_step_refuses_when_burnout_is_one():
     frame = pl.DataFrame(
         {

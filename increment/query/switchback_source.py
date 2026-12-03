@@ -238,6 +238,7 @@ class SwitchbackWarehouseSource:
             exclude={
                 "schedule_complete",
                 "washout_rows",
+                "burnout_steps",
                 "burnout_rows",
                 "observation_rows",
                 "retained_rows",
