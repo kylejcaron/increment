@@ -168,6 +168,30 @@ def test_zero_variance_control_withholds_relative_bounds():
     _assert_relative_matches(difference, 0, exact_row)
 
 
+@pytest.mark.parametrize(
+    ("control", "reason"),
+    [
+        (np.array([0.3, -0.1, 0.3, -0.1]), ""),
+        (np.full(4, -5.0), "nonpositive_arm_mean"),
+        (np.zeros(4), "zero_denominator"),
+    ],
+)
+def test_hand_replicates_match_runtime_percent_lift(control, reason):
+    arms = np.zeros((1, 2, 8), dtype=bool)
+    arms[..., ::2] = True
+    y = np.zeros((1, 2, 8))
+    y[..., ::2] = np.array([5.0, 6.0, 5.0, 6.0])
+    y[..., 1::2] = control
+    difference = window_difference_batch(arms, y)
+    exact = window_difference(_kept_series(arms[0], y[0]))
+    assert difference.available[0]
+    assert np.isfinite(difference.point[0])
+    assert difference.relative_reason[0] == reason
+    assert not difference.relative_bounded[0]
+    assert np.isnan(difference.relative_lower[0]) and np.isnan(difference.relative_upper[0])
+    _assert_relative_matches(difference, 0, _exact_relative(arms[0], y[0], exact))
+
+
 def test_campaign_cell_covers_near_nominal():
     record = run_cell(n_units=4, windows=48, p=0.5, rho=0.0, reps=400, seed=7)
     assert 0.90 <= record["coverage"] <= 0.99
