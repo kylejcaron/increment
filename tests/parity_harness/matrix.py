@@ -411,12 +411,7 @@ WINDOW_LAW_SWITCHBACK_INTERACTIONS: Mapping[str, SwitchbackInteraction] = {
             "a window is the randomized unit, so an arm-cluster declaration has no meaning",
             f"{_WINDOW_LAW_WAREHOUSE_TESTS}::test_warehouse_window_law_interactions_refuse",
         ),
-        frame=SwitchbackVerdict(
-            "construction_limited",
-            "source.frame.switchback.assignment",
-            "from_switchback_frame takes no cluster argument; the warehouse declaration refuses it",
-            f"{_WINDOW_LAW_WAREHOUSE_TESTS}::test_warehouse_window_law_interactions_refuse",
-        ),
+        frame_cell="mean-run-cluster-utc-error",
     ),
     "sequential": SwitchbackInteraction(
         "Sequential inference",
@@ -456,12 +451,7 @@ WINDOW_LAW_SWITCHBACK_INTERACTIONS: Mapping[str, SwitchbackInteraction] = {
             "switchback contrast evidence has no breakout view",
             f"{_WINDOW_LAW_WAREHOUSE_TESTS}::test_warehouse_window_law_interactions_refuse",
         ),
-        frame=SwitchbackVerdict(
-            "source_limited",
-            "source.frame.switchback.plan",
-            "from_switchback_frame takes no breakout argument; the warehouse declaration refuses it",
-            f"{_WINDOW_LAW_WAREHOUSE_TESTS}::test_warehouse_window_law_interactions_refuse",
-        ),
+        frame_cell="mean-breakout-none-utc-error",
     ),
     "multiplicity_roles": SwitchbackInteraction(
         "Several primary metrics",

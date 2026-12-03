@@ -355,7 +355,9 @@ def test_window_law_refusal_requests_match_the_record():
         for name, interaction in WINDOW_LAW_SWITCHBACK_INTERACTIONS.items()
         if interaction.frame is not None and interaction.frame.code is not None
     }
-    assert set(_FRAME_WINDOW_LAW_REQUESTS) | _FRAME_NOT_REQUESTABLE == refusing
+    assert set(_FRAME_WINDOW_LAW_REQUESTS) == refusing
+    for name in _FRAME_NOT_REQUESTABLE:
+        assert WINDOW_LAW_SWITCHBACK_INTERACTIONS[name].frame_cell is not None
 
 
 @pytest.mark.parametrize("interaction", sorted(_FRAME_WINDOW_LAW_REQUESTS))
