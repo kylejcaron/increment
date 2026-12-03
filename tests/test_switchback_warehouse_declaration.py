@@ -6,6 +6,7 @@ import warnings
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -120,21 +121,21 @@ def _bind(
     primary: str | Sequence[str | dict[str, Any]] | dict[str, Any] | None = None,
     allocation: dict[str, float] | None = None,
     fact_column: str | None = None,
+    omit_allocation: bool = False,
 ):
     import yaml
 
-    path = tmp_path / "definitions.yaml"
-    path.write_text(
-        yaml.safe_dump(
-            _definitions(
-                switchback=declaration,
-                metrics=metrics,
-                primary=primary,
-                allocation=allocation,
-                fact_column=fact_column,
-            )
-        ),
+    definitions: dict[str, Any] = _definitions(
+        switchback=declaration,
+        metrics=metrics,
+        primary=primary,
+        allocation=allocation,
+        fact_column=fact_column,
     )
+    if omit_allocation:
+        del definitions["experiments"][0]["allocation"]
+    path = tmp_path / "definitions.yaml"
+    path.write_text(yaml.safe_dump(definitions), encoding="utf-8")
     return _load(path, con)
 
 
@@ -5144,6 +5145,7 @@ def _warehouse_setup(
     extra_columns: Sequence[str] = (),
     forecast_type: str | None = None,
     stores: Sequence[str] = ("a", "b"),
+    omit_allocation: bool = False,
 ) -> tuple[Any, Any]:
     ibis = pytest.importorskip("ibis")
     con = ibis.duckdb.connect()
@@ -5234,6 +5236,7 @@ def _warehouse_setup(
             else [d["name"] for d in definitions]
         ),
         allocation=_allocation(law),
+        omit_allocation=omit_allocation,
     )
 
 
@@ -5779,7 +5782,7 @@ def test_single_key_per_arm_mapping_refuses_in_builders(tmp_path):
     assert caught.value.context["reason"] == "invalid_allocation"
 
 
-def test_three_arm_allocation_on_single_count_keeps_identification_code(tmp_path):
+def test_three_arm_allocation_on_single_count_refuses_at_envelope(tmp_path):
     ibis = pytest.importorskip("ibis")
     declaration = _switchback(
         assignment={
@@ -5795,5 +5798,20 @@ def test_three_arm_allocation_on_single_count_keeps_identification_code(tmp_path
     con = ibis.duckdb.connect()
     with pytest.raises(CodedError) as caught:
         _bind(tmp_path, con, declaration, allocation={"control": 0.5, "B": 0.25, "C": 0.25})
-    assert caught.value.code == "source.frame.switchback.identification"
-    assert caught.value.context["reason"] == "invalid_allocation"
+    assert caught.value.code == "facade.study.switchback_study.identification_exactly_one"
+
+
+def test_two_arm_design_without_allocation_keeps_todays_code(tmp_path):
+    with pytest.raises(CodedError) as caught:
+        _warehouse_setup(tmp_path, law="fixed_count", events=(), omit_allocation=True)
+    assert caught.value.code == "facade.study.switchback_study.identification_allocation_exactly"
+
+
+def test_two_arm_warehouse_experiment_json_unchanged(tmp_path):
+    fixture = "switchback_warehouse_two_arm_experiment_prechange.json"
+    expected = (Path(__file__).parent / "fixtures" / fixture).read_text(encoding="utf-8")
+    experiment, _reader = _warehouse_setup(
+        tmp_path, law="independent_bernoulli_order", events=_boundary_events()
+    )
+    # The fixture ends with the newline the end-of-file hook requires; to_json() does not.
+    assert experiment.to_json() == expected.removesuffix("\n")
