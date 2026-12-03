@@ -1,102 +1,91 @@
 # Custom comparisons on unit outcomes
 
 Use a custom comparison when you need a statistic Increment does not provide,
-while keeping Increment responsible for selecting eligible units and outcomes.
-The same `UnitComparison` class can run on supported dataframe and warehouse
-experiments.
+while Increment selects eligible units and outcomes. For a statistic that
+compares one treatment with one control, subclass `PairwiseComparison` and
+implement `compare(treatment, control)`. During a run, each argument is a
+one-dimensional NumPy array of outcome values for that arm.
 
-## Check a comparison class
+## Write a comparison
 
-`evaluate` receives an eager Narwhals frame with `unit_id`, `group_id`, and
-`value`. Check the class directly with a small PyArrow table. Include empty
-input and a one-unit arm so degenerate slices are handled explicitly.
-`name` defaults to the class name and can be set on the class or instance.
-`grains` defaults to `{"total", "daily", "asof"}`; set it to the views the
-comparison supports, for example `frozenset({"total"})`.
+This Mann–Whitney example reports the U statistic as the estimated probability
+that a randomly selected treatment value exceeds a randomly selected control
+value (with ties handled by the test), plus a two-sided p-value. A p-value is a
+measure of how unusual the observed result would be if the arms had the same
+distribution. The guard returns an unavailable result when either arm has
+fewer than two units.
 
 ```python
-import narwhals.stable.v2 as nw
-import pyarrow as pa
 from scipy.stats import mannwhitneyu
-from increment.estimators import ComparisonResult, ComparisonUnavailable, UnitComparison
-
-
-class MeanDifference(UnitComparison):
-    def evaluate(self, units, *, control, treatments):
-        arrays = {
-            arm: units.filter(nw.col("group_id") == arm)["value"].to_numpy()
-            for arm in (control, *treatments)
-        }
-        out = {}
-        for treatment in treatments:
-            c, t = arrays[control], arrays[treatment]
-            if len(c) == 0 or len(t) == 0:
-                out[treatment] = ComparisonUnavailable("an arm has no units")
-            else:
-                out[treatment] = ComparisonResult(estimate=float(t.mean() - c.mean()))
-        return out
-
-
-comparison = MeanDifference()
-empty = nw.from_native(pa.table({"unit_id": [], "group_id": [], "value": []}), eager_only=True)
-single = nw.from_native(
-    pa.table({"unit_id": ["c1", "t1"], "group_id": ["control", "treatment"], "value": [2.0, 3.0]}),
-    eager_only=True,
-)
-assert isinstance(
-    comparison.evaluate(empty, control="control", treatments=("treatment",))["treatment"],
+from increment.estimators import (
+    ComparisonResult,
     ComparisonUnavailable,
+    PairwiseComparison,
 )
-assert (
-    comparison.evaluate(single, control="control", treatments=("treatment",))["treatment"].estimate
-    == 1.0
-)
-control, treatments = "control", ("treatment",)
-control_values = single.filter(nw.col("group_id") == control)["value"].to_numpy()
-treatment_values = single.filter(nw.col("group_id") == treatments[0])["value"].to_numpy()
-assert mannwhitneyu(treatment_values, control_values).pvalue >= 0
+
+
+class MannWhitney(PairwiseComparison):
+    def compare(self, treatment, control):
+        if min(len(treatment), len(control)) < 2:
+            return ComparisonUnavailable("fewer than two units in an arm")
+        u, p = mannwhitneyu(treatment, control, alternative="two-sided")
+        return ComparisonResult(
+            estimate=float(u / (len(treatment) * len(control))),
+            p_value=float(p),
+        )
 ```
 
-To adapt an existing pairwise function `f`, convert each arm to a NumPy array
-and call it once per treatment:
+For a difference in averages, Welch's t-test allows the two arms to have
+different amounts of variation. The interval gives a range of effects
+compatible with the data at the stated 95% confidence level. Its guard uses
+the same minimum of two units per arm.
 
 ```python
-def compare_pairwise(f, units, *, control, treatments):
-    arms = {
-        g: units.filter(nw.col("group_id") == g)["value"].to_numpy() for g in (control, *treatments)
-    }
-    return {t: ComparisonResult(p_value=float(f(arms[t], arms[control]))) for t in treatments}
+from scipy.stats import ttest_ind
+from increment.estimators import (
+    ComparisonResult,
+    ComparisonUnavailable,
+    PairwiseComparison,
+)
+
+
+class WelchDifference(PairwiseComparison):
+    def compare(self, treatment, control):
+        if min(len(treatment), len(control)) < 2:
+            return ComparisonUnavailable("fewer than two units in an arm")
+        test = ttest_ind(treatment, control, equal_var=False)
+        interval = test.confidence_interval(0.95)
+        return ComparisonResult(
+            estimate=float(treatment.mean() - control.mean()),
+            p_value=float(test.pvalue),
+            lower=float(interval.low),
+            upper=float(interval.high),
+            level=0.95,
+        )
 ```
 
-The function must return a finite p-value in `[0, 1]`; include an estimate,
-interval, or both as appropriate for your statistic.
+## Check it before a run
 
-## Run a comparison
-
-A Mann–Whitney comparison can return its U statistic normalized to the
-probability scale. The small-arm guard keeps degenerate slices explicit.
+Call `compare` directly with small NumPy arrays to inspect a comparison. Here,
+the one-unit treatment arm returns `ComparisonUnavailable` instead of trying to
+calculate a test that needs more data.
 
 ```python
-import narwhals.stable.v2 as nw
-from scipy.stats import mannwhitneyu
-from increment.estimators import ComparisonResult, ComparisonUnavailable, UnitComparison
+import numpy as np
+from increment.estimators import ComparisonUnavailable
 
-
-class MannWhitney(UnitComparison):
-    def evaluate(self, units, *, control, treatments):
-        c = units.filter(nw.col("group_id") == control)["value"].to_numpy()
-        out = {}
-        for treatment in treatments:
-            t = units.filter(nw.col("group_id") == treatment)["value"].to_numpy()
-            if min(len(t), len(c)) < 2:
-                out[treatment] = ComparisonUnavailable("fewer than two units in an arm")
-                continue
-            u, p = mannwhitneyu(t, c, alternative="two-sided")
-            out[treatment] = ComparisonResult(
-                estimate=float(u / (len(t) * len(c))), p_value=float(p)
-            )
-        return out
+comparison = MannWhitney()
+available = comparison.compare(np.array([3.0, 5.0]), np.array([1.0, 2.0]))
+unavailable = comparison.compare(np.array([3.0]), np.array([1.0, 2.0]))
+assert available.p_value is not None
+assert isinstance(unavailable, ComparisonUnavailable)
 ```
+
+`name` defaults to the class name and can distinguish configurations. `grains`
+defaults to `{"total", "daily", "asof"}`; set it to the views the comparison
+supports, for example `frozenset({"total"})`.
+
+## Run it
 
 Pass an instance under the metric name. A panel experiment can include daily
 and as-of views; the comparison runs on total, daily, and as-of slices. The
@@ -153,12 +142,39 @@ def compare_warehouse(warehouse_experiment, warehouse_reader, comparison):
     )
 ```
 
-The `units` frame is backed by PyArrow. Use `.to_native()` for the Arrow table
-or one `.to_numpy()` call per arm. `.to_pandas()` needs pandas. To compare
-several metrics, build the request with a comprehension:
+The `units` frame used by `UnitComparison` is backed by PyArrow. Use
+`.to_native()` for the Arrow table or one `.to_numpy()` call per arm.
+`.to_pandas()` needs pandas. To compare several metrics, build the request with
+a comprehension:
 
 ```python
 comparisons = {metric: [MannWhitney()] for metric in ("orders", "revenue")}
+```
+
+## Statistics that need all arms
+
+Use `UnitComparison` when the statistic needs multiple arms at once or needs
+unit identifiers. Implement `evaluate` to receive the full eager unit slice,
+with `unit_id`, `group_id`, and `value` columns, and return one result for each
+treatment.
+
+```python
+import narwhals.stable.v2 as nw
+from increment.estimators import ComparisonResult, UnitComparison
+
+
+class MeanDifferenceFromControl(UnitComparison):
+    def evaluate(self, units, *, control, treatments):
+        arrays = {
+            arm: units.filter(nw.col("group_id") == arm)["value"].to_numpy()
+            for arm in (control, *treatments)
+        }
+        return {
+            treatment: ComparisonResult(
+                estimate=float(arrays[treatment].mean() - arrays[control].mean())
+            )
+            for treatment in treatments
+        }
 ```
 
 ## Read and adjust results
@@ -205,19 +221,21 @@ matching route. Windowed metrics run only on whole-window views from
 unwindowed metric. Custom comparisons accept unwindowed `mean` and `conversion`
 metrics, plus windowed `mean` and `conversion` metrics on those warehouse
 sources. They do not accept `ratio`, `quantile`, `retention`, `total`, `active`,
-or winsorized metrics.
-Ratio, quantile, retention, total, active, and winsorized metrics refuse with
-`comparison.metric_unsupported`; use an unwinsorized scalar mean or conversion.
-Switchback, clustered, observational, and encouragement designs refuse with
-`comparison.design_unsupported`. Sequential plans and `capture=` refuse with
+or winsorized metrics. Ratio, quantile, retention, total, active, and
+winsorized metrics refuse with `comparison.metric_unsupported`; use an
+unwinsorized scalar mean or conversion. Switchback, clustered, observational,
+and encouragement designs refuse with `comparison.design_unsupported`.
+Sequential plans and `capture=` refuse with
 `comparison.sequential_unsupported`. Use a supported randomized unit-level
 source when the moments or switchback routes apply.
 
-If `evaluate` raises, Increment reports `comparison.evaluate_failed` with the
-slice context and chains the original error. If constructing a
-`ComparisonResult` or `ComparisonUnavailable` inside `evaluate` raises a
-value-holder refusal, Increment reports `comparison.result_invalid` with the
-same slice context and chains the constructor error. Other `CodedError`
-exceptions raised by `evaluate` propagate unchanged. Return
-`ComparisonUnavailable` for expected degenerate cases, such as an arm with
-too few observations.
+If `compare` (or `evaluate`) raises, Increment reports
+`comparison.evaluate_failed` with the slice context and chains the original
+error. The refusal lists every treatment in the slice; the chained error's
+note names the treatment whose comparison raised. If constructing a
+`ComparisonResult` or `ComparisonUnavailable` inside `compare` or `evaluate`
+raises a value-holder refusal, Increment reports `comparison.result_invalid`
+with the same slice context and chains the constructor error. Other
+`CodedError` exceptions raised by `compare` or `evaluate` propagate unchanged.
+Return `ComparisonUnavailable` for expected degenerate cases, such as an arm
+with too few observations.

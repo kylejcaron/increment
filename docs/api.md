@@ -38,6 +38,8 @@ is not a promise that execution will succeed; see
 
 ::: increment.estimators.UnitComparison
 
+::: increment.estimators.PairwiseComparison
+
 ::: increment.estimators.ComparisonResult
 
 ::: increment.estimators.ComparisonUnavailable
@@ -383,7 +385,8 @@ values.
   are still handled as before.
 
 - `run(..., comparisons=...)` accepts analyst-defined `UnitComparison`
-  instances and returns nominal rows on `RunResult.comparisons`. The
+  instances, including `PairwiseComparison` for one-treatment-at-a-time
+  statistics, and returns nominal rows on `RunResult.comparisons`. The
   [custom comparisons guide](guides/custom-comparisons.md) covers prepared unit
   slices, unavailable rows, repeated looks, and user-managed multiplicity.
 

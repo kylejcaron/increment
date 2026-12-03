@@ -7,6 +7,9 @@ import pickle
 from datetime import datetime
 from typing import Any, cast
 
+import narwhals.stable.v2 as nw
+import numpy as np
+import pyarrow as pa
 import pytest
 
 from increment.comparisons import (
@@ -14,6 +17,7 @@ from increment.comparisons import (
     ComparisonResults,
     ComparisonRow,
     ComparisonUnavailable,
+    PairwiseComparison,
     UnitComparison,
     _UnavailableRow,
     check_output,
@@ -27,6 +31,76 @@ class SimpleComparison(UnitComparison):
 
     def evaluate(self, units, *, control, treatments):
         return {arm: ComparisonResult(estimate=0.5, p_value=0.05) for arm in treatments}
+
+
+def _pairwise_units():
+    return nw.from_native(
+        pa.table(
+            {
+                "unit_id": ["c1", "c2", "b1", "a1", "a2", "a3"],
+                "group_id": ["C", "C", "B", "A", "A", "A"],
+                "value": pa.array([1, 2, 3, 4, 5, 6], type=pa.float64()),
+            }
+        ),
+        eager_only=True,
+    )
+
+
+def test_pairwise_compare_receives_arm_arrays_per_treatment() -> None:
+    class Recording(PairwiseComparison):
+        calls = []
+
+        def compare(self, treatment, control):
+            self.calls.append((treatment, control))
+            return ComparisonResult(estimate=float(treatment[0]))
+
+    comparison = Recording()
+    result = comparison.evaluate(_pairwise_units(), control="C", treatments=("B", "A"))
+    assert all(isinstance(t, np.ndarray) and t.ndim == 1 for t, _ in comparison.calls)
+    assert all(isinstance(c, np.ndarray) and c.ndim == 1 for _, c in comparison.calls)
+    np.testing.assert_array_equal(comparison.calls[0][0], [3.0])
+    np.testing.assert_array_equal(comparison.calls[1][0], [4.0, 5.0, 6.0])
+    for _, control_values in comparison.calls:
+        np.testing.assert_array_equal(control_values, [1.0, 2.0])
+    assert tuple(result) == ("B", "A")
+    assert result == {"B": ComparisonResult(estimate=3.0), "A": ComparisonResult(estimate=4.0)}
+
+
+def test_pairwise_in_place_changes_do_not_leak() -> None:
+    class Mutating(PairwiseComparison):
+        calls = []
+
+        def compare(self, treatment, control):
+            self.calls.append((treatment.copy(), control.copy()))
+            if len(self.calls) == 1:
+                control -= 10
+                treatment[:] = 0
+            return ComparisonResult(estimate=0.0)
+
+    comparison = Mutating()
+    comparison.evaluate(_pairwise_units(), control="C", treatments=("B", "A"))
+    np.testing.assert_array_equal(comparison.calls[1][0], [4.0, 5.0, 6.0])
+    np.testing.assert_array_equal(comparison.calls[1][1], [1.0, 2.0])
+
+
+def test_pairwise_exception_notes_failing_treatment() -> None:
+    class Broken(PairwiseComparison):
+        def compare(self, treatment, control):
+            if treatment[0] == 4:
+                raise ValueError("bad arm")
+            return ComparisonResult(estimate=0.0)
+
+    with pytest.raises(ValueError) as caught:
+        Broken().evaluate(_pairwise_units(), control="C", treatments=("B", "A"))
+    assert any("'A'" in note and "'C'" in note for note in caught.value.__notes__)
+
+
+def test_pairwise_requires_compare() -> None:
+    class Missing(PairwiseComparison):
+        pass
+
+    with pytest.raises(TypeError):
+        Missing()
 
 
 def test_comparison_instance_validation() -> None:

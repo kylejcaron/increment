@@ -10,6 +10,9 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Literal, NoReturn
 
+import narwhals.stable.v2 as nw
+import numpy
+
 from increment._literals import Backend, default_frame_backend
 from increment.errors import InvalidRequestError, RefusalSpec, UnsupportedRequestError, refuse
 
@@ -114,6 +117,39 @@ class UnitComparison(ABC):
             A mapping from each treatment arm to a ComparisonResult or
             ComparisonUnavailable.
         """
+
+
+class PairwiseComparison(UnitComparison):
+    """Write a two-sample comparison as one ``compare(treatment, control)`` method.
+
+    During a run, ``compare`` receives non-empty, one-dimensional float64 NumPy
+    arrays in slice row order. Statistics that need all arms at once should use
+    :class:`UnitComparison` directly.
+    """
+
+    @abstractmethod
+    def compare(
+        self, treatment: numpy.ndarray, control: numpy.ndarray
+    ) -> ComparisonResult | ComparisonUnavailable:
+        """Compare one treatment array with the control array."""
+
+    def evaluate(
+        self, units, *, control: str, treatments: tuple[str, ...]
+    ) -> dict[str, ComparisonResult | ComparisonUnavailable]:
+        """Split a unit slice into arrays and compare each treatment in order."""
+        control_values = units.filter(nw.col("group_id") == control)["value"].to_numpy()
+        results: dict[str, ComparisonResult | ComparisonUnavailable] = {}
+        for treatment in treatments:
+            treatment_values = units.filter(nw.col("group_id") == treatment)["value"].to_numpy()
+            try:
+                results[treatment] = self.compare(
+                    numpy.array(treatment_values, copy=True),
+                    numpy.array(control_values, copy=True),
+                )
+            except Exception as error:
+                error.add_note(f"while comparing treatment {treatment!r} with control {control!r}")
+                raise
+        return results
 
 
 _REFUSALS = {

@@ -9,7 +9,7 @@ import pytest
 
 from increment import MetricSpec, View, from_frame, run
 from increment._run import _run_with_comparisons
-from increment.comparisons import ComparisonResult, UnitComparison
+from increment.comparisons import ComparisonResult, PairwiseComparison, UnitComparison
 from increment.errors import CodedError
 from increment.readouts._comparisons import ComparisonRequest
 from increment.semantics.design import Randomized
@@ -265,6 +265,93 @@ def test_mann_whitney_daily_and_asof_values():
     assert daily.n_control == daily.n_treatment == 3
     assert daily.notes and asof.notes
     assert daily.view_hash != asof.view_hash
+
+
+def test_pairwise_mann_whitney_matches_spec_values():
+    from scipy.stats import mannwhitneyu
+
+    class MannWhitney(PairwiseComparison):
+        def compare(self, treatment, control):
+            u = mannwhitneyu(treatment, control, alternative="two-sided").statistic
+            return ComparisonResult(
+                estimate=u / (len(treatment) * len(control)),
+                p_value=mannwhitneyu(treatment, control, alternative="two-sided").pvalue,
+            )
+
+    experiment, reader = _experiment(views=(View.overall(), View.daily(), View.asof()))
+    with reader:
+        actual, rows = _run_with_comparisons(
+            experiment, reader, ComparisonRequest({"orders": (MannWhitney(),)})
+        )
+    daily_frame = cast(pa.Table, actual.readout(View.daily()).to_frame(backend="pyarrow"))
+    builtin_days = set(daily_frame.column("ds").to_pylist())
+    assert all(row.ds in builtin_days for row in rows if row.view == "daily" and row.ds is not None)
+    daily = next(
+        row
+        for row in rows
+        if row.view == "daily"
+        and row.ds is not None
+        and cast(date, row.ds).day == 2
+        and row.treatment == "B"
+    )
+    asof = next(
+        row
+        for row in rows
+        if row.view == "asof"
+        and row.ds is not None
+        and cast(date, row.ds).day == 2
+        and row.treatment == "B"
+    )
+    assert daily.estimate == pytest.approx(4 / 9)
+    assert asof.estimate == pytest.approx(1 / 2)
+    assert daily.n_control == daily.n_treatment == 3
+    assert daily.p_value is not None and 0 <= daily.p_value <= 1
+
+
+def test_pairwise_non_result_return_is_result_invalid():
+    class Invalid(PairwiseComparison):
+        def compare(self, treatment, control):
+            return 0.5
+
+    experiment, reader = _experiment()
+    with reader, pytest.raises(CodedError) as caught:
+        _run_with_comparisons(experiment, reader, ComparisonRequest({"orders": (Invalid(),)}))
+    assert caught.value.code == "comparison.result_invalid"
+    assert caught.value.context["treatment"] == "B"
+
+
+def test_pairwise_exception_is_evaluate_failed():
+    class Broken(PairwiseComparison):
+        def compare(self, treatment, control):
+            raise ZeroDivisionError
+
+    experiment, reader = _experiment()
+    with reader, pytest.raises(CodedError) as caught:
+        _run_with_comparisons(experiment, reader, ComparisonRequest({"orders": (Broken(),)}))
+    assert caught.value.code == "comparison.evaluate_failed"
+    assert isinstance(caught.value.__cause__, ZeroDivisionError)
+    assert {"metric", "comparison"} <= set(caught.value.context)
+
+
+def test_pairwise_skips_empty_treatment():
+    class Recording(PairwiseComparison):
+        calls = []
+
+        def compare(self, treatment, control):
+            self.calls.append(treatment.copy())
+            return ComparisonResult(estimate=0.1)
+
+    comparison = Recording()
+    experiment, reader = _experiment(empty_a=True, views=(View.daily(),))
+    with reader:
+        _, rows = _run_with_comparisons(
+            experiment, reader, ComparisonRequest({"orders": (comparison,)})
+        )
+    assert all(len(values) for values in comparison.calls)
+    assert len(comparison.calls) == sum(
+        row.treatment == "B" and row.unavailable_reason is None for row in rows
+    )
+    assert any(row.treatment == "A" and row.unavailable_reason == "empty_arm" for row in rows)
 
 
 def test_evaluate_exception_is_wrapped():
