@@ -714,10 +714,8 @@ class ExperimentArchive:
         if replications.selection == "outcome_independent":
             self._refuse_seen_exclusions(program)
         members_ids = {member.experiment_id for member in members}
-        if (
-            self._leaves_out_registered(program, members_ids)
-            and self._stated_rule(program, replications.inclusion_rule) is None
-        ):
+        stated = self._stated_rule(program, replications.inclusion_rule)
+        if self._leaves_out_registered(program, members_ids) and stated is None:
             refuse(
                 _SET_MISMATCH,
                 reason="it leaves out a registered experiment without an inclusion_rule",

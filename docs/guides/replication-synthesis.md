@@ -333,9 +333,9 @@ If the archive refuses a request:
 - `portfolio.archive.replication_set_mismatch`: the set was edited or built
   elsewhere, or the program changed after it was built (one of the program's
   experiments was excluded, or another was registered); build it again with
-  `replication_set`, passing the same `experiments=` and `inclusion_rule`, and say
-  in `inclusion_rule` why a newly registered experiment is left out if it should
-  not count.
+  `replication_set`, passing the same `experiments=` without any experiment
+  excluded since and the same `inclusion_rule`, and say in `inclusion_rule` why a
+  newly registered experiment is left out if it should not count.
 - `portfolio.archive.unsupported_schema`: a file from a newer version needs a
   newer Increment; restore a damaged file from version control.
 - `store.run.not_found` from `add_run`: the run may not have been saved. Rerun

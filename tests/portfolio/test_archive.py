@@ -972,6 +972,16 @@ def test_excluded_experiments_leave_the_set_and_are_named_in_its_inclusion_rule(
         archive.records(ParquetResultsStore(tmp_path / "runs"), generated_only)
     assert _code(excinfo) == "portfolio.archive.replication_set_mismatch"
 
+    # Even when every left-out experiment is excluded, an outdated note refuses.
+    archive.exclude("central", reason="registered by mistake", at=LATER)
+    current = _replication_set(archive, inclusion_rule=None)
+    archive.records(ParquetResultsStore(tmp_path / "runs"), current)
+    _register(archive, "zzz")
+    archive.exclude("zzz", reason="registered by mistake", at=LATER)
+    with pytest.raises(CodedError) as excinfo:
+        archive.records(ParquetResultsStore(tmp_path / "runs"), current)
+    assert _code(excinfo) == "portfolio.archive.replication_set_mismatch"
+
 
 def test_exclusion_is_saved_in_utc_and_survives_correcting_the_registration(tmp_path):
     path = tmp_path / "archive.json"
