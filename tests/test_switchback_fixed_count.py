@@ -602,7 +602,7 @@ def _saved_three_arm_registration() -> str:
     return json.dumps(payload)
 
 
-def test_saved_multi_arm_registration_loads_after_table_narrows(monkeypatch):
+def test_saved_multi_arm_registration_loads_without_readmission(monkeypatch):
     def refuse_readmission(*args, **kwargs):
         raise AssertionError("loading a saved registration must not admit the design again")
 
