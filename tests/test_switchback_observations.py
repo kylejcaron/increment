@@ -541,3 +541,49 @@ def test_shared_retained_period_overflow_refuses_before_contrast_reduction():
         _build(rows, schedule, assignment=assignment)
     assert caught.value.code == "source.frame.switchback.numeric"
     assert caught.value.context["reason"] == "aggregated_outcome_overflow"
+
+
+def test_logged_responses_in_burnout_steps_are_accepted_and_never_retained():
+    # Steps: 0 washout, 1 carryover, 2 retained, 3 burn-out. Burn-out rows carry +1000.
+    plain = _observed()
+    burnout = plain.filter(pl.col("step") == 2).with_columns(
+        pl.lit(3).cast(plain.schema["step"]).alias("step"),
+        (pl.col("orders") + 1000).alias("orders"),
+    )
+    experiment, reader = _build(
+        plain, _schedule(), assignment=_assignment(p_ct=0.5, carryover_order=1)
+    )
+    with reader:
+        (without,) = run(experiment, reader).cells
+    experiment, reader = _build(
+        pl.concat([plain, burnout]),
+        _schedule(),
+        assignment=_assignment(p_ct=0.5, carryover_order=1, burnout=1),
+    )
+    with reader:
+        (with_burnout,) = run(experiment, reader).cells
+    assert with_burnout.summary is not None
+    assert without.summary is not None
+    assert with_burnout.summary.point == without.summary.point
+    assert with_burnout.summary.lower == without.summary.lower
+    assert with_burnout.summary.upper == without.summary.upper
+
+
+def test_missing_responses_are_checked_only_on_retained_steps():
+    # 1/1/+1 window: step 0 is washout; retained step 1 and burn-out step 2 are both in the frame.
+    assignment = _assignment(p_ct=0.5, washout=1, observation=1, burnout=1)
+    experiment, reader = _build(
+        _observed().filter(pl.col("step") != 0), _schedule(), assignment=assignment
+    )
+    with reader:
+        (cell,) = run(experiment, reader).cells
+    assert cell.summary is not None
+    assert cell.summary.point is not None
+    experiment, reader = _build(
+        _observed().filter(pl.col("step") == 2), _schedule(), assignment=assignment
+    )
+    with reader:
+        (cell,) = run(experiment, reader).cells
+    status, _ = cell.components["sampling"]
+    assert status.code == "source.frame.switchback.response_unobserved"
+    assert status.context["missing_count"] == 8

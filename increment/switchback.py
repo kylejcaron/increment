@@ -216,9 +216,11 @@ class SwitchbackAssignmentDiagnostic(_FixedCountMetadata):
     observation_steps: int = Field(ge=1)
     retained_steps: int = Field(ge=1)
     washout_rows: int = Field(ge=0)
+    burnout_rows: int = Field(default=0, ge=0, exclude_if=lambda v: v == 0)
     observation_rows: int = Field(ge=1)
     retained_rows: int = Field(ge=1)
     carryover_order: int = Field(ge=0)
+    burnout_steps: int = Field(default=0, ge=0, exclude_if=lambda v: v == 0)
     identifying_assumption: Literal["no_residual_carryover_after_discarded_steps"] = (
         "no_residual_carryover_after_discarded_steps"
     )
@@ -788,9 +790,10 @@ def _retained_blocks(
 ) -> _RetainedBlocks:
     """Group retained observation steps by unit-cycle-period.
 
-    Retained steps satisfy ``step >= washout_steps + carryover_order``: the
-    declared washout, plus any additional post-washout steps still assumed
-    contaminated, are both discarded before grouping.
+    Retained steps satisfy ``washout_steps + carryover_order <= step <
+    washout_steps + observation_steps``: the declared washout and any additional
+    post-washout steps still assumed contaminated are discarded. Burn-out steps
+    at the end of each period are logged but dropped before grouping.
 
     Discarding and ordering run in the frame engine over whole columns.
     Ordering by the key columns and then by the row index leaves every block
@@ -804,8 +807,8 @@ def _retained_blocks(
     schema = frame.schema
     selected = frame.select(*dict.fromkeys((*keys, step, *measures)))
     retain_from_step = washout_steps + carryover_order
-    if retain_from_step:
-        selected = selected.filter(nw.col(step) >= retain_from_step)
+    retain_to_step = washout_steps + observation_steps
+    selected = selected.filter((nw.col(step) >= retain_from_step) & (nw.col(step) < retain_to_step))
     ordered = selected.with_row_index("__row_order__").sort(*keys, "__row_order__")
     rows = observation_steps - carryover_order
     per_unit = len(cycles) * periods_per_cycle * rows
@@ -1820,8 +1823,10 @@ def admit_switchback_assignment(
         n_blocks=len(cycles) if shared else None,
         washout_steps=window.washout_steps,
         observation_steps=window.observation_steps,
+        burnout_steps=window.burnout_steps,
         retained_steps=window.observation_steps - window.carryover_order,
         washout_rows=scheduled_periods * window.washout_steps,
+        burnout_rows=scheduled_periods * window.burnout_steps,
         observation_rows=scheduled_periods * window.observation_steps,
         retained_rows=scheduled_periods * (window.observation_steps - window.carryover_order),
         carryover_order=window.carryover_order,
@@ -2262,16 +2267,18 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
     subset of treated positions in each cycle.
 
     Each period retains ``observation_steps - carryover_order`` steps starting
-    at ``washout_steps + carryover_order``. Identification assumes no residual
+    at ``washout_steps + carryover_order``. Burn-out steps at the end of each period are
+    logged but never retained. Identification assumes no residual
     carryover after the discarded steps. Ratios use treated and control ratios
     of retained totals. For a CUPED mean, ``pre_assignment_forecasts`` supplies
     one forecast of that total per unit, cycle and period. Its ``forecast_at``
     timestamps must all strictly precede the earliest ``assigned_at``.
     ``period`` may be omitted only for a per-window coin-flip schedule, where each window is its
-    own period. For that schedule, ``step`` may also be omitted when each window has one step and
-    no washout. With a declared calendar, pass ``timestamp`` instead of ``step``: events are placed
-    on the calendar's cycle, period and step. Events before the calendar start or after its
-    horizon are counted in the diagnostics and excluded from the estimate.
+    own period. For that schedule, ``step`` may also be omitted when each window has one step,
+    no washout and no burn-out. With a declared calendar, pass ``timestamp`` instead of
+    ``step``: events are placed on the calendar's cycle, period and step. Events before the
+    calendar start or after its horizon are counted in the diagnostics and excluded from the
+    estimate.
     """
     from increment._frame_validation import (
         _validate_switchback_domains,
@@ -2294,6 +2301,7 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
         washout_steps=assignment.window.washout_steps,
         observation_steps=assignment.window.observation_steps,
         carryover_order=assignment.window.carryover_order,
+        burnout_steps=assignment.window.burnout_steps,
     )
     _refuse_calendar_without_log(assignment, schedule)
     schema = eager_frame(frame).schema if _metrics_need_schema(metrics) else None
@@ -2393,9 +2401,14 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
     )
 
     window = assignment.window
-    total_steps = window.washout_steps + window.observation_steps
-    step_domain = range(
-        0 if schedule is None else window.washout_steps + window.carryover_order, total_steps
+    # Schedule reconciliation keeps only retained steps; the dense route keeps every step of a period.
+    step_domain = (
+        range(0, window.steps_per_period)
+        if schedule is None
+        else range(
+            window.washout_steps + window.carryover_order,
+            window.washout_steps + window.observation_steps,
+        )
     )
 
     cycles, _, _ = _validate_switchback_domains(
@@ -2522,6 +2535,7 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
         exclude={
             "schedule_complete",
             "washout_rows",
+            "burnout_rows",
             "observation_rows",
             "retained_rows",
             "integrity_failures",

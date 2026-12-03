@@ -142,13 +142,18 @@ class SwitchbackWindow(_AssignmentModel):
     carryover_order``. ``carryover_order=0`` is the plain
     no-residual-carryover-after-washout case. Declaring an order is an
     assumption, not something a balance diagnostic can prove true.
+
+    ``burnout_steps`` names steps at the end of every period, after the
+    retained window, that are logged but never retained for inference.
+    A period spans ``steps_per_period`` steps, burn-out included.
     """
 
     washout_steps: int = Field(ge=0)
     observation_steps: int = Field(ge=1)
     carryover_order: int = 0
+    burnout_steps: int = Field(default=0, ge=0, exclude_if=lambda v: v == 0)
 
-    @field_validator("washout_steps", "observation_steps", mode="before")
+    @field_validator("washout_steps", "observation_steps", "burnout_steps", mode="before")
     @classmethod
     def _validate_steps(cls, v: object) -> object:
         return _reject_bool(v)
@@ -177,7 +182,7 @@ class SwitchbackWindow(_AssignmentModel):
 
     @property
     def steps_per_period(self) -> int:
-        return self.washout_steps + self.observation_steps
+        return self.washout_steps + self.observation_steps + self.burnout_steps
 
 
 class SwitchbackCalendar(_AssignmentModel):

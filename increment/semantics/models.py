@@ -2077,6 +2077,7 @@ class SwitchbackDeclaration(_Base):
             washout_steps=self.assignment.window.washout_steps,
             observation_steps=self.assignment.window.observation_steps,
             carryover_order=self.assignment.window.carryover_order,
+            burnout_steps=self.assignment.window.burnout_steps,
         )
         # A calendar keys each event by its effective timestamp column and sets its step, so the
         # unused step role does not count toward distinctness.

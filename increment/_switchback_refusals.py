@@ -133,6 +133,7 @@ def refuse_switchback_step_roles(
     washout_steps: int,
     observation_steps: int,
     carryover_order: int,
+    burnout_steps: int,
 ) -> None:
     """Refuse step and timestamp roles that conflict with the calendar, or are missing.
 
@@ -147,6 +148,7 @@ def refuse_switchback_step_roles(
         "washout_steps": washout_steps,
         "observation_steps": observation_steps,
         "carryover_order": carryover_order,
+        "burnout_steps": burnout_steps,
     }
     if calendar and frame and timestamp is None:
         refuse(
@@ -180,7 +182,7 @@ def refuse_switchback_step_roles(
             reason="period_required",
             **law,
         )
-    one_step = washout_steps == 0 and observation_steps == 1
+    one_step = washout_steps == 0 and observation_steps == 1 and burnout_steps == 0
     if step is None and not calendar and not (coin_flip and one_step and carryover_order == 0):
         refuse(
             SWITCHBACK_COLUMNS,

@@ -415,3 +415,25 @@ def test_stand_in_replace_keeps_draw_fields():
     assert stand_in.procedure == schedule.procedure
     assert stand_in.assignment is schedule.assignment
     assert stand_in.identification is schedule.identification
+
+
+def test_drawn_period_spans_washout_observation_and_burnout():
+    # (1 washout + 1 observation + 1 burn-out) x 30 minutes = 90 minutes per period.
+    calendar = SwitchbackCalendar(
+        start=datetime(2026, 3, 2, 8, tzinfo=UTC), step=timedelta(minutes=30)
+    )
+    assignment = SwitchbackAssignment(
+        sequence=IndependentBernoulliOrder(),
+        calendar=calendar,
+        window=SwitchbackWindow(washout_steps=1, observation_steps=1, burnout_steps=1),
+    )
+    log = nw.from_native(
+        draw_switchback_schedule(
+            assignment, DESIGN, units=["north", "south"], cycles=2, seed=29, backend="polars"
+        ).assignments,
+        eager_only=True,
+    )
+    assert set((log["period_end"] - log["period_start"]).to_list()) == {timedelta(minutes=90)}
+    # Cycle 1, period 0 starts (1 * 2 + 0) * 3 steps = 3 hours after the start.
+    row = log.filter((nw.col("unit") == "north") & (nw.col("cycle") == 1) & (nw.col("period") == 0))
+    assert row["period_start"].to_list() == [datetime(2026, 3, 2, 11, tzinfo=UTC)]

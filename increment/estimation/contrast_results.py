@@ -391,6 +391,7 @@ class ContrastResult(_FixedCountMetadata):
     minimum_cycles_per_unit: int | None = Field(default=None, ge=1, strict=True)
     maximum_cycles_per_unit: int | None = Field(default=None, ge=1, strict=True)
     washout_steps: int = Field(default=0, ge=0, strict=True)
+    burnout_steps: int = Field(default=0, ge=0, strict=True, exclude_if=lambda v: v == 0)
     effective_alpha: float | None = Field(default=None, gt=0, lt=1, allow_inf_nan=False)
     refusal_probability_upper: float | None = Field(default=None, ge=0, le=1, allow_inf_nan=False)
     residual_cutoff: float | None = Field(default=None, ge=0, allow_inf_nan=False)

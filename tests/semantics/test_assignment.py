@@ -328,3 +328,18 @@ def test_assignment_with_calendar_round_trips_through_json():
     text = assignment.model_dump_json()
     assert json.loads(text)["calendar"] == {"start": "2026-03-02T08:00:00Z", "step": "PT1800S"}
     assert SwitchbackAssignment.model_validate_json(text) == assignment
+
+
+def test_burnout_is_omitted_at_zero_and_recorded_otherwise():
+    assert (
+        "burnout_steps" not in SwitchbackWindow(washout_steps=1, observation_steps=2).model_dump()
+    )
+    burned = SwitchbackWindow(washout_steps=1, observation_steps=2, burnout_steps=1)
+    assert burned.model_dump()["burnout_steps"] == 1
+    assert burned.steps_per_period == 4
+
+
+def test_boolean_burnout_refuses():
+    with pytest.raises(InvalidRequestError) as exc_info:
+        SwitchbackWindow(washout_steps=1, observation_steps=2, burnout_steps=True)
+    assert exc_info.value.code == "definition.assignment.reject_bool"

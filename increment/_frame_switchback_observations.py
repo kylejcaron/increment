@@ -358,6 +358,11 @@ def _observation_indices(
     return indices
 
 
+def _retained_rows(frame: nw.DataFrame[Any], step: str, retained: range) -> nw.DataFrame[Any]:
+    """Rows whose step lies in the retained window; carryover and burn-out steps are excluded."""
+    return frame.filter((nw.col(step) >= retained.start) & (nw.col(step) < retained.stop))
+
+
 def _missing_responses(
     frame: nw.DataFrame[Any],
     specs: Sequence[MetricSpec],
@@ -366,7 +371,7 @@ def _missing_responses(
     indices: dict[_Step, int],
     retained: range,
 ) -> dict[str, MissingSwitchbackResponse]:
-    n_retained = sum(key[3] >= retained.start for key in indices)
+    n_retained = sum(retained.start <= key[3] < retained.stop for key in indices)
     n_absent = len(arms) * (retained.stop - retained.start) - n_retained
     first_absent = (
         next(
@@ -378,7 +383,7 @@ def _missing_responses(
         if n_absent
         else None
     )
-    recorded = frame.filter(nw.col(axes.step) >= retained.start)
+    recorded = _retained_rows(frame, axes.step, retained)
     missing: dict[str, MissingSwitchbackResponse] = {}
     for spec in specs:
         # A ratio needs its measured denominator even when an absent numerator means zero.
@@ -410,7 +415,7 @@ def _align(
     retained: range,
 ) -> nw.DataFrame[Any]:
     expected_rows = len(arms) * (retained.stop - retained.start)
-    observed = frame.filter(nw.col(axes.step) >= retained.start) if retained.start else frame
+    observed = _retained_rows(frame, axes.step, retained)
     if len(observed) == expected_rows:
         if axes.group in observed.columns:
             return observed
@@ -551,6 +556,8 @@ def reconcile_switchback_observations(
         window.washout_steps + window.carryover_order,
         window.washout_steps + window.observation_steps,
     )
-    indices = _observation_indices(frame, axes, arms, retained.stop, reject_domain, reject_schedule)
+    indices = _observation_indices(
+        frame, axes, arms, window.steps_per_period, reject_domain, reject_schedule
+    )
     missing = _missing_responses(frame, specs, axes, arms, indices, retained)
     return _align(frame, specs, axes, arms, indices, retained), missing

@@ -238,6 +238,7 @@ class SwitchbackWarehouseSource:
             exclude={
                 "schedule_complete",
                 "washout_rows",
+                "burnout_rows",
                 "observation_rows",
                 "retained_rows",
                 "integrity_failures",
@@ -592,7 +593,7 @@ class SwitchbackWarehouseSource:
                 )
         schedule_keys = schedule.select(unit, cycle, period).distinct()
         outside_schedule = observations.join(schedule_keys, [unit, cycle, period], how="anti")
-        step_limit = assignment.window.washout_steps + assignment.window.observation_steps
+        step_limit = assignment.window.steps_per_period
         outside_window = observations.filter(
             observations[step].isnull()
             | (observations[step] < 0)

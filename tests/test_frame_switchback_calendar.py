@@ -25,10 +25,12 @@ START = datetime(2026, 3, 2, 8, tzinfo=UTC)  # 2026-03-02T00:00-08:00
 US = timedelta(microseconds=1)
 
 
-def _assignment(start=START, step=timedelta(hours=1), washout=1, observation=2):
+def _assignment(start=START, step=timedelta(hours=1), washout=1, observation=2, burnout=0):
     return SwitchbackAssignment(
         sequence=IndependentBernoulliOrder(),
-        window=SwitchbackWindow(washout_steps=washout, observation_steps=observation),
+        window=SwitchbackWindow(
+            washout_steps=washout, observation_steps=observation, burnout_steps=burnout
+        ),
         calendar=SwitchbackCalendar(start=start, step=step),
     )
 
@@ -526,3 +528,12 @@ def test_combining_two_million_integer_events_benchmark(benchmark):
     )
     assert len(combined.frame) == 20_000
     assert combined.frame["orders"].unique().to_list() == [100]
+
+
+def test_burnout_lengthens_calendar_periods():
+    # 1 washout + 2 observation + 1 burn-out = 4 steps per period.
+    rows, _ = _place(
+        [START + timedelta(hours=3), START + timedelta(hours=4)],
+        assignment=_assignment(burnout=1),
+    )
+    assert rows == [(0, 0, 3), (0, 1, 0)]

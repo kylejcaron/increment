@@ -651,7 +651,12 @@ def test_exhausted_admission_budget_refuses_before_response_reduction(monkeypatc
 
 
 def _assignment(
-    *, washout: int = 1, observation: int = 2, p_ct: float = 0.75, carryover_order: int = 0
+    *,
+    washout: int = 1,
+    observation: int = 2,
+    p_ct: float = 0.75,
+    carryover_order: int = 0,
+    burnout: int = 0,
 ):
     return SwitchbackAssignment(
         sequence=IndependentBernoulliOrder(probability_ct=p_ct),
@@ -659,6 +664,7 @@ def _assignment(
             washout_steps=washout,
             observation_steps=observation,
             carryover_order=carryover_order,
+            burnout_steps=burnout,
         ),
     )
 
@@ -2510,3 +2516,41 @@ def test_undeclared_contrast_reference_refuses_before_calendar_placement():
         )
     assert raised.value.code == "unit_cycle.reference_mismatch"
     assert raised.value.context["reason"] == "undeclared_metric"
+
+
+def test_dense_route_requires_every_burnout_row():
+    rows = [row for row in _rows() if row["step"] != 2]
+    with pytest.raises(InvalidRequestError) as raised:
+        _source(rows, assignment=_assignment(washout=1, observation=1, burnout=1))
+    assert raised.value.code == "source.frame.switchback.domain"
+    assert raised.value.context["reason"] == "unexpected_domain"
+
+
+def test_omitted_step_refuses_when_burnout_is_one():
+    frame = pl.DataFrame(
+        {
+            "unit": ["a", "b"],
+            "cycle": [0, 0],
+            "period": [0, 0],
+            "arm": ["control", "treatment"],
+            "orders": [1.0, 2.0],
+        }
+    )
+    with pytest.raises(InvalidRequestError) as raised:
+        from_switchback_frame(
+            frame,
+            unit="unit",
+            cycle="cycle",
+            period="period",
+            group="arm",
+            metrics=(MetricSpec(name="orders", value_column="orders"),),
+            identification=_identification(),
+            assignment=SwitchbackAssignment(
+                sequence=BernoulliWindowOrder(
+                    probability_treated=0.5, independence_unit="unit_cycle"
+                ),
+                window=SwitchbackWindow(washout_steps=0, observation_steps=1, burnout_steps=1),
+            ),
+        )
+    assert raised.value.code == "source.frame.switchback.columns"
+    assert raised.value.context["reason"] == "step_required"
