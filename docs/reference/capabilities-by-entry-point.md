@@ -8325,7 +8325,7 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 
 **Codes:** `facade.analysis.contrast_unavailable`
 
-**Reason:** switchback contrast evidence has no breakout, daily or as-of view
+**Reason:** switchback contrast evidence has no breakout view
 
 **Stage:** request
 

@@ -16,6 +16,8 @@ from increment.declarations import Method
 from increment.errors import CodedError
 from increment.estimation.multiplicity import row_multiplicity_status
 from increment.estimation.results import contrast_p_value
+from increment.evidence import BreakoutIdentity
+from increment.kernel.contracts import View
 from increment.power.core import _pilot_variance_bound
 from increment.power.switchback_windows import SwitchbackWindowBaseline
 from increment.semantics.assignment import (
@@ -217,9 +219,13 @@ def _frame_experiment(  # noqa: PLR0913
     return experiment, resolver
 
 
-def _frame_route(units, **options):
+# The store breakout view: the frame route's only breakout request.
+_STORE_BREAKOUT_VIEW = View(view="breakout", segment=(BreakoutIdentity("store", None),))
+
+
+def _frame_route(units, *, breakout=False, **options):
     experiment, resolver = _frame_experiment(units, **options)
-    return view_readout(experiment, resolver)
+    return view_readout(experiment, resolver, _STORE_BREAKOUT_VIEW if breakout else None)
 
 
 def _plan_options(interaction):
@@ -334,8 +340,9 @@ def test_shared_series_with_one_control_window_refuses():
     assert outcome.context["failing_unit_count"] == 2
 
 
-# Refusing requests the frame route can carry. Clustering and breakouts have no argument on
-# from_switchback_frame, so they are recorded but not exercised here.
+# Refusing requests the frame route can carry. Clustering has no argument on
+# from_switchback_frame, so it is recorded by its construction cell and not exercised here.
+# Breakouts are requested by reading the store breakout view.
 _FRAME_WINDOW_LAW_REQUESTS = {
     "cuped_without_forecasts": {
         "metrics": ("orders_adj",),
@@ -344,9 +351,9 @@ _FRAME_WINDOW_LAW_REQUESTS = {
     "sequential": {"interaction": "sequential"},
     "winsorization": {"interaction": "winsorization"},
     "multiplicity_policy": {"interaction": "multiplicity_policy"},
+    "breakouts": {"breakout": True},
     "contrast_references": {"contrast_reference": UnitCycleTApproximation()},
 }
-_FRAME_NOT_REQUESTABLE = {"clustering", "breakouts"}
 
 
 def test_window_law_refusal_requests_match_the_record():
@@ -356,8 +363,6 @@ def test_window_law_refusal_requests_match_the_record():
         if interaction.frame is not None and interaction.frame.code is not None
     }
     assert set(_FRAME_WINDOW_LAW_REQUESTS) == refusing
-    for name in _FRAME_NOT_REQUESTABLE:
-        assert WINDOW_LAW_SWITCHBACK_INTERACTIONS[name].frame_cell is not None
 
 
 @pytest.mark.parametrize("interaction", sorted(_FRAME_WINDOW_LAW_REQUESTS))
@@ -369,6 +374,8 @@ def test_window_law_interactions_refuse(interaction):
     )
     assert outcome is not None
     assert outcome.code == record.code
+    if interaction == "contrast_references":
+        assert outcome.context["reason"] == "window_law_reference"
 
 
 def test_shared_roster_disagreement_refuses():

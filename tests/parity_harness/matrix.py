@@ -451,7 +451,13 @@ WINDOW_LAW_SWITCHBACK_INTERACTIONS: Mapping[str, SwitchbackInteraction] = {
             "switchback contrast evidence has no breakout view",
             f"{_WINDOW_LAW_WAREHOUSE_TESTS}::test_warehouse_window_law_interactions_refuse",
         ),
-        frame_cell="mean-breakout-none-utc-error",
+        frame=SwitchbackVerdict(
+            "source_limited",
+            "facade.analysis.contrast_unavailable",
+            "switchback contrast evidence has no breakout view",
+            f"{_WINDOW_LAW_FRAME_TESTS}::test_window_law_interactions_refuse",
+            "request",
+        ),
     ),
     "multiplicity_roles": SwitchbackInteraction(
         "Several primary metrics",
