@@ -55,7 +55,7 @@ Order note: the timing probe and projection were measured before the campaign ra
 uv run python -m calibration.switchback_windows --out /tmp/switchback-windows-<date>
 ```
 
-Tests: `make test WORKERS=2 TESTS=tests/simulate/test_switchback_windows_campaign.py`. The equivalence test pins the float estimators to the exact estimators at `rel=1e-9`. The report-cell test (`shared-t48-p0.8`, ρ = 0, seed 11) checks the known weak spot.
+Tests: `make test WORKERS=2 TESTS=tests/simulate/test_switchback_windows_campaign.py`. The equivalence tests pin the float estimators to the exact estimators at `rel=1e-9`, on fixed inputs and on inputs where the admission rule drops series (including a kept series with exactly two windows in an arm, where the forecast-adjusted estimate is refused). The report-cell test (`shared-t48-p0.8`, ρ = 0, seed 11) checks the known weak spot.
 
 ## Result (2,000 reps per cell, run 2026-12-02)
 
