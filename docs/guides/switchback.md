@@ -513,7 +513,9 @@ deviations of the roster-mean window value. The history plan rests on three assu
 ### Then plan from a pilot
 
 `planning_baseline(experiment, reader, "orders")` builds the same kind of baseline from a
-completed pilot's control arm, with the same 80% upper bound.
+completed pilot, with the same 80% upper bound. A per-window design pools each arm's spread
+separately by degrees of freedom: `sd_treated` from the treated arm's windows and `sd_control`
+from the control arm's windows.
 
 ```python
 from increment.workflows import planning_baseline

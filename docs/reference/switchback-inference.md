@@ -237,10 +237,10 @@ guarantee. Unit-arm checks do not apply to switchback order randomization. For a
 switchback (`from_switchback_frame` with `BernoulliWindowOrder`), `health_check`
 tests the assigned window counts with the same gate and always-valid test the
 readout's integrity check uses. On the warehouse route the same test runs on the assignment-only
-diagnostic captured with the schedule, so `health_check` reads no outcome data. For any
+diagnostic captured with the schedule, so `health_check` reads no outcome data. For every
 other switchback law, `health_check` reports assignment balance as unavailable
-(`integrity.switchback_assignment_law`), and `srm` refuses with
-`facade.analysis.contrast_unavailable`.
+(`integrity.switchback_assignment_law`). `srm` refuses for every switchback law, per-window
+included, with `facade.analysis.contrast_unavailable`; `health_check` is the assignment-count check.
 
 Unit-cycle envelopes support additive `sum` aggregation only; they reject
 `any`/conversion shifts, whose binary support does not permit an unrestricted
@@ -603,8 +603,9 @@ replaces the exact distribution of the kept count with its expected value:
 
     K̄ = N·A / (1 − (1 − A)^N),        B = 1 − (1 − A)^N
 
-Power is `B` times the normal-tail power at `K̄` kept units. This approximates the
-exact distribution of the kept count. `admission_probability` reports `B`.
+Power is `B` times the normal-approximation power at `K̄` kept units. The expected count stands
+in for the random kept count, so the power is not averaged over the exact distribution of that
+count. `admission_probability` reports `B`.
 
 ### Per-window interval coverage
 
