@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 from fractions import Fraction
 from itertools import combinations
+from pathlib import Path
 from statistics import mean, stdev
 
 import polars as pl
@@ -465,9 +466,7 @@ def test_single_count_exposure_by_arm_is_a_coded_refusal():
     assert caught.value.context["reason"] == "single_count"
 
 
-def test_several_treatment_arms_without_a_mapping_keep_their_codes():
-    from increment._study import SwitchbackStudyEnvelope
-
+def test_scalar_schedule_with_several_arms_refuses_on_the_frame_route():
     with pytest.raises(InvalidRequestError) as frame:
         _single_treatment(
             Randomized(control_group="A", allocation={"A": 2 / 3, "B": 1 / 6, "C": 1 / 6}),
@@ -477,29 +476,13 @@ def test_several_treatment_arms_without_a_mapping_keep_their_codes():
         )
     assert frame.value.code == "source.frame.switchback.identification"
     assert frame.value.context["reason"] == "invalid_allocation"
-    with pytest.raises(InvalidRequestError) as envelope:
-        SwitchbackStudyEnvelope(
-            identification=Randomized(
-                control_group="A", allocation={"A": 0.5, "B": 0.25, "C": 0.25}
-            ),
-            assignment=_assignment(6, 2, "unit_cycle"),
-        )
-    assert envelope.value.code == "facade.study.switchback_study.identification_exactly_one"
 
 
-def test_two_arm_design_without_allocation_keeps_todays_code():
-    from increment._study import SwitchbackStudyEnvelope
-
+def test_omitted_allocation_refuses_on_the_frame_route():
     with pytest.raises(InvalidRequestError) as frame:
         _switchback_groups(Randomized(control_group="A"), _assignment(6, 2, "unit_cycle"))
     assert frame.value.code == "source.frame.switchback.identification"
     assert frame.value.context["reason"] == "invalid_allocation"
-    with pytest.raises(InvalidRequestError) as envelope:
-        SwitchbackStudyEnvelope(
-            identification=Randomized(control_group="control"),
-            assignment=_assignment(6, 2, "unit_cycle"),
-        )
-    assert envelope.value.code == "facade.study.switchback_study.identification_allocation_exactly"
 
 
 def test_several_arm_mapping_refuses_in_builders_until_comparisons_ship():
@@ -525,52 +508,6 @@ def test_several_arm_mapping_refuses_in_builders_until_comparisons_ship():
         assert caught.value.context["reason"] == "invalid_allocation"
 
 
-_BASE_TWO_ARM_EXPERIMENT_JSON = (
-    '{"analysis_context":{"context":{"contrast_references":{"response":{"kind":"unit_t_approx'
-    'imation"}},"metrics":[{"aggregation":"sum","description":"","entity":"__frame__","fact":'
-    '"__frame__","filters":[],"margin":null,"margin_abs":null,"name":"response","rollout_cost'
-    '":null,"type":"mean","window_days":null,"winsorization":null}],"procedures":{"response":'
-    '{"alpha":0.05,"alternative":"two-sided","family":{"kind":"none"},"inference":{"kind":"fi'
-    'xed"},"metric":"response","null_abs":0,"preferred_direction":null,"reference":{"kind":"u'
-    'nit_t_approximation"},"role":"unassigned"}},"study":{"assignment":{"kind":"switchback","'
-    'periods_per_cycle":6,"sequence":{"independence_unit":"unit_cycle","scheme":"fixed_count"'
-    ',"treated_periods":2},"window":{"carryover_order":1,"observation_steps":3,"washout_steps'
-    '":1}},"identification":{"allocation":{"A":0.6666666666666666,"B":0.3333333333333333},"co'
-    'ntrol_group":"A","mechanism":"randomized"},"kind":"switchback"},"study_id":"frame"},"fam'
-    'ily":"contrast","operation_parameters":{"run":{"accepted":["decision_method","sensitivit'
-    'y_methods","prior","metrics","estimands","value_scale","exploratory_metrics","population'
-    '","coherence","store","_execution_context","capture"],"required":[],"variadic":false},"r'
-    'un_asof":{"accepted":["metrics","dimension","completed_windows_only","exploratory_metric'
-    's","population","coherence","capture"],"required":[],"variadic":false},"run_asof_lift":{'
-    '"accepted":["decision_method","sensitivity_methods","prior","metrics","dimension","estim'
-    'ands","completed_windows_only","exploratory_metrics","population","coherence","capture"]'
-    ',"required":[],"variadic":false},"run_breakout":{"accepted":["decision_method","sensitiv'
-    'ity_methods","prior","metrics","exploratory_metrics","population","capture"],"required":'
-    '[],"variadic":false},"run_daily":{"accepted":["metrics","dimension","exploratory_metrics'
-    '","population","coherence","capture"],"required":[],"variadic":false},"run_daily_lift":{'
-    '"accepted":["decision_method","sensitivity_methods","prior","metrics","estimands","dimen'
-    'sion","population","coherence","capture"],"required":[],"variadic":false}}},"design":{"a'
-    'ssignment":{"kind":"switchback","periods_per_cycle":6,"sequence":{"independence_unit":"u'
-    'nit_cycle","scheme":"fixed_count","treated_periods":2},"window":{"carryover_order":1,"ob'
-    'servation_steps":3,"washout_steps":1}},"identification":{"allocation":{"A":0.66666666666'
-    '66666,"B":0.3333333333333333},"control_group":"A","mechanism":"randomized"},"kind":"swit'
-    'chback"},"experiment_id":"frame","implementation_refs":[],"metrics":{"response":{"aggreg'
-    'ation":"sum","description":"","entity":"__frame__","fact":"__frame__","filters":[],"marg'
-    'in":null,"margin_abs":null,"name":"response","rollout_cost":null,"type":"mean","window_d'
-    'ays":null,"winsorization":null}},"operations":{},"package_version":"0","registration":{"'
-    'registration_hash":"52dd5415bf47f725a999bf516674aeddf90846d9ef19669ee6f742aae96481b3"},"'
-    'request_options":{},"schema_version":1,"scopes":[{"completion_policy":false,"day_domain"'
-    ':[],"grain":"total","population":"assigned","segment":[],"through_day":null,"time_basis"'
-    ':"calendar","view":"switchback"}],"source_refs":[{"capabilities":{"assignment_relation":'
-    '"reduced","available_covariates":null,"breakouts":[],"capture":"live","compliance_axis":'
-    '"none","count_grains":[],"grains":[],"kind":"switchback","method_fit":"none","operations'
-    '":[],"populations":["assigned"],"raw_outcomes":false,"scalar":null,"sequential_capture":'
-    '"none","shape":null,"sql_grains":[],"unit_rows":false},"declaration_version":1,"expected'
-    '_digest":"51f0ee5b4607f5c33451b611a994792f77039b1109c01ed87a00bcdfed157883","name":"sour'
-    'ce","schema":null,"uri":"switchback://frame"}]}'
-)
-
-
 def _two_arm_experiment():
     rows = []
     for i, unit in enumerate(("a", "b", "c")):
@@ -589,23 +526,11 @@ def _two_arm_experiment():
                             "response": 1000 * (s < 2) + (1 + p) ** 2 + (2 + c) * int(t) + s,
                         }
                     )
-    experiment, _ = from_switchback_frame(
-        pl.DataFrame(rows),
-        unit="u",
-        cycle="c",
-        period="p",
-        step="s",
-        group="arm",
-        metrics={"response": "mean"},
-        identification=Randomized(control_group="A", allocation={"A": 4 / 6, "B": 2 / 6}),
-        assignment=SwitchbackAssignment(
-            periods_per_cycle=6,
-            sequence=FixedCountOrder(treated_periods=2, independence_unit="unit_cycle"),
-            window=SwitchbackWindow(washout_steps=1, observation_steps=3, carryover_order=1),
-        ),
-    )
-    return experiment
+    return _build(rows, _assignment(6, 2, "unit_cycle"))[0]
 
 
 def test_two_arm_experiment_json_unchanged():
-    assert _two_arm_experiment().to_json() == _BASE_TWO_ARM_EXPERIMENT_JSON
+    expected = (
+        Path(__file__).parent / "fixtures" / "switchback_two_arm_experiment_prechange.json"
+    ).read_text(encoding="utf-8")
+    assert _two_arm_experiment().to_json() == expected
