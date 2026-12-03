@@ -50,17 +50,7 @@ def test_float_estimators_match_exact_estimators_on_fixed_inputs(shared, p):
     difference = window_difference_batch(arms, y)
     adjusted = window_forecast_adjusted_batch(arms, y, f)
     for r in range(3):
-        exact = window_difference(
-            tuple(
-                series_moments(tuple(bool(v) for v in a), tuple(Fraction(float(v)) for v in row))
-                for a, row in zip(arms[r], y[r], strict=True)
-            )
-        )
-        exact_adjusted = window_forecast_adjusted(
-            tuple(tuple(bool(v) for v in a) for a in arms[r]),
-            _fractions(y[r]),
-            _fractions(f[r]),
-        )
+        exact, exact_adjusted = _exact_on_kept(arms[r], y[r], f[r])
         assert exact.center is not None and exact_adjusted.center is not None
         assert (difference.point[r], difference.se[r], difference.dof[r]) == pytest.approx(
             (float(exact.center), exact.se, exact.dof), rel=1e-9
