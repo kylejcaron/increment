@@ -393,8 +393,8 @@ def test_control_in_per_arm_counts_refuses_before_allocation_checks():
             Randomized(control_group="A", allocation={"A": 0.5, "B": 0.4}),
             _arm_assignment(6, {"A": 1, "B": 2}),
         )
-    assert caught.value.code == "source.frame.switchback.assignment"
-    assert caught.value.context["reason"] == "control_in_per_arm_counts"
+    assert caught.value.code == "source.frame.switchback.identification"
+    assert caught.value.context["reason"] == "invalid_allocation"
 
 
 def test_mapping_keys_must_equal_non_control_arms():

@@ -952,9 +952,14 @@ def _switchback_groups(
     return control, treatments
 
 
-def _single_treatment(identification: Randomized, control: str, treatments: tuple[str, ...]) -> str:
-    """The lone treatment arm. Several-arm analysis is not routed yet, so it refuses here."""
-    if len(treatments) != 1:
+def _single_treatment(
+    identification: Randomized,
+    assignment: SwitchbackAssignment,
+    control: str,
+    treatments: tuple[str, ...],
+) -> str:
+    """The lone treatment arm. Several-arm analysis is not routed yet, so a per-arm mapping refuses here."""
+    if assignment.per_arm_fixed_count or len(treatments) != 1:
         _reject_identification(
             message=(
                 "switchback identification allocation must contain exactly "
@@ -2335,7 +2340,7 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
     )
     if not window_omitted:
         control, treatments = _switchback_groups(identification, assignment)
-        treatment = _single_treatment(identification, control, treatments)
+        treatment = _single_treatment(identification, assignment, control, treatments)
     specs = coerce_metrics(metrics, schema=schema)
 
     forecasts = _validate_metric_declarations(
@@ -2391,7 +2396,7 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
             identification, assignment, assignment.sequence, observed[0], group
         )
         control, treatments = _switchback_groups(identification, assignment)
-        treatment = _single_treatment(identification, control, treatments)
+        treatment = _single_treatment(identification, assignment, control, treatments)
     study = SwitchbackStudyEnvelope(
         identification=identification,
         assignment=assignment,

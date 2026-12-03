@@ -18,7 +18,7 @@ from pydantic import (
     model_validator,
 )
 
-from increment._switchback_refusals import SWITCHBACK_ASSIGNMENT
+from increment._switchback_refusals import SWITCHBACK_ASSIGNMENT, SWITCHBACK_IDENTIFICATION
 from increment.errors import CodedModel, InvalidRequestError, raiser, refusals, refuse
 
 
@@ -43,7 +43,7 @@ _REFUSALS = refusals(
         "definition.assignment.carryover_order_type": "carryover_order must be a non-boolean int",
         "definition.assignment.fixed_count": (
             "Cannot choose {treated_periods} treated positions in a fixed-count cycle of "
-            "{periods_per_cycle} periods: use at least three periods and leave both arms present. "
+            "{periods_per_cycle} periods: use at least three periods and leave the control arm at least one position. "
             "For two periods use IndependentBernoulliOrder or SharedScheduleOrder "
             "with probability_ct=0.5."
         ),
@@ -308,7 +308,7 @@ class SwitchbackAssignment(_AssignmentModel):
             _raise(
                 "definition.assignment.fixed_count",
                 periods_per_cycle=self.periods_per_cycle,
-                treated_periods=self.sequence.treated_periods,
+                treated_periods=self.sequence.treated_total,
             )
         if isinstance(self.sequence, BernoulliWindowOrder) and self.periods_per_cycle != 1:
             _raise(
@@ -316,6 +316,13 @@ class SwitchbackAssignment(_AssignmentModel):
                 periods_per_cycle=self.periods_per_cycle,
             )
         return self
+
+    @property
+    def per_arm_fixed_count(self) -> bool:
+        """True when the schedule's treated counts name each treatment arm."""
+        return isinstance(self.sequence, FixedCountOrder) and isinstance(
+            self.sequence.treated_periods, dict
+        )
 
     @property
     def exposure(self) -> tuple[float, float]:
@@ -344,14 +351,21 @@ class SwitchbackAssignment(_AssignmentModel):
         if not isinstance(sequence, FixedCountOrder) or not isinstance(
             sequence.treated_periods, dict
         ):
-            raise TypeError("exposure_by_arm is defined only for per-arm fixed counts")
-        if control in sequence.treated_periods:
             refuse(
                 SWITCHBACK_ASSIGNMENT,
+                message=(
+                    "exposure_by_arm needs per-arm treated counts; a single treated count "
+                    "declares only the two-arm exposure"
+                ),
+                reason="single_count",
+            )
+        if control in sequence.treated_periods:
+            refuse(
+                SWITCHBACK_IDENTIFICATION,
                 message="the control arm cannot also carry a per-arm treated count",
                 control_group=control,
                 treated_periods=sequence.treated_periods,
-                reason="control_in_per_arm_counts",
+                reason="invalid_allocation",
             )
         k = self.periods_per_cycle
         treatments = {arm: count / k for arm, count in sequence.treated_periods.items()}

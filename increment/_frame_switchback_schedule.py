@@ -91,7 +91,7 @@ def draw_switchback_schedule(
     """
     refuse_per_arm_schedule_draw(assignment)
     control, treatments = _switchback_groups(identification, assignment)
-    treatment = _single_treatment(identification, control, treatments)
+    treatment = _single_treatment(identification, assignment, control, treatments)
     seed = _check_seed(seed)
     roster = _names(units, "units", required=True)
     cycles = _positive_cycles(cycles)

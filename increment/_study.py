@@ -261,10 +261,7 @@ class SwitchbackStudyEnvelope(CodedModel, BaseModel):
         control = self.identification.control_group
         if control not in allocation:
             _raise("facade.study.switchback_study.allocation_include_its")
-        sequence = self.assignment.sequence
-        per_arm = isinstance(sequence, FixedCountOrder) and isinstance(
-            sequence.treated_periods, dict
-        )
+        per_arm = self.assignment.per_arm_fixed_count
         if not per_arm and sum(arm != control for arm in allocation) != 1:
             _raise("facade.study.switchback_study.identification_exactly_one")
         defect = allocation_defect(allocation, control, self.assignment)

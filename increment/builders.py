@@ -230,13 +230,15 @@ def _bind_definitions(
             forecast_columns=forecast_columns,
             forecasts_from_plan=True,
         )
+        if experiment.design.assignment.per_arm_fixed_count:
+            # Several-arm analysis is not routed yet: a per-arm mapping refuses before any read.
+            randomized = cast(Randomized, design)
+            control, treatments = _switchback_groups(randomized, experiment.design.assignment)
+            _single_treatment(randomized, experiment.design.assignment, control, treatments)
         session = WarehouseSession(con, defs, source_snapshot_evidence=source_snapshot_evidence)
         verify_sql_admission_matches_execution(defs, con)
         # The run re-validates these labels against the pinned schedule before any read.
         design = resolve_window_identification(con, experiment.design, design)
-        randomized = cast(Randomized, design)
-        control, treatments = _switchback_groups(randomized, experiment.design.assignment)
-        _single_treatment(randomized, control, treatments)
         context = ContrastContext(
             study_id=experiment.name,
             study=SwitchbackStudyEnvelope(
