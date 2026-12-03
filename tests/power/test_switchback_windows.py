@@ -18,6 +18,7 @@ from increment.estimation.decision_types import ContrastDecisionProcedure
 from increment.estimation.switchback_windows import (
     series_moments,
     window_arm_spread,
+    window_control_moments,
     window_difference,
     window_ratio,
 )
@@ -48,6 +49,7 @@ from increment.semantics.assignment import (
     SwitchbackAssignment,
     SwitchbackWindow,
 )
+from tests.estimation.test_contrast import _make_window_stats
 from tests.test_switchback_window_frame import A6, B6, _window_pilot_baseline
 
 
@@ -919,3 +921,10 @@ def test_pilot_control_level_is_the_window_weighted_control_mean():
     # Series a and b each hold six windows: control means 8 and 5, so the level is 6.5.
     baseline = _window_pilot_baseline(units={"a": A6, "b": B6}, independence_unit="unit_cycle")
     assert baseline.mean_control == pytest.approx(6.5, rel=1e-12)
+
+
+def test_planned_control_level_equals_the_runtime_control_moment():
+    stats = _make_window_stats(A6, B6)
+    baseline = SwitchbackWindowBaseline.from_pilot(stats, _assignment(0.5, "unit_cycle"))
+    runtime_mean_c, _, _, _ = window_control_moments(stats.series)
+    assert baseline.mean_control == pytest.approx(float(runtime_mean_c), rel=1e-15)
