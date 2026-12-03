@@ -110,10 +110,13 @@ class PreparedSwitchback:
     forecasts: dict[str, np.ndarray | MissingForecast]
 
 
-def _stand_in_column(role: str, *relations: Any) -> str:
-    """Name a constant column that none of the involved relations already carries."""
-    taken = {name for relation in relations if relation is not None for name in relation.columns}
-    name = f"_{role}_constant"
+def _stand_in_column(role: str, reserved: frozenset[str], *relations: Any) -> str:
+    """Name a constant column that no reserved name or involved relation already uses."""
+    taken = set(reserved)
+    for relation in relations:
+        if relation is not None:
+            taken.update(relation.columns)
+    name = role
     while name in taken:
         name = f"_{name}"
     return name
@@ -170,6 +173,24 @@ class SwitchbackWarehouseSource:
         """Resolve a metric fact to its declared observations value column."""
         fact = self._fact(fact_name)
         return fact.column if fact.column is not None else fact_name
+
+    def _reserved_column_names(self) -> frozenset[str]:
+        """Names a stand-in column must avoid: declared role columns and metric fact columns."""
+        columns = self._declaration.columns
+        roles = (
+            ()
+            if columns is None
+            else (columns.unit, columns.cycle, columns.period, columns.step, columns.group)
+        )
+        names = {name for name in roles if name is not None}
+        for metric in self.context.metrics:
+            facts = (
+                (metric.numerator.fact, metric.denominator.fact)
+                if metric.type == "ratio"
+                else (metric.fact,)
+            )
+            names.update(self._fact_column(fact) for fact in facts)
+        return frozenset(names)
 
     @property
     def evidence(self) -> EvidenceCapabilities:
@@ -228,15 +249,16 @@ class SwitchbackWarehouseSource:
             if declaration.forecasts is None
             else resolve_relation_table(con, declaration.forecasts)
         )
+        reserved = self._reserved_column_names()
         period, step = declaration.period_column, declaration.step_column
         if period is None:
-            period = _stand_in_column("period", schedule, observations, forecasts)
+            period = _stand_in_column("period", reserved, schedule, observations, forecasts)
             schedule = _with_constant_column(schedule, period)
             observations = _with_constant_column(observations, period)
             if forecasts is not None:
                 forecasts = _with_constant_column(forecasts, period)
         if step is None:
-            step = _stand_in_column("step", schedule, observations, forecasts)
+            step = _stand_in_column("step", reserved, schedule, observations, forecasts)
             observations = _with_constant_column(observations, step)
         return SwitchbackRelations(
             roster=roster,

@@ -4552,6 +4552,7 @@ def test_null_period_refuses_for_other_laws():
         "period_required",
     )
     assert caught.value.context["field"] == "period"
+    assert caught.value.context["scheme"] == "independent_bernoulli_order"
 
 
 @pytest.mark.parametrize(
@@ -4575,6 +4576,7 @@ def test_null_step_refuses_unless_each_window_has_one_step(
         "step_required",
     )
     assert caught.value.context["field"] == "step"
+    assert caught.value.context["scheme"] == "bernoulli_window"
 
 
 def test_null_period_and_step_are_accepted_for_one_step_window_law():
@@ -4612,3 +4614,48 @@ def test_null_roles_dump_as_written_and_omitted_roles_dump_unchanged():
     assert "columns" not in SwitchbackDeclaration.model_validate(_switchback()).model_dump(
         mode="json"
     )
+
+
+_GUIDE_DELIVERY_FEE_DESIGN = {
+    "mechanism": "switchback",
+    "assignment": {
+        "sequence": {"scheme": "independent_bernoulli_order", "probability_ct": 0.5},
+        "window": {"washout_steps": 0, "observation_steps": 1},
+    },
+    "cycles": 4,
+    "roster": "analytics.stores",
+    "schedule": "analytics.switchback_log",
+    "observations": "analytics.order_steps",
+    "columns": {"unit": "store_id", "group": "arm"},
+    "complete_event_metrics": ["orders"],
+}
+_BASE_DELIVERY_FEE_DUMP = {
+    "mechanism": "switchback",
+    "assignment": {
+        "kind": "switchback",
+        "periods_per_cycle": 2,
+        "sequence": {
+            "scheme": "independent_bernoulli_order",
+            "probability_ct": 0.5,
+            "independence_unit": "unit_cycle",
+        },
+        "window": {"washout_steps": 0, "observation_steps": 1, "carryover_order": 0},
+    },
+    "cycles": 4,
+    "roster": {"catalog": None, "schema": "analytics", "name": "stores"},
+    "schedule": {"catalog": None, "schema": "analytics", "name": "switchback_log"},
+    "observations": {"catalog": None, "schema": "analytics", "name": "order_steps"},
+    "columns": {
+        "unit": "store_id",
+        "cycle": "cycle",
+        "period": "period",
+        "step": "step",
+        "group": "arm",
+    },
+    "complete_event_metrics": ["orders"],
+}
+
+
+def test_existing_switchback_declaration_dump_is_unchanged():
+    declaration = SwitchbackDeclaration.model_validate(_GUIDE_DELIVERY_FEE_DESIGN)
+    assert declaration.model_dump(mode="json") == _BASE_DELIVERY_FEE_DUMP

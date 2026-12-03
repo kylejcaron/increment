@@ -800,3 +800,21 @@ def test_window_law_omitted_period_keeps_the_default_column(tmp_path):
         "source.frame.switchback.columns",
         "missing_columns",
     )
+
+
+def test_null_period_does_not_stand_in_for_a_declared_group_column(tmp_path):
+    from increment.errors import CodedError
+
+    columns = {**_COLUMNS, "period": None, "group": "period"}
+    with pytest.raises(CodedError) as caught:
+        _warehouse_rows(
+            tmp_path,
+            {"a": A6, "b": B6},
+            independence="unit_cycle",
+            columns=columns,
+            missing_roles=("period",),
+        )
+    assert (caught.value.code, caught.value.context["reason"]) == (
+        "source.frame.switchback.columns",
+        "missing_columns",
+    )
