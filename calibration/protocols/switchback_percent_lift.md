@@ -36,9 +36,9 @@ For each replicate, with `n` units (or blocks) and `dof = n−1`:
 - `q = t_{α/2, dof}`, `α = 0.05`. Fieller set `{θ : (a − θc)² ≤ q²(var_a − 2θ·cov + θ²·var_c)}`.
 - Reasons, in precedence order: `zero_denominator`, `nonpositive_arm_mean`,
   `relative_unrepresentable` (non-finite point), `zero_standard_error`, `zero_variance`,
-  `joint_covariance_unrepresentable`, `joint_covariance_indefinite`,
-  `zero_relative_variance`, `relative_unrepresentable` (finite-set failure). Empty string otherwise.
-- Degenerate-covariance tests (`joint_covariance_indefinite`, `joint_covariance_unrepresentable`, `zero_relative_variance`) use exact rational arithmetic on the same float moments the shipped estimator reads, whenever the determinant lies within 1e-9 of its terms.
+  `joint_covariance_indefinite`, `zero_relative_variance`, `joint_covariance_unrepresentable`,
+  `relative_unrepresentable` (finite-set failure). Empty string otherwise.
+- Degenerate-covariance tests (`joint_covariance_indefinite`, `zero_relative_variance`) use exact rational arithmetic on the same float moments the shipped estimator reads, whenever the determinant lies within 1e-9 of its terms.
 - Published bounds only where the reason is empty and `c > 0` with `A = c² − q²var_c > 0`.
 - A cell is judged when it is eligible: order probability 0.5 or a fixed-count schedule, and a continuous outcome or a conversion with base rate at least 0.3; and at least 5% of its admitted draws are bounded. Cells at order probability 0.8 and conversions with base rate 0.05 are measured and published, not judged.
 - A cell passes when judged, relative coverage among published bounds ≥ 0.93, and the additive and relative tests at zero never disagree on the same replicate (disagreement = 0). The relative test rejects zero exactly when zero lies outside the Fieller set.
