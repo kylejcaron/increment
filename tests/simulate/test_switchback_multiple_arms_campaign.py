@@ -24,11 +24,13 @@ from calibration.switchback_multiple_arms import (
     draw_schedule,
     familywise_error,
     level_for,
+    main,
     make_cell,
     passes,
     reps_for,
     run_cell,
     select_cells,
+    selected_cells,
     simulate_outcomes,
 )
 from increment import from_switchback_frame
@@ -428,3 +430,15 @@ def test_null_small_cell_familywise_at_or_below_nominal():
     assert all(
         record[f"{a}/2"]["familywise"]["ci99"][0] <= float(a) for a in ("0.01", "0.05", "0.10")
     )
+
+
+def test_overlapping_selectors_run_each_cell_once():
+    selector = "null K6 U40 C56 unit two-sided rho=0.0"
+    assert len(selected_cells(f"{selector},{selector}")) == 1
+
+
+def test_campaign_refuses_to_overwrite_existing_records(tmp_path):
+    (tmp_path / "records.jsonl").write_text("kept\n")
+    with pytest.raises(FileExistsError):
+        main(["--out", str(tmp_path), "--cells", "null K3 U4 C14 unit two-sided rho=0.5"])
+    assert (tmp_path / "records.jsonl").read_text() == "kept\n"

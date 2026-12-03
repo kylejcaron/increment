@@ -448,22 +448,30 @@ def select_cells(selector: str) -> list[Cell]:
     return matched
 
 
+def selected_cells(argument: str | None) -> list[Cell]:
+    """Grid and anchor cells named by comma-separated ``argument``, each cell once."""
+    if argument is None:
+        selected = GRID + ANCHORS
+    else:
+        selected = [cell for selector in argument.split(",") for cell in select_cells(selector)]
+    return list({cell.cell_id: cell for cell in selected}.values())
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Run the three-arm switchback familywise campaign."
     )
-    parser.add_argument("--out", required=True, type=Path, help="directory for records.jsonl")
+    parser.add_argument(
+        "--out", required=True, type=Path, help="directory for records.jsonl (must not contain one)"
+    )
     parser.add_argument(
         "--cells",
         help="comma-separated selectors, e.g. 'null K6 U40 C56 unit two-sided rho=0.0'; default runs grid and anchors",
     )
     args = parser.parse_args(argv)
-    if args.cells is None:
-        cells: Sequence[Cell] = GRID + ANCHORS
-    else:
-        cells = [cell for selector in args.cells.split(",") for cell in select_cells(selector)]
+    cells = selected_cells(args.cells)
     args.out.mkdir(parents=True, exist_ok=True)
-    with (args.out / "records.jsonl").open("w") as handle:
+    with (args.out / "records.jsonl").open("x") as handle:
         for cell in cells:
             record = run_cell(cell, reps=reps_for(cell))
             handle.write(json.dumps(record, sort_keys=True) + "\n")
