@@ -57,7 +57,7 @@ untreated in the replicate.
 ## Record fields
 
 Each cell writes one JSON record (`<cell.id>.json`): cell parameters, `admitted` (assignment-law share
-of all replicates), `dropped_no_events` (admitted replicates with no control-arm event), `bounded_share`
+of all replicates), `dropped_no_events` (share of all replicates that are admitted but have no control-arm event), `bounded_share`
 (share of admitted, non-dropped replicates with a published bound), `unbounded_set_share`,
 `coverage_relative`, `coverage_relative_all`, `coverage_additive`, `median_width`, `disagreement`,
 `reason_shares` (every reason plus `kept`, over analysed replicates), `eligible`, `judged`, `passes`,
