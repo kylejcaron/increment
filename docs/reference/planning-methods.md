@@ -911,11 +911,13 @@ derived summary. The power layer takes no raw observations and does no
 source reduction.
 
 `mean_control` and `sd_control` are optional pilot control inputs: the control level and
-the spread of its planning mean, on the grain of the independent replicates (units, or
-blocks for shared schedules). Set both or neither; `mean_control` is finite and positive
-and `sd_control` is finite and nonnegative. Ordinary pilot planning fills them from the
-control moments when the level is positive and at least two replicates exist; otherwise
-both stay unset.
+the standard deviation of the order-weighted replicate control level `C_i` (weights
+`1/(2p)` and `1/(2(1-p))`) across independent replicates (units, or blocks for shared
+schedules), on the scale of `sd_a`. It is not the plain between-store spread of control
+totals. Set both or neither; `mean_control` is finite and positive and `sd_control` is
+finite and nonnegative. Ordinary pilot planning fills them from the control moments when
+the level is positive and at least two replicates exist; otherwise both stay unset, and
+the relative fields report `not_requested`.
 
 Ordinary planning fits the reference effect from the pilot mean. On the
 source, a caller may provide `delta_ref=reference_effect` for a
@@ -949,8 +951,9 @@ serialize to JSON with numeric nulls.
 `P(sqrt(n) * mean_control / sd_control > t_crit)` times `admission_probability`, where
 `t_crit` is the Student-t critical value on `n-1` df at `alpha/2` (two-sided) or `alpha`
 (one-sided), and the probability is the noncentral-t upper tail. Zero control spread
-reports `0`. Both relative fields are numeric nulls with reasons, and both are
-`not_requested` without control inputs.
+reports `0`. When the additive variance at the requested effect is zero, the relative
+bounds probability is null with reason `degenerate_zero_variance`. Both relative fields
+are numeric nulls with reasons, and both are `not_requested` without control inputs.
 
 MDE inversion classifies the variance quadratic analytically and solves
 its noncentrality equation with a cancellation-safe quadratic formula.

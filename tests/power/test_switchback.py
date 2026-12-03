@@ -977,6 +977,14 @@ def test_zero_control_spread_gives_zero_relative_bounds_probability():
     assert row.relative_bounds_probability == 0.0
 
 
+def test_degenerate_additive_variance_withholds_relative_bounds():
+    b = baseline(sd_a=0.0, sd_g=0.0, rho=0.0, mean_control=10.0, sd_control=20.0)
+    row = achieved(6, 0.0, b, procedure())
+    assert row.power_unavailable_reason == "degenerate_zero_variance"
+    assert row.relative_bounds_probability is None
+    assert row.relative_bounds_probability_unavailable_reason == "degenerate_zero_variance"
+
+
 def test_one_sided_relative_bounds_probability_uses_the_full_alpha_tail():
     row = achieved(
         6, 1.0, baseline(mean_control=10.0, sd_control=20.0), procedure(alternative="greater")

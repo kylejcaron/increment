@@ -90,8 +90,11 @@ class SwitchbackBaseline(CodedModel, BaseModel):
 
     Pilot-estimated moments and reference effects are plug-in estimates.
     Planning conditions on that fitted baseline, not known population moments.
-    mean_control and sd_control, when present, are the pilot control level and its spread;
-    they set the relative MDE and the chance that percent-lift bounds are finite.
+    mean_control and sd_control, when present, are the pilot control level and the standard
+    deviation of its order-weighted replicate control level C_i (weights 1/(2p) and
+    1/(2(1-p))) across independent replicates (units, or blocks for shared schedules), on
+    the scale of sd_a. Planning fills them from a pilot. They set the relative MDE and the
+    chance that percent-lift bounds are finite.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid", revalidate_instances="always")
@@ -275,8 +278,10 @@ class SwitchbackPowerResult(CodedModel, BaseModel):
     """Immutable power result with a separate reason for every numeric null.
 
     ``mde_abs`` is the absolute favorable effect delta, not a standardized or
-    relative lift. Achieved-power and required-N leave it null with
-    ``mde_unavailable_reason='not_requested'``; there is no default target.
+    relative lift. ``mde_relative`` is the total effect over the control level,
+    ``mde_abs / mean_control``, not measured from the null. Achieved-power and
+    required-N leave ``mde_abs`` null with ``mde_unavailable_reason='not_requested'``;
+    there is no default target.
     Full assignment/window, labels, assumptions and decision metadata are
     retained in ``baseline`` and ``procedure`` and in their JSON serialization.
     """
@@ -372,7 +377,7 @@ def _result(
     admission_probability = _admission_probability(n, baseline) if n is not None else None
     mde_relative, mde_relative_reason = _relative_mde(baseline, mde, mde_reason)
     relative_probability, relative_reason = _relative_bounds_probability(
-        n, baseline, procedure, reason
+        n, baseline, procedure, admission_probability, reason
     )
     return SwitchbackPowerResult(
         baseline=baseline,
@@ -507,16 +512,20 @@ def _relative_bounds_probability(
     n: int | None,
     baseline: SwitchbackBaseline,
     procedure: ContrastDecisionProcedure,
+    admission_probability: float | None,
     reason: UnavailableReason,
 ) -> tuple[float | None, UnavailableReason | None]:
     """Chance the percent-lift bounds are finite: P(sqrt(n)*mean_C/sd_C > q) times admission.
 
     q is the Student-t critical value on n-1 df: alpha/2 two-sided, alpha one-sided.
     The noncentral survival function evaluates this upper tail directly, not as 1 - alpha.
+    A degenerate additive variance at the requested effect withholds the bounds.
     """
     if baseline.mean_control is None or baseline.sd_control is None:
         return None, "not_requested"
-    if n is None:
+    if n is None or admission_probability is None:
+        return None, reason
+    if reason == "degenerate_zero_variance":
         return None, reason
     if baseline.sd_control == 0:
         return 0.0, None
@@ -528,7 +537,7 @@ def _relative_bounds_probability(
     ncp = math.sqrt(n) * baseline.mean_control / baseline.sd_control
     if not math.isfinite(critical) or not math.isfinite(ncp):
         return None, "unrepresentable"
-    value = _admission_probability(n, baseline) * float(nct.sf(critical, n - 1, ncp))
+    value = admission_probability * float(nct.sf(critical, n - 1, ncp))
     if not math.isfinite(value) or not 0.0 <= value <= 1.0:
         return None, "numerical_resolution"
     return value, None
