@@ -628,9 +628,9 @@ completed pilot, with the same 80% upper bound. A per-window design pools each a
 separately by degrees of freedom: `sd_treated` from the treated arm's windows and `sd_control`
 from the control arm's windows.
 
-The window baseline from a non-ratio pilot also fills `mean_control`: the window-weighted control
-level, the same figure the readout divides by. The planner then returns the percent figures too.
-A ratio pilot has no percent base, so the planner returns neither.
+The window baseline from a non-ratio pilot with a positive control mean also fills `mean_control`:
+the window-weighted control level, the same figure the readout divides by. The planner then returns
+the percent figures too. A ratio pilot has no percent base, so the planner returns neither.
 
 ```python
 from increment.workflows import planning_baseline

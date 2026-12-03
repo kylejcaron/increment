@@ -645,26 +645,31 @@ with default fixed-query power and `mc_error=mc_error_per_n`.
 
 ### Relative minimum detectable effect
 
-A replicate baseline with `mean_control` (μ_C) and `sd_control` (σ_C) gives two relative
-figures on `SwitchbackPowerResult`. A replicate-level pilot fills both. A window baseline gives
-the same two figures on `SwitchbackWindowPowerResult`: a pilot on a non-ratio metric fills
-`mean_control`, and a ratio pilot or a baseline built by hand leaves both unset.
+A baseline with `mean_control` (μ_C) and `sd_control` (σ_C) gives two relative figures. A
+replicate-level pilot fills both on `SwitchbackPowerResult`. A pilot on a non-ratio window metric
+fills `mean_control` on `SwitchbackWindowPowerResult` when the window-weighted control mean is
+positive; a ratio pilot records none, so both figures stay unset. A hand-built baseline gets both
+figures only if it sets `mean_control`.
 
 - `mde_relative = mde_abs / mean_control`: the minimum detectable total effect over the control
   level, not measured from the null, as a fraction of that level (0.12 is 12%). It is null with
   `mde_relative_unavailable_reason` when the inputs are missing; the reason is `not_requested`,
   the additive reason, or `unrepresentable` when the ratio overflows binary64.
-- `relative_bounds_probability`: the chance the percent-lift interval has bounds, computed
-  as `admission × F̄_nct(q; n−1, λ)` with λ = √n·μ_C/σ_C. It is null with
-  `relative_bounds_probability_unavailable_reason` when the request is `not_requested`, the
-  sample size or admission is missing, the additive variance at the requested effect is zero
-  (`degenerate_zero_variance`), or the procedure's metric differs from the baseline's
-  (`metadata_mismatch`). It can also be null with `numerical_resolution` or `unrepresentable`
-  when the probability cannot be resolved or stored. It is 0.0 when σ_C is 0, because bounds
-  are withheld at zero spread.
+- `relative_bounds_probability`: the chance the percent-lift interval has bounds, computed as
+  `admission × F̄_nct(q; df, λ)`, where `q` is the procedure's critical value at `df`. For a
+  replicate baseline, `df = n−1` and `λ = √n·μ_C/σ_C`. For a window baseline,
+  `λ = μ_C·√(K̄(1−p)T)/σ_C`, where `K̄` is the expected number of kept units, `p` the treated
+  probability and `T` the windows per unit, and `df` is the Welch df of the closed-form
+  variance. It is null with `relative_bounds_probability_unavailable_reason` when the request
+  is `not_requested`, the sample size or admission is missing, the additive variance at the
+  requested effect is zero (`degenerate_zero_variance`), the procedure's metric differs from
+  the baseline's (`metadata_mismatch`), or a window plan has fewer than two expected windows in
+  an arm (`insufficient_expected_windows`, so the Welch df is undefined). It can also be null
+  with `numerical_resolution` or `unrepresentable` when the probability cannot be resolved or
+  stored. It is 0.0 when σ_C is 0, because bounds are withheld at zero spread.
 
-The two fields follow the runtime rules for bounds: a positive control level, and a
-withheld interval when the control spread is zero.
+The two fields follow the runtime rules for bounds: a positive control level, and a withheld
+interval when the control spread is zero.
 
 ## Per-window coin-flip planning
 
@@ -673,8 +678,8 @@ It holds the window standard deviations by arm and `windows_per_unit`, which is
 required at unit grain and absent for a shared schedule. `sd_treated` defaults to
 `sd_control`. Recorded untreated history (`SwitchbackWindowBaseline.from_control_windows`)
 and a pilot (`planning_baseline`) both give 80% upper bounds on the pooled spread,
-not point estimates. A pilot on a non-ratio metric also records `mean_control`, the window-weighted
-control mean the runtime divides by; a ratio pilot records none.
+not point estimates. A pilot on a non-ratio metric with a positive window-weighted control mean
+also records `mean_control`, the control level the runtime divides by; a ratio pilot records none.
 
 Units with fewer than two windows in an arm are dropped, so the number of kept units
 is random. With per-unit admission probability `A` and `N` units, the planner
