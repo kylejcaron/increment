@@ -338,6 +338,12 @@ def _backend_anys(base: nw.DataFrame[Any], index: int) -> list[bool | None]:
 def _series(name: str, values: list[Any], dtype: Any, frame: nw.DataFrame[Any]) -> nw.Series[Any]:
     if isinstance(dtype, (nw.Object, nw.Unknown)):
         dtype = None
+    if frame.implementation.is_pandas() and dtype in (nw.Boolean, nw.Int64):
+        # numpy bool and int64 cannot hold a missing value; pandas' nullable dtypes can.
+        # Values are built as objects first, so large integers are not rounded through float.
+        pandas_dtype = "boolean" if dtype == nw.Boolean else "Int64"
+        native = nw.new_series(name, values, nw.Object, backend=frame.implementation)
+        return nw.from_native(native.to_native().astype(pandas_dtype), series_only=True)
     return nw.new_series(name, values, dtype, backend=frame.implementation)
 
 

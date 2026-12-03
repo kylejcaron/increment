@@ -433,10 +433,45 @@ def test_integer_sums_and_boolean_conversions_combine_on_every_backend(native):
     assert rows == {("a", 0, 0, 0): (True, 5)}
 
 
-@pytest.mark.parametrize(("native", "missing"), [(pl.DataFrame, None), (pd.DataFrame, math.nan)])
-def test_missing_float_event_makes_its_step_unknown_on_every_backend(native, missing):
+_MEAN = [MetricSpec(name="revenue")]
+_CONVERSION = [MetricSpec(name="revenue", type="conversion")]
+_MEAN_AND_CONVERSION = [
+    MetricSpec(name="revenue"),
+    MetricSpec(name="ordered", type="conversion", value_column="revenue"),
+]
+
+
+@pytest.mark.parametrize(
+    "specs", [_MEAN, _CONVERSION, _MEAN_AND_CONVERSION], ids=["mean", "conversion", "both"]
+)
+@pytest.mark.parametrize(
+    ("native", "missing"), [(pl.DataFrame, None), (pd.DataFrame, math.nan), (pa.table, None)]
+)
+def test_missing_float_event_makes_its_step_unknown_on_every_backend(native, missing, specs):
     events = native(_events("revenue", [1.5, missing]))
-    rows, _ = _combine_native(events, [MetricSpec(name="revenue")])
+    rows, _ = _combine_native(events, specs)
+    assert all(pd.isna(value) for value in rows[("a", 0, 0, 0)])
+
+
+@pytest.mark.parametrize(
+    ("column", "values", "spec"),
+    [
+        ("orders", pd.array([2, pd.NA], dtype="Int64"), MetricSpec(name="orders")),
+        (
+            "orders",
+            pd.array([0, pd.NA], dtype="Int64"),
+            MetricSpec(name="ordered", type="conversion", value_column="orders"),
+        ),
+        (
+            "bought",
+            pd.array([True, pd.NA], dtype="boolean"),
+            MetricSpec(name="bought", type="conversion"),
+        ),
+    ],
+    ids=["int_sum", "int_conversion", "boolean_conversion"],
+)
+def test_pandas_nullable_missing_stays_null(column, values, spec):
+    rows, _ = _combine_native(pd.DataFrame(_events(column, values)), [spec])
     assert pd.isna(rows[("a", 0, 0, 0)][0])
 
 
