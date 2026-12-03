@@ -45,6 +45,15 @@ _CONVERSION = {
     "entity": "store_id",
     "fact": "purchase",
 }
+
+_REVENUE = {
+    "type": "mean",
+    "name": "revenue",
+    "entity": "store_id",
+    "fact": "revenue",
+    "aggregation": "sum",
+}
+
 _RATIO = {
     "type": "ratio",
     "name": "ratio_orders",
@@ -78,9 +87,14 @@ def _window_declaration(
     )
 
 
-def _load_window_tables(con, units: dict[str, Any]) -> None:
-    """Write the frame fixture's windows as warehouse tables: one assignment and one outcome each."""
+def _load_window_tables(con, units: dict[str, Any], *, unobserved_revenue_windows=()) -> None:
+    """Write the frame fixture's windows as warehouse tables: one assignment and one outcome each.
+
+    ``unobserved_revenue_windows`` lists the (unit, cycle) windows whose revenue is NULL (unobserved);
+    their orders and sessions stay.
+    """
     rows = list(_window_rows(units, window=_WINDOW))
+    unobserved = set(unobserved_revenue_windows)
     con.raw_sql("CREATE SCHEMA analytics")
     con.raw_sql("CREATE TABLE analytics.roster (store_id VARCHAR)")
     con.raw_sql("INSERT INTO analytics.roster VALUES " + ", ".join(f"('{unit}')" for unit in units))
@@ -97,13 +111,14 @@ def _load_window_tables(con, units: dict[str, Any]) -> None:
     con.raw_sql(
         "CREATE TABLE analytics.absent_outcomes "
         "(store_id VARCHAR, cycle INTEGER, period INTEGER, step INTEGER, "
-        "purchase BIGINT, session BIGINT)"
+        "purchase BIGINT, session BIGINT, revenue BIGINT)"
     )
     con.raw_sql(
         "INSERT INTO analytics.absent_outcomes VALUES "
         + ", ".join(
             f"('{row['unit']}', {row['cycle']}, {row['period']}, {row['step']}, "
-            f"{int(row['orders'])}, {int(row['sessions'])})"
+            f"{int(row['orders'])}, {int(row['sessions'])}, "
+            f"{'NULL' if (row['unit'], row['cycle']) in unobserved else int(row['revenue'])})"
             for row in rows
         )
     )
@@ -147,6 +162,7 @@ def _window_definitions(
         primary=primary,
         allocation=allocation,
     )
+    definitions["fact_sources"][0]["facts"].append({"name": "revenue", "column": "revenue"})
     if omit_allocation:
         definitions["experiments"][0].pop("allocation")
     return definitions
@@ -171,11 +187,12 @@ def _warehouse_rows(
     metrics: list[dict[str, Any]] | None = None,
     primary: Any = None,
     forecasts: bool = False,
+    unobserved_revenue_windows=(),
 ) -> dict[str, Any]:
     ibis = pytest.importorskip("ibis")
     con = ibis.duckdb.connect()
     try:
-        _load_window_tables(con, units)
+        _load_window_tables(con, units, unobserved_revenue_windows=unobserved_revenue_windows)
         if forecasts:
             _load_forecasts(con, units)
         definitions = _window_definitions(
@@ -467,6 +484,36 @@ def test_warehouse_window_two_primaries_keep_their_own_decisions(tmp_path):
         assert rows[name].alpha == pytest.approx(0.025)  # 0.05 split across the two primaries
         assert rows[name].role == "primary"
         assert row_multiplicity_status(rows[name]) == "declared_plan"
+
+
+def test_warehouse_window_two_primaries_one_failing_keeps_each_decision(tmp_path):
+    units = {"a": B6, "b": (B6[0], (6, 8, 9, 5, 4, 6))}
+    metrics = [_CONVERSION, _REVENUE]
+    primary = ["orders", "revenue"]
+    healthy_dir = tmp_path / "healthy"
+    failing_dir = tmp_path / "failing"
+    healthy_dir.mkdir()
+    failing_dir.mkdir()
+    healthy = _warehouse_rows(
+        healthy_dir, units, independence="shared_block", metrics=metrics, primary=primary
+    )
+    failing = _warehouse_rows(
+        failing_dir,
+        units,
+        independence="shared_block",
+        metrics=metrics,
+        primary=primary,
+        unobserved_revenue_windows=(("a", 0),),
+    )
+    assert failing["orders"].estimate.value == pytest.approx(
+        healthy["orders"].estimate.value, rel=1e-12
+    )
+    assert failing["revenue"].estimate is None
+    assert failing["revenue"].failure_context["reason"] == "unobserved_response"
+    for name in primary:
+        assert failing[name].role == "primary"
+        assert failing[name].alpha == pytest.approx(0.025)  # 0.05 split across both primaries
+        assert row_multiplicity_status(failing[name]) == "declared_plan"
 
 
 # Interaction -> the refusal code the spec's interaction table assigns on the window law.
