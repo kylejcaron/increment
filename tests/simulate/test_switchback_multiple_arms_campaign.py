@@ -13,15 +13,27 @@ from fractions import Fraction
 import numpy as np
 import polars as pl
 import pytest
+from scipy.stats import beta
 
 from calibration.switchback_multiple_arms import (
+    ANCHORS,
+    GRID,
     arm_contrast,
+    clopper_pearson,
+    detectable_inflation,
     draw_schedule,
     familywise_error,
+    level_for,
+    make_cell,
+    passes,
+    reps_for,
+    run_cell,
+    select_cells,
     simulate_outcomes,
 )
 from increment import from_switchback_frame
 from increment._unit_cycle import _centered_t_tail, _fixed_count_moments
+from increment.compatibility import _conservative_divide
 from increment.estimation.results import contrast_p_value
 from increment.semantics.assignment import FixedCountOrder, SwitchbackAssignment, SwitchbackWindow
 from increment.semantics.design import Randomized
@@ -231,3 +243,188 @@ def test_carryover_shrinks_the_arm_contrast_when_the_arm_has_an_effect():
     without = _mean_point(carryover=0.0, reps=400, seed=9)
     with_spill = _mean_point(carryover=0.5, reps=400, seed=9)
     assert with_spill < without
+
+
+_SMALL = make_cell("null", "K3_A1_B1_C1", 4, 14, "unit_cycle", "two-sided", 0.5, 0.0)
+_SMALL_ALT = make_cell("alternative", "K3_A1_B1_C1", 4, 14, "unit_cycle", "two-sided", 0.5, 0.5)
+_NULL_K6_U10_C28_UNIT_TWO_SIDED = make_cell(
+    "null", "K6_A2_B2_C2", 10, 28, "unit_cycle", "two-sided", 0.0, 0.0
+)
+
+
+def _block(lo):
+    return {"k": 0, "n": 20000, "rate": lo, "ci99": [lo, lo]}
+
+
+def _records(
+    *, alpha, type_one_lo=None, partial_null_by_comparison_lo=0.0, familywise_lo=0.0, power=0.0
+):
+    """A complete record set for one design cell at one level key."""
+    type_one_lo = {"B": 0.0, "C": 0.0} if type_one_lo is None else type_one_lo
+    level = level_for(alpha)
+    records = []
+    for rho in (0.0, 0.5):
+        null_entry = {
+            "level": level,
+            "familywise": _block(familywise_lo),
+            "type_one_by_comparison": {arm: _block(lo) for arm, lo in type_one_lo.items()},
+        }
+        records.append({"kind": "null", "rho": rho, "carryover": 0.0, alpha: null_entry})
+    for rho in (0.0, 0.5):
+        for carryover in (0.0, 0.5):
+            alt_entry = {
+                "level": level,
+                "familywise": _block(familywise_lo),
+                "partial_null_by_comparison": {"C": _block(partial_null_by_comparison_lo)},
+                "power_by_comparison": {"B": _block(power)},
+            }
+            records.append(
+                {"kind": "alternative", "rho": rho, "carryover": carryover, alpha: alt_entry}
+            )
+    return records
+
+
+def test_same_seed_reproduces_identical_record():
+    a, b = run_cell(_SMALL, reps=500), run_cell(_SMALL, reps=500)
+    assert {k: v for k, v in a.items() if k != "wall_seconds"} == {
+        k: v for k, v in b.items() if k != "wall_seconds"
+    }
+
+
+def test_record_carries_every_level():
+    record = run_cell(_SMALL_ALT, reps=500)
+    assert {
+        "0.01",
+        "0.01/2",
+        "0.01/4",
+        "0.01/6",
+        "0.05",
+        "0.05/2",
+        "0.05/4",
+        "0.05/6",
+        "0.10",
+        "0.10/2",
+        "0.10/4",
+        "0.10/6",
+    } <= record.keys()
+    assert {"partial_null_by_comparison", "power_by_comparison", "familywise"} <= record[
+        "0.05/2"
+    ].keys()
+    # two primaries on a three-arm design (2 x 2 non-control arms)
+    assert record["0.05/4"]["level"] == _conservative_divide(0.05, 4)
+
+
+def test_carryover_records_use_the_large_effect():
+    alternatives = [c for c in GRID + ANCHORS if c.kind == "alternative"]
+    assert {(c.carryover, abs(c.effects["B"]), c.effects["C"]) for c in alternatives} == {
+        (0.0, 2.0, 0.0),
+        (0.5, 10.0, 0.0),
+    }
+    assert all((c.effects["B"] < 0) == (c.alternative == "less") for c in alternatives)
+
+
+def test_grid_and_anchor_sizes_match_the_protocol():
+    assert len(GRID) == 972
+    assert sum(c.kind == "null" for c in GRID) == 324
+    assert len(ANCHORS) == 108
+    assert sum(c.kind == "null" for c in ANCHORS) == 36
+
+
+def test_anchor_cells_run_at_grid_reps():
+    assert {(c.units, c.cycles) for c in ANCHORS} == {(60, 112)}
+    assert {reps_for(c) for c in ANCHORS if c.kind == "null"} == {20000}
+    assert {reps_for(c) for c in ANCHORS if c.kind == "alternative"} == {5000}
+
+
+def test_timing_selector_picks_one_null_cell():
+    cells = select_cells("null K6 U40 C56 unit two-sided rho=0.0")
+    assert [c.cell_id for c in cells] == [
+        "null/K6_A2_B2_C2/U40/C56/unit_cycle/two-sided/rho0.0/carry0.0"
+    ]
+
+
+def test_clopper_pearson_bounds_match_beta_quantiles():
+    assert clopper_pearson(50, 1000, 0.99) == pytest.approx(
+        (beta.ppf(0.005, 50, 951), beta.ppf(0.995, 51, 950))
+    )
+
+
+@pytest.mark.parametrize(
+    ("key", "expected"),
+    [
+        ("0.01", 0.0119),
+        ("0.01/2", 0.0064),
+        ("0.01/4", 0.0035),
+        ("0.01/6", 0.0025),
+        ("0.05", 0.0540),
+        ("0.05/2", 0.0279),
+        ("0.05/4", 0.0146),
+        ("0.05/6", 0.0101),
+        ("0.10", 0.1055),
+        ("0.10/2", 0.0540),
+        ("0.10/4", 0.0279),
+        ("0.10/6", 0.0191),
+    ],
+)
+def test_detection_resolution_matches_the_protocol_table(key, expected):
+    assert detectable_inflation(level_for(key)) == pytest.approx(expected, abs=5e-5)
+
+
+def test_zero_standard_error_rep_is_recorded_as_non_rejection():
+    rng = np.random.default_rng(3)
+    labels = np.full((2, 4, 3, 2), "A")
+    labels[..., 1] = "B"
+    totals = rng.normal(size=(2, 4, 3, 2))
+    totals[0] = 5.0  # constant outcomes: zero standard error in replicate 0
+    contrast = arm_contrast(labels, totals, "B", "A", shared=False, alternative="two-sided")
+    assert contrast.available.tolist() == [False, True]
+    assert contrast.p[0] == 1.0
+
+
+def test_pass_rule_fails_a_cell_on_partial_null_by_comparison_alone():
+    assert not passes(
+        _records(
+            alpha="0.05", type_one_lo={"B": 0.03, "C": 0.03}, partial_null_by_comparison_lo=0.07
+        ),
+        alpha="0.05",
+    )
+
+
+def test_pass_rule_ignores_power():
+    assert passes(
+        _records(
+            alpha="0.05",
+            familywise_lo=0.03,
+            type_one_lo={"B": 0.03, "C": 0.03},
+            partial_null_by_comparison_lo=0.03,
+            power=0.10,
+        ),
+        alpha="0.05",
+    )
+
+
+def test_pass_rule_fails_on_one_comparison_type_one_alone():
+    records = _records(
+        alpha="0.05",
+        familywise_lo=0.03,
+        type_one_lo={"B": 0.03, "C": 0.06},
+        partial_null_by_comparison_lo=0.03,
+    )
+    assert not passes(records, alpha="0.05")
+
+
+def test_split_level_is_judged_against_its_own_level():
+    records = _records(
+        alpha="0.05/2", type_one_lo={"B": 0.03, "C": 0.01}, partial_null_by_comparison_lo=0.02
+    )
+    # 0.03 > 0.025 = 0.05/2
+    assert not passes(records, alpha="0.05/2")
+
+
+@pytest.mark.slow
+@pytest.mark.parameter_recovery
+def test_null_small_cell_familywise_at_or_below_nominal():
+    record = run_cell(_NULL_K6_U10_C28_UNIT_TWO_SIDED, reps=20000)
+    assert all(
+        record[f"{a}/2"]["familywise"]["ci99"][0] <= float(a) for a in ("0.01", "0.05", "0.10")
+    )
