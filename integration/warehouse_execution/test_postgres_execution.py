@@ -14,7 +14,6 @@ import pytest
 
 from increment.estimators import MetricTrends
 from increment.query.session import WarehouseArtifactStore
-from increment.query.switchback_source import SwitchbackWarehouseSource
 from increment.semantics.models import Definitions
 from integration.warehouse_execution import _suite
 from integration.warehouse_execution._suite import (
@@ -1930,10 +1929,11 @@ def test_switchback_definitions_match_the_dataframe_oracle(postgres_con, tmp_pat
     assert warehouse_status.context == frame_status.context
 
 
-def _forecast_switchback_case(schema, *, nan_key=None):
+def _forecast_switchback_case(schema, *, nan_key=None, extra_order_event=None):
     """Four stores over three cycles: one purchase count per store-day and one NUMERIC(12,2)
     pre-assignment forecast per store-day. ``nan_key`` stores ``'NaN'::numeric`` as the
-    forecast of that (store, cycle, period) instead."""
+    forecast of that (store, cycle, period) instead. ``extra_order_event`` adds one SQL row
+    (without parentheses) to the ``order_events`` view."""
     import random
     from decimal import Decimal
 
@@ -2001,7 +2001,8 @@ def _forecast_switchback_case(schema, *, nan_key=None):
         f'FROM "{schema}".assignments a JOIN "{schema}".raw_orders o '
         "ON o.store_id = a.store_id "
         "AND o.event_at >= TIMESTAMP '2026-01-01' + (a.cycle * 2 + a.period) * INTERVAL '1 day' "
-        "AND o.event_at < TIMESTAMP '2026-01-01' + (a.cycle * 2 + a.period + 1) * INTERVAL '1 day'",
+        "AND o.event_at < TIMESTAMP '2026-01-01' + (a.cycle * 2 + a.period + 1) * INTERVAL '1 day'"
+        + (f" UNION ALL SELECT {extra_order_event}" if extra_order_event else ""),
     )
     cuped_primary = {
         "metric": "purchase_adj",
@@ -2157,7 +2158,7 @@ def test_switchback_forecast_adjustment_matches_the_dataframe_oracle(postgres_co
     assert actual.dof == expected.dof
 
 
-def test_switchback_numeric_nan_forecast_refuses(postgres_con, tmp_path, monkeypatch):
+def test_switchback_numeric_nan_forecast_refuses(postgres_con, tmp_path):
     """One 'NaN'::numeric forecast refuses the CUPED warehouse switchback as nonfinite."""
     import warnings
 
@@ -2167,7 +2168,13 @@ def test_switchback_numeric_nan_forecast_refuses(postgres_con, tmp_path, monkeyp
     from increment.errors import CodedError, IncrementWarning
 
     schema = f"switchback_cuped_nan_{uuid4().hex}"
-    statements, definitions, _, _ = _forecast_switchback_case(schema, nan_key=("s2", 1, 0))
+    statements, definitions, _, _ = _forecast_switchback_case(
+        schema,
+        nan_key=("s2", 1, 0),
+        # An off-schedule order row. Its refusal only appears if observation keys are checked
+        # first, so the NaN reason proves the forecast check runs before them.
+        extra_order_event="'ghost', 0, 0, 0, 'control', CAST(1 AS BIGINT)",
+    )
     path = tmp_path / "switchback.yaml"
     path.write_text(yaml.safe_dump(definitions))
     try:
@@ -2178,14 +2185,6 @@ def test_switchback_numeric_nan_forecast_refuses(postgres_con, tmp_path, monkeyp
             warnings.simplefilter("ignore", IncrementWarning)
             warehouse = from_definitions(path, postgres_con, experiment_name="cuped-test")
 
-        # Observation validation is patched to fail if it runs, so passing proves the forecast
-        # refusal comes first. A row guard cannot do this: capture copies observations first.
-        def validation_ran(*args, **kwargs):
-            raise AssertionError("observation keys were validated before the forecast refusal")
-
-        monkeypatch.setattr(
-            SwitchbackWarehouseSource, "validate_observations_for_relations", validation_ran
-        )
         try:
             with pytest.raises(CodedError) as raised:
                 run(*warehouse)
