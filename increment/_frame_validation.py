@@ -2503,6 +2503,7 @@ def _validate_switchback_schedule(
     reject_schedule: Callable[..., NoReturn],
 ) -> SwitchbackSchedule:
     """Validate every assigned cell, then check the treatment quota in each draw."""
+    quotas = _arm_quotas(treatments, treated_periods)
     if _missing_count(frame, group):
         reject_missingness(
             message=f"switchback group column {group!r} contains null/NaN values",
@@ -2594,7 +2595,6 @@ def _validate_switchback_schedule(
     units = tuple(cells[unit].gather_every(cycle_count * periods_per_cycle).to_list())
     treated_by_arm = {arm: labels == arm for arm in treatments}
     treated_any = np.logical_or.reduce(list(treated_by_arm.values()))
-    quotas = _arm_quotas(treatments, treated_periods)
     valid = (single & (treated_any | (labels == control))).all(axis=2)
     for arm, quota in quotas.items():
         if quota is not None:
