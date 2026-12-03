@@ -76,6 +76,10 @@ ContrastReference = Literal[
     "switchback_cuped_jackknife_t",
     "window_welch_t",
 ]
+
+#: Residual envelopes bound the tail without a t law; every other contrast reference is one.
+_ENVELOPE_REFERENCES: Final = frozenset({"residual_chebyshev", "residual_cantelli"})
+
 ContrastEstimand = Literal[
     "retained_window_total_difference",
     "mean_unit_retained_window_difference",
@@ -539,6 +543,11 @@ class ContrastResult(_FixedCountMetadata):
         return None
 
     @property
+    def abs_reference_kind(self) -> Literal["t"] | None:
+        """The additive interval's reference law; residual envelopes have none."""
+        return None if self.reference in _ENVELOPE_REFERENCES else "t"
+
+    @property
     def reference_qualification(self) -> str | None:
         if (
             self.sampling_available
@@ -962,7 +971,10 @@ class ContrastResult(_FixedCountMetadata):
         if lift is None:
             lift_text = f"lift=unavailable({self.relative_unavailable_reason!r})"
         else:
-            lift_text = f"lift={lift.value!r} ({lift.lb!r}, {lift.ub!r})"
+            if lift.lb is None and lift.ub is None:
+                lift_text = f"lift={lift.value!r}"
+            else:
+                lift_text = f"lift={lift.value!r} ({lift.lb!r}, {lift.ub!r})"
         return (
             f"ContrastResult(metric={self.metric!r}, control={self.control_group!r}, "
             f"treatment={self.treatment_group!r}, method={self.method!r}, "

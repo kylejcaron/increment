@@ -396,16 +396,16 @@ def contrast_results_to_readout(
                 "null_abs": result.null_abs,
                 "abs_lb": abs_lower,
                 "abs_ub": abs_upper,
+                "abs_open_side": None if estimate is None else estimate.open_side,
                 "abs_diff": None if estimate is None else estimate.value,
                 "abs_interval_available": abs_lower is not None or abs_upper is not None,
                 "abs_alpha": None if estimate is None else estimate.alpha,
-                "abs_reference_kind": (
-                    "t" if result.reference in ("unit_t_approximation", "block_t") else None
-                ),
+                "abs_reference_kind": result.abs_reference_kind,
                 "abs_reference_df": result.dof,
                 "estimand": result.estimand,
                 "value_scale": "relative",
                 "decision_scale": "absolute",
+                "decision_available": stat_sig is not None,
                 "preferred_direction": result.preferred_direction,
                 "note": result.identifying_assumption,
                 "identifying_assumption": result.identifying_assumption,
@@ -849,8 +849,8 @@ def _failure_disclosure(
 def _displayed_coverage(frame: Any) -> tuple[list[Any], list[Any], list[Any]] | None:
     """Per-row (level, alpha, one_sided) of the interval each row displays.
 
-    A row with a percent interval shows that one. A row without one shows its additive interval,
-    so the coverage note still names that interval's alpha.
+    A switchback row without a percent interval shows its additive interval, so the coverage
+    note still names that interval's alpha.
     """
     levels = _column_values(frame, "__interval_level") or _column_values(frame, "level")
     if levels is None:
@@ -865,14 +865,16 @@ def _displayed_coverage(frame: Any) -> tuple[list[Any], list[Any], list[Any]] | 
     additive_levels = _column_values(frame, "__abs_interval_level") or [None] * n
     additive_alphas = _column_values(frame, "__abs_interval_alpha") or [None] * n
     additive_sides = _column_values(frame, "__abs_interval_one_sided") or [False] * n
+    methods = _column_values(frame, "method") or [None] * n
     displayed = [
         (level, alpha, side)
-        if not _is_missing(level)
+        if not _is_missing(level) or not str(method).startswith("switchback")
         else (additive_level, additive_alpha, additive_side)
-        for level, alpha, side, additive_level, additive_alpha, additive_side in zip(
+        for level, alpha, side, method, additive_level, additive_alpha, additive_side in zip(
             levels,
             lift_alphas,
             lift_sides,
+            methods,
             additive_levels,
             additive_alphas,
             additive_sides,
@@ -1527,7 +1529,7 @@ def _format_confidence_set(
             return ""
         geometry = "unbounded" if unbounded else "bounded"
         intervals = ((interval.lower.value, interval.upper.value),)
-    elif not _is_missing(unavailable):
+    elif not _is_missing(unavailable) and _is_missing(lift):
         return f"unavailable: {unavailable}"
     else:
         return ""

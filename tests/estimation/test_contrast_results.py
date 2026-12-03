@@ -851,3 +851,11 @@ def test_switchback_frame_appends_percent_lift_columns():
     assert values["lift"] == [2 / 11]
     assert values["mean_control"] == [11.0]
     assert values["estimate"] == [2.0]
+
+
+def test_point_only_percent_lift_repr_shows_the_point_without_bounds():
+    from tests.percent_lift_rows import point_only_row
+
+    text = repr(point_only_row())
+    assert "lift=2.0" in text
+    assert "(None, None)" not in text

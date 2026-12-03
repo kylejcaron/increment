@@ -4356,3 +4356,20 @@ class TestSwitchbackPercentLiftReadout:
         assert _retained_coverage_alpha(bounded_row("greater")) == 0.1
         assert weak.estimate is not None
         assert _retained_coverage_alpha(weak) == weak.estimate.alpha
+
+    def test_switchback_rows_carry_the_additive_interval_kind_and_decision_flag(self):
+        from increment.tables import contrast_results_to_readout
+        from tests.percent_lift_rows import bounded_row, point_only_row, ratio_row
+
+        bounded = contrast_results_to_readout([bounded_row()])[0]
+        assert bounded["abs_reference_kind"] == "t"
+        assert bounded["decision_available"] is True
+
+        ratio = contrast_results_to_readout([ratio_row()])[0]
+        assert ratio["abs_reference_kind"] == "t"
+        assert ratio["decision_available"] is False
+
+        weak = point_only_row("greater")
+        assert weak.estimate is not None
+        row = contrast_results_to_readout([weak])[0]
+        assert row["abs_open_side"] == weak.estimate.open_side
