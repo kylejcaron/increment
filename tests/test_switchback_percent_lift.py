@@ -475,9 +475,14 @@ def _outcome(tmp_path: Any, key: str, route: str):
             rows = _rows("independent", "mean")
             return _route_result(tmp_path, route, law="independent", metric_type="ratio", rows=rows)
         if key == "cuped":
-            warehouse, frame = _cuped_routes(
-                tmp_path, law="shared_schedule", forecast_type="DOUBLE"
-            )
+            try:
+                warehouse, frame = _cuped_routes(
+                    tmp_path, law="shared_schedule", forecast_type="DOUBLE"
+                )
+            except CodedError as err:
+                # CUPED is recorded as a returned row on both routes, so any refusal from the
+                # build or the run is a mismatch with that record and is reported as request.
+                raise _RunRefusal(err) from err
             return (warehouse if route == "warehouse" else frame)["orders_adj"]
         if key == "contrast_references":
             return _route_result(
