@@ -21,7 +21,7 @@ from increment.errors import refuse
 from increment.semantics.assignment import switchback_calendar_bounds
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Sequence
+    from collections.abc import Sequence
 
     from increment._metric_specs import MetricSpec
     from increment.semantics.assignment import SwitchbackAssignment
@@ -217,14 +217,12 @@ def _grouped_values(
     column: str,
     *,
     metric: str,
-    wanted: Collection[tuple[Any, ...]] | None = None,
 ) -> dict[tuple[Any, ...], list[Any]]:
-    """Return each step's values of ``column``, refusing non-finite values."""
+    """Return each step's values of ``column``; NaN counts as missing, other non-finite refuse."""
     groups: dict[tuple[Any, ...], list[Any]] = {}
     for *step, value in frame.select(*keys, column).iter_rows():
-        key = tuple(step)
-        if wanted is not None and key not in wanted:
-            continue
+        if isinstance(value, float) and math.isnan(value):
+            value = None
         if value is not None and not _is_finite(value):
             refuse(
                 SWITCHBACK_NUMERIC,
@@ -233,7 +231,7 @@ def _grouped_values(
                 column=column,
                 reason="nonfinite_numeric",
             )
-        groups.setdefault(key, []).append(value)
+        groups.setdefault(tuple(step), []).append(value)
     return groups
 
 
@@ -308,10 +306,16 @@ def _backend_int_sums(
         else:
             overflow[steps[position]] = position
             values.append(None)
-    for step, events in _grouped_values(
-        frame, keys, column, metric=metric, wanted=overflow
-    ).items():
-        values[overflow[step]] = _exact_int_sum(events, metric=metric, step=step)
+    if overflow:
+        # Sum only the overflowing steps' events exactly; other steps keep the backend total.
+        overflow_steps = nw.from_dict(
+            {key: [step[i] for step in overflow] for i, key in enumerate(keys)},
+            schema={key: frame.schema[key] for key in keys},
+            backend=frame.implementation,
+        )
+        events = frame.join(overflow_steps, on=list(keys), how="semi")
+        for step, step_events in _grouped_values(events, keys, column, metric=metric).items():
+            values[overflow[step]] = _exact_int_sum(step_events, metric=metric, step=step)
     return values
 
 
@@ -325,6 +329,67 @@ def _series(name: str, values: list[Any], dtype: Any, frame: nw.DataFrame[Any]) 
     if isinstance(dtype, (nw.Object, nw.Unknown)):
         dtype = None
     return nw.new_series(name, values, dtype, backend=frame.implementation)
+
+
+def _backend_aggregates(
+    frame: nw.DataFrame[Any],
+    keys: tuple[str, str, str, str],
+    *,
+    group: str | None,
+    read: list[str],
+    sum_metric: dict[str, str],
+    any_output: dict[str, str],
+    kinds: dict[str, str],
+) -> nw.DataFrame[Any]:
+    """Aggregate the backend-resident columns of ``read`` per step in one group-by."""
+    # Derived columns are computed before the group-by, which pandas and pyarrow accept
+    # only for plain aggregations.
+    derived: list[nw.Expr] = []
+    aggs: list[nw.Expr] = [nw.len().alias(_ROWS)]
+    if group is not None:
+        aggs += [
+            nw.col(group).n_unique().alias(_GROUPS),
+            nw.col(group).min().alias(_LABEL),
+        ]
+    for column in read:
+        if not _is_backend(frame.schema[column]):
+            continue
+        index = read.index(column)
+        missing = f"__missing_{index}"
+        derived.append(nw.col(column).is_null().cast(nw.Int64).alias(missing))
+        aggs.append(nw.col(missing).sum().alias(f"__nulls_{index}"))
+        if column in sum_metric:
+            widened = f"__widened_{index}"
+            derived.append(_widened(nw.col(column), frame.schema[column]).alias(widened))
+            aggs += [
+                nw.col(widened).sum().alias(f"__sum_{index}"),
+                nw.col(column).min().alias(f"__min_{index}"),
+                nw.col(column).max().alias(f"__max_{index}"),
+            ]
+        if column in any_output:
+            hit = f"__hit_{index}"
+            is_hit = nw.col(column) if kinds[column] == "bool" else nw.col(column) != 0
+            derived.append(is_hit.alias(hit))
+            aggs.append(nw.col(hit).any().alias(f"__any_{index}"))
+    return frame.with_columns(*derived).group_by(*keys).agg(*aggs).sort(*keys)
+
+
+def _refuse_mixed_labels(
+    base: nw.DataFrame[Any], keys: tuple[str, str, str, str], group: str
+) -> None:
+    """Refuse a step whose events carry more than one label in ``group``."""
+    for row, labels in zip(base.select(*keys).iter_rows(), base[_GROUPS].to_list(), strict=True):
+        if labels > 1:
+            unit, cycle, period, step = row
+            refuse(
+                SWITCHBACK_SCHEDULE,
+                message=f"events of one step carry different {group!r} labels",
+                unit=unit,
+                cycle=cycle,
+                period=period,
+                step=step,
+                reason="observation_arm_mismatch",
+            )
 
 
 def combine_step_events(
@@ -346,8 +411,9 @@ def combine_step_events(
         if spec.type == "conversion":
             conversion_metric.setdefault(spec.y_column, spec.name)
         elif spec.type in ("mean", "ratio"):
-            for column in spec.source_columns:
-                sum_metric.setdefault(column, spec.name)
+            for column in (spec.y_column, spec.denominator):
+                if column is not None:
+                    sum_metric.setdefault(column, spec.name)
         else:
             refuse(
                 SWITCHBACK_METRIC,
@@ -358,10 +424,14 @@ def combine_step_events(
                 metric=spec.name,
                 reason="unsupported_type",
             )
-    any_output = {
-        column: _free_name(f"__any_{column}", frame.columns) if column in sum_metric else column
-        for column in conversion_metric
-    }
+    any_output: dict[str, str] = {}
+    taken = list(frame.columns)
+    for column in conversion_metric:
+        if column in sum_metric:
+            any_output[column] = _free_name(f"__any_{column}", taken)
+            taken.append(any_output[column])
+        else:
+            any_output[column] = column
     reducer_specs = tuple(
         spec.model_copy(update={"value_column": any_output[spec.y_column]})
         if spec.type == "conversion" and any_output[spec.y_column] != spec.y_column
@@ -390,46 +460,24 @@ def combine_step_events(
                 reason="nonnumeric_metric",
             )
 
-    aggs: list[nw.Expr] = [nw.len().alias(_ROWS)]
-    if group is not None:
-        aggs += [
-            nw.col(group).n_unique().alias(_GROUPS),
-            nw.col(group).first().alias(_LABEL),
-        ]
-    backend = [column for column in read if _is_backend(frame.schema[column])]
-    for column in backend:
-        index = read.index(column)
-        aggs.append(nw.col(column).null_count().alias(f"__nulls_{index}"))
-        if column in sum_metric:
-            aggs += [
-                _widened(nw.col(column), frame.schema[column]).sum().alias(f"__sum_{index}"),
-                nw.col(column).min().alias(f"__min_{index}"),
-                nw.col(column).max().alias(f"__max_{index}"),
-            ]
-        if column in any_output:
-            hit = nw.col(column) if kinds[column] == "bool" else nw.col(column) != 0
-            aggs.append(hit.any().alias(f"__any_{index}"))
-    base = frame.group_by(*keys).agg(*aggs).sort(*keys)
+    base = _backend_aggregates(
+        frame,
+        keys,
+        group=group,
+        read=read,
+        sum_metric=sum_metric,
+        any_output=any_output,
+        kinds=kinds,
+    )
     steps = [tuple(row) for row in base.select(*keys).iter_rows()]
 
     if group is not None:
-        for step, labels in zip(steps, base[_GROUPS].to_list(), strict=True):
-            if labels > 1:
-                unit, cycle, period, step_key = step
-                refuse(
-                    SWITCHBACK_SCHEDULE,
-                    message=f"events of one step carry different {group!r} labels",
-                    unit=unit,
-                    cycle=cycle,
-                    period=period,
-                    step=step_key,
-                    reason="observation_arm_mismatch",
-                )
+        _refuse_mixed_labels(base, keys, group)
 
     outputs: list[nw.Series[Any]] = []
     for column in read:
         index = read.index(column)
-        if column in backend:
+        if _is_backend(frame.schema[column]):
             if column in sum_metric:
                 totals = _backend_int_sums(
                     frame, keys, column, base, index, steps, metric=sum_metric[column]

@@ -12,6 +12,8 @@ import pytest
 from increment._frame_switchback_calendar import EventHorizon, combine_step_events, place_events
 from increment._metric_specs import MetricSpec
 from increment.errors import CapabilityError, InvalidRequestError
+from increment.estimation.engine import Method
+from increment.frame import CupedCovariate
 from increment.semantics.assignment import (
     IndependentBernoulliOrder,
     SwitchbackAssignment,
@@ -201,17 +203,19 @@ def test_empty_event_table_places_nothing_and_is_accepted():
 KEYS = ("store", "cycle", "period", "step")
 
 
-def _combine(rows, specs):
-    frame = nw.from_native(pl.DataFrame(rows), eager_only=True)
-    combined = combine_step_events(frame, specs=specs, keys=KEYS, group=None)
-    columns = sorted(set(combined.frame.columns) - set(KEYS))
-    return (
-        {
-            tuple(r[:4]): r[4:]
-            for r in combined.frame.select(*KEYS, *columns).sort(*KEYS).iter_rows()
-        },
-        combined.reducer_specs,
+def _combine_native(native, specs, group=None):
+    combined = combine_step_events(
+        nw.from_native(native, eager_only=True), specs=specs, keys=KEYS, group=group
     )
+    columns = sorted(set(combined.frame.columns) - set(KEYS))
+    rows = {
+        tuple(r[:4]): r[4:] for r in combined.frame.select(*KEYS, *columns).sort(*KEYS).iter_rows()
+    }
+    return rows, combined.reducer_specs
+
+
+def _combine(rows, specs):
+    return _combine_native(pl.DataFrame(rows), specs)
 
 
 def _events(column, values, key=("a", 0, 0, 0)):
@@ -265,10 +269,24 @@ def test_conversion_event_above_one_counts_as_occurred_without_refusing():
 def test_integer_step_total_outside_64_bits_refuses():
     with pytest.raises(InvalidRequestError) as raised:
         _combine(_events("orders", [2**62, 2**62]), [MetricSpec(name="orders")])
-    assert (raised.value.code, raised.value.context["reason"]) == (
+    context = raised.value.context
+    assert (raised.value.code, context["reason"]) == (
         "source.frame.switchback.numeric",
         "aggregated_outcome_overflow",
     )
+    assert (context["metric"], context["unit"], context["cycle"], context["period"]) == (
+        "orders",
+        "a",
+        0,
+        0,
+    )
+
+
+@pytest.mark.parametrize("native", [pl.DataFrame, pd.DataFrame, pa.table])
+def test_integer_total_that_fits_after_exact_summing_is_kept(native):
+    events = _events("orders", [2**62, 2**62, -(2**62)])
+    rows, _ = _combine_native(native(events), [MetricSpec(name="orders")])
+    assert rows == {("a", 0, 0, 0): (2**62,)}
 
 
 def test_narrow_integer_total_is_not_wrapped_at_its_width():
@@ -310,15 +328,21 @@ def test_events_in_one_step_with_one_group_label_keep_it():
 
 def test_non_finite_float_event_refuses():
     with pytest.raises(InvalidRequestError) as raised:
-        _combine(_events("revenue", [1.0, float("nan")]), [MetricSpec(name="revenue")])
+        _combine(_events("revenue", [1.0, math.inf]), [MetricSpec(name="revenue")])
     assert (raised.value.code, raised.value.context["reason"]) == (
         "source.frame.switchback.numeric",
         "nonfinite_numeric",
     )
 
 
-def test_quantile_metric_refuses_as_unsupported_in_switchback_frames():
-    spec = MetricSpec(name="median", type="quantile", value_column="revenue", quantile=0.5)
+@pytest.mark.parametrize(
+    "spec",
+    [
+        MetricSpec(name="median", type="quantile", value_column="revenue", quantile=0.5),
+        MetricSpec(name="kept", type="retention", threshold_days=3),
+    ],
+)
+def test_metric_types_outside_mean_ratio_conversion_refuse_as_unsupported(spec):
     with pytest.raises(CapabilityError) as raised:
         _combine(_events("revenue", [1.0, 2.0]), [spec])
     assert (raised.value.code, raised.value.context["reason"]) == (
@@ -335,7 +359,7 @@ def test_pandas_float_events_sum_to_the_correctly_rounded_total():
         keys=KEYS,
         group=None,
     )
-    assert combined.frame["revenue"].to_list() == [math.fsum(values)]
+    assert combined.frame["revenue"].to_list() == [0.6]
 
 
 def test_pandas_object_decimal_events_sum_exactly():
@@ -357,6 +381,41 @@ def test_string_conversion_column_refuses_as_nonnumeric():
         "source.frame.switchback.numeric",
         "nonnumeric_metric",
     )
+
+
+@pytest.mark.parametrize("native", [pl.DataFrame, pd.DataFrame, pa.table])
+def test_integer_sums_and_boolean_conversions_combine_on_every_backend(native):
+    events = {**_events("orders", [2, 3]), "bought": [True, False]}
+    specs = [MetricSpec(name="orders"), MetricSpec(name="bought", type="conversion")]
+    rows, _ = _combine_native(native(events), specs)
+    assert rows == {("a", 0, 0, 0): (True, 5)}
+
+
+@pytest.mark.parametrize(("native", "missing"), [(pl.DataFrame, None), (pd.DataFrame, math.nan)])
+def test_missing_float_event_makes_its_step_unknown_on_every_backend(native, missing):
+    events = native(_events("revenue", [1.5, missing]))
+    rows, _ = _combine_native(events, [MetricSpec(name="revenue")])
+    assert pd.isna(rows[("a", 0, 0, 0)][0])
+
+
+def test_cuped_covariate_outside_the_events_frame_is_not_read():
+    method = Method.cuped(covariates=CupedCovariate(name="pre_orders", kind="continuous"))
+    spec = MetricSpec(name="orders", decision_method=method)
+    rows, _ = _combine(_events("orders", [2, 3]), [spec])
+    assert rows == {("a", 0, 0, 0): (5,)}
+
+
+def test_conversion_counts_with_colliding_names_stay_distinct():
+    events = {**_events("a", [1, 1]), "a_": [1, 1], "__any_a": [0, 0]}
+    specs = [
+        MetricSpec(name="total_a", value_column="a"),
+        MetricSpec(name="total_a_", value_column="a_"),
+        MetricSpec(name="ordered_a", type="conversion", value_column="a"),
+        MetricSpec(name="ordered_a_", type="conversion", value_column="a_"),
+    ]
+    _, reducer_specs = _combine(events, specs)
+    any_columns = [spec.value_column for spec in reducer_specs if spec.type == "conversion"]
+    assert len(set(any_columns)) == 2
 
 
 @pytest.mark.benchmark
