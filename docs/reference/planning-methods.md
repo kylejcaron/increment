@@ -426,7 +426,10 @@ Results echo `PowerResult.planned_metric_name`/`planned_quantile`, so reusing
 one metric's baseline for another is visible in the answer. There is no CUPED
 route for quantiles. Its `var` carries no pilot-variance bound, since the
 solvers plan from the values themselves, and the values are part of the
-baseline's saved form.
+baseline's saved form. A quantile procedure needs those values: a plain
+`Baseline` with only moments is refused with `power.quantile_baseline.pilot_values_missing`,
+and a `QuantileBaseline` planned under a non-quantile procedure is refused with
+`power.quantile_baseline.metric_not_quantile`.
 
 !!! warning "Quantile power has a ceiling and is not monotone"
     On rounded data the readout's interval never narrows below the gap from

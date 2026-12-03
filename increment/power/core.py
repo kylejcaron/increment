@@ -1622,6 +1622,12 @@ def _prepare_solver(
         _raise("power.power_solvers_relative")
     _refuse_cuped_linear_planning(procedure)
     baseline = Baseline.model_validate(baseline)
+    if isinstance(baseline, QuantileBaseline) and procedure.metric.metric_type != "quantile":
+        _raise(
+            "power.quantile_baseline.metric_not_quantile",
+            metric=baseline.metric_name,
+            metric_type=procedure.metric.metric_type,
+        )
     procedure = _derive_axes_from_baseline(procedure, baseline)
     if procedure.decision_method.variance_reduction == "none" and baseline.cuped_rho != 0.0:
         baseline = baseline.model_copy(update={"cuped_rho": 0.0})
@@ -1629,13 +1635,9 @@ def _prepare_solver(
     if isinstance(support, Unsupported):
         refuse_unsupported(support)
     if procedure.metric.metric_type == "quantile":
+        if not isinstance(baseline, QuantileBaseline):
+            _require_pilot_values(None, 0)
         _refuse_unanalyzable_quantile_plan(procedure, baseline)
-    elif isinstance(baseline, QuantileBaseline):
-        _raise(
-            "power.quantile_baseline.metric_not_quantile",
-            metric=baseline.metric_name,
-            metric_type=procedure.metric.metric_type,
-        )
     _require_finite_sample_plannable(procedure)
     return procedure, baseline
 

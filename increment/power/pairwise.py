@@ -264,12 +264,14 @@ def _prepare_pairwise(
     A quantile metric is refused with the readout's own breakout code: its
     segments have no readout to plan for, and a ``QuantileBaseline``
     carries no per-unit variance the segment model could scale."""
+    baseline_a = Baseline.model_validate(baseline_a)
+    if baseline_b is not None:
+        baseline_b = Baseline.model_validate(baseline_b)
     quantile_baseline = next(
         (b for b in (baseline_a, baseline_b) if isinstance(b, QuantileBaseline)), None
     )
-    if quantile_baseline is not None or (
-        isinstance(procedure, ArmPlanningProcedure) and procedure.metric.metric_type == "quantile"
-    ):
+    procedure = ArmPlanningProcedure.model_validate(procedure)
+    if quantile_baseline is not None or procedure.metric.metric_type == "quantile":
         refuse(
             READOUT_REFUSALS["readout.metric.quantile_breakout"],
             metric=None if quantile_baseline is None else quantile_baseline.metric_name,
@@ -279,15 +281,12 @@ def _prepare_pairwise(
                 "achieved_power or minimum_detectable_effect"
             ),
         )
-    procedure = ArmPlanningProcedure.model_validate(procedure)
     if not isinstance(procedure.decision, RelativeDecisionPolicy):
         _raise("power.power_solvers_relative")
-    baseline_a = Baseline.model_validate(baseline_a)
     procedure, baseline_a = _prepare_pairwise_baseline(procedure, baseline_a)
     if baseline_b is None:
         baseline_b = baseline_a
     else:
-        baseline_b = Baseline.model_validate(baseline_b)
         procedure, baseline_b = _prepare_pairwise_baseline(procedure, baseline_b)
     _validate_pairwise_baselines(baseline_a, baseline_b)
 

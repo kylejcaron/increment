@@ -370,8 +370,9 @@ class ArmPlanningProcedure(CodedModel, BaseModel):
 
         The power solvers derive CUPED, encouragement compliance, triggered
         populations and factor absorption from the ``Baseline`` they receive,
-        and a quantile metric from a ``QuantileBaseline``, so ``standard()``
-        plans those designs too. Segmented views need the full constructor,
+        so ``standard()`` plans those designs too. A quantile metric is planned from a
+        ``QuantileBaseline`` under ``standard("quantile")`` or an omitted procedure,
+        not under the default mean procedure. Segmented views need the full constructor,
         because planning must describe the analysis actually intended.
         """
         if conversion_inference == "finite_sample":
