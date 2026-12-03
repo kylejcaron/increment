@@ -10,10 +10,9 @@ import pyarrow as pa
 import pytest
 
 from increment._frame_switchback_calendar import EventHorizon, combine_step_events, place_events
-from increment._metric_specs import MetricSpec
 from increment.errors import CapabilityError, InvalidRequestError
 from increment.estimation.engine import Method
-from increment.frame import CupedCovariate
+from increment.frame import CupedCovariate, MetricSpec
 from increment.semantics.assignment import (
     IndependentBernoulliOrder,
     SwitchbackAssignment,

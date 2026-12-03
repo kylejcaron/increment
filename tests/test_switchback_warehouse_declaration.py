@@ -5280,8 +5280,7 @@ def _frame_setup(
 ) -> tuple[Any, Any]:
     import polars as pl
 
-    from increment import from_switchback_frame
-    from increment._frame_switchback_observations import SwitchbackObservationSchedule
+    from increment import SwitchbackObservationSchedule, from_switchback_frame
     from increment.declarations import Method
     from increment.frame import MetricSpec
     from increment.semantics.design import Randomized

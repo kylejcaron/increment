@@ -9,6 +9,7 @@ tests/test_readout_execution_context.py::test_whole_window_assigned_and_triggere
 tests/test_switchback_warehouse_declaration.py::test_assignment_diagnostic_reads_schedule_before_any_contrast::_session
 tests/test_switchback_warehouse_declaration.py::test_default_switchback_capture_reports_missing_temp_privilege::_session
 tests/test_switchback_warehouse_declaration.py::test_live_switchback_refuses_before_capture_with_preflight_context::_session
+tests/test_switchback_warehouse_declaration.py::_capture::_session
 # H3: patches targeting increment internals
 tests/breakout/test_daily.py 1
 tests/breakout/test_heterogeneity.py 2
@@ -65,14 +66,16 @@ tests/test_dashboard_overview.py 1
 tests/test_exploratory_metrics.py 1
 tests/test_frame_panel.py 8
 tests/test_frame_switchback.py 3
+# The refuse-before-draw check records calls into the versioned draw procedure; no public hook reports a draw.
+tests/test_frame_switchback_schedule.py 1
 tests/test_readout_public_scope.py 1
 tests/test_readouts.py 1
 tests/test_readouts_observational.py 4
 tests/test_readouts_plan.py 2
 tests/test_readouts_switchback.py 2
 tests/test_sequential_public_sources.py 2
-# Warehouse switchback checks count captures and pinned reads and fail any parallel-arm source.
-tests/test_switchback_warehouse_declaration.py 6
+# Warehouse switchback checks count captures and pinned reads, record the event horizon at its internal check, and fail any parallel-arm source.
+tests/test_switchback_warehouse_declaration.py 8
 tests/test_unit_cycle_numerics.py 1
 tests/test_unit_day_artifact_adoption.py 1
 tests/test_unit_day_artifact_digest_v2.py 1
@@ -307,9 +310,17 @@ tests/test_sequential_public_sources.py 3
 tests/test_source_capabilities.py 10
 tests/test_sources.py 3
 tests/test_tables.py 6
-# Borrowed-scope switchback contrast acquisition, assignment loading, and relation resolution.
+# Borrowed-scope switchback contrast acquisition, assignment loading, relation resolution, and the frame calendar placement helpers the warehouse horizon is compared against.
 tests/test_switchback_observations.py 2
-tests/test_switchback_warehouse_declaration.py 17
+tests/test_switchback_warehouse_declaration.py 19
+# Calendar placement, event-horizon, and step-combination helpers have no public export; the calendar tests drive them directly.
+tests/test_frame_switchback_calendar.py 3
+# The refusal writer's UTC rendering of a non-UTC horizon is checked directly; calendar placement is private.
+tests/semantics/test_assignment.py 1
+# Draw, admission, stand-in, and schedule-constructor helpers behind a drawn schedule have no public export; Monte Carlo and refusal checks drive them directly.
+tests/test_frame_switchback_schedule.py 5
+# The versioned schedule draw procedure (registry, spec word and frame vectors, uniform index) has no public export; its vectors are pinned directly.
+tests/test_switchback_draw.py 7
 tests/test_unit_cycle_numerics.py 3
 tests/test_unit_day_artifact_adoption.py 8
 tests/test_unit_day_artifact_digest_v2.py 3

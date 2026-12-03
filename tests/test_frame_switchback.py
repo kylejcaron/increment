@@ -11,8 +11,7 @@ import numpy as np
 import polars as pl
 import pytest
 
-from increment import AnalysisPlan, from_switchback_frame
-from increment._frame_switchback_observations import SwitchbackObservationSchedule
+from increment import AnalysisPlan, SwitchbackObservationSchedule, from_switchback_frame
 from increment.artifacts import artifact_context
 from increment.errors import CapabilityError, CodedError, InvalidRequestError
 from increment.estimation.contrast import ContrastStats
