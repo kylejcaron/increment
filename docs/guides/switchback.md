@@ -77,7 +77,6 @@ refund amount differs between arms.
 
 ```python
 from datetime import date
-from random import Random
 
 import polars as pl
 
@@ -87,6 +86,7 @@ from increment import (
     MetricSpec,
     Randomized,
     SwitchbackObservationSchedule,
+    draw_switchback_schedule,
     from_switchback_frame,
     run,
 )
@@ -145,22 +145,19 @@ forecasts = pl.DataFrame(
     ]
 )
 
-rng = Random(29)
-controls = [rng.randrange(5) for _ in range(n_blocks)]
-assignments = pl.DataFrame(
-    [
-        {
-            "store": store,
-            "block": block,
-            "position": pos,
-            "arm": "control" if pos == control else "treatment",
-        }
-        for block, control in enumerate(controls)
-        for store in stores
-        for pos in range(5)
-    ]
+schedule = draw_switchback_schedule(
+    assignment,
+    design,
+    units=stores,
+    cycles=n_blocks,
+    seed=29,
+    unit="store",
+    cycle="block",
+    period="position",
+    group="arm",
+    backend="polars",
 )
-schedule = SwitchbackObservationSchedule(assignments=assignments, units=stores, cycles=n_blocks)
+assignments = schedule.assignments
 ```
 
 For this example, generate the response table separately. Only step 1
@@ -243,6 +240,32 @@ shows when that happens. More transactions per block do not fix it.
 The reader keeps the pilot values measured at construction. Editing the
 original dataframe later doesn't change planning or the readout; build
 a new reader to use corrected measurements.
+
+### Draw the schedule
+
+`draw_switchback_schedule` draws the assignment log from the declared
+assignment and identification, so the randomization is not hand-written.
+Its result carries the seed, the attempt count and the procedure name. Pass
+it as `schedule=` and `from_switchback_frame` takes the assignment and
+identification from it: the frame call needs neither, and a declaration that
+disagrees with the drawn log is refused.
+
+```python
+print(schedule.seed, schedule.draw_attempts, schedule.procedure)
+print(schedule.assignments.columns)
+```
+
+<!-- output -->
+```text
+29 1 increment.switchback.schedule.v1
+['store', 'block', 'position', 'arm', 'draw_seed', 'draw_procedure']
+```
+
+The log gains `draw_seed` and `draw_procedure` columns. The procedure is
+versioned: the same seed gives the same log in every later release of
+`increment.switchback.schedule.v1`, and a different procedure gets a new
+name. The draw is not an assignment service. It does not randomize live
+traffic or certify that production used this log.
 
 ### Check the schedule before launch
 
@@ -327,11 +350,122 @@ Schedule accepted; no outcomes supplied.
 source.frame.switchback.schedule
 ```
 
-More blocks are the primary remedy. Analysed studies are already only
-those whose schedule passes. A rule fixed before drawing that redraws
-only when this check fails yields the same set of analysable schedules;
-redrawing for any other reason does not. Passing this check says nothing
-about carryover, missing responses or the eventual test's precision.
+More blocks are the primary remedy. The draw already redraws up to 100
+attempts; `schedule.draw_attempts` records how many it used, and only a
+draw that passes this check is analysed. A rule fixed before drawing that
+redraws only when this check fails yields the same set of analysable
+schedules; redrawing for any other reason does not. Passing this check says
+nothing about carryover, missing responses or the eventual test's precision.
+
+### Analyze timestamped events
+
+An event feed needs no step column. Declare the calendar on the assignment
+and pass `timestamp=` instead of `step=`. Step *k* covers the elapsed time
+from `start + k * step` up to the next step; the start is inclusive, so an
+order at exactly 10:00 belongs to the step that starts at 10:00.
+
+```python
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+from increment import (
+    AnalysisPlan,
+    MetricSpec,
+    Randomized,
+    draw_switchback_schedule,
+    from_switchback_frame,
+    run,
+)
+from increment.estimators import (
+    IndependentBernoulliOrder,
+    SwitchbackAssignment,
+    SwitchbackCalendar,
+    SwitchbackWindow,
+)
+
+pacific = ZoneInfo("America/Los_Angeles")
+calendar_assignment = SwitchbackAssignment(
+    periods_per_cycle=2,
+    sequence=IndependentBernoulliOrder(probability_ct=0.5),
+    window=SwitchbackWindow(washout_steps=0, observation_steps=1),
+    calendar=SwitchbackCalendar(
+        start=datetime(2026, 3, 2, 10, 0, tzinfo=pacific), step=timedelta(days=1)
+    ),
+)
+calendar_design = Randomized(control_group="control", allocation={"control": 0.5, "treatment": 0.5})
+calendar_schedule = draw_switchback_schedule(
+    calendar_assignment,
+    calendar_design,
+    units=("north", "south"),
+    cycles=4,
+    seed=7,
+    unit="store",
+    cycle="cycle",
+    period="period",
+    group="arm",
+    backend="polars",
+)
+events = pl.DataFrame(
+    [
+        {
+            "store": row["store"],
+            "ordered_at": row["period_start"] + timedelta(hours=hour),
+            "order_count": 3 if row["arm"] == "treatment" else 1,
+        }
+        for row in calendar_schedule.assignments.iter_rows(named=True)
+        for hour in (1, 13, 23)
+    ]
+)
+calendar_metrics = [
+    MetricSpec(name="orders", preferred_direction="increase", value_column="order_count")
+]
+calendar_plan = AnalysisPlan(primary=["orders"], alternative="two-sided", alpha=0.05)
+experiment, reader = from_switchback_frame(
+    events,
+    unit="store",
+    cycle="cycle",
+    period="period",
+    timestamp="ordered_at",
+    group="arm",
+    metrics=calendar_metrics,
+    plan=calendar_plan,
+    schedule=calendar_schedule,
+)
+with reader:
+    readout = run(experiment, reader).readout().to_frame(backend="polars")
+print(readout.select("metric", "estimate", "dof").to_dicts())
+```
+
+Rules that matter when reading event tables:
+
+- Events in one step combine. A mean or total uses the sum of the values. A
+  conversion is true when any value in the step is nonzero; the values are
+  not checked to be 0 or 1. A null value makes that step unknown, not zero.
+- Integer `step` columns keep their earlier rules: duplicate rows for one
+  unit, cycle, period and step are refused, and conversions must be 0 or 1.
+- To count orders, add a constant value column first, for example
+  `orders.with_columns(orders=pl.lit(1))`.
+- Timestamps are elapsed time. Across the clock change on 2026-03-08 a
+  24-hour step can span 23 or 25 wall-clock hours. Here the calendar starts
+  at local midnight on 2026-03-07, and `2026-03-09T00:30-07:00` is in step 1:
+
+```python
+start = datetime(2026, 3, 7, 0, 0, tzinfo=pacific)
+print((datetime(2026, 3, 9, 0, 30, tzinfo=pacific) - start) // timedelta(hours=24))
+```
+
+- Naive timestamps are read as UTC. A calendar `start` without a zone is
+  refused with `definition.assignment.calendar` reason `naive_start`.
+- A null timestamp refuses with `source.frame.switchback.calendar`, reason
+  `null_timestamp`; a column that is not a timestamp refuses with `not_a_timestamp`.
+- Events before the calendar start or at or after its end are not an error.
+  They are counted in `assignment_diagnostic`, as `events_before_start` and
+  `events_after_end`. If no event falls inside the horizon, the call refuses
+  with `no_events_in_horizon`. An empty table still goes through the schedule
+  check.
+- A ratio metric needs a denominator in every retained step.
+- The frame route works in memory. Plan for about 10 million event rows; for
+  more, aggregate in the warehouse route instead.
 
 ### 4. Size a future study with the same randomization
 
@@ -387,6 +521,62 @@ can call a difference on 7.14% of assignments. See the [calendar and exact
 count](../reference/switchback-inference.md#unadjusted-means-and-conversions).
 More transactions in each block don't create more independent draws.
 
+Untreated history under the same law can size a test without a treated pilot;
+see [Size a test from untreated history](#size-a-test-from-untreated-history).
+
+### Size a test from untreated history
+
+Draw the planned test's schedule over the history units, with the same
+assignment and window, so the logged arms match what the planner resamples.
+The history is untreated, so every arm difference in it is noise: the
+baseline measures the variance a real test would see, not an effect.
+
+```python
+history_schedule = draw_switchback_schedule(
+    assignment,
+    design,
+    units=stores,
+    cycles=n_blocks,
+    seed=31,
+    unit="store",
+    cycle="block",
+    period="position",
+    group="arm",
+    backend="polars",
+)
+history = history_schedule.assignments.with_columns(
+    step=pl.lit(1),
+    orders=40 + pl.col("block") % 7 + 2 * pl.col("position") % 3,
+).select("store", "block", "position", "step", "orders")
+history_experiment, history_reader = from_switchback_frame(
+    history,
+    unit="store",
+    cycle="block",
+    period="position",
+    step="step",
+    group="arm",
+    metrics=[m for m in metrics if m.name == "orders"],
+    plan=AnalysisPlan(primary="orders", alternative="two-sided", alpha=alpha),
+    schedule=history_schedule,
+)
+with history_reader:
+    history_pilot = planning_baseline(history_experiment, history_reader, "orders")
+history_grid = switchback_profile_plan(
+    history_pilot,
+    procedure,
+    sizes=(8, 32, 64),
+    effects=(0.0, 0.25, 6.0),
+    target_power=0.8,
+    repetitions=512,
+    seed=29,
+)
+size = history_grid.grid_size(6.0)
+print("First block count at +6 orders:", size.status, size.value)
+```
+
+Read the grid with the same rules as section 4: power is rejections over
+attempts, and `undecided` is not a recommendation.
+
 ## Flip a coin for each window
 
 `BernoulliWindowOrder(probability_treated=p, independence_unit=...)` gives each window
@@ -406,6 +596,8 @@ adding stores to the same schedule does not add independent draws.
     readout warns with `readouts.switchback.excluded_units`. The estimate then describes
     only the kept units. A shared-roster schedule with fewer than two windows in an arm,
     or with no kept unit, refuses.
+
+To size a coin-flip test before running it, read [plan from history first](#plan-from-history-first). It builds the window baseline from untreated history with `SwitchbackWindowBaseline.from_control_windows`.
 
 A forecast-adjusted metric needs at least three windows per arm in every kept unit. A
 kept unit with exactly two windows in an arm makes the whole metric unavailable
@@ -731,6 +923,85 @@ but the interval averages each store's cycles and uses the variation
 between the 6 stores: 5 degrees of freedom. More orders per day do not add
 independent draws; more stores or more cycles per store do.
 
+### Or declare the calendar and skip the view
+
+Section 1 wrote the day rule in SQL. A calendar moves that rule into the
+design: `calendar` gives the start and the step, and `columns.timestamp`
+names the order time. Increment places each order in its step, so the view
+and its join are not needed. The raw orders table is the observations
+relation.
+
+```python
+CALENDAR_DEFINITIONS = """\
+dialect: duckdb
+fact_sources:
+  - name: orders
+    sql: SELECT * FROM analytics.orders
+    timestamp_column: ordered_at
+    entities: [store_id]
+    facts:
+      - {name: fee_switch, column: null}
+      - {name: order, column: null}
+exposures:
+  - {name: fee_switch, fact: fee_switch}
+metrics:
+  - {name: orders, type: mean, entity: store_id, fact: order, aggregation: count}
+experiments:
+  - name: delivery_fee
+    exposure: fee_switch
+    unit: store_id
+    start: 2026-03-02
+    end: 2026-03-10
+    control_group: control
+    allocation: {control: 0.5, treatment: 0.5}
+    plan: {primary: orders}
+    design:
+      mechanism: switchback
+      assignment:
+        sequence: {scheme: independent_bernoulli_order, probability_ct: 0.5}
+        window: {washout_steps: 0, observation_steps: 1}
+        calendar: {start: "2026-03-02T00:00:00Z", step: P1D}
+      cycles: 4
+      roster: analytics.stores
+      schedule: analytics.switchback_log
+      observations: analytics.orders
+      columns: {unit: store_id, group: arm, timestamp: ordered_at}
+      complete_event_metrics: [orders]
+"""
+
+with TemporaryDirectory() as definitions:
+    Path(definitions, "delivery_fee.yaml").write_text(CALENDAR_DEFINITIONS)
+    experiment, reader = from_definitions(definitions, warehouse, experiment_name="delivery_fee")
+    with reader:
+        readout = run(experiment, reader).readout()
+orders = readout.to_frame(backend="polars").row(0, named=True)
+print(
+    f"{orders['estimate']:+.2f} orders [{orders['lb']:.2f}, {orders['ub']:.2f}]; "
+    f"{orders['n_units']} stores, {orders['n_cycles']} store-cycles, dof {orders['dof']:.0f}"
+)
+```
+
+<!-- output -->
+```text
++2.67 orders [1.83, 3.51]; 6 stores, 24 store-cycles, dof 5
+```
+
+The estimate matches section 3, because the same orders fall in the same
+steps.
+
+- `calendar.start` must carry a time zone, and `step` must be positive.
+  Otherwise the definition refuses with `definition.assignment.calendar`
+  and reason `naive_start` or `nonpositive_step`.
+- An order timestamp with no zone is read as UTC.
+- Only orders inside the span of the planned cycles are copied into the run.
+  Orders before the start or after the end are counted as
+  `events_before_start` and `events_after_end` on
+  `increment.workflows.assignment_diagnostic`. If no order falls inside the
+  span, the call refuses with `source.frame.switchback.calendar` and reason
+  `no_events_in_horizon`.
+- `assignment.model_dump(mode="json")` writes the same calendar, with the step
+  spelled `PT86400S`: the same one-day duration as `P1D`.
+
 ### Forecast-adjusted orders from the warehouse
 
 A forecast reduces the variance of a mean only if it was fixed before anyone
@@ -934,6 +1205,15 @@ is different: it invalidates the whole study
   to appear in both arms across the independent draws. Shared paired
   schedules need both CT and TC. More roster members cannot repair either:
   [check the schedule before launch](#check-the-schedule-before-launch).
+- **Event times that cannot be placed?** A timestamp column that is not a
+  datetime refuses with `source.frame.switchback.calendar` and reason
+  `not_a_timestamp`; a null timestamp, with `null_timestamp`. If no event
+  falls inside the declared horizon, the call refuses with
+  `no_events_in_horizon`. A calendar `start` without a time zone refuses with
+  `definition.assignment.calendar` and reason `naive_start`; event timestamps
+  without a zone are read as UTC, so a naive feed can fall outside the
+  horizon. A step that is not positive refuses with
+  `definition.assignment.calendar` and reason `nonpositive_step`.
 
 `increment.workflows.assignment_diagnostic` reports schedule integrity, not
 a sample-ratio test or proof the scheduler drew uniformly. For exact reasons

@@ -43,6 +43,25 @@ definitions, the design's `complete_event_metrics` alone does. A recorded
 null is unknown; denominators and forecasts are never supplied by this
 rule. There is no complete-case comparison.
 
+**Timestamped events.** With `SwitchbackAssignment(calendar=SwitchbackCalendar(start=...,
+step=...))`, `from_switchback_frame` takes a `timestamp` column in place of `step`. The
+calendar places each event in the step that contains it; an event exactly on a boundary
+belongs to the step that starts there, and a timestamp with no time zone is read as UTC.
+Events in one step combine per unit, cycle, period and step: sum-type values add; a
+conversion is true when any event has a value other than zero, with no 0/1 check; a null
+in any event makes the step unknown. Integer `step` columns keep refusing duplicate rows
+and conversion values other than 0/1. Events outside the horizon are dropped and counted
+(see `assignment_diagnostic` below). A calendar requires `schedule=`: an absent event
+cannot show an assignment.
+
+**Drawn schedules.** `draw_switchback_schedule(assignment, identification, ...)` returns a
+log that carries its assignment and identification. Passing it as `schedule=` lets
+`from_switchback_frame` omit both, and a different assignment or identification is refused.
+The log's `draw_seed` and `draw_procedure` columns record which draw made it; the procedure
+is versioned (`increment.switchback.schedule.v1`), so a change to the draw gets a new name.
+`draw_attempts` reports the redraws used, up to 100. The draw is not an assignment service:
+it produces a seeded log before launch, and the log is saved beside the data.
+
 **Warehouse definitions.** A switchback `design` in experiment definitions
 names `roster`, `schedule` and `observations` relations in place of the
 roster, log and response table above; the
@@ -230,7 +249,8 @@ validated schedule evidence for an experiment built with
 `schedule_complete`, `n_units`, `n_cycles`, `n_blocks` for shared schedules,
 `ct_count` and `tc_count` for paired draws or the declared fixed-count
 exposure, washout/observation/burn-out/retained step and row counts, `carryover_order`,
-`identifying_assumption`, and any integrity failures. For fixed count it
+`identifying_assumption`, `events_before_start` and `events_after_end` (events dropped
+outside a calendar's horizon; null without a calendar), and any integrity failures. For fixed count it
 checks the number of treated positions and realized support, not equality
 of pattern frequencies. It is not an SRM test and contains no p-value or anytime-valid
 guarantee. Unit-arm checks do not apply to switchback order randomization. For a per-window
@@ -323,14 +343,16 @@ Switchback construction failures expose these stable codes:
 - **`source.frame.switchback.metric`:** an unsupported metric or option,
   such as quantile, retention, winsorization, `missing="skip"`, CUPED on
   a ratio or conversion, a sensitivity method or a prior.
-- **`source.frame.switchback.columns`:** a required column is missing, or the
-  group labels are empty/non-string.
+- **`source.frame.switchback.columns`:** a required column is missing, the group labels
+  are empty/non-string, or the time and step columns disagree with the calendar:
+  `timestamp_required`, `timestamp_without_calendar`, `step_with_calendar`, or `step_required`.
 - **`source.frame.switchback.domain`:** unit labels or cycle/period/step domains
   are invalid, including non-contiguous cycles or out-of-range positions.
 - **`source.frame.switchback.schedule`:** examples include duplicate cells,
   a gap in a dense schedule, the wrong treated count, a shared schedule
   that differs between units, insufficient position support or a paired
-  schedule that fails its realized-order check.
+  schedule that fails its realized-order check. A draw that finds no supported
+  schedule in 100 attempts refuses with `reason="no_supported_draw"`.
 - **`source.frame.switchback.missingness`:** a required value is null on
   the dense route.
 - **`source.frame.switchback.assignment_unrecorded`:** a declared unit,
@@ -345,6 +367,16 @@ Switchback construction failures expose these stable codes:
   metric with its reason; requesting its pilot refuses.
 - **`source.frame.switchback.numeric`:** a metric, aggregate, inverse-probability
   contribution, or reduction is non-finite or overflows.
+- **`source.frame.switchback.calendar`:** event times cannot be placed on the calendar.
+  `not_a_timestamp`: the event column is not a datetime (a date, text, or pandas `object`).
+  `null_timestamp`: an event has no time. `no_events_in_horizon`: events were supplied and
+  none is inside the horizon; the context carries both counts and the horizon's UTC bounds.
+- **`definition.assignment.calendar`:** the calendar is invalid: `naive_start` (the start has
+  no time zone) or `nonpositive_step`.
+- **`source.frame.switchback.observation_design`:** the schedule log does not fit the analysis:
+  a calendar without `schedule=`, a drawn log whose assignment or identification differs,
+  an invalid `seed`, or a role column named `period_start` or `period_end` (with a calendar),
+  `draw_seed` or `draw_procedure`.
 
 - **`source.switchback.float_fact`:** warehouse switchback facts with a
   floating-point type are refused to preserve exact period totals. Cast the
@@ -366,7 +398,7 @@ Switchback construction failures expose these stable codes:
   blocks refuses with `InvalidRequestError`, code
   `estimation.contrast.switchback_block_inference`.
 - The validator raises `InvalidRequestError` for assignment, identification,
-  columns, domain, schedule, missingness, numeric, and units codes;
+  columns, domain, schedule, missingness, numeric, calendar, observation_design, and units codes;
   unsupported metric options use `CapabilityError`.
 - Multiple primary metrics are supported and receive the compiler's
   conservative alpha splitting. Duplicate metric specifications refuse with
