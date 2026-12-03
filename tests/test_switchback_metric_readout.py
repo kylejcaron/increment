@@ -461,7 +461,7 @@ def test_base_saved_available_contrast_reopens_with_its_interval():
 
     from increment.result_envelope import AnalysisEnvelope
 
-    # Saved at 62ffe86f: one available switchback contrast, ``orders``, with a t interval.
+    # Saved at 62ffe86f: two available switchback contrasts, ``orders`` (t) and ``adjusted`` (CUPED jackknife t).
     fixture = Path(__file__).parent / "fixtures" / "switchback_legacy"
     (path,) = (fixture / "available-store").glob("*.parquet")
     manifest = json.loads(pq.read_schema(path).metadata[b"increment.run_manifest.v2"])
@@ -476,6 +476,10 @@ def test_base_saved_available_contrast_reopens_with_its_interval():
     assert summary.geometry == "interval"
     assert summary.intervals == ((3.0733713860393514, 10.926628613960649),)
     assert (summary.lower, summary.upper) == (3.0733713860393514, 10.926628613960649)
+    adjusted = cells["adjusted"].summary
+    assert adjusted is not None
+    assert adjusted.geometry == "interval"
+    assert (adjusted.lower, adjusted.upper) == (1.9309279540278792, 12.069072045972122)
     saved = json.loads((fixture / "base-available-payload.json").read_text())
     assert json.loads(json.dumps(AnalysisEnvelope.from_payload(saved).to_payload())) == saved
     assert json.loads(json.dumps(envelope.to_payload())) == saved
