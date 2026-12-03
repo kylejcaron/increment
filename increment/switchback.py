@@ -1806,7 +1806,7 @@ def admit_switchback_assignment(
     return SwitchbackAssignmentDiagnostic(
         probability_ct=None if windowed else sequence.probability_ct,
         periods_per_cycle=assignment.periods_per_cycle if windowed else None,
-        treated_periods=sequence.treated_periods if isinstance(sequence, FixedCountOrder) else None,
+        treated_periods=sequence.single_count if isinstance(sequence, FixedCountOrder) else None,
         treatment_probability=assignment.exposure[1] if windowed else None,
         treated_windows=admitted.treated_windows if admitted else None,
         control_windows=admitted.control_windows if admitted else None,
@@ -1897,7 +1897,7 @@ def _fixed_count_stats(
     units, cycles, k = len(order), len(summaries.cycles), summaries.periods_per_cycle
     treated = np.asarray(summaries.arms) == summaries.treatment_group
     treated = treated.reshape(len(summaries.units), cycles, k)[order]
-    m = sequence.treated_periods
+    m = sequence.single_count
     shared = sequence.independence_unit == "shared_block"
     n = cycles if shared else units
     per_replicate = units if shared else cycles
@@ -2470,7 +2470,7 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
         step_domain=step_domain,
         periods_per_cycle=assignment.periods_per_cycle,
         treated_periods=(
-            sequence.treated_periods
+            sequence.single_count
             if isinstance(sequence, FixedCountOrder)
             else None
             if isinstance(sequence, BernoulliWindowOrder)

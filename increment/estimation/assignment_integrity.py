@@ -263,7 +263,7 @@ def assignment_integrity(
                 return gated
             return fixed_count_integrity(
                 periods=design.periods_per_cycle,
-                treated=sequence.treated_periods,
+                treated=sequence.single_count,
                 grain=sequence.independence_unit,
                 draws=len(order_draws),
             )

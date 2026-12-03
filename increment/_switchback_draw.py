@@ -114,7 +114,14 @@ def _fixed_count_draw(
     sequence = cast("FixedCountOrder", assignment.sequence)
     shared = sequence.independence_unit == "shared_block"
     periods = assignment.periods_per_cycle
-    treated_periods = sequence.treated_periods
+    if isinstance(sequence.treated_periods, dict):
+        refuse(
+            SWITCHBACK_ASSIGNMENT,
+            message="A per-arm fixed-count schedule has no schedule draw yet.",
+            reason="no_schedule_draw",
+            scheme=sequence.scheme,
+        )
+    treated_periods = sequence.single_count
     orders = math.comb(periods, treated_periods)
     if orders > _WORD_SCALE:
         refuse(

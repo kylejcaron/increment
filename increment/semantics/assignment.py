@@ -18,6 +18,7 @@ from pydantic import (
     model_validator,
 )
 
+from increment._switchback_refusals import SWITCHBACK_ASSIGNMENT
 from increment.errors import CodedModel, InvalidRequestError, raiser, refusals, refuse
 
 
@@ -103,12 +104,38 @@ class SharedScheduleOrder(_AssignmentModel):
     independence_unit: Literal["shared_block"] = "shared_block"
 
 
+_TreatedCount = Annotated[int, Field(gt=0, strict=True)]
+
+
 class FixedCountOrder(_AssignmentModel):
-    """Uniformly choose a fixed number of treated positions in each cycle."""
+    """Uniformly choose a fixed number of treated positions in each cycle.
+
+    ``treated_periods`` is one treatment arm's count, or a mapping from each non-control
+    arm to its count. The control arm takes the positions the treatments leave.
+    """
 
     scheme: Literal["fixed_count"] = "fixed_count"
-    treated_periods: int = Field(gt=0, strict=True)
+    treated_periods: _TreatedCount | Annotated[dict[str, _TreatedCount], Field(min_length=1)]
     independence_unit: Literal["unit_cycle", "shared_block"]
+
+    @property
+    def treated_total(self) -> int:
+        """Treated positions per cycle, summed over the treatment arms."""
+        if isinstance(self.treated_periods, dict):
+            return sum(self.treated_periods.values())
+        return self.treated_periods
+
+    @property
+    def single_count(self) -> int:
+        """The treated count of a two-arm schedule; per-arm mappings refuse."""
+        if isinstance(self.treated_periods, dict):
+            refuse(
+                SWITCHBACK_ASSIGNMENT,
+                message="Per-arm treated counts have no single count; use the per-arm exposure.",
+                reason="per_arm_counts",
+                treated_periods=self.treated_periods,
+            )
+        return self.treated_periods
 
 
 class BernoulliWindowOrder(_AssignmentModel):
@@ -276,7 +303,7 @@ class SwitchbackAssignment(_AssignmentModel):
     @model_validator(mode="after")
     def _interior_count(self) -> SwitchbackAssignment:
         if isinstance(self.sequence, FixedCountOrder) and (
-            self.periods_per_cycle < 3 or self.sequence.treated_periods >= self.periods_per_cycle
+            self.periods_per_cycle < 3 or self.sequence.treated_total >= self.periods_per_cycle
         ):
             _raise(
                 "definition.assignment.fixed_count",
@@ -297,9 +324,43 @@ class SwitchbackAssignment(_AssignmentModel):
             p = self.sequence.probability_treated
             return 1 - p, p
         if isinstance(self.sequence, FixedCountOrder):
+            if isinstance(self.sequence.treated_periods, dict):
+                refuse(
+                    SWITCHBACK_ASSIGNMENT,
+                    message=(
+                        "per-arm treated counts have one exposure per arm; "
+                        "read exposure_by_arm(control) instead"
+                    ),
+                    treated_periods=self.sequence.treated_periods,
+                    reason="per_arm_counts",
+                )
             m, k = self.sequence.treated_periods, self.periods_per_cycle
             return (k - m) / k, m / k
         return 0.5, 0.5
+
+    def exposure_by_arm(self, control: str) -> dict[str, float]:
+        """Declared exposure of every arm; the control takes the positions the treatments leave."""
+        sequence = self.sequence
+        if not isinstance(sequence, FixedCountOrder) or not isinstance(
+            sequence.treated_periods, dict
+        ):
+            raise TypeError("exposure_by_arm is defined only for per-arm fixed counts")
+        k = self.periods_per_cycle
+        treatments = {arm: count / k for arm, count in sequence.treated_periods.items()}
+        return {control: (k - sequence.treated_total) / k, **treatments}
+
+    def derived_allocation(
+        self, control: str, allocation: Mapping[str, float] | None
+    ) -> dict[str, float] | None:
+        """Allocation an omitted declaration takes from per-arm counts; None when none applies."""
+        sequence = self.sequence
+        if (
+            allocation is not None
+            or not isinstance(sequence, FixedCountOrder)
+            or not isinstance(sequence.treated_periods, dict)
+        ):
+            return None
+        return self.exposure_by_arm(control)
 
 
 def switchback_calendar_bounds(

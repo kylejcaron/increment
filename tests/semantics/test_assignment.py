@@ -1,5 +1,6 @@
 import json
 from datetime import UTC, datetime, timedelta
+from typing import Literal
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -10,6 +11,7 @@ from increment.errors import InvalidRequestError
 from increment.estimators import ParallelStudyEnvelope, SwitchbackStudyEnvelope
 from increment.semantics.assignment import (
     Assignment,
+    FixedCountOrder,
     IndependentBernoulliOrder,
     ParallelAssignment,
     SharedScheduleOrder,
@@ -343,3 +345,49 @@ def test_boolean_burnout_refuses():
     with pytest.raises(InvalidRequestError) as exc_info:
         SwitchbackWindow(washout_steps=1, observation_steps=2, burnout_steps=True)
     assert exc_info.value.code == "definition.assignment.reject_bool"
+
+
+_BASE_TWO_ARM_DUMP = {
+    "kind": "switchback",
+    "periods_per_cycle": 4,
+    "sequence": {"independence_unit": "unit_cycle", "scheme": "fixed_count", "treated_periods": 2},
+    "window": {"carryover_order": 1, "observation_steps": 3, "washout_steps": 1},
+}
+
+
+def _fixed_count(
+    k: int,
+    treated: int | dict[str, int],
+    grain: Literal["unit_cycle", "shared_block"] = "unit_cycle",
+) -> SwitchbackAssignment:
+    return SwitchbackAssignment(
+        periods_per_cycle=k,
+        sequence=FixedCountOrder(treated_periods=treated, independence_unit=grain),
+        window=SwitchbackWindow(washout_steps=1, observation_steps=3, carryover_order=1),
+    )
+
+
+def test_two_arm_fixed_count_json_is_unchanged():
+    assert _fixed_count(4, 2).model_dump(mode="json") == _BASE_TWO_ARM_DUMP
+
+
+def test_per_arm_counts_set_exposure_by_arm():
+    assignment = _fixed_count(6, {"B": 2, "C": 2})
+    assert assignment.exposure_by_arm("A") == {"A": 2 / 6, "B": 2 / 6, "C": 2 / 6}
+    assert assignment.derived_allocation("A", None) == {"A": 2 / 6, "B": 2 / 6, "C": 2 / 6}
+    assert assignment.derived_allocation("A", {"A": 0.5, "B": 0.5}) is None
+    assert _fixed_count(4, 2).derived_allocation("A", None) is None
+
+
+def test_two_arm_exposure_refuses_on_per_arm_counts():
+    with pytest.raises(InvalidRequestError) as exc_info:
+        _ = _fixed_count(6, {"B": 2, "C": 2}).exposure
+    assert exc_info.value.code == "source.frame.switchback.assignment"
+    assert exc_info.value.context["reason"] == "per_arm_counts"
+    assert "treated_periods" in exc_info.value.context
+
+
+def test_per_arm_counts_without_control_position_refuse():
+    with pytest.raises(InvalidRequestError) as exc_info:
+        _fixed_count(4, {"B": 2, "C": 2})
+    assert exc_info.value.code == "definition.assignment.fixed_count"

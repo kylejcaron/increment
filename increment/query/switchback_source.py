@@ -974,7 +974,7 @@ class SwitchbackWarehouseSource:
             [assigned[key] == treatment for key in expected_keys], dtype=bool
         ).reshape(len(units), len(cycles), periods)
         schedule_state = _ScheduleState(units, treated)
-        treated_periods = sequence.treated_periods if isinstance(sequence, FixedCountOrder) else 1
+        treated_periods = sequence.single_count if isinstance(sequence, FixedCountOrder) else 1
         invalid = np.flatnonzero(treated.sum(axis=2).ravel() != treated_periods)
         if invalid.size and not isinstance(sequence, BernoulliWindowOrder):
             unit_index, cycle_index = np.unravel_index(int(invalid[0]), treated.shape[:2])
