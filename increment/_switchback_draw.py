@@ -56,7 +56,7 @@ def draw_word(seed: int, stage: str, unit: str, cycle: int, attempt: int, counte
     return int.from_bytes(digest[:8], "big")
 
 
-def uniform_index(words: Iterable[int], n: int) -> int:
+def _uniform_index(words: Iterable[int], n: int) -> int:
     """Map the first word below the last whole multiple of ``n`` to an index in ``[0, n)``."""
     limit = (_WORD_SCALE // n) * n
     return next(word % n for word in words if word < limit)
@@ -137,7 +137,7 @@ def _fixed_count_draw(
                 draw_word(seed, sequence.scheme, label, cycle, attempt, counter)
                 for counter in count()
             )
-            index = uniform_index(words, orders)
+            index = _uniform_index(words, orders)
             chosen = _unrank_combination(index, periods, treated_periods)
             treated[row, cycle, list(chosen)] = True
     return treated

@@ -12,12 +12,12 @@ import pytest
 
 from increment._switchback_draw import (
     _DRAWS,
+    _uniform_index,
     _unrank_combination,
     bernoulli_control_first,
     draw_frame,
     draw_treated,
     draw_word,
-    uniform_index,
 )
 from increment.errors import CodedError
 from increment.semantics.assignment import (
@@ -95,7 +95,7 @@ def test_fixed_count_positions_follow_the_published_vectors():
 
 
 def test_uniform_index_rejects_words_past_the_last_whole_multiple():
-    assert uniform_index(iter([2**64 - 1, 7]), 5) == 2
+    assert _uniform_index(iter([2**64 - 1, 7]), 5) == 2
 
 
 def test_probability_threshold_is_exact():
@@ -145,9 +145,11 @@ def test_a_law_without_a_registered_draw_refuses(monkeypatch: pytest.MonkeyPatch
     assert raised.value.context["reason"] == "no_schedule_draw"
 
 
-def test_unranked_fixed_count_order_matches_lexicographic_enumeration():
-    for index, expected in enumerate(combinations(range(5), 2)):
-        assert _unrank_combination(index, 5, 2) == expected
+def test_unranked_combinations_match_itertools_for_every_small_shape():
+    for n in range(9):
+        for m in range(n + 1):
+            expected = list(combinations(range(n), m))
+            assert [_unrank_combination(i, n, m) for i in range(len(expected))] == expected
 
 
 def test_fixed_count_draw_completes_for_a_large_period_count():
@@ -172,3 +174,86 @@ def test_fixed_count_refuses_orders_beyond_the_draw_space():
         draw_treated(assignment, ("north",), 1, seed=29, attempt=0)
     assert raised.value.code == "source.frame.switchback.assignment"
     assert raised.value.context["reason"] == "fixed_count_orders_exceed_draw_space"
+
+
+def test_fixed_count_draw_needs_a_later_counter_at_large_order_counts():
+    # Independent hashlib check (spec framing). C(66, 33) = 7219428434016265740.
+    # Limit 14438856868032531480. Cycle 0 counter 0 (digest 31b219ce1ee17740) is accepted,
+    # index 3580953026785015616. Cycle 1 counter 0 (digest e03cddde7afd935c) is rejected;
+    # counter 1 (digest a0d10a4370024338): index 11588054600959279928 - C = 4368626166943014188.
+    assignment = SwitchbackAssignment(
+        periods_per_cycle=66,
+        sequence=FixedCountOrder(treated_periods=33, independence_unit="unit_cycle"),
+        window=WINDOW,
+    )
+    treated = draw_treated(assignment, ("north",), 2, seed=29, attempt=0)
+    assert treated[0, 0].nonzero()[0].tolist() == [
+        0,
+        7,
+        9,
+        12,
+        13,
+        16,
+        18,
+        19,
+        20,
+        21,
+        23,
+        24,
+        26,
+        29,
+        32,
+        34,
+        35,
+        38,
+        39,
+        41,
+        42,
+        45,
+        46,
+        48,
+        50,
+        52,
+        53,
+        55,
+        56,
+        57,
+        58,
+        60,
+        64,
+    ]
+    assert treated[0, 1].nonzero()[0].tolist() == [
+        1,
+        2,
+        5,
+        7,
+        9,
+        10,
+        11,
+        13,
+        15,
+        16,
+        17,
+        19,
+        20,
+        22,
+        25,
+        28,
+        30,
+        31,
+        32,
+        34,
+        36,
+        39,
+        41,
+        43,
+        45,
+        47,
+        50,
+        53,
+        56,
+        57,
+        60,
+        62,
+        65,
+    ]
