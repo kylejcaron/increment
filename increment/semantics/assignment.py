@@ -43,9 +43,8 @@ _REFUSALS = refusals(
         "definition.assignment.carryover_order_type": "carryover_order must be a non-boolean int",
         "definition.assignment.fixed_count": (
             "Cannot choose {treated_periods} treated positions in a fixed-count cycle of "
-            "{periods_per_cycle} periods: use at least three periods and leave the control arm at least one position. "
-            "For two periods use IndependentBernoulliOrder or SharedScheduleOrder "
-            "with probability_ct=0.5."
+            "{periods_per_cycle} periods: use at least three periods and leave the control arm at least one position."
+            "{two_arm_advice}"
         ),
         "definition.assignment.carryover_order_range": "carryover_order={carryover_order} must satisfy 0 <= carryover_order < observation_steps={observation_steps}; an order at or past observation_steps would discard the entire retained window",
         "definition.assignment.bernoulli_window_periods": "a bernoulli_window cycle is one window: use periods_per_cycle=1 (got {periods_per_cycle})",
@@ -305,10 +304,16 @@ class SwitchbackAssignment(_AssignmentModel):
         if isinstance(self.sequence, FixedCountOrder) and (
             self.periods_per_cycle < 3 or self.sequence.treated_total >= self.periods_per_cycle
         ):
+            two_arm_advice = (
+                " For two periods use IndependentBernoulliOrder or SharedScheduleOrder with probability_ct=0.5."
+                if isinstance(self.sequence.treated_periods, int)
+                else ""
+            )
             _raise(
                 "definition.assignment.fixed_count",
                 periods_per_cycle=self.periods_per_cycle,
                 treated_periods=self.sequence.treated_total,
+                two_arm_advice=two_arm_advice,
             )
         if isinstance(self.sequence, BernoulliWindowOrder) and self.periods_per_cycle != 1:
             _raise(
