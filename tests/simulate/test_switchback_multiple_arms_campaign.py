@@ -159,6 +159,9 @@ SCHEDULES = {
 
 
 @pytest.mark.integration
+@pytest.mark.grid(
+    "Each schedule, grain and alternative changes the draw layout or the tail, so each runs the shipped route on its own."
+)
 @pytest.mark.parametrize("alternative", ["two-sided", "greater", "less"])
 @pytest.mark.parametrize("shared", [False, True])
 @pytest.mark.parametrize("schedule", list(SCHEDULES))
@@ -179,6 +182,9 @@ def test_fixed_count_contrast_matches_shipped_route(schedule, shared, alternativ
 
 
 @pytest.mark.integration
+@pytest.mark.grid(
+    "Each schedule, arm, grain and alternative runs the frame route on its own draws."
+)
 @pytest.mark.parametrize("alternative", ["two-sided", "greater", "less"])
 @pytest.mark.parametrize("shared", [False, True])
 @pytest.mark.parametrize(
@@ -212,21 +218,8 @@ def test_copying_the_roster_leaves_the_shared_contrast_unchanged():
 
 def test_familywise_error_counts_any_null_arm_rejection():
     rejected = np.array([[True, False], [False, True], [False, False]])
-    point = np.array([[1.0, -1.0], [2.0, 3.0], [0.5, -0.5]])
-    null_arms = np.array([True, False])
-    assert familywise_error(rejected, point, null_arms).tolist() == [True, False, False]
-    assert familywise_error(rejected, point, np.array([False, True])).tolist() == [
-        False,
-        True,
-        False,
-    ]
-
-
-def test_two_sided_rejection_with_negative_point_is_familywise_error():
-    rejected = np.array([[True, False]])
-    point = np.array([[-1.5, 0.2]])
-    null_arms = np.array([True, True])
-    assert familywise_error(rejected, point, null_arms).tolist() == [True]
+    assert familywise_error(rejected, np.array([True, False])).tolist() == [True, False, False]
+    assert familywise_error(rejected, np.array([False, True])).tolist() == [False, True, False]
 
 
 def _mean_point(*, carryover, reps, seed):
@@ -453,7 +446,7 @@ def test_split_level_is_judged_against_its_own_level():
 
 @pytest.mark.slow
 @pytest.mark.parameter_recovery
-def test_null_small_cell_familywise_at_or_below_nominal():
+def test_null_small_cell_shows_no_familywise_excess():
     record = run_cell(_NULL_K6_U10_C28_UNIT_TWO_SIDED, reps=20000)
     assert all(
         record[f"{a}/2"]["familywise"]["ci99"][0] <= float(a) for a in ("0.01", "0.05", "0.10")

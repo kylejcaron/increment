@@ -164,17 +164,13 @@ def arm_contrast(
     return ArmContrast(point=point, se=se, dof=dof, p=p, available=available)
 
 
-def familywise_error(rejected: np.ndarray, point: np.ndarray, null_arms: np.ndarray) -> np.ndarray:
+def familywise_error(rejected: np.ndarray, null_arms: np.ndarray) -> np.ndarray:
     """Per replicate, whether any null-arm comparison rejected.
 
-    Any rejected null-arm comparison counts, whatever the sign of its point;
-    ``point`` is checked for shape only.
+    Any rejected null-arm comparison counts, whatever the sign of its point.
     """
     rejected = np.asarray(rejected, dtype=bool)
-    point = np.asarray(point, dtype=float)
     null_arms = np.asarray(null_arms, dtype=bool)
-    if point.shape != rejected.shape:
-        raise ValueError("point and rejected must share shape")
     if null_arms.shape != rejected.shape[-1:]:
         raise ValueError("null_arms must align with the comparison axis")
     return np.any(rejected & null_arms, axis=-1)
@@ -399,7 +395,7 @@ def run_cell(cell: Cell, *, reps: int) -> dict[str, Any]:
         for key, level in levels.items():
             counted = counted_rejections(p, point, level, effect_values)
             rejections[key] += counted.sum(axis=0)
-            familywise[key] += int(familywise_error(counted, point, null_arms).sum())
+            familywise[key] += int(familywise_error(counted, null_arms).sum())
         done += size
 
     def block(count: int) -> dict[str, object]:

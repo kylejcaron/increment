@@ -229,6 +229,9 @@ tests/sequential_cases.py 2
 tests/simulate/test_clustered_cate.py 26
 tests/simulate/test_dgp.py 4
 tests/simulate/test_end_to_end.py 5
+# Shipped-route oracles: exact fixed-count moments, the t-tail and level rounding
+# have no public equivalent; each fixed-count route is compared against them.
+tests/simulate/test_switchback_multiple_arms_campaign.py 3
 tests/simulate/test_unit_cycle_calibration.py 4
 tests/simulate/test_unit_cycle_sizing.py 1
 tests/test_allocation_endpoints.py 1
