@@ -19,7 +19,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, fields, replace
 from functools import cache
 from html import escape as escape_html
-from typing import TYPE_CHECKING, Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple, cast
 
 from increment._display import (
     _readout_interval,
@@ -607,6 +607,102 @@ def estimates_to_readout(
 # Tables - coeftable readout table
 
 
+class _TrendIdentity(NamedTuple):
+    """The full identity a trend row must match on a headline row."""
+
+    metric: object
+    arm: object
+    method: object
+    estimand: object
+    value_scale: object
+    population: object
+    source: object
+    dimension: object
+    segment: object
+
+
+def _identity_keys(frame: Any, *, headline: Sequence[_TrendIdentity] = ()) -> list[_TrendIdentity]:
+    """Each row's full identity, with segment values as ``_literal_segments`` leaves them.
+
+    A missing value is ``None``. An absent optional column takes its readout
+    default. An absent ``group_id`` or ``method`` column takes the headline's
+    only value for that field when it has exactly one. An absent ``dimension``
+    or ``source`` column takes the value from the headline row with the same
+    segment, so an overall row stays without one.
+    """
+
+    def only(field: str) -> object:
+        found = {getattr(key, field) for key in headline} - {None}
+        return next(iter(found)) if len(found) == 1 else None
+
+    def values(name: str, *, absent: object = None, default: object = None) -> list[object]:
+        if name not in frame.columns:
+            return [absent] * len(frame)
+        return [default if _is_missing(value) else value for value in frame[name].to_list()]
+
+    def headline_by_segment(field: str) -> dict[object, object]:
+        found: dict[object, set[object]] = {}
+        for key in headline:
+            value = getattr(key, field)
+            if value is not None:
+                found.setdefault(key.segment, set()).add(value)
+        return {
+            segment: next(iter(ids)) if len(ids) == 1 else None for segment, ids in found.items()
+        }
+
+    segments = values("segment")
+    if "dimension" in frame.columns:
+        dimensions = values("dimension")
+    else:
+        by_segment = headline_by_segment("dimension")
+        dimensions = [by_segment.get(segment) for segment in segments]
+    if "source" in frame.columns:
+        sources = values("source")
+    else:
+        by_segment = headline_by_segment("source")
+        sources = [by_segment.get(segment) for segment in segments]
+    return [
+        _TrendIdentity(*row)
+        for row in zip(
+            values("metric"),
+            values("group_id", absent=only("arm")),
+            values("method", absent=only("method")),
+            values("estimand", absent="itt", default="itt"),
+            values("value_scale", absent="relative", default="relative"),
+            values("analysis_population", absent="assigned", default="assigned"),
+            sources,
+            dimensions,
+            segments,
+            strict=True,
+        )
+    ]
+
+
+def _raise_on_duplicate_rows(frame: Any, key_columns: list[str]) -> None:
+    """Refuse trend rows that repeat one (key columns, ds) identity."""
+    import narwhals as nw
+
+    group_keys = [*key_columns, "ds"]
+    counts = frame.group_by(group_keys).agg(nw.len().alias("__n"))
+    duplicated = counts.filter(nw.col("__n") > 1)
+    if len(duplicated) > 0:
+        key_tuple = {k: v for k, v in duplicated.rows(named=True)[0].items() if k != "__n"}
+        condition = nw.all_horizontal(
+            *(nw.col(column) == value for column, value in key_tuple.items()),
+            ignore_nulls=True,
+        )
+        matching_rows = frame.filter(condition)
+        other_columns = [c for c in frame.columns if c not in group_keys]
+        varying = [c for c in other_columns if matching_rows[c].n_unique() > 1]
+        _raise(
+            "tables.readout_table_trend_duplicate_rows",
+            rows=len(matching_rows),
+            key=key_tuple,
+            varying=varying,
+            key_columns=key_columns,
+        )
+
+
 def _resolve_trend_frame(
     trend: Any,
     *,
@@ -614,11 +710,12 @@ def _resolve_trend_frame(
     nest_column: str,
     split_column: str,
     split_columns: str | None,
-    identity_labels: dict[tuple[object, ...], str],
+    identity_labels: dict[_TrendIdentity, str],
 ) -> Any:
-    """Align trend metric/nest/split keys with the resolved headline identities.
-    Reject missing keys, all-null dates, mixed date bases and repeated
-    identities at one date; layout requirements match ``readout_table``.
+    """Keep trend rows whose full identity matches a headline row, labelled with it.
+    Reject missing keys, all-null dates and mixed date bases over every trend row.
+    Reject repeated identities at one date over the matched rows, or over every
+    row when none match. Layout requirements match ``readout_table``.
     """
     import narwhals as nw
 
@@ -677,74 +774,19 @@ def _resolve_trend_frame(
         )
     if nest_column == "segment":
         frame = _literal_segments(frame)
-
-    metrics = frame["metric"].to_list()
-    estimands = (
-        frame["estimand"].to_list() if "estimand" in frame.columns else ["itt"] * len(metrics)
+    identity = _identity_keys(frame, headline=list(identity_labels))
+    matched = [key in identity_labels for key in identity]
+    labels = [identity_labels[key] for key in identity if key in identity_labels]
+    matched_series = nw.new_series(
+        "matched", matched, dtype=nw.Boolean, backend=nw.get_native_namespace(frame)
     )
-    relabeled = [
-        f"{metric} ({estimand})" if isinstance(estimand, str) and estimand != "itt" else metric
-        for metric, estimand in zip(metrics, estimands, strict=True)
-    ]
-    scales = (
-        frame["value_scale"].to_list()
-        if "value_scale" in frame.columns
-        else ["relative"] * len(metrics)
-    )
-    nests = frame[nest_column].to_list()
-    splits = frame[split_column].to_list() if split_columns is not None else [None] * len(metrics)
-    populations = (
-        frame["analysis_population"].to_list()
-        if "analysis_population" in frame.columns
-        else ["assigned"] * len(metrics)
-    )
-    labels = [
-        identity_labels.get(
-            (
-                metric,
-                estimand,
-                "relative" if _is_missing(scale) else scale,
-                nest,
-                split,
-                "assigned" if _is_missing(population) else population,
-            ),
-            base_label,
-        )
-        for metric, estimand, scale, nest, split, population, base_label in zip(
-            metrics,
-            estimands,
-            scales,
-            nests,
-            splits,
-            populations,
-            relabeled,
-            strict=True,
-        )
-    ]
-    frame = frame.with_columns(
+    if not any(matched):
+        # Nothing to draw, so refuse layout collisions over every row to name the misuse.
+        _raise_on_duplicate_rows(frame, key_columns)
+    frame = frame.filter(matched_series).with_columns(
         nw.new_series("metric", labels, backend=nw.get_native_namespace(frame))
     )
-
-    group_keys = [*key_columns, "ds"]
-    counts = frame.group_by(group_keys).agg(nw.len().alias("__n"))
-    duplicated = counts.filter(nw.col("__n") > 1)
-    if len(duplicated) > 0:
-        key_tuple = {k: v for k, v in duplicated.rows(named=True)[0].items() if k != "__n"}
-        condition = nw.all_horizontal(
-            *(nw.col(column) == value for column, value in key_tuple.items()),
-            ignore_nulls=True,
-        )
-        matching_rows = frame.filter(condition)
-        other_columns = [c for c in frame.columns if c not in group_keys]
-        varying = [c for c in other_columns if matching_rows[c].n_unique() > 1]
-        _raise(
-            "tables.readout_table_trend_duplicate_rows",
-            rows=len(matching_rows),
-            key=key_tuple,
-            varying=varying,
-            key_columns=key_columns,
-        )
-
+    _raise_on_duplicate_rows(frame, key_columns)
     return frame
 
 
@@ -1547,7 +1589,7 @@ def _readout_labels(
     nest_column: str,
     split_column: str,
     split_columns: str | None,
-) -> tuple[list[Any], list[Any], dict[tuple[object, ...], str]]:
+) -> tuple[list[Any], list[Any], dict[_TrendIdentity, str]]:
     """Resolve visible row labels and the equivalent trend identity mapping."""
     metrics = frame["metric"].to_list()
     estimands = (
@@ -1642,26 +1684,9 @@ def _readout_labels(
             if len(set(final_keys)) != len(final_keys):
                 _raise("tables.readout_table_duplicate")
 
-    identity_labels: dict[tuple[object, ...], str] = {
-        (
-            metric,
-            estimand,
-            "relative" if _is_missing(scale) else scale,
-            nest,
-            split,
-            "assigned" if _is_missing(population) else population,
-        ): label
-        for metric, estimand, scale, nest, split, population, label in zip(
-            metrics,
-            estimands,
-            scales,
-            nests,
-            splits,
-            populations,
-            labels,
-            strict=True,
-        )
-    }
+    identity_labels: dict[_TrendIdentity, str] = dict(
+        zip(_identity_keys(frame), labels, strict=True)
+    )
     return labels, scales, identity_labels
 
 
@@ -2132,17 +2157,22 @@ def readout_table[V](
 
     ``trend`` adds a per-day sparkline: a native frame, or a raw
     estimate sequence, converted via ``to_frame`` and renamed to the
-    main table's ``segment`` column. A metric absent from ``trend``
-    renders a blank cell rather than raising; ``None`` (default) omits
-    it.
+    main table's ``segment`` column. A headline row draws only trend rows
+    whose metric, arm, method, estimand, value scale, analysis population,
+    source, dimension and segment all match it; a row without such rows
+    renders a blank cell, and trend rows matching no headline row are not
+    drawn. A trend without a ``group_id`` or ``method`` column takes the headline's
+    single value for it. A trend without a ``source`` or ``dimension`` column takes
+    that value from the headline row with the same segment. ``None`` (default) omits it.
 
     Raises ``ValueError`` if ``nest_by="segment"`` and ``data`` has more
     than one method; if visible row keys collide without distinct
     ``analysis_population`` values (the refusal's ``route`` names
     ``nest_by="segment"`` when the colliding rows differ by segment);
-    if ``trend`` is missing a required key column or
-    repeats a resolved readout identity at the same ``ds`` after scale/population
-    label disambiguation; or if ``trend`` mixes incompatible ``ds_basis`` values.
+    if ``trend`` is missing a required key column or repeats a resolved readout
+    identity at the same ``ds`` among the rows it would draw (all rows when none
+    match) after scale/population label disambiguation; or if ``trend`` mixes
+    incompatible ``ds_basis`` values.
 
     The sparkline's y-domain fit is hardcoded to ``"robust"`` (IQR-based)
     so a noisy early window in a cumulative/as-of series can't dominate

@@ -1652,6 +1652,265 @@ def test_readout_table_keeps_empty_and_literal_quote_segments_distinct():
     assert labels[0.11] == "" and labels[0.22] == '""'
 
 
+def _sparkline_points(html):
+    """Each sparkline's polyline points as ``(x, y)`` pairs, in document order.
+
+    SVG y grows downward, so a series that falls in value has increasing y.
+    """
+    return [
+        [tuple(float(v) for v in point.split(",")) for point in points.split()]
+        for points in re.findall(r'<polyline points="([^"]*)"', html)
+    ]
+
+
+def test_readout_table_trend_from_another_segment_is_not_drawn():
+    """A headline filtered to segment A with only segment B's daily trend
+    renders no graph: B's series must not fall back onto A's row."""
+    pytest.importorskip("coeftable")
+    rows = estimates_to_readout(
+        [_breakout_estimate("revenue", "T", "unadjusted", "country", "A", 0.5, lb=0.2, ub=0.8)]
+    )
+    trend = [
+        _daily_estimate(
+            "revenue",
+            "T",
+            "unadjusted",
+            date(2024, 1, day),
+            value,
+            lb=value - 0.1,
+            ub=value + 0.1,
+            dimension="country",
+            dimension_value="B",
+        )
+        for day, value in ((1, -0.5), (2, -0.25))
+    ]
+
+    html = readout_table(rows, trend=trend).gt().as_raw_html()
+
+    assert _sparkline_points(html) == []
+
+
+def test_readout_table_trend_for_the_headline_segment_keeps_its_direction():
+    """A falling series for the headline's own segment is drawn as falling."""
+    pytest.importorskip("coeftable")
+    rows = estimates_to_readout(
+        [_breakout_estimate("revenue", "T", "unadjusted", "country", "A", 0.5, lb=0.2, ub=0.8)]
+    )
+    trend = [
+        _daily_estimate(
+            "revenue",
+            "T",
+            "unadjusted",
+            date(2024, 1, day),
+            value,
+            lb=value - 0.1,
+            ub=value + 0.1,
+            dimension="country",
+            dimension_value="A",
+        )
+        for day, value in ((1, 1.0), (2, 0.0))
+    ]
+
+    html = readout_table(rows, trend=trend).gt().as_raw_html()
+
+    ((first, last),) = _sparkline_points(html)
+    assert first[1] < last[1]
+
+
+def test_readout_table_segment_layout_keeps_each_segment_trend_direction():
+    """Under nest_by='segment' each row draws its own segment's series, so a
+    falling A and a rising B keep their directions."""
+    pytest.importorskip("coeftable")
+    rows = estimates_to_readout(
+        [
+            _breakout_estimate("revenue", "T", "unadjusted", "country", "A", 0.5, lb=0.2, ub=0.8),
+            _breakout_estimate(
+                "revenue", "T", "unadjusted", "country", "B", -0.4, lb=-0.6, ub=-0.2
+            ),
+        ]
+    )
+    series = {"A": (1.0, 0.0), "B": (-0.5, -0.25)}
+    trend = [
+        _daily_estimate(
+            "revenue",
+            "T",
+            "unadjusted",
+            date(2024, 1, day),
+            value,
+            lb=value - 0.1,
+            ub=value + 0.1,
+            dimension="country",
+            dimension_value=segment,
+        )
+        for segment, values in series.items()
+        for day, value in zip((1, 2), values, strict=True)
+    ]
+
+    html = readout_table(rows, nest_by="segment", trend=trend).gt().as_raw_html()
+
+    falling, rising = _sparkline_points(html)
+    assert falling[0][1] < falling[-1][1]
+    assert rising[0][1] > rising[-1][1]
+
+
+def test_readout_table_undimensioned_trend_renders_for_unsegmented_headline():
+    """A whole-window trend with no segment columns still draws for an
+    unsegmented headline."""
+    pytest.importorskip("coeftable")
+    pd = pytest.importorskip("pandas")
+    rows = estimates_to_readout([_estimate("revenue", "T", "unadjusted", 0.12, lb=0.02, ub=0.22)])
+    trend_frame = pd.DataFrame(
+        {
+            "metric": ["revenue", "revenue"],
+            "group_id": ["T", "T"],
+            "ds": [date(2024, 1, 1), date(2024, 1, 2)],
+            "lift": [0.05, 0.08],
+            "lb": [-0.01, 0.01],
+            "ub": [0.11, 0.15],
+        }
+    )
+
+    html = readout_table(rows, trend=trend_frame).gt().as_raw_html()
+
+    assert len(_sparkline_points(html)) == 1
+
+
+def test_readout_table_trend_without_group_id_column_renders_for_single_arm():
+    """A single-arm headline nested by method draws a trend frame that omits the arm column."""
+    pytest.importorskip("coeftable")
+    pd = pytest.importorskip("pandas")
+    rows = estimates_to_readout([_estimate("revenue", "T", "unadjusted", 0.12, lb=0.02, ub=0.22)])
+    trend_frame = pd.DataFrame(
+        {
+            "metric": ["revenue", "revenue"],
+            "method": ["unadjusted", "unadjusted"],
+            "ds": [date(2024, 1, 1), date(2024, 1, 2)],
+            "lift": [0.05, 0.08],
+            "lb": [-0.01, 0.01],
+            "ub": [0.11, 0.15],
+        }
+    )
+
+    html = readout_table(rows, nest_by="method", trend=trend_frame).gt().as_raw_html()
+
+    assert len(_sparkline_points(html)) == 1
+
+
+def test_readout_table_breakout_trend_without_dimension_column_draws_headline_segment():
+    """A breakout headline nested by segment draws a native trend that omits dimension and source."""
+    pytest.importorskip("coeftable")
+    pd = pytest.importorskip("pandas")
+    rows = estimates_to_readout(
+        [_breakout_estimate("revenue", "T", "unadjusted", "country", "A", 0.5, lb=0.2, ub=0.8)]
+    )
+    trend_frame = pd.DataFrame(
+        {
+            "metric": ["revenue", "revenue"],
+            "segment": ["A", "A"],
+            "ds": [date(2024, 1, 1), date(2024, 1, 2)],
+            "lift": [1.0, 0.0],
+            "lb": [0.9, -0.1],
+            "ub": [1.1, 0.1],
+        }
+    )
+
+    html = readout_table(rows, nest_by="segment", trend=trend_frame).gt().as_raw_html()
+
+    ((first, last),) = _sparkline_points(html)
+    assert first[1] < last[1]
+
+
+def test_readout_table_overall_and_segment_trends_without_dimension_column_both_draw():
+    """An overall row and a segment row both draw from a trend frame without a dimension column."""
+    pytest.importorskip("coeftable")
+    pd = pytest.importorskip("pandas")
+    rows = estimates_to_readout(
+        [
+            _estimate("revenue", "T", "unadjusted", 0.12, lb=0.02, ub=0.22),
+            _breakout_estimate("revenue", "T", "unadjusted", "country", "A", 0.5, lb=0.2, ub=0.8),
+        ]
+    )
+    trend_frame = pd.DataFrame(
+        {
+            "metric": ["revenue"] * 4,
+            "group_id": ["T"] * 4,
+            "segment": [None, None, "A", "A"],
+            "ds": [date(2024, 1, 1), date(2024, 1, 2)] * 2,
+            "lift": [0.05, 0.08, 1.0, 0.0],
+            "lb": [-0.01, 0.01, 0.9, -0.1],
+            "ub": [0.11, 0.15, 1.1, 0.1],
+        }
+    )
+
+    html = readout_table(rows, nest_by="segment", trend=trend_frame).gt().as_raw_html()
+
+    # The first two series are the overall and segment trends; a later polyline is the
+    # date axis the nested layout draws under the table.
+    overall, segment, *_axis = _sparkline_points(html)
+    assert overall[-1][1] < overall[0][1]  # overall lift rises: SVG y shrinks
+    assert segment[-1][1] > segment[0][1]  # segment A lift falls: SVG y grows
+
+
+def test_readout_table_overall_and_sourced_segment_trends_without_source_column_both_draw():
+    """An overall row and a sourced segment row both draw from a trend frame without a source column."""
+    pytest.importorskip("coeftable")
+    pd = pytest.importorskip("pandas")
+    rows = estimates_to_readout(
+        [
+            _estimate("revenue", "T", "unadjusted", 0.12, lb=0.02, ub=0.22),
+            _breakout_estimate(
+                "revenue", "T", "unadjusted", "country", "A", 0.5, lb=0.2, ub=0.8, source="orders"
+            ),
+        ]
+    )
+    trend_frame = pd.DataFrame(
+        {
+            "metric": ["revenue"] * 4,
+            "group_id": ["T"] * 4,
+            "segment": [None, None, "A", "A"],
+            "ds": [date(2024, 1, 1), date(2024, 1, 2)] * 2,
+            "lift": [0.05, 0.08, 1.0, 0.0],
+            "lb": [-0.01, 0.01, 0.9, -0.1],
+            "ub": [0.11, 0.15, 1.1, 0.1],
+        }
+    )
+
+    html = readout_table(rows, nest_by="segment", trend=trend_frame).gt().as_raw_html()
+
+    overall, segment, *_axis = _sparkline_points(html)
+    assert overall[-1][1] < overall[0][1]  # overall lift rises: SVG y shrinks
+    assert segment[-1][1] > segment[0][1]  # segment A lift falls: SVG y grows
+
+
+def test_readout_table_trend_covering_more_segments_draws_only_the_headline_segment():
+    """A trend covering segments A and B draws only A's series on a headline filtered to A."""
+    pytest.importorskip("coeftable")
+    rows = estimates_to_readout(
+        [_breakout_estimate("revenue", "T", "unadjusted", "country", "A", 0.5, lb=0.2, ub=0.8)]
+    )
+    series = {"A": (1.0, 0.0), "B": (-0.5, -0.25)}
+    trend = [
+        _daily_estimate(
+            "revenue",
+            "T",
+            "unadjusted",
+            date(2024, 1, day),
+            value,
+            lb=value - 0.1,
+            ub=value + 0.1,
+            dimension="country",
+            dimension_value=segment,
+        )
+        for segment, values in series.items()
+        for day, value in zip((1, 2), values, strict=True)
+    ]
+
+    html = readout_table(rows, trend=trend).gt().as_raw_html()
+
+    ((first, last),) = _sparkline_points(html)
+    assert first[1] < last[1]
+
+
 def test_readout_table_trend_renders_sparkline_column():
     """A breakout frame plus a matching trend frame renders a sparkline
     column labelled `trend_label`, containing at least one inline SVG."""
@@ -1763,24 +2022,23 @@ def test_readout_table_trend_dimensioned_frame_raises_for_default_nest_by():
     assert "segment" in exc_info.value.context["varying"]  # ty: ignore[unsupported-operator]
 
 
-def test_readout_table_trend_collapsed_split_column_raises():
-    """`data`'s split column (`method`) has one distinct value so
-    `split_columns=None`, but the trend frame carries two - those merge
-    under the reduced key set. The message names `method`, the column
-    that actually varies, not a hardcoded label."""
+def test_readout_table_trend_method_missing_from_headline_is_not_drawn():
+    """A trend carrying a method the headline lacks draws only the headline's method."""
     pytest.importorskip("coeftable")
-    ests = [_estimate("revenue", "T", "unadjusted", 0.12, lb=0.02, ub=0.22)]
-    rows = estimates_to_readout(ests)
+    rows = estimates_to_readout([_estimate("revenue", "T", "unadjusted", 0.12, lb=0.02, ub=0.22)])
+    series = {"unadjusted": (1.0, 0.0), "adjusted": (-0.5, -0.25)}
     trend_ests = [
-        _daily_estimate("revenue", "T", "unadjusted", date(2024, 1, 1), 0.05, lb=-0.01, ub=0.11),
-        _daily_estimate("revenue", "T", "adjusted", date(2024, 1, 1), 0.07, lb=0.01, ub=0.13),
+        _daily_estimate(
+            "revenue", "T", method, date(2024, 1, day), value, lb=value - 0.1, ub=value + 0.1
+        )
+        for method, values in series.items()
+        for day, value in zip((1, 2), values, strict=True)
     ]
-    from increment.errors import InvalidRequestError
 
-    with pytest.raises(InvalidRequestError) as exc_info:
-        readout_table(rows, trend=trend_ests)
-    assert exc_info.value.code == "tables.readout_table_trend_duplicate_rows"
-    assert "method" in exc_info.value.context["varying"]  # ty: ignore[unsupported-operator]
+    html = readout_table(rows, trend=trend_ests).gt().as_raw_html()
+
+    ((first, last),) = _sparkline_points(html)
+    assert first[1] < last[1]
 
 
 def test_readout_table_trend_duplicate_rows_same_key_raises():
