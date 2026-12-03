@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import warnings
 from collections.abc import Sequence
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -4907,7 +4908,7 @@ def test_missing_event_time_column_refuses_before_capture(tmp_path):
     [_CALENDAR_COLUMNS, {**_CALENDAR_COLUMNS, "step": None}],
     ids=("step-omitted", "step-null"),
 )
-def test_warehouse_switchback_refuses_a_calendar_until_events_are_placed(tmp_path, columns):
+def test_warehouse_calendar_places_events_then_refuses_an_unscheduled_cell(tmp_path, columns):
     ibis = pytest.importorskip("ibis")
     con = ibis.duckdb.connect()
     _create_calendar_schedule(con)
@@ -4923,13 +4924,562 @@ def test_warehouse_switchback_refuses_a_calendar_until_events_are_placed(tmp_pat
     try:
         from increment import run
 
+        # The event at the start lands in cycle 0, period 0; the schedule has no such cell.
         with pytest.raises(CodedError) as raised:
             run(experiment, reader)
         assert (raised.value.code, raised.value.context["reason"]) == (
-            "source.frame.switchback.plan",
-            "calendar_from_definitions",
+            "source.frame.switchback.schedule",
+            "off_schedule_assignment",
         )
-        assert raised.value.context["route"] == "from_switchback_frame"
     finally:
         reader.close()
         con.disconnect()
+
+
+# Task 6: warehouse events placed on the calendar match the dataframe route.
+
+_START = datetime(2026, 3, 2, 8, tzinfo=UTC)
+_CALENDAR_PARITY = {"start": "2026-03-02T08:00:00Z", "step": "PT1H"}
+_LAW_SEQUENCES = {
+    "independent_bernoulli_order": {"scheme": "independent_bernoulli_order"},
+    "shared_schedule": {"scheme": "shared_schedule", "probability_ct": 0.5},
+    "fixed_count": {
+        "scheme": "fixed_count",
+        "treated_periods": 1,
+        "independence_unit": "unit_cycle",
+    },
+    "bernoulli_window": {
+        "scheme": "bernoulli_window",
+        "probability_treated": 0.5,
+        "independence_unit": "unit_cycle",
+    },
+}
+_LAWS = tuple(_LAW_SEQUENCES)
+
+
+def _periods(law: str) -> int:
+    if law == "fixed_count":
+        return 3
+    return 1 if law == "bernoulli_window" else 2
+
+
+def _allocation(law: str) -> dict[str, float]:
+    if law == "fixed_count":
+        return {"control": 2 / 3, "treatment": 1 / 3}
+    return {"control": 0.5, "treatment": 0.5}
+
+
+def _cycles(law: str) -> int:
+    """A bernoulli_window unit needs four windows for two treated and two control."""
+    return 4 if law == "bernoulli_window" else 2
+
+
+def _horizon_end(law: str) -> datetime:
+    return _START + timedelta(hours=_cycles(law) * 3 * _periods(law))
+
+
+def _frame_assignment(law: str) -> Any:
+    from increment.semantics.assignment import (
+        BernoulliWindowOrder,
+        FixedCountOrder,
+        IndependentBernoulliOrder,
+        SharedScheduleOrder,
+        SwitchbackAssignment,
+        SwitchbackCalendar,
+        SwitchbackWindow,
+    )
+
+    sequence = {
+        "independent_bernoulli_order": IndependentBernoulliOrder(),
+        "shared_schedule": SharedScheduleOrder(probability_ct=0.5),
+        "fixed_count": FixedCountOrder(treated_periods=1, independence_unit="unit_cycle"),
+        "bernoulli_window": BernoulliWindowOrder(
+            probability_treated=0.5, independence_unit="unit_cycle"
+        ),
+    }[law]
+    return SwitchbackAssignment(
+        sequence=sequence,
+        window=SwitchbackWindow(washout_steps=1, observation_steps=2),
+        periods_per_cycle=_periods(law),
+        calendar=SwitchbackCalendar(start=_START, step=timedelta(hours=1)),
+    )
+
+
+def _arm(law: str, store: str, cycle: int, period: int) -> str:
+    if law == "fixed_count":
+        treated = (cycle + int(store == "b")) % _periods(law)
+        return "treatment" if period == treated else "control"
+    first, second = (
+        ("control", "treatment") if (cycle + period) % 2 == 0 else ("treatment", "control")
+    )
+    return first if law == "shared_schedule" or store == "a" else second
+
+
+def _schedule_rows(law: str) -> list[dict[str, object]]:
+    return [
+        {"store": store, "cycle": cycle, "period": period, "arm": _arm(law, store, cycle, period)}
+        for store in ("a", "b")
+        for cycle in range(_cycles(law))
+        for period in range(_periods(law))
+    ]
+
+
+def _rows(events: Sequence[tuple[Any, ...]]) -> list[tuple[str, datetime | None, int]]:
+    """Normalize ``(store, instant)`` and ``(store, instant, value)`` rows to triples."""
+    return [(event[0], event[1], event[2] if len(event) == 3 else 1) for event in events]
+
+
+def _dense_events(
+    law: str = "independent_bernoulli_order",
+    *,
+    drop: tuple[str, int, int, int] | None = None,
+    values: dict[tuple[str, int, int, int], int] | None = None,
+    counts: dict[tuple[str, int, int, int], int] | None = None,
+) -> list[tuple[str, datetime, int]]:
+    """One event per retained step of every period; step 0 is washout and gets none.
+
+    The event for ``(store, cycle, period, step)`` falls at hour
+    ``3 * periods * cycle + 3 * period + step``, five minutes into that hour.
+    """
+    periods = _periods(law)
+    values = values or {}
+    counts = counts or {}
+    events = []
+    for store in ("a", "b"):
+        for cycle in range(_cycles(law)):
+            for period in range(periods):
+                for step in (1, 2):
+                    key = (store, cycle, period, step)
+                    if key == drop:
+                        continue
+                    index = 3 * periods * cycle + 3 * period + step
+                    for k in range(counts.get(key, 1)):
+                        at = _START + timedelta(hours=index, minutes=10 * k + 5)
+                        events.append((store, at, values.get(key, 1)))
+    return events
+
+
+def _boundary_events(law: str = "independent_bernoulli_order") -> list[tuple[str, datetime]]:
+    """One event before the horizon, five inside, one at its end (excluded)."""
+    end = _horizon_end(law)
+    return [
+        ("a", _START - timedelta(seconds=1)),
+        ("a", _START),
+        ("a", _START + timedelta(minutes=59, seconds=59)),
+        ("b", _START + timedelta(hours=5, minutes=30)),
+        ("b", end - timedelta(hours=1)),
+        ("b", end - timedelta(seconds=1)),
+        ("a", end),
+    ]
+
+
+def _sql_instant(at: datetime, column_type: str) -> str:
+    if column_type == "TIMESTAMP":
+        return f"TIMESTAMP '{at.replace(tzinfo=None).isoformat(sep=' ')}'"
+    return f"TIMESTAMPTZ '{at.isoformat()}'"
+
+
+def _warehouse_setup(
+    tmp_path,
+    *,
+    law: str,
+    events: Sequence[tuple[Any, ...]],
+    column_type: str = "TIMESTAMPTZ",
+    complete: bool = True,
+    metrics: Sequence[str] = ("orders",),
+    occurrence: bool = False,
+    extra_columns: Sequence[str] = (),
+) -> tuple[Any, Any]:
+    ibis = pytest.importorskip("ibis")
+    con = ibis.duckdb.connect()
+    con.raw_sql("CREATE TABLE main.stores (store_id VARCHAR)")
+    con.raw_sql("INSERT INTO main.stores VALUES ('a'), ('b')")
+    con.raw_sql(
+        "CREATE TABLE main.log (store_id VARCHAR, cycle INTEGER, period INTEGER, arm VARCHAR)"
+    )
+    for row in _schedule_rows(law):
+        con.raw_sql(
+            f"INSERT INTO main.log VALUES ('{row['store']}', {row['cycle']}, "
+            f"{row['period']}, '{row['arm']}')"
+        )
+    extra_ddl = "".join(f", {name} BIGINT" for name in extra_columns)
+    con.raw_sql(
+        "CREATE TABLE main.orders "
+        f"(store_id VARCHAR, ordered_at {column_type}, order_count BIGINT{extra_ddl})"
+    )
+    names = ["store_id", "ordered_at", "order_count", *extra_columns]
+    for store, at, value in _rows(events):
+        stamp = "NULL" if at is None else _sql_instant(at, column_type)
+        cells = [f"'{store}'", stamp, str(value), *("0" for _ in extra_columns)]
+        con.raw_sql(f"INSERT INTO main.orders ({', '.join(names)}) VALUES ({', '.join(cells)})")
+    catalogue = {
+        "orders": {
+            "type": "mean",
+            "name": "orders",
+            "entity": "store_id",
+            "fact": "purchase",
+            "aggregation": "sum",
+        },
+        "ordered": {
+            "type": "conversion",
+            "name": "ordered",
+            "entity": "store_id",
+            "fact": "purchase",
+        },
+    }
+    definitions = (
+        [
+            {
+                "type": "mean",
+                "name": "orders",
+                "entity": "store_id",
+                "fact": "exposure",
+                "aggregation": "count",
+            }
+        ]
+        if occurrence
+        else [catalogue[name] for name in metrics]
+    )
+    changes = {"complete_event_metrics": [d["name"] for d in definitions]} if complete else {}
+    declaration = _switchback(
+        assignment={
+            "sequence": _LAW_SEQUENCES[law],
+            "window": {"washout_steps": 1, "observation_steps": 2},
+            "periods_per_cycle": _periods(law),
+            "calendar": _CALENDAR_PARITY,
+        },
+        columns=_CALENDAR_COLUMNS,
+        cycles=_cycles(law),
+        roster="main.stores",
+        schedule="main.log",
+        observations="main.orders",
+        **changes,
+    )
+    return _bind(
+        tmp_path,
+        con,
+        declaration,
+        metrics=definitions,
+        fact_column="order_count",
+        primary=[d["name"] for d in definitions],
+        allocation=_allocation(law),
+    )
+
+
+def _frame_events(
+    events: Sequence[tuple[Any, ...]],
+    *,
+    column_type: str,
+    occurrence: bool = False,
+    extra_columns: Sequence[str] = (),
+) -> Any:
+    import polars as pl
+
+    rows = _rows(events)
+    if column_type == "TIMESTAMP":
+        stamps = [None if at is None else at.replace(tzinfo=None) for _, at, _ in rows]
+        dtype = pl.Datetime("us")
+    else:
+        stamps = [at for _, at, _ in rows]
+        dtype = pl.Datetime("us", "UTC")
+    columns: dict[str, Any] = {
+        "store": [store for store, _, _ in rows],
+        "at": pl.Series("at", stamps, dtype=dtype),
+    }
+    if occurrence:
+        columns["orders"] = [1] * len(rows)
+    else:
+        columns["order_count"] = [value for _, _, value in rows]
+    for name in extra_columns:
+        columns[name] = [0] * len(rows)
+    return pl.DataFrame(columns)
+
+
+def _frame_setup(
+    *,
+    law: str,
+    events: Sequence[tuple[Any, ...]],
+    column_type: str = "TIMESTAMPTZ",
+    complete: bool = True,
+    metrics: Sequence[str] = ("orders",),
+    occurrence: bool = False,
+    extra_columns: Sequence[str] = (),
+) -> tuple[Any, Any]:
+    import polars as pl
+
+    from increment import from_switchback_frame
+    from increment._frame_switchback_observations import SwitchbackObservationSchedule
+    from increment.frame import MetricSpec
+    from increment.semantics.design import Randomized
+
+    frame = _frame_events(
+        events, column_type=column_type, occurrence=occurrence, extra_columns=extra_columns
+    )
+    missing = "zero" if complete else "error"
+    if occurrence:
+        specs = [MetricSpec(name="orders", type="mean", value_column="orders", missing=missing)]
+    else:
+        specs = [
+            MetricSpec(
+                name=name,
+                type="conversion" if name == "ordered" else "mean",
+                value_column="order_count",
+                missing=missing,
+            )
+            for name in metrics
+        ]
+    schedule = SwitchbackObservationSchedule(
+        assignments=pl.DataFrame(_schedule_rows(law)),
+        units=("a", "b"),
+        cycles=_cycles(law),
+        complete_event_metrics=tuple(spec.name for spec in specs) if complete else (),
+    )
+    return from_switchback_frame(
+        frame,
+        unit="store",
+        cycle="cycle",
+        period="period",
+        group="arm",
+        timestamp="at",
+        metrics=tuple(specs),
+        identification=Randomized(control_group="control", allocation=_allocation(law)),
+        assignment=_frame_assignment(law),
+        schedule=schedule,
+    )
+
+
+def _readout(experiment: Any, reader: Any) -> dict[str, Any]:
+    from tests.analysis_factory import view_readout
+
+    # Parity compares point estimates; these fixtures are below the 40-window
+    # reliability threshold by design, so the interval warning is expected.
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", IncrementWarning)
+            return {row.metric: row for row in view_readout(experiment, reader)}
+    finally:
+        reader.close()
+
+
+def _error_of(call: Any) -> CodedError:
+    with pytest.raises(CodedError) as raised:
+        call()
+    return raised.value
+
+
+def _instant_text(value: object) -> object:
+    return value.isoformat().replace("+00:00", "Z") if isinstance(value, datetime) else value
+
+
+@pytest.mark.parametrize("column_type", ["TIMESTAMPTZ", "TIMESTAMP"])
+@pytest.mark.parametrize("law", _LAWS)
+def test_calendar_placement_matches_frame_route(tmp_path, law, column_type):
+    events = _dense_events(law) + _boundary_events(law)
+    warehouse = _readout(
+        *_warehouse_setup(tmp_path, law=law, events=events, column_type=column_type)
+    )
+    frame = _readout(*_frame_setup(law=law, events=events, column_type=column_type))
+    assert warehouse["orders"].estimate.value == pytest.approx(frame["orders"].estimate.value)
+
+
+def _warehouse_horizon(tmp_path, monkeypatch, events):
+    from increment.query.switchback_source import SwitchbackWarehouseSource
+
+    seen = []
+    original = SwitchbackWarehouseSource._check_horizon
+
+    def record(self, pinned):
+        horizon = original(self, pinned)
+        seen.append(horizon)
+        return horizon
+
+    monkeypatch.setattr(SwitchbackWarehouseSource, "_check_horizon", record)
+    _readout(*_warehouse_setup(tmp_path, law="independent_bernoulli_order", events=events))
+    return seen[-1]
+
+
+def _frame_horizon(events):
+    import narwhals as nw
+
+    from increment._frame_switchback_calendar import place_events
+
+    frame = _frame_events(events, column_type="TIMESTAMPTZ")
+    _, horizon = place_events(
+        nw.from_native(frame),
+        timestamp="at",
+        assignment=_frame_assignment("independent_bernoulli_order"),
+        cycles=2,
+        cycle="cycle",
+        period="period",
+        step="step",
+    )
+    return horizon
+
+
+def test_warehouse_horizon_counts_match_frame_route(tmp_path, monkeypatch):
+    from increment._frame_switchback_calendar import EventHorizon
+
+    events = _dense_events() + _boundary_events()
+    expected = EventHorizon(before_start=1, inside=len(_dense_events()) + 5, after_end=1)
+    assert _warehouse_horizon(tmp_path, monkeypatch, events) == expected
+    assert _frame_horizon(events) == expected
+
+
+def test_missing_step_has_the_same_first_key_on_both_routes(tmp_path):
+    events = _dense_events(drop=("b", 1, 0, 1))
+    warehouse = _readout(
+        *_warehouse_setup(
+            tmp_path, law="independent_bernoulli_order", events=events, complete=False
+        )
+    )
+    frame = _readout(
+        *_frame_setup(law="independent_bernoulli_order", events=events, complete=False)
+    )
+    assert (
+        warehouse["orders"].failure_context["first_missing_key"]
+        == frame["orders"].failure_context["first_missing_key"]
+        == ("b", 1, 0, 1)
+    )
+
+
+def test_unplaceable_warehouse_events_refuse_before_outcome_reads(tmp_path, monkeypatch):
+    from increment.query.switchback_source import SwitchbackWarehouseSource
+
+    reads: list[int] = []
+    original = SwitchbackWarehouseSource.contrast_stats_for_relations
+
+    def count(self, *args, **kwargs):
+        reads.append(1)
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(SwitchbackWarehouseSource, "contrast_stats_for_relations", count)
+    events = _dense_events() + [("a", None, 1)]
+    warehouse = _error_of(
+        lambda: _readout(
+            *_warehouse_setup(tmp_path, law="independent_bernoulli_order", events=events)
+        )
+    )
+    frame = _error_of(
+        lambda: _readout(*_frame_setup(law="independent_bernoulli_order", events=events))
+    )
+    assert warehouse.context["reason"] == frame.context["reason"] == "null_timestamp"
+    assert reads == []
+
+
+def _capture(tmp_path, monkeypatch, *, events, assignment_only=False, extra_columns=()):
+    """Run one readout and record each capture's relation columns and pinned rows."""
+    from increment.workflows import assignment_diagnostic
+
+    experiment, reader = _warehouse_setup(
+        tmp_path, law="independent_bernoulli_order", events=events, extra_columns=extra_columns
+    )
+    session = reader._source._session
+    original = session.pin_sources
+    columns: dict[str, tuple[str, ...]] = {}
+    rows: dict[str, list[dict[str, Any]]] = {}
+
+    def record(queries, **kwargs):
+        pinned = original(queries, **kwargs)
+        for name, relation in (kwargs.get("extra_relations") or {}).items():
+            columns[name] = tuple(relation.columns)
+            rows[name] = pinned.source_sql(name).to_pyarrow().to_pylist()
+        return pinned
+
+    monkeypatch.setattr(session, "pin_sources", record)
+    if assignment_only:
+        try:
+            assignment_diagnostic(experiment, reader)
+        finally:
+            reader.close()
+    else:
+        _readout(experiment, reader)
+    return columns, rows
+
+
+def test_calendar_capture_projects_unit_time_and_requested_facts(tmp_path, monkeypatch):
+    columns, _ = _capture(
+        tmp_path,
+        monkeypatch,
+        events=_dense_events() + _boundary_events(),
+        extra_columns=("unused",),
+    )
+    assert columns["switchback:observations"] == ("store_id", "ordered_at", "order_count")
+
+
+def test_capture_holds_only_the_horizon(tmp_path, monkeypatch):
+    dense = _dense_events()
+    _, rows = _capture(tmp_path, monkeypatch, events=dense + _boundary_events())
+    times = [row["ordered_at"] for row in rows["switchback:observations"]]
+    assert len(times) == len(dense) + 5
+    assert all(_START <= at < _horizon_end("independent_bernoulli_order") for at in times)
+    assert rows["switchback:event_horizon"] == [
+        {
+            "null_events": 0,
+            "events_before_start": 1,
+            "events_inside": len(dense) + 5,
+            "events_after_end": 1,
+        }
+    ]
+
+
+def test_assignment_only_read_captures_counts_and_no_event_rows(tmp_path, monkeypatch):
+    columns, rows = _capture(
+        tmp_path,
+        monkeypatch,
+        events=_dense_events() + _boundary_events(),
+        assignment_only=True,
+    )
+    assert "switchback:observations" not in columns
+    assert "switchback:event_horizon" in columns
+    assert len(rows["switchback:event_horizon"]) == 1
+
+
+def test_all_events_outside_the_horizon_refuse_alike_on_both_routes(tmp_path):
+    from increment.workflows import assignment_diagnostic
+
+    end = _horizon_end("independent_bernoulli_order")
+    events = [("a", _START - timedelta(hours=1), 1), ("b", end + timedelta(hours=1), 1)]
+    warehouse = _error_of(
+        lambda: assignment_diagnostic(
+            *_warehouse_setup(tmp_path, law="independent_bernoulli_order", events=events)
+        )
+    )
+    frame = _error_of(
+        lambda: assignment_diagnostic(
+            *_frame_setup(law="independent_bernoulli_order", events=events)
+        )
+    )
+    assert warehouse.context["reason"] == frame.context["reason"] == "no_events_in_horizon"
+    for route in (warehouse, frame):
+        assert route.context["events_before_start"] == 1
+        assert route.context["events_after_end"] == 1
+        assert _instant_text(route.context["horizon_start"]) == "2026-03-02T08:00:00Z"
+        assert _instant_text(route.context["horizon_end"]) == "2026-03-02T20:00:00Z"
+
+
+def test_conversion_and_count_on_one_column_match_across_routes(tmp_path):
+    events = _dense_events(values={("b", 1, 0, 2): 2})
+    metrics = ("orders", "ordered")
+    warehouse = _readout(
+        *_warehouse_setup(
+            tmp_path, law="independent_bernoulli_order", events=events, metrics=metrics
+        )
+    )
+    frame = _readout(
+        *_frame_setup(law="independent_bernoulli_order", events=events, metrics=metrics)
+    )
+    for name in metrics:
+        assert warehouse[name].estimate.value == pytest.approx(frame[name].estimate.value)
+
+
+def test_occurrence_count_matches_a_constant_frame_column(tmp_path):
+    events = _dense_events(counts={("b", 1, 1, 2): 3})
+    warehouse = _readout(
+        *_warehouse_setup(
+            tmp_path, law="independent_bernoulli_order", events=events, occurrence=True
+        )
+    )
+    frame = _readout(
+        *_frame_setup(law="independent_bernoulli_order", events=events, occurrence=True)
+    )
+    assert warehouse["orders"].estimate.value == pytest.approx(frame["orders"].estimate.value)

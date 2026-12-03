@@ -1929,6 +1929,194 @@ def test_switchback_definitions_match_the_dataframe_oracle(postgres_con, tmp_pat
     assert warehouse_status.context == frame_status.context
 
 
+def test_switchback_calendar_matches_the_dataframe_oracle(postgres_con, tmp_path):
+    """A calendar switchback on live PostgreSQL places TIMESTAMPTZ events into 24-hour steps
+    anchored at 2026-03-07T08:00Z (local midnight in America/Los_Angeles) while the session
+    runs in that zone. The 2026-03-08 clock change does not move step boundaries, the horizon
+    is half-open, and the placement agrees with from_switchback_frame on the same events."""
+    import warnings
+
+    import polars as pl
+    import yaml
+
+    from increment import (
+        AnalysisPlan,
+        MetricSpec,
+        SwitchbackObservationSchedule,
+        from_definitions,
+        from_switchback_frame,
+        run,
+    )
+    from increment.errors import IncrementWarning
+    from increment.semantics.assignment import (
+        IndependentBernoulliOrder,
+        SwitchbackAssignment,
+        SwitchbackCalendar,
+        SwitchbackWindow,
+    )
+    from increment.semantics.design import Randomized
+
+    day = dt.timedelta(days=1)
+    start = dt.datetime(2026, 3, 7, 8, tzinfo=dt.UTC)
+    end = start + 4 * day
+    stores = ("s1", "s2")
+    assignment_rows = [
+        (
+            store,
+            cycle,
+            period,
+            "treatment" if (store_index + 2 * cycle + period) % 2 == 0 else "control",
+        )
+        for store_index, store in enumerate(stores)
+        for cycle in range(2)
+        for period in range(2)
+    ]
+    events = [
+        (store, start + step * day + dt.timedelta(hours=3), 1 + store_index + step)
+        for store_index, store in enumerate(stores)
+        for step in range(4)
+    ]
+    # One event before the horizon, one exactly at its start, one exactly at its end (excluded),
+    # and one in the final second of the horizon.
+    events += [
+        ("s1", start - dt.timedelta(seconds=1), 100),
+        ("s1", start, 5),
+        ("s2", end, 50),
+        ("s2", end - dt.timedelta(seconds=1), 7),
+    ]
+    schema = f"switchback_calendar_{uuid4().hex}"
+    statements = (
+        f'CREATE SCHEMA "{schema}"',
+        f'CREATE TABLE "{schema}".roster (store_id TEXT)',
+        f'INSERT INTO "{schema}".roster VALUES ' + ", ".join(f"('{s}')" for s in stores),
+        f'CREATE TABLE "{schema}".assignments '
+        "(store_id TEXT, cycle INTEGER, period INTEGER, arm TEXT)",
+        f'INSERT INTO "{schema}".assignments VALUES '
+        + ", ".join(f"('{s}', {c}, {p}, '{a}')" for s, c, p, a in assignment_rows),
+        f'CREATE TABLE "{schema}".events (store_id TEXT, event_at TIMESTAMPTZ, purchase BIGINT)',
+        f'INSERT INTO "{schema}".events VALUES '
+        + ", ".join(f"('{s}', TIMESTAMPTZ '{at.isoformat()}', {v})" for s, at, v in events),
+    )
+    definitions = {
+        "dialect": "postgres",
+        "fact_sources": [
+            {
+                "name": "orders",
+                "sql": f'SELECT * FROM "{schema}".events',
+                "timestamp_column": "event_at",
+                "entities": ["store_id"],
+                "facts": [
+                    {"name": "exposure", "column": None},
+                    {"name": "purchase", "column": "purchase"},
+                ],
+            }
+        ],
+        "exposures": [{"name": "assignment", "fact": "exposure"}],
+        "metrics": [
+            {
+                "type": "mean",
+                "name": "purchase",
+                "entity": "store_id",
+                "fact": "purchase",
+                "aggregation": "sum",
+            }
+        ],
+        "experiments": [
+            {
+                "name": "calendar-test",
+                "exposure": "assignment",
+                "unit": "store_id",
+                "start": "2026-03-07",
+                "end": "2026-03-11",
+                "control_group": "control",
+                "allocation": {"control": 0.5, "treatment": 0.5},
+                "plan": {"primary": ["purchase"]},
+                "design": {
+                    "mechanism": "switchback",
+                    "assignment": {
+                        "sequence": {
+                            "scheme": "independent_bernoulli_order",
+                            "probability_ct": 0.5,
+                        },
+                        "window": {"washout_steps": 0, "observation_steps": 1},
+                        "calendar": {"start": "2026-03-07T08:00:00Z", "step": "PT24H"},
+                    },
+                    "cycles": 2,
+                    "roster": f"{schema}.roster",
+                    "schedule": f"{schema}.assignments",
+                    "observations": f"{schema}.events",
+                    "columns": {
+                        "unit": "store_id",
+                        "cycle": "cycle",
+                        "period": "period",
+                        "group": "arm",
+                        "timestamp": "event_at",
+                    },
+                },
+            }
+        ],
+    }
+    path = tmp_path / "calendar.yaml"
+    path.write_text(yaml.safe_dump(definitions))
+    frame_data = pl.DataFrame(
+        {
+            "store": [store for store, _, _ in events],
+            "at": pl.Series("at", [at for _, at, _ in events], dtype=pl.Datetime("us", "UTC")),
+            "purchase": [value for _, _, value in events],
+        }
+    )
+    schedule_data = pl.DataFrame(
+        {
+            "store": [row[0] for row in assignment_rows],
+            "cycle": [row[1] for row in assignment_rows],
+            "period": [row[2] for row in assignment_rows],
+            "arm": [row[3] for row in assignment_rows],
+        }
+    )
+    frame = from_switchback_frame(
+        frame_data,
+        schedule=SwitchbackObservationSchedule(assignments=schedule_data, units=stores, cycles=2),
+        unit="store",
+        cycle="cycle",
+        period="period",
+        group="arm",
+        timestamp="at",
+        metrics=(MetricSpec(name="purchase"),),
+        plan=AnalysisPlan(primary=("purchase",)),
+        identification=Randomized(
+            control_group="control", allocation={"control": 0.5, "treatment": 0.5}
+        ),
+        assignment=SwitchbackAssignment(
+            sequence=IndependentBernoulliOrder(probability_ct=0.5),
+            window=SwitchbackWindow(washout_steps=0, observation_steps=1),
+            periods_per_cycle=2,
+            calendar=SwitchbackCalendar(start=start, step=day),
+        ),
+    )
+    try:
+        for statement in statements:
+            with postgres_con.raw_sql(statement):
+                pass
+        postgres_con.raw_sql("SET TIME ZONE 'America/Los_Angeles'")
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", IncrementWarning)
+            warehouse = from_definitions(path, postgres_con, experiment_name="calendar-test")
+        try:
+            warehouse_cells = {cell.identity.key.metric: cell for cell in run(*warehouse).cells}
+        finally:
+            warehouse[1].close()
+        frame_cells = {cell.identity.key.metric: cell for cell in run(*frame).cells}
+    finally:
+        frame[1].close()
+        postgres_con.raw_sql("SET TIME ZONE 'UTC'")
+        with postgres_con.raw_sql(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'):
+            pass
+    actual, expected = warehouse_cells["purchase"].summary, frame_cells["purchase"].summary
+    assert actual is not None and expected is not None
+    for field in ("point", "lower", "upper"):
+        assert getattr(actual, field) == pytest.approx(getattr(expected, field))
+
+
 def _forecast_switchback_case(schema, *, nan_key=None, extra_order_event=None):
     """Four stores over three cycles: one purchase count per store-day and one NUMERIC(12,2)
     pre-assignment forecast per store-day. ``nan_key`` stores ``'NaN'::numeric`` as the

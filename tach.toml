@@ -1439,6 +1439,11 @@ layer = "core"
 depends_on = []
 
 [[modules]]
+path = "increment.query._switchback_calendar"
+layer = "core"
+depends_on = ["increment._frame_switchback_calendar", "increment._switchback_refusals", "increment.query._timestamps", "increment.semantics"]
+
+[[modules]]
 path = "increment.query._artifact_float"
 layer = "core"
 depends_on = []
@@ -1498,6 +1503,8 @@ depends_on = [
   "increment._metric_specs",
   "increment._source_types",
   "increment._switchback_refusals",
+  "increment._frame_switchback_calendar",
+  "increment.query._switchback_calendar",
   "increment._assignment_refusals",
   "increment.errors",
   "increment.estimation.contrast",

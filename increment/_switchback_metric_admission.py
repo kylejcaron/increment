@@ -227,12 +227,16 @@ def validate_switchback_metric_admission(
                     reason="unsupported_measure",
                 )
             aggregation = getattr(measure, "aggregation", None)
-            occurrence_count = (
-                calendar
-                and aggregation == "count"
-                and getattr(measure, "fact", None) in occurrence_facts
-            )
-            if aggregation is not None and aggregation != "sum" and not occurrence_count:
+            occurrence = calendar and getattr(measure, "fact", None) in occurrence_facts
+            if occurrence and aggregation not in (None, "count"):
+                refuse_switchback_metric(
+                    message=f"switchback metric {metric.name!r} counts calendar occurrences, so it supports only aggregation='count'",
+                    metric=metric.name,
+                    field="aggregation",
+                    reason="unsupported_measure",
+                    route="declare aggregation: count",
+                )
+            if aggregation is not None and aggregation != "sum" and not occurrence:
                 refuse_switchback_metric(
                     message=f"switchback metric {metric.name!r} declares aggregation={aggregation!r}, which switchback aggregation does not reproduce",
                     metric=metric.name,

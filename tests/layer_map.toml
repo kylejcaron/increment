@@ -62,6 +62,7 @@ core = [
   "increment.query._relation_resolver",
   "increment.query.switchback_source",
   "increment.query._timestamps",
+  "increment.query._switchback_calendar",
   "increment.sources",
   "increment.frame",
   "increment.readouts*",
