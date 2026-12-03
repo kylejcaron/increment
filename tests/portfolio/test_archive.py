@@ -1215,6 +1215,9 @@ def test_exclude_and_add_run_refusals_leave_the_archive_unchanged(saved):
 
     archive.remove_run("east", at=LATER, note="window misconfigured")
     archive.exclude("east", reason="window misconfigured; not rerun", at=LATER)
+    removed_run = saved.runs["east"].run_id
+    rule = _replication_set(archive, inclusion_rule=None).inclusion_rule
+    assert rule is not None and f"after its run {removed_run} was removed" in rule
 
 
 @pytest.mark.integration

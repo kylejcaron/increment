@@ -279,8 +279,9 @@ where `excluded_at` is a timezone-aware datetime such as
 `datetime(2026, 2, 1, tzinfo=UTC)`. Every later replication set and evidence
 corpus leaves it out, and each set's `inclusion_rule` ends with
 `Excluded: checkout-west (canceled before launch, excluded 2026-02-01)`, after
-any rule you pass. Exclude only an experiment with no recorded run; an exclusion
-cannot be undone.
+any rule you pass. An experiment with a recorded run must have it removed first;
+if a run was ever removed, the text also names that run and when it was removed,
+because its result was already seen. An exclusion cannot be undone.
 
 To analyze a subset for a stated reason, list its experiments in
 `replication_set(..., experiments=[...])` and say why the others are left out in
@@ -350,4 +351,5 @@ If the archive refuses a request:
   experiment that never ran, `exclude` it instead.
 - A `synthesis.*` code from `records` on a run `add_run` accepted, such as a run
   with more than two arms: `remove_run` it and add a run analyzed with the
-  registered two arms, or `exclude` it after `remove_run` if it will not be rerun.
+  registered two arms, or `exclude` it after `remove_run` if it will not be rerun
+  (the set then states that its run was removed).

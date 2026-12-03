@@ -550,11 +550,12 @@ class ExperimentArchive:
         )
 
     def exclude(self, experiment_id: str, *, reason: str, at: datetime) -> None:
-        """Leave an experiment that never ran out of every replication set and corpus.
+        """Leave an experiment out of every replication set and corpus.
 
         ``reason`` and ``at`` record why and when; each set states them in its
-        ``inclusion_rule``. Exclude only an experiment without a recorded run, so
-        outcomes cannot choose the set; an exclusion cannot be undone.
+        ``inclusion_rule``. A recorded run must be removed first, and when a removed run
+        exists the set's text says so, because its result was already seen. An exclusion
+        cannot be undone.
         """
         _require_aware("ExperimentArchive.exclude", "at", at)
         _require_name("ExperimentArchive.exclude", "reason", reason)
@@ -628,10 +629,9 @@ class ExperimentArchive:
                 field="inclusion_rule",
             )
         exclusions = "; ".join(
-            f"Excluded: {experiment_id} ({exclusion.reason}, "
-            f"excluded {exclusion.at.date().isoformat()})"
-            for experiment_id, exclusion in ((eid, entry.excluded) for eid, entry in owned)
-            if exclusion is not None
+            _exclusion_text(experiment_id, entry)
+            for experiment_id, entry in owned
+            if entry.excluded is not None
         )
         if exclusions:
             stated = "" if inclusion_rule is None else f"{inclusion_rule}; "
@@ -920,6 +920,19 @@ class ExperimentArchive:
         ).encode("utf-8")
         _write_atomic(self._path, payload, mode=mode)
         self._digest = _digest(payload)
+
+
+def _exclusion_text(experiment_id: str, entry: _Entry) -> str:
+    exclusion = cast(_Exclusion, entry.excluded)
+    text = (
+        f"Excluded: {experiment_id} ({exclusion.reason}, excluded {exclusion.at.date().isoformat()}"
+    )
+    if entry.removed_runs:
+        removed = entry.removed_runs[-1]
+        text += (
+            f", after its run {removed.run_id} was removed {removed.removed_at.date().isoformat()}"
+        )
+    return text + ")"
 
 
 def _arms(program: _Program, entry: _Entry) -> tuple[str, str]:
