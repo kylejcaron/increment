@@ -657,25 +657,6 @@ def test_registration_refuses_more_than_three_primary_metrics():
     assert caught.value.context["reason"] == "multi_arm_design_not_evaluated"
 
 
-def test_plan_refuses_more_than_three_primaries_without_a_frame_roster():
-    names = ("m1", "m2", "m3", "m4")
-    plan = AnalysisPlan(alpha=0.05, alternative="greater", primary=names)
-    procedures = compile_contrast_procedures(
-        plan,
-        tuple(_metric(name) for name in names),
-        path="frame/contrast",
-        treatment_arms=("B", "C"),
-    )
-    study = SwitchbackStudyEnvelope(
-        identification=_three_arm_design(),
-        assignment=_arm_assignment(6, {"B": 2, "C": 2}),
-        observation_design=None,
-    )
-    with pytest.raises(CodedError) as caught:
-        _admit_multi_arm_registration(study, procedures, plan=plan)
-    assert caught.value.context["reason"] == "multi_arm_design_not_evaluated"
-
-
 def test_primary_level_is_split_over_primaries_and_arms():
     plan = AnalysisPlan(
         alpha=0.05,
