@@ -1461,11 +1461,12 @@ FIT_FIELDS_GAINED_AFTER_CAPTURE = _GAINED_AFTER_CAPTURE["_projections"]
 
 
 def without_gained_fit_fields(expected: Any, actual: Any) -> Any:
-    """``actual`` without the mixed CUPED fields its frozen ``expected`` value predates.
+    """``actual`` without the fields its frozen ``expected`` value predates.
 
-    Only a fit or fit-state mapping is projected, and only a field it gained after the
-    capture that the frozen mapping lacks. Every other value is left to the caller's
-    comparison. Lists and tuples pair by position.
+    Only a mapping marked by an entry of ``_GAINED_AFTER_CAPTURE`` (a CUPED fit, a fit state,
+    or a switchback contrast) is projected, and only a field it gained after the capture that
+    the frozen mapping lacks. Every other value is left to the caller's comparison. Lists and
+    tuples pair by position.
     """
     if isinstance(expected, Mapping) and isinstance(actual, Mapping):
         projected = {
