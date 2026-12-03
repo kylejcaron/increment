@@ -12,7 +12,6 @@ import narwhals as nw
 
 from increment._frame_validation import _missing_count
 from increment._switchback_refusals import (
-    SWITCHBACK_COLUMNS,
     SWITCHBACK_METRIC,
     SWITCHBACK_MISSINGNESS,
     SWITCHBACK_NUMERIC,
@@ -52,18 +51,6 @@ def _time_column(frame: nw.DataFrame[Any], timestamp: str) -> nw.DataFrame[Any]:
     although the column is zone-aware; converting those to UTC restores the
     datetime view without changing any instant.
     """
-    if timestamp not in frame.columns:
-        present = sorted(frame.columns)
-        refuse(
-            SWITCHBACK_COLUMNS,
-            message=(
-                f"columns not found in frame: {timestamp!r} (timestamp). "
-                f"Available columns: {present}"
-            ),
-            missing=[f"{timestamp!r} (timestamp)"],
-            available=present,
-            reason="missing_column",
-        )
     dtype = frame.schema[timestamp]
     if isinstance(dtype, nw.Datetime):
         return frame

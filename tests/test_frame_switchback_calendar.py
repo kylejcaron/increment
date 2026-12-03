@@ -186,14 +186,6 @@ def test_events_all_outside_the_horizon_refuse():
     assert raised.value.context["horizon_end"] == "2026-03-02T20:00:00Z"
 
 
-def test_missing_timestamp_column_refuses_with_available_columns():
-    with pytest.raises(InvalidRequestError) as raised:
-        _place_frame(pl.DataFrame({"store": ["a"], "when": [START]}))
-    assert raised.value.code == "source.frame.switchback.columns"
-    assert raised.value.context["reason"] == "missing_column"
-    assert raised.value.context["available"] == ("store", "when")
-
-
 def test_empty_event_table_places_nothing_and_is_accepted():
     native = pl.DataFrame({"at": pl.Series([], dtype=pl.Datetime("us", "UTC"))})
     rows, horizon = _place_frame(native)

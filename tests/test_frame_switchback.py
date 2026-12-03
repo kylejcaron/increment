@@ -2343,8 +2343,8 @@ def test_calendar_accepts_a_null_step():
     assert row.estimate is not None
 
 
-@pytest.mark.parametrize("dropped", ["orders", "store"])
-def test_calendar_refuses_a_missing_metric_or_unit_column_before_placement(dropped):
+@pytest.mark.parametrize("dropped", ["orders", "store", "at"])
+def test_calendar_refuses_a_missing_role_or_metric_column_before_placement(dropped):
     events, _ = _events()
     with pytest.raises(InvalidRequestError) as raised:
         _build(events.drop(dropped), timestamp="at")
