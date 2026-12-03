@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from typing import Any
 
 import numpy as np
@@ -272,12 +273,15 @@ def test_cell_table_sorts_records_and_marks_unanalysed_as_na(tmp_path):
         effect=CONVERSION_EFFECT,
         reps=50,
     )
-    records = [run_cell(analysed_cell), run_cell(unanalysed_cell)]
+    records = [
+        run_cell(replace(analysed_cell, id="b-analysed")),
+        run_cell(replace(unanalysed_cell, id="a-unanalysed")),
+    ]
     for record in records:
         (tmp_path / f"{record['cell']['id']}.json").write_text(json.dumps(record))
     rows = cell_table(tmp_path).splitlines()[2:]
     ids = [row.split("|")[1].strip() for row in rows]
-    assert ids == sorted(ids)
-    assert set(ids) == {analysed_cell.id, unanalysed_cell.id}
-    unanalysed_row = next(row for row in rows if unanalysed_cell.id in row)
-    assert "| n/a |" in unanalysed_row
+    assert ids == ["a-unanalysed", "b-analysed"]
+    unanalysed_row, analysed_row = rows
+    assert unanalysed_row.split("|")[4].strip() == "n/a"
+    assert analysed_row.split("|")[4].strip() != "n/a"
