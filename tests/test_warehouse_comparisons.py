@@ -45,6 +45,10 @@ def _comparison_rows(result, metric: str, view: str = "total"):
     return [row for row in result.comparisons if row.metric == metric and row.view == view]
 
 
+def _daily_payloads(result):
+    return [row.model_dump(mode="python") for row in result.readout(View.daily())]
+
+
 @pytest.mark.integration
 @allow_warning_codes("analysis.cuped.covariate_unused")
 def test_definitions_comparison_counts_match_builtin_overall(seeded_defs, seeded_con):
@@ -180,7 +184,7 @@ def test_warehouse_daily_view_yields_unavailable_rows(seeded_defs, seeded_con, t
         assert unwindowed_daily and all(
             row.unavailable_reason == "not_built" for row in unwindowed_daily
         )
-        assert_rows_match(baseline.readout(View.daily()), actual.readout(View.daily()))
+        assert_rows_match(_daily_payloads(baseline), _daily_payloads(actual))
 
         artifact_baseline = run(
             artifact_experiment, artifact_reader, views=artifact_experiment.views
@@ -192,9 +196,7 @@ def test_warehouse_daily_view_yields_unavailable_rows(seeded_defs, seeded_con, t
             comparisons=comparisons,
         )
         assert _comparison_rows(artifact_actual, "avg_session_duration", "daily")
-        assert_rows_match(
-            artifact_baseline.readout(View.daily()), artifact_actual.readout(View.daily())
-        )
+        assert_rows_match(_daily_payloads(artifact_baseline), _daily_payloads(artifact_actual))
 
         assert enable_query_log(seeded_con)
         try:
