@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import numpy as np
@@ -13,6 +14,7 @@ from calibration.switchback_percent_lift import (
     REASONS,
     Cell,
     LiftMoments,
+    cell_table,
     draw_cell,
     percent_lift_batch,
     percent_lift_moments,
@@ -227,6 +229,9 @@ def test_run_cell_drops_no_event_populations_and_lists_every_reason():
     record = run_cell(cell)
     assert 0 < record["dropped_no_events"] < record["admitted"]
     assert set(record["reason_shares"]) == {*REASONS, "kept"}
+    draws = draw_cell(cell, np.random.default_rng(cell.seed))
+    analysed = draws.admitted & draws.has_control_event
+    assert record["bounded_count"] == round(record["bounded_share"] * int(analysed.sum()))
 
 
 def test_run_cell_without_analysed_replicates_lists_every_reason():
@@ -243,4 +248,36 @@ def test_run_cell_without_analysed_replicates_lists_every_reason():
     record = run_cell(cell)
     assert record["dropped_no_events"] == record["admitted"]
     assert record["bounded_share"] is None
+    assert record["bounded_count"] == 0
     assert record["reason_shares"] == {**dict.fromkeys(REASONS, 0.0), "kept": 0.0}
+
+
+def test_cell_table_sorts_records_and_marks_unanalysed_as_na(tmp_path):
+    """One row per record, sorted by cell id; shares without analysed replicates render n/a."""
+    analysed_cell = _cell(
+        "independent",
+        outcome="conversion",
+        base=0.05,
+        n=4,
+        cv=1.2,
+        effect=CONVERSION_EFFECT,
+        reps=200,
+    )
+    unanalysed_cell = _cell(
+        "independent",
+        outcome="conversion",
+        base=0.0,
+        n=4,
+        cv=1.2,
+        effect=CONVERSION_EFFECT,
+        reps=50,
+    )
+    records = [run_cell(analysed_cell), run_cell(unanalysed_cell)]
+    for record in records:
+        (tmp_path / f"{record['cell']['id']}.json").write_text(json.dumps(record))
+    rows = cell_table(tmp_path).splitlines()[2:]
+    ids = [row.split("|")[1].strip() for row in rows]
+    assert ids == sorted(ids)
+    assert set(ids) == {analysed_cell.id, unanalysed_cell.id}
+    unanalysed_row = next(row for row in rows if unanalysed_cell.id in row)
+    assert "| n/a |" in unanalysed_row

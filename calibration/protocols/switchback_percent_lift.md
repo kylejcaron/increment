@@ -68,7 +68,7 @@ replicates with a published bound), `bounded_count` (number of those published b
 ## Timing
 
 Order note: the projection below was computed after the run, from that run's own `wall_seconds`
-in the records, as in `switchback_windows.md`. It is not a timing probe taken before the run.
+in the records. It is not a timing probe taken before the run.
 
 Run on the final code: 42.3 s wall for all 400 cells (41.5 s summed `wall_seconds`). The slowest
 class is conversion with `fixed_count_unit`, whose records average 0.288 s per cell, so
