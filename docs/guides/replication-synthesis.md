@@ -329,6 +329,9 @@ If the archive refuses a request:
   `duplicate_entry` first, as above.)
 - `model.field.range` from `remove_run`: `at` is earlier than when the run was
   added to the archive (its `pinned_at`). Pass the date you actually removed it.
+- `model.field.missing` from `replication_set` naming `inclusion_rule`: your
+  `experiments=` list leaves out a registered experiment. Say in `inclusion_rule`
+  why it is left out; the reason is saved with the set.
 - A `synthesis.*` code from `records` on a run `add_run` accepted, such as a run
   with more than two arms: build the set with `experiments=` leaving it out and
   say so in `inclusion_rule`, or `remove_run` it and add a run analyzed with the

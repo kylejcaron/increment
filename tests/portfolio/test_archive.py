@@ -888,6 +888,21 @@ def _replication_set(archive, **changes):
     return archive.replication_set("checkout-v1", **arguments)
 
 
+def test_leaving_out_a_registered_experiment_requires_an_inclusion_rule(tmp_path):
+    archive = ExperimentArchive.create(tmp_path / "archive.json")
+    _add_program(archive)
+    for eid in MARKETS:
+        _register(archive, eid)
+    with pytest.raises(InvalidRequestError) as excinfo:
+        _replication_set(archive, experiments=MARKETS[:3], inclusion_rule=None)
+    assert _code(excinfo) == "model.field.missing"
+    assert excinfo.value.context["field"] == "inclusion_rule"
+
+    listed = _replication_set(archive, experiments=MARKETS[:3], inclusion_rule="west canceled")
+    assert [m.experiment_id for m in listed.members] == list(MARKETS[:3])
+    assert len(_replication_set(archive, inclusion_rule=None).members) == len(MARKETS)
+
+
 @pytest.mark.integration
 def test_archive_replication_set_and_records_equal_the_hand_built_ones(saved):
     archive = _with_runs(saved)
