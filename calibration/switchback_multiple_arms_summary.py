@@ -99,8 +99,9 @@ def design_cells(records: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
 
     A design cell passes at a level when each of its six records has, for each null arm,
     a 99% lower bound at most the level. This is the rule that ``passes`` applies, with the
-    same guards: one null and one alternative record per rho and carryover, and no
-    unavailable draw. A cell that breaks a guard raises ValueError; it is never counted.
+    same guards: one null and one alternative record per rho and carryover. A cell with an
+    unavailable draw is refused: it passes at no level, and ``refused`` lists each record's
+    unavailable counts. A cell with a missing record raises ValueError.
     """
     grouped: dict[tuple[str, int, int, str, str], list[Mapping[str, Any]]] = defaultdict(list)
     for record in records:
@@ -112,12 +113,15 @@ def design_cells(records: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
             raise ValueError(
                 "a design cell needs one null and one alternative record per rho and carryover"
             )
-        if any(count for record in members for count in record["unavailable"].values()):
-            raise ValueError("a replicate had no standard error; its rate would be lowered")
+        refused = {
+            record["cell"]: record["unavailable"]
+            for record in members
+            if any(record["unavailable"].values())
+        }
         levels = {}
         for j, key in enumerate(LEVEL_KEYS):
             worst = max(_rule_lower(record, j) for record in members)
-            levels[key] = [worst <= level_for(key), round(worst, 6)]
+            levels[key] = [not refused and worst <= level_for(key), round(worst, 6)]
         cells.append(
             {
                 "schedule": schedule,
@@ -126,6 +130,7 @@ def design_cells(records: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
                 "grain": grain,
                 "alternative": alternative,
                 "levels": levels,
+                "refused": refused,
             }
         )
     return cells

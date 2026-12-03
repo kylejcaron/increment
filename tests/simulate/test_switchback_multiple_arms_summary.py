@@ -206,8 +206,9 @@ def test_design_cell_refuses_an_unavailable_draw():
     records = _raw_cell(unavailable={"B": 1, "C": 0})
     with pytest.raises(ValueError):
         passes(records, alpha="0.05")
-    with pytest.raises(ValueError):
-        design_cells([summarize_record(record) for record in records])
+    cells = design_cells([summarize_record(record) for record in records])
+    assert not any(passed for passed, _ in cells[0]["levels"].values())
+    assert set(cells[0]["refused"]) == {record["cell"] for record in records}
 
 
 def test_design_cell_needs_every_record():
