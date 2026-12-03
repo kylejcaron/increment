@@ -65,8 +65,9 @@ to paired covariance in the corpus.
 **Support window**: `ExperimentArchive.open()` reads every version from 1 to the
 current one; fields a later version adds read as unset in an earlier file.
 Another version, an unknown or duplicate key, an experiment naming a program not
-in the file, or a manifest hash that is not `sha256:` and 64 hex digits refuses
-with `portfolio.archive.unsupported_schema`. `save()` writes the current version.
+in the file, an excluded experiment with a run, or a manifest hash that is not
+`sha256:` and 64 hex digits refuses with `portfolio.archive.unsupported_schema`.
+`save()` writes the current version.
 
 The file is JSON indented by two spaces, with sorted keys and a trailing
 newline, so each experiment sits on its own lines and a merge conflict is
@@ -74,13 +75,17 @@ line-level. `programs` is keyed by program name and `experiments` by experiment
 ID. Times are UTC. An experiment's `run` is `null` or holds `analysis_spec_hash`,
 `run_id`, `manifest_hash` and `pinned_at` (when the run was recorded in the
 archive). `removed_runs` lists each removed run with its `removed_at` and `note`,
-sorted by `removed_at`, then `run_id`. `open()` accepts any key or list order;
-`save()` sorts them again.
+sorted by `removed_at`, then `run_id`. `excluded` is `null` or holds `at` and
+`reason` from `exclude`; an excluded experiment has a `null` `run`. `open()`
+accepts any key or list order; `save()` sorts them again.
 
 An experiment without a run is a missing replication with reason
 `run_not_added`, and a corpus trial with `unavailable_reason` `run_not_added`.
 When the experiment has removed runs, the replication reason's context holds
-the latest one's `removed_at` and `note`.
+the latest one's `removed_at` and `note`. An excluded experiment is in no
+replication set or corpus the archive builds; each set's `inclusion_rule` ends
+with `Excluded: <experiment ID> (<reason>, excluded <YYYY-MM-DD>)` for each,
+in experiment ID order, joined by `; `.
 
 The archive has one writer at a time. `save()` refuses with
 `portfolio.archive.changed_on_disk` when the file changed after it was opened,

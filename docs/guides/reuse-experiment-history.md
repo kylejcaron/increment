@@ -178,7 +178,12 @@ Until west's run is added, west stays in the replication set and in the corpus
 with reason `run_not_added`, and the combined estimate is withheld. `add_run`
 resolves it with the original captured run, not a fabricated zero or a new
 result fitted to the other studies. The relationship estimate refuses a corpus
-with an unavailable trial instead of silently omitting it.
+with an unavailable trial instead of silently omitting it. If west will never
+run (canceled before launch, or registered by mistake), record that once with
+`archive.exclude("west", reason="canceled before launch", at=excluded_at)`, a
+timezone-aware `excluded_at`, and save: the corpus and every later replication
+set leave west out, and each set's `inclusion_rule` names it with its reason and
+date. Only an experiment without a recorded run can be excluded.
 
 The paired summaries in `paired_dir` (`paired/` beside `archive.json` unless you
 pass another directory) hold per-arm outcome summaries and are the only copy;
@@ -202,7 +207,7 @@ fewer metrics. The observed correlation is not the corrected correlation.
 Neither establishes that one metric is a valid surrogate for another. A pooled
 effect or a prior does not estimate the impact of deploying several changes together.
 
-If `corpus` refuses:
+If `corpus` or `estimate_trial_relationship` refuses:
 
 - `portfolio.archive.missing_entry` for a paired summary: first open the
   archive with `paired_dir=` pointing at your team's access-controlled copy.
@@ -214,6 +219,9 @@ If `corpus` refuses:
 - `portfolio.corpus.run_mismatch`: as from `records`, the archive's row no
   longer names the stored run. Restore `archive.json` from version control, or
   call `remove_run` and `add_run` with the right run.
+- `portfolio.relationship.trial_ineligible` from `estimate_trial_relationship`
+  with reason `run_not_added`: add the experiment's run with `add_run`, or
+  `exclude` it if it never ran.
 
 The archive's other refusals are listed under
 [results in a store](replication-synthesis.md#results-in-a-store).

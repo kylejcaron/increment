@@ -268,13 +268,23 @@ to `register` when one experiment used other labels. Give experiments that share
 assigned units or controls the same `independence_group`. `registered_at` is the
 date you registered the experiment; the archive never takes it from the clock.
 
-`replication_set` builds one member per registered experiment, or per experiment
-listed in `experiments=`, and is the same before and after runs are added.
-`records` reads each recorded run from the store. An experiment without a run
-stays in the set as missing, with reason `run_not_added`, and the combined
-estimate is withheld until you add its run with `add_run`. For an experiment
-that will never run (canceled before launch, or registered by mistake), build
-the set with `experiments=` leaving it out, and say so in `inclusion_rule`.
+`replication_set` builds one member per registered experiment, and is the same
+before and after runs are added. `records` reads each recorded run from the
+store. An experiment without a run stays in the set as missing, with reason
+`run_not_added`, and the combined estimate is withheld until you add its run
+with `add_run`. For an experiment that will never run (canceled before launch,
+or registered by mistake), record that once and save:
+`archive.exclude("checkout-west", reason="canceled before launch", at=excluded_at)`,
+where `excluded_at` is a timezone-aware datetime such as
+`datetime(2026, 2, 1, tzinfo=UTC)`. Every later replication set and evidence
+corpus leaves it out, and each set's `inclusion_rule` ends with
+`Excluded: checkout-west (canceled before launch, excluded 2026-02-01)`, after
+any rule you pass. Exclude only an experiment with no recorded run; an exclusion
+cannot be undone.
+
+To analyze a subset for a stated reason, list its experiments in
+`replication_set(..., experiments=[...])` and say why the others are left out in
+`inclusion_rule`.
 
 The [Combining repeated experiments notebook](../examples/replication_synthesis.md)
 runs this workflow for six countries and plots each country's result next to
@@ -293,9 +303,11 @@ If the archive refuses a request:
   it. Open it again, repeat your change and save.
 - `portfolio.archive.duplicate_entry`: from `create`, the file exists; use
   `ExperimentArchive.open`. For a registered program or experiment, pass
-  `replace=True` to correct it. While the experiment has a recorded run, `replace`
-  and a second `add_run` refuse; call `remove_run` first. Adding a metric to a
-  program needs no removal.
+  `replace=True` to correct it. While the experiment has a recorded run, `replace`,
+  a second `add_run` and `exclude` refuse; call `remove_run` first, which records
+  when and why. Adding a metric to a program needs no removal. An excluded
+  experiment takes no run and cannot be excluded again; from `replication_set`,
+  leave it out of `experiments=`, since the set records the exclusion itself.
 - `portfolio.archive.missing_entry`: from `open`, the file does not exist; start
   it with `ExperimentArchive.create`. From `save`, the file's directory does not
   exist; create it and save again. Otherwise register the program or experiment, or
@@ -311,15 +323,16 @@ If the archive refuses a request:
   `remove_run` and `add_run` with the right run.
 - `portfolio.joint.replay_mismatch` from `add_run`: the paired capture belongs to
   another run; pass this run's capture.
-- `portfolio.archive.replication_set_mismatch`: the set was edited or built
-  elsewhere; build it again with `replication_set`.
+- `portfolio.archive.replication_set_mismatch`: the set was edited, built
+  elsewhere, or built before one of its experiments was excluded; build it again
+  with `replication_set`.
 - `portfolio.archive.unsupported_schema`: a file from a newer version needs a
   newer Increment; restore a damaged file from version control.
 - `store.run.not_found` from `add_run`: the run may not have been saved. Rerun
   with `results_store=store` (or `paired.save(store)`) and add that run. From
   `records`, either the store is another one (open the right store) or the run
   was deleted: `remove_run` it, so the experiment becomes `run_not_added`, then
-  add a rerun, or leave it out with `experiments=` and say so in `inclusion_rule`.
+  add a rerun, or `exclude` it if it will not be rerun.
 - `synthesis.target_mismatch` from `add_program` or `register`: the treatment
   and control name the same arm, either in the program or, after a program
   change, for the registered experiment the refusal names (its own `control=` or
@@ -329,10 +342,12 @@ If the archive refuses a request:
   `duplicate_entry` first, as above.)
 - `model.field.range` from `remove_run`: `at` is earlier than when the run was
   added to the archive (its `pinned_at`). Pass the date you actually removed it.
+- `model.field.type` or `model.field.length` from `exclude`: pass `at` as a
+  timezone-aware datetime and a non-empty `reason`.
 - `model.field.missing` from `replication_set` naming `inclusion_rule`: your
-  `experiments=` list leaves out a registered experiment. Say in `inclusion_rule`
-  why it is left out; the reason is saved with the set.
+  `experiments=` list leaves out a registered experiment that is not excluded. Say
+  in `inclusion_rule` why it is left out; the reason is saved with the set. For an
+  experiment that never ran, `exclude` it instead.
 - A `synthesis.*` code from `records` on a run `add_run` accepted, such as a run
-  with more than two arms: build the set with `experiments=` leaving it out and
-  say so in `inclusion_rule`, or `remove_run` it and add a run analyzed with the
-  registered two arms.
+  with more than two arms: `remove_run` it and add a run analyzed with the
+  registered two arms, or `exclude` it after `remove_run` if it will not be rerun.
