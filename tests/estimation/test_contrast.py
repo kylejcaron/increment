@@ -24,6 +24,7 @@ from increment.estimation.decision_types import DecisionFailure
 from increment.estimation.results import contrast_p_value, contrast_stat_sig
 from increment.estimation.switchback_windows import (
     series_moments,
+    window_control_moments,
     window_difference,
     window_forecast_adjusted,
     window_ratio,
@@ -824,10 +825,13 @@ def test_window_percent_lift_two_stores():
 
 
 def test_shared_window_series_percent_lift():
-    # roster mean: control windows (7, 6.5, 7, 6.5), mean 27/4, var_c = 1/48; a = 9/4 -> 1/3
+    # roster mean: control windows (7, 6.5, 7, 6.5), mean 27/4, var_c = 1/48, cov = -1/48;
+    # a = 9/4 -> 1/3
     stats = _make_window_stats(
         ROSTER6, independence_grain="shared_block", n_units=2, n_blocks=6, n_cycles=12
     )
+    mean_c, _, var_c, cov_ac = window_control_moments(stats.series)
+    assert (mean_c, var_c, cov_ac) == (Fraction(27, 4), Fraction(1, 48), Fraction(-1, 48))
     row = estimate_contrast(stats, _window_procedure()).results[0]
     assert row.lift is not None
     assert row.lift.value == pytest.approx(1 / 3, rel=1e-15)
@@ -847,6 +851,8 @@ def test_window_control_without_spread_keeps_point_only():
 
 
 def test_zero_spread_window_percent_point_passes_zero_standard_error():
+    # treated windows (5, 5), control (3, 3): point 5-3 = 2, level 3, theta = 2/3
+    # s1^2 = s0^2 = 0, so var_a = 0
     row = estimate_contrast(
         _make_window_stats(((True, True, False, False), (5, 5, 3, 3))), _window_procedure()
     ).results[0]
@@ -860,6 +866,7 @@ def test_zero_spread_window_percent_point_passes_zero_standard_error():
 
 def test_window_overflowing_spread_keeps_a_row_with_a_reason():
     # float-limit outcomes: the window spread overflows, so the additive fit is numeric_range
+    # ybar1 = 0 and ybar0 = 5e306 (the level), so point = -ybar0 = -level -> -1.0
     stats = _make_window_stats(((True, True, False, False), (1.7e308, -1.7e308, 1.7e308, -1.6e308)))
     row = estimate_contrast(stats, _window_procedure()).results[0]
     assert row.lift is not None
