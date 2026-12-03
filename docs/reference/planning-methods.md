@@ -50,7 +50,10 @@ From that population's control arm: per-unit mean/var (or a ratio's
 linearized moments); `cuped_rho` when this metric declares CUPED, as the
 control arm's variance reduction under the runtime's own CUPED fit;
 `compliance` from the source's design-level uptake when the design is
-`Encouragement`; and `cluster_icc`/`cluster_size_cv` from contributing
+`Encouragement`, which needs one scalar first stage: every treatment arm's
+uptake contrast against control must agree exactly, or the pilot refuses with
+`analysis.planning_baseline.ambiguous_compliance`; and `cluster_icc`/
+`cluster_size_cv` from contributing
 clusters when a `cluster` is declared, with ICC on the analyzed score
 (for a ratio, `y - R*y_den`). Recruitment metadata stays on the assigned
 population: `avg_cluster_size` is assigned control units per randomized
@@ -326,7 +329,7 @@ Reduces planning variance by `(1 - cuped_rho**2)` only when the effective decisi
 
 ### `compliance`
 
-Rescales a diluted encouragement effect.
+Rescales a diluted encouragement effect. A pilot with several treatment arms gives one scalar compliance only when every treatment arm shows the same uptake contrast against control. If they differ, the pilot refuses with `analysis.planning_baseline.ambiguous_compliance`, reports the candidate contrasts, and does not choose one arm. To plan, restrict the source to control and the one treatment arm the plan targets.
 
 ### `trigger_rate`
 
