@@ -646,8 +646,9 @@ with default fixed-query power and `mc_error=mc_error_per_n`.
 ### Relative minimum detectable effect
 
 A replicate baseline with `mean_control` (μ_C) and `sd_control` (σ_C) gives two relative
-figures on `SwitchbackPowerResult`. A replicate-level pilot fills both. A window baseline has no
-`mean_control`, and a baseline built by hand may omit them; both figures then stay unset.
+figures on `SwitchbackPowerResult`. A replicate-level pilot fills both. A window baseline gives
+the same two figures on `SwitchbackWindowPowerResult`: a pilot on a non-ratio metric fills
+`mean_control`, and a ratio pilot or a baseline built by hand leaves both unset.
 
 - `mde_relative = mde_abs / mean_control`: the minimum detectable total effect over the control
   level, not measured from the null, as a fraction of that level (0.12 is 12%). It is null with
@@ -672,7 +673,8 @@ It holds the window standard deviations by arm and `windows_per_unit`, which is
 required at unit grain and absent for a shared schedule. `sd_treated` defaults to
 `sd_control`. Recorded untreated history (`SwitchbackWindowBaseline.from_control_windows`)
 and a pilot (`planning_baseline`) both give 80% upper bounds on the pooled spread,
-not point estimates.
+not point estimates. A pilot on a non-ratio metric also records `mean_control`, the window-weighted
+control mean the runtime divides by; a ratio pilot records none.
 
 Units with fewer than two windows in an arm are dropped, so the number of kept units
 is random. With per-unit admission probability `A` and `N` units, the planner
