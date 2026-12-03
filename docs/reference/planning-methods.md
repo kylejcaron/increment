@@ -897,7 +897,7 @@ no cycle count. The metric must match the decision procedure. The
 procedure has no group label fields; the producer must preserve the
 control-to-treatment orientation.
 
-The numerical fields are `delta_ref`, `sd_a`, `sd_g`, and `rho`. They
+The variance-model fields are `delta_ref`, `sd_a`, `sd_g`, and `rho`. They
 encode centered `VarA = sd_a²`, `VarG = sd_g²`, `CovAG = rho*sd_a*sd_g`
 at the independent grain. `A` is the reference-effect contribution and
 `G` its slope under a constant additive retained-window shift, with
