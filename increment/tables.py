@@ -474,6 +474,7 @@ def contrast_results_to_readout(
                 treatment_probability=result.treatment_probability,
                 treated_windows=result.treated_windows,
                 control_windows=result.control_windows,
+                excluded_units=result.excluded_units,
             )
         if result.forecast_column is not None:
             rows[-1]["forecast_column"] = result.forecast_column

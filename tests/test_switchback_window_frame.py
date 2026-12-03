@@ -28,6 +28,7 @@ from increment.semantics.assignment import (
 from increment.semantics.design import Randomized
 from increment.semantics.models import InferenceSpec, MultiplicitySpec, Winsorization
 from increment.semantics.unit_cycle import UnitCycleTApproximation
+from increment.tables import contrast_results_to_readout
 from increment.workflows import planning_baseline
 from tests.analysis_factory import view_readout
 from tests.parity_harness.matrix import WINDOW_LAW_SWITCHBACK_INTERACTIONS
@@ -459,6 +460,12 @@ def test_window_table_reports_law_columns_and_the_decision_p_value():
     )
     decision = _run_window_frame({"a": A6, "b": B6})["orders"]
     assert table_row["p_value"] == contrast_p_value(decision)
+
+
+def test_window_readout_row_reports_units_left_out_of_the_estimate():
+    row = _run_window_frame({"a": A6, "b": B_ONE}, independence_unit="unit_cycle")["orders"]
+    (readout_row,) = contrast_results_to_readout([row])
+    assert readout_row["excluded_units"] == 1
 
 
 def test_window_law_declares_one_period_per_cycle():
