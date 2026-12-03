@@ -91,8 +91,8 @@ class Cell:
 class Draws:
     """Per-replicate arm moments, admission, control-event flags and realized target.
 
-    ``admitted`` is the assignment-law admission alone. ``has_control_event`` is False for
-    populations whose control arm recorded no events; their target is undefined (NaN).
+    ``admitted`` is the assignment-law admission alone. ``has_control_event`` is False when
+    the population has no control-outcome event; its target is undefined (NaN).
     ``ct_cycles`` counts CT positions for paired laws and is None for fixed-count laws.
     """
 
@@ -470,7 +470,7 @@ def run_cell(cell: Cell) -> dict:
     dropped = admitted & ~draws.has_control_event
     n_analysed = int(analysed.sum())
     record: dict = {
-        **asdict(cell),
+        "cell": asdict(cell),
         "admitted": float(admitted.mean()),
         "dropped_no_events": float(dropped.mean()),
         "wall_seconds": None,
@@ -479,6 +479,7 @@ def run_cell(cell: Cell) -> dict:
     if n_analysed == 0:
         record.update(
             bounded_share=None,
+            bounded_count=0,
             unbounded_set_share=None,
             coverage_additive=None,
             coverage_relative=None,
@@ -527,6 +528,7 @@ def run_cell(cell: Cell) -> dict:
     )
     record.update(
         bounded_share=bounded_share,
+        bounded_count=int(published.sum()),
         unbounded_set_share=float(unbounded.mean()),
         coverage_additive=float(inside_additive.mean()) if additive_ok.any() else None,
         coverage_relative=coverage_relative,
@@ -541,11 +543,50 @@ def run_cell(cell: Cell) -> dict:
     return record
 
 
+def _share_text(value: float | None) -> str:
+    return "n/a" if value is None else f"{value:.4f}"
+
+
+def cell_table(directory: Path) -> str:
+    """Markdown table, one row per cell record in ``directory``, sorted by cell id."""
+    records = [json.loads(path.read_text()) for path in directory.glob("*.json")]
+    reasons = (*REASONS, "kept")
+    header = [
+        "cell",
+        "judged",
+        "passes",
+        "coverage_relative",
+        "coverage_additive",
+        "bounded_share",
+        "unbounded_set_share",
+        "dropped_no_events",
+        *reasons,
+    ]
+    lines = ["| " + " | ".join(header) + " |", "|" + "---|" * len(header)]
+    for record in sorted(records, key=lambda item: item["cell"]["id"]):
+        values = [
+            record["cell"]["id"],
+            "yes" if record["judged"] else "no",
+            "yes" if record["passes"] else "no",
+            _share_text(record["coverage_relative"]),
+            _share_text(record["coverage_additive"]),
+            _share_text(record["bounded_share"]),
+            _share_text(record["unbounded_set_share"]),
+            _share_text(record["dropped_no_events"]),
+            *(_share_text(record["reason_shares"][reason]) for reason in reasons),
+        ]
+        lines.append("| " + " | ".join(values) + " |")
+    return "\n".join(lines)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--out", type=Path, help="directory for one JSON record per cell")
     parser.add_argument("--cells", help="comma-separated cell ids to run; default all")
     parser.add_argument("--time-one", action="store_true", help="time the first cell and exit")
+    parser.add_argument(
+        "--table", action="store_true", help="print the per-cell markdown table from --out"
+    )
     args = parser.parse_args(argv)
 
     grid = cells()
@@ -555,6 +596,12 @@ def main(argv: list[str] | None = None) -> int:
         run_cell(cell)
         seconds = time.perf_counter() - start
         print(json.dumps({"cell": cell.id, "seconds": seconds, "cells": len(grid)}))
+        return 0
+
+    if args.table:
+        if args.out is None:
+            parser.error("--table needs --out")
+        print(cell_table(args.out))
         return 0
 
     if args.out is None:

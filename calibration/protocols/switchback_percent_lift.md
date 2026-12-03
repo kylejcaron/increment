@@ -56,32 +56,44 @@ untreated in the replicate.
 
 ## Record fields
 
-Each cell writes one JSON record (`<cell.id>.json`): cell parameters, `admitted` (assignment-law share
-of all replicates), `dropped_no_events` (share of all replicates that are admitted but have no control-arm event), `bounded_share`
-(share of admitted, non-dropped replicates with a published bound), `unbounded_set_share`,
-`coverage_relative`, `coverage_relative_all`, `coverage_additive`, `median_width`, `disagreement`,
-`reason_shares` (every reason plus `kept`, over analysed replicates), `eligible`, `judged`, `passes`,
-`wall_seconds`, `seed`, `reps`.
+Each cell writes one JSON record (`<cell.id>.json`). Cell parameters are under the `cell` key
+(`id`, `law`, `outcome`, `n`, `cv`, `effect`, `base`, `theta`, `reps`, `seed`). Top-level keys:
+`admitted` (assignment-law share of all replicates), `dropped_no_events` (share of all replicates
+that are admitted but have no control-arm event), `bounded_share` (share of admitted, non-dropped
+replicates with a published bound), `bounded_count` (number of those published bounds),
+`unbounded_set_share`, `coverage_relative`, `coverage_relative_all`, `coverage_additive`,
+`median_width`, `disagreement`, `reason_shares` (every reason plus `kept`, over analysed replicates),
+`eligible`, `judged`, `passes`, `wall_seconds`.
 
 ## Timing
 
-Measured on this machine for the full run on the final code: 41.2 s wall for all 400 cells
-(40.3 s summed over cell times). Projected total from the slowest cell class: conversion with
-`fixed_count_unit` averages 0.284 s per cell, so 400 × 0.284 s ≈ 114 s (an upper bound; the
-measured total is 41.2 s). `--time-one` times a single cell and is not the projection basis.
+Order note: the projection below was computed after the run, from that run's own `wall_seconds`
+in the records, as in `switchback_windows.md`. It is not a timing probe taken before the run.
+
+Run on the final code: 42.3 s wall for all 400 cells (41.5 s summed `wall_seconds`). The slowest
+class is conversion with `fixed_count_unit`, whose records average 0.288 s per cell, so
+400 × 0.288 s ≈ 115 s. This is an upper bound; the measured total is 42.3 s. The largest single
+cell took 0.711 s. `--time-one` is not the projection basis.
 
 ## Running
 
 Run on the final code:
-`uv run --no-sync python -m calibration.switchback_percent_lift --out calibration/results/switchback_percent_lift`.
+
+```
+uv run python -m calibration.switchback_percent_lift --out /tmp/switchback_percent_lift_results
+```
+
 Results go to a new directory passed with `--out`; files are created exclusively and never overwritten.
-The results directory is not tracked in git and is referenced by this path.
+The per-cell table is printed from the records by
+`uv run python -m calibration.switchback_percent_lift --out /tmp/switchback_percent_lift_results --table`.
+The results are outside the repository and are not committed.
 
 ## Results
 
-Verdict: ACCEPTED. 256 judged cells, all 256 pass. Minimum relative coverage among judged cells is
-0.946 (target 0.93). Additive and relative tests disagree on 0 replicates across all cells. No judged
-cell failed, so the escalation rule did not trigger.
+Verdict: ACCEPTED. 256 judged cells, all 256 pass. The weakest judged cell is
+`independent-conversion-n4-b0.3-cv0.6-t0.2`: relative coverage 0.9458 over 2,231 published bounds
+(2,110 inside; Monte Carlo SE 0.0048, so 3.3 SE above the 0.93 target). Additive and relative tests
+disagree on 0 replicates across all cells. No judged cell failed, so the escalation rule did not trigger.
 
 Per law and outcome (coverage over judged cells only; bounded and unbounded-set shares are medians over all cells in the group; zero_variance and dropped_no_events are maxima):
 
@@ -100,5 +112,5 @@ Per law and outcome (coverage over judged cells only; bounded and unbounded-set 
 
 Additive coverage over all cells: minimum 0.935, median 0.963. The 144 unjudged cells are all
 ineligible (order probability 0.8 or conversion base 0.05); no eligible cell fell below the 5% bounded floor.
-Per-cell unbounded-set and zero-variance shares are in the records; the table gives their medians and maxima as labelled.
-Full records: `calibration/results/switchback_percent_lift/` (400 JSON files).
+Per-cell shares for all 400 cells, including unbounded-set and zero-variance shares, are in `calibration/protocols/switchback_percent_lift_table.md`, generated from the records by `--table`.
+Full records: `/tmp/switchback_percent_lift_results/` (400 JSON files, outside the repository).
