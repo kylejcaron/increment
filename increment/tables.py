@@ -654,11 +654,13 @@ def _identity_keys(frame: Any, *, headline: Sequence[_TrendIdentity] = ()) -> li
     if "dimension" in frame.columns:
         dimensions = values("dimension")
     else:
-        dimensions = [headline_by_segment("dimension").get(segment) for segment in segments]
+        by_segment = headline_by_segment("dimension")
+        dimensions = [by_segment.get(segment) for segment in segments]
     if "source" in frame.columns:
         sources = values("source")
     else:
-        sources = [headline_by_segment("source").get(segment) for segment in segments]
+        by_segment = headline_by_segment("source")
+        sources = [by_segment.get(segment) for segment in segments]
     return [
         _TrendIdentity(*row)
         for row in zip(
