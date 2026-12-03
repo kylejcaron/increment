@@ -10,6 +10,7 @@ import pytest
 from increment.errors import CodedError, IncrementWarning
 from tests._switchback_lift_agreement import assert_lift_agrees
 from tests.parity_harness.matrix import SWITCHBACK_PERCENT_LIFT
+from tests.test_switchback_window_frame import A6, B6, S6
 
 pytestmark = pytest.mark.integration
 
@@ -22,6 +23,8 @@ _SHAPE: dict[str, tuple[tuple[str, ...], int, int]] = {
     "shared": (("a", "b", "c"), 4, 2),
     "fixed_count_unit": (("a", "b", "c"), 2, 3),
     "fixed_count_shared": (("a", "b", "c"), 3, 3),
+    "window_unit_cycle": (("a", "b"), 6, 1),
+    "window_shared_block": (("a", "b"), 6, 1),
 }
 _SHARED_TREATED = (1, 0, 0, 1)
 _DECLARED_SEQUENCE: dict[str, dict[str, object]] = {
@@ -35,6 +38,16 @@ _DECLARED_SEQUENCE: dict[str, dict[str, object]] = {
     "fixed_count_shared": {
         "scheme": "fixed_count",
         "treated_periods": 1,
+        "independence_unit": "shared_block",
+    },
+    "window_unit_cycle": {
+        "scheme": "bernoulli_window",
+        "probability_treated": 0.5,
+        "independence_unit": "unit_cycle",
+    },
+    "window_shared_block": {
+        "scheme": "bernoulli_window",
+        "probability_treated": 0.5,
         "independence_unit": "shared_block",
     },
 }
@@ -112,6 +125,31 @@ def _no_control_events_rows() -> list[dict[str, Any]]:
         {**row, "purchase": 0 if row["arm"] == "control" else row["purchase"]}
         for row in _rows("shared", "conversion")
     ]
+
+
+def _window_rows(independence: str, metric_type: str) -> list[dict[str, Any]]:
+    """Two stores over six one-window cycles from the window-law fixtures.
+
+    unit_cycle uses A6 and B6 (distinct orders). shared_block uses A6 and S6, which share one
+    order, so the roster mean is the window series. Conversion marks a window when its outcome
+    mod 4 is 0 or 1, which keeps both arms mixed.
+    """
+    series = {"a": A6, "b": B6} if independence == "unit_cycle" else {"a": A6, "b": S6}
+    rows: list[dict[str, Any]] = []
+    for unit, (arms, outcomes) in series.items():
+        for cycle, (treated, y) in enumerate(zip(arms, outcomes, strict=True)):
+            rows.append(
+                {
+                    "store": unit,
+                    "cycle": cycle,
+                    "period": 0,
+                    "step": 0,
+                    "arm": "treatment" if treated else "control",
+                    "purchase": y if metric_type == "mean" else int(y % 4 < 2),
+                    "session": 1,
+                }
+            )
+    return rows
 
 
 def _create_tables(con: Any, rows: list[dict[str, Any]]) -> None:
@@ -282,6 +320,7 @@ def _frame_result(
 
     from increment import MetricSpec, from_switchback_frame
     from increment.semantics.assignment import (
+        BernoulliWindowOrder,
         FixedCountOrder,
         IndependentBernoulliOrder,
         SharedScheduleOrder,
@@ -296,6 +335,12 @@ def _frame_result(
         "shared": SharedScheduleOrder(probability_ct=0.5),
         "fixed_count_unit": FixedCountOrder(treated_periods=1, independence_unit="unit_cycle"),
         "fixed_count_shared": FixedCountOrder(treated_periods=1, independence_unit="shared_block"),
+        "window_unit_cycle": BernoulliWindowOrder(
+            probability_treated=0.5, independence_unit="unit_cycle"
+        ),
+        "window_shared_block": BernoulliWindowOrder(
+            probability_treated=0.5, independence_unit="shared_block"
+        ),
     }[law]
     allocation = (
         {"control": 2 / 3, "treatment": 1 / 3}
@@ -424,6 +469,42 @@ def test_conversion_without_control_events_has_zero_denominator_on_both_routes(t
         assert result.mean_control == 0.0
         assert result.relative_unavailable_reason == "zero_denominator"
     assert warehouse.estimate == frame.estimate
+
+
+# Six-window fixtures leave the thin-arm and interval warnings on; their codes are asserted elsewhere.
+@pytest.mark.filterwarnings(
+    r"ignore:switchback.+ arm has \d+ windows:increment.errors.IncrementWarning"
+)
+@pytest.mark.filterwarnings("ignore:switchback.+estimate covers:increment.errors.IncrementWarning")
+@pytest.mark.parametrize("independence", ["unit_cycle", "shared_block"])
+@pytest.mark.parametrize("metric_type", _METRIC_TYPES)
+def test_window_percent_lift_matches_across_routes(tmp_path, independence, metric_type):
+    warehouse, frame = _both_routes(
+        tmp_path,
+        law=f"window_{independence}",
+        metric_type=metric_type,
+        rows=_window_rows(independence, metric_type),
+    )
+    for result in (warehouse, frame):
+        assert result.relative_unavailable_reason is None
+        assert result.lift is not None
+    # Six windows of binary conversion can give a disconnected or unbounded relative set,
+    # so bounds are required only for the mean fixtures; parity covers every case.
+    if metric_type == "mean":
+        for result in (warehouse, frame):
+            assert result.lift.lb is not None and result.lift.ub is not None
+    assert warehouse.mean_control == frame.mean_control
+    assert warehouse.relative_confidence_set.geometry == frame.relative_confidence_set.geometry
+    assert_lift_agrees(warehouse, frame)
+    if (independence, metric_type) == ("unit_cycle", "mean"):
+        # Task 11 hand values from A6 and B6: mu_C = 13/2, theta = 5/13.
+        assert warehouse.mean_control == pytest.approx(13 / 2, rel=1e-15)
+        assert warehouse.lift.value == pytest.approx(5 / 13, rel=1e-15)
+    if (independence, metric_type) == ("shared_block", "mean"):
+        # Roster mean of A6 and S6: control windows (7, 6.5, 7, 6.5), so mu_C = 27/4.
+        # Treated roster means (7.5, 10.5) give delta = 9/4 and theta = 1/3.
+        assert warehouse.mean_control == pytest.approx(27 / 4, rel=1e-15)
+        assert warehouse.lift.value == pytest.approx(1 / 3, rel=1e-15)
 
 
 def _load_with_margin(tmp_path: Any, route: str, margin: float) -> CodedError:
