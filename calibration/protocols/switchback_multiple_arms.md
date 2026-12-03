@@ -1,6 +1,6 @@
 # Three-arm switchback evaluation: familywise error, partial-null error and power
 
-Milestone 1 of the multiple-arms design (spec `2026-11-30-switchback-multiple-arms-design.md`, under the repository's design notes) for [#522](https://github.com/kylejcaron/increment/issues/522). It is a calibration study with no public API, run by `calibration/switchback_multiple_arms.py`. Sections below marked executed were written after the run from its records; everything above them was fixed before execution.
+Sections below marked executed were written after the run from its records. Everything above them was fixed before execution, except one amendment made by commit `05f05e43` 26 minutes into the run. Reproduction records what it changed, and why no verdict depends on it.
 
 ## Question
 
@@ -60,7 +60,7 @@ A design cell passes at a level when, across all six of its records at that leve
 - **Null records:** the 99% Clopper–Pearson lower bound of each comparison's type-I rate is at most the level. Both comparisons are judged.
 - **Alternative records:** the 99% lower bound of the null arm's partial-null rate is at most the level.
 
-The Clopper–Pearson interval is two-sided at 99% (tail 0.005 each side). The verdict reads "no excess detected at the stated resolution", never "at or below the level". Each level's detectable inflation q* is reported beside the verdict: the smallest true rejection rate the rule fails with probability at least 1/2. q* is frozen here: the 20,000-draw column is pinned by `test_detection_resolution_matches_the_protocol_table`, and the 5,000-draw column is `detectable_inflation(level, reps=5000)`.
+The Clopper–Pearson interval is two-sided at 99% (tail 0.005 each side). The verdict reads "no excess detected at the stated resolution", never "at or below the level". Each level's detectable inflation q* is reported beside the verdict: the smallest true rejection rate the rule fails with probability at least 1/2. q* is frozen here: both columns are pinned by `test_detection_resolution_matches_the_protocol_table`, at 20,000 draws (null) and 5,000 draws (partial null).
 
 | Level key | Level | q* (20,000 draws, null) | q* (5,000 draws, partial null) |
 |---|---:|---:|---:|
@@ -85,7 +85,7 @@ The Clopper–Pearson interval is two-sided at 99% (tail 0.005 each side). The v
 
 ## Reproduction
 
-- **Code:** campaign code at commit `8afcfbe8` on branch `switchback-multiple-arms-eval`. The commit that adds this protocol's frozen sections changes no code.
+- **Code:** campaign code at commit `8afcfbe8` on branch `switchback-multiple-arms-eval`. The run started at `7a404ee4` (19:59). Commit `05f05e43` (20:25) amended this protocol's frozen sections during the run: it added the q* table, renamed "replicate" to "Monte Carlo draw", added the clause that `passes` refuses a design cell with an unavailable draw, and clarified the seed and chunk wording. It changed no code. Commit `df309d7f` added the Executed results and admission material, written after the run, and changed no code. No record had an unavailable draw and no cell was refused, so the amendment changed no verdict.
 - **Command** (from the worktree root; drop `agent-slots -j 6 --` where it is not installed):
 
   ```bash
@@ -96,6 +96,7 @@ The Clopper–Pearson interval is two-sided at 99% (tail 0.005 each side). The v
 - **Seeds.** For a cell id (the string `kind/schedule/U<units>/C<cycles>/<grain>/<alternative>/rho<ρ>/carry<c>`), seed = the first eight bytes of its SHA-256 digest, read as a big-endian unsigned integer, passed to `numpy.random.default_rng`. Example: `null/K6_A2_B2_C2/U40/C56/unit_cycle/two-sided/rho0.0/carry0.0`. ρ and c are written as Python float repr (`0.0`, `0.5`), never `0` or `0.50`.
 - **Chunks.** Monte Carlo draws run in chunks of `max(1, floor(2,000,000 / (units × cycles × K)))`. Each chunk draws the schedule, then the period innovations, then the unit levels, all from one generator, so the chunk size is part of the derivation. It is recorded per record as `chunk`.
 - **Level rounding.** Level keys are computed with `increment.compatibility._conservative_divide`.
+- **Summary and admission table.** Generated from the raw records by `uv run python -m calibration.switchback_multiple_arms_summary --records <out>/records.jsonl --summary calibration/protocols/switchback_multiple_arms.summary.json --admission calibration/protocols/switchback_multiple_arms.admission.md`. `tests/simulate/test_switchback_multiple_arms_summary.py` recomputes the verdicts, error table and admission counts from the committed summary.
 
 ## Executed results
 
@@ -103,7 +104,7 @@ Run: `agent-slots -j 6 -- uv run python -m calibration.switchback_multiple_arms 
 
 Records: 1,080 (grid 972, anchor 108; null 360, alternative 720). Refused design cells: 0. Unavailable draws: 0 in every record.
 
-Design cells: 180 (162 grid, 18 anchor), six records each. `calibration/protocols/switchback_multiple_arms.summary.json` (377,595 bytes) lists every record's identifiers, seed, chunk, draws, bias and wall time, and every design cell's verdict per level with its largest rule-statistic lower bound. The per-record, per-level counts are not committed: the full `records.jsonl` is 5.3 MB, over the 500 KB limit for added files. The command above regenerates it.
+Design cells: 180 (162 grid, 18 anchor), six records each. `calibration/protocols/switchback_multiple_arms.summary.json` (495,908 bytes) lists every record's identifiers, seed, chunk, draws, bias and wall time, and its integer rejection counts per level key (`counts`: k for comparison B, k for C, and the familywise count). It also lists every design cell's verdict per level with its largest rule-statistic lower bound. Every rate and verdict in this section is recomputed from those counts by `calibration/switchback_multiple_arms_summary.py` and checked by `tests/simulate/test_switchback_multiple_arms_summary.py`. The raw `records.jsonl` (5.3 MB) is over the 500 KB limit for added files and is not committed; the command above regenerates it.
 
 Grid pass counts (cells passing of 9 unit-by-cycle cells per schedule, grain and alternative):
 
@@ -153,30 +154,32 @@ Anchor verdicts (60 units, 112 cycles; pass or fail per design cell):
 
 Error by level (grid: 162 design cells; anchor: 18 design cells; each design cell six records). Null rates use 20,000 draws; partial-null rates use 5,000 draws:
 
-| Level key | Level | Null grid max familywise | Null grid max type-I | Null grid max type-I CI99 lower | Partial-null grid max | Partial-null grid max CI99 lower | Null anchor max type-I | Partial-null anchor max | Grid cells passing | Anchor cells passing |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 0.01 | 0.01 | 0.0218 | 0.0122 | 0.0103 | 0.0218 | 0.0168 | 0.0117 | 0.0144 | 155/162 | 17/18 |
-| 0.01/2 | 0.005 | 0.0117 | 0.0065 | 0.0051 | 0.0142 | 0.0103 | 0.0065 | 0.0076 | 155/162 | 17/18 |
-| 0.01/4 | 0.0025 | 0.0062 | 0.0037 | 0.0026 | 0.0092 | 0.0061 | 0.0032 | 0.0044 | 152/162 | 18/18 |
-| 0.01/6 | 0.0016667 | 0.0046 | 0.0026 | 0.0018 | 0.0076 | 0.0048 | 0.0023 | 0.0034 | 157/162 | 18/18 |
-| 0.05 | 0.05 | 0.0996 | 0.0545 | 0.0504 | 0.0644 | 0.0558 | 0.0530 | 0.0572 | 154/162 | 18/18 |
-| 0.05/2 | 0.025 | 0.0511 | 0.0281 | 0.0252 | 0.0388 | 0.0321 | 0.0281 | 0.0294 | 153/162 | 17/18 |
-| 0.05/4 | 0.0125 | 0.0267 | 0.0147 | 0.0126 | 0.0238 | 0.0186 | 0.0145 | 0.0168 | 157/162 | 18/18 |
-| 0.05/6 | 0.0083333 | 0.0187 | 0.0103 | 0.0086 | 0.0184 | 0.0139 | 0.0103 | 0.0128 | 156/162 | 16/18 |
-| 0.10 | 0.1 | 0.1910 | 0.1069 | 0.1013 | 0.1186 | 0.1071 | 0.1051 | 0.1118 | 152/162 | 17/18 |
-| 0.10/2 | 0.05 | 0.0996 | 0.0545 | 0.0504 | 0.0644 | 0.0558 | 0.0530 | 0.0572 | 154/162 | 18/18 |
-| 0.10/4 | 0.025 | 0.0511 | 0.0281 | 0.0252 | 0.0388 | 0.0321 | 0.0281 | 0.0294 | 153/162 | 17/18 |
-| 0.10/6 | 0.0166667 | 0.0355 | 0.0191 | 0.0166 | 0.0278 | 0.0222 | 0.0194 | 0.0206 | 157/162 | 17/18 |
+| Level key | Level | Null grid max familywise | Null grid max type-I | Null grid max type-I CI99 lower | Partial-null grid max | Partial-null grid max CI99 lower | Null anchor max familywise | Null anchor max type-I | Partial-null anchor max | Grid cells passing | Anchor cells passing |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 0.01 | 0.01 | 0.0218 | 0.0122 | 0.0103 | 0.0218 | 0.0168 | 0.0211 | 0.0117 | 0.0144 | 155/162 | 17/18 |
+| 0.01/2 | 0.005 | 0.0117 | 0.0065 | 0.0051 | 0.0142 | 0.0103 | 0.0115 | 0.0065 | 0.0076 | 155/162 | 17/18 |
+| 0.01/4 | 0.0025 | 0.0062 | 0.0037 | 0.0026 | 0.0092 | 0.0061 | 0.0062 | 0.0032 | 0.0044 | 152/162 | 18/18 |
+| 0.01/6 | 0.0016667 | 0.0046 | 0.0026 | 0.0018 | 0.0076 | 0.0048 | 0.0042 | 0.0023 | 0.0034 | 157/162 | 18/18 |
+| 0.05 | 0.05 | 0.0996 | 0.0545 | 0.0504 | 0.0644 | 0.0558 | 0.0979 | 0.0530 | 0.0572 | 154/162 | 18/18 |
+| 0.05/2 | 0.025 | 0.0511 | 0.0281 | 0.0252 | 0.0388 | 0.0321 | 0.0509 | 0.0281 | 0.0294 | 153/162 | 17/18 |
+| 0.05/4 | 0.0125 | 0.0267 | 0.0147 | 0.0126 | 0.0238 | 0.0186 | 0.0262 | 0.0145 | 0.0168 | 157/162 | 18/18 |
+| 0.05/6 | 0.0083333 | 0.0187 | 0.0103 | 0.0086 | 0.0184 | 0.0139 | 0.0181 | 0.0103 | 0.0128 | 156/162 | 16/18 |
+| 0.10 | 0.1 | 0.1910 | 0.1069 | 0.1013 | 0.1186 | 0.1071 | 0.1862 | 0.1051 | 0.1118 | 152/162 | 17/18 |
+| 0.10/2 | 0.05 | 0.0996 | 0.0545 | 0.0504 | 0.0644 | 0.0558 | 0.0979 | 0.0530 | 0.0572 | 154/162 | 18/18 |
+| 0.10/4 | 0.025 | 0.0511 | 0.0281 | 0.0252 | 0.0388 | 0.0321 | 0.0509 | 0.0281 | 0.0294 | 153/162 | 17/18 |
+| 0.10/6 | 0.0166667 | 0.0355 | 0.0191 | 0.0166 | 0.0278 | 0.0222 | 0.0349 | 0.0194 | 0.0206 | 157/162 | 17/18 |
 
-The familywise column is not judged (Counting rule). Its excess over the key at 0.05 and 0.10 is expected: those keys are per-comparison levels with no split, and two comparisons are counted.
+The familywise column is not judged (Counting rule). Against each row's own level, the null grid's maximum familywise rate is between 1.9 and 2.8 times the level: 1.91 times at 0.10 (0.1910) and 2.76 times at 0.01/6 (0.0046 against 0.0016667). The rule counts each comparison at its level with no family adjustment, so this excess is what two comparisons at the level give. The familywise rate is reported, not judged.
 
-Bias (estimate minus the true B effect, alternative records): with c = 0 every record lies within ±0.066 of zero (largest |bias| 0.0657, K4 unit_cycle). With c = 0.5 and a B effect of +10, the estimate is biased toward zero: for the `greater` alternative the mean bias is −0.83 (K6), −1.25 (K4) and −1.67 (K3), with largest |bias| 0.85, 1.27 and 1.69. That is 8 to 17 percent of the effect. The pass rule does not judge bias; this is a property of the frozen estimator under carryover.
+Bias (estimate minus the true B effect, alternative records): with c = 0 every record lies within ±0.066 of zero (largest |bias| 0.0657, K4 unit_cycle). With c = 0.5 and a B effect of +10, the estimate is biased toward zero: for the `greater` alternative the mean bias is −0.83 (K6), −1.25 (K4) and −1.66 (K3), with largest |bias| 0.85, 1.27 and 1.69. That is 8 to 17 percent of the effect. The pass rule does not judge bias; this is a property of the frozen estimator under carryover.
+
+Carryover growth with units. For K4_A2_B1_C1, shared_block, two-sided, at key 0.05 with c = 0.5 (alternative records; C is the null arm, 5,000 draws), the C type-I rate rises with units at 14 cycles: 0.0498 at 4 units (249 rejections), 0.0462 at 10 units (231) and 0.0634 at 40 units (317) for ρ = 0; for ρ = 0.5 it is 0.0506, 0.0552 and 0.0644 (253, 276, 322). At c = 0 the rates are 0.0514, 0.0472 and 0.0480 for ρ = 0. The 40-unit cells at 14 and 28 cycles fail the rule at key 0.05 (lower bounds 0.0558 and 0.0519 against 0.05); 40 units at 56 cycles passes (0.0477). The 4- and 10-unit cells pass at every cycle count. The group's admitted rows therefore start at (4, 56) at keys 0.01, 0.05 and 0.10. The grid does not bound this group's error in units at 14 or 28 cycles, and its admitted rows rest on the 40-unit cell at 56 cycles. The cells are reported as computed, not rerun.
 
 No design cell was refused, and no draw was unavailable.
 
 ## Admission table
 
-Admitted rows: 216 (schedule, grain, alternative, level key) groups have at least one admitted grid cell. Of the 1,944 grid rows (162 cells × 12 keys), 1,689 are admitted (upward-closed), 166 pass but are not upward-closed and are not admitted, and 89 fail. The full frontier table (minimal admitted units and cycles per group) is in the task-3 report; the gate-level summary is below.
+Admitted rows: 216 (schedule, grain, alternative, level key) groups have at least one admitted grid cell. Of the 1,944 grid rows (162 cells × 12 keys), 1,689 are admitted (upward-closed), 166 pass but are not upward-closed and are not admitted, and 89 fail. The minimal admitted (units, cycles) cells for each group, and every passing-but-not-upward-closed row, are in `calibration/protocols/switchback_multiple_arms.admission.md`, generated from the summary. The gate-level summary is below.
 
 | Schedule | Grain | Levels with admitted rows |
 |---|---|---|
@@ -258,7 +261,7 @@ Power for the B comparison: two-sided, effect +2, c = 0, sign-aware (a rejection
 
 ## Assumptions
 
-- **Between grid points.** Admission is judged on the 3 × 3 grid only. The admitted set is upward-closed by construction, and the rule assumes error does not rise with units or cycles between grid points. No curve is fitted.
+- **Between grid points.** Admission is judged on the 3 × 3 grid only. The admitted set is upward-closed by construction, and the rule assumes error does not rise with units or cycles between grid points. The grid contradicts that for one group: K4_A2_B1_C1 shared_block two-sided rises with units at 14 and 28 cycles under carryover 0.5 (Executed results), so its admitted rows are not shown to be bounded in units. No curve is fitted.
 - **Above the grid.** Admission above the grid rests on the anchor (60 units, 112 cycles). Eight admitted groups failed their anchor and are recorded `unbounded = no`; for them, error at the anchor scale is not shown to be controlled.
 - **Partial-null settings.** The partial-null record is valid only at the tested settings: a B effect of +2 with c = 0, or +10 with c = 0.5; ρ ∈ {0, 0.5}; period SD 10; C with zero effect. Other effect sizes are not covered.
 - **Carryover bias.** At c = 0.5 the B-vs-A estimate is biased toward zero (Executed results). The pass rule judges error only, so this does not change verdicts; power is reported at c = 0 only.
@@ -269,4 +272,4 @@ Power for the B comparison: two-sided, effect +2, c = 0, sign-aware (a rejection
 
 Gate: PASS. The admission table has 216 groups with at least one upward-closed admitted grid row, so the frozen gate passes. Every schedule and grain gained admitted rows at all twelve level keys (see the gate-level summary in the Admission table).
 
-This verdict says the frozen rule judged these design cells to show no excess false-positive error at the stated resolution. It does not say any level is at or below its nominal value, and the familywise rate is reported, not judged. Eight admitted groups carry `unbounded = no` (their anchor failed), and the partial-null validity scope is limited as stated in Assumptions.
+This verdict says the frozen rule judged these design cells to show no excess false-positive error at the stated resolution. It does not say any level is at or below its nominal value, and the familywise rate is reported, not judged. Eight admitted groups carry `unbounded = no` (their anchor failed), and the partial-null validity scope is limited as stated in Assumptions. The K4_A2_B1_C1 shared_block two-sided group's error rises with units under carryover 0.5 (Executed results), so its admitted rows are not shown to be bounded in units; Milestone 2 scope for that group is open.
