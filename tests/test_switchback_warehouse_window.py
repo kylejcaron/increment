@@ -818,3 +818,30 @@ def test_null_period_does_not_stand_in_for_a_declared_group_column(tmp_path):
         "source.frame.switchback.columns",
         "missing_columns",
     )
+
+
+def test_null_period_does_not_stand_in_for_a_forecast_column(tmp_path):
+    from increment.errors import CodedError
+
+    primary = {
+        "metric": "orders",
+        "decision_method": {
+            "name": "cuped",
+            "variance_reduction": "cuped",
+            "covariates": [{"name": "period", "kind": "continuous", "missing": "refuse"}],
+        },
+    }
+    with pytest.raises(CodedError) as caught:
+        _warehouse_rows(
+            tmp_path,
+            {"b": B6},
+            independence="unit_cycle",
+            forecasts=True,
+            primary=primary,
+            columns={**_COLUMNS, "period": None},
+            missing_roles=("period",),
+        )
+    assert (caught.value.code, caught.value.context["reason"]) == (
+        "source.frame.switchback.metric",
+        "forecast_columns",
+    )

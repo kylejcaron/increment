@@ -175,7 +175,7 @@ class SwitchbackWarehouseSource:
         return fact.column if fact.column is not None else fact_name
 
     def _reserved_column_names(self) -> frozenset[str]:
-        """Names a stand-in column must avoid: declared role columns and metric fact columns."""
+        """Names a stand-in column must avoid: declared roles, metric fact and forecast columns."""
         columns = self._declaration.columns
         roles = (
             ()
@@ -190,6 +190,7 @@ class SwitchbackWarehouseSource:
                 else (metric.fact,)
             )
             names.update(self._fact_column(fact) for fact in facts)
+        names.update(self._forecast_columns(tuple(self.context.metrics)).values())
         return frozenset(names)
 
     @property
