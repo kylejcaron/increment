@@ -1,9 +1,11 @@
+import json
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
 from pydantic import TypeAdapter, ValidationError
 
+from increment._switchback_refusals import refuse_switchback_calendar
 from increment.errors import InvalidRequestError
 from increment.estimators import ParallelStudyEnvelope, SwitchbackStudyEnvelope
 from increment.semantics.assignment import (
@@ -303,3 +305,26 @@ def test_horizon_past_the_last_representable_instant_refuses():
         "source.frame.switchback.observation_design",
         "cycles",
     )
+
+
+def test_calendar_refusal_writes_horizon_bounds_as_utc_instants():
+    with pytest.raises(InvalidRequestError) as raised:
+        refuse_switchback_calendar(
+            "no_events_in_horizon",
+            horizon_start=datetime(2026, 3, 2, 8, tzinfo=ZoneInfo("America/Los_Angeles")),
+            horizon_end=datetime(2026, 3, 2, 20, tzinfo=UTC),
+            events_before_start=0,
+            events_after_end=3,
+        )
+    assert raised.value.context["horizon_start"] == "2026-03-02T16:00:00Z"
+    assert raised.value.context["horizon_end"] == "2026-03-02T20:00:00Z"
+
+
+def test_assignment_with_calendar_round_trips_through_json():
+    calendar = SwitchbackCalendar(
+        start=datetime(2026, 3, 2, 8, tzinfo=UTC), step=timedelta(minutes=30)
+    )
+    assignment = _paired(calendar)
+    text = assignment.model_dump_json()
+    assert json.loads(text)["calendar"] == {"start": "2026-03-02T08:00:00Z", "step": "PT1800S"}
+    assert SwitchbackAssignment.model_validate_json(text) == assignment

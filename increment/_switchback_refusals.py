@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import Any, NoReturn
+from typing import Any, Literal, NoReturn
 
 from increment.errors import CapabilityError, InvalidRequestError, RefusalSpec, refuse
 
@@ -163,9 +163,12 @@ def calendar_instant_json(value: datetime) -> str:
     return value.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
 
+CalendarReason = Literal["not_a_timestamp", "null_timestamp", "no_events_in_horizon"]
+
+
 def _render_calendar(
     *,
-    reason: str,
+    reason: CalendarReason,
     column: str | None = None,
     dtype: str | None = None,
     null_count: int | None = None,
@@ -178,12 +181,12 @@ def _render_calendar(
     if reason == "not_a_timestamp":
         return (
             f"Switchback calendar column {column!r} has type {dtype}, not a timestamp. "
-            "Cast it to a timestamp type with a time zone before declaring the calendar."
+            "Cast it to a timestamp type; a naive timestamp is read as UTC."
         )
     if reason == "null_timestamp":
         return (
             f"Switchback calendar column {column!r} has {null_count} null timestamps. "
-            "Remove or fill them before declaring the calendar."
+            "Remove or fill them before running the analysis."
         )
     if reason == "no_events_in_horizon":
         return (
@@ -191,7 +194,7 @@ def _render_calendar(
             f"{events_before_start} events are before its start and {events_after_end} after its end. "
             "Check the calendar start, the step length and the time zone of the event times."
         )
-    return f"Invalid switchback calendar: {reason}."
+    raise AssertionError(f"unknown switchback calendar reason: {reason!r}")
 
 
 SWITCHBACK_CALENDAR = RefusalSpec(
@@ -201,7 +204,7 @@ SWITCHBACK_CALENDAR = RefusalSpec(
 )
 
 
-def refuse_switchback_calendar(reason: str, **context: object) -> NoReturn:
+def refuse_switchback_calendar(reason: CalendarReason, **context: object) -> NoReturn:
     """Refuse a switchback calendar that cannot be applied to the event times."""
     for key in ("horizon_start", "horizon_end"):
         value = context.get(key)
