@@ -113,6 +113,8 @@ def _pilot(
     except (TypeError, ValueError, OverflowError):
         _invalid("baseline", "Provide complete rectangular unit by cycle by position arrays.")
     seq = assignment.sequence
+    if seq.scheme == "bernoulli_window":
+        _window_law_refusal()
     if (
         y.shape != z.shape
         or y.ndim != 3
@@ -138,8 +140,6 @@ def _pilot(
     if (y.shape[1] if shared else len(y)) < 2:
         _invalid("baseline", "The pilot must contain at least two independent units or blocks.")
     draws = z[0] if shared else z.reshape(-1, y.shape[2])
-    if seq.scheme == "bernoulli_window":
-        _window_law_refusal()
     if seq.scheme == "fixed_count":
         if not (draws.any(axis=0) & ~draws.all(axis=0)).all():
             _invalid("baseline", "Pilot assignments must expose each position to both arms.")

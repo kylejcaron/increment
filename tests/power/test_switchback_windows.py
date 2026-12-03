@@ -371,8 +371,8 @@ def _call_existing_planner_with_window_law(entry):
         "control_group": "control",
         "treatment_group": "treatment",
         "roster": ["a", "b"],
-        "observed": np.zeros((2, 1)),
-        "treated": np.zeros((2, 1), dtype=bool),
+        "observed": np.array([[5], [7]]),
+        "treated": np.array([[True], [False]]),
         "delta_ref": 0.0,
     }
     if entry == "profile_pilot":
@@ -385,6 +385,8 @@ def test_existing_planners_refuse_the_window_law(entry):
     with pytest.raises(CodedError) as caught:
         _call_existing_planner_with_window_law(entry)
     assert caught.value.code == "power.switchback.baseline"
+    assert caught.value.context["field"] == "assignment.sequence.scheme"
+    assert caught.value.context["value"] == "bernoulli_window"
 
 
 @pytest.mark.parametrize(
