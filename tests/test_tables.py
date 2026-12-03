@@ -3854,7 +3854,46 @@ def test_readout_table_retains_typed_contrast_interval_alpha():
 
     html = readout_table(ContrastResults([result])).gt().as_raw_html()
 
-    assert "100% (α=1e-17)" in html
+    assert "all intervals 100% (α=1e-17)" in html
+
+
+def test_readout_table_shows_confidence_set_for_a_real_unavailable_reason():
+    pytest.importorskip("coeftable")
+    from increment.estimation.contrast_results import ContrastResult, ContrastResults
+
+    result = ContrastResult(
+        metric="revenue",
+        control_group="control",
+        treatment_group="treatment",
+        estimand="retained_window_total_difference",
+        aggregation="sum",
+        probability_ct=0.5,
+        randomization_law="independent_bernoulli_order",
+        independence_grain="unit_cycle",
+        carryover_order=0,
+        observation_steps=3,
+        retained_steps=3,
+        estimate=Estimate(value=0.1, lb=0.0, ub=0.2, level=1.0, alpha=1e-17),
+        alternative="two-sided",
+        null_abs=0.0,
+        alpha=1e-17,
+        n_units=2,
+        n_cycles=2,
+        standard_error=0.25,
+        dof=1.0,
+        reference_spec=UnitCycleTApproximation(),
+        relative_unavailable_reason="unsupported_construction",
+        relative_error_code="estimation.contrast.percent_lift_unavailable",
+        relative_error_context={
+            "reason": "unsupported_construction",
+            "metric": "revenue",
+            "construction": "forecast_adjusted",
+        },
+    )
+
+    html = readout_table(ContrastResults([result])).gt().as_raw_html()
+
+    assert "Confidence set" in html
 
 
 def test_readout_table_retains_typed_daily_value_interval_alpha():

@@ -1550,11 +1550,13 @@ def _format_confidence_set(
 def _display_confidence_set(row: Mapping[str, Any]) -> str:
     """Describe a displayable guardrail ray while retaining other confidence geometries."""
     scale = str(row.get("value_scale", "relative"))
+    # A row saved before percent lift has no relative result to describe, so it adds no set.
+    reason = row.get("relative_unavailable_reason")
     retained = _format_confidence_set(
         row.get("confidence_set"),
         relative=row.get("relative_confidence_set"),
         binomial=row.get("binomial_set"),
-        unavailable=row.get("relative_unavailable_reason"),
+        unavailable=None if reason == "not_recorded" else reason,
         scale=scale,
         lift=row.get("lift"),
     )
