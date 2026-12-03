@@ -1,4 +1,5 @@
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 import narwhals as nw
@@ -7,7 +8,8 @@ import polars as pl
 import pyarrow as pa
 import pytest
 
-from increment._frame_switchback_calendar import EventHorizon, place_events
+from increment._frame_switchback_calendar import EventHorizon, combine_step_events, place_events
+from increment._metric_specs import MetricSpec
 from increment.errors import InvalidRequestError
 from increment.semantics.assignment import (
     IndependentBernoulliOrder,
@@ -193,3 +195,99 @@ def test_empty_event_table_places_nothing_and_is_accepted():
     rows, horizon = _place_frame(native)
     assert rows == []
     assert horizon == EventHorizon(before_start=0, inside=0, after_end=0)
+
+
+KEYS = ("store", "cycle", "period", "step")
+
+
+def _combine(rows, specs):
+    frame = nw.from_native(pl.DataFrame(rows), eager_only=True)
+    combined = combine_step_events(frame, specs=specs, keys=KEYS, group=None)
+    columns = sorted(set(combined.frame.columns) - set(KEYS))
+    return (
+        {
+            tuple(r[:4]): r[4:]
+            for r in combined.frame.select(*KEYS, *columns).sort(*KEYS).iter_rows()
+        },
+        combined.reducer_specs,
+    )
+
+
+def _events(column, values, key=("a", 0, 0, 0)):
+    return {
+        "store": [key[0]] * len(values),
+        "cycle": [key[1]] * len(values),
+        "period": [key[2]] * len(values),
+        "step": [key[3]] * len(values),
+        column: values,
+    }
+
+
+def test_events_in_one_step_sum_for_totals():
+    rows, _ = _combine(_events("orders", [2, 3]), [MetricSpec(name="orders")])
+    assert rows == {("a", 0, 0, 0): (5,)}
+
+
+def test_float_step_total_is_correctly_rounded_in_any_row_order():
+    specs = [MetricSpec(name="revenue")]
+    forward, _ = _combine(_events("revenue", [1e16, 1.0, -1e16]), specs)
+    backward, _ = _combine(_events("revenue", [-1e16, 1.0, 1e16]), specs)
+    assert forward == backward == {("a", 0, 0, 0): (1.0,)}
+
+
+def test_decimal_step_total_is_exact():
+    rows, _ = _combine(_events("refund", [Decimal("0.1")] * 3), [MetricSpec(name="refund")])
+    assert rows == {("a", 0, 0, 0): (Decimal("0.3"),)}
+
+
+def test_a_null_event_makes_its_step_unknown():
+    rows, _ = _combine(_events("orders", [2, None]), [MetricSpec(name="orders")])
+    assert rows == {("a", 0, 0, 0): (None,)}
+
+
+def test_conversion_is_whether_any_event_occurred_and_shares_a_count_column():
+    specs = [
+        MetricSpec(name="orders"),
+        MetricSpec(name="ordered", type="conversion", value_column="orders"),
+    ]
+    rows, reducer_specs = _combine(_events("orders", [1, 1]), specs)
+    assert rows == {("a", 0, 0, 0): (True, 2)}
+    assert [spec.value_column for spec in reducer_specs] == [None, "__any_orders"]
+
+
+def test_conversion_event_above_one_counts_as_occurred_without_refusing():
+    specs = [MetricSpec(name="ordered", type="conversion", value_column="orders")]
+    rows, _ = _combine(_events("orders", [0, 2]), specs)
+    assert rows == {("a", 0, 0, 0): (True,)}
+
+
+def test_integer_step_total_outside_64_bits_refuses():
+    with pytest.raises(InvalidRequestError) as raised:
+        _combine(_events("orders", [2**62, 2**62]), [MetricSpec(name="orders")])
+    assert (raised.value.code, raised.value.context["reason"]) == (
+        "source.frame.switchback.numeric",
+        "aggregated_outcome_overflow",
+    )
+
+
+@pytest.mark.benchmark
+def test_combining_two_million_integer_events_benchmark(benchmark):
+    # 100 stores x 200 steps x 100 events of value 1: 20,000 steps, each totaling 100.
+    i = pl.int_range(2_000_000, eager=True)
+    frame = nw.from_native(
+        pl.DataFrame(
+            {
+                "store": (i // 20_000).cast(pl.String),
+                "cycle": i * 0,
+                "period": i * 0,
+                "step": (i // 100) % 200,
+                "orders": i * 0 + 1,
+            }
+        ),
+        eager_only=True,
+    )
+    combined = benchmark(
+        combine_step_events, frame, specs=[MetricSpec(name="orders")], keys=KEYS, group=None
+    )
+    assert len(combined.frame) == 20_000
+    assert combined.frame["orders"].unique().to_list() == [100]
