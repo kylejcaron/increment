@@ -23,7 +23,7 @@ from increment._day_axis import (
 )
 from increment._evidence_dispatch import ContrastEvidenceOperation, ContrastReadoutRequest
 from increment._evidence_refusals import _TRIGGER_UNSUPPORTED
-from increment._evidence_types import SequentialCaptureRequest
+from increment._evidence_types import EvidenceScope, SequentialCaptureRequest
 from increment._exploratory import exploratory_sibling, select_exploratory
 from increment._run_spines import run_spines
 from increment._runnability import (
@@ -56,12 +56,14 @@ if TYPE_CHECKING:
     from increment._binding import SourceBinding
     from increment._literals import ValueScale
     from increment.breakout.estimates import LiftEstimates
+    from increment.comparisons import ComparisonRow
     from increment.decision import ContrastContext, ContrastSource
     from increment.estimation.contrast_results import ContrastResults
     from increment.estimation.inference import Prior
     from increment.kernel.context import EvidenceExecutionContext
     from increment.kernel.contracts import View
     from increment.kernel.experiment import Experiment
+    from increment.readouts._comparisons import ComparisonRequest
     from increment.readouts._run_acquisition import PreparedRunAcquisition
     from increment.semantics.models import Metric
     from increment.sources import _BuiltinMomentSource
@@ -710,6 +712,28 @@ def execute_views(
     capture: SequentialCaptureRequest | None = None,
     execution_context: EvidenceExecutionContext | None = None,
 ) -> tuple[ScopedReadout, ...]:
+    scoped, _ = execute_views_with_comparisons(
+        binding,
+        experiment,
+        scopes,
+        options=options,
+        capture=capture,
+        execution_context=execution_context,
+        comparisons=None,
+    )
+    return scoped
+
+
+def execute_views_with_comparisons(
+    binding: SourceBinding,
+    experiment: Experiment,
+    scopes: Sequence[View],
+    *,
+    options: Mapping[str, object],
+    capture: SequentialCaptureRequest | None = None,
+    execution_context: EvidenceExecutionContext | None = None,
+    comparisons: ComparisonRequest | None = None,
+) -> tuple[tuple[ScopedReadout, ...], tuple[ComparisonRow, ...]]:
     """Plan every selected scope before any read, then run each under one capture.
 
     Views run in declaration order. Without a supplied context, more than one
@@ -733,7 +757,38 @@ def execute_views(
         for scope in scopes
     ]
     if (
-        capture is None
+        comparisons is not None
+        and execution_context is not None
+        and len(planned) == 1
+        and capture is None
+        and (coherence == "captured" or "coherence" in planned[0][2])
+    ):
+        scope, operation, kwargs, scope_binding = planned[0]
+        from increment.readouts._comparisons import evaluate_comparisons, plan_views
+
+        requests = [
+            operation_scope(scope_binding, operation, kwargs, planner=_PLANNER, capture=capture)
+        ]
+        plan = plan_views(comparisons, binding.source, tuple(zip(scopes, requests, strict=True)))
+        comparison_scope = EvidenceScope(
+            metrics=plan.metrics,
+            population="assigned",
+            populations=("assigned",),
+            grain="total",
+            snapshot=True,
+            execution=True,
+        )
+        comparison_context = _borrowed(execution_context, binding.source, [comparison_scope])
+        with execution_context_scope(execution_context), run_spines():
+            scoped = (ScopedReadout(_VIEWS[operation](scope_binding, **kwargs), scope, kwargs),)
+        with comparison_context, run_spines():
+            active_context = current_execution_context()
+            assert active_context is not None
+            rows = evaluate_comparisons(active_context, binding.source, plan)
+        return scoped, rows
+    if (
+        comparisons is None
+        and capture is None
         and len(planned) == 1
         and (coherence == "captured" or "coherence" in planned[0][2])
     ):
@@ -744,11 +799,28 @@ def execute_views(
             else execution_context_scope(execution_context)
         )
         with ambient, run_spines():
-            return (ScopedReadout(_VIEWS[operation](scope_binding, **kwargs), scope, kwargs),)
+            return ((ScopedReadout(_VIEWS[operation](scope_binding, **kwargs), scope, kwargs),), ())
     requests = [
         operation_scope(scope_binding, operation, kwargs, planner=_PLANNER, capture=capture)
         for _, operation, kwargs, scope_binding in planned
     ]
+    comparison_plan = None
+    if comparisons is not None:
+        from increment.readouts._comparisons import plan_views
+
+        comparison_plan = plan_views(
+            comparisons, binding.source, tuple(zip(scopes, requests, strict=True))
+        )
+        requests.append(
+            EvidenceScope(
+                metrics=comparison_plan.metrics,
+                population="assigned",
+                populations=("assigned",),
+                grain="total",
+                snapshot=True,
+                execution=True,
+            )
+        )
     if execution_context is not None and "coherence" in requested:
         execution_context.validate_requested_coherence(coherence)
     from increment._evidence_scopes import capture_requirements
@@ -771,6 +843,7 @@ def execute_views(
         acquisition = nullcontext()
     # One run reading several views advises each metric's unused covariate once.
     advised = _ADVISED_COVARIATES.set(set())
+    comparison_rows: tuple[Any, ...] = ()
     try:
         with acquisition, run_spines():
             if capture is not None:
@@ -784,6 +857,14 @@ def execute_views(
                         _VIEWS[operation](scope_binding, **kwargs), scope, dict(kwargs), scope_hash
                     )
                 )
+            if comparison_plan is not None:
+                from increment.readouts._comparisons import evaluate_comparisons
+
+                active_context = current_execution_context()
+                assert active_context is not None
+                comparison_rows = evaluate_comparisons(
+                    active_context, binding.source, comparison_plan
+                )
     finally:
         _ADVISED_COVARIATES.reset(advised)
-    return tuple(scoped)
+    return tuple(scoped), comparison_rows

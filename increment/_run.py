@@ -10,6 +10,7 @@ from increment._binding import require_reader
 from increment._compile_gaps import translating_compile_gaps
 from increment._execute import _run_identity_hashes
 from increment._interpretation import EffectEstimate
+from increment.comparisons import ComparisonResults, ComparisonRow
 from increment.errors import CodedError, InvalidRequestError, RefusalSpec, WireFormatError, refuse
 from increment.estimation.readout_types import (
     ReadoutAssembly,
@@ -51,6 +52,7 @@ if TYPE_CHECKING:
         DailyMetricValues,
         LiftEstimates,
     )
+    from increment.comparisons import UnitComparison
     from increment.decide.evaluator import Decisions
     from increment.decision import CompiledDecisionPlan, ContrastContext
     from increment.estimation.contrast_results import ContrastResults
@@ -60,6 +62,7 @@ if TYPE_CHECKING:
     from increment.estimation.results import LiftEstimate
     from increment.kernel.context import EvidenceExecutionContext
     from increment.kernel.experiment import Experiment
+    from increment.readouts._comparisons import ComparisonRequest
     from increment.semantics.models import Metric
 
 
@@ -100,6 +103,12 @@ _REPR_CELLS_PER_VIEW = 20
 
 @dataclass(frozen=True, slots=True, repr=False)
 class RunResult:
+    """Built-in analysis results with optional exploratory ``comparisons`` rows.
+
+    ``comparisons`` contains user-written results alongside built-in readouts;
+    it is empty when no comparisons were requested and never changes decisions.
+    """
+
     cells: tuple[ResultCell, ...]
     effects: tuple[EffectEstimate | None, ...]
     decisions: Decisions
@@ -108,6 +117,7 @@ class RunResult:
     _scoped: tuple[ScopedReadout, ...] = field(default=(), compare=False)
     _row_models: tuple[type[BaseModel], ...] = field(default=(), compare=False)
     _input_backend: Backend | None = field(default=None, compare=False)
+    comparisons: ComparisonResults = field(default_factory=lambda: ComparisonResults(()))
 
     @classmethod
     def from_handle(cls, handle: RunHandlePort, *, registration: Registration) -> RunResult:
@@ -129,6 +139,7 @@ class RunResult:
             decisions=decisions,
             run=handle.run,
             live_rows=(None,) * len(envelope.cells),
+            comparisons=ComparisonResults(()),
         )
 
     @property
@@ -263,6 +274,8 @@ class RunResult:
             else " or result.readout(view)"
         )
         lines.append(f"Full readout: render(result){readout}")
+        if len(self.comparisons):
+            lines.append(f"Custom comparisons: {len(self.comparisons)} exploratory rows")
         return "\n".join(lines)
 
     def __reduce__(self):
@@ -284,6 +297,7 @@ class RunResult:
             (),
             self._row_models,
             self._input_backend,
+            self.comparisons,
         )
 
 
@@ -1211,6 +1225,7 @@ def run(  # noqa: PLR0913
     exploratory_metrics: Sequence[str] | None = None,
     population: Literal["assigned", "triggered"] | None = None,
     coherence: Literal["captured", "live"] | _Unset = UNSET,
+    comparisons: Mapping[str, Sequence[UnitComparison]] | None = None,
 ) -> RunResult:
     """Run an experiment through its reader.
 
@@ -1218,10 +1233,56 @@ def run(  # noqa: PLR0913
     ``None`` executes all declared views in one capture. Only the readout
     options set by the caller apply; ``coherence`` defaults to the experiment's
     saved value, else ``captured``. A population must match every selected
-    view, which declares it. ``results_store`` and ``decision_log`` save or log
+    view, which declares it. ``comparisons`` adds user-written exploratory
+    results beside the built-in readout. ``results_store`` and ``decision_log`` save or log
     the run under the experiment's registration, checked before the source is
     read; ``run_id`` is generated when omitted.
     """
+    result, _ = _run_with_comparisons(
+        experiment,
+        reader,
+        comparisons,
+        views=views,
+        run_id=run_id,
+        results_store=results_store,
+        decision_log=decision_log,
+        capture=capture,
+        execution_context=execution_context,
+        decision_method=decision_method,
+        sensitivity_methods=sensitivity_methods,
+        prior=prior,
+        metrics=metrics,
+        estimands=estimands,
+        value_scale=value_scale,
+        exploratory_metrics=exploratory_metrics,
+        population=population,
+        coherence=coherence,
+    )
+    return result
+
+
+def _run_with_comparisons(  # noqa: PLR0913
+    experiment: Experiment,
+    reader: ExperimentReader,
+    comparisons: Mapping[str, Sequence[UnitComparison]] | ComparisonRequest | None,
+    *,
+    views: Sequence[View] | None = None,
+    run_id: str | None = None,
+    results_store: ResultsStorePort | None = None,
+    decision_log: DecisionLogPort | None = None,
+    capture: SequentialCaptureRequest | None = None,
+    execution_context: EvidenceExecutionContext | None = None,
+    decision_method: Method | _Unset = UNSET,
+    sensitivity_methods: Sequence[Method] | _Unset = UNSET,
+    prior: Prior | None | _Unset = UNSET,
+    metrics: Sequence[str | Metric] | None = None,
+    estimands: Sequence[str] | None = None,
+    value_scale: Mapping[str, ValueScale] | None = None,
+    exploratory_metrics: Sequence[str] | None = None,
+    population: Literal["assigned", "triggered"] | None = None,
+    coherence: Literal["captured", "live"] | _Unset = UNSET,
+) -> tuple[RunResult, tuple[ComparisonRow, ...]]:
+    """Run built-in readouts and private comparison requests in one acquisition."""
     from increment.kernel.resolver import _select_views
     from increment.kernel.resolver import run as run_experiment
 
@@ -1240,6 +1301,21 @@ def run(  # noqa: PLR0913
         require_reader(reader)
         selected = _select_views(experiment, views)
         overrides = _coherence_override(selected, _scope_population(selected, overrides))
+        if comparisons is not None:
+            from increment._source_types import declared_evidence
+            from increment.readouts._comparisons import ComparisonRequest, check_comparison_request
+
+            public_request = (
+                comparisons.by_metric if isinstance(comparisons, ComparisonRequest) else comparisons
+            )
+
+            comparisons = check_comparison_request(
+                selected,
+                public_request,
+                overrides=overrides,
+                declared=declared_evidence(reader._binding.source),
+                capture=capture,
+            )
         if run_id is not None and not run_id:
             refuse_store(
                 "store.run.identity_incomplete",
@@ -1260,14 +1336,26 @@ def run(  # noqa: PLR0913
             options=overrides,
             capture=capture,
             execution_context=execution_context,
+            comparisons=comparisons,
         )
         from uuid import uuid4
 
-        return _experiment_result(
+        if comparisons is None:
+            scoped_readouts, comparison_rows = cast(tuple[ScopedReadout, ...], scoped), ()
+        else:
+            scoped_readouts, comparison_rows = cast(
+                tuple[tuple[ScopedReadout, ...], tuple[ComparisonRow, ...]], scoped
+            )
+        result = _experiment_result(
             reader._binding,
             selected,
-            scoped,
+            scoped_readouts,
             run_id=f"run-{uuid4().hex}" if run_id is None else run_id,
             results_store=results_store,
             decision_log=decision_log,
         )
+        result = replace(
+            result,
+            comparisons=ComparisonResults._for_run(comparison_rows, result._input_backend),
+        )
+        return result, tuple(comparison_rows)
