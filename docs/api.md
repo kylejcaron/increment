@@ -318,6 +318,21 @@ values.
   (`frame.validation.metric_covariate_missing_imputed`) reports the missing
   count in each arm. Estimates are unchanged.
 
+- Per-window coin-flip switchbacks: `BernoulliWindowOrder(probability_treated, independence_unit)`
+  gives each window its own coin, through `from_switchback_frame` and the warehouse switchback
+  declaration. Estimates are per store per window over kept units with at least two windows in
+  each arm; `excluded_units` counts the dropped units, and `readouts.switchback.excluded_units`
+  warns about them. `readouts.switchback.few_minority_windows` warns below 40 windows in the
+  smaller arm. Forecast-adjusted metrics need at least three windows per arm in every kept unit;
+  a kept unit with exactly two windows makes the metric unavailable (`insufficient_replicates`).
+- Planning: `SwitchbackWindowBaseline` (with `from_control_windows` for recorded untreated
+  history) and `SwitchbackWindowPowerResult`. `switchback_achieved_power`,
+  `switchback_minimum_detectable_effect` and `switchback_required_blocks_or_units` accept the
+  baseline, and `planning_baseline` returns it for a per-window pilot. Period and step may be
+  omitted for this law (one step per window); an omitted allocation is derived as
+  `{control: 1 - p, treatment: p}`. Ratio metrics are supported, but their interval coverage is
+  not simulated; see the [per-window interval coverage](reference/switchback-inference.md#per-window-interval-coverage).
+
 - Configured interaction reports can be prepared from shared original history
   with `prepare_interactions`; registered archive and launch tools remain
   separate. See the [combined repair notes](reference/release-history.md#interaction-preparation-and-related-corrections).
@@ -1509,6 +1524,8 @@ different approximations and limits.
 
 ::: increment.estimators.SwitchbackBaseline
 
+::: increment.power.SwitchbackWindowBaseline
+
 ::: increment.estimators.ProspectiveAssumptionProvenance
 
 ::: increment.estimators.UnitCycleReference
@@ -1955,6 +1972,8 @@ sampling or interval reasons.
 ::: increment.results.SwitchbackAssignmentDiagnostic
 
 ::: increment.results.SwitchbackPowerResult
+
+::: increment.results.SwitchbackWindowPowerResult
 
 ::: increment.results.UnitCycleFailureCount
 

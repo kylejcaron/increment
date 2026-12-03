@@ -469,10 +469,17 @@ def contrast_results_to_readout(
                 treated_periods=result.treated_periods,
                 treatment_probability=result.treatment_probability,
             )
+        elif result.randomization_law == "bernoulli_window":
+            rows[-1].update(
+                treatment_probability=result.treatment_probability,
+                treated_windows=result.treated_windows,
+                control_windows=result.control_windows,
+                excluded_units=result.excluded_units,
+            )
         if result.forecast_column is not None:
             rows[-1]["forecast_column"] = result.forecast_column
         if (
-            result.randomization_law == "fixed_count"
+            result.randomization_law in ("fixed_count", "bernoulli_window")
             or result.aggregation == "ratio"
             or result.forecast_column is not None
         ):

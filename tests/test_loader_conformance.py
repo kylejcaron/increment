@@ -287,9 +287,6 @@ EXPECTED: dict[str, object] = {
         "metric": "value",
         "aggregation": "sum",
         "probability_ct": 0.5,
-        "periods_per_cycle": None,
-        "treated_periods": None,
-        "treatment_probability": None,
         "randomization_law": "independent_bernoulli_order",
         "independence_grain": "unit_cycle",
         "washout_steps": 1,
@@ -586,7 +583,13 @@ def _plain(value: Any) -> Any:
     if is_dataclass(value) and not isinstance(value, type):
         return {item.name: _plain(getattr(value, item.name)) for item in fields(value)}
     if isinstance(value, BaseModel):
-        return {name: _plain(getattr(value, name)) for name in type(value).model_fields}
+        # Mirror model_dump: fields whose exclude_if drops them are absent from the payload.
+        fields_of = type(value).model_fields
+        return {
+            name: _plain(getattr(value, name))
+            for name, info in fields_of.items()
+            if info.exclude_if is None or not info.exclude_if(getattr(value, name))
+        }
     if isinstance(value, Mapping):
         return {key: _plain(item) for key, item in value.items()}
     if isinstance(value, (list, tuple)):

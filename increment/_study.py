@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Iterable
 from numbers import Real
 from typing import Annotated, Literal, NoReturn
 
@@ -75,6 +76,10 @@ def allocation_defect(
             and treatment in (expected_treatment, 1 - expected_control)
         ):
             return "unequal_allocation"
+    elif assignment.sequence.scheme == "bernoulli_window":
+        # The treatment weight is p exactly; control + p must equal 1.0 in floats.
+        if treatment != expected_treatment or control + treatment != 1.0:
+            return "unequal_allocation"
     elif control != expected_control or treatment != expected_treatment:
         return "unequal_allocation"
     return None
@@ -103,7 +108,7 @@ def refuse_allocation_defect(
             allocation=allocation,
             reason="invalid_allocation",
         )
-    if assignment.sequence.scheme == "fixed_count":
+    if assignment.sequence.scheme in ("fixed_count", "bernoulli_window"):
         expected_control_weight, expected_treatment_weight = assignment.exposure
         refuse(
             SWITCHBACK_IDENTIFICATION,
@@ -127,6 +132,21 @@ def refuse_allocation_defect(
         treatment_group=treatment_group,
         reason="unequal_allocation",
     )
+
+
+def derive_window_allocation(
+    probability_treated: float, control_group: str, realized_labels: Iterable[str]
+) -> dict[str, float] | None:
+    """Derive a window law's allocation from the labels its schedule realized.
+
+    The treatment label is the single non-control label. Zero, or two or more,
+    non-control labels give ``None``, which the caller refuses.
+    """
+    others = {label for label in realized_labels if label != control_group}
+    if len(others) != 1:
+        return None
+    (treatment_group,) = others
+    return {control_group: 1 - probability_treated, treatment_group: probability_treated}
 
 
 class ParallelStudyEnvelope(CodedModel, BaseModel):

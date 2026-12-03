@@ -885,6 +885,84 @@ def test_evidence_refusals_round_trip_pickle_and_deepcopy() -> None:
         resolver.close()
 
 
+def _window_law_reference_refuses() -> None:
+    from increment.errors import CodedError
+    from increment.semantics.models import SwitchbackDeclaration
+    from increment.semantics.unit_cycle import UnitCycleTApproximation
+    from tests.test_switchback_warehouse_declaration import _switchback
+    from tests.test_switchback_window_frame import A6, B6, _run_window_frame_outcome
+
+    window_law = _run_window_frame_outcome(
+        units={"a": A6, "b": B6}, contrast_reference=UnitCycleTApproximation()
+    )
+    assert (window_law.code, window_law.context["reason"]) == (
+        "source.switchback.contrast_reference",
+        "window_law_reference",
+    )
+    with_window_law = _switchback(
+        assignment={
+            "sequence": {"scheme": "bernoulli_window"},
+            "window": {"washout_steps": 0, "observation_steps": 1},
+        },
+        contrast_references=["orders"],
+    )
+    try:
+        SwitchbackDeclaration.model_validate(with_window_law)
+    except CodedError as warehouse:
+        assert (warehouse.code, warehouse.context["reason"]) == (
+            "source.switchback.contrast_reference",
+            "window_law_reference",
+        )
+    else:
+        raise AssertionError("warehouse window-law contrast reference must refuse")
+
+
+def _omitted_roles_refuse() -> None:
+    from increment.errors import CodedError
+    from increment.semantics.assignment import (
+        BernoulliWindowOrder,
+        FixedCountOrder,
+        SwitchbackWindow,
+    )
+    from tests.test_switchback_bernoulli_window import ONE_STEP, _frame_without_roles
+
+    cases = (
+        (
+            FixedCountOrder(treated_periods=2, independence_unit="unit_cycle"),
+            ONE_STEP,
+            {"period": None},
+            "period_required",
+        ),
+        (
+            BernoulliWindowOrder(probability_treated=0.5, independence_unit="unit_cycle"),
+            SwitchbackWindow(washout_steps=1, observation_steps=1),
+            {"step": None},
+            "step_required",
+        ),
+    )
+    from increment.semantics.models import SwitchbackDeclaration
+    from tests.test_switchback_warehouse_declaration import _switchback, _window_switchback
+
+    for sequence, window, omitted, reason in cases:
+        with pytest.raises(CodedError) as raised:
+            _frame_without_roles(sequence, window=window, **omitted)
+        assert (raised.value.code, raised.value.context["reason"]) == (
+            "source.frame.switchback.columns",
+            reason,
+        )
+    warehouse_cases = (
+        (_switchback(columns={"period": None}), "period_required"),
+        (_window_switchback(washout_steps=1, columns={"step": None}), "step_required"),
+    )
+    for declaration, reason in warehouse_cases:
+        with pytest.raises(CodedError) as raised:
+            SwitchbackDeclaration.model_validate(declaration)
+        assert (raised.value.code, raised.value.context["reason"]) == (
+            "source.frame.switchback.columns",
+            reason,
+        )
+
+
 @pytest.mark.integration
 def test_each_evidence_hazard_has_one_code_on_every_constructor(
     seeded_con, seeded_defs, tmp_path
@@ -980,6 +1058,8 @@ def test_each_evidence_hazard_has_one_code_on_every_constructor(
                 "offered",
                 "route",
             }
+        _window_law_reference_refuses()
+        _omitted_roles_refuse()
     finally:
         summary_resolver.close()
         cast(Any, definitions_resolver).close()

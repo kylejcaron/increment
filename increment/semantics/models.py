@@ -1964,13 +1964,17 @@ class SwitchbackColumns(_Base):
 
     unit: str = "unit"
     cycle: str = "cycle"
-    period: str = "period"
-    step: str = "step"
+    period: str | None = "period"
+    step: str | None = "step"
     group: str = "group"
 
     @model_validator(mode="after")
     def _distinct_roles(self) -> "SwitchbackColumns":
-        values = (self.unit, self.cycle, self.period, self.step, self.group)
+        values = tuple(
+            role
+            for role in (self.unit, self.cycle, self.period, self.step, self.group)
+            if role is not None
+        )
         if len(set(values)) != len(values):
             from increment._switchback_refusals import SWITCHBACK_COLUMNS
 
@@ -2024,10 +2028,53 @@ class SwitchbackDeclaration(_Base):
                 metrics = (requested,)
             else:
                 metrics = ()
+            assignment = value.get("assignment")
+            sequence = (
+                assignment.get("sequence")
+                if isinstance(assignment, Mapping)
+                else getattr(assignment, "sequence", None)
+            )
+            scheme = (
+                sequence.get("scheme")
+                if isinstance(sequence, Mapping)
+                else getattr(sequence, "scheme", None)
+            )
+            if scheme == "bernoulli_window":
+                refuse(
+                    SWITCHBACK_CONTRAST_REFERENCE,
+                    metrics=metrics,
+                    reason="window_law_reference",
+                )
             if metrics:
                 refuse(SWITCHBACK_CONTRAST_REFERENCE, metrics=metrics)
             refuse(SWITCHBACK_CONTRAST_REFERENCE, metrics=(), field="contrast_references")
         return value
+
+    @model_validator(mode="after")
+    def _refuse_omitted_window_roles(self) -> "SwitchbackDeclaration":
+        if self.columns is None:
+            return self
+        from increment._switchback_refusals import refuse_omitted_window_roles
+
+        refuse_omitted_window_roles(
+            period=self.columns.period,
+            step=self.columns.step,
+            scheme=self.assignment.sequence.scheme,
+            washout_steps=self.assignment.window.washout_steps,
+            observation_steps=self.assignment.window.observation_steps,
+            carryover_order=self.assignment.window.carryover_order,
+        )
+        return self
+
+    @property
+    def period_column(self) -> str | None:
+        """The period column, or None when an explicit null declares the period constant."""
+        return "period" if self.columns is None else self.columns.period
+
+    @property
+    def step_column(self) -> str | None:
+        """The step column, or None when an explicit null declares each window one step."""
+        return "step" if self.columns is None else self.columns.step
 
     @field_validator("cycles", mode="before")
     @classmethod

@@ -7,7 +7,11 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from increment._canonical import canonical_digest_bytes, canonical_json_bytes
 from increment.estimation.advisory import ReadoutAdvisory
-from increment.estimation.assignment_integrity import assignment_integrity, fixed_count_integrity
+from increment.estimation.assignment_integrity import (
+    assignment_integrity,
+    fixed_count_integrity,
+    window_law_integrity,
+)
 from increment.estimation.contrast_results import ContrastResults
 from increment.estimation.readout_types import (
     CellFailure,
@@ -20,6 +24,7 @@ from increment.estimation.readout_types import (
     SourceReadoutScope,
     cell_order,
 )
+from increment.readouts._common import _warn
 from increment.readouts._metric_type import declared_metric_type, declared_metric_types
 from increment.readouts._source_digest import component, composite_source, input_evidence
 
@@ -58,6 +63,37 @@ def _cell_record(cell: CellKey, row: ContrastResult, snapshot_id: str) -> CellRe
         failure=CellFailure(hypothesis=cell.hypothesis(), code=code, context=context),
         sampling=SamplingInference(available=False, reason_code=code, reason_context=context),
     )
+
+
+_MINORITY_WINDOW_THRESHOLD = 40
+
+
+def _warn_window_readout(results: Sequence[ContrastResult]) -> None:
+    """Warn when the retained windows are thin in one arm or units were left out."""
+    row = next(
+        (r for r in results if r.treated_windows is not None and r.control_windows is not None),
+        None,
+    )
+    if row is None:
+        return
+    treated, control = row.treated_windows, row.control_windows
+    assert treated is not None and control is not None
+    if min(treated, control) < _MINORITY_WINDOW_THRESHOLD:
+        minority_arm, retained = (
+            (row.treatment_group, treated) if treated < control else (row.control_group, control)
+        )
+        _warn(
+            "readouts.switchback.few_minority_windows",
+            minority_arm=minority_arm,
+            retained_windows=retained,
+            threshold=_MINORITY_WINDOW_THRESHOLD,
+        )
+    if row.excluded_units:
+        _warn(
+            "readouts.switchback.excluded_units",
+            excluded_units=row.excluded_units,
+            units=row.n_units + row.excluded_units,
+        )
 
 
 def scope_contrast_results(
@@ -171,6 +207,9 @@ def scope_contrast_results(
             grain=design.independence_grain,
             draws=design.n_blocks if design.n_blocks is not None else design.n_cycles,
         )
+    elif design is not None and design.randomization_law == "bernoulli_window":
+        integrity = window_law_integrity(design)
+        _warn_window_readout(results)
     else:
         integrity = assignment_integrity(None, None)
     source_scope = SourceReadoutScope(

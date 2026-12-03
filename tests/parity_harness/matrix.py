@@ -331,6 +331,185 @@ WAREHOUSE_SWITCHBACK_INTERACTIONS: Mapping[str, SwitchbackInteraction] = {
     ),
 }
 
+_WINDOW_LAW_FRAME_TESTS = "tests/test_switchback_window_frame.py"
+_WINDOW_LAW_WAREHOUSE_TESTS = "tests/test_switchback_warehouse_window.py"
+
+# Per-window coin-flip law: one record for both routes, keyed like the warehouse record.
+WINDOW_LAW_SWITCHBACK_INTERACTIONS: Mapping[str, SwitchbackInteraction] = {
+    "unadjusted": SwitchbackInteraction(
+        "Unadjusted mean",
+        SwitchbackVerdict(
+            "supported",
+            None,
+            "point, standard error and degrees of freedom match the dataframe route under "
+            "unit-cycle and shared-block independence",
+            f"{_WINDOW_LAW_WAREHOUSE_TESTS}::test_warehouse_window_law_matches_frame_route",
+            "request",
+        ),
+        frame=SwitchbackVerdict(
+            "supported",
+            None,
+            "the per-window law supplies the mean's point, standard error and degrees of freedom",
+            f"{_WINDOW_LAW_FRAME_TESTS}::test_frame_route_reports_hand_derived_two_store_estimate",
+            "request",
+        ),
+    ),
+    "ratio": SwitchbackInteraction(
+        "Ratio metric",
+        SwitchbackVerdict(
+            "supported",
+            None,
+            "ratio metrics run under the window law; interval coverage is not simulated",
+            f"{_WINDOW_LAW_WAREHOUSE_TESTS}::test_warehouse_window_metrics_match_frame_route",
+            "request",
+        ),
+        frame=SwitchbackVerdict(
+            "supported",
+            None,
+            "ratio metrics run under the window law; interval coverage is not simulated",
+            f"{_WINDOW_LAW_FRAME_TESTS}::test_ratio_and_forecast_metrics_run_under_window_law",
+            "request",
+        ),
+    ),
+    "cuped": SwitchbackInteraction(
+        "Forecast-adjusted mean",
+        SwitchbackVerdict(
+            "supported",
+            None,
+            "forecast adjustment runs under the window law with at least three windows per arm",
+            f"{_WINDOW_LAW_WAREHOUSE_TESTS}::test_warehouse_window_forecast_adjusted_matches_frame_route",
+            "request",
+        ),
+        frame=SwitchbackVerdict(
+            "supported",
+            None,
+            "forecast adjustment runs under the window law with at least three windows per arm",
+            f"{_WINDOW_LAW_FRAME_TESTS}::test_ratio_and_forecast_metrics_run_under_window_law",
+            "request",
+        ),
+    ),
+    "cuped_without_forecasts": SwitchbackInteraction(
+        "Forecast adjustment without a forecasts relation",
+        SwitchbackVerdict(
+            "source_limited",
+            "source.frame.switchback.metric",
+            "a CUPED metric on a window switchback needs a pre-assignment forecasts relation",
+            f"{_WINDOW_LAW_WAREHOUSE_TESTS}::test_warehouse_window_law_interactions_refuse",
+        ),
+        frame=SwitchbackVerdict(
+            "source_limited",
+            "source.frame.switchback.metric",
+            "a CUPED mean on a window switchback needs a pre-assignment forecast table",
+            f"{_WINDOW_LAW_FRAME_TESTS}::test_window_law_interactions_refuse",
+        ),
+    ),
+    "clustering": SwitchbackInteraction(
+        "Clustered assignment",
+        SwitchbackVerdict(
+            "construction_limited",
+            "source.frame.switchback.assignment",
+            "a window is the randomized unit, so an arm-cluster declaration has no meaning",
+            f"{_WINDOW_LAW_WAREHOUSE_TESTS}::test_warehouse_window_law_interactions_refuse",
+        ),
+        frame_cell="mean-run-cluster-utc-error",
+    ),
+    "sequential": SwitchbackInteraction(
+        "Sequential inference",
+        SwitchbackVerdict(
+            "source_limited",
+            "source.frame.switchback.plan",
+            "switchback contrasts support fixed inference only",
+            f"{_WINDOW_LAW_WAREHOUSE_TESTS}::test_warehouse_window_law_interactions_refuse",
+        ),
+        frame=SwitchbackVerdict(
+            "source_limited",
+            "source.frame.switchback.plan",
+            "switchback contrasts support fixed inference only",
+            f"{_WINDOW_LAW_FRAME_TESTS}::test_window_law_interactions_refuse",
+        ),
+    ),
+    "winsorization": SwitchbackInteraction(
+        "Winsorization",
+        SwitchbackVerdict(
+            "source_limited",
+            "source.frame.switchback.metric",
+            "switchback aggregation applies no winsorization",
+            f"{_WINDOW_LAW_WAREHOUSE_TESTS}::test_warehouse_window_law_interactions_refuse",
+        ),
+        frame=SwitchbackVerdict(
+            "source_limited",
+            "source.frame.switchback.metric",
+            "switchback aggregation applies no winsorization",
+            f"{_WINDOW_LAW_FRAME_TESTS}::test_window_law_interactions_refuse",
+        ),
+    ),
+    "breakouts": SwitchbackInteraction(
+        "Breakouts",
+        SwitchbackVerdict(
+            "source_limited",
+            "source.frame.switchback.plan",
+            "switchback contrast evidence has no breakout view",
+            f"{_WINDOW_LAW_WAREHOUSE_TESTS}::test_warehouse_window_law_interactions_refuse",
+        ),
+        frame=SwitchbackVerdict(
+            "source_limited",
+            "facade.analysis.contrast_unavailable",
+            "switchback contrast evidence has no breakout view",
+            f"{_WINDOW_LAW_FRAME_TESTS}::test_window_law_interactions_refuse",
+            "request",
+        ),
+    ),
+    "multiplicity_roles": SwitchbackInteraction(
+        "Several primary metrics",
+        SwitchbackVerdict(
+            "supported",
+            None,
+            "each metric keeps its own fixed-horizon decision and availability",
+            f"{_WINDOW_LAW_WAREHOUSE_TESTS}::test_warehouse_window_two_primaries_keep_their_own_decisions",
+            "request",
+        ),
+        frame=SwitchbackVerdict(
+            "supported",
+            None,
+            "each metric keeps its own fixed-horizon decision and availability",
+            f"{_WINDOW_LAW_FRAME_TESTS}::test_two_primary_metrics_keep_their_own_decisions",
+            "request",
+        ),
+    ),
+    "multiplicity_policy": SwitchbackInteraction(
+        "Explicit multiplicity policy",
+        SwitchbackVerdict(
+            "source_limited",
+            "source.frame.switchback.plan",
+            "a switchback contrast tests one absolute difference per metric and supplies no "
+            "family correction",
+            f"{_WINDOW_LAW_WAREHOUSE_TESTS}::test_warehouse_window_law_interactions_refuse",
+        ),
+        frame=SwitchbackVerdict(
+            "source_limited",
+            "source.frame.switchback.plan",
+            "a switchback contrast tests one absolute difference per metric and supplies no "
+            "family correction",
+            f"{_WINDOW_LAW_FRAME_TESTS}::test_window_law_interactions_refuse",
+        ),
+    ),
+    "contrast_references": SwitchbackInteraction(
+        "Prospective variance-envelope reference",
+        SwitchbackVerdict(
+            "not_expressible",
+            "source.switchback.contrast_reference",
+            "the window law has no reference envelope; it keeps the default Student-t reference",
+            f"{_WINDOW_LAW_WAREHOUSE_TESTS}::test_warehouse_window_law_interactions_refuse",
+        ),
+        frame=SwitchbackVerdict(
+            "not_expressible",
+            "source.switchback.contrast_reference",
+            "the window law has no reference envelope; it keeps the default Student-t reference",
+            f"{_WINDOW_LAW_FRAME_TESTS}::test_window_law_interactions_refuse",
+        ),
+    ),
+}
+
 
 @dataclass(frozen=True)
 class Cell:

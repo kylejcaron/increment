@@ -241,6 +241,7 @@ Assignment: Type the assignment declaration accepted by planning and switchback 
 ParallelAssignment: Declare ordinary parallel-arm assignment for planning.
 IndependentBernoulliOrder: Declare independent per-unit switchback orders.
 SharedScheduleOrder: Declare one switchback schedule shared by every unit.
+BernoulliWindowOrder: Flip an independent coin for each switchback window.
 FixedCountOrder: Randomly treat a fixed number of periods in each switchback cycle.
 SwitchbackWindow: Declare a switchback washout and observation window.
 SwitchbackAssignment: Declare a switchback assignment mechanism.
@@ -329,6 +330,8 @@ simulate_overlap: Rehearse decisions with prespecified per-cell outcome distribu
 [increment.power]
 SwitchbackBaseline: Supply switchback planning variance and correlation assumptions.
 SwitchbackPowerResult: Read a switchback power solver's answer.
+SwitchbackWindowBaseline: Describe window-level spread for planning a per-window coin-flip switchback.
+SwitchbackWindowPowerResult: Read the power, standard error and refusal chance of a per-window coin-flip switchback.
 ContrastDecisionProcedure: Specify the additive null, tail and significance level for a switchback power plan.
 SwitchbackTrajectoryBaseline: Retain whole pilot trajectories for unequal-exposure planning.
 SwitchbackConversionBaseline: Specify retained-window event risk for conversion planning.
@@ -407,6 +410,7 @@ RolloutSegment: Read one segment's rollout evidence.
 RolloutSegments: Read every segment's rollout evidence.
 PowerResult: Read a power solver's answer.
 SwitchbackPowerResult: Read a switchback power solver's answer.
+SwitchbackWindowPowerResult: Read the power, standard error and refusal chance of a per-window coin-flip switchback.
 UnitCycleFailureCount: Read Monte Carlo failure counts of a unit-cycle power model.
 UnitCycleLawMoments: Read the population moments of a unit-cycle law.
 UnitCyclePowerLowerBoundResult: Read a certified unit-cycle power lower bound.

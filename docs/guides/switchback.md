@@ -31,23 +31,30 @@ CT means control then treatment; TC means treatment then control.
   for a new draw per unit-cycle, or `"shared_block"` for a common draw
   across the roster. Don't use this for a deterministic rotation, a
   calendar restriction or a scheduler that favors particular positions.
+- **One coin per window:** `BernoulliWindowOrder(probability_treated=p, independence_unit=...)`
+  gives each window its own coin; see [Flip a coin for each window](#flip-a-coin-for-each-window).
 
-With independent orders, inference averages each unit's cycles and uses
-the variation between units. With a shared order, it averages the roster
-in each block and uses the variation between blocks. Adding stores to the
-same blocks does not add independent draws. Neither t interval guarantees
-finite-sample coverage: in one paired four-unit study design, the nominal
-95% interval covered zero on only 302 of 512 null attempts. See the
-[paired measurements](../reference/switchback-inference.md#coverage-with-few-units-or-blocks);
+With independent one-period-per-arm or fixed-count orders (`IndependentBernoulliOrder`,
+or `FixedCountOrder` with `independence_unit="unit_cycle"`), inference averages each
+unit's cycles and uses the variation between units. With a shared order
+(`SharedScheduleOrder`, or `FixedCountOrder` with `"shared_block"`), it averages the
+roster in each block and uses the variation between blocks. Adding stores to the same
+blocks does not add independent draws. A per-window coin schedule uses the variation
+between windows instead; see [Flip a coin for each window](#flip-a-coin-for-each-window).
+None of these t intervals guarantees finite-sample coverage: in one paired four-unit
+study design, the nominal 95% interval covered zero on only 302 of 512 null attempts.
+See the [paired measurements](../reference/switchback-inference.md#coverage-with-few-units-or-blocks);
 they are not a calibration of the fixed-count design below.
 
 ### Washout and carryover
 
-Each period has `washout_steps + observation_steps` scheduled steps. Discard the
+Each period (a window, for a per-window coin-flip schedule) has
+`washout_steps + observation_steps` scheduled steps. Discard the
 washout and then `carryover_order` extra steps; the retained count is
 `observation_steps - carryover_order`. Orders 0, 1 and 2 are supported
 when enough steps remain. A mean sums the retained values in each period.
 A conversion is one indicator: did **any** event occur in those steps?
+Lengthen the windows or the washout when carryover outlasts the discarded steps.
 
 !!! warning "Discard enough time for carryover to end"
     The assumption `no_residual_carryover_after_discarded_steps` must hold
@@ -376,6 +383,181 @@ is always busier than the others. Even with 48 blocks, the nominal 5% test
 can call a difference on 7.14% of assignments. See the [calendar and exact
 count](../reference/switchback-inference.md#unadjusted-means-and-conversions).
 More transactions in each block don't create more independent draws.
+
+## Flip a coin for each window
+
+`BernoulliWindowOrder(probability_treated=p, independence_unit=...)` gives each window
+its own coin. The window is the randomized unit.
+
+- `independence_unit="unit_cycle"`: one coin per store and window.
+- `independence_unit="shared_block"`: one coin per window for the whole roster, so
+  every store in that window gets the same arm.
+
+The estimate is an average effect **per store per window** over the kept units below.
+With one coin for the roster, each window's roster values are averaged first, so
+adding stores to the same schedule does not add independent draws.
+
+!!! warning "Units with one arm short are left out"
+    A unit with fewer than two windows in an arm is dropped from the estimate. The
+    count, `excluded_units`, covers the whole schedule, not each metric, and the
+    readout warns with `readouts.switchback.excluded_units`. The estimate then describes
+    only the kept units. A shared-roster schedule with fewer than two windows in an arm,
+    or with no kept unit, refuses.
+
+A forecast-adjusted metric needs at least three windows per arm in every kept unit. A
+kept unit with exactly two windows in an arm makes the whole metric unavailable
+(`insufficient_replicates`).
+
+The readout warns with `readouts.switchback.few_minority_windows` when the smaller arm has
+fewer than 40 windows. The [measured interval coverage](../reference/switchback-inference.md#per-window-interval-coverage)
+shows how the intervals hold up at each size.
+
+```python
+import random
+
+import polars as pl
+
+from increment import AnalysisPlan, MetricSpec, Randomized, from_switchback_frame, run
+from increment.estimators import BernoulliWindowOrder, SwitchbackAssignment, SwitchbackWindow
+
+assignment = SwitchbackAssignment(
+    sequence=BernoulliWindowOrder(probability_treated=0.5, independence_unit="unit_cycle"),
+    window=SwitchbackWindow(washout_steps=0, observation_steps=1),
+)
+# Ten stores by ten windows; each store-window carries its own coin.
+rng = random.Random(2)
+window_rows = pl.DataFrame(
+    [
+        {
+            "store": store,
+            "window": window,
+            "arm": "treatment" if rng.random() < 0.5 else "control",
+            "orders": round(10 + 4 * rng.random(), 2),
+        }
+        for store in "abcdefghij"
+        for window in range(10)
+    ]
+)
+experiment, reader = from_switchback_frame(
+    window_rows,  # one row per store and window
+    unit="store",
+    cycle="window",  # names the column that identifies each window
+    group="arm",
+    metrics=[MetricSpec(name="orders", preferred_direction="increase")],
+    identification=Randomized(control_group="control"),
+    assignment=assignment,
+    plan=AnalysisPlan(primary="orders"),
+)
+result = run(experiment, reader)
+```
+
+- `allocation` may be left out. It is then `{control: 1 - p, treatment: p}`, which requires
+  exactly one non-control arm.
+- Leave out `period` and `step`. Each window is one step, so no period column is needed.
+  Pass `step` when a window has a washout or more than one step; otherwise the frame refuses,
+  naming `step`.
+
+In a warehouse declaration, write the same design with `period: null` and `step: null` in
+`columns`. An omitted column still means a column with that name. `health_check` on a window
+schedule that cannot be admitted refuses with `insufficient_windows_per_arm`, as frame
+construction does.
+
+### Plan from history first
+
+`SwitchbackWindowBaseline.from_control_windows` plans from untreated windows you already
+have: stores by windows, after washout.
+
+```python
+from increment.power import (
+    ContrastDecisionProcedure,
+    SwitchbackWindowBaseline,
+    switchback_minimum_detectable_effect,
+)
+
+# Untreated history: four stores by six windows, after washout.
+history_orders = [
+    [10.2, 9.8, 11.1, 10.4, 9.6, 10.9],
+    [12.0, 11.5, 12.3, 11.8, 12.6, 11.9],
+    [8.7, 9.1, 8.4, 9.0, 8.8, 9.3],
+    [10.5, 10.0, 10.9, 10.2, 10.7, 9.9],
+]
+baseline = SwitchbackWindowBaseline.from_control_windows(
+    assignment=assignment,
+    metric="orders",
+    control="control",
+    treatment="treatment",
+    observed=history_orders,  # units by windows, after washout
+)
+procedure = ContrastDecisionProcedure(
+    metric="orders",
+    role="primary",
+    alternative="two-sided",
+    preferred_direction="increase",
+    null_abs=0.0,
+    alpha=0.05,
+    reference=None,
+)
+for stores in (20, 40):
+    result = switchback_minimum_detectable_effect(stores, baseline, procedure, target_power=0.8)
+    print(stores, result.delta, result.power)
+```
+
+The count is stores at unit grain and windows at shared grain. The SDs are on the scale the
+design averages over: with one coin per store, `sd_control` and `sd_treated` are the standard
+deviations of one store's window values; with one coin for the roster, they are the standard
+deviations of the roster-mean window value. The history plan rests on three assumptions:
+
+- The history is at least as long as the planned study and representative of it: the same
+  stores, season and traffic.
+- `sd_treated` equals `sd_control` under an additive effect. The baseline sets `sd_treated`
+  to `sd_control` when omitted, so this assumption is carried silently.
+- Both SDs are 80% upper bounds on the pooled spread, not point estimates.
+
+### Then plan from a pilot
+
+`planning_baseline(experiment, reader, "orders")` builds the same kind of baseline from a
+completed pilot, with the same 80% upper bound. A per-window design pools each arm's spread
+separately by degrees of freedom: `sd_treated` from the treated arm's windows and `sd_control`
+from the control arm's windows.
+
+```python
+from increment.workflows import planning_baseline
+
+pilot_experiment, pilot_reader = from_switchback_frame(
+    window_rows,
+    unit="store",
+    cycle="window",
+    group="arm",
+    metrics=[MetricSpec(name="orders", preferred_direction="increase")],
+    identification=Randomized(control_group="control"),
+    assignment=assignment,
+    plan=AnalysisPlan(primary="orders"),
+)
+pilot = planning_baseline(pilot_experiment, pilot_reader, "orders")
+for stores in (20, 40):
+    result = switchback_minimum_detectable_effect(stores, pilot, procedure, target_power=0.8)
+    print(stores, result.delta, result.power)
+```
+
+`switchback_achieved_power`, `switchback_minimum_detectable_effect` and
+`switchback_required_blocks_or_units` accept a window baseline. `switchback_profile_plan`
+and `SwitchbackBaseline` refuse this schedule. `switchback_schedule_refusal_probability`
+takes the window assignment and reports the chance the planned schedule cannot be admitted.
+
+- **Carryover across windows is not in the data.** Nothing in the record shows it. When
+  carryover lasts longer than the discarded steps, lengthen the windows or the washout.
+- **Coverage is calibrated for at least 40 minority windows.** Skewed outcomes were not
+  simulated. The shared 48-window, p = .8 cell (9.6 minority windows) covers .927 to .938
+  under Welch; it is reported but not gated.
+- **Planned kept units are an expectation.** Power uses the expected number of kept units,
+  `K̄ = N·A / (1 − (1 − A)^N)`, where `A` is a unit's admission probability. This
+  approximates the exact distribution of the kept count. The schedule refusal probability,
+  `(1 − A)^N`, is exact. See
+  [per-window coin-flip planning](../reference/switchback-inference.md#per-window-coin-flip-planning).
+- **Ratio metrics** are supported; their interval coverage is not simulated.
+- **Stores with different window counts** are planned at one common `windows_per_unit`.
+- See the [capability matrix](../reference/capabilities-by-entry-point.md#per-window-coin-flip-switchback-by-method)
+  for which metrics and options each route supports.
 
 ## Analyze a switchback from warehouse definitions
 

@@ -10,9 +10,9 @@ import numpy as np
 import polars as pl
 import pytest
 
-from increment import from_switchback_frame
+from increment import AnalysisPlan, from_switchback_frame
 from increment.artifacts import artifact_context
-from increment.errors import CapabilityError, InvalidRequestError
+from increment.errors import CapabilityError, CodedError, InvalidRequestError
 from increment.estimation.contrast import ContrastStats
 from increment.estimation.contrast_results import ContrastResult, ContrastResults
 from increment.estimation.engine import Method
@@ -26,7 +26,7 @@ from increment.semantics.assignment import (
     SwitchbackWindow,
 )
 from increment.semantics.design import Randomized
-from increment.semantics.models import Winsorization
+from increment.semantics.models import InferenceSpec, Winsorization
 from increment.semantics.unit_cycle import UnitCycleTApproximation
 from tests.analysis_factory import view_readout
 from tests.capability_consumers_scalar import (
@@ -1340,6 +1340,47 @@ def test_switchback_rejects_empty_and_non_string_labels(field, value, code, reas
     assert raised.value.context["column"] == field
     assert raised.value.context["reason"] == reason
     assert raised.value.context["field"] == field
+
+
+def _panel_refusal(rows, *, metrics, identification, plan=None):
+    with pytest.raises(CodedError) as raised:
+        from_switchback_panel(
+            pl.DataFrame(rows),
+            unit="unit",
+            cycle="cycle",
+            period="period",
+            step="step",
+            group="group",
+            metrics=metrics,
+            identification=identification,
+            assignment=_assignment(),
+            plan=plan,
+        )
+    return raised.value
+
+
+def test_unequal_allocation_refuses_before_metric_options_on_independent_law():
+    error = _panel_refusal(
+        _rows(),
+        metrics=[MetricSpec(name="mean", winsorization=Winsorization(upper_value=10.0))],
+        identification=Randomized(
+            control_group="control", allocation={"control": 0.2, "treatment": 0.8}
+        ),
+    )
+    assert error.code == "source.frame.switchback.identification"
+    assert error.context["reason"] == "unequal_allocation"
+
+
+def test_always_valid_plan_refuses_before_missing_group_column_on_independent_law():
+    rows = [{key: value for key, value in row.items() if key != "group"} for row in _rows()]
+    error = _panel_refusal(
+        rows,
+        metrics={"mean": "mean"},
+        identification=_identification(),
+        plan=AnalysisPlan(primary=("mean",), inference=InferenceSpec(kind="always_valid")),
+    )
+    assert error.code == "source.frame.switchback.plan"
+    assert error.context["reason"] == "unsupported_inference"
 
 
 def test_switchback_rejects_mean_observation_sum_overflow_with_numeric_context():

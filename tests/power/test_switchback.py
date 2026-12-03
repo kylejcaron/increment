@@ -693,7 +693,7 @@ def test_solvers_reject_wrong_input_types(solver, input_name, value):
 
 def test_numpy_integer_n_matches_python_int():
     b, p = baseline(), procedure()
-    assert achieved(np.int64(20), 1.0, b, p) == achieved(20, 1.0, b, p)  # ty: ignore[invalid-argument-type]
+    assert achieved(np.int64(20), 1.0, b, p) == achieved(20, 1.0, b, p)  # ty: ignore[no-matching-overload]
 
 
 def test_solvers_consume_validated_copies(solver):

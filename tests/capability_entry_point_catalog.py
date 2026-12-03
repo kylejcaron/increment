@@ -67,12 +67,16 @@ class InteractionBinding:
     ingress: str
 
 
+WINDOW_LAW = "window_law"
+
+
 @dataclass(frozen=True)
 class SwitchbackBinding:
-    """One recorded warehouse switchback method interaction on a switchback route."""
+    """One recorded switchback method interaction: warehouse, or a law such as ``WINDOW_LAW``."""
 
     name: str
     ingress: str
+    law: str | None = None
 
 
 @dataclass(frozen=True)
@@ -221,10 +225,18 @@ def resolve_binding(binding: Binding) -> CellDisplay:
 
 def _switchback_peer(binding: SwitchbackBinding) -> MatrixBinding | SwitchbackVerdict:
     """The recorded verdict, or the matrix leg that records the dataframe peer."""
-    from tests.parity_harness.matrix import WAREHOUSE_SWITCHBACK_INTERACTIONS
+    from tests.parity_harness.matrix import (
+        WAREHOUSE_SWITCHBACK_INTERACTIONS,
+        WINDOW_LAW_SWITCHBACK_INTERACTIONS,
+    )
 
+    records = (
+        WINDOW_LAW_SWITCHBACK_INTERACTIONS
+        if binding.law == WINDOW_LAW
+        else WAREHOUSE_SWITCHBACK_INTERACTIONS
+    )
     try:
-        interaction = WAREHOUSE_SWITCHBACK_INTERACTIONS[binding.name]
+        interaction = records[binding.name]
     except KeyError as exc:
         raise KeyError(f"unknown switchback interaction {binding.name!r}") from exc
     if binding.ingress == D:
@@ -1805,6 +1817,7 @@ _AUXILIARY_ROWS: tuple[EntryRow, ...] = (
                 _consumer("callable_experiment_health", "health_unit_summary"),
                 _consumer("callable_experiment_health", "health_unit_panel"),
                 _consumer("callable_experiment_health", "health_switchback"),
+                _consumer("callable_experiment_health", "health_switchback_window_law"),
                 _consumer("callable_experiment_health", "health_moments"),
             ),
         },
@@ -1985,9 +1998,34 @@ def _switchback_warehouse_row() -> EntryRow:
     )
 
 
+def _switchback_window_row() -> EntryRow:
+    from tests.parity_harness.matrix import WINDOW_LAW_SWITCHBACK_INTERACTIONS
+
+    def clauses(ingress: str) -> tuple[CellClause, ...]:
+        return tuple(
+            CellClause(interaction.label, SwitchbackBinding(name, ingress, law=WINDOW_LAW))
+            for name, interaction in WINDOW_LAW_SWITCHBACK_INTERACTIONS.items()
+        )
+
+    parallel = _unmeasured("a per-window switchback needs a window schedule")
+    return _row(
+        "switchback-window-interactions",
+        "Per-window coin-flip switchback by method",
+        {
+            S: (parallel,),
+            P: (parallel,),
+            SB: clauses(SB),
+            D: clauses(D),
+            A: (parallel,),
+            M: (parallel,),
+        },
+        notes={D: "window schedule declared in warehouse definitions"},
+    )
+
+
 ENTRY_ROWS: tuple[EntryRow, ...] = (
     _INGRESS_ROWS
-    + (_switchback_warehouse_row(),)
+    + (_switchback_warehouse_row(), _switchback_window_row())
     + _AUXILIARY_ROWS
     + _STORED_STATE_ROWS
     + _cuped_interaction_rows()

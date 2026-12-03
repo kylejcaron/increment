@@ -63,8 +63,9 @@ class SwitchbackObservationSchedule:
 
     ``units`` and ``cycles`` declare the expected roster and number of cycles starting
     at zero, even if a unit or the last cycle is absent from ``assignments``. The log
-    uses the builder's unit, cycle, period and group columns. An observation need not
-    repeat the arm; if it does, the two labels must agree.
+    uses the builder's unit, cycle, period and group columns; a per-window coin-flip
+    schedule may omit the period column. The log never has a step column. An observation need
+    not repeat the arm; if it does, the two labels must agree.
 
     ``complete_event_metrics`` names sparse feeds known to cover every retained step.
     For those metrics only, ``missing='zero'`` means an absent event row contributes

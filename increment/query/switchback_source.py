@@ -9,6 +9,7 @@ from dataclasses import dataclass, replace
 from numbers import Integral
 from typing import Any, NoReturn, cast
 
+import ibis
 import numpy as np
 
 from increment._assignment_refusals import refuse_assignment_selection
@@ -16,6 +17,7 @@ from increment._evidence_refusals import refuse_operation
 from increment._fact_resolution_refusals import FACT_DECLARED_ANY
 from increment._metric_specs import MetricSpec
 from increment._source_types import EvidenceCapabilities, refuse_switchback_live_read
+from increment._study import SWITCHBACK_IDENTIFICATION, derive_window_allocation
 from increment._switchback_refusals import (
     SWITCHBACK_ASSIGNMENT_UNRECORDED,
     SWITCHBACK_COLUMNS,
@@ -30,7 +32,8 @@ from increment._switchback_refusals import (
 from increment.errors import CodedError, refuse
 from increment.estimation.contrast import UnavailableContrastStats
 from increment.query._relation_resolver import resolve_relation_table
-from increment.semantics.assignment import FixedCountOrder
+from increment.semantics.assignment import BernoulliWindowOrder, FixedCountOrder
+from increment.semantics.design import Encouragement, Observational, Randomized
 from increment.semantics.models import Metric, SwitchbackDeclaration
 from increment.switchback import (
     MissingForecast,
@@ -94,6 +97,8 @@ class SwitchbackRelations:
     schedule: Any
     observations: Any | None
     forecasts: Any | None
+    period: str
+    step: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,6 +108,22 @@ class PreparedSwitchback:
     relations: SwitchbackRelations
     schedule: tuple[Any, ...]
     forecasts: dict[str, np.ndarray | MissingForecast]
+
+
+def _stand_in_column(role: str, reserved: frozenset[str], *relations: Any) -> str:
+    """Name a constant column that no reserved name or involved relation already uses."""
+    taken = set(reserved)
+    for relation in relations:
+        if relation is not None:
+            taken.update(relation.columns)
+    name = role
+    while name in taken:
+        name = f"_{name}"
+    return name
+
+
+def _with_constant_column(relation: Any, name: str) -> Any:
+    return relation.mutate(**{name: ibis.literal(0, type="int64")})
 
 
 class SwitchbackWarehouseSource:
@@ -153,6 +174,25 @@ class SwitchbackWarehouseSource:
         fact = self._fact(fact_name)
         return fact.column if fact.column is not None else fact_name
 
+    def _reserved_column_names(self) -> frozenset[str]:
+        """Names a stand-in column must avoid: declared roles, metric fact and forecast columns."""
+        columns = self._declaration.columns
+        roles = (
+            ()
+            if columns is None
+            else (columns.unit, columns.cycle, columns.period, columns.step, columns.group)
+        )
+        names = {name for name in roles if name is not None}
+        for metric in self.context.metrics:
+            facts = (
+                (metric.numerator.fact, metric.denominator.fact)
+                if metric.type == "ratio"
+                else (metric.fact,)
+            )
+            names.update(self._fact_column(fact) for fact in facts)
+        names.update(self._forecast_columns(tuple(self.context.metrics)).values())
+        return frozenset(names)
+
     @property
     def evidence(self) -> EvidenceCapabilities:
         return EvidenceCapabilities(
@@ -195,24 +235,45 @@ class SwitchbackWarehouseSource:
         return metadata
 
     def resolve_relations(self) -> SwitchbackRelations:
-        """Resolve the declared names through Ibis' identifier-aware table API."""
+        """Resolve the declared names through Ibis' identifier-aware table API.
+
+        A role the declaration sets to null becomes a constant column that every
+        window reads the same, so the schedule needs no declared column for it.
+        """
         con = self._session.con
         declaration = self._declaration
+        roster = resolve_relation_table(con, declaration.roster)
+        schedule = resolve_relation_table(con, declaration.schedule)
+        observations = resolve_relation_table(con, declaration.observations)
+        forecasts = (
+            None
+            if declaration.forecasts is None
+            else resolve_relation_table(con, declaration.forecasts)
+        )
+        reserved = self._reserved_column_names()
+        period, step = declaration.period_column, declaration.step_column
+        if period is None:
+            period = _stand_in_column("period", reserved, schedule, observations, forecasts)
+            schedule = _with_constant_column(schedule, period)
+            observations = _with_constant_column(observations, period)
+            if forecasts is not None:
+                forecasts = _with_constant_column(forecasts, period)
+        if step is None:
+            step = _stand_in_column("step", reserved, schedule, observations, forecasts)
+            observations = _with_constant_column(observations, step)
         return SwitchbackRelations(
-            roster=resolve_relation_table(con, declaration.roster),
-            schedule=resolve_relation_table(con, declaration.schedule),
-            observations=resolve_relation_table(con, declaration.observations),
-            forecasts=(
-                None
-                if declaration.forecasts is None
-                else resolve_relation_table(con, declaration.forecasts)
-            ),
+            roster=roster,
+            schedule=schedule,
+            observations=observations,
+            forecasts=forecasts,
+            period=period,
+            step=step,
         )
 
     def prepare_schedule_for_relations(self, relations: SwitchbackRelations) -> tuple[Any, ...]:
         """Validate assignment evidence once for a pinned relation scope."""
         roster, schedule = relations.roster, relations.schedule
-        unit, cycle, period, _step, group = self._role_columns()
+        unit, cycle, period, _step, group = self._role_columns(relations)
         self._require_relation_columns(roster, (unit,), "roster")
         self._require_relation_columns(schedule, (unit, cycle, period, group), "schedule")
         return self._validate_schedule(
@@ -224,13 +285,13 @@ class SwitchbackWarehouseSource:
             group,
         )
 
-    def _role_columns(self) -> tuple[str, str, str, str, str]:
+    def _role_columns(self, relations: SwitchbackRelations) -> tuple[str, str, str, str, str]:
         columns = self._declaration.columns
         return (
             "unit" if columns is None else columns.unit,
             "cycle" if columns is None else columns.cycle,
-            "period" if columns is None else columns.period,
-            "step" if columns is None else columns.step,
+            relations.period,
+            relations.step,
             "group" if columns is None else columns.group,
         )
 
@@ -270,7 +331,7 @@ class SwitchbackWarehouseSource:
         roster, schedule = relations.roster, relations.schedule
         observations = relations.observations
         assert observations is not None
-        unit, cycle, period, step, group = self._role_columns()
+        unit, cycle, period, step, group = self._role_columns(relations)
         conversion = metric.type == "conversion"
         ratio = metric.type == "ratio"
         aggregation = "any" if conversion else "ratio" if ratio else "sum"
@@ -422,7 +483,7 @@ class SwitchbackWarehouseSource:
         """Validate metric-independent observation keys for a captured schedule."""
         schedule, observations = relations.schedule, relations.observations
         assert observations is not None
-        unit, cycle, period, step, _ = self._role_columns()
+        unit, cycle, period, step, _ = self._role_columns(relations)
         self._validate_observations(
             observations.select(unit, cycle, period, step),
             schedule.select(unit, cycle, period),
@@ -683,7 +744,7 @@ class SwitchbackWarehouseSource:
         units, cycles, periods, assigned, control, treatment, assignment = schedule_values
         ratio = metric.type == "ratio"
         conversion = metric.type == "conversion"
-        values: dict[str, np.ndarray | list[Any]] = (
+        buckets: dict[str, np.ndarray | list[Any]] = (
             {column: [] for column in measure_columns} if ratio else {metric.name: []}
         )
         for key in expected_keys:
@@ -712,7 +773,7 @@ class SwitchbackWarehouseSource:
                         period=key[2],
                         reason="aggregated_outcome_nonfinite",
                     )
-                cast(list[Any], values[column]).append(value)
+                cast(list[Any], buckets[column]).append(value)
         summaries = RetainedPeriodSummaries(
             units=units,
             cycles=cycles,
@@ -721,7 +782,8 @@ class SwitchbackWarehouseSource:
             arms=tuple(assigned[key] for key in expected_keys),
             control_group=control,
             treatment_group=treatment,
-            values=values,
+            values={} if ratio else buckets,
+            column_totals=buckets if ratio else {},
             window=assignment.window,
             forecasts=forecasts,
         )
@@ -825,24 +887,7 @@ class SwitchbackWarehouseSource:
                     period=current[2],
                     reason="duplicate_assignment_cells",
                 )
-            arm = row[group]
-            if arm is None:
-                refuse(
-                    SWITCHBACK_MISSINGNESS,
-                    message=f"switchback group column {group!r} contains null/NaN values",
-                    column=group,
-                    reason="null_group",
-                )
-            if not isinstance(arm, str) or not arm:
-                refuse(
-                    SWITCHBACK_COLUMNS,
-                    message="logged arms must have nonempty string labels",
-                    column=group,
-                    field="group",
-                    values=[arm],
-                    reason="empty_label" if arm == "" else "non_string_label",
-                )
-            assigned[current] = arm
+            assigned[current] = _checked_arm_label(row[group], group)
         expected_keys = tuple(
             (member, current_cycle, current_period)
             for member in units
@@ -878,7 +923,7 @@ class SwitchbackWarehouseSource:
         schedule_state = _ScheduleState(units, treated)
         treated_periods = sequence.treated_periods if isinstance(sequence, FixedCountOrder) else 1
         invalid = np.flatnonzero(treated.sum(axis=2).ravel() != treated_periods)
-        if invalid.size:
+        if invalid.size and not isinstance(sequence, BernoulliWindowOrder):
             unit_index, cycle_index = np.unravel_index(int(invalid[0]), treated.shape[:2])
             cycle_assignment = tuple(treated[unit_index, cycle_index].tolist())
             observed_arms = tuple(treatment if value else control for value in cycle_assignment)
@@ -1067,7 +1112,7 @@ class SwitchbackWarehouseSource:
             return {}
         forecasts = relations.forecasts
         assert forecasts is not None
-        unit, cycle, period, _step, _group = self._role_columns()
+        unit, cycle, period, _step, _group = self._role_columns(relations)
         (
             units,
             _assignment,
@@ -1185,7 +1230,7 @@ class SwitchbackWarehouseSource:
     ) -> tuple[Any, SwitchbackRelations]:
         """Capture only roles and requested outcomes; assignment checks omit outcomes."""
         relations = self.resolve_relations()
-        unit, cycle, period, step, group = self._role_columns()
+        unit, cycle, period, step, group = self._role_columns(relations)
         projected: dict[str, Any] = {}
         if assignment_only:
             self._require_relation_columns(relations.roster, (unit,), "roster")
@@ -1258,6 +1303,8 @@ class SwitchbackWarehouseSource:
                 schedule=captured("switchback:schedule"),
                 observations=captured("switchback:observations"),
                 forecasts=captured("switchback:forecasts"),
+                period=relations.period,
+                step=relations.step,
             )
         except BaseException:
             pinned.drop_materialized()
@@ -1280,3 +1327,74 @@ class SwitchbackWarehouseSource:
             route="build switchback planning evidence with from_switchback_frame",
             request=metric.name,
         )
+
+
+def _checked_arm_label(arm: object, group: str) -> str:
+    """Return a logged arm label, refusing nulls and non-text or empty labels."""
+    if arm is None:
+        refuse(
+            SWITCHBACK_MISSINGNESS,
+            message=f"switchback group column {group!r} contains null/NaN values",
+            column=group,
+            reason="null_group",
+        )
+    if not isinstance(arm, str) or not arm:
+        refuse(
+            SWITCHBACK_COLUMNS,
+            message="logged arms must have nonempty string labels",
+            column=group,
+            field="group",
+            values=[arm],
+            reason="empty_label" if arm == "" else "non_string_label",
+        )
+    return arm
+
+
+def resolve_window_identification(
+    con: Any,
+    declaration: SwitchbackDeclaration,
+    design: Randomized | Encouragement | Observational,
+) -> Randomized | Encouragement | Observational:
+    """Fill an omitted per-window allocation from the arms the schedule relation logs.
+
+    Runs at build time, before any observation is read, so the study envelope carries the
+    derived allocation. Designs that declare their allocation, and orders other than a
+    per-window coin, pass through unchanged. The treatment label is the single non-control
+    arm; zero or several refuse with ``invalid_allocation``.
+    """
+    sequence = declaration.assignment.sequence
+    if not (
+        isinstance(design, Randomized)
+        and design.allocation is None
+        and isinstance(sequence, BernoulliWindowOrder)
+    ):
+        return design
+    group = "group" if declaration.columns is None else declaration.columns.group
+    schedule = resolve_relation_table(con, declaration.schedule)
+    SwitchbackWarehouseSource._require_relation_columns(schedule, (group,), "schedule")
+    labels = sorted(
+        {
+            _checked_arm_label(arm, group)
+            for arm in schedule.select(group).distinct().execute()[group]
+        },
+        key=repr,
+    )
+    allocation = derive_window_allocation(
+        sequence.probability_treated, control_group=design.control_group, realized_labels=labels
+    )
+    if allocation is None:
+        expected_control_weight, expected_treatment_weight = declaration.assignment.exposure
+        refuse(
+            SWITCHBACK_IDENTIFICATION,
+            message="the schedule must realize exactly one non-control arm for a window law",
+            control_group=design.control_group,
+            realized_labels=tuple(labels),
+            expected_control_weight=expected_control_weight,
+            expected_treatment_weight=expected_treatment_weight,
+            reason="invalid_allocation",
+        )
+    return Randomized(
+        control_group=design.control_group,
+        allocation=allocation,
+        allocation_scheme=design.allocation_scheme,
+    )
