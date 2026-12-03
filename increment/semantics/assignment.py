@@ -48,7 +48,7 @@ _REFUSALS = refusals(
         ),
         "definition.assignment.carryover_order_range": "carryover_order={carryover_order} must satisfy 0 <= carryover_order < observation_steps={observation_steps}; an order at or past observation_steps would discard the entire retained window",
         "definition.assignment.bernoulli_window_periods": "a bernoulli_window cycle is one window: use periods_per_cycle=1 (got {periods_per_cycle})",
-        "definition.assignment.calendar": "Invalid switchback calendar: {reason}.",
+        "definition.assignment.calendar": ("Invalid switchback calendar: {route}.", ("reason",)),
     },
 )
 _raise = raiser(_REFUSALS)
@@ -198,14 +198,22 @@ class SwitchbackCalendar(_AssignmentModel):
     @classmethod
     def _utc_start(cls, v: datetime) -> datetime:
         if v.utcoffset() is None:
-            _raise("definition.assignment.calendar", reason="naive_start")
+            _raise(
+                "definition.assignment.calendar",
+                reason="naive_start",
+                route="give start a time zone, e.g. datetime(2026, 3, 2, 8, tzinfo=UTC)",
+            )
         return v.astimezone(UTC)
 
     @field_validator("step")
     @classmethod
     def _positive_step(cls, v: timedelta) -> timedelta:
         if v <= timedelta(0):
-            _raise("definition.assignment.calendar", reason="nonpositive_step")
+            _raise(
+                "definition.assignment.calendar",
+                reason="nonpositive_step",
+                route="use a positive step, e.g. timedelta(hours=1)",
+            )
         return v
 
     @field_serializer("start", when_used="json")

@@ -3152,13 +3152,13 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-<p>Invalid switchback calendar: {reason}.</p>
+<p>Invalid switchback calendar: {route}.</p>
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
 **Error class:** `InvalidRequestError`
 
-**Context keys:** `reason`
+**Context keys:** `reason`, `route`
 
 **Registering modules:** `increment.semantics.assignment`
 
@@ -25260,7 +25260,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `message`
 
-**Registering modules:** `increment._frame_switchback_calendar`, `increment._switchback_refusals`, `increment.query.switchback_source`, `increment.switchback`
+**Registering modules:** `increment._switchback_refusals`, `increment.query.switchback_source`, `increment.switchback`
 
 <span id="source.frame.switchback.domain"></span>
 
