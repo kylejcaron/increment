@@ -347,6 +347,16 @@ def test_null_group_label_in_a_step_refuses(backend):
     )
 
 
+def test_nan_group_label_in_a_step_refuses():
+    native = pl.DataFrame({**_events("orders", [1, 1]), "arm": [0.0, float("nan")]})
+    with pytest.raises(InvalidRequestError) as raised:
+        _combine_native(native, [MetricSpec(name="orders")], group="arm")
+    assert (raised.value.code, raised.value.context["reason"]) == (
+        "source.frame.switchback.missingness",
+        "null_group",
+    )
+
+
 @pytest.mark.parametrize("native", [pl.DataFrame, pd.DataFrame, pa.table])
 def test_read_column_named_like_a_temporary_refuses_its_overflow(native):
     events = {**_events("orders", [1, 2]), "__missing_0": [2**62, 2**62]}
