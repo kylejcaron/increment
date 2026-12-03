@@ -228,6 +228,25 @@ def _definitions(
     return definitions
 
 
+class _RunRefusal(Exception):
+    """A CodedError raised while running a built experiment, not while loading its design."""
+
+    def __init__(self, error: CodedError):
+        super().__init__(error)
+        self.error = error
+
+
+def _readout(experiment: Any, reader: Any):
+    """The first readout. A refusal raised while running is wrapped so the record test can tell
+    it from a load-time refusal."""
+    from increment import run
+
+    try:
+        return run(experiment, reader).readout()[0]
+    except CodedError as err:
+        raise _RunRefusal(err) from err
+
+
 def _warehouse_result(
     tmp_path: Any,
     con: Any,
@@ -239,7 +258,6 @@ def _warehouse_result(
 ):
     import yaml
 
-    from increment import run
     from increment.builders import from_definitions
 
     path = tmp_path / "definitions.yaml"
@@ -248,7 +266,7 @@ def _warehouse_result(
         warnings.simplefilter("ignore", IncrementWarning)
         experiment, reader = from_definitions(path, con, experiment_name="exp")
     try:
-        return run(experiment, reader).readout()[0]
+        return _readout(experiment, reader)
     finally:
         reader.close()
 
@@ -262,7 +280,7 @@ def _frame_result(
 ):
     import polars as pl
 
-    from increment import MetricSpec, from_switchback_frame, run
+    from increment import MetricSpec, from_switchback_frame
     from increment.semantics.assignment import (
         FixedCountOrder,
         IndependentBernoulliOrder,
@@ -310,7 +328,7 @@ def _frame_result(
         plan=plan,
     )
     try:
-        return run(experiment, reader).readout()[0]
+        return _readout(experiment, reader)
     finally:
         reader.close()
 
@@ -441,7 +459,7 @@ def test_relative_margin_is_refused_on_both_routes(tmp_path, route):
     assert (err.code, err.context["reason"]) == ("source.frame.switchback.plan", "relative_margin")
 
 
-def _run_case(tmp_path: Any, key: str, route: str):
+def _outcome(tmp_path: Any, key: str, route: str):
     """The outcome of one recorded percent-lift case on one route: a ContrastResult, or the
     CodedError the route raises."""
     from tests.estimation.test_unit_cycle_envelope import envelope
@@ -480,14 +498,25 @@ def _run_case(tmp_path: Any, key: str, route: str):
     raise KeyError(key)
 
 
+def _run_case(tmp_path: Any, key: str, route: str) -> tuple[str, Any]:
+    """(stage, outcome). The stage is "request" when the run refused or returned a result, and
+    "declaration" when the route refused while loading the design."""
+    try:
+        outcome = _outcome(tmp_path, key, route)
+    except _RunRefusal as err:
+        return "request", err.error
+    if isinstance(outcome, CodedError):
+        return "declaration", outcome
+    return "request", outcome
+
+
 @pytest.mark.parametrize("key", sorted(SWITCHBACK_PERCENT_LIFT))
 @pytest.mark.parametrize("route", ("frame", "warehouse"))
 def test_percent_lift_record_matches_measured_behaviour(tmp_path, key, route):
     interaction = SWITCHBACK_PERCENT_LIFT[key]
     verdict = interaction.warehouse if route == "warehouse" else interaction.frame
     assert verdict is not None
-    outcome = _run_case(tmp_path, key, route)
-    stage = "declaration" if isinstance(outcome, CodedError) else "request"
+    stage, outcome = _run_case(tmp_path, key, route)
     assert verdict.stage == stage
     if verdict.status == "supported":
         assert outcome.relative_unavailable_reason is None
