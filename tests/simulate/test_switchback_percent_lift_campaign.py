@@ -8,15 +8,20 @@ import numpy as np
 import pytest
 
 from calibration.switchback_percent_lift import (
+    CONVERSION_EFFECT,
+    LAWS,
+    REASONS,
     Cell,
     LiftMoments,
     draw_cell,
     percent_lift_batch,
     percent_lift_moments,
+    run_cell,
     zero_in_set,
 )
 from increment.decision import ContrastDecisionProcedure
 from increment.estimation.contrast import ContrastStats, estimate_contrast
+from increment.estimation.decision_types import PValueEvidence
 from increment.semantics.unit_cycle import UnitCycleTApproximation
 
 _RNG_SEED = 20261202
@@ -48,10 +53,16 @@ def _cell(
     )
 
 
-def _stats_from(moments: LiftMoments, r: int, units: int, law: str) -> ContrastStats:
-    """Stats for replicate ``r`` read from the batch's own moments: units or blocks."""
+def _stats_from(
+    moments: LiftMoments, r: int, units: int, law: str, *, cycles: int, ct_cycles: int | None
+) -> ContrastStats:
+    """Stats for replicate ``r`` read from the batch's own moments: units or blocks.
+
+    ``ct_cycles`` is the realized CT count for paired laws and None for fixed-count laws.
+    """
     shared = law in _SHARED_LAWS
     fixed = law.startswith("fixed_count")
+    n_cycles = units * cycles
     fields: dict[str, Any] = {
         "metric": "orders",
         "aggregation": "sum",
@@ -61,14 +72,14 @@ def _stats_from(moments: LiftMoments, r: int, units: int, law: str) -> ContrastS
             else ("shared_schedule" if shared else "independent_bernoulli_order")
         ),
         "independence_grain": "shared_block" if shared else "unit_cycle",
-        "probability_ct": None if fixed else 0.5,
+        "probability_ct": LAWS[law].p,
         "carryover_order": 0,
         "observation_steps": 3,
         "retained_steps": 3,
         "control_group": "control",
         "treatment_group": "treatment",
         "n_units": 1 if shared else units,
-        "n_cycles": units if shared else 2 * units,
+        "n_cycles": n_cycles,
         "reference_delta": float(moments.mean_delta[r]),
         "mean_residual": 0.0,
         "m2_delta": float(moments.m2_delta[r]),
@@ -79,6 +90,8 @@ def _stats_from(moments: LiftMoments, r: int, units: int, law: str) -> ContrastS
     }
     if shared:
         fields["n_blocks"] = units
+    if ct_cycles is not None:
+        fields.update(ct_cycles=ct_cycles, tc_cycles=n_cycles - ct_cycles)
     if fixed:
         fields.update(
             periods_per_cycle=4,
@@ -100,16 +113,35 @@ def _procedure(law: str) -> ContrastDecisionProcedure:
     )
 
 
-def _assert_rows_match(deltas: np.ndarray, controls: np.ndarray, law: str) -> np.ndarray:
+def _assert_rows_match(
+    deltas: np.ndarray,
+    controls: np.ndarray,
+    law: str,
+    *,
+    cycles: int | None = None,
+    ct_cycles: np.ndarray | None = None,
+) -> np.ndarray:
     """Assert the batch reproduces the shipped estimator on every row; return its reasons."""
+    cycles = LAWS[law].cycles if cycles is None else cycles
     moments = percent_lift_moments(deltas, controls)
     batch = percent_lift_batch(deltas, controls)
     zero_in = zero_in_set(batch)
     units = deltas.shape[1]
     for r in range(deltas.shape[0]):
-        stats = _stats_from(moments, r, units, law)
-        row = estimate_contrast(stats, _procedure(law)).results[0]
+        ct = None if ct_cycles is None else int(ct_cycles[r])
+        stats = _stats_from(moments, r, units, law, cycles=cycles, ct_cycles=ct)
+        result = estimate_contrast(stats, _procedure(law))
+        row = result.results[0]
         assert batch.reason[r] == (row.relative_unavailable_reason or "")
+        if np.isfinite(batch.additive_lower[r]):
+            assert row.estimate is not None and row.estimate.lb is not None
+            assert batch.additive_lower[r] == pytest.approx(row.estimate.lb, rel=1e-9)
+            assert batch.additive_upper[r] == pytest.approx(row.estimate.ub, rel=1e-9)
+            (evidence,) = result.evidence.values()
+            assert isinstance(evidence, PValueEvidence)
+            assert batch.p_additive[r] == pytest.approx(evidence.p_value, rel=1e-9, abs=1e-15)
+        else:
+            assert row.estimate is None or row.estimate.lb is None
         if row.lift is None or row.lift.value is None:
             assert np.isnan(batch.point[r])
             continue
@@ -130,6 +162,8 @@ def _assert_rows_match(deltas: np.ndarray, controls: np.ndarray, law: str) -> np
 
 _CASES = [
     ("independent", "continuous", 0.0),
+    ("independent_p8", "continuous", 0.0),
+    ("shared", "continuous", 0.0),
     ("fixed_count_shared", "continuous", 0.0),
     ("fixed_count_unit", "conversion", 0.3),
 ]
@@ -139,7 +173,13 @@ _CASES = [
 def test_percent_lift_batch_matches_estimate_contrast(law, outcome, base):
     """The vectorized batch reproduces the shipped estimator on every drawn replicate."""
     draws = draw_cell(_cell(law, outcome=outcome, base=base), np.random.default_rng(_RNG_SEED))
-    _assert_rows_match(draws.deltas, draws.controls, law)
+    _assert_rows_match(
+        draws.deltas,
+        draws.controls,
+        law,
+        cycles=draws.cycles,
+        ct_cycles=draws.ct_cycles,
+    )
 
 
 def _degenerate_rows() -> tuple[np.ndarray, np.ndarray]:
@@ -171,3 +211,20 @@ def test_degenerate_rows_match_estimate_contrast():
     deltas, controls = _degenerate_rows()
     reasons = _assert_rows_match(deltas, controls, "independent")
     assert {"zero_relative_variance", "zero_variance", "zero_denominator", ""} <= set(reasons)
+
+
+def test_run_cell_drops_no_event_populations_and_lists_every_reason():
+    """No-event populations are dropped and counted; every reason appears in the shares."""
+    cell = _cell(
+        "independent",
+        outcome="conversion",
+        base=0.05,
+        n=4,
+        cv=1.2,
+        effect=CONVERSION_EFFECT,
+        reps=200,
+    )
+    record = run_cell(cell)
+    assert record["dropped_no_events"] > 0
+    assert record["admitted"] >= record["dropped_no_events"]
+    assert set(record["reason_shares"]) == {*REASONS, "kept"}

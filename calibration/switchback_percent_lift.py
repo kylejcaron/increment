@@ -6,7 +6,7 @@ vectorized estimator reproduces ``increment.estimation.contrast`` on the same
 moments; the campaign then measures coverage and reason shares over the grid.
 
 Run ``python -m calibration.switchback_percent_lift --time-one`` to time one cell.
-The full campaign is run by a later task; see ``calibration/protocols``.
+The full campaign runs from this module with ``--out``; see ``calibration/protocols``.
 """
 
 from __future__ import annotations
@@ -89,13 +89,21 @@ class Cell:
 
 @dataclass(frozen=True, slots=True)
 class Draws:
-    """Per-replicate arm moments: unit contrasts, control levels, target and admission."""
+    """Per-replicate arm moments, admission, control-event flags and realized target.
+
+    ``admitted`` is the assignment-law admission alone. ``has_control_event`` is False for
+    populations whose control arm recorded no events; their target is undefined (NaN).
+    ``ct_cycles`` counts CT positions for paired laws and is None for fixed-count laws.
+    """
 
     deltas: np.ndarray
     controls: np.ndarray
     admitted: np.ndarray
+    has_control_event: np.ndarray
     theta: np.ndarray
     delta: np.ndarray
+    cycles: int
+    ct_cycles: np.ndarray | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -381,12 +389,23 @@ def draw_cell(cell: Cell, rng: np.random.Generator) -> Draws:
         C = (np.where(~Z, observed, 0.0).sum(axis=-1) / (K - m)).mean(axis=2)
 
     s0 = y0.sum(axis=(1, 2, 3))
-    defined = s0 > 0
+    has_control_event = s0 > 0
     with np.errstate(all="ignore"):
-        theta = np.where(defined, y1.sum(axis=(1, 2, 3)) / np.where(defined, s0, 1) - 1, np.nan)
+        ratio = y1.sum(axis=(1, 2, 3)) / np.where(has_control_event, s0, 1)
+        theta = np.where(has_control_event, ratio - 1, np.nan)
     delta = (y1 - y0).mean(axis=(1, 2, 3))
-    admitted = _admitted(law, cycles, Z, reps, n) & defined
-    return Draws(deltas=T - C, controls=C, admitted=admitted, theta=theta, delta=delta)
+    admitted = _admitted(law, cycles, Z, reps, n)
+    ct_cycles = Z[..., 1].sum(axis=(1, 2)) if law.p is not None else None
+    return Draws(
+        deltas=T - C,
+        controls=C,
+        admitted=admitted,
+        has_control_event=has_control_event,
+        theta=theta,
+        delta=delta,
+        cycles=cycles,
+        ct_cycles=ct_cycles,
+    )
 
 
 def cells() -> tuple[Cell, ...]:
@@ -438,18 +457,26 @@ def _eligible(cell: Cell) -> bool:
 
 
 def run_cell(cell: Cell) -> dict:
-    """Coverage, bounded share, width and reason shares for one cell."""
+    """Coverage, bounded share, width and reason shares for one cell.
+
+    ``admitted`` is the share of all replicates that pass the assignment law. Populations
+    with no control-arm event are dropped and counted in ``dropped_no_events``; every other
+    share is taken over the analysed replicates (admitted, with a control-arm event).
+    """
     start = time.perf_counter()
     draws = draw_cell(cell, np.random.default_rng(cell.seed))
-    adm = draws.admitted
-    n_adm = int(adm.sum())
+    admitted = draws.admitted
+    analysed = admitted & draws.has_control_event
+    dropped = admitted & ~draws.has_control_event
+    n_analysed = int(analysed.sum())
     record: dict = {
         **asdict(cell),
-        "admitted": n_adm / cell.reps,
+        "admitted": float(admitted.mean()),
+        "dropped_no_events": float(dropped.mean()),
         "wall_seconds": None,
         "eligible": _eligible(cell),
     }
-    if n_adm == 0:
+    if n_analysed == 0:
         record.update(
             bounded_share=None,
             unbounded_set_share=None,
@@ -458,16 +485,16 @@ def run_cell(cell: Cell) -> dict:
             coverage_relative_all=None,
             median_width=None,
             disagreement=None,
-            reason_shares={},
+            reason_shares={**dict.fromkeys(REASONS, 0.0), "kept": 0.0},
             judged=False,
             passes=False,
         )
         record["wall_seconds"] = time.perf_counter() - start
         return record
 
-    batch = percent_lift_batch(draws.deltas[adm], draws.controls[adm])
-    theta = draws.theta[adm]
-    delta = draws.delta[adm]
+    batch = percent_lift_batch(draws.deltas[analysed], draws.controls[analysed])
+    theta = draws.theta[analysed]
+    delta = draws.delta[analysed]
     kept = batch.reason == ""
     published = kept & batch.bounded
     unbounded = kept & ~batch.bounded
