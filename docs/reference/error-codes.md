@@ -25740,7 +25740,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `field`, `metrics`, `reason`
 
-**Registering modules:** `increment._evidence_refusals`, `increment._switchback_refusals`, `increment.switchback`
+**Registering modules:** `increment._evidence_refusals`, `increment._switchback_refusals`, `increment.estimation.contrast`, `increment.switchback`
 
 <span id="source.switchback.float_fact"></span>
 

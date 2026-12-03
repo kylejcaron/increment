@@ -18,6 +18,7 @@ from pydantic import (
     model_validator,
 )
 
+from increment._switchback_refusals import SWITCHBACK_CONTRAST_REFERENCE
 from increment._unit_cycle import (
     _centered_t_tail,
     _fixed_count_t_test,
@@ -37,6 +38,7 @@ from increment.errors import (
     InvalidRequestError,
     raiser,
     refusals,
+    refuse,
 )
 from increment.estimation._tails import student_t_isf, tail_isf
 from increment.estimation.arm_contract import (
@@ -947,8 +949,10 @@ def _validated_inputs(
     forecast = None if isinstance(stats, ContrastStats) else stats.forecast_column
     fitted = stats.aggregation == "ratio" or forecast is not None
     if window and procedure.reference is not None:
-        _unit_refuse(
-            "unit_cycle.reference_mismatch", metric=stats.metric, reason="window_law_reference"
+        refuse(
+            SWITCHBACK_CONTRAST_REFERENCE,
+            metrics=(stats.metric,),
+            reason="window_law_reference",
         )
     if fitted and procedure.reference is not None:
         _unit_refuse(

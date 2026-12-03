@@ -412,7 +412,8 @@ def test_window_stats_need_no_reference_and_refuse_one():
     assert estimate_contrast(stats, _window_procedure(reference=None)).results
     with pytest.raises(CodedError) as caught:
         estimate_contrast(stats, _window_procedure(reference=UnitCycleTApproximation()))
-    assert caught.value.code == "unit_cycle.reference_mismatch"
+    assert caught.value.code == "source.switchback.contrast_reference"
+    assert caught.value.context["metrics"] == ("orders",)
     assert caught.value.context["reason"] == "window_law_reference"
 
 

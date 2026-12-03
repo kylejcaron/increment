@@ -877,6 +877,7 @@ depends_on = [
 path = "increment.estimation.contrast"
 layer = "core"
 depends_on = [
+  "increment._switchback_refusals",
   "increment._unit_cycle",
   "increment.compatibility",
   "increment.declarations",
