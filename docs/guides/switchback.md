@@ -451,6 +451,7 @@ Rules that matter when reading event tables:
 
 ```python
 from datetime import UTC, datetime, timedelta
+
 start = datetime(2026, 3, 7, 0, 0, tzinfo=pacific)
 event_time = datetime(2026, 3, 9, 0, 30, tzinfo=pacific)
 print((event_time.astimezone(UTC) - start.astimezone(UTC)) // timedelta(hours=24))
