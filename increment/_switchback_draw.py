@@ -120,8 +120,9 @@ def _fixed_count_draw(
         refuse(
             SWITCHBACK_ASSIGNMENT,
             message=(
-                f"A fixed-count schedule over {periods} periods with {treated_periods} treated "
-                f"has {orders} possible orders, more than the schedule draw can index."
+                f"A fixed-count schedule with {periods} periods per cycle and {treated_periods} "
+                f"treated periods has {orders} possible orders, too many to draw. "
+                "Use fewer periods per cycle or a different treated-period count."
             ),
             reason="fixed_count_orders_exceed_draw_space",
             scheme=sequence.scheme,
