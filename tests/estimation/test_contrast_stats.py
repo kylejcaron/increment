@@ -703,20 +703,22 @@ def test_unset_control_fields_are_omitted_from_dumps():
     assert "unit_control_levels" not in part().model_dump()
 
 
-def test_control_second_moment_overflow_is_coded():
+def test_control_second_moment_overflow_leaves_control_unset():
+    # The control second moment is not binary64, so control is unrecorded; the additive row stands.
     partition = part(
         unit_deltas={"a": 0.0, "b": 1.0},
         unit_control_levels={"a": 0.0, "b": 1e200},
         cycles_by_unit={"a": 2, "b": 2},
     )
-    with pytest.raises(InvalidRequestError) as caught:
-        reduce_contrast_partitions([partition])
-    assert caught.value.code == "estimation.contrast.contrast_partition_centered"
+    stats = reduce_contrast_partitions([partition])
+    assert (stats.reference_delta, stats.mean_residual, stats.m2_delta) == (0.0, 0.5, 0.5)
+    assert _control_quad(stats) == (None, None, None, None)
 
 
-def test_control_merge_overflow_is_coded():
+def test_control_merge_overflow_leaves_control_unset():
+    # Each partition's control moments are finite; the merged control second moment overflows.
     left = part(unit_deltas={"a": 0.0}, unit_control_levels={"a": 0.0}, cycles_by_unit={"a": 2})
     right = part(unit_deltas={"b": 0.0}, unit_control_levels={"b": 1e200}, cycles_by_unit={"b": 2})
-    with pytest.raises(InvalidRequestError) as caught:
-        reduce_contrast_partitions([left, right])
-    assert caught.value.code == "estimation.contrast.contrast_reduction_delta_mean_finite"
+    stats = reduce_contrast_partitions([left, right])
+    assert (stats.reference_delta, stats.mean_residual, stats.m2_delta) == (0.0, 0.0, 0.0)
+    assert _control_quad(stats) == (None, None, None, None)
