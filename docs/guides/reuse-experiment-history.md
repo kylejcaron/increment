@@ -183,7 +183,9 @@ run (canceled before launch, or registered by mistake), record that once with
 `archive.exclude("west", reason="canceled before launch", at=excluded_at)`, a
 timezone-aware `excluded_at`, and save: the corpus and every later replication
 set leave west out, and each set's `inclusion_rule` names it with its reason and
-date. Only an experiment without a recorded run can be excluded.
+date. Only an experiment without a recorded run can be excluded. An experiment
+whose run was removed had its result seen; excluding it makes the program's
+selection `outcome_selected`, so rerun it and add the rerun's run instead.
 
 The paired summaries in `paired_dir` (`paired/` beside `archive.json` unless you
 pass another directory) hold per-arm outcome summaries and are the only copy;
@@ -219,6 +221,13 @@ If `corpus` or `estimate_trial_relationship` refuses:
 - `portfolio.corpus.run_mismatch`: as from `records`, the archive's row no
   longer names the stored run. Restore `archive.json` from version control, or
   call `remove_run` and `add_run` with the right run.
+- `portfolio.archive.outcome_dependent_exclusion` from `corpus` with
+  `selection="outcome_independent"`: the named experiments were excluded after a
+  run was removed, so their results were seen. Pass `selection="outcome_selected"`;
+  `estimate_trial_relationship` then refuses the corpus and `summarize_program`
+  marks its rows invalid. An exclusion cannot be undone; to add a rerun's result,
+  register the rerun under a new experiment ID and add its run, and the selection
+  stays `outcome_selected`.
 - `portfolio.relationship.trial_ineligible` from `estimate_trial_relationship`
   with reason `run_not_added`: add the experiment's run with `add_run`, or
   `exclude` it if it never ran.

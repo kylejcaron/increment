@@ -279,9 +279,13 @@ where `excluded_at` is a timezone-aware datetime such as
 `datetime(2026, 2, 1, tzinfo=UTC)`. Every later replication set and evidence
 corpus leaves it out, and each set's `inclusion_rule` ends with
 `Excluded: checkout-west (canceled before launch, excluded 2026-02-01)`, after
-any rule you pass. An experiment with a recorded run must have it removed first;
-if a run was ever removed, the text also names that run and when it was removed,
-because its result was already seen. An exclusion cannot be undone.
+any rule you pass. An experiment with a recorded run must have it removed first,
+and `at` cannot precede the registration or that removal. If a run was ever
+removed, its result was already seen: the text also names that run and when it
+was removed, and the program's sets and corpus must then declare
+`selection="outcome_selected"`, which `synthesize` refuses. To keep the claim
+that selection did not depend on results, rerun such an experiment and add the
+rerun's run to it instead of excluding it. An exclusion cannot be undone.
 
 To analyze a subset for a stated reason, list its experiments in
 `replication_set(..., experiments=[...])` and say why the others are left out in
@@ -333,7 +337,8 @@ If the archive refuses a request:
   with `results_store=store` (or `paired.save(store)`) and add that run. From
   `records`, either the store is another one (open the right store) or the run
   was deleted: `remove_run` it, so the experiment becomes `run_not_added`, then
-  add a rerun, or `exclude` it if it will not be rerun.
+  add a rerun. Excluding it instead makes the program's selection
+  `outcome_selected`, as below.
 - `synthesis.target_mismatch` from `add_program` or `register`: the treatment
   and control name the same arm, either in the program or, after a program
   change, for the registered experiment the refusal names (its own `control=` or
@@ -343,13 +348,23 @@ If the archive refuses a request:
   `duplicate_entry` first, as above.)
 - `model.field.range` from `remove_run`: `at` is earlier than when the run was
   added to the archive (its `pinned_at`). Pass the date you actually removed it.
+  From `exclude`: `at` is earlier than the experiment's `registered_at` or its
+  latest run's removal. Pass the date you actually excluded it.
 - `model.field.type` or `model.field.length` from `exclude`: pass `at` as a
   timezone-aware datetime and a non-empty `reason`.
+- `portfolio.archive.outcome_dependent_exclusion` from `replication_set` or
+  `corpus` with `selection="outcome_independent"`: the named experiments were
+  excluded after a run was removed, so leaving them out depends on results already
+  seen. Declare `selection="outcome_selected"`; `synthesize` and
+  `estimate_trial_relationship` then refuse the set or corpus and
+  `summarize_program` marks its rows invalid. An exclusion cannot be undone; to
+  add a rerun's result, register the rerun under a new experiment ID and add its
+  run. The selection stays `outcome_selected`.
 - `model.field.missing` from `replication_set` naming `inclusion_rule`: your
   `experiments=` list leaves out a registered experiment that is not excluded. Say
   in `inclusion_rule` why it is left out; the reason is saved with the set. For an
   experiment that never ran, `exclude` it instead.
 - A `synthesis.*` code from `records` on a run `add_run` accepted, such as a run
   with more than two arms: `remove_run` it and add a run analyzed with the
-  registered two arms, or `exclude` it after `remove_run` if it will not be rerun
-  (the set then states that its run was removed).
+  registered two arms. Excluding it instead makes the program's selection
+  `outcome_selected`, as above.

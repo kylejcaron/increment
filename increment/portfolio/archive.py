@@ -82,6 +82,16 @@ _CHANGED = RefusalSpec(
         "open it again, repeat your change and save."
     ),
 )
+_SEEN_EXCLUSION = RefusalSpec(
+    "portfolio.archive.outcome_dependent_exclusion",
+    InvalidRequestError,
+    template=(
+        "Experiments {experiments!r} were excluded after a run was removed, so leaving "
+        'them out depends on results already seen; pass selection="outcome_selected". '
+        "An exclusion cannot be undone: to add a rerun's result, register the rerun under "
+        "a new experiment ID and add its run; the selection stays outcome_selected."
+    ),
+)
 _REPLACE_WITH_RUN = "it has a recorded run; remove the run with remove_run first"
 _EXCLUDED = "excluded experiment"
 _SAME_ARMS = "same treatment and control"
@@ -454,6 +464,14 @@ class ExperimentArchive:
                 )
             if current.run is not None:
                 refuse(_DUPLICATE, kind="experiment", name=experiment_id, action=_REPLACE_WITH_RUN)
+            if current.excluded is not None and registered_at > current.excluded.at:
+                refuse(
+                    MODEL_FIELD_REFUSALS["model.field.range"],
+                    model="ExperimentArchive.register",
+                    field="registered_at",
+                    value=registered_at,
+                    constraint=f"on or before its exclusion at {current.excluded.at.isoformat()}",
+                )
         self._entries[experiment_id] = entry
 
     def add_run(
@@ -553,9 +571,10 @@ class ExperimentArchive:
         """Leave an experiment out of every replication set and corpus.
 
         ``reason`` and ``at`` record why and when; each set states them in its
-        ``inclusion_rule``. A recorded run must be removed first, and when a removed run
-        exists the set's text says so, because its result was already seen. An exclusion
-        cannot be undone.
+        ``inclusion_rule``. ``at`` cannot precede the registration or the latest run
+        removal. A recorded run must be removed first; once a removed run exists its
+        result was seen, so the program's sets and corpus can no longer claim
+        ``selection="outcome_independent"``. An exclusion cannot be undone.
         """
         _require_aware("ExperimentArchive.exclude", "at", at)
         _require_name("ExperimentArchive.exclude", "reason", reason)
@@ -575,6 +594,18 @@ class ExperimentArchive:
                 kind=_EXCLUDED,
                 name=experiment_id,
                 action=f"it was excluded on {entry.excluded.at.date().isoformat()}",
+            )
+        earliest, when = entry.registered_at, "when the experiment was registered"
+        if entry.removed_runs and entry.removed_runs[-1].removed_at > earliest:
+            removed = entry.removed_runs[-1]
+            earliest, when = removed.removed_at, f"when its run {removed.run_id} was removed"
+        if at < earliest:
+            refuse(
+                MODEL_FIELD_REFUSALS["model.field.range"],
+                model="ExperimentArchive.exclude",
+                field="at",
+                value=at,
+                constraint=f"on or after {earliest.isoformat()}, {when}",
             )
         exclusion = _Exclusion(at=at, reason=reason)
         self._entries[experiment_id] = entry.model_copy(update={"excluded": exclusion})
@@ -602,9 +633,12 @@ class ExperimentArchive:
         ones, and stay the same as runs are added or removed. Each excluded experiment is
         appended to ``inclusion_rule`` with its reason and date. ``target_settings`` is
         the program's population; the other arguments are your judgments, passed to
-        ``ReplicationSet`` as given.
+        ``ReplicationSet`` as given, except that ``selection="outcome_independent"``
+        refuses once an experiment was excluded after a run was removed.
         """
         declared, entries = self._select(program, experiments)
+        if selection == "outcome_independent":
+            self._refuse_seen_exclusions(program)
         for experiment_id, entry in entries:
             if entry.excluded is not None:
                 refuse(
@@ -703,10 +737,14 @@ class ExperimentArchive:
         Trials are the program's experiments other than excluded ones. A run saved with
         paired outcomes is replayed against its summary in ``paired_dir``. An experiment
         without a run is unavailable with reason ``run_not_added``.
+        ``selection="outcome_independent"`` refuses once an experiment was excluded after
+        a run was removed, because its result was seen.
         """
         _, entries = self._select(program, None)
-        # Refuse an unsupported selection before any run is read.
+        # Refuse an unsupported or contradicted selection before any run is read.
         EvidenceCorpus(trials=(), selection=selection)
+        if selection == "outcome_independent":
+            self._refuse_seen_exclusions(program)
         trials = tuple(
             TrialEvidence(
                 registration=self._registration(experiment_id, None),
@@ -717,6 +755,16 @@ class ExperimentArchive:
             for experiment_id, entry in entries
         )
         return EvidenceCorpus(trials=trials, selection=selection)
+
+    def _refuse_seen_exclusions(self, program: str) -> None:
+        """Refuse an outcome-independent claim when an excluded experiment's result was seen."""
+        seen = tuple(
+            experiment_id
+            for experiment_id, entry in sorted(self._entries.items())
+            if entry.program == program and entry.excluded is not None and entry.removed_runs
+        )
+        if seen:
+            refuse(_SEEN_EXCLUSION, experiments=seen)
 
     def _record(
         self, store: ResultsStore, member: Member, scale: Literal["difference", "log_ratio"]

@@ -911,6 +911,18 @@ def test_leaving_out_a_registered_experiment_requires_an_inclusion_rule(tmp_path
     assert len(_replication_set(archive, inclusion_rule=None).members) == len(MARKETS)
 
 
+def test_correcting_an_excluded_registration_cannot_date_it_after_the_exclusion(tmp_path):
+    archive = ExperimentArchive.create(tmp_path / "archive.json")
+    _add_program(archive)
+    _register(archive, "west")
+    excluded_at = datetime(2026, 1, 10, tzinfo=UTC)
+    archive.exclude("west", reason="canceled before launch", at=excluded_at)
+    with pytest.raises(InvalidRequestError) as excinfo:
+        _register(archive, "west", registered_at=datetime(2026, 1, 11, tzinfo=UTC), replace=True)
+    assert _code(excinfo) == "model.field.range"
+    _register(archive, "west", setting="West", replace=True)
+
+
 def test_excluded_experiments_leave_the_set_and_are_named_in_its_inclusion_rule(tmp_path):
     archive = ExperimentArchive.create(tmp_path / "archive.json")
     _add_program(archive)
@@ -1201,6 +1213,7 @@ def test_exclude_and_add_run_refusals_leave_the_archive_unchanged(saved):
         ("west", LATER, "excluded twice", "portfolio.archive.duplicate_entry"),
         ("north", datetime(2026, 2, 1), "naive time", "model.field.type"),
         ("north", LATER, "", "model.field.length"),
+        ("north", REGISTERED - timedelta(days=1), "before registration", "model.field.range"),
     )
     for eid, at, reason, code in attempts:
         with pytest.raises(InvalidRequestError) as excinfo:
@@ -1214,10 +1227,38 @@ def test_exclude_and_add_run_refusals_leave_the_archive_unchanged(saved):
     assert path.read_bytes() == written
 
     archive.remove_run("east", at=LATER, note="window misconfigured")
+    with pytest.raises(InvalidRequestError) as excinfo:
+        archive.exclude("east", reason="not rerun", at=LATER - timedelta(seconds=1))
+    assert (_code(excinfo), excinfo.value.context["field"]) == ("model.field.range", "at")
+
+
+@pytest.mark.integration
+def test_excluding_a_seen_result_refuses_an_outcome_independent_set_or_corpus(saved):
+    archive = _with_runs(saved)
+    archive.remove_run("east", at=LATER, note="window misconfigured")
     archive.exclude("east", reason="window misconfigured; not rerun", at=LATER)
+    selected = archive.corpus(saved.store, "checkout-v1", selection="outcome_selected")
+    assert selected.trials == tuple(
+        _trial(eid, saved.runs[eid], saved.paired[eid]) for eid in MARKETS[1:]
+    )
+    rule = _replication_set(archive, inclusion_rule=None, selection="outcome_selected")
     removed_run = saved.runs["east"].run_id
-    rule = _replication_set(archive, inclusion_rule=None).inclusion_rule
-    assert rule is not None and f"after its run {removed_run} was removed" in rule
+    assert rule.inclusion_rule is not None
+    assert f"after its run {removed_run} was removed" in rule.inclusion_rule
+
+    # The claim refuses before any run is read.
+    shutil.rmtree(saved.root / "runs")
+    for claim in (
+        lambda: _replication_set(archive, inclusion_rule=None),
+        lambda: _replication_set(archive, experiments=MARKETS[1:3], inclusion_rule="launched"),
+        lambda: _corpus(archive, saved.store),
+    ):
+        with pytest.raises(InvalidRequestError) as excinfo:
+            claim()
+        assert (_code(excinfo), excinfo.value.context["experiments"]) == (
+            "portfolio.archive.outcome_dependent_exclusion",
+            ("east",),
+        )
 
 
 @pytest.mark.integration

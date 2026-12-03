@@ -85,7 +85,10 @@ When the experiment has removed runs, the replication reason's context holds
 the latest one's `removed_at` and `note`. An excluded experiment is in no
 replication set or corpus the archive builds; each set's `inclusion_rule` ends
 with `Excluded: <experiment ID> (<reason>, excluded <YYYY-MM-DD>)` for each,
-in experiment ID order, joined by `; `.
+in experiment ID order, joined by `; `. When the experiment had a run removed,
+the parenthesis adds `, after its run <run ID> was removed <YYYY-MM-DD>`, and the
+archive refuses `selection="outcome_independent"` for that program's sets and
+corpus.
 
 The archive has one writer at a time. `save()` refuses with
 `portfolio.archive.changed_on_disk` when the file changed after it was opened,
