@@ -209,9 +209,10 @@ See [Reading results](result-fields.md) for contrast rows and
   fixed-count rows record `K`, `m` and `m/K` instead. `probability_ct`,
   `ct_cycles` and `tc_cycles` are null; CT and TC are not cycle types here.
 - **`aggregation`, `probability_ct`, `randomization_law`, `independence_grain`,
-  `carryover_order`, `observation_steps`, `retained_steps`,
+  `carryover_order`, `observation_steps`, `burnout_steps`, `retained_steps`,
   `identifying_assumption`:** the declared design, echoed;
-  `retained_steps=observation_steps-carryover_order`.
+  `retained_steps=observation_steps-carryover_order`. `burnout_steps` is
+  omitted when it is zero.
 - **`point_available`, `sampling_available`, `failure_code`, `failure_context`:**
   distinguish no answer from a point without a test. A missing retained
   response records `unobserved_response`, `missing_count`, `first_missing_key`
@@ -229,7 +230,7 @@ validated schedule evidence for an experiment built with
 `probability_ct`, `randomization_law`, `independence_grain`,
 `schedule_complete`, `n_units`, `n_cycles`, `n_blocks` for shared schedules,
 `ct_count` and `tc_count` for paired draws or the declared fixed-count
-exposure, washout/observation/retained step and row counts, `carryover_order`,
+exposure, washout/observation/burn-out/retained step and row counts, `carryover_order`,
 `identifying_assumption`, and any integrity failures. For fixed count it
 checks the number of treated positions and realized support, not equality
 of pattern frequencies. It is not an SRM test and contains no p-value or anytime-valid

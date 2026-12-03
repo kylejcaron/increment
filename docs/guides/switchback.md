@@ -49,9 +49,12 @@ they are not a calibration of the fixed-count design below.
 ### Washout and carryover
 
 Each period (a window, for a per-window coin-flip schedule) has
-`washout_steps + observation_steps` scheduled steps. Discard the
+`washout_steps + observation_steps + burnout_steps` scheduled steps. Discard the
 washout and then `carryover_order` extra steps; the retained count is
-`observation_steps - carryover_order`. Orders 0, 1 and 2 are supported
+`observation_steps - carryover_order`. Burn-out steps (`burnout_steps`, default 0)
+come last in each period: they are logged, and they lengthen the calendar period
+and the draw-log period, but they are never retained.
+Orders 0, 1 and 2 are supported
 when enough steps remain. A mean sums the retained values in each period.
 A conversion is one indicator: did **any** event occur in those steps?
 Lengthen the windows or the washout when carryover outlasts the discarded steps.
@@ -454,7 +457,7 @@ result = run(experiment, reader)
 - `allocation` may be left out. It is then `{control: 1 - p, treatment: p}`, which requires
   exactly one non-control arm.
 - Leave out `period` and `step`. Each window is one step, so no period column is needed.
-  Pass `step` when a window has a washout or more than one step; otherwise the frame refuses,
+  Pass `step` when a window has a washout, burn-out or more than one step; otherwise the frame refuses,
   naming `step`.
 
 In a warehouse declaration, write the same design with `period: null` and `step: null` in
