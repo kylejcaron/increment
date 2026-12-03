@@ -18,10 +18,10 @@ from pathlib import Path
 from typing import Any
 
 from calibration.switchback_multiple_arms import (
-    _EXPECTED_SETS,
     ANCHOR_UNITS,
     CONFIDENCE,
     CYCLES,
+    EXPECTED_SETS,
     LEVEL_KEYS,
     UNITS,
     clopper_pearson,
@@ -106,7 +106,7 @@ def design_cells(records: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     cells = []
     for (schedule, units, cycles, grain, alternative), members in grouped.items():
         found = {_identity(record["cell"]) for record in members}
-        if found != _EXPECTED_SETS or len(found) != len(members):
+        if found != EXPECTED_SETS or len(found) != len(members):
             raise ValueError(
                 "a design cell needs one null and one alternative record per rho and carryover"
             )

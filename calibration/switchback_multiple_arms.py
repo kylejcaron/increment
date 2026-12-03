@@ -323,7 +323,7 @@ def counted_rejections(
     return (p <= level) & (correct_sign | (effects == 0.0))
 
 
-_EXPECTED_SETS = {("null", rho, 0.0) for rho in RHOS} | {
+EXPECTED_SETS = {("null", rho, 0.0) for rho in RHOS} | {
     ("alternative", rho, carryover) for rho in RHOS for carryover in CARRYOVERS
 }
 
@@ -339,7 +339,7 @@ def passes(records: Sequence[Mapping[str, Any]], *, alpha: str) -> bool:
     which would quietly lower the rates.
     """
     found = {(record["kind"], record["rho"], record["carryover"]) for record in records}
-    if found != _EXPECTED_SETS or len(found) != len(records):
+    if found != EXPECTED_SETS or len(found) != len(records):
         raise ValueError("passes needs one null and one alternative record per rho and carryover")
     fields = ("schedule", "units", "cycles", "grain", "alternative")
     if len({tuple(record[name] for name in fields) for record in records}) != 1:
