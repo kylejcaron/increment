@@ -718,6 +718,8 @@ changed_at}` instead of `valid_from`/`valid_to`, and the engine windows it into
 ranges itself: `valid_from` is each row's `changed_at`, `valid_to` is the next
 change for that key, and the last row is closed with the far-future sentinel.
 
+Validity timestamps are compared as naive UTC instants. A time-zone-aware bound and a naive fact timestamp therefore select the same version whatever the session time zone.
+
 ```yaml
 dim_sources:
   - name: user_plan
