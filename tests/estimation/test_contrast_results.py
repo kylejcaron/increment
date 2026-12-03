@@ -619,6 +619,160 @@ def test_unavailable_percent_lift_rows_carry_reason_code_and_context(
     assert caught.value.code == "estimation.contrast.percent_lift_state"
 
 
+_UNAVAILABLE = "estimation.contrast.percent_lift_unavailable"
+
+
+def test_point_only_lift_must_equal_the_exact_point_over_control():
+    # 2/11 is the exact additive point over the control level; 0.5 is wrong.
+    context = {"reason": "zero_variance", "metric": "orders", "arm": "control"}
+    row = _unit_t_row(
+        estimate_value=2.0,
+        dof=2.0,
+        lift=Estimate(value=2.0 / 11.0),
+        mean_control=11.0,
+        relative_unavailable_reason="zero_variance",
+        relative_error_code=_UNAVAILABLE,
+        relative_error_context=context,
+    )
+    assert row.lift.value == 2.0 / 11.0
+    with pytest.raises(CodedError) as caught:
+        _unit_t_row(
+            estimate_value=2.0,
+            dof=2.0,
+            lift=Estimate(value=0.5),
+            mean_control=11.0,
+            relative_unavailable_reason="zero_variance",
+            relative_error_code=_UNAVAILABLE,
+            relative_error_context=context,
+        )
+    assert caught.value.code == "estimation.contrast.percent_lift_state"
+
+
+def test_zero_variance_point_refuses_bounds_even_when_the_point_is_exact():
+    with pytest.raises(CodedError) as caught:
+        _unit_t_row(
+            estimate_value=2.0,
+            dof=2.0,
+            lift=Estimate(value=2.0 / 11.0, lb=0.1, ub=0.3, level=0.95, alpha=0.05),
+            mean_control=11.0,
+            relative_unavailable_reason="zero_variance",
+            relative_error_code=_UNAVAILABLE,
+            relative_error_context={
+                "reason": "zero_variance",
+                "metric": "orders",
+                "arm": "control",
+            },
+        )
+    assert caught.value.code == "estimation.contrast.percent_lift_state"
+
+
+@pytest.mark.parametrize(
+    ("code", "context"),
+    [
+        (_UNAVAILABLE, None),
+        (None, {"reason": "not_recorded", "metric": "orders"}),
+    ],
+)
+def test_not_recorded_rows_carry_no_code_or_context(code, context):
+    with pytest.raises(CodedError) as caught:
+        _unit_t_row(
+            estimate_value=2.0,
+            dof=2.0,
+            relative_unavailable_reason="not_recorded",
+            relative_error_code=code,
+            relative_error_context=context,
+        )
+    assert caught.value.code == "estimation.contrast.percent_lift_state"
+
+
+def test_context_arm_must_name_the_control_group():
+    row = _unit_t_row(
+        estimate_value=2.0,
+        dof=2.0,
+        mean_control=11.0,
+        relative_unavailable_reason="zero_variance",
+        relative_error_code=_UNAVAILABLE,
+        relative_error_context={"reason": "zero_variance", "metric": "orders", "arm": "control"},
+    )
+    assert row.relative_error_context["arm"] == row.control_group
+    with pytest.raises(CodedError) as caught:
+        _unit_t_row(
+            estimate_value=2.0,
+            dof=2.0,
+            mean_control=11.0,
+            relative_unavailable_reason="zero_variance",
+            relative_error_code=_UNAVAILABLE,
+            relative_error_context={
+                "reason": "zero_variance",
+                "metric": "orders",
+                "arm": "treatment",
+            },
+        )
+    assert caught.value.code == "estimation.contrast.percent_lift_state"
+
+
+def test_unsupported_construction_must_name_a_percent_lift_construction():
+    context = {"reason": "unsupported_construction", "metric": "orders"}
+    row = _unit_t_row(
+        estimate_value=2.0,
+        dof=2.0,
+        relative_unavailable_reason="unsupported_construction",
+        relative_error_code=_UNAVAILABLE,
+        relative_error_context=context | {"construction": "forecast_adjusted"},
+    )
+    assert row.relative_unavailable_reason == "unsupported_construction"
+    with pytest.raises(CodedError) as caught:
+        _unit_t_row(
+            estimate_value=2.0,
+            dof=2.0,
+            relative_unavailable_reason="unsupported_construction",
+            relative_error_code=_UNAVAILABLE,
+            relative_error_context=context | {"construction": "cuped"},
+        )
+    assert caught.value.code == "estimation.contrast.percent_lift_state"
+
+
+def test_context_metric_must_be_the_row_metric():
+    with pytest.raises(CodedError) as caught:
+        _unit_t_row(
+            estimate_value=2.0,
+            dof=2.0,
+            mean_control=11.0,
+            relative_unavailable_reason="zero_variance",
+            relative_error_code=_UNAVAILABLE,
+            relative_error_context={
+                "reason": "zero_variance",
+                "metric": "revenue",
+                "arm": "control",
+            },
+        )
+    assert caught.value.code == "estimation.contrast.percent_lift_state"
+
+
+@pytest.mark.parametrize("mean_control", [0.0, -11.0])
+def test_relative_unrepresentable_needs_a_positive_control_level(mean_control):
+    context = {"reason": "relative_unrepresentable", "metric": "orders"}
+    row = _unit_t_row(
+        estimate_value=2.0,
+        dof=2.0,
+        mean_control=11.0,
+        relative_unavailable_reason="relative_unrepresentable",
+        relative_error_code=_UNAVAILABLE,
+        relative_error_context=context,
+    )
+    assert row.mean_control == 11.0
+    with pytest.raises(CodedError) as caught:
+        _unit_t_row(
+            estimate_value=2.0,
+            dof=2.0,
+            mean_control=mean_control,
+            relative_unavailable_reason="relative_unrepresentable",
+            relative_error_code=_UNAVAILABLE,
+            relative_error_context=context,
+        )
+    assert caught.value.code == "estimation.contrast.percent_lift_state"
+
+
 def test_unbounded_set_is_kept_without_a_reason():
     # a = 2, c = 1, var_a = var_c = 1/3, cov = -1/6, df = 2 (Task 4's weak example).
     # c² − q²·var_c = 1 − 18.513/3 < 0, so the central set is disconnected: θ ≤ −1.7233 or θ ≥ −0.2436.
