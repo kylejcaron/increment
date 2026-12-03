@@ -263,6 +263,26 @@ def window_difference(series: Sequence[SeriesMoments]) -> SwitchbackMetricFit:
     return with_variance(point, center, variance, _dof(terms))
 
 
+def window_control_moments(
+    series: Sequence[SeriesMoments],
+) -> tuple[Fraction, Fraction, Fraction, Fraction]:
+    """(μ̂_C, var_a, var_c, cov_ac) of the weighted difference, for percent lift.
+
+    Requires the replicated series that `window_difference` admits: the control level
+    is the weighted control mean, and var_c, var_a, cov_ac = −var_c are the moments of the
+    difference's arm means at that level.
+    """
+    weights = _weights(series)
+    mean_c = sum((w * s.control.mean_y for w, s in zip(weights, series, strict=True)), Fraction(0))
+    spreads = window_arm_spread(series, ratio=False)
+    var_c = sum(
+        (w * w * s0 / n0 for w, (_, _, n0, s0) in zip(weights, spreads, strict=True)),
+        Fraction(0),
+    )
+    var_a = _variance(_arm_terms(series, weights, ratio=False))
+    return mean_c, var_a, var_c, -var_c
+
+
 def window_ratio(series: Sequence[SeriesMoments], *, alpha: float) -> SwitchbackMetricFit:
     """Ratio of retained totals per arm, weighted by each series' share of windows."""
     if not 0 < alpha < 1:

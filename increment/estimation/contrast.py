@@ -89,6 +89,7 @@ from increment.estimation.switchback_metrics import (
 )
 from increment.estimation.switchback_windows import (
     SeriesMoments,
+    window_control_moments,
     window_difference,
     window_forecast_adjusted,
     window_ratio,
@@ -1278,7 +1279,7 @@ class _ControlState:
     """Exact control-arm moments behind a percent-lift Fieller set."""
 
     level: float
-    df: float
+    df: float | None
     var_a: Fraction
     var_c: Fraction
     cov_ac: Fraction
@@ -1387,6 +1388,7 @@ def _percent_lift_fields(
         return _percent_row(
             metric, "zero_variance", lift=lift, mean_control=level, arm=control_group
         )
+    assert control.df is not None
     reference, reason = _joint_reference_from_exact(
         a=point,
         c=level,
@@ -1413,6 +1415,16 @@ def _percent_lift_fields(
     }
 
 
+def _window_control(stats: _MetricDesign, fit: SwitchbackMetricFit) -> _ControlState | None:
+    """The window difference's control level and moments; None for other constructions."""
+    if not isinstance(stats, WindowContrastStats) or fit.point is None:
+        return None
+    if _row_construction(stats) is not None:
+        return None
+    mean_c, var_a, var_c, cov_ac = window_control_moments(stats.series)
+    return _ControlState(level=float(mean_c), df=fit.dof, var_a=var_a, var_c=var_c, cov_ac=cov_ac)
+
+
 def _metric_row(
     stats: _MetricDesign,
     procedure: ContrastDecisionProcedure,
@@ -1423,6 +1435,7 @@ def _metric_row(
     residual_p_value: float | None = None,
     residual_side: RejectionSide | None = None,
     failure: DecisionFailure | None = None,
+    control: _ControlState | None = None,
 ) -> ContrastResult:
     method, reference, estimand = _contrast_identity(
         stats.randomization_law,
@@ -1441,6 +1454,10 @@ def _metric_row(
             point=None if estimate is None else estimate.value,
             no_point_reason=_no_point_reason(failure),
             construction=_row_construction(stats),
+            control=control,
+            no_test_reason=(
+                "zero_standard_error" if control is not None and control.var_a == 0 else None
+            ),
         ),
         **stats.model_dump(include=set(_MetricDesign.model_fields)),
         method=method,
@@ -1539,6 +1556,7 @@ def _metric_computation(
         if stats.aggregation == "ratio"
         else switchback_cuped(stats.cuped_outcomes, stats.cuped_predictors)
     )
+    control = _window_control(stats, fit)
     if fit.reason is None:
         estimate = _metric_interval(fit, procedure)
         if estimate is not None:
@@ -1558,6 +1576,7 @@ def _metric_computation(
                 dof=fit.dof,
                 residual_p_value=p,
                 residual_side=side,
+                control=control,
             )
             evidence = PValueEvidence(key, row.method, p, row.reference)
             return DecisionComputation(results=(row,), evidence={key: evidence}, failures={})
@@ -1570,7 +1589,16 @@ def _metric_computation(
     rows = (
         ()
         if fit.point is None
-        else (_metric_row(stats, procedure, Estimate(value=fit.point), se=row_se, failure=failure),)
+        else (
+            _metric_row(
+                stats,
+                procedure,
+                Estimate(value=fit.point),
+                se=row_se,
+                failure=failure,
+                control=control,
+            ),
+        )
     )
     return DecisionComputation(results=rows, evidence={}, failures={key: failure})
 

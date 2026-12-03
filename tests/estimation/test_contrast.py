@@ -803,6 +803,56 @@ def test_window_row_without_point_carries_its_failure_reason():
     assert (row.lift, row.relative_unavailable_reason) == (None, "insufficient_replicates")
 
 
-def test_window_row_with_point_but_no_control_moments_reports_control_unrecorded():
-    (row,) = estimate_contrast(_make_window_stats(A, B), _window_procedure()).results
-    assert (row.lift, row.relative_unavailable_reason) == (None, "control_level_unrecorded")
+A6 = ((True, True, False, False, False, False), (10, 12, 7, 9, 8, 8))
+B6 = ((True, True, True, False, False, False), (5, 9, 7, 4, 6, 5))
+ROSTER6 = ((True, True, False, False, False, False), (8, 10, 7, 6.5, 7, 6.5))  # mean of A6, S6
+
+
+def test_window_percent_lift_two_stores():
+    # a = 5/2, c = 13/2, var_a = 17/24, var_c = 1/8, cov = -1/8, df = 867/211 (Satterthwaite)
+    row = estimate_contrast(_make_window_stats(A6, B6), _window_procedure()).results[0]
+    assert row.lift is not None and row.relative_confidence_set is not None
+    q2 = _t.isf(0.025, 867 / 211) ** 2
+    A, B, C = 169 / 4 - q2 / 8, 65 / 4 + q2 / 8, 25 / 4 - q2 * 17 / 24
+    lo = (B - math.sqrt(B * B - A * C)) / A
+    hi = (B + math.sqrt(B * B - A * C)) / A
+    assert row.lift.value == pytest.approx(5 / 13, rel=1e-15)
+    assert (row.lift.lb, row.lift.ub) == pytest.approx((lo, hi), rel=1e-12)
+    assert row.relative_confidence_set.p_value(0.0) == pytest.approx(
+        contrast_p_value(row), rel=1e-12
+    )
+
+
+def test_shared_window_series_percent_lift():
+    # roster mean: control windows (7, 6.5, 7, 6.5), mean 27/4, var_c = 1/48; a = 9/4 -> 1/3
+    stats = _make_window_stats(
+        ROSTER6, independence_grain="shared_block", n_units=2, n_blocks=6, n_cycles=12
+    )
+    row = estimate_contrast(stats, _window_procedure()).results[0]
+    assert row.lift is not None
+    assert row.lift.value == pytest.approx(1 / 3, rel=1e-15)
+    assert row.mean_control == 6.75
+
+
+def test_window_control_without_spread_keeps_point_only():
+    # control windows both 8: var_c = 0 < var_a = 1 -> point 3 / level 8, no bounds
+    stats = _make_window_stats(((True, True, False, False), (10, 12, 8, 8)))
+    row = estimate_contrast(stats, _window_procedure()).results[0]
+    assert row.lift is not None
+    assert (row.lift.value, row.lift.lb, row.relative_unavailable_reason) == (
+        0.375,
+        None,
+        "zero_variance",
+    )
+
+
+def test_zero_spread_window_percent_point_passes_zero_standard_error():
+    row = estimate_contrast(
+        _make_window_stats(((True, True, False, False), (5, 5, 3, 3))), _window_procedure()
+    ).results[0]
+    assert row.lift is not None
+    assert (row.lift.value, row.lift.lb, row.relative_unavailable_reason) == (
+        2 / 3,
+        None,
+        "zero_standard_error",
+    )
