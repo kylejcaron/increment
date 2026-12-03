@@ -2054,35 +2054,16 @@ class SwitchbackDeclaration(_Base):
     def _refuse_omitted_window_roles(self) -> "SwitchbackDeclaration":
         if self.columns is None:
             return self
-        from increment._switchback_refusals import SWITCHBACK_COLUMNS
+        from increment._switchback_refusals import refuse_omitted_window_roles
 
-        sequence, window = self.assignment.sequence, self.assignment.window
-        coin_flip = sequence.scheme == "bernoulli_window"
-        law = {
-            "scheme": sequence.scheme,
-            "washout_steps": window.washout_steps,
-            "observation_steps": window.observation_steps,
-            "carryover_order": window.carryover_order,
-        }
-        if self.columns.period is None and not coin_flip:
-            refuse(
-                SWITCHBACK_COLUMNS,
-                message="period is required unless the schedule is a per-window coin-flip schedule",
-                field="period",
-                reason="period_required",
-                **law,
-            )
-        one_step = window.washout_steps == 0 and window.observation_steps == 1
-        if self.columns.step is None and not (
-            coin_flip and one_step and window.carryover_order == 0
-        ):
-            refuse(
-                SWITCHBACK_COLUMNS,
-                message="step is required unless each window of the coin-flip schedule has one step",
-                field="step",
-                reason="step_required",
-                **law,
-            )
+        refuse_omitted_window_roles(
+            period=self.columns.period,
+            step=self.columns.step,
+            scheme=self.assignment.sequence.scheme,
+            washout_steps=self.assignment.window.washout_steps,
+            observation_steps=self.assignment.window.observation_steps,
+            carryover_order=self.assignment.window.carryover_order,
+        )
         return self
 
     @property

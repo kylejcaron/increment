@@ -47,7 +47,10 @@ from increment._switchback_refusals import (
 from increment._switchback_refusals import (
     SWITCHBACK_COLUMNS as _SWITCHBACK_COLUMNS,
 )
-from increment._switchback_refusals import SWITCHBACK_CONTRAST_REFERENCE
+from increment._switchback_refusals import (
+    SWITCHBACK_CONTRAST_REFERENCE,
+    refuse_omitted_window_roles,
+)
 from increment._switchback_refusals import (
     SWITCHBACK_DOMAIN as _SWITCHBACK_DOMAIN,
 )
@@ -2031,35 +2034,6 @@ def _validate_panel_declarations(
         )
 
 
-def _refuse_omitted_switchback_roles(
-    *, period: str | None, step: str | None, assignment: SwitchbackAssignment
-) -> None:
-    """Refuse an omitted period or step unless the window law makes it a constant."""
-    sequence, window = assignment.sequence, assignment.window
-    coin_flip = isinstance(sequence, BernoulliWindowOrder)
-    law = {
-        "scheme": sequence.scheme,
-        "washout_steps": window.washout_steps,
-        "observation_steps": window.observation_steps,
-        "carryover_order": window.carryover_order,
-    }
-    if period is None and not coin_flip:
-        _reject_columns(
-            message="period is required unless the schedule is a per-window coin-flip schedule",
-            field="period",
-            reason="period_required",
-            **law,
-        )
-    one_step = window.washout_steps == 0 and window.observation_steps == 1
-    if step is None and not (coin_flip and one_step and window.carryover_order == 0):
-        _reject_columns(
-            message="step is required unless each window of the coin-flip schedule has one step",
-            field="step",
-            reason="step_required",
-            **law,
-        )
-
-
 def _with_constant_column(frame: IntoDataFrame, name: str) -> IntoDataFrame:
     return (
         nw.from_native(frame, eager_only=True)
@@ -2166,7 +2140,14 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
 
     require_eager_frame(frame, constructor="from_switchback_panel")
     _validate_panel_declarations(identification, assignment)
-    _refuse_omitted_switchback_roles(period=period, step=step, assignment=assignment)
+    refuse_omitted_window_roles(
+        period=period,
+        step=step,
+        scheme=assignment.sequence.scheme,
+        washout_steps=assignment.window.washout_steps,
+        observation_steps=assignment.window.observation_steps,
+        carryover_order=assignment.window.carryover_order,
+    )
     schema = eager_frame(frame).schema if _metrics_need_schema(metrics) else None
     window_omitted = (
         isinstance(assignment.sequence, BernoulliWindowOrder) and identification.allocation is None
