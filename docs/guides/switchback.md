@@ -544,9 +544,10 @@ takes the window assignment and reports the chance the planned schedule cannot b
 - **Coverage is calibrated for at least 40 minority windows.** Skewed outcomes were not
   simulated. The shared 48-window, p = .8 cell (9.6 minority windows) covers .927 to .938
   under Welch; it is reported but not gated.
-- **Planned kept units are an expectation.** Power and schedule refusal use the expected
-  number of kept units, `K̄ = N·A / (1 − (1 − A)^N)`, where `A` is a unit's admission
-  probability. This approximates the exact distribution of the kept count; see
+- **Planned kept units are an expectation.** Power uses the expected number of kept units,
+  `K̄ = N·A / (1 − (1 − A)^N)`, where `A` is a unit's admission probability. This
+  approximates the exact distribution of the kept count. The schedule refusal probability,
+  `(1 − A)^N`, is exact. See
   [per-window coin-flip planning](../reference/switchback-inference.md#per-window-coin-flip-planning).
 - **Ratio metrics** are supported; their interval coverage is not simulated.
 - **Stores with different window counts** are planned at one common `windows_per_unit`.
