@@ -98,6 +98,7 @@ from increment.estimation.contrast import (
     ContrastEvidenceStats,
     ContrastPartition,
     ContrastStats,
+    SwitchbackArmComparisons,
     SwitchbackMetricStats,
     UnavailableContrastStats,
     WindowContrastStats,
@@ -509,6 +510,7 @@ class FrameSwitchbackSource:
                 metric=metric.name,
                 reason="planning_requires_outcome_model",
             )
+        assert not isinstance(stats, SwitchbackArmComparisons)
         shared = stats.independence_grain == "shared_block"
         moments = self._planning.get(metric.name)
         if metric.name not in self._profiles and moments is None:
@@ -748,17 +750,24 @@ def _summarize_retained_periods(
     treatment: str,
     window: SwitchbackWindow,
 ) -> RetainedPeriodSummaries:
-    """Convert validated frame blocks into exact, keyed retained-period summaries."""
     position = {unit: index for index, unit in enumerate(schedule.units)}
-    schedule_rows = schedule.treated[[position[unit] for unit in blocks.units]]
+    ordered_units = [position[unit] for unit in blocks.units]
+    if len(schedule.treated_by_arm) == 1:
+        schedule_rows = schedule.treated[ordered_units]
+        arms = tuple(
+            treatment if bool(is_treated) else control for is_treated in schedule_rows.reshape(-1)
+        )
+    else:
+        shape = (len(blocks.units), len(blocks.cycles), blocks.periods_per_cycle)
+        schedule_rows = np.full(shape, control, dtype=object)
+        for arm, mask in schedule.treated_by_arm.items():
+            schedule_rows[np.asarray(mask)[ordered_units]] = arm
+        arms = tuple(str(arm) for arm in schedule_rows.reshape(-1))
     keys = tuple(
         (unit, int(cycle), period)
         for unit in blocks.units
         for cycle in blocks.cycles
         for period in range(blocks.periods_per_cycle)
-    )
-    arms = tuple(
-        treatment if bool(is_treated) else control for is_treated in schedule_rows.reshape(-1)
     )
     values: dict[str, np.ndarray | list[Any]] = {}
     for spec in specs:
@@ -1711,7 +1720,9 @@ def _admit_paired_schedule(
     return ct_cycles, tc_cycles
 
 
-def _admit_fixed_count(treated: np.ndarray, *, shared: bool) -> None:
+def _admit_fixed_count(
+    treated: np.ndarray, *, shared: bool, allow_missing: bool = False
+) -> np.ndarray:
     if shared:
         agreement = (treated == treated[:1]).all(axis=(0, 2))
         if not agreement.all():
@@ -1724,13 +1735,14 @@ def _admit_fixed_count(treated: np.ndarray, *, shared: bool) -> None:
     else:
         draws = treated.reshape(-1, treated.shape[-1])
     unsupported = np.flatnonzero(draws.all(axis=0) | ~draws.any(axis=0))
-    if unsupported.size:
+    if unsupported.size and not allow_missing:
         _reject_schedule(
             message="Both arms must occur at every position across independent schedule draws.",
             positions=tuple(unsupported.tolist()),
             order_draws=len(draws),
             reason="missing_position_support",
         )
+    return unsupported
 
 
 @dataclass(frozen=True, slots=True)
@@ -1918,9 +1930,11 @@ def _fixed_count_stats(
     assignment: SwitchbackAssignment,
     specs: Sequence[MetricSpec],
     summaries: RetainedPeriodSummaries,
-) -> dict[str, ContrastStats]:
+) -> dict[str, ContrastStats] | dict[str, SwitchbackArmComparisons]:
     sequence = assignment.sequence
     assert isinstance(sequence, FixedCountOrder)
+    if isinstance(sequence.treated_periods, dict):
+        return _multi_arm_fixed_count_stats(assignment, specs, summaries)
     order = _unit_order(summaries.units, _reject_units)
     units, cycles, k = len(order), len(summaries.cycles), summaries.periods_per_cycle
     treated = np.asarray(summaries.arms) == summaries.treatment_group
@@ -1979,6 +1993,120 @@ def _fixed_count_stats(
             m2_delta=m2,
         )
     return stats
+
+
+def _multi_arm_fixed_count_stats(
+    assignment: SwitchbackAssignment,
+    specs: Sequence[MetricSpec],
+    summaries: RetainedPeriodSummaries,
+) -> dict[str, SwitchbackArmComparisons]:
+    sequence = assignment.sequence
+    assert isinstance(sequence, FixedCountOrder) and isinstance(sequence.treated_periods, dict)
+    units, cycles, k = len(summaries.units), len(summaries.cycles), summaries.periods_per_cycle
+    shared = sequence.independence_unit == "shared_block"
+    labels = np.asarray(summaries.arms, dtype=object).reshape(units, cycles, k)
+    counts = sequence.treated_periods
+    control_count = k - sum(counts.values())
+    results: dict[str, SwitchbackArmComparisons] = {}
+    for spec in specs:
+        comparisons: list[ContrastStats | UnavailableContrastStats] = []
+        for treatment in sorted(counts):
+            treated = labels == treatment
+            unsupported = _admit_fixed_count(treated, shared=shared, allow_missing=True)
+            draws = treated[0] if shared else treated.reshape(-1, k)
+            m = counts[treatment]
+            pair_k = control_count + m
+            if unsupported.size:
+                comparisons.append(
+                    UnavailableContrastStats(
+                        metric=spec.name,
+                        aggregation="any" if spec.type == "conversion" else "sum",
+                        probability_ct=None,
+                        randomization_law="fixed_count",
+                        independence_grain=sequence.independence_unit,
+                        periods_per_cycle=pair_k,
+                        treated_periods=m,
+                        treatment_probability=m / pair_k,
+                        washout_steps=summaries.window.washout_steps,
+                        carryover_order=summaries.window.carryover_order,
+                        observation_steps=summaries.window.observation_steps,
+                        retained_steps=summaries.window.observation_steps
+                        - summaries.window.carryover_order,
+                        control_group=summaries.control_group,
+                        treatment_group=treatment,
+                        n_units=units,
+                        n_cycles=units * cycles,
+                        n_blocks=cycles if shared else None,
+                        mean_slope=1.0,
+                        failure_code="source.frame.switchback.schedule",
+                        failure_context={
+                            "metric": spec.name,
+                            "treatment_group": treatment,
+                            "reason": "missing_position_support",
+                            "positions": tuple(int(position) for position in unsupported),
+                            "order_draws": len(draws),
+                        },
+                    )
+                )
+                continue
+            pair_mask = (labels == summaries.control_group) | treated
+            pair_labels: list[str] = []
+            pair_values: dict[str, np.ndarray | list[Any]] = {item.name: [] for item in specs}
+            values_by_metric = {
+                item.name: np.asarray(summaries.values[item.name]).reshape(units, cycles, k)
+                for item in specs
+            }
+            for unit in range(units):
+                for cycle in range(cycles):
+                    positions = np.flatnonzero(pair_mask[unit, cycle])
+                    if len(positions) != pair_k:
+                        _reject_schedule(
+                            message="Each unit-cycle must have the declared fixed arm counts.",
+                            reason="invalid_period_assignment",
+                        )
+                    pair_labels.extend(str(labels[unit, cycle, position]) for position in positions)
+                    for item in specs:
+                        pair_value_list = pair_values[item.name]
+                        assert isinstance(pair_value_list, list)
+                        pair_value_list.extend(
+                            values_by_metric[item.name][unit, cycle, positions].tolist()
+                        )
+            pair_summary = RetainedPeriodSummaries(
+                units=summaries.units,
+                cycles=summaries.cycles,
+                periods_per_cycle=pair_k,
+                keys=tuple(
+                    (unit, int(cycle), period)
+                    for unit in summaries.units
+                    for cycle in summaries.cycles
+                    for period in range(pair_k)
+                ),
+                arms=tuple(pair_labels),
+                control_group=summaries.control_group,
+                treatment_group=treatment,
+                values=pair_values,
+                window=summaries.window,
+            )
+            pair_assignment = SwitchbackAssignment(
+                periods_per_cycle=pair_k,
+                sequence=FixedCountOrder(
+                    treated_periods=m, independence_unit=sequence.independence_unit
+                ),
+                window=assignment.window,
+            )
+            pair_stats = _fixed_count_stats(pair_assignment, (spec,), pair_summary)[spec.name]
+            assert isinstance(pair_stats, ContrastStats)
+            comparisons.append(pair_stats)
+        results[spec.name] = SwitchbackArmComparisons(
+            metric=spec.name,
+            control_group=summaries.control_group,
+            periods_per_cycle=k,
+            treated_periods=counts,
+            independence_grain=sequence.independence_unit,
+            draws=cycles if shared else units * cycles,
+            comparisons=tuple(comparisons),
+        )
+    return results
 
 
 def _validate_metric_declarations(

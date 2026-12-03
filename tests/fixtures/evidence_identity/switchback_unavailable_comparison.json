@@ -1,0 +1,33 @@
+{
+  "metric": "orders",
+  "aggregation": "sum",
+  "probability_ct": null,
+  "randomization_law": "fixed_count",
+  "independence_grain": "unit_cycle",
+  "washout_steps": 1,
+  "carryover_order": 1,
+  "observation_steps": 3,
+  "retained_steps": 2,
+  "identifying_assumption": "no_residual_carryover_after_discarded_steps",
+  "control_group": "A",
+  "treatment_group": "C",
+  "n_units": 10,
+  "n_cycles": 20,
+  "n_blocks": null,
+  "ct_cycles": null,
+  "tc_cycles": null,
+  "mean_slope": 1.0,
+  "minimum_cycles_per_unit": null,
+  "maximum_cycles_per_unit": null,
+  "periods_per_cycle": 4,
+  "treated_periods": 2,
+  "treatment_probability": 0.5,
+  "failure_code": "source.frame.switchback.schedule",
+  "failure_context": {
+    "metric": "orders",
+    "treatment_group": "C",
+    "reason": "missing_position_support",
+    "positions": [0],
+    "order_draws": 20
+  }
+}

@@ -13,7 +13,7 @@ from increment.estimation.diagnostics import sample_ratio_mismatch
 from increment.semantics.design import Encouragement, Observational, Randomized
 
 if TYPE_CHECKING:
-    from increment.estimation.contrast import ContrastEvidenceStats
+    from increment.estimation.contrast import SingleContrastEvidenceStats
     from increment.estimation.readout_types import IntegrityResult
     from increment.semantics.assignment import BernoulliWindowOrder
     from increment.switchback import SwitchbackAssignmentDiagnostic
@@ -196,13 +196,14 @@ def _window_law_integrity(
 
 
 def window_law_integrity(
-    stats: ContrastEvidenceStats | SwitchbackAssignmentDiagnostic,
+    stats: SingleContrastEvidenceStats | SwitchbackAssignmentDiagnostic,
 ) -> IntegrityResult:
     """Check a per-window law's assigned window counts over the whole schedule.
 
     Units the estimate leaves out still count: each window is an independent draw. Accepts the
     readout's contrast stats or a switchback source's assignment diagnostic; both carry the counts.
     """
+
     assert stats.treatment_probability is not None
     treated, control = stats.assigned_treated_windows, stats.assigned_control_windows
     counts = (
