@@ -14,8 +14,10 @@ from calibration.switchback_windows import (
     window_difference_batch,
     window_forecast_adjusted_batch,
 )
+from increment.estimation.contrast import _ControlState, _percent_lift_fields
 from increment.estimation.switchback_windows import (
     series_moments,
+    window_control_moments,
     window_difference,
     window_forecast_adjusted,
 )
@@ -58,6 +60,10 @@ def test_float_estimators_match_exact_estimators_on_fixed_inputs(shared, p):
         assert (adjusted.point[r], adjusted.se[r], adjusted.dof[r]) == pytest.approx(
             (float(exact_adjusted.center), exact_adjusted.se, exact_adjusted.dof), rel=1e-9
         )
+        _assert_relative_matches(difference, r, _exact_relative(arms[r], y[r], exact))
+        assert not adjusted.relative_bounded[r]
+        assert np.isnan(adjusted.relative_lower[r]) and np.isnan(adjusted.relative_upper[r])
+        assert adjusted.relative_reason[r] == "unsupported_construction"
 
 
 def _exact_on_kept(arms, y, f):
@@ -77,6 +83,44 @@ def _exact_on_kept(arms, y, f):
         _fractions(f),
     )
     return difference, adjusted
+
+
+def _kept_series(arms, y):
+    """Exact moments of the series Task 4 keeps (at least two windows per arm)."""
+    treated = arms.sum(axis=1)
+    keep = (treated >= 2) & (arms.shape[1] - treated >= 2)
+    return tuple(
+        series_moments(tuple(bool(v) for v in a), tuple(Fraction(float(v)) for v in row))
+        for a, row in zip(arms[keep], y[keep], strict=True)
+    )
+
+
+def _exact_relative(arms, y, difference):
+    """The runtime's percent-lift row for one replicate, given its additive fit."""
+    mean_c, var_a, var_c, cov_ac = window_control_moments(_kept_series(arms, y))
+    return _percent_lift_fields(
+        metric="outcome",
+        control_group="control",
+        alternative="two-sided",
+        alpha=0.05,
+        point=difference.point,
+        control=_ControlState(
+            level=float(mean_c), df=difference.dof, var_a=var_a, var_c=var_c, cov_ac=cov_ac
+        ),
+        no_test_reason="zero_standard_error" if var_a == 0 else None,
+    )
+
+
+def _assert_relative_matches(batch, r, exact_row):
+    """Batch relative bounds, bounded flag and reason equal the runtime row's."""
+    lift = exact_row["lift"]
+    bounded = lift is not None and lift.lb is not None and lift.ub is not None
+    assert bool(batch.relative_bounded[r]) == bounded
+    if bounded:
+        assert (batch.relative_lower[r], batch.relative_upper[r]) == pytest.approx(
+            (lift.lb, lift.ub), rel=1e-9
+        )
+    assert batch.relative_reason[r] == (exact_row["relative_unavailable_reason"] or "")
 
 
 def test_float_estimators_match_exact_estimators_with_dropped_units():
@@ -108,10 +152,27 @@ def test_float_estimators_match_exact_estimators_with_dropped_units():
     assert not np.isfinite(adjusted.point[1])
 
 
+def test_zero_variance_control_withholds_relative_bounds():
+    arms = np.zeros((1, 2, 8), dtype=bool)
+    arms[..., ::2] = True
+    y = np.where(arms, 60.0 + 3.0 * np.arange(8), 50.0)  # control constant, treated varies
+    difference = window_difference_batch(arms, y)
+    exact = window_difference(_kept_series(arms[0], y[0]))
+    assert difference.available[0]
+    exact_row = _exact_relative(arms[0], y[0], exact)
+    assert exact_row["relative_unavailable_reason"] == "zero_variance"
+    assert difference.relative_reason[0] == "zero_variance"
+    assert not difference.relative_bounded[0]
+    assert np.isnan(difference.relative_lower[0]) and np.isnan(difference.relative_upper[0])
+    _assert_relative_matches(difference, 0, exact_row)
+
+
 def test_campaign_cell_covers_near_nominal():
     record = run_cell(n_units=4, windows=48, p=0.5, rho=0.0, reps=400, seed=7)
     assert 0.90 <= record["coverage"] <= 0.99
     assert 0.90 <= record["coverage_forecast_adjusted"] <= 0.99
+    assert "zero_variance" in record["reason_shares_relative"]
+    assert 0.90 <= record["coverage_relative"] <= 0.99
 
 
 @pytest.mark.slow
