@@ -134,6 +134,7 @@ def test_a_design_no_draw_can_support_refuses_after_the_attempt_limit():
     assert raised.value.context["route"] == (
         "add cycles or units; switchback_schedule_refusal_probability estimates the redraw rate"
     )
+    assert str(raised.value).endswith("add cycles or units")
 
 
 def test_drawn_log_period_bounds_are_elapsed_time():

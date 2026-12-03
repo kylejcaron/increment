@@ -108,7 +108,9 @@ def draw_switchback_schedule(
     else:
         refuse(
             SWITCHBACK_SCHEDULE,
-            message=f"no draw in {MAX_ATTEMPTS} attempts met the admission rule",
+            message=(
+                f"no draw in {MAX_ATTEMPTS} attempts met the admission rule; add cycles or units"
+            ),
             reason="no_supported_draw",
             attempts=MAX_ATTEMPTS,
             route=(
