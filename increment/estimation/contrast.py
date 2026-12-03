@@ -1419,7 +1419,7 @@ def _window_control(stats: _MetricDesign, fit: SwitchbackMetricFit) -> _ControlS
     """The window difference's control level and moments; None for other constructions."""
     if not isinstance(stats, WindowContrastStats) or fit.point is None:
         return None
-    if _row_construction(stats) is not None:
+    if fit.reason == "numeric_range" or _row_construction(stats) is not None:
         return None
     mean_c, var_a, var_c, cov_ac = window_control_moments(stats.series)
     return _ControlState(level=float(mean_c), df=fit.dof, var_a=var_a, var_c=var_c, cov_ac=cov_ac)
@@ -1556,7 +1556,6 @@ def _metric_computation(
         if stats.aggregation == "ratio"
         else switchback_cuped(stats.cuped_outcomes, stats.cuped_predictors)
     )
-    control = _window_control(stats, fit)
     if fit.reason is None:
         estimate = _metric_interval(fit, procedure)
         if estimate is not None:
@@ -1576,11 +1575,12 @@ def _metric_computation(
                 dof=fit.dof,
                 residual_p_value=p,
                 residual_side=side,
-                control=control,
+                control=_window_control(stats, fit),
             )
             evidence = PValueEvidence(key, row.method, p, row.reference)
             return DecisionComputation(results=(row,), evidence={key: evidence}, failures={})
         fit = SwitchbackMetricFit(point=fit.point, reason="numeric_range")
+    control = _window_control(stats, fit)
     context: dict[str, object] = {"reason": fit.reason, "metric": stats.metric}
     if fit.arm is not None:
         context["arm"] = stats.treatment_group if fit.arm == "treatment" else stats.control_group

@@ -856,3 +856,10 @@ def test_zero_spread_window_percent_point_passes_zero_standard_error():
         None,
         "zero_standard_error",
     )
+
+
+def test_window_overflowing_spread_keeps_a_row_with_a_reason():
+    # float-limit outcomes: the window spread overflows, so the additive fit is numeric_range
+    stats = _make_window_stats(((True, True, False, False), (1.7e308, -1.7e308, 1.7e308, -1.6e308)))
+    row = estimate_contrast(stats, _window_procedure()).results[0]
+    assert row.relative_unavailable_reason == "control_level_unrecorded"
