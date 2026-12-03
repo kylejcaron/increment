@@ -860,10 +860,25 @@ def test_switchback_contrast_is_sampling_available_and_renders_its_effect():
     assert f"stat_sig={expected_verdict}" in decision
     assert result.relative_unavailable_reason == "not_recorded"
     assert "relative unavailable" not in text
-    from increment._interpretation import _render_effect
+    from increment.estimation.contrast_results import PERCENT_LIFT_UNAVAILABLE, ContrastResult
 
-    real_reason = result.model_copy(update={"relative_unavailable_reason": "zero_denominator"})
-    assert "value relative unavailable: zero_denominator." in _render_effect(real_reason)
+    zero_control = ContrastResult.model_validate(
+        result.model_dump()
+        | {
+            "mean_control": 0.0,
+            "lift": None,
+            "relative_unavailable_reason": "zero_denominator",
+            "relative_error_code": PERCENT_LIFT_UNAVAILABLE,
+            "relative_error_context": {
+                "reason": "zero_denominator",
+                "metric": result.metric,
+                "arm": result.control_group,
+            },
+        }
+    )
+    assert "value relative unavailable: zero_denominator." in render_readout_text(
+        interpret_readout([zero_control], None)
+    )
 
 
 def test_decision_line_uses_interpreted_control_group():
