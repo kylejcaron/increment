@@ -25372,7 +25372,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `field`, `reason`
 
-**Registering modules:** `increment._frame_switchback_observations`, `increment._frame_switchback_schedule`, `increment._switchback_refusals`, `increment.semantics.assignment`, `increment.switchback`
+**Registering modules:** `increment._frame_switchback_observations`, `increment._frame_switchback_schedule`, `increment._switchback_refusals`, `increment.switchback`
 
 <span id="source.frame.switchback.plan"></span>
 
