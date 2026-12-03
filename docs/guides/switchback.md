@@ -2,9 +2,9 @@
 
 Use a switchback when treatment changes over time within a store, city or
 market. The question is additive: *how many more orders per store and
-retained window?* An 80% treatment schedule does not make the answer a
-percent lift. The example below reads the assignment log, compares three
-metrics and uses the orders pilot to size a future study.
+retained window?* The readout also reports the same effect as a percent of the control
+level where the design supports it. The example below reads the assignment log, compares
+three metrics and uses the orders pilot to size a future study.
 
 ## Supported contract
 
@@ -240,6 +240,43 @@ shows when that happens. More transactions per block do not fix it.
 The reader keeps the pilot values measured at construction. Editing the
 original dataframe later doesn't change planning or the readout; build
 a new reader to use corrected measurements.
+
+### Read the effect as a percent of control
+
+Each contrast row also reports `lift`, the effect as a fraction of the control level:
+`0.12` means 12% above control. `mean_control` is the control level it divides by, and
+`lift_lb` and `lift_ub` are its bounds when the data give them. The additive effect, its
+interval and its decision do not change.
+
+Percent lift is reported for unadjusted means and conversions, on both the dataframe and
+warehouse routes. It is not yet reported for ratio metrics, CUPED-adjusted rows, contrast
+references or relative margins, nor for several treatment arms. On those rows `lift` is
+empty and `relative_unavailable_reason` names the cause.
+
+When `lift` is empty or has no bounds, read `relative_unavailable_reason`:
+
+- `zero_denominator`: the control level is exactly zero, so a percent has no meaning.
+- `nonpositive_arm_mean`: the control level is negative on a metric that can go negative.
+- `zero_variance`: the control level shows no spread across windows. A few windows can
+  show no spread by chance, so the point is kept and the bounds are withheld.
+- `zero_standard_error` and the other additive reasons: the additive effect has no test,
+  so the percent has no test either.
+- `relative_unrepresentable`: the bounds are too large to store.
+- `unsupported_construction`: this metric or design has no percent lift yet.
+- `control_level_unrecorded`: the saved result predates control levels.
+- `not_recorded`: the result was saved before percent lift existed. Run it again.
+
+A row can show a point with no bounds and no reason. That happens when the control level
+cannot be told apart from zero, so the data cannot rule out a control level small enough
+to make the percent unbounded. The point is still the best estimate. The missing bounds
+are not zero.
+
+The calibration table, `calibration/protocols/switchback_percent_lift_table.md`, shows
+where this happens. With few stores and a noisy control level, a row often has a point
+without bounds. At an 80% order probability, the nominal 95% interval covered the true
+percent lift about 90–94% of the time when the effect adds a fixed amount. With
+conversions near 5%, bounds rarely appear with fewer than 10 replicates (stores or
+blocks).
 
 ### Check the schedule before launch
 
@@ -519,6 +556,12 @@ deviations of the roster-mean window value. The history plan rests on three assu
 completed pilot, with the same 80% upper bound. A per-window design pools each arm's spread
 separately by degrees of freedom: `sd_treated` from the treated arm's windows and `sd_control`
 from the control arm's windows.
+
+A pilot also records the control level and its spread, so `planning_baseline` fills
+`mean_control` and `sd_control`. The planner then returns `mde_relative`, the minimum
+detectable effect as a fraction of the control level, and `relative_bounds_probability`,
+the chance that the percent-lift interval will have bounds. Both stay empty when the
+pilot's control level is not positive.
 
 ```python
 from increment.workflows import planning_baseline
