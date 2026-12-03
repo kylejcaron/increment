@@ -556,6 +556,18 @@ class ExperimentArchive:
         other arguments are your judgments, passed to ``ReplicationSet`` as given.
         """
         declared, entries = self._select(program, experiments)
+        listed = {experiment_id for experiment_id, _ in entries}
+        left_out = any(
+            entry.program == program and experiment_id not in listed
+            for experiment_id, entry in self._entries.items()
+        )
+        if left_out and inclusion_rule is None:
+            # A registered experiment left out of the set must be accounted for in writing.
+            refuse(
+                MODEL_FIELD_REFUSALS["model.field.missing"],
+                model="ExperimentArchive.replication_set",
+                field="inclusion_rule",
+            )
         return ReplicationSet(
             members=self._members(program, entries, metric),
             model=model,
