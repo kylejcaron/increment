@@ -1419,7 +1419,7 @@ def _window_control(stats: _MetricDesign, fit: SwitchbackMetricFit) -> _ControlS
     """The window difference's control level and moments; None for other constructions."""
     if not isinstance(stats, WindowContrastStats) or fit.point is None:
         return None
-    if fit.reason == "numeric_range" or _row_construction(stats) is not None:
+    if _row_construction(stats) is not None:
         return None
     mean_c, var_a, var_c, cov_ac = window_control_moments(stats.series)
     return _ControlState(level=float(mean_c), df=fit.dof, var_a=var_a, var_c=var_c, cov_ac=cov_ac)
@@ -1436,6 +1436,7 @@ def _metric_row(
     residual_side: RejectionSide | None = None,
     failure: DecisionFailure | None = None,
     control: _ControlState | None = None,
+    no_test_reason: str | None = None,
 ) -> ContrastResult:
     method, reference, estimand = _contrast_identity(
         stats.randomization_law,
@@ -1455,9 +1456,8 @@ def _metric_row(
             no_point_reason=_no_point_reason(failure),
             construction=_row_construction(stats),
             control=control,
-            no_test_reason=(
-                "zero_standard_error" if control is not None and control.var_a == 0 else None
-            ),
+            no_test_reason=no_test_reason
+            or ("zero_standard_error" if control is not None and control.var_a == 0 else None),
         ),
         **stats.model_dump(include=set(_MetricDesign.model_fields)),
         method=method,
@@ -1597,6 +1597,7 @@ def _metric_computation(
                 se=row_se,
                 failure=failure,
                 control=control,
+                no_test_reason="numeric_range" if fit.reason == "numeric_range" else None,
             ),
         )
     )
