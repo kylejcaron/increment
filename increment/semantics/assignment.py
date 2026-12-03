@@ -18,7 +18,6 @@ from pydantic import (
     model_validator,
 )
 
-from increment._switchback_refusals import SWITCHBACK_OBSERVATION_DESIGN, calendar_instant_json
 from increment.errors import CodedModel, InvalidRequestError, raiser, refusals, refuse
 
 
@@ -211,6 +210,8 @@ class SwitchbackCalendar(_AssignmentModel):
 
     @field_serializer("start", when_used="json")
     def _serialize_start(self, v: datetime) -> str:
+        from increment._switchback_refusals import calendar_instant_json
+
         return calendar_instant_json(v)
 
     @field_serializer("step", when_used="json")
@@ -304,6 +305,8 @@ def switchback_calendar_bounds(
     try:
         end = calendar.start + calendar.step * horizon_steps
     except OverflowError:
+        from increment._switchback_refusals import SWITCHBACK_OBSERVATION_DESIGN
+
         refuse(
             SWITCHBACK_OBSERVATION_DESIGN,
             reason="the horizon ends past the last representable instant; use fewer cycles or a shorter step",
