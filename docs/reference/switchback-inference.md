@@ -647,7 +647,7 @@ with default fixed-query power and `mc_error=mc_error_per_n`.
 
 A baseline with `mean_control` (μ_C) and `sd_control` (σ_C) gives two relative figures. A
 replicate-level pilot fills both on `SwitchbackPowerResult`. A pilot on a non-ratio window metric
-fills `mean_control` on `SwitchbackWindowPowerResult` when the window-weighted control mean is
+fills `mean_control` on `SwitchbackWindowBaseline` when the window-weighted control mean is
 positive; a ratio pilot records none, so both figures stay unset. A hand-built baseline gets both
 figures only if it sets `mean_control`.
 
@@ -667,7 +667,8 @@ figures only if it sets `mean_control`.
   the baseline's (`metadata_mismatch`), or a window plan has fewer than two expected windows in
   an arm (`insufficient_expected_windows`, so the Welch df is undefined). It can also be null
   with `numerical_resolution` or `unrepresentable` when the probability cannot be resolved or
-  stored. It is 0.0 when σ_C is 0, because bounds are withheld at zero spread.
+  stored. It is 0.0 when σ_C is 0, unless the additive variance is zero or df is unavailable
+  (both give null).
 
 The two fields follow the runtime rules for bounds: a positive control level, and a withheld
 interval when the control spread is zero.

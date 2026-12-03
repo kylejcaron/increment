@@ -257,6 +257,7 @@ class SwitchbackWindowBaseline(CodedModel, BaseModel):
             Fraction(0),
         )
         # Ratio metrics have no percent lift (guide: unsupported_construction), so no percent base.
+        # A ratio baseline records no control level, so its relative fields read not_requested.
         mean_control = float(level) if level > 0 and stats.aggregation != "ratio" else None
         return cls(
             assignment=assignment,
@@ -522,17 +523,17 @@ def _relative_bounds(
     """Admission times the noncentral-t upper tail at the control level's standardized mean.
 
     The standardized mean uses the kept-series control SD, sd_control over
-    sqrt(K-bar (1 - p) T). A zero control SD gives 0.0 at any count.
+    sqrt(K-bar (1 - p) T). A zero control SD gives 0.0 when df exists; a null df stays null.
     """
     level = baseline.mean_control
     if level is None:
         return None, "not_requested"
     if n is None or admission is None:
         return None, reason
-    if baseline.sd_control == 0:
-        return 0.0, None
     if df is None:
         return None, reason
+    if baseline.sd_control == 0:
+        return 0.0, None
     _, kept, windows = _series_plan(n, baseline)
     sequence = baseline.assignment.sequence
     assert isinstance(sequence, BernoulliWindowOrder)
