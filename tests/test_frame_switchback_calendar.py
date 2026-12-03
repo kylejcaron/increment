@@ -110,11 +110,32 @@ def _backend_frame(native_name):
         return pa.table({"at": pa.array([instant], type=pa.timestamp("us", tz="UTC"))})
     if native_name == "pandas_naive":
         return pd.DataFrame({"at": pd.Series([datetime(2026, 3, 2, 11)], dtype="datetime64[ns]")})
+    if native_name == "pandas_arrow_utc":
+        return pd.DataFrame(
+            {"at": pd.Series([instant], dtype=pd.ArrowDtype(pa.timestamp("us", tz="UTC")))}
+        )
+    if native_name == "pandas_arrow_la":
+        return pd.DataFrame(
+            {
+                "at": pd.Series(
+                    [instant],
+                    dtype=pd.ArrowDtype(pa.timestamp("us", tz="America/Los_Angeles")),
+                )
+            }
+        )
     raise AssertionError(native_name)
 
 
 @pytest.mark.parametrize(
-    "native", ["polars_aware", "pandas_aware", "pyarrow_aware", "pandas_naive"]
+    "native",
+    [
+        "polars_aware",
+        "pandas_aware",
+        "pyarrow_aware",
+        "pandas_naive",
+        "pandas_arrow_utc",
+        "pandas_arrow_la",
+    ],
 )
 def test_every_backend_places_the_same_instant_in_the_same_step(native):
     # One instant, START + 3h, spelled per backend; expected (0, 1, 0).
@@ -155,6 +176,16 @@ def test_events_all_outside_the_horizon_refuse():
         raised.value.context["events_before_start"],
         raised.value.context["events_after_end"],
     ) == (1, 1)
+    assert raised.value.context["horizon_start"] == "2026-03-02T08:00:00Z"
+    assert raised.value.context["horizon_end"] == "2026-03-02T20:00:00Z"
+
+
+def test_missing_timestamp_column_refuses_with_available_columns():
+    with pytest.raises(InvalidRequestError) as raised:
+        _place_frame(pl.DataFrame({"store": ["a"], "when": [START]}))
+    assert raised.value.code == "source.frame.switchback.columns"
+    assert raised.value.context["reason"] == "missing_column"
+    assert raised.value.context["available"] == ("store", "when")
 
 
 def test_empty_event_table_places_nothing_and_is_accepted():

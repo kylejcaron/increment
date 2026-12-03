@@ -40,10 +40,15 @@ def _time_column(frame: nw.DataFrame[Any], timestamp: str) -> nw.DataFrame[Any]:
     datetime view without changing any instant.
     """
     if timestamp not in frame.columns:
+        present = sorted(frame.columns)
         refuse(
             SWITCHBACK_COLUMNS,
-            message=f"timestamp column {timestamp!r} not found in frame",
-            field=timestamp,
+            message=(
+                f"columns not found in frame: {timestamp!r} (timestamp). "
+                f"Available columns: {present}"
+            ),
+            missing=[f"{timestamp!r} (timestamp)"],
+            available=present,
             reason="missing_column",
         )
     dtype = frame.schema[timestamp]
@@ -106,12 +111,13 @@ def place_events(
     periods = assignment.periods_per_cycle
     step_us = calendar.step // _MICROSECOND
     index = (us.filter(keep) - start_us) // step_us
+    periods_index = index // steps_per_period
     placed = (
         frame.filter(keep)
         .drop(timestamp)
         .with_columns(
-            (index % steps_per_period).cast(nw.Int64()).alias(step),
-            ((index // steps_per_period) % periods).cast(nw.Int64()).alias(period),
+            (index - periods_index * steps_per_period).cast(nw.Int64()).alias(step),
+            (periods_index - (periods_index // periods) * periods).cast(nw.Int64()).alias(period),
             (index // (steps_per_period * periods)).cast(nw.Int64()).alias(cycle),
         )
     )
