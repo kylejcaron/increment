@@ -6,10 +6,13 @@ independently with hashlib; none is read back from the implementation.
 
 from __future__ import annotations
 
+from itertools import combinations
+
 import pytest
 
 from increment._switchback_draw import (
     _DRAWS,
+    _unrank_combination,
     bernoulli_control_first,
     draw_frame,
     draw_treated,
@@ -140,3 +143,32 @@ def test_a_law_without_a_registered_draw_refuses(monkeypatch: pytest.MonkeyPatch
         draw_treated(assignment, ("north",), 1, seed=29, attempt=0)
     assert raised.value.code == "source.frame.switchback.assignment"
     assert raised.value.context["reason"] == "no_schedule_draw"
+
+
+def test_unranked_fixed_count_order_matches_lexicographic_enumeration():
+    for index, expected in enumerate(combinations(range(5), 2)):
+        assert _unrank_combination(index, 5, 2) == expected
+
+
+def test_fixed_count_draw_completes_for_a_large_period_count():
+    # C(48, 24) is about 3.2e13, inside the draw space: indexed directly, never enumerated.
+    assignment = SwitchbackAssignment(
+        periods_per_cycle=48,
+        sequence=FixedCountOrder(treated_periods=24, independence_unit="unit_cycle"),
+        window=WINDOW,
+    )
+    treated = draw_treated(assignment, ("north",), 2, seed=29, attempt=0)
+    assert treated.sum(axis=2).tolist() == [[24, 24]]
+
+
+def test_fixed_count_refuses_orders_beyond_the_draw_space():
+    # C(68, 34) is about 2.8e19, past 2**64: the draw refuses before drawing anything.
+    assignment = SwitchbackAssignment(
+        periods_per_cycle=68,
+        sequence=FixedCountOrder(treated_periods=34, independence_unit="unit_cycle"),
+        window=WINDOW,
+    )
+    with pytest.raises(CodedError) as raised:
+        draw_treated(assignment, ("north",), 1, seed=29, attempt=0)
+    assert raised.value.code == "source.frame.switchback.assignment"
+    assert raised.value.context["reason"] == "fixed_count_orders_exceed_draw_space"

@@ -11,7 +11,7 @@ import hashlib
 import math
 import struct
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from itertools import combinations, count, islice
+from itertools import count
 from typing import cast
 
 import numpy as np
@@ -73,6 +73,23 @@ def bernoulli_control_first(word: int, probability_ct: float) -> bool:
     return _below(word, probability_ct)
 
 
+def _unrank_combination(index: int, n: int, m: int) -> tuple[int, ...]:
+    """The ``index``-th m-subset of ``range(n)`` in lexicographic order, computed in O(n) steps."""
+    chosen: list[int] = []
+    remaining = m
+    element = 0
+    while remaining:
+        # Subsets whose next element is ``element`` number C(n - element - 1, remaining - 1).
+        block = math.comb(n - element - 1, remaining - 1)
+        if index < block:
+            chosen.append(element)
+            remaining -= 1
+        else:
+            index -= block
+        element += 1
+    return tuple(chosen)
+
+
 def _label(unit: str, *, shared: bool) -> str:
     return "" if shared else unit
 
@@ -99,6 +116,18 @@ def _fixed_count_draw(
     periods = assignment.periods_per_cycle
     treated_periods = sequence.treated_periods
     orders = math.comb(periods, treated_periods)
+    if orders > _WORD_SCALE:
+        refuse(
+            SWITCHBACK_ASSIGNMENT,
+            message=(
+                f"A fixed-count schedule over {periods} periods with {treated_periods} treated "
+                f"has {orders} possible orders, more than the schedule draw can index."
+            ),
+            reason="fixed_count_orders_exceed_draw_space",
+            scheme=sequence.scheme,
+            periods_per_cycle=periods,
+            treated_periods=treated_periods,
+        )
     treated = np.zeros((len(units), cycles, periods), dtype=bool)
     for row, unit in enumerate(units):
         label = _label(unit, shared=shared)
@@ -108,7 +137,7 @@ def _fixed_count_draw(
                 for counter in count()
             )
             index = uniform_index(words, orders)
-            chosen = next(islice(combinations(range(periods), treated_periods), index, None))
+            chosen = _unrank_combination(index, periods, treated_periods)
             treated[row, cycle, list(chosen)] = True
     return treated
 
