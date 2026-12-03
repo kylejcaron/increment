@@ -276,6 +276,10 @@ estimate is withheld until you add its run with `add_run`. For an experiment
 that will never run (canceled before launch, or registered by mistake), build
 the set with `experiments=` leaving it out, and say so in `inclusion_rule`.
 
+The [Combining repeated experiments notebook](../examples/replication_synthesis.md)
+runs this workflow for six countries and plots each country's result next to
+the combined effect and the range for a new country.
+
 Paired captures, used by the [evidence corpus](reuse-experiment-history.md), are
 added with `archive.add_run(store, paired.save(store).run, paired=paired)` and
 kept in the archive's `paired_dir`, `paired/` beside `archive.json` by default.
