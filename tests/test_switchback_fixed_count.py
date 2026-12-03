@@ -500,3 +500,26 @@ def test_two_arm_design_without_allocation_keeps_todays_code():
             assignment=_assignment(6, 2, "unit_cycle"),
         )
     assert envelope.value.code == "facade.study.switchback_study.identification_allocation_exactly"
+
+
+def test_several_arm_mapping_refuses_in_builders_until_comparisons_ship():
+    frame = pl.DataFrame({"u": ["a"], "c": [0], "p": [0], "s": [0], "arm": ["A"], "response": [1]})
+    cases = (
+        (_arm_assignment(6, {"B": 2, "C": 2}), {"A": 1 / 3, "B": 1 / 3, "C": 1 / 3}),
+        (_arm_assignment(6, {"B": 1}), {"A": 5 / 6, "B": 1 / 6}),
+    )
+    for assignment, allocation in cases:
+        with pytest.raises(InvalidRequestError) as caught:
+            from_switchback_frame(
+                frame,
+                unit="u",
+                cycle="c",
+                period="p",
+                step="s",
+                group="arm",
+                metrics={"response": "mean"},
+                identification=Randomized(control_group="A", allocation=allocation),
+                assignment=assignment,
+            )
+        assert caught.value.code == "source.frame.switchback.identification"
+        assert caught.value.context["reason"] == "invalid_allocation"
