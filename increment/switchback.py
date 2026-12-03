@@ -533,6 +533,20 @@ class FrameSwitchbackSource:
                 delta_ref=fitted_reference,
             )
         assert moments is not None
+        mean_control: float | None = None
+        sd_control: float | None = None
+        replicates = stats.n_blocks if shared else stats.n_units
+        if (
+            stats.reference_control is not None
+            and stats.mean_control_residual is not None
+            and stats.m2_control is not None
+            and replicates is not None
+            and replicates >= 2
+        ):
+            level = float(math.fsum((stats.reference_control, stats.mean_control_residual)))
+            if level > 0:
+                mean_control = level
+                sd_control = math.sqrt(stats.m2_control / (replicates - 1))
         return SwitchbackBaseline(
             assignment=self.context.study.assignment,
             metric=stats.metric,
@@ -551,6 +565,8 @@ class FrameSwitchbackSource:
             sd_g=moments.sd_g,
             moment_source="pilot_estimated",
             rho=moments.rho,
+            mean_control=mean_control,
+            sd_control=sd_control,
         )
 
     def diagnostic_report(self) -> dict[str, object]:

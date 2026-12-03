@@ -25,6 +25,12 @@ from calibration.switchback_percent_lift import (
 from increment.decision import ContrastDecisionProcedure
 from increment.estimation.contrast import ContrastStats, estimate_contrast
 from increment.estimation.decision_types import PValueEvidence
+from increment.power import SwitchbackBaseline, switchback_achieved_power
+from increment.semantics.assignment import (
+    IndependentBernoulliOrder,
+    SwitchbackAssignment,
+    SwitchbackWindow,
+)
 from increment.semantics.unit_cycle import UnitCycleTApproximation
 
 _RNG_SEED = 20261202
@@ -285,3 +291,40 @@ def test_cell_table_sorts_records_and_marks_unanalysed_as_na(tmp_path):
     unanalysed_row, analysed_row = rows
     assert unanalysed_row.split("|")[4].strip() == "n/a"
     assert analysed_row.split("|")[4].strip() != "n/a"
+
+
+@pytest.mark.slow
+@pytest.mark.parameter_recovery
+def test_planner_bounds_probability_matches_the_calibration_bounded_share():
+    # Normal control levels, n = 6, mu_C = 1, sigma_C = 20, alpha .05 two-sided, independent
+    # orders (admission 1). Bounded iff sqrt(6)*mu_C_hat/sigma_C_hat > t.isf(.025, 5) = 2.5706,
+    # probability nct.sf(2.5706, 5, sqrt(6)/20 = 0.12247) = 0.031562.
+    # Four Monte Carlo SEs at 20,000 draws: 4*sqrt(.031562*.968438/20000) = 0.0049.
+    baseline = SwitchbackBaseline(
+        assignment=SwitchbackAssignment(
+            sequence=IndependentBernoulliOrder(probability_ct=0.75),
+            window=SwitchbackWindow(washout_steps=0, observation_steps=1),
+        ),
+        metric="orders",
+        control_group="control",
+        treatment_group="treatment",
+        aggregation="sum",
+        estimand="retained_window_total_difference",
+        cycles_per_unit=1,
+        delta_ref=0.0,
+        sd_a=1.0,
+        sd_g=0.0,
+        rho=0.0,
+        mean_control=1.0,
+        sd_control=20.0,
+    )
+    procedure = ContrastDecisionProcedure(
+        metric="orders", role="primary", alternative="two-sided", null_abs=0, alpha=0.05
+    )
+    planned = switchback_achieved_power(6, 1.0, baseline, procedure).relative_bounds_probability
+    rng = np.random.default_rng(20261201)
+    controls = rng.normal(1.0, 20.0, size=(20_000, 6))
+    deltas = rng.normal(0.0, 1.0, size=(20_000, 6))
+    share = percent_lift_batch(deltas, controls).bounded.mean()
+    assert planned == pytest.approx(0.031562, rel=1e-4)
+    assert abs(share - planned) <= 0.0049
