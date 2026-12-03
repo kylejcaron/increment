@@ -2,6 +2,7 @@
 nominal	docs/guides/logged-policy.md	1
 nominal	docs/guides/metric-types.md	1
 nominal	docs/guides/multiplicity.md	1
+nominal	docs/guides/switchback.md	2
 nominal	increment/comparisons.py	1
 nominal	increment/compatibility.py	1
 nominal	increment/estimation/arm_contract.py	1
