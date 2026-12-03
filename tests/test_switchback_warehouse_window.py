@@ -276,13 +276,22 @@ def test_warehouse_window_metrics_match_frame_route(
     )
 
 
-def test_warehouse_window_forecast_adjusted_matches_frame_route(tmp_path):
+@pytest.mark.parametrize("independence", ["unit_cycle", "shared_block"])
+def test_warehouse_window_forecast_adjusted_matches_frame_route(tmp_path, independence):
     # Forecast adjustment needs three treated and three control windows per series; B6 has 3/3.
-    units = {"b": B6}
+    units = (
+        {"b": B6} if independence == "unit_cycle" else {"a": B6, "b": (B6[0], (6, 8, 9, 5, 4, 6))}
+    )
     warehouse = _warehouse_rows(
-        tmp_path, units, independence="unit_cycle", primary=_ADJUSTED_PRIMARY, forecasts=True
+        tmp_path,
+        units,
+        independence=independence,
+        primary=_ADJUSTED_PRIMARY,
+        forecasts=True,
     )["orders"]
-    frame = _run_window_frame(units, metrics=("orders_adj",))["orders_adj"]
+    frame = _run_window_frame(units, independence_unit=independence, metrics=("orders_adj",))[
+        "orders_adj"
+    ]
     assert warehouse.estimate is not None, warehouse.failure_context
     observed = (warehouse.estimate.value, warehouse.standard_error, warehouse.dof)
     assert observed == pytest.approx(
