@@ -16,6 +16,7 @@ from increment.semantics.assignment import (
     SwitchbackWindow,
 )
 from increment.semantics.models import RelationLocator, SwitchbackColumns, SwitchbackDeclaration
+from tests._switchback_lift_agreement import assert_lift_agrees
 
 pytestmark = pytest.mark.integration
 
@@ -1932,17 +1933,6 @@ def _parity_treated_period(scheme: str, unit_index: int, cycle: int) -> int | No
     return None
 
 
-def _assert_lift_agrees(warehouse_stats: Any, frame_stats: Any) -> None:
-    assert warehouse_stats.lift is not None and frame_stats.lift is not None
-    for attribute in ("value", "lb", "ub"):
-        expected = getattr(frame_stats.lift, attribute)
-        actual = getattr(warehouse_stats.lift, attribute)
-        if expected is None:
-            assert actual is None
-        else:
-            assert actual == pytest.approx(expected, rel=1e-12)
-
-
 @pytest.mark.parametrize(
     "scheme",
     ("independent", "shared", "fixed_count", "fixed_count_unit_cycle", "fixed_count_decimal"),
@@ -2120,10 +2110,7 @@ def test_warehouse_switchback_parity_for_independent_and_fixed_count(  # noqa: P
         ):
             assert getattr(warehouse_stats, attribute) == getattr(frame_stats, attribute)
         assert warehouse_stats.mean_control == frame_stats.mean_control
-        assert (
-            warehouse_stats.relative_unavailable_reason == frame_stats.relative_unavailable_reason
-        )
-        _assert_lift_agrees(warehouse_stats, frame_stats)
+        assert_lift_agrees(warehouse_stats, frame_stats)
         assert warehouse_stats.n_units == len(units)
         if scheme == "independent":
             assert warehouse_stats.n_cycles == 9

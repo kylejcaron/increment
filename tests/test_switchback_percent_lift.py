@@ -8,6 +8,7 @@ from typing import Any, Literal
 import pytest
 
 from increment.errors import CodedError, IncrementWarning
+from tests._switchback_lift_agreement import assert_lift_agrees
 
 pytestmark = pytest.mark.integration
 
@@ -52,7 +53,7 @@ def _treated_period(law: str, unit_index: int, cycle: int) -> int:
 def _value(metric_type: str, unit_index: int, cycle: int, period: int, treated: bool) -> int:
     if metric_type == "mean":
         return 10 + 2 * unit_index + cycle + period + (4 if treated else 0)
-    return int((unit_index + cycle + period + (2 if treated else 0)) % 3 != 0)
+    return int((2 * unit_index + 4 * cycle + 3 * period + (2 if treated else 0) + 3) % 5 < 3)
 
 
 def _rows(law: str, metric_type: str) -> list[dict[str, Any]]:
@@ -291,18 +292,6 @@ def _both_routes(
     return warehouse, frame
 
 
-def _assert_lift_agrees(warehouse: Any, frame: Any) -> None:
-    assert warehouse.lift is not None and frame.lift is not None
-    assert warehouse.lift.open_side == frame.lift.open_side
-    for attribute in ("value", "lb", "ub"):
-        expected = getattr(frame.lift, attribute)
-        actual = getattr(warehouse.lift, attribute)
-        if expected is None:
-            assert actual is None
-        else:
-            assert actual == pytest.approx(expected, rel=1e-12)
-
-
 @pytest.mark.parametrize("metric_type", _METRIC_TYPES)
 @pytest.mark.parametrize("law", _LAWS)
 def test_warehouse_and_frame_percent_lift_agree(tmp_path, law, metric_type):
@@ -312,7 +301,11 @@ def test_warehouse_and_frame_percent_lift_agree(tmp_path, law, metric_type):
     assert warehouse.estimate == frame.estimate
     assert warehouse.mean_control == frame.mean_control
     assert warehouse.relative_unavailable_reason == frame.relative_unavailable_reason
-    _assert_lift_agrees(warehouse, frame)
+    for result in (warehouse, frame):
+        assert result.relative_unavailable_reason is None
+        assert result.lift is not None
+        assert result.lift.lb is not None and result.lift.ub is not None
+    assert_lift_agrees(warehouse, frame)
 
 
 def test_fixed_count_percent_lift_matches_hand_value(tmp_path):
@@ -327,17 +320,19 @@ def test_fixed_count_percent_lift_matches_hand_value(tmp_path):
         assert result.lift.value == pytest.approx(0.24, rel=1e-15)
 
 
-def test_nonpositive_control_mean_leaves_lift_unset(tmp_path):
+def test_negative_control_level_matches_across_routes(tmp_path):
     warehouse, frame = _both_routes(
         tmp_path, law="independent", metric_type="mean", rows=_net_revenue_rows()
     )
     for result in (warehouse, frame):
+        assert result.mean_control < 0
         assert result.lift is None
         assert result.relative_unavailable_reason == "nonpositive_arm_mean"
+    assert warehouse.mean_control == frame.mean_control
     assert warehouse.estimate == frame.estimate
 
 
-def test_zero_control_conversion_leaves_lift_unset(tmp_path):
+def test_conversion_without_control_events_has_zero_denominator_on_both_routes(tmp_path):
     warehouse, frame = _both_routes(
         tmp_path, law="shared", metric_type="conversion", rows=_no_control_events_rows()
     )
@@ -345,6 +340,7 @@ def test_zero_control_conversion_leaves_lift_unset(tmp_path):
         assert result.lift is None
         assert result.mean_control == 0.0
         assert result.relative_unavailable_reason == "zero_denominator"
+    assert warehouse.estimate == frame.estimate
 
 
 def _load_with_margin(tmp_path: Any, route: str, margin: float) -> CodedError:
