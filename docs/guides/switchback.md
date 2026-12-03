@@ -552,10 +552,10 @@ see [Size a test from untreated history](#size-a-test-from-untreated-history).
 
 ### Size a test from untreated history
 
-Draw the history on the planned test's calendar: the same law, window and
-30-minute step, with an earlier start. Only the start differs. Each cycle
-spans 5 hours (five periods of two 30-minute steps), so 28 cycles cover 140
-hours. The history is untreated, so every arm difference in it is noise: the
+Draw the history under the same law and window as the planned test, placed on a
+30-minute calendar. Each cycle spans 5 hours (five periods of two 30-minute
+steps), so 28 cycles cover 140 hours. The history is untreated, so every arm
+difference in it is noise: the
 baseline measures the variance a real test would see, not an effect. The
 fitted reference is the drawn labels' chance contrast; the planner removes it
 as it does for any pilot.
