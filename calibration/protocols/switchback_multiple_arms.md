@@ -99,20 +99,174 @@ The Clopper–Pearson interval is two-sided at 99% (tail 0.005 each side). The v
 
 ## Executed results
 
-_To be written after the run._
+Run: `agent-slots -j 6 -- uv run python -m calibration.switchback_multiple_arms --out /tmp/switchback-multiple-arms-2026-12-02` at commit `05f05e43` (campaign code unchanged since `8afcfbe8`). Exit 0; wall 3,820.85 s on the shared machine. K3 and K4 per-arm cost was not measured separately, so the runtime split between schedules is unknown.
+
+Records: 1,080 (grid 972, anchor 108; null 360, alternative 720). Refused design cells: 0. Unavailable draws: 0 in every record.
+
+Design cells: 180 (162 grid, 18 anchor), six records each. `calibration/protocols/switchback_multiple_arms.summary.json` (377,595 bytes) lists every record's identifiers, seed, chunk, draws, bias and wall time, and every design cell's verdict per level with its largest rule-statistic lower bound. The per-record, per-level counts are not committed: the full `records.jsonl` is 5.3 MB, over the 500 KB limit for added files. The command above regenerates it.
+
+Grid pass counts (cells passing of 9 unit-by-cycle cells per schedule, grain and alternative):
+
+| Schedule | Grain | Alternative | 0.01 | 0.01/2 | 0.01/4 | 0.01/6 | 0.05 | 0.05/2 | 0.05/4 | 0.05/6 | 0.10 | 0.10/2 | 0.10/4 | 0.10/6 |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| K6_A2_B2_C2 | unit_cycle | two-sided | 8 | 9 | 8 | 9 | 9 | 9 | 9 | 9 | 9 | 9 | 9 | 9 |
+| K6_A2_B2_C2 | unit_cycle | greater | 9 | 9 | 8 | 8 | 9 | 8 | 9 | 9 | 8 | 9 | 8 | 9 |
+| K6_A2_B2_C2 | unit_cycle | less | 9 | 9 | 9 | 9 | 8 | 8 | 9 | 9 | 7 | 8 | 8 | 9 |
+| K6_A2_B2_C2 | shared_block | two-sided | 9 | 9 | 8 | 9 | 8 | 8 | 9 | 9 | 9 | 8 | 8 | 9 |
+| K6_A2_B2_C2 | shared_block | greater | 9 | 9 | 8 | 9 | 8 | 9 | 9 | 9 | 6 | 8 | 9 | 9 |
+| K6_A2_B2_C2 | shared_block | less | 9 | 9 | 9 | 9 | 9 | 8 | 9 | 9 | 9 | 9 | 8 | 8 |
+| K4_A2_B1_C1 | unit_cycle | two-sided | 9 | 8 | 7 | 9 | 9 | 9 | 9 | 9 | 9 | 9 | 9 | 9 |
+| K4_A2_B1_C1 | unit_cycle | greater | 9 | 9 | 9 | 9 | 9 | 9 | 9 | 9 | 9 | 9 | 9 | 9 |
+| K4_A2_B1_C1 | unit_cycle | less | 9 | 9 | 9 | 9 | 8 | 9 | 9 | 9 | 9 | 8 | 9 | 9 |
+| K4_A2_B1_C1 | shared_block | two-sided | 6 | 6 | 6 | 6 | 7 | 7 | 6 | 5 | 7 | 7 | 7 | 6 |
+| K4_A2_B1_C1 | shared_block | greater | 9 | 9 | 9 | 9 | 9 | 9 | 9 | 9 | 9 | 9 | 9 | 9 |
+| K4_A2_B1_C1 | shared_block | less | 9 | 8 | 8 | 9 | 8 | 9 | 9 | 9 | 9 | 8 | 9 | 9 |
+| K3_A1_B1_C1 | unit_cycle | two-sided | 9 | 9 | 9 | 9 | 9 | 8 | 9 | 9 | 9 | 9 | 8 | 9 |
+| K3_A1_B1_C1 | unit_cycle | greater | 9 | 9 | 9 | 9 | 9 | 9 | 8 | 9 | 9 | 9 | 9 | 9 |
+| K3_A1_B1_C1 | unit_cycle | less | 8 | 9 | 9 | 9 | 8 | 9 | 9 | 9 | 7 | 8 | 9 | 9 |
+| K3_A1_B1_C1 | shared_block | two-sided | 9 | 9 | 9 | 9 | 9 | 9 | 9 | 9 | 9 | 9 | 9 | 9 |
+| K3_A1_B1_C1 | shared_block | greater | 9 | 8 | 9 | 8 | 9 | 8 | 9 | 8 | 9 | 9 | 8 | 9 |
+| K3_A1_B1_C1 | shared_block | less | 7 | 8 | 9 | 9 | 9 | 8 | 8 | 8 | 9 | 9 | 8 | 8 |
+
+Anchor verdicts (60 units, 112 cycles; pass or fail per design cell):
+
+| Schedule | Grain | Alternative | 0.01 | 0.01/2 | 0.01/4 | 0.01/6 | 0.05 | 0.05/2 | 0.05/4 | 0.05/6 | 0.10 | 0.10/2 | 0.10/4 | 0.10/6 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| K6_A2_B2_C2 | unit_cycle | two-sided | pass | pass | pass | pass | pass | pass | pass | pass | pass | pass | pass | pass |
+| K6_A2_B2_C2 | unit_cycle | greater | pass | pass | pass | pass | pass | pass | pass | pass | pass | pass | pass | pass |
+| K6_A2_B2_C2 | unit_cycle | less | pass | pass | pass | pass | pass | pass | pass | pass | pass | pass | pass | pass |
+| K6_A2_B2_C2 | shared_block | two-sided | pass | pass | pass | pass | pass | pass | pass | pass | pass | pass | pass | pass |
+| K6_A2_B2_C2 | shared_block | greater | pass | pass | pass | pass | pass | pass | pass | pass | pass | pass | pass | pass |
+| K6_A2_B2_C2 | shared_block | less | fail | pass | pass | pass | pass | pass | pass | fail | pass | pass | pass | pass |
+| K4_A2_B1_C1 | unit_cycle | two-sided | pass | pass | pass | pass | pass | pass | pass | pass | pass | pass | pass | pass |
+| K4_A2_B1_C1 | unit_cycle | greater | pass | pass | pass | pass | pass | pass | pass | pass | pass | pass | pass | fail |
+| K4_A2_B1_C1 | unit_cycle | less | pass | fail | pass | pass | pass | fail | pass | fail | pass | pass | fail | pass |
+| K4_A2_B1_C1 | shared_block | two-sided | pass | pass | pass | pass | pass | pass | pass | pass | pass | pass | pass | pass |
+| K4_A2_B1_C1 | shared_block | greater | pass | pass | pass | pass | pass | pass | pass | pass | fail | pass | pass | pass |
+| K4_A2_B1_C1 | shared_block | less | pass | pass | pass | pass | pass | pass | pass | pass | pass | pass | pass | pass |
+| K3_A1_B1_C1 | unit_cycle | two-sided | pass | pass | pass | pass | pass | pass | pass | pass | pass | pass | pass | pass |
+| K3_A1_B1_C1 | unit_cycle | greater | pass | pass | pass | pass | pass | pass | pass | pass | pass | pass | pass | pass |
+| K3_A1_B1_C1 | unit_cycle | less | pass | pass | pass | pass | pass | pass | pass | pass | pass | pass | pass | pass |
+| K3_A1_B1_C1 | shared_block | two-sided | pass | pass | pass | pass | pass | pass | pass | pass | pass | pass | pass | pass |
+| K3_A1_B1_C1 | shared_block | greater | pass | pass | pass | pass | pass | pass | pass | pass | pass | pass | pass | pass |
+| K3_A1_B1_C1 | shared_block | less | pass | pass | pass | pass | pass | pass | pass | pass | pass | pass | pass | pass |
+
+Error by level (grid: 162 design cells; anchor: 18 design cells; each design cell six records). Null rates use 20,000 draws; partial-null rates use 5,000 draws:
+
+| Level key | Level | Null grid max familywise | Null grid max type-I | Null grid max type-I CI99 lower | Partial-null grid max | Partial-null grid max CI99 lower | Null anchor max type-I | Partial-null anchor max | Grid cells passing | Anchor cells passing |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 0.01 | 0.01 | 0.0218 | 0.0122 | 0.0103 | 0.0218 | 0.0168 | 0.0117 | 0.0144 | 155/162 | 17/18 |
+| 0.01/2 | 0.005 | 0.0117 | 0.0065 | 0.0051 | 0.0142 | 0.0103 | 0.0065 | 0.0076 | 155/162 | 17/18 |
+| 0.01/4 | 0.0025 | 0.0062 | 0.0037 | 0.0026 | 0.0092 | 0.0061 | 0.0032 | 0.0044 | 152/162 | 18/18 |
+| 0.01/6 | 0.0016667 | 0.0046 | 0.0026 | 0.0018 | 0.0076 | 0.0048 | 0.0023 | 0.0034 | 157/162 | 18/18 |
+| 0.05 | 0.05 | 0.0996 | 0.0545 | 0.0504 | 0.0644 | 0.0558 | 0.0530 | 0.0572 | 154/162 | 18/18 |
+| 0.05/2 | 0.025 | 0.0511 | 0.0281 | 0.0252 | 0.0388 | 0.0321 | 0.0281 | 0.0294 | 153/162 | 17/18 |
+| 0.05/4 | 0.0125 | 0.0267 | 0.0147 | 0.0126 | 0.0238 | 0.0186 | 0.0145 | 0.0168 | 157/162 | 18/18 |
+| 0.05/6 | 0.0083333 | 0.0187 | 0.0103 | 0.0086 | 0.0184 | 0.0139 | 0.0103 | 0.0128 | 156/162 | 16/18 |
+| 0.10 | 0.1 | 0.1910 | 0.1069 | 0.1013 | 0.1186 | 0.1071 | 0.1051 | 0.1118 | 152/162 | 17/18 |
+| 0.10/2 | 0.05 | 0.0996 | 0.0545 | 0.0504 | 0.0644 | 0.0558 | 0.0530 | 0.0572 | 154/162 | 18/18 |
+| 0.10/4 | 0.025 | 0.0511 | 0.0281 | 0.0252 | 0.0388 | 0.0321 | 0.0281 | 0.0294 | 153/162 | 17/18 |
+| 0.10/6 | 0.0166667 | 0.0355 | 0.0191 | 0.0166 | 0.0278 | 0.0222 | 0.0194 | 0.0206 | 157/162 | 17/18 |
+
+The familywise column is not judged (Counting rule). Its excess over the key at 0.05 and 0.10 is expected: those keys are per-comparison levels with no split, and two comparisons are counted.
+
+Bias (estimate minus the true B effect, alternative records): with c = 0 every record lies within ±0.066 of zero (largest |bias| 0.0657, K4 unit_cycle). With c = 0.5 and a B effect of +10, the estimate is biased toward zero: for the `greater` alternative the mean bias is −0.83 (K6), −1.25 (K4) and −1.67 (K3), with largest |bias| 0.85, 1.27 and 1.69. That is 8 to 17 percent of the effect. The pass rule does not judge bias; this is a property of the frozen estimator under carryover.
+
+No design cell was refused, and no draw was unavailable.
 
 ## Admission table
 
-_To be written after the run._
+Admitted rows: 216 (schedule, grain, alternative, level key) groups have at least one admitted grid cell. Of the 1,944 grid rows (162 cells × 12 keys), 1,689 are admitted (upward-closed), 166 pass but are not upward-closed and are not admitted, and 89 fail. The full frontier table (minimal admitted units and cycles per group) is in the task-3 report; the gate-level summary is below.
+
+| Schedule | Grain | Levels with admitted rows |
+|---|---|---|
+| K6_A2_B2_C2 | unit_cycle | 0.01, 0.01/2, 0.01/4, 0.01/6, 0.05, 0.05/2, 0.05/4, 0.05/6, 0.10, 0.10/2, 0.10/4, 0.10/6 |
+| K6_A2_B2_C2 | shared_block | 0.01, 0.01/2, 0.01/4, 0.01/6, 0.05, 0.05/2, 0.05/4, 0.05/6, 0.10, 0.10/2, 0.10/4, 0.10/6 |
+| K4_A2_B1_C1 | unit_cycle | 0.01, 0.01/2, 0.01/4, 0.01/6, 0.05, 0.05/2, 0.05/4, 0.05/6, 0.10, 0.10/2, 0.10/4, 0.10/6 |
+| K4_A2_B1_C1 | shared_block | 0.01, 0.01/2, 0.01/4, 0.01/6, 0.05, 0.05/2, 0.05/4, 0.05/6, 0.10, 0.10/2, 0.10/4, 0.10/6 |
+| K3_A1_B1_C1 | unit_cycle | 0.01, 0.01/2, 0.01/4, 0.01/6, 0.05, 0.05/2, 0.05/4, 0.05/6, 0.10, 0.10/2, 0.10/4, 0.10/6 |
+| K3_A1_B1_C1 | shared_block | 0.01, 0.01/2, 0.01/4, 0.01/6, 0.05, 0.05/2, 0.05/4, 0.05/6, 0.10, 0.10/2, 0.10/4, 0.10/6 |
+
+Admitted groups whose anchor failed (`unbounded = no`; 8 rows, each with admitted grid cells): K6_A2_B2_C2 shared_block less at 0.01 and 0.05/6; K4_A2_B1_C1 unit_cycle greater at 0.10/6; K4_A2_B1_C1 unit_cycle less at 0.01/2, 0.05/2, 0.05/6 and 0.10/4; K4_A2_B1_C1 shared_block greater at 0.10.
 
 ## Power table (planning guidance)
 
-_To be written after the run._
+Power for the B comparison: two-sided, effect +2, c = 0, sign-aware (a rejection counts only when the point estimate has the sign of the effect), 5,000 draws per record. Columns give ρ = 0 and ρ = 0.5 at the 0.05 and 0.05/6 keys. Null-arm rates are in the error table.
+
+| Schedule | Grain | Units | Cycles | Power 0.05 rho0 | Power 0.05 rho0.5 | Power 0.05/6 rho0 | Power 0.05/6 rho0.5 |
+|---|---|---:|---:|---:|---:|---:|---:|
+| K6_A2_B2_C2 | unit_cycle | 4 | 14 | 0.1886 | 0.2316 | 0.0352 | 0.0494 |
+| K6_A2_B2_C2 | unit_cycle | 4 | 28 | 0.3210 | 0.4010 | 0.0750 | 0.1028 |
+| K6_A2_B2_C2 | unit_cycle | 4 | 56 | 0.5330 | 0.6486 | 0.1574 | 0.2106 |
+| K6_A2_B2_C2 | unit_cycle | 10 | 14 | 0.5578 | 0.7006 | 0.2362 | 0.3544 |
+| K6_A2_B2_C2 | unit_cycle | 10 | 28 | 0.8478 | 0.9348 | 0.5172 | 0.6848 |
+| K6_A2_B2_C2 | unit_cycle | 10 | 56 | 0.9872 | 0.9988 | 0.8752 | 0.9590 |
+| K6_A2_B2_C2 | unit_cycle | 40 | 14 | 0.9976 | 1.0000 | 0.9708 | 0.9970 |
+| K6_A2_B2_C2 | unit_cycle | 40 | 28 | 1.0000 | 1.0000 | 0.9998 | 1.0000 |
+| K6_A2_B2_C2 | unit_cycle | 40 | 56 | 1.0000 | 1.0000 | 1.0000 | 1.0000 |
+| K6_A2_B2_C2 | unit_cycle | 60 | 112 | 1.0000 | 1.0000 | 1.0000 | 1.0000 |
+| K6_A2_B2_C2 | shared_block | 4 | 14 | 0.2748 | 0.3584 | 0.0922 | 0.1324 |
+| K6_A2_B2_C2 | shared_block | 4 | 28 | 0.5250 | 0.6594 | 0.2384 | 0.3784 |
+| K6_A2_B2_C2 | shared_block | 4 | 56 | 0.8442 | 0.9294 | 0.6092 | 0.7696 |
+| K6_A2_B2_C2 | shared_block | 10 | 14 | 0.5980 | 0.7254 | 0.2766 | 0.4100 |
+| K6_A2_B2_C2 | shared_block | 10 | 28 | 0.8964 | 0.9632 | 0.6860 | 0.8546 |
+| K6_A2_B2_C2 | shared_block | 10 | 56 | 0.9978 | 0.9996 | 0.9736 | 0.9962 |
+| K6_A2_B2_C2 | shared_block | 40 | 14 | 0.9920 | 0.9978 | 0.9250 | 0.9816 |
+| K6_A2_B2_C2 | shared_block | 40 | 28 | 1.0000 | 1.0000 | 0.9996 | 1.0000 |
+| K6_A2_B2_C2 | shared_block | 40 | 56 | 1.0000 | 1.0000 | 1.0000 | 1.0000 |
+| K6_A2_B2_C2 | shared_block | 60 | 112 | 1.0000 | 1.0000 | 1.0000 | 1.0000 |
+| K4_A2_B1_C1 | unit_cycle | 4 | 14 | 0.1444 | 0.1932 | 0.0292 | 0.0386 |
+| K4_A2_B1_C1 | unit_cycle | 4 | 28 | 0.2236 | 0.3320 | 0.0476 | 0.0802 |
+| K4_A2_B1_C1 | unit_cycle | 4 | 56 | 0.3938 | 0.5404 | 0.0970 | 0.1558 |
+| K4_A2_B1_C1 | unit_cycle | 10 | 14 | 0.4062 | 0.5710 | 0.1458 | 0.2530 |
+| K4_A2_B1_C1 | unit_cycle | 10 | 28 | 0.6860 | 0.8598 | 0.3388 | 0.5392 |
+| K4_A2_B1_C1 | unit_cycle | 10 | 56 | 0.9276 | 0.9876 | 0.6744 | 0.8880 |
+| K4_A2_B1_C1 | unit_cycle | 40 | 14 | 0.9658 | 0.9954 | 0.8472 | 0.9744 |
+| K4_A2_B1_C1 | unit_cycle | 40 | 28 | 0.9994 | 1.0000 | 0.9954 | 1.0000 |
+| K4_A2_B1_C1 | unit_cycle | 40 | 56 | 1.0000 | 1.0000 | 1.0000 | 1.0000 |
+| K4_A2_B1_C1 | unit_cycle | 60 | 112 | 1.0000 | 1.0000 | 1.0000 | 1.0000 |
+| K4_A2_B1_C1 | shared_block | 4 | 14 | 0.1964 | 0.2888 | 0.0548 | 0.0922 |
+| K4_A2_B1_C1 | shared_block | 4 | 28 | 0.3818 | 0.5458 | 0.1604 | 0.2596 |
+| K4_A2_B1_C1 | shared_block | 4 | 56 | 0.6620 | 0.8452 | 0.3904 | 0.6132 |
+| K4_A2_B1_C1 | shared_block | 10 | 14 | 0.4254 | 0.6028 | 0.1720 | 0.2846 |
+| K4_A2_B1_C1 | shared_block | 10 | 28 | 0.7472 | 0.9046 | 0.4550 | 0.7012 |
+| K4_A2_B1_C1 | shared_block | 10 | 56 | 0.9650 | 0.9978 | 0.8660 | 0.9802 |
+| K4_A2_B1_C1 | shared_block | 40 | 14 | 0.9464 | 0.9932 | 0.7584 | 0.9358 |
+| K4_A2_B1_C1 | shared_block | 40 | 28 | 0.9994 | 1.0000 | 0.9950 | 1.0000 |
+| K4_A2_B1_C1 | shared_block | 40 | 56 | 1.0000 | 1.0000 | 1.0000 | 1.0000 |
+| K4_A2_B1_C1 | shared_block | 60 | 112 | 1.0000 | 1.0000 | 1.0000 | 1.0000 |
+| K3_A1_B1_C1 | unit_cycle | 4 | 14 | 0.1112 | 0.1574 | 0.0222 | 0.0322 |
+| K3_A1_B1_C1 | unit_cycle | 4 | 28 | 0.1920 | 0.2738 | 0.0418 | 0.0550 |
+| K3_A1_B1_C1 | unit_cycle | 4 | 56 | 0.3224 | 0.4926 | 0.0712 | 0.1278 |
+| K3_A1_B1_C1 | unit_cycle | 10 | 14 | 0.3252 | 0.4834 | 0.1080 | 0.1894 |
+| K3_A1_B1_C1 | unit_cycle | 10 | 28 | 0.5688 | 0.7838 | 0.2426 | 0.4476 |
+| K3_A1_B1_C1 | unit_cycle | 10 | 56 | 0.8428 | 0.9712 | 0.5174 | 0.8046 |
+| K3_A1_B1_C1 | unit_cycle | 40 | 14 | 0.9100 | 0.9854 | 0.7200 | 0.9390 |
+| K3_A1_B1_C1 | unit_cycle | 40 | 28 | 0.9954 | 0.9998 | 0.9678 | 0.9988 |
+| K3_A1_B1_C1 | unit_cycle | 40 | 56 | 1.0000 | 1.0000 | 0.9998 | 1.0000 |
+| K3_A1_B1_C1 | unit_cycle | 60 | 112 | 1.0000 | 1.0000 | 1.0000 | 1.0000 |
+| K3_A1_B1_C1 | shared_block | 4 | 14 | 0.1636 | 0.2386 | 0.0382 | 0.0694 |
+| K3_A1_B1_C1 | shared_block | 4 | 28 | 0.3010 | 0.4762 | 0.1074 | 0.2126 |
+| K3_A1_B1_C1 | shared_block | 4 | 56 | 0.5620 | 0.7740 | 0.2888 | 0.5196 |
+| K3_A1_B1_C1 | shared_block | 10 | 14 | 0.3422 | 0.5396 | 0.1258 | 0.2414 |
+| K3_A1_B1_C1 | shared_block | 10 | 28 | 0.6404 | 0.8490 | 0.3460 | 0.5966 |
+| K3_A1_B1_C1 | shared_block | 10 | 56 | 0.9042 | 0.9898 | 0.7110 | 0.9474 |
+| K3_A1_B1_C1 | shared_block | 40 | 14 | 0.8652 | 0.9816 | 0.6024 | 0.8684 |
+| K3_A1_B1_C1 | shared_block | 40 | 28 | 0.9956 | 1.0000 | 0.9628 | 0.9994 |
+| K3_A1_B1_C1 | shared_block | 40 | 56 | 1.0000 | 1.0000 | 1.0000 | 1.0000 |
+| K3_A1_B1_C1 | shared_block | 60 | 112 | 1.0000 | 1.0000 | 1.0000 | 1.0000 |
 
 ## Assumptions
 
-_To be written after the run._
+- **Between grid points.** Admission is judged on the 3 × 3 grid only. The admitted set is upward-closed by construction, and the rule assumes error does not rise with units or cycles between grid points. No curve is fitted.
+- **Above the grid.** Admission above the grid rests on the anchor (60 units, 112 cycles). Eight admitted groups failed their anchor and are recorded `unbounded = no`; for them, error at the anchor scale is not shown to be controlled.
+- **Partial-null settings.** The partial-null record is valid only at the tested settings: a B effect of +2 with c = 0, or +10 with c = 0.5; ρ ∈ {0, 0.5}; period SD 10; C with zero effect. Other effect sizes are not covered.
+- **Carryover bias.** At c = 0.5 the B-vs-A estimate is biased toward zero (Executed results). The pass rule judges error only, so this does not change verdicts; power is reported at c = 0 only.
+- **Power.** Power is sign-aware and reported as planning guidance. It does not refuse a design.
+- **Cost.** K3 and K4 per-arm cost was not measured. The runtime split is unknown; the whole run took 3,820.85 s.
 
 ## Verdict
 
-_To be written after the run._
+Gate: PASS. The admission table has 216 groups with at least one upward-closed admitted grid row, so the frozen gate passes. Every schedule and grain gained admitted rows at all twelve level keys (see the gate-level summary in the Admission table).
+
+This verdict says the frozen rule judged these design cells to show no excess false-positive error at the stated resolution. It does not say any level is at or below its nominal value, and the familywise rate is reported, not judged. Eight admitted groups carry `unbounded = no` (their anchor failed), and the partial-null validity scope is limited as stated in Assumptions.
