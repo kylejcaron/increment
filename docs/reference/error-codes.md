@@ -25212,7 +25212,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `message`
 
-**Registering modules:** `increment._switchback_draw`, `increment._switchback_refusals`, `increment.switchback`
+**Registering modules:** `increment._switchback_draw`, `increment._switchback_refusals`, `increment.semantics.assignment`, `increment.switchback`
 
 <span id="source.frame.switchback.assignment_unrecorded"></span>
 
@@ -25236,7 +25236,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/_switchback_refusals.py#L204).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/_switchback_refusals.py#L207).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -25300,7 +25300,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/_study.py#L37).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/_switchback_refusals.py#L11).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -25308,7 +25308,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `message`
 
-**Registering modules:** `increment._study`, `increment.query.switchback_source`, `increment.switchback`
+**Registering modules:** `increment._study`, `increment._switchback_metric_admission`, `increment._switchback_refusals`, `increment.query.switchback_source`, `increment.switchback`
 
 <span id="source.frame.switchback.metric"></span>
 
@@ -25812,7 +25812,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/_switchback_refusals.py#L92).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/_switchback_refusals.py#L95).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 

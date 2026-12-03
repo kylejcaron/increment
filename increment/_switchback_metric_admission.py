@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Sequence
+import math
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, NoReturn, Protocol
 
-from increment._switchback_refusals import SWITCHBACK_METRIC
+from increment._switchback_refusals import SWITCHBACK_IDENTIFICATION, SWITCHBACK_METRIC
+from increment.compatibility import _conservative_divide
 from increment.errors import refuse
 
 if TYPE_CHECKING:
+    from increment._literals import Alternative, Role
     from increment._metric_specs import MetricSpec
     from increment.semantics.assignment import SwitchbackAssignment
 
@@ -36,6 +40,423 @@ class CupedMethodFields(Protocol):
 
 def refuse_switchback_metric(*, message: str, **context: object) -> NoReturn:
     refuse(SWITCHBACK_METRIC, message=message, **context)
+
+
+_MAX_PRIMARIES = 3
+MAX_UNITS = 40
+MAX_CYCLES = 56
+_BASE_ALPHAS = (0.01, 0.05, 0.10)
+_LEVEL_DIVISORS = (1, 2, 4, 6)
+
+
+def refuse_multi_arm_design(*, message: str, **context: object) -> NoReturn:
+    refuse(
+        SWITCHBACK_IDENTIFICATION,
+        message=message,
+        reason="multi_arm_design_not_evaluated",
+        **context,
+    )
+
+
+@dataclass(frozen=True)
+class MultiArmDesign:
+    """One admitted frontier cell of the multi-arm admission table.
+
+    A row admits a design whose units and cycles reach its minimum. Above the grid maxima it
+    admits only when its anchor passed (``unbounded``); shared-block rows stay within the unit
+    maximum either way.
+    """
+
+    control_count: int
+    treatment_counts: tuple[int, ...]
+    periods_per_cycle: int
+    grain: str
+    alternative: str
+    alpha: float
+    min_units: int
+    min_cycles: int
+    unbounded: bool
+
+    def admits(self, units: int, cycles: int) -> bool:
+        if units < self.min_units or cycles < self.min_cycles:
+            return False
+        if (self.grain == "shared_block" or not self.unbounded) and units > MAX_UNITS:
+            return False
+        return self.unbounded or cycles <= MAX_CYCLES
+
+
+def _design(
+    periods_per_cycle: int,
+    control_count: int,
+    treatment_counts: tuple[int, ...],
+    grain: str,
+    alternative: str,
+    level: str,
+    min_units: int,
+    min_cycles: int,
+    unbounded: bool,  # noqa: FBT001
+) -> MultiArmDesign:
+    """Build one row; ``level`` is the protocol key ``"<alpha>/<n>"`` (``"<alpha>"`` for n = 1)."""
+    base, _, divisor = level.partition("/")
+    return MultiArmDesign(
+        control_count=control_count,
+        treatment_counts=treatment_counts,
+        periods_per_cycle=periods_per_cycle,
+        grain=grain,
+        alternative=alternative,
+        alpha=_conservative_divide(float(base), int(divisor or 1)),
+        min_units=min_units,
+        min_cycles=min_cycles,
+        unbounded=unbounded,
+    )
+
+
+EVALUATED_LEVELS = tuple(
+    _conservative_divide(alpha, n) for alpha in _BASE_ALPHAS for n in _LEVEL_DIVISORS
+)
+
+# Transcribed from calibration/protocols/switchback_multiple_arms.admission.md ("Admitted
+# frontier"): one row per minimal admitted cell. ``unbounded`` is the anchor verdict.
+MULTI_ARM_ADMISSION: tuple[MultiArmDesign, ...] = (
+    _design(6, 2, (2, 2), "unit_cycle", "two-sided", "0.01", 40, 14, True),
+    _design(6, 2, (2, 2), "unit_cycle", "two-sided", "0.01/2", 4, 14, True),
+    _design(6, 2, (2, 2), "unit_cycle", "two-sided", "0.01/4", 4, 56, True),
+    _design(6, 2, (2, 2), "unit_cycle", "two-sided", "0.01/6", 4, 14, True),
+    _design(6, 2, (2, 2), "unit_cycle", "two-sided", "0.05", 4, 14, True),
+    _design(6, 2, (2, 2), "unit_cycle", "two-sided", "0.05/2", 4, 14, True),
+    _design(6, 2, (2, 2), "unit_cycle", "two-sided", "0.05/4", 4, 14, True),
+    _design(6, 2, (2, 2), "unit_cycle", "two-sided", "0.05/6", 4, 14, True),
+    _design(6, 2, (2, 2), "unit_cycle", "two-sided", "0.10", 4, 14, True),
+    _design(6, 2, (2, 2), "unit_cycle", "two-sided", "0.10/2", 4, 14, True),
+    _design(6, 2, (2, 2), "unit_cycle", "two-sided", "0.10/4", 4, 14, True),
+    _design(6, 2, (2, 2), "unit_cycle", "two-sided", "0.10/6", 4, 14, True),
+    _design(6, 2, (2, 2), "unit_cycle", "greater", "0.01", 4, 14, True),
+    _design(6, 2, (2, 2), "unit_cycle", "greater", "0.01/2", 4, 14, True),
+    _design(6, 2, (2, 2), "unit_cycle", "greater", "0.01/4", 4, 28, True),
+    _design(6, 2, (2, 2), "unit_cycle", "greater", "0.01/4", 10, 14, True),
+    _design(6, 2, (2, 2), "unit_cycle", "greater", "0.01/6", 4, 28, True),
+    _design(6, 2, (2, 2), "unit_cycle", "greater", "0.01/6", 10, 14, True),
+    _design(6, 2, (2, 2), "unit_cycle", "greater", "0.05", 4, 14, True),
+    _design(6, 2, (2, 2), "unit_cycle", "greater", "0.05/2", 4, 56, True),
+    _design(6, 2, (2, 2), "unit_cycle", "greater", "0.05/2", 40, 14, True),
+    _design(6, 2, (2, 2), "unit_cycle", "greater", "0.05/4", 4, 14, True),
+    _design(6, 2, (2, 2), "unit_cycle", "greater", "0.05/6", 4, 14, True),
+    _design(6, 2, (2, 2), "unit_cycle", "greater", "0.10", 4, 28, True),
+    _design(6, 2, (2, 2), "unit_cycle", "greater", "0.10", 40, 14, True),
+    _design(6, 2, (2, 2), "unit_cycle", "greater", "0.10/2", 4, 14, True),
+    _design(6, 2, (2, 2), "unit_cycle", "greater", "0.10/4", 4, 56, True),
+    _design(6, 2, (2, 2), "unit_cycle", "greater", "0.10/4", 40, 14, True),
+    _design(6, 2, (2, 2), "unit_cycle", "greater", "0.10/6", 4, 14, True),
+    _design(6, 2, (2, 2), "unit_cycle", "less", "0.01", 4, 14, True),
+    _design(6, 2, (2, 2), "unit_cycle", "less", "0.01/2", 4, 14, True),
+    _design(6, 2, (2, 2), "unit_cycle", "less", "0.01/4", 4, 14, True),
+    _design(6, 2, (2, 2), "unit_cycle", "less", "0.01/6", 4, 14, True),
+    _design(6, 2, (2, 2), "unit_cycle", "less", "0.05", 40, 14, True),
+    _design(6, 2, (2, 2), "unit_cycle", "less", "0.05/2", 40, 14, True),
+    _design(6, 2, (2, 2), "unit_cycle", "less", "0.05/4", 4, 14, True),
+    _design(6, 2, (2, 2), "unit_cycle", "less", "0.05/6", 4, 14, True),
+    _design(6, 2, (2, 2), "unit_cycle", "less", "0.10", 40, 14, True),
+    _design(6, 2, (2, 2), "unit_cycle", "less", "0.10/2", 40, 14, True),
+    _design(6, 2, (2, 2), "unit_cycle", "less", "0.10/4", 40, 14, True),
+    _design(6, 2, (2, 2), "unit_cycle", "less", "0.10/6", 4, 14, True),
+    _design(6, 2, (2, 2), "shared_block", "two-sided", "0.01", 4, 14, True),
+    _design(6, 2, (2, 2), "shared_block", "two-sided", "0.01/2", 4, 14, True),
+    _design(6, 2, (2, 2), "shared_block", "two-sided", "0.01/4", 4, 56, True),
+    _design(6, 2, (2, 2), "shared_block", "two-sided", "0.01/4", 40, 14, True),
+    _design(6, 2, (2, 2), "shared_block", "two-sided", "0.01/6", 4, 14, True),
+    _design(6, 2, (2, 2), "shared_block", "two-sided", "0.05", 4, 28, True),
+    _design(6, 2, (2, 2), "shared_block", "two-sided", "0.05", 10, 14, True),
+    _design(6, 2, (2, 2), "shared_block", "two-sided", "0.05/2", 4, 28, True),
+    _design(6, 2, (2, 2), "shared_block", "two-sided", "0.05/2", 10, 14, True),
+    _design(6, 2, (2, 2), "shared_block", "two-sided", "0.05/4", 4, 14, True),
+    _design(6, 2, (2, 2), "shared_block", "two-sided", "0.05/6", 4, 14, True),
+    _design(6, 2, (2, 2), "shared_block", "two-sided", "0.10", 4, 14, True),
+    _design(6, 2, (2, 2), "shared_block", "two-sided", "0.10/2", 4, 28, True),
+    _design(6, 2, (2, 2), "shared_block", "two-sided", "0.10/2", 10, 14, True),
+    _design(6, 2, (2, 2), "shared_block", "two-sided", "0.10/4", 4, 28, True),
+    _design(6, 2, (2, 2), "shared_block", "two-sided", "0.10/4", 10, 14, True),
+    _design(6, 2, (2, 2), "shared_block", "two-sided", "0.10/6", 4, 14, True),
+    _design(6, 2, (2, 2), "shared_block", "greater", "0.01", 4, 14, True),
+    _design(6, 2, (2, 2), "shared_block", "greater", "0.01/2", 4, 14, True),
+    _design(6, 2, (2, 2), "shared_block", "greater", "0.01/4", 4, 56, True),
+    _design(6, 2, (2, 2), "shared_block", "greater", "0.01/6", 4, 14, True),
+    _design(6, 2, (2, 2), "shared_block", "greater", "0.05", 4, 56, True),
+    _design(6, 2, (2, 2), "shared_block", "greater", "0.05", 10, 14, True),
+    _design(6, 2, (2, 2), "shared_block", "greater", "0.05/2", 4, 14, True),
+    _design(6, 2, (2, 2), "shared_block", "greater", "0.05/4", 4, 14, True),
+    _design(6, 2, (2, 2), "shared_block", "greater", "0.05/6", 4, 14, True),
+    _design(6, 2, (2, 2), "shared_block", "greater", "0.10", 4, 56, True),
+    _design(6, 2, (2, 2), "shared_block", "greater", "0.10", 10, 28, True),
+    _design(6, 2, (2, 2), "shared_block", "greater", "0.10/2", 4, 56, True),
+    _design(6, 2, (2, 2), "shared_block", "greater", "0.10/2", 10, 14, True),
+    _design(6, 2, (2, 2), "shared_block", "greater", "0.10/4", 4, 14, True),
+    _design(6, 2, (2, 2), "shared_block", "greater", "0.10/6", 4, 14, True),
+    _design(6, 2, (2, 2), "shared_block", "less", "0.01", 4, 14, False),
+    _design(6, 2, (2, 2), "shared_block", "less", "0.01/2", 4, 14, True),
+    _design(6, 2, (2, 2), "shared_block", "less", "0.01/4", 4, 14, True),
+    _design(6, 2, (2, 2), "shared_block", "less", "0.01/6", 4, 14, True),
+    _design(6, 2, (2, 2), "shared_block", "less", "0.05", 4, 14, True),
+    _design(6, 2, (2, 2), "shared_block", "less", "0.05/2", 10, 14, True),
+    _design(6, 2, (2, 2), "shared_block", "less", "0.05/4", 4, 14, True),
+    _design(6, 2, (2, 2), "shared_block", "less", "0.05/6", 4, 14, False),
+    _design(6, 2, (2, 2), "shared_block", "less", "0.10", 4, 14, True),
+    _design(6, 2, (2, 2), "shared_block", "less", "0.10/2", 4, 14, True),
+    _design(6, 2, (2, 2), "shared_block", "less", "0.10/4", 10, 14, True),
+    _design(6, 2, (2, 2), "shared_block", "less", "0.10/6", 10, 14, True),
+    _design(4, 2, (1, 1), "unit_cycle", "two-sided", "0.01", 4, 14, True),
+    _design(4, 2, (1, 1), "unit_cycle", "two-sided", "0.01/2", 4, 56, True),
+    _design(4, 2, (1, 1), "unit_cycle", "two-sided", "0.01/2", 40, 14, True),
+    _design(4, 2, (1, 1), "unit_cycle", "two-sided", "0.01/4", 10, 56, True),
+    _design(4, 2, (1, 1), "unit_cycle", "two-sided", "0.01/4", 40, 14, True),
+    _design(4, 2, (1, 1), "unit_cycle", "two-sided", "0.01/6", 4, 14, True),
+    _design(4, 2, (1, 1), "unit_cycle", "two-sided", "0.05", 4, 14, True),
+    _design(4, 2, (1, 1), "unit_cycle", "two-sided", "0.05/2", 4, 14, True),
+    _design(4, 2, (1, 1), "unit_cycle", "two-sided", "0.05/4", 4, 14, True),
+    _design(4, 2, (1, 1), "unit_cycle", "two-sided", "0.05/6", 4, 14, True),
+    _design(4, 2, (1, 1), "unit_cycle", "two-sided", "0.10", 4, 14, True),
+    _design(4, 2, (1, 1), "unit_cycle", "two-sided", "0.10/2", 4, 14, True),
+    _design(4, 2, (1, 1), "unit_cycle", "two-sided", "0.10/4", 4, 14, True),
+    _design(4, 2, (1, 1), "unit_cycle", "two-sided", "0.10/6", 4, 14, True),
+    _design(4, 2, (1, 1), "unit_cycle", "greater", "0.01", 4, 14, True),
+    _design(4, 2, (1, 1), "unit_cycle", "greater", "0.01/2", 4, 14, True),
+    _design(4, 2, (1, 1), "unit_cycle", "greater", "0.01/4", 4, 14, True),
+    _design(4, 2, (1, 1), "unit_cycle", "greater", "0.01/6", 4, 14, True),
+    _design(4, 2, (1, 1), "unit_cycle", "greater", "0.05", 4, 14, True),
+    _design(4, 2, (1, 1), "unit_cycle", "greater", "0.05/2", 4, 14, True),
+    _design(4, 2, (1, 1), "unit_cycle", "greater", "0.05/4", 4, 14, True),
+    _design(4, 2, (1, 1), "unit_cycle", "greater", "0.05/6", 4, 14, True),
+    _design(4, 2, (1, 1), "unit_cycle", "greater", "0.10", 4, 14, True),
+    _design(4, 2, (1, 1), "unit_cycle", "greater", "0.10/2", 4, 14, True),
+    _design(4, 2, (1, 1), "unit_cycle", "greater", "0.10/4", 4, 14, True),
+    _design(4, 2, (1, 1), "unit_cycle", "greater", "0.10/6", 4, 14, False),
+    _design(4, 2, (1, 1), "unit_cycle", "less", "0.01", 4, 14, True),
+    _design(4, 2, (1, 1), "unit_cycle", "less", "0.01/2", 4, 14, False),
+    _design(4, 2, (1, 1), "unit_cycle", "less", "0.01/4", 4, 14, True),
+    _design(4, 2, (1, 1), "unit_cycle", "less", "0.01/6", 4, 14, True),
+    _design(4, 2, (1, 1), "unit_cycle", "less", "0.05", 4, 28, True),
+    _design(4, 2, (1, 1), "unit_cycle", "less", "0.05", 40, 14, True),
+    _design(4, 2, (1, 1), "unit_cycle", "less", "0.05/2", 4, 14, False),
+    _design(4, 2, (1, 1), "unit_cycle", "less", "0.05/4", 4, 14, True),
+    _design(4, 2, (1, 1), "unit_cycle", "less", "0.05/6", 4, 14, False),
+    _design(4, 2, (1, 1), "unit_cycle", "less", "0.10", 4, 14, True),
+    _design(4, 2, (1, 1), "unit_cycle", "less", "0.10/2", 4, 28, True),
+    _design(4, 2, (1, 1), "unit_cycle", "less", "0.10/2", 40, 14, True),
+    _design(4, 2, (1, 1), "unit_cycle", "less", "0.10/4", 4, 14, False),
+    _design(4, 2, (1, 1), "unit_cycle", "less", "0.10/6", 4, 14, True),
+    _design(4, 2, (1, 1), "shared_block", "two-sided", "0.01", 4, 56, True),
+    _design(4, 2, (1, 1), "shared_block", "two-sided", "0.01/2", 4, 56, True),
+    _design(4, 2, (1, 1), "shared_block", "two-sided", "0.01/4", 4, 56, True),
+    _design(4, 2, (1, 1), "shared_block", "two-sided", "0.01/6", 4, 56, True),
+    _design(4, 2, (1, 1), "shared_block", "two-sided", "0.05", 4, 56, True),
+    _design(4, 2, (1, 1), "shared_block", "two-sided", "0.05/2", 4, 56, True),
+    _design(4, 2, (1, 1), "shared_block", "two-sided", "0.05/4", 4, 56, True),
+    _design(4, 2, (1, 1), "shared_block", "two-sided", "0.05/6", 40, 56, True),
+    _design(4, 2, (1, 1), "shared_block", "two-sided", "0.10", 4, 56, True),
+    _design(4, 2, (1, 1), "shared_block", "two-sided", "0.10/2", 4, 56, True),
+    _design(4, 2, (1, 1), "shared_block", "two-sided", "0.10/4", 4, 56, True),
+    _design(4, 2, (1, 1), "shared_block", "two-sided", "0.10/6", 4, 56, True),
+    _design(4, 2, (1, 1), "shared_block", "greater", "0.01", 4, 14, True),
+    _design(4, 2, (1, 1), "shared_block", "greater", "0.01/2", 4, 14, True),
+    _design(4, 2, (1, 1), "shared_block", "greater", "0.01/4", 4, 14, True),
+    _design(4, 2, (1, 1), "shared_block", "greater", "0.01/6", 4, 14, True),
+    _design(4, 2, (1, 1), "shared_block", "greater", "0.05", 4, 14, True),
+    _design(4, 2, (1, 1), "shared_block", "greater", "0.05/2", 4, 14, True),
+    _design(4, 2, (1, 1), "shared_block", "greater", "0.05/4", 4, 14, True),
+    _design(4, 2, (1, 1), "shared_block", "greater", "0.05/6", 4, 14, True),
+    _design(4, 2, (1, 1), "shared_block", "greater", "0.10", 4, 14, False),
+    _design(4, 2, (1, 1), "shared_block", "greater", "0.10/2", 4, 14, True),
+    _design(4, 2, (1, 1), "shared_block", "greater", "0.10/4", 4, 14, True),
+    _design(4, 2, (1, 1), "shared_block", "greater", "0.10/6", 4, 14, True),
+    _design(4, 2, (1, 1), "shared_block", "less", "0.01", 4, 14, True),
+    _design(4, 2, (1, 1), "shared_block", "less", "0.01/2", 4, 56, True),
+    _design(4, 2, (1, 1), "shared_block", "less", "0.01/4", 4, 56, True),
+    _design(4, 2, (1, 1), "shared_block", "less", "0.01/6", 4, 14, True),
+    _design(4, 2, (1, 1), "shared_block", "less", "0.05", 4, 28, True),
+    _design(4, 2, (1, 1), "shared_block", "less", "0.05", 10, 14, True),
+    _design(4, 2, (1, 1), "shared_block", "less", "0.05/2", 4, 14, True),
+    _design(4, 2, (1, 1), "shared_block", "less", "0.05/4", 4, 14, True),
+    _design(4, 2, (1, 1), "shared_block", "less", "0.05/6", 4, 14, True),
+    _design(4, 2, (1, 1), "shared_block", "less", "0.10", 4, 14, True),
+    _design(4, 2, (1, 1), "shared_block", "less", "0.10/2", 4, 28, True),
+    _design(4, 2, (1, 1), "shared_block", "less", "0.10/2", 10, 14, True),
+    _design(4, 2, (1, 1), "shared_block", "less", "0.10/4", 4, 14, True),
+    _design(4, 2, (1, 1), "shared_block", "less", "0.10/6", 4, 14, True),
+    _design(3, 1, (1, 1), "unit_cycle", "two-sided", "0.01", 4, 14, True),
+    _design(3, 1, (1, 1), "unit_cycle", "two-sided", "0.01/2", 4, 14, True),
+    _design(3, 1, (1, 1), "unit_cycle", "two-sided", "0.01/4", 4, 14, True),
+    _design(3, 1, (1, 1), "unit_cycle", "two-sided", "0.01/6", 4, 14, True),
+    _design(3, 1, (1, 1), "unit_cycle", "two-sided", "0.05", 4, 14, True),
+    _design(3, 1, (1, 1), "unit_cycle", "two-sided", "0.05/2", 4, 56, True),
+    _design(3, 1, (1, 1), "unit_cycle", "two-sided", "0.05/2", 40, 14, True),
+    _design(3, 1, (1, 1), "unit_cycle", "two-sided", "0.05/4", 4, 14, True),
+    _design(3, 1, (1, 1), "unit_cycle", "two-sided", "0.05/6", 4, 14, True),
+    _design(3, 1, (1, 1), "unit_cycle", "two-sided", "0.10", 4, 14, True),
+    _design(3, 1, (1, 1), "unit_cycle", "two-sided", "0.10/2", 4, 14, True),
+    _design(3, 1, (1, 1), "unit_cycle", "two-sided", "0.10/4", 4, 56, True),
+    _design(3, 1, (1, 1), "unit_cycle", "two-sided", "0.10/4", 40, 14, True),
+    _design(3, 1, (1, 1), "unit_cycle", "two-sided", "0.10/6", 4, 14, True),
+    _design(3, 1, (1, 1), "unit_cycle", "greater", "0.01", 4, 14, True),
+    _design(3, 1, (1, 1), "unit_cycle", "greater", "0.01/2", 4, 14, True),
+    _design(3, 1, (1, 1), "unit_cycle", "greater", "0.01/4", 4, 14, True),
+    _design(3, 1, (1, 1), "unit_cycle", "greater", "0.01/6", 4, 14, True),
+    _design(3, 1, (1, 1), "unit_cycle", "greater", "0.05", 4, 14, True),
+    _design(3, 1, (1, 1), "unit_cycle", "greater", "0.05/2", 4, 14, True),
+    _design(3, 1, (1, 1), "unit_cycle", "greater", "0.05/4", 4, 56, True),
+    _design(3, 1, (1, 1), "unit_cycle", "greater", "0.05/4", 40, 14, True),
+    _design(3, 1, (1, 1), "unit_cycle", "greater", "0.05/6", 4, 14, True),
+    _design(3, 1, (1, 1), "unit_cycle", "greater", "0.10", 4, 14, True),
+    _design(3, 1, (1, 1), "unit_cycle", "greater", "0.10/2", 4, 14, True),
+    _design(3, 1, (1, 1), "unit_cycle", "greater", "0.10/4", 4, 14, True),
+    _design(3, 1, (1, 1), "unit_cycle", "greater", "0.10/6", 4, 14, True),
+    _design(3, 1, (1, 1), "unit_cycle", "less", "0.01", 40, 14, True),
+    _design(3, 1, (1, 1), "unit_cycle", "less", "0.01/2", 4, 14, True),
+    _design(3, 1, (1, 1), "unit_cycle", "less", "0.01/4", 4, 14, True),
+    _design(3, 1, (1, 1), "unit_cycle", "less", "0.01/6", 4, 14, True),
+    _design(3, 1, (1, 1), "unit_cycle", "less", "0.05", 4, 28, True),
+    _design(3, 1, (1, 1), "unit_cycle", "less", "0.05/2", 4, 14, True),
+    _design(3, 1, (1, 1), "unit_cycle", "less", "0.05/4", 4, 14, True),
+    _design(3, 1, (1, 1), "unit_cycle", "less", "0.05/6", 4, 14, True),
+    _design(3, 1, (1, 1), "unit_cycle", "less", "0.10", 4, 28, True),
+    _design(3, 1, (1, 1), "unit_cycle", "less", "0.10/2", 4, 28, True),
+    _design(3, 1, (1, 1), "unit_cycle", "less", "0.10/4", 4, 14, True),
+    _design(3, 1, (1, 1), "unit_cycle", "less", "0.10/6", 4, 14, True),
+    _design(3, 1, (1, 1), "shared_block", "two-sided", "0.01", 4, 14, True),
+    _design(3, 1, (1, 1), "shared_block", "two-sided", "0.01/2", 4, 14, True),
+    _design(3, 1, (1, 1), "shared_block", "two-sided", "0.01/4", 4, 14, True),
+    _design(3, 1, (1, 1), "shared_block", "two-sided", "0.01/6", 4, 14, True),
+    _design(3, 1, (1, 1), "shared_block", "two-sided", "0.05", 4, 14, True),
+    _design(3, 1, (1, 1), "shared_block", "two-sided", "0.05/2", 4, 14, True),
+    _design(3, 1, (1, 1), "shared_block", "two-sided", "0.05/4", 4, 14, True),
+    _design(3, 1, (1, 1), "shared_block", "two-sided", "0.05/6", 4, 14, True),
+    _design(3, 1, (1, 1), "shared_block", "two-sided", "0.10", 4, 14, True),
+    _design(3, 1, (1, 1), "shared_block", "two-sided", "0.10/2", 4, 14, True),
+    _design(3, 1, (1, 1), "shared_block", "two-sided", "0.10/4", 4, 14, True),
+    _design(3, 1, (1, 1), "shared_block", "two-sided", "0.10/6", 4, 14, True),
+    _design(3, 1, (1, 1), "shared_block", "greater", "0.01", 4, 14, True),
+    _design(3, 1, (1, 1), "shared_block", "greater", "0.01/2", 40, 14, True),
+    _design(3, 1, (1, 1), "shared_block", "greater", "0.01/4", 4, 14, True),
+    _design(3, 1, (1, 1), "shared_block", "greater", "0.01/6", 4, 28, True),
+    _design(3, 1, (1, 1), "shared_block", "greater", "0.05", 4, 14, True),
+    _design(3, 1, (1, 1), "shared_block", "greater", "0.05/2", 4, 56, True),
+    _design(3, 1, (1, 1), "shared_block", "greater", "0.05/2", 40, 14, True),
+    _design(3, 1, (1, 1), "shared_block", "greater", "0.05/4", 4, 14, True),
+    _design(3, 1, (1, 1), "shared_block", "greater", "0.05/6", 4, 28, True),
+    _design(3, 1, (1, 1), "shared_block", "greater", "0.05/6", 40, 14, True),
+    _design(3, 1, (1, 1), "shared_block", "greater", "0.10", 4, 14, True),
+    _design(3, 1, (1, 1), "shared_block", "greater", "0.10/2", 4, 14, True),
+    _design(3, 1, (1, 1), "shared_block", "greater", "0.10/4", 4, 56, True),
+    _design(3, 1, (1, 1), "shared_block", "greater", "0.10/4", 40, 14, True),
+    _design(3, 1, (1, 1), "shared_block", "greater", "0.10/6", 4, 14, True),
+    _design(3, 1, (1, 1), "shared_block", "less", "0.01", 10, 28, True),
+    _design(3, 1, (1, 1), "shared_block", "less", "0.01/2", 4, 28, True),
+    _design(3, 1, (1, 1), "shared_block", "less", "0.01/4", 4, 14, True),
+    _design(3, 1, (1, 1), "shared_block", "less", "0.01/6", 4, 14, True),
+    _design(3, 1, (1, 1), "shared_block", "less", "0.05", 4, 14, True),
+    _design(3, 1, (1, 1), "shared_block", "less", "0.05/2", 4, 28, True),
+    _design(3, 1, (1, 1), "shared_block", "less", "0.05/4", 4, 28, True),
+    _design(3, 1, (1, 1), "shared_block", "less", "0.05/6", 4, 28, True),
+    _design(3, 1, (1, 1), "shared_block", "less", "0.10", 4, 14, True),
+    _design(3, 1, (1, 1), "shared_block", "less", "0.10/2", 4, 14, True),
+    _design(3, 1, (1, 1), "shared_block", "less", "0.10/4", 4, 28, True),
+    _design(3, 1, (1, 1), "shared_block", "less", "0.10/6", 4, 28, True),
+)
+
+
+def _within_ulp(level: float, reference: float) -> bool:
+    return abs(level - reference) <= math.ulp(reference)
+
+
+def _nearest_admitted(
+    table: Sequence[MultiArmDesign],
+    *,
+    control_count: int,
+    treatment_counts: tuple[int, ...],
+    periods_per_cycle: int,
+    grain: str,
+    units: int,
+    cycles: int,
+) -> MultiArmDesign | None:
+    """The row of the same schedule and grain with the smallest larger shortfall, or None."""
+    same_schedule = [
+        row
+        for row in table
+        if (row.control_count, row.treatment_counts, row.periods_per_cycle, row.grain)
+        == (control_count, treatment_counts, periods_per_cycle, grain)
+    ]
+    if not same_schedule:
+        return None
+    return min(
+        same_schedule,
+        key=lambda row: max(row.min_units - units, row.min_cycles - cycles, 0),
+    )
+
+
+def admit_multi_arm_design(
+    assignment: SwitchbackAssignment,
+    *,
+    control: str,
+    units: int,
+    cycles: int,
+    metric_tests: Mapping[str, tuple[Alternative, float, Role]],
+    table: Sequence[MultiArmDesign] = MULTI_ARM_ADMISSION,
+) -> None:
+    """Refuse unless every metric's (alternative, compiled level) is admitted for this design.
+
+    Each metric is judged on its compiled level under one rule, so a primary's level is already
+    split per arm. More than three primary metrics refuse before any level is read.
+    """
+    sequence = assignment.sequence
+    if sequence.scheme != "fixed_count":
+        refuse_multi_arm_design(
+            message="multi-arm admission covers fixed-count switchback schedules only",
+            metric=None,
+            nearest_admitted=None,
+        )
+    treated = sequence.treated_periods
+    if isinstance(treated, dict):
+        treatment_counts = tuple(sorted(n for arm, n in treated.items() if arm != control))
+    else:
+        treatment_counts = (treated,)
+    periods = assignment.periods_per_cycle
+    control_count = periods - sum(treatment_counts)
+    grain = sequence.independence_unit
+    primaries = tuple(name for name, (_, _, role) in metric_tests.items() if role == "primary")
+    if len(primaries) > _MAX_PRIMARIES:
+        refuse_multi_arm_design(
+            message=(
+                f"at most {_MAX_PRIMARIES} primary metrics can be evaluated for a multi-arm "
+                f"design; got {len(primaries)}"
+            ),
+            metric=primaries,
+            nearest_admitted=None,
+        )
+    for name, (alternative, level, _role) in metric_tests.items():
+        admitted = any(
+            (row.control_count, row.treatment_counts, row.periods_per_cycle, row.grain)
+            == (control_count, treatment_counts, periods, grain)
+            and row.alternative == alternative
+            and _within_ulp(level, row.alpha)
+            and row.admits(units, cycles)
+            for row in table
+        )
+        evaluated = any(_within_ulp(level, reference) for reference in EVALUATED_LEVELS)
+        if not (admitted and evaluated):
+            refuse_multi_arm_design(
+                message=(
+                    f"metric {name!r} is not evaluated for this multi-arm design: its "
+                    "alternative, level, or sample size is outside the admission table"
+                ),
+                metric=name,
+                nearest_admitted=_nearest_admitted(
+                    table,
+                    control_count=control_count,
+                    treatment_counts=treatment_counts,
+                    periods_per_cycle=periods,
+                    grain=grain,
+                    units=units,
+                    cycles=cycles,
+                ),
+            )
 
 
 _WAREHOUSE_CUPED_FORM = (
@@ -165,6 +586,12 @@ def _warehouse_forecast_columns(
     return forecasts
 
 
+def treatment_arm_count(assignment: SwitchbackAssignment) -> int:
+    """Treatment arms the assignment declares: the per-arm mapping's size, or one."""
+    treated = getattr(assignment.sequence, "treated_periods", None)
+    return len(treated) if isinstance(treated, dict) else 1
+
+
 def validate_switchback_metric_admission(
     metrics: Iterable[Any],
     plan: Any,
@@ -174,6 +601,7 @@ def validate_switchback_metric_admission(
     warehouse_forecasts: bool | None = None,
     assignment: SwitchbackAssignment | None = None,
     fact_columns: Iterable[tuple[str, str | None]] = (),
+    treatment_arms: int = 1,
 ) -> dict[str, str]:
     """Reject unsupported metric, plan, and forecast declarations for switchbacks.
 
@@ -197,6 +625,22 @@ def validate_switchback_metric_admission(
             metrics=unsupported,
             reason="unsupported_metric_type",
         )
+    if treatment_arms > 1:
+        for metric in metrics:
+            forecast = forecast_column_for(
+                metric.name,
+                metric.type,
+                getattr(metric, "decision_method", None),
+                refuse_switchback_metric,
+            )
+            if metric.type == "ratio" or forecast is not None:
+                refuse_multi_arm_design(
+                    message=(
+                        f"metric {metric.name!r} is a ratio or forecast-adjusted metric; "
+                        "a multi-arm switchback cannot evaluate it"
+                    ),
+                    metric=metric.name,
+                )
     if schedule is not None:
         schedule.validate_metrics(metrics)
 

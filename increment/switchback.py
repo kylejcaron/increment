@@ -44,7 +44,11 @@ from increment._study import (
     derive_window_allocation,
     refuse_allocation_defect,
 )
-from increment._switchback_metric_admission import validate_switchback_metric_admission
+from increment._switchback_metric_admission import (
+    refuse_multi_arm_design,
+    treatment_arm_count,
+    validate_switchback_metric_admission,
+)
 from increment._switchback_refusals import (
     SWITCHBACK_ASSIGNMENT as _SWITCHBACK_ASSIGNMENT,
 )
@@ -1009,9 +1013,16 @@ def _validated_unit_cycle_references(
     assignment: SwitchbackAssignment,
     control: str,
     treatment: str,
+    treatment_arms: int,
 ) -> Mapping[str, UnitCycleReference]:
     _refuse_window_law_references(references, assignment)
     copied = dict(_copy_references(references))
+    if copied and treatment_arms > 1:
+        refuse_multi_arm_design(
+            message="unit-cycle references cannot be evaluated on a multi-arm switchback",
+            metrics=tuple(sorted(copied)),
+            nearest_admitted=None,
+        )
     declared_metrics = {spec.name: spec for spec in specs}
     for name, reference in copied.items():
         if name not in declared_metrics:
@@ -1968,12 +1979,14 @@ def _validate_metric_declarations(
     plan: AnalysisPlan | None,
     schedule: SwitchbackObservationSchedule | None,
     pre_assignment_forecasts: IntoDataFrame | None,
+    treatment_arms: int,
 ) -> dict[str, str]:
     return validate_switchback_metric_admission(
         specs,
         plan,
         schedule=schedule,
         pre_assignment_forecasts=pre_assignment_forecasts,
+        treatment_arms=treatment_arms,
     )
 
 
@@ -2323,7 +2336,9 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
         treatment = _single_treatment(identification, control, treatments)
     specs = coerce_metrics(metrics, schema=schema)
 
-    forecasts = _validate_metric_declarations(specs, plan, schedule, pre_assignment_forecasts)
+    forecasts = _validate_metric_declarations(
+        specs, plan, schedule, pre_assignment_forecasts, treatment_arm_count(assignment)
+    )
     axes = _calendar_axes(frame) if assignment.calendar is not None else None
     frame, schedule, pre_assignment_forecasts, period, step = _stand_in_omitted_roles(
         frame,
@@ -2381,7 +2396,7 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
         observation_design=schedule.declaration() if schedule is not None else None,
     )
     references = _validated_unit_cycle_references(
-        contrast_references, specs, assignment, control, treatment
+        contrast_references, specs, assignment, control, treatment, treatment_arm_count(assignment)
     )
     if not window_omitted:
         procedures = compile_contrast_procedures(

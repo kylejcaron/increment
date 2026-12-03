@@ -204,6 +204,7 @@ def _bind_definitions(
             _single_treatment,
             _switchback_groups,
             default_unit_cycle_references,
+            treatment_arm_count,
             validate_switchback_metric_admission,
         )
 
@@ -213,6 +214,7 @@ def _bind_definitions(
             experiment.plan,
             warehouse_forecasts=experiment.design.forecasts is not None,
             assignment=experiment.design.assignment,
+            treatment_arms=treatment_arm_count(experiment.design.assignment),
             fact_columns=(
                 (fact.name, fact.column) for source in defs.fact_sources for fact in source.facts
             ),

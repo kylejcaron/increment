@@ -269,7 +269,7 @@ depends_on = ["increment.errors"]
 [[modules]]
 path = "increment._switchback_metric_admission"
 layer = "core"
-depends_on = ["increment._switchback_refusals", "increment.errors"]
+depends_on = ["increment._switchback_refusals", "increment.compatibility", "increment.errors"]
 [[modules]]
 path = "increment._assignment_ledger_contract"
 layer = "core"

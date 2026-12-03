@@ -3733,7 +3733,10 @@ class Definitions(_Base):
         declaration = experiment.design
         if not isinstance(declaration, SwitchbackDeclaration):
             return
-        from increment._switchback_metric_admission import validate_switchback_metric_admission
+        from increment._switchback_metric_admission import (
+            treatment_arm_count,
+            validate_switchback_metric_admission,
+        )
         from increment._switchback_refusals import (
             SWITCHBACK_ASSIGNMENT,
             SWITCHBACK_EVENT_COVERAGE,
@@ -3771,6 +3774,7 @@ class Definitions(_Base):
             experiment.plan,
             warehouse_forecasts=declaration.forecasts is not None,
             assignment=declaration.assignment,
+            treatment_arms=treatment_arm_count(declaration.assignment),
             fact_columns=index.fact_to_column.items(),
         )
         declared_metrics = {metric.name for metric in metrics}
