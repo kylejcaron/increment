@@ -648,6 +648,65 @@ def test_a_frozen_family_member_is_reselected_at_every_look():
     assert not after["a"].discovery
 
 
+def test_a_frozen_checkpoint_grafted_onto_an_unfrozen_sibling_branch_is_refused():
+    """Branch ``a`` freezes its parent's look: eight control failures and eight
+    treatment successes. Branch ``b`` continues that parent unfrozen with eight
+    reversed pairs. Attaching ``a``'s frozen evidence to ``b``'s chain selects a
+    finite-sample discovery that ``b``'s own evidence does not support, so the
+    verifier refuses it for family selection and for saved-readout decoding."""
+    from increment.estimation.decision_types import DecisionComputation, sequential_hypothesis_key
+    from increment.estimation.family import select_sequential_family
+    from increment.estimation.readout_types import ReadoutResults
+    from increment.estimation.sequential import AlwaysValid
+    from tests.sequential_cases import capture, estimate_sequential, records, registration
+
+    reg = registration(cells=(SequentialCell(metric="outcome", group_id="treatment", family=True),))
+    spec = AlwaysValid(registration=reg)
+    key = sequential_hypothesis_key(reg.roster[0])
+    parent = capture(reg, records([0] * 8, [1] * 8))
+    frozen_a = declare_sequential_freeze(parent, ["outcome"])
+    branch_a = estimate_sequential(frozen_a, spec)
+    branch_b = capture(reg, records([1] * 8, [0] * 8, offset=8), previous=parent, append=True)
+
+    with pytest.raises(CapabilityError) as composed:
+        DecisionComputation(
+            results=branch_a.results,
+            evidence=branch_a.evidence,
+            failures=branch_a.failures,
+            sequential_snapshot=branch_b,
+        )
+    assert composed.value.code == "sequential.continuation.rewrite"
+    with pytest.raises(CapabilityError) as decoded:
+        ReadoutResults.model_validate_json(
+            LiftEstimates(list(branch_a.results), sequential_snapshot=branch_b).model_dump_json()
+        )
+    assert decoded.value.code == "sequential.continuation.rewrite"
+
+    own_b = estimate_sequential(branch_b, spec)
+    own_outcome = select_sequential_family(
+        [(key, row) for row in own_b.results], reg.q, spec, F(1, 20), computation=own_b
+    )
+    assert not own_outcome.selected
+    restored_b = ReadoutResults.model_validate_json(
+        LiftEstimates(list(own_b.results), sequential_snapshot=branch_b).model_dump_json()
+    )
+    assert len(restored_b) == 1
+
+    later = capture(reg, records([1] * 8, [0] * 8, offset=8), previous=frozen_a, append=True)
+    later_b = estimate_sequential(later, spec)
+    later_outcome = select_sequential_family(
+        [(key, row) for row in later_b.results], reg.q, spec, F(1, 20), computation=later_b
+    )
+    assert key in later_outcome.selected
+
+    own_freeze = declare_sequential_freeze_cells(branch_b, [reg.roster[0]])
+    freeze_b = estimate_sequential(own_freeze, spec)
+    freeze_outcome = select_sequential_family(
+        [(key, row) for row in freeze_b.results], reg.q, spec, F(1, 20), computation=freeze_b
+    )
+    assert not freeze_outcome.selected
+
+
 def test_a_registration_stored_under_bonferroni_asymptotic_families_cannot_continue():
     """A stored registration without the recorded e-BH commitment is the
     Bonferroni-era identity: its snapshot and compiled plan refuse as legacy

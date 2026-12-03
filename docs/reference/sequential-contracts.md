@@ -420,7 +420,9 @@ Frame exports include `sequential_validity_regime`, float `sequential_alpha`,
 `sequential_components` and a **numeric-null** `sequential_log_e`, rather than
 mislabeling that plug-in value as exact evidence. JSON replay recomputes
 geometry and rejects changed evidence. Identical capture is idempotent;
-frozen results require a verified ancestor prefix.
+a frozen result needs its own freeze declaration retained on the chain being
+decoded; a verified ancestor alone is not enough (see
+[freezing a metric](family-inference.md#freezing-a-metric)).
 
 On exact Bernoulli rows, `sequential_log_e` is a float log e-value, usable even
 when exponentiation would overflow. `sequential_alpha` is a float; exact
