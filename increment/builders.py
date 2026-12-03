@@ -35,7 +35,7 @@ if TYPE_CHECKING:
 
 from increment._analysis_config import UNSET, _Unset
 from increment._binding import ExperimentReader, SourceBinding, resolver_for
-from increment._frame_switchback_schedule import resolve_declaration
+from increment._frame_switchback_observations import resolve_declaration
 from increment._optional import require_warehouse
 from increment.errors import InvalidRequestError, RefusalSpec, raiser, refusals
 from increment.kernel.contracts import _refuse

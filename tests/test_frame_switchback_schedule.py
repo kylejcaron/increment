@@ -131,6 +131,9 @@ def test_a_design_no_draw_can_support_refuses_after_the_attempt_limit():
         "no_supported_draw",
     )
     assert raised.value.context["attempts"] == 100
+    assert raised.value.context["route"] == (
+        "add cycles or units; switchback_schedule_refusal_probability estimates the redraw rate"
+    )
 
 
 def test_drawn_log_period_bounds_are_elapsed_time():
@@ -330,10 +333,21 @@ def test_draw_and_planner_realize_the_same_law():
         ({"seed": 2**63}, "seed"),
         ({"group": "period_start", "calendar": True}, "columns"),
         ({"group": "draw_seed"}, "columns"),
+        ({"unit": None}, "columns"),
+        ({"cycle": 1}, "columns"),
+        ({"period": ""}, "columns"),
+        ({"group": None}, "columns"),
     ],
 )
-def test_invalid_draw_inputs_refuse_before_drawing(kwargs, field):
+def test_invalid_draw_inputs_refuse_before_drawing(kwargs, field, monkeypatch):
     kwargs = dict(kwargs)
+    drawn: list[tuple] = []
+
+    def record(*args, **options):
+        drawn.append(args)
+        return draw_treated(*args, **options)
+
+    monkeypatch.setattr("increment._frame_switchback_schedule.draw_treated", record)
     calendar = None
     if kwargs.pop("calendar", False):
         calendar = SwitchbackCalendar(
@@ -352,6 +366,24 @@ def test_invalid_draw_inputs_refuse_before_drawing(kwargs, field):
         "source.frame.switchback.observation_design",
         field,
     )
+    assert drawn == []
+
+
+def test_numpy_integer_seed_is_stored_as_int():
+    numpy_seed: Any = np.int64(29)
+    arguments: dict[str, Any] = {"units": ["north", "south"], "cycles": 3}
+    numpy_drawn = draw_switchback_schedule(
+        _paired(IndependentBernoulliOrder()), DESIGN, seed=numpy_seed, **arguments
+    )
+    int_drawn = draw_switchback_schedule(
+        _paired(IndependentBernoulliOrder()), DESIGN, seed=29, **arguments
+    )
+    numpy_log = nw.from_native(numpy_drawn.assignments, eager_only=True)
+    int_log = nw.from_native(int_drawn.assignments, eager_only=True)
+    assert type(numpy_drawn.seed) is int
+    assert numpy_drawn.seed == 29
+    assert set(numpy_log["draw_seed"].to_list()) == {29}
+    assert numpy_log["group"].to_list() == int_log["group"].to_list()
 
 
 def test_allocation_must_match_the_law():

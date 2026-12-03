@@ -41,10 +41,11 @@ def _check_seed(seed: object) -> int:
 
 
 def _check_columns(names: Sequence[str], *, calendar: bool) -> None:
+    _names(names, "columns", required=True)
     reserved = {"draw_seed", "draw_procedure"}
     if calendar:
         reserved |= {"period_start", "period_end"}
-    if len(set(names)) != len(names) or reserved.intersection(names):
+    if reserved.intersection(names):
         refuse(
             SWITCHBACK_OBSERVATION_DESIGN,
             field="columns",
@@ -69,8 +70,15 @@ def draw_switchback_schedule(
     """Draw the arm of every unit, cycle and period from ``seed``, refusing unsupported draws.
 
     The draw is a pure function of the seed, the roster and the declared design, so
-    reordering ``units`` leaves the log unchanged. A draw that fails the admission
-    check is redrawn with the next attempt index, up to ``MAX_ATTEMPTS``.
+    reordering ``units`` leaves the log unchanged. A draw that fails the admission check
+    is redrawn with the next attempt index, up to 100 attempts; if none passes, the call
+    refuses.
+
+    The returned log has one row per unit, cycle and period, with columns named by
+    ``unit``, ``cycle``, ``period`` and ``group``, plus ``draw_seed`` and
+    ``draw_procedure``. A calendar adds ``period_start`` and ``period_end``. ``seed`` must
+    be an integer from 0 to 2**63 - 1. ``draw_attempts`` on the result counts the attempts
+    used, including the one that passed.
     """
     control, treatment = _switchback_groups(identification, assignment)
     seed = _check_seed(seed)
@@ -100,13 +108,13 @@ def draw_switchback_schedule(
     else:
         refuse(
             SWITCHBACK_SCHEDULE,
-            message=(
-                f"no draw in {MAX_ATTEMPTS} attempts met the admission rule; "
-                "add cycles or units, or check switchback_schedule_refusal_probability"
-            ),
+            message=f"no draw in {MAX_ATTEMPTS} attempts met the admission rule",
             reason="no_supported_draw",
             attempts=MAX_ATTEMPTS,
-            route="switchback_schedule_refusal_probability",
+            route=(
+                "add cycles or units; switchback_schedule_refusal_probability "
+                "estimates the redraw rate"
+            ),
         )
 
     indices = np.indices(treated.shape)
@@ -154,35 +162,3 @@ def draw_switchback_schedule(
     ):
         object.__setattr__(schedule, name, value)
     return schedule
-
-
-_SUPPLY_OR_DRAW = "supply it, or pass a drawn schedule"
-_DIFFERS_FROM_DRAW = "differs from the declaration the schedule was drawn under"
-
-
-def resolve_declaration(
-    schedule: SwitchbackObservationSchedule | None,
-    identification: Randomized | None,
-    assignment: SwitchbackAssignment | None,
-) -> tuple[Randomized, SwitchbackAssignment]:
-    """Return the declaration the responses are checked against.
-
-    A schedule from ``draw_switchback_schedule`` supplies an omitted identification or
-    assignment, and a passed one must equal the drawn one. Without a drawn value, both
-    must be passed.
-    """
-    drawn_identification = None if schedule is None else schedule.identification
-    drawn_assignment = None if schedule is None else schedule.assignment
-    if identification is None:
-        if drawn_identification is None:
-            refuse(SWITCHBACK_OBSERVATION_DESIGN, field="identification", reason=_SUPPLY_OR_DRAW)
-        identification = drawn_identification
-    elif drawn_identification is not None and identification != drawn_identification:
-        refuse(SWITCHBACK_OBSERVATION_DESIGN, field="identification", reason=_DIFFERS_FROM_DRAW)
-    if assignment is None:
-        if drawn_assignment is None:
-            refuse(SWITCHBACK_OBSERVATION_DESIGN, field="assignment", reason=_SUPPLY_OR_DRAW)
-        assignment = drawn_assignment
-    elif drawn_assignment is not None and assignment != drawn_assignment:
-        refuse(SWITCHBACK_OBSERVATION_DESIGN, field="assignment", reason=_DIFFERS_FROM_DRAW)
-    return identification, assignment

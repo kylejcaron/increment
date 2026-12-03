@@ -89,6 +89,11 @@ class SwitchbackObservationSchedule:
     ``complete_event_metrics`` names sparse feeds known to cover every retained step.
     For those metrics only, ``missing='zero'`` means an absent event row contributes
     zero. A recorded null is still an unknown measurement, as is an absent denominator.
+
+    ``draw_attempts``, ``assignment``, ``identification``, ``seed`` and ``procedure`` record how
+    a schedule from ``draw_switchback_schedule`` was drawn: the attempts used, the declaration,
+    the integer seed, and the procedure name. A log the caller supplied leaves all five as
+    ``None``.
     """
 
     assignments: IntoDataFrame = field(repr=False)
@@ -129,6 +134,38 @@ class SwitchbackObservationSchedule:
         return SwitchbackObservationDesign(
             units=self.units, cycles=self.cycles, complete_event_metrics=self.complete_event_metrics
         )
+
+
+_SUPPLY_OR_DRAW = "supply it, or pass a drawn schedule"
+_DIFFERS_FROM_DRAW = "differs from the declaration the schedule was drawn under"
+
+
+def resolve_declaration(
+    schedule: SwitchbackObservationSchedule | None,
+    identification: Randomized | None,
+    assignment: SwitchbackAssignment | None,
+) -> tuple[Randomized, SwitchbackAssignment]:
+    """Return the declaration the responses are checked against.
+
+    A schedule from ``draw_switchback_schedule`` supplies an omitted identification or
+    assignment, and a passed one must equal the drawn one. Without a drawn value, both
+    must be passed.
+    """
+    drawn_identification = None if schedule is None else schedule.identification
+    drawn_assignment = None if schedule is None else schedule.assignment
+    if identification is None:
+        if drawn_identification is None:
+            refuse(SWITCHBACK_OBSERVATION_DESIGN, field="identification", reason=_SUPPLY_OR_DRAW)
+        identification = drawn_identification
+    elif drawn_identification is not None and identification != drawn_identification:
+        refuse(SWITCHBACK_OBSERVATION_DESIGN, field="identification", reason=_DIFFERS_FROM_DRAW)
+    if assignment is None:
+        if drawn_assignment is None:
+            refuse(SWITCHBACK_OBSERVATION_DESIGN, field="assignment", reason=_SUPPLY_OR_DRAW)
+        assignment = drawn_assignment
+    elif drawn_assignment is not None and assignment != drawn_assignment:
+        refuse(SWITCHBACK_OBSERVATION_DESIGN, field="assignment", reason=_DIFFERS_FROM_DRAW)
+    return identification, assignment
 
 
 type _Period = tuple[str, int, int]
