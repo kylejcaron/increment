@@ -2007,17 +2007,27 @@ def _multi_arm_fixed_count_stats(
     labels = np.asarray(summaries.arms, dtype=object).reshape(units, cycles, k)
     counts = sequence.treated_periods
     control_count = k - sum(counts.values())
-    results: dict[str, SwitchbackArmComparisons] = {}
-    for spec in specs:
-        comparisons: list[ContrastStats | UnavailableContrastStats] = []
-        for treatment in sorted(counts):
-            treated = labels == treatment
-            unsupported = _admit_fixed_count(treated, shared=shared, allow_missing=True)
-            draws = treated[0] if shared else treated.reshape(-1, k)
-            m = counts[treatment]
-            pair_k = control_count + m
-            if unsupported.size:
-                comparisons.append(
+    comparisons_by_metric: dict[str, list[ContrastStats | UnavailableContrastStats]] = {
+        spec.name: [] for spec in specs
+    }
+    values_by_metric = {
+        item.name: np.asarray(summaries.values[item.name]).reshape(units, cycles, k)
+        for item in specs
+    }
+    for treatment in sorted(counts):
+        treated = labels == treatment
+        unsupported = np.union1d(
+            _admit_fixed_count(treated, shared=shared, allow_missing=True),
+            _admit_fixed_count(
+                labels == summaries.control_group, shared=shared, allow_missing=True
+            ),
+        )
+        draws = treated[0] if shared else treated.reshape(-1, k)
+        m = counts[treatment]
+        pair_k = control_count + m
+        if unsupported.size:
+            for spec in specs:
+                comparisons_by_metric[spec.name].append(
                     UnavailableContrastStats(
                         metric=spec.name,
                         aggregation="any" if spec.type == "conversion" else "sum",
@@ -2048,64 +2058,65 @@ def _multi_arm_fixed_count_stats(
                         },
                     )
                 )
-                continue
-            pair_mask = (labels == summaries.control_group) | treated
-            pair_labels: list[str] = []
-            pair_values: dict[str, np.ndarray | list[Any]] = {item.name: [] for item in specs}
-            values_by_metric = {
-                item.name: np.asarray(summaries.values[item.name]).reshape(units, cycles, k)
-                for item in specs
-            }
-            for unit in range(units):
-                for cycle in range(cycles):
-                    positions = np.flatnonzero(pair_mask[unit, cycle])
-                    if len(positions) != pair_k:
-                        _reject_schedule(
-                            message="Each unit-cycle must have the declared fixed arm counts.",
-                            reason="invalid_period_assignment",
-                        )
-                    pair_labels.extend(str(labels[unit, cycle, position]) for position in positions)
-                    for item in specs:
-                        pair_value_list = pair_values[item.name]
-                        assert isinstance(pair_value_list, list)
-                        pair_value_list.extend(
-                            values_by_metric[item.name][unit, cycle, positions].tolist()
-                        )
-            pair_summary = RetainedPeriodSummaries(
-                units=summaries.units,
-                cycles=summaries.cycles,
-                periods_per_cycle=pair_k,
-                keys=tuple(
-                    (unit, int(cycle), period)
-                    for unit in summaries.units
-                    for cycle in summaries.cycles
-                    for period in range(pair_k)
-                ),
-                arms=tuple(pair_labels),
-                control_group=summaries.control_group,
-                treatment_group=treatment,
-                values=pair_values,
-                window=summaries.window,
-            )
-            pair_assignment = SwitchbackAssignment(
-                periods_per_cycle=pair_k,
-                sequence=FixedCountOrder(
-                    treated_periods=m, independence_unit=sequence.independence_unit
-                ),
-                window=assignment.window,
-            )
-            pair_stats = _fixed_count_stats(pair_assignment, (spec,), pair_summary)[spec.name]
-            assert isinstance(pair_stats, ContrastStats)
-            comparisons.append(pair_stats)
-        results[spec.name] = SwitchbackArmComparisons(
+            continue
+        pair_mask = (labels == summaries.control_group) | treated
+        pair_labels: list[str] = []
+        pair_values: dict[str, np.ndarray | list[Any]] = {item.name: [] for item in specs}
+        for unit in range(units):
+            for cycle in range(cycles):
+                positions = np.flatnonzero(pair_mask[unit, cycle])
+                if len(positions) != pair_k:
+                    _reject_schedule(
+                        message="Each unit-cycle must have the declared fixed arm counts.",
+                        reason="invalid_period_assignment",
+                    )
+                pair_labels.extend(str(labels[unit, cycle, position]) for position in positions)
+                for item in specs:
+                    pair_value_list = pair_values[item.name]
+                    assert isinstance(pair_value_list, list)
+                    pair_value_list.extend(
+                        values_by_metric[item.name][unit, cycle, positions].tolist()
+                    )
+        pair_summary = RetainedPeriodSummaries(
+            units=summaries.units,
+            cycles=summaries.cycles,
+            periods_per_cycle=pair_k,
+            keys=tuple(
+                (unit, int(cycle), period)
+                for unit in summaries.units
+                for cycle in summaries.cycles
+                for period in range(pair_k)
+            ),
+            arms=tuple(pair_labels),
+            control_group=summaries.control_group,
+            treatment_group=treatment,
+            values=pair_values,
+            window=summaries.window,
+        )
+        pair_assignment = SwitchbackAssignment(
+            periods_per_cycle=pair_k,
+            sequence=FixedCountOrder(
+                treated_periods=m, independence_unit=sequence.independence_unit
+            ),
+            window=assignment.window,
+        )
+        pair_stats = _fixed_count_stats(pair_assignment, specs, pair_summary)
+        for spec in specs:
+            pair_stat = pair_stats[spec.name]
+            assert isinstance(pair_stat, ContrastStats)
+            comparisons_by_metric[spec.name].append(pair_stat)
+    results = {
+        spec.name: SwitchbackArmComparisons(
             metric=spec.name,
             control_group=summaries.control_group,
             periods_per_cycle=k,
             treated_periods=counts,
             independence_grain=sequence.independence_unit,
             draws=cycles if shared else units * cycles,
-            comparisons=tuple(comparisons),
+            comparisons=tuple(comparisons_by_metric[spec.name]),
         )
+        for spec in specs
+    }
     return results
 
 

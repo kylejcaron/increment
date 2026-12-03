@@ -918,6 +918,35 @@ def test_multi_arm_pair_stats_match_hand_computation_and_two_arm_oracle():
         oracle.n_cycles,
     )
 
+    shared_assignment = SwitchbackAssignment(
+        periods_per_cycle=6,
+        sequence=FixedCountOrder(
+            treated_periods={"B": 2, "C": 2}, independence_unit="shared_block"
+        ),
+        window=summary.window,
+    )
+    shared_result = _fixed_count_stats(shared_assignment, (spec,), summary)["orders"]
+    assert isinstance(shared_result, SwitchbackArmComparisons)
+    assert shared_result.draws == len(cycles)
+    shared_b = shared_result.comparisons[0]
+    assert isinstance(shared_b, ContrastStats)
+    assert shared_b.n_blocks == len(cycles)
+
+    shared_oracle_assignment = SwitchbackAssignment(
+        periods_per_cycle=4,
+        sequence=FixedCountOrder(treated_periods=2, independence_unit="shared_block"),
+        window=summary.window,
+    )
+    shared_oracle_result = _fixed_count_stats(shared_oracle_assignment, (spec,), oracle_summary)[
+        "orders"
+    ]
+    assert isinstance(shared_oracle_result, ContrastStats)
+    assert (shared_b.reference_delta, shared_b.m2_delta, shared_b.n_blocks) == (
+        shared_oracle_result.reference_delta,
+        shared_oracle_result.m2_delta,
+        shared_oracle_result.n_blocks,
+    )
+
 
 def test_multi_arm_unsupported_position_marks_only_that_comparison_unavailable():
     from increment.estimation.contrast import (
@@ -967,3 +996,46 @@ def test_multi_arm_unsupported_position_marks_only_that_comparison_unavailable()
     assert b.failure_context["treatment_group"] == "B"
     assert b.failure_context["positions"] == (0,)
     assert isinstance(c, ContrastStats)
+
+
+def test_multi_arm_pair_is_unavailable_when_control_lacks_position_support():
+    from increment.estimation.contrast import SwitchbackArmComparisons, UnavailableContrastStats
+    from increment.frame import MetricSpec
+    from increment.switchback import RetainedPeriodSummaries, _fixed_count_stats
+
+    schedule = (
+        ("B", "B", "A", "A", "C", "C"),
+        ("C", "C", "A", "A", "B", "B"),
+        ("B", "C", "A", "B", "C", "A"),
+        ("C", "B", "B", "A", "C", "A"),
+    )
+    units, cycles = ("u1", "u2"), (0, 1, 2, 3)
+    labels = tuple(arm for _unit in units for cycle in cycles for arm in schedule[cycle])
+    window = SwitchbackWindow(washout_steps=1, observation_steps=3, carryover_order=1)
+    summary = RetainedPeriodSummaries(
+        units=units,
+        cycles=cycles,
+        periods_per_cycle=6,
+        keys=tuple(
+            (unit, cycle, period) for unit in units for cycle in cycles for period in range(6)
+        ),
+        arms=labels,
+        control_group="A",
+        treatment_group="B",
+        values={"orders": [1 for _ in labels]},
+        window=window,
+    )
+    assignment = SwitchbackAssignment(
+        periods_per_cycle=6,
+        sequence=FixedCountOrder(treated_periods={"B": 2, "C": 2}, independence_unit="unit_cycle"),
+        window=window,
+    )
+    result = _fixed_count_stats(assignment, (MetricSpec(name="orders", type="mean"),), summary)[
+        "orders"
+    ]
+    assert isinstance(result, SwitchbackArmComparisons)
+    b = result.comparisons[0]
+    assert isinstance(b, UnavailableContrastStats)
+    assert b.treatment_group == "B"
+    assert b.failure_context["reason"] == "missing_position_support"
+    assert b.failure_context["positions"] == (0, 1, 4)
