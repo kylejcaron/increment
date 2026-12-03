@@ -1,4 +1,7 @@
 import math
+import re
+from collections import Counter
+from pathlib import Path
 from typing import Literal, cast
 
 import pytest
@@ -443,3 +446,77 @@ def test_warehouse_cuped_plan_entry_refuses_on_multi_arm_design(warehouse_foreca
         )
     assert (caught.value.code, caught.value.context["reason"]) == (_IDENTIFICATION, _REASON)
     assert caught.value.context["metric"] == "orders"
+
+
+def test_shared_block_design_stops_at_forty_units_even_when_its_anchor_passed():
+    row = _row(
+        control_count=2,
+        treatment_counts=(2, 2),
+        grain="shared_block",
+        alternative="two-sided",
+        alpha=0.025,
+        min_units=10,
+        min_cycles=28,
+        unbounded=True,
+    )
+    assignment = _assignment({"B": 2, "C": 2}, periods=6, grain="shared_block")
+    admit_multi_arm_design(
+        assignment,
+        control="A",
+        units=40,
+        cycles=28,
+        metric_tests={"orders": ("two-sided", 0.025, "primary")},
+        table=(row,),
+    )
+    with pytest.raises(CodedError) as caught:
+        admit_multi_arm_design(
+            assignment,
+            control="A",
+            units=41,
+            cycles=28,
+            metric_tests={"orders": ("two-sided", 0.025, "primary")},
+            table=(row,),
+        )
+    assert (caught.value.code, caught.value.context["reason"]) == (_IDENTIFICATION, _REASON)
+
+
+_PROTOCOL = Path(__file__).resolve().parents[1] / (
+    "calibration/protocols/switchback_multiple_arms.admission.md"
+)
+_SCHEDULE = re.compile(r"K(\d+)_A(\d+)((?:_[A-Z]\d+)*)")
+
+
+def _protocol_frontier() -> Counter[MultiArmDesign]:
+    """Every minimal admitted cell of the protocol's frontier table, one design per cell."""
+    section = _PROTOCOL.read_text().split("## Passing but not upward-closed")[0]
+    cells: Counter[MultiArmDesign] = Counter()
+    for line in section.splitlines():
+        if not line.startswith("| K"):
+            continue
+        schedule, grain, alternative, level, frontier, unbounded = (
+            part.strip() for part in line.strip().strip("|").split("|")
+        )
+        match = _SCHEDULE.fullmatch(schedule)
+        assert match is not None
+        periods, control, arms = match.groups()
+        base, _, divisor = level.partition("/")
+        alpha = _conservative_divide(float(base), int(divisor or 1))
+        for units, cycles in re.findall(r"\((\d+), (\d+)\)", frontier):
+            cells[
+                MultiArmDesign(
+                    control_count=int(control),
+                    treatment_counts=tuple(int(n) for n in re.findall(r"_[A-Z](\d+)", arms)),
+                    periods_per_cycle=int(periods),
+                    grain=grain,
+                    alternative=alternative,
+                    alpha=alpha,
+                    min_units=int(units),
+                    min_cycles=int(cycles),
+                    unbounded=unbounded.startswith("yes"),
+                )
+            ] += 1
+    return cells
+
+
+def test_admission_table_is_the_protocol_frontier():
+    assert Counter(MULTI_ARM_ADMISSION) == _protocol_frontier()
