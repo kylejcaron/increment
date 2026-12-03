@@ -144,8 +144,9 @@ tests/test_evidence_capabilities.py 10
 tests/test_execute_comparisons.py 10
 # Unit-slice loader tests assert the slice contract and dense/streamed parity.
 tests/test_frame_unit_slices.py 3
-# RunResult restoration and integer day-axis ordering use focused contract-level probes.
-tests/test_run_comparisons.py 2
+# RunResult restoration and integer and prefixed-string day-axis ordering use focused
+# contract-level probes; dataframe experiments refuse those day axes, so no public run reaches them.
+tests/test_run_comparisons.py 3
 # Warehouse slice projection is the behavior under test in these two cases.
 tests/test_warehouse_comparisons.py 2
 tests/dashboard_snapshots.py 5
