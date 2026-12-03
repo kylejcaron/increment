@@ -1192,6 +1192,8 @@ sequential plans refuse with `facade.analysis.exploratory_metrics_sequential`.
 
 ::: increment.estimators.SwitchbackAssignment
 
+::: increment.estimators.SwitchbackCalendar
+
 ::: increment.estimators.ParallelStudyEnvelope
 
 ::: increment.estimators.SwitchbackStudyEnvelope
