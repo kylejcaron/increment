@@ -201,6 +201,8 @@ def _bind_definitions(
         )
         from increment.semantics.design import Randomized
         from increment.switchback import (
+            _single_treatment,
+            _switchback_groups,
             default_unit_cycle_references,
             validate_switchback_metric_admission,
         )
@@ -230,6 +232,9 @@ def _bind_definitions(
         verify_sql_admission_matches_execution(defs, con)
         # The run re-validates these labels against the pinned schedule before any read.
         design = resolve_window_identification(con, experiment.design, design)
+        randomized = cast(Randomized, design)
+        control, treatments = _switchback_groups(randomized, experiment.design.assignment)
+        _single_treatment(randomized, control, treatments)
         context = ContrastContext(
             study_id=experiment.name,
             study=SwitchbackStudyEnvelope(
@@ -451,9 +456,12 @@ def _bind_switchback(  # noqa: PLR0913
     schedule: SwitchbackObservationSchedule | None = None,
     pre_assignment_forecasts: IntoDataFrame | None = None,
 ) -> SourceBinding:
+    from increment._study import with_derived_allocation
     from increment.switchback import from_switchback_panel
 
     identification, assignment = resolve_declaration(schedule, identification, assignment)
+    if assignment is not None:
+        identification = with_derived_allocation(identification, assignment)
 
     source = from_switchback_panel(
         frame,

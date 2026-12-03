@@ -3,21 +3,22 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from numbers import Real
 from typing import Annotated, Literal, NoReturn
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from increment._switchback_refusals import SWITCHBACK_IDENTIFICATION
 from increment.errors import (
     CodedModel,
     InvalidRequestError,
-    RefusalSpec,
     raiser,
     refusals,
     refuse,
 )
 from increment.semantics.assignment import (
+    FixedCountOrder,
     ParallelAssignment,
     SwitchbackAssignment,
 )
@@ -34,36 +35,64 @@ _REFUSALS = refusals(
 _raise = raiser(_REFUSALS)
 
 
-def _render_message(*, message: str, **_: object) -> str:
-    return message
+AllocationDefect = Literal[
+    "invalid_allocation", "not_finite_nonnegative", "not_normalized", "unequal_allocation"
+]
 
 
-#: Shared by ``SwitchbackStudyEnvelope`` (construction) and ``from_switchback_panel``:
-#: one hazard, one code, whichever ingress meets it first.
-SWITCHBACK_IDENTIFICATION = RefusalSpec(
-    "source.frame.switchback.identification",
-    InvalidRequestError,
-    _render_message,
-)
-
-AllocationDefect = Literal["not_finite_nonnegative", "not_normalized", "unequal_allocation"]
+def _weight(value: object) -> float | None:
+    """A finite, nonnegative allocation weight, or None when the value is not one."""
+    if not isinstance(value, Real):
+        return None
+    weight = float(value)
+    return weight if math.isfinite(weight) and weight >= 0.0 else None
 
 
 def allocation_defect(
-    control_weight: object, treatment_weight: object, assignment: SwitchbackAssignment
+    allocation: Mapping[str, object], control: str, assignment: SwitchbackAssignment
 ) -> AllocationDefect | None:
     """Check that the declared allocation agrees with the schedule's exposure."""
-    if (
-        not isinstance(control_weight, Real)
-        or not isinstance(treatment_weight, Real)
-        or not math.isfinite(float(control_weight))
-        or not math.isfinite(float(treatment_weight))
-        or float(control_weight) < 0.0
-        or float(treatment_weight) < 0.0
+    sequence = assignment.sequence
+    if isinstance(sequence, FixedCountOrder) and isinstance(sequence.treated_periods, dict):
+        return _arm_map_defect(allocation, control, assignment, sequence.treated_periods)
+    treatments = [arm for arm in allocation if arm != control]
+    if control not in allocation or len(treatments) != 1:
+        return "invalid_allocation"
+    return _two_arm_defect(allocation[control], allocation[treatments[0]], assignment)
+
+
+def _arm_map_defect(
+    allocation: Mapping[str, object],
+    control: str,
+    assignment: SwitchbackAssignment,
+    treated: Mapping[str, int],
+) -> AllocationDefect | None:
+    if control not in allocation or set(allocation) != {control, *treated}:
+        return "invalid_allocation"
+    weights: dict[str, float] = {}
+    for arm, value in allocation.items():
+        weight = _weight(value)
+        if weight is None:
+            return "not_finite_nonnegative"
+        weights[arm] = weight
+    if not math.isclose(sum(weights.values()), 1.0, rel_tol=0.0, abs_tol=1e-12):
+        return "not_normalized"
+    # Each exposure is count / K computed once in exposure_by_arm; allow at most one ulp of drift.
+    expected = assignment.exposure_by_arm(control)
+    if all(
+        abs(weights[arm] - exposure) <= math.ulp(exposure) for arm, exposure in expected.items()
     ):
+        return None
+    return "unequal_allocation"
+
+
+def _two_arm_defect(
+    control_weight: object, treatment_weight: object, assignment: SwitchbackAssignment
+) -> AllocationDefect | None:
+    control = _weight(control_weight)
+    treatment = _weight(treatment_weight)
+    if control is None or treatment is None:
         return "not_finite_nonnegative"
-    control = float(control_weight)
-    treatment = float(treatment_weight)
     if not math.isclose(control + treatment, 1.0, rel_tol=0.0, abs_tol=1e-12):
         return "not_normalized"
     expected_control, expected_treatment = assignment.exposure
@@ -88,12 +117,22 @@ def allocation_defect(
 def refuse_allocation_defect(
     defect: AllocationDefect,
     *,
-    allocation: object,
+    allocation: Mapping[str, object],
     control_group: str,
-    treatment_group: str,
     assignment: SwitchbackAssignment,
 ) -> NoReturn:
     """Raise ``source.frame.switchback.identification`` for *defect*."""
+    if defect == "invalid_allocation":
+        refuse(
+            SWITCHBACK_IDENTIFICATION,
+            message=(
+                "switchback allocation must name the control and each treatment arm of its "
+                "schedule exactly once"
+            ),
+            allocation=allocation,
+            control_group=control_group,
+            reason="invalid_allocation",
+        )
     if defect == "not_finite_nonnegative":
         refuse(
             SWITCHBACK_IDENTIFICATION,
@@ -108,7 +147,21 @@ def refuse_allocation_defect(
             allocation=allocation,
             reason="invalid_allocation",
         )
-    if assignment.sequence.scheme in ("fixed_count", "bernoulli_window"):
+    sequence = assignment.sequence
+    if isinstance(sequence, FixedCountOrder) and isinstance(sequence.treated_periods, dict):
+        refuse(
+            SWITCHBACK_IDENTIFICATION,
+            message=(
+                "switchback allocation weights must equal each arm's exposure; copy "
+                "expected_weights exactly, or omit the allocation so it is derived"
+            ),
+            allocation=allocation,
+            control_group=control_group,
+            expected_weights=assignment.exposure_by_arm(control_group),
+            reason="unequal_allocation",
+        )
+    treatment_group = next(arm for arm in allocation if arm != control_group)
+    if sequence.scheme in ("fixed_count", "bernoulli_window"):
         expected_control_weight, expected_treatment_weight = assignment.exposure
         refuse(
             SWITCHBACK_IDENTIFICATION,
@@ -131,6 +184,22 @@ def refuse_allocation_defect(
         control_group=control_group,
         treatment_group=treatment_group,
         reason="unequal_allocation",
+    )
+
+
+def with_derived_allocation(
+    identification: Randomized, assignment: SwitchbackAssignment
+) -> Randomized:
+    """Declare the per-arm exposure when the allocation is omitted; otherwise keep it."""
+    allocation = assignment.derived_allocation(
+        identification.control_group, identification.allocation
+    )
+    if allocation is None:
+        return identification
+    return Randomized(
+        control_group=identification.control_group,
+        allocation=allocation,
+        allocation_scheme=identification.allocation_scheme,
     )
 
 
@@ -177,26 +246,39 @@ class SwitchbackStudyEnvelope(CodedModel, BaseModel):
         default=None, exclude_if=lambda value: value is None
     )
 
+    @model_validator(mode="before")
+    @classmethod
+    def _derive_allocation(cls, data: object) -> object:
+        """Fill an omitted per-arm allocation before the allocation checks run."""
+        if not isinstance(data, dict):
+            return data
+        identification, assignment = data.get("identification"), data.get("assignment")
+        if not isinstance(identification, Randomized) or not isinstance(
+            assignment, SwitchbackAssignment
+        ):
+            return data
+        return {**data, "identification": with_derived_allocation(identification, assignment)}
+
     @model_validator(mode="after")
     def _exactly_one_treatment_arm(self) -> SwitchbackStudyEnvelope:
         allocation = self.identification.allocation
         if allocation is None:
             _raise("facade.study.switchback_study.identification_allocation_exactly")
         control = self.identification.control_group
-        arms = tuple(allocation)
         if control not in allocation:
             _raise("facade.study.switchback_study.allocation_include_its")
-        treatment_arms = [arm for arm in arms if arm != control]
-        if len(treatment_arms) != 1:
+        sequence = self.assignment.sequence
+        per_arm = isinstance(sequence, FixedCountOrder) and isinstance(
+            sequence.treated_periods, dict
+        )
+        if not per_arm and sum(arm != control for arm in allocation) != 1:
             _raise("facade.study.switchback_study.identification_exactly_one")
-        treatment = treatment_arms[0]
-        defect = allocation_defect(allocation[control], allocation[treatment], self.assignment)
+        defect = allocation_defect(allocation, control, self.assignment)
         if defect is not None:
             refuse_allocation_defect(
                 defect,
                 allocation=allocation,
                 control_group=str(control),
-                treatment_group=str(treatment),
                 assignment=self.assignment,
             )
         return self

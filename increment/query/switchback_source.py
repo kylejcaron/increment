@@ -18,12 +18,13 @@ from increment._fact_resolution_refusals import FACT_DECLARED_ANY
 from increment._frame_switchback_calendar import EventHorizon
 from increment._metric_specs import MetricSpec
 from increment._source_types import EvidenceCapabilities, refuse_switchback_live_read
-from increment._study import SWITCHBACK_IDENTIFICATION, derive_window_allocation
+from increment._study import derive_window_allocation
 from increment._switchback_refusals import (
     SWITCHBACK_ASSIGNMENT_UNRECORDED,
     SWITCHBACK_COLUMNS,
     SWITCHBACK_DOMAIN,
     SWITCHBACK_FLOAT_FACT,
+    SWITCHBACK_IDENTIFICATION,
     SWITCHBACK_METRIC,
     SWITCHBACK_MISSINGNESS,
     SWITCHBACK_NUMERIC,

@@ -39,7 +39,6 @@ from increment._frame_validation import (
     classify_forecast_values as classify_forecast_values,
 )
 from increment._study import (
-    SWITCHBACK_IDENTIFICATION,
     SwitchbackStudyEnvelope,
     allocation_defect,
     derive_window_allocation,
@@ -54,6 +53,7 @@ from increment._switchback_refusals import (
 )
 from increment._switchback_refusals import (
     SWITCHBACK_CONTRAST_REFERENCE,
+    SWITCHBACK_IDENTIFICATION,
     SWITCHBACK_OBSERVATION_DESIGN,
     refuse_switchback_step_roles,
 )
@@ -924,11 +924,10 @@ def _unit_order(units: Sequence[object], reject_units: Callable[..., NoReturn]) 
 
 def _switchback_groups(
     identification: Randomized, assignment: SwitchbackAssignment
-) -> tuple[str, str]:
+) -> tuple[str, tuple[str, ...]]:
     allocation = identification.allocation
     control = str(identification.control_group)
-    treatment_arms = [arm for arm in allocation if arm != control] if allocation is not None else []
-    if allocation is None or control not in allocation or len(treatment_arms) != 1:
+    if allocation is None or control not in allocation:
         _reject_identification(
             message=(
                 "switchback identification allocation must contain exactly "
@@ -938,17 +937,28 @@ def _switchback_groups(
             control_group=control,
             reason="invalid_allocation",
         )
-    treatment = str(treatment_arms[0])
-    defect = allocation_defect(allocation[control], allocation[treatment], assignment)
+    defect = allocation_defect(allocation, control, assignment)
     if defect is not None:
         refuse_allocation_defect(
-            defect,
-            allocation=allocation,
-            control_group=control,
-            treatment_group=treatment,
-            assignment=assignment,
+            defect, allocation=allocation, control_group=control, assignment=assignment
         )
-    return control, treatment
+    treatments = tuple(str(arm) for arm in allocation if arm != control)
+    return control, treatments
+
+
+def _single_treatment(identification: Randomized, control: str, treatments: tuple[str, ...]) -> str:
+    """The lone treatment arm. Several-arm analysis is not routed yet, so it refuses here."""
+    if len(treatments) != 1:
+        _reject_identification(
+            message=(
+                "switchback identification allocation must contain exactly "
+                "its control and one treatment weight"
+            ),
+            allocation=identification.allocation,
+            control_group=control,
+            reason="invalid_allocation",
+        )
+    return treatments[0]
 
 
 def _derive_window_identification(
@@ -2309,7 +2319,8 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
         isinstance(assignment.sequence, BernoulliWindowOrder) and identification.allocation is None
     )
     if not window_omitted:
-        control, treatment = _switchback_groups(identification, assignment)
+        control, treatments = _switchback_groups(identification, assignment)
+        treatment = _single_treatment(identification, control, treatments)
     specs = coerce_metrics(metrics, schema=schema)
 
     forecasts = _validate_metric_declarations(specs, plan, schedule, pre_assignment_forecasts)
@@ -2362,7 +2373,8 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
         identification = _window_identification_from_observed(
             identification, assignment, assignment.sequence, observed[0], group
         )
-        control, treatment = _switchback_groups(identification, assignment)
+        control, treatments = _switchback_groups(identification, assignment)
+        treatment = _single_treatment(identification, control, treatments)
     study = SwitchbackStudyEnvelope(
         identification=identification,
         assignment=assignment,

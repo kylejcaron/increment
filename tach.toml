@@ -165,7 +165,7 @@ depends_on = ["increment.semantics", "increment.errors"]
 [[modules]]
 path = "increment._study"
 layer = "core"
-depends_on = ["increment.semantics", "increment.errors"]
+depends_on = ["increment.semantics", "increment.errors", "increment._switchback_refusals"]
 
 [[modules]]
 path = "increment._policy_alpha"
