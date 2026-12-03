@@ -93,21 +93,30 @@ def _exact_rows(rows: Sequence[Sequence[float]], field: str) -> list[tuple[Fract
             reason="history_shape",
         )
 
-    def exact(value: Any) -> Fraction:
+    def exact(value: Any) -> Fraction | None:
         if isinstance(value, (str, bytes, bool, np.bool_)):
-            raise TypeError("recorded values must be numbers")
-        # Fraction keeps a NumPy integer's fixed-width numerator; convert before exact arithmetic.
-        return Fraction(value.item() if isinstance(value, np.generic) else value)
+            return None
+        try:
+            # Fraction keeps a NumPy integer's fixed-width numerator; convert before exact arithmetic.
+            return Fraction(value.item() if isinstance(value, np.generic) else value)
+        except (ValueError, TypeError, OverflowError):
+            return None
 
-    try:
-        return [tuple(exact(v) for v in row) for row in rows]
-    except (ValueError, TypeError, OverflowError):
-        _invalid(
-            "baseline",
-            "Recorded history must hold finite numbers.",
-            field=field,
-            reason="invalid_history_value",
-        )
+    out: list[tuple[Fraction, ...]] = []
+    for row in rows:
+        cells: list[Fraction] = []
+        for value in row:
+            cell = exact(value)
+            if cell is None:
+                _invalid(
+                    "baseline",
+                    "Recorded history must hold finite numbers.",
+                    field=field,
+                    reason="invalid_history_value",
+                )
+            cells.append(cell)
+        out.append(tuple(cells))
+    return out
 
 
 def _recorded_series(

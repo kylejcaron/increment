@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from fractions import Fraction
 
+from increment.errors import InvalidRequestError, raiser, refusals
 from increment.estimation.switchback_metrics import (
     Arm,
     Reason,
@@ -21,6 +22,16 @@ from increment.estimation.switchback_metrics import (
 
 _Value = int | Fraction | Decimal
 _Moments = tuple[int, Fraction, Fraction]
+
+_REFUSALS = refusals(
+    InvalidRequestError,
+    {
+        "estimation.switchback.window_alignment": "window arms, outcomes, denominators and forecasts must align one entry per window within each series",
+        "estimation.switchback.denominators_required": "ratio estimators need denominators in every window",
+        "estimation.switchback.denominators_mixed": "partitions must both carry denominators or neither",
+    },
+)
+_raise = raiser(_REFUSALS)
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,7 +94,7 @@ def merge_arm_moments(a: ArmMoments, b: ArmMoments) -> ArmMoments:
     m2_yy = a.m2_yy + b.m2_yy + dy * dy * a.n * b.n / n
     if a.den is None or b.den is None:
         if a.den is not None or b.den is not None:
-            raise ValueError("partitions must both carry denominators or neither")
+            _raise("estimation.switchback.denominators_mixed")
         return ArmMoments(n, mean_y, m2_yy)
     dd = b.den.mean - a.den.mean
     den = DenominatorMoments(
@@ -100,10 +111,11 @@ def series_moments(
     denominators: Sequence[_Value] | None = None,
 ) -> SeriesMoments:
     """Exact per-arm moments of one series; `arms[i]` is True for a treated window."""
-    if len(arms) != len(outcomes):
-        raise ValueError("arms and outcomes must have equal length")
-    if denominators is not None and len(denominators) != len(arms):
-        raise ValueError("arms and denominators must have equal length")
+    counts = [len(arms), len(outcomes)]
+    if denominators is not None:
+        counts.append(len(denominators))
+    if len(set(counts)) != 1:
+        _raise("estimation.switchback.window_alignment")
     y = [Fraction(v) for v in outcomes]
     d = None if denominators is None else [Fraction(v) for v in denominators]
     treated = [i for i, arm in enumerate(arms) if arm]
@@ -126,7 +138,7 @@ def _arm_moments(
 
 def _den(arm: ArmMoments) -> DenominatorMoments:
     if arm.den is None:
-        raise ValueError("ratio estimators need denominators in every window")
+        _raise("estimation.switchback.denominators_required")
     return arm.den
 
 
@@ -287,11 +299,11 @@ def window_forecast_adjusted(
     by their share of retained windows.
     """
     if not (len(arms) == len(outcomes) == len(forecasts)):
-        raise ValueError("arms, outcomes and forecasts must have one entry per series")
+        _raise("estimation.switchback.window_alignment")
     rows: list[tuple[list[tuple[Fraction, Fraction]], list[tuple[Fraction, Fraction]]]] = []
     for flags, ys, fs in zip(arms, outcomes, forecasts, strict=True):
         if not (len(flags) == len(ys) == len(fs)):
-            raise ValueError("arms, outcomes and forecasts must align within each series")
+            _raise("estimation.switchback.window_alignment")
         triples = list(zip(flags, ys, fs, strict=True))
         treated = [(Fraction(f), Fraction(y)) for t, y, f in triples if t]
         control = [(Fraction(f), Fraction(y)) for t, y, f in triples if not t]
