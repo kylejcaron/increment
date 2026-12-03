@@ -10,6 +10,8 @@ are in `increment.power`.
 
 ::: increment.from_switchback_frame
 
+::: increment.draw_switchback_schedule
+
 ::: increment.load_definitions
 
 ::: increment.from_definitions

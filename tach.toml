@@ -1351,6 +1351,15 @@ depends_on = [
 ]
 
 [[modules]]
+path = "increment._frame_switchback_schedule"
+layer = "core"
+depends_on = [
+  "increment._frame_switchback_observations", "increment._frame_validation", "increment._literals",
+  "increment._switchback_draw", "increment._switchback_refusals", "increment.errors",
+  "increment.semantics", "increment.switchback",
+]
+
+[[modules]]
 path = "increment._frame_switchback_calendar"
 layer = "core"
 depends_on = [
@@ -2434,6 +2443,7 @@ depends_on = [
   "increment._optional",
   "increment._analysis_config", "increment._binding", "increment._cuped_evidence",
   "increment._frame_validation", "increment._study",
+  "increment._frame_switchback_schedule",
   "increment.decision", "increment.errors", "increment.frame",
   "increment.kernel", "increment.kernel.contracts",
   "increment.plan", "increment.query", "increment.semantics",

@@ -26,6 +26,7 @@ from increment._frame_switchback_metrics import (
 )
 from increment._frame_switchback_observations import (
     _validate_response_columns,
+    carry_draw_fields,
     reconcile_switchback_observations,
 )
 from increment._frame_validation import (
@@ -2131,9 +2132,12 @@ def _stand_in_omitted_roles(
     if period is None:
         frame = _with_constant_column(frame, stand_in_period)
         if schedule is not None:
-            schedule = replace(
+            schedule = carry_draw_fields(
                 schedule,
-                assignments=_with_constant_column(schedule.assignments, stand_in_period),
+                replace(
+                    schedule,
+                    assignments=_with_constant_column(schedule.assignments, stand_in_period),
+                ),
             )
         if forecasts is not None:
             forecasts = _with_constant_column(forecasts, stand_in_period)

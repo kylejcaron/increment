@@ -101,6 +101,7 @@ core = [
   "increment._holdout_roster",
   "increment._frame*",
   "increment._frame_switchback_observations",
+  "increment._frame_switchback_schedule",
   "increment._frame_switchback_calendar",
   "increment._frame_switchback_metrics",
   "increment._whole_window",

@@ -120,6 +120,7 @@
   "increment.digest.manifest_sha256": {},
   "increment.digest.request_sha256": {},
   "increment.digest.schema_sha256": {},
+  "increment.draw_switchback_schedule": {},
   "increment.errors.CapabilityError": {},
   "increment.errors.CodedError": {},
   "increment.errors.CodedModel": {},

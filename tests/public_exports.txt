@@ -40,6 +40,7 @@ from_definitions: Build an experiment and reader from warehouse definitions, or 
 load_definitions: List experiments and their declared metrics from YAML without connecting.
 from_unit_day_artifact: Build an experiment and reader from a unit-day artifact.
 from_switchback_frame: Build an experiment and reader from a switchback panel.
+draw_switchback_schedule: Draw a reproducible switchback schedule from a seed.
 SwitchbackObservationSchedule: Match observed outcomes to a known assignment roster and horizon.
 from_moments: Build an experiment and reader from retained moments.
 render: Display qualified result cells for review.

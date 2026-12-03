@@ -43,7 +43,9 @@ covered_from: Earliest timestamp covered by these records.
 covariate: Pre-exposure covariate column or covariate definition.
 covariate_missing: Policy for missing covariate values.
 credible_level: Posterior probability level for allocation bands.
+complete_event_metrics: Metrics whose event feed records every event, so a step without events counts as zero.
 cycle: Column identifying switchback cycles.
+cycles: Number of cycles in the planned switchback horizon.
 cycles_per_unit: Number of independent schedule draws per unit; one for shared schedules.
 date: Column containing observation dates.
 day_domain: Ordered observation days requested for a temporal view.
@@ -165,6 +167,7 @@ trace: Logged policy decisions and outcomes.
 transformations: Declared transformations applied to the source.
 triggered: Whether the sequential analysis has triggered.
 unit: Column identifying experimental units.
+units: Roster of units a switchback schedule covers.
 unit_id: Stable identifier for the assignment unit.
 unit_counts: Counts of units by arm.
 units_per_week: Weekly unit volume used for planning.

@@ -30,6 +30,7 @@ if TYPE_CHECKING:
 
     from increment._metric_specs import MetricSpec
     from increment.semantics.assignment import SwitchbackAssignment
+    from increment.semantics.design import Randomized
 
 
 _ASSIGNMENT_UNRECORDED = SWITCHBACK_ASSIGNMENT_UNRECORDED
@@ -57,6 +58,24 @@ def _names(values: Sequence[str], name: str, *, required: bool) -> tuple[str, ..
     return tuple(sorted(values))
 
 
+def _positive_cycles(cycles: object) -> int:
+    if isinstance(cycles, bool) or not isinstance(cycles, Integral) or cycles < 1:
+        refuse(SWITCHBACK_OBSERVATION_DESIGN, field="cycles", reason="supply a positive integer")
+    return int(cycles)
+
+
+_DRAW_FIELDS = ("draw_attempts", "assignment", "identification", "seed", "procedure")
+
+
+def carry_draw_fields(
+    source: SwitchbackObservationSchedule, target: SwitchbackObservationSchedule
+) -> SwitchbackObservationSchedule:
+    """Copy the draw-time fields that ``dataclasses.replace`` resets to their defaults."""
+    for name in _DRAW_FIELDS:
+        object.__setattr__(target, name, getattr(source, name))
+    return target
+
+
 @dataclass(frozen=True, slots=True, eq=False)
 class SwitchbackObservationSchedule:
     """One assigned arm per roster member, cycle and period, independent of responses.
@@ -77,18 +96,15 @@ class SwitchbackObservationSchedule:
     cycles: int
     complete_event_metrics: tuple[str, ...] = ()
 
+    # Draw-time facts, set only by draw_switchback_schedule; declaration() never reads them.
+    draw_attempts: int | None = field(default=None, init=False, repr=False)
+    assignment: SwitchbackAssignment | None = field(default=None, init=False, repr=False)
+    identification: Randomized | None = field(default=None, init=False, repr=False)
+    seed: int | None = field(default=None, init=False, repr=False)
+    procedure: str | None = field(default=None, init=False, repr=False)
+
     def __post_init__(self) -> None:
-        if (
-            isinstance(self.cycles, bool)
-            or not isinstance(self.cycles, Integral)
-            or self.cycles < 1
-        ):
-            refuse(
-                SWITCHBACK_OBSERVATION_DESIGN,
-                field="cycles",
-                reason="supply a positive integer",
-            )
-        object.__setattr__(self, "cycles", int(self.cycles))
+        object.__setattr__(self, "cycles", _positive_cycles(self.cycles))
         object.__setattr__(self, "units", _names(self.units, "units", required=True))
         object.__setattr__(
             self,
