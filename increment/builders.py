@@ -41,7 +41,7 @@ from increment._frame_switchback_observations import resolve_declaration
 from increment._optional import require_warehouse
 from increment._switchback_metric_admission import (
     _BASE_ALPHAS,
-    _MAX_PRIMARIES,
+    _refuse_excess_primaries,
     admit_multi_arm_design,
     refuse_multi_arm_design,
 )
@@ -167,8 +167,8 @@ def _admit_multi_arm_registration(
 
     Runs before any frame or table is read. The plan-level limits (at most three primary
     metrics, and a plan alpha at a base level) hold whenever several arms are declared. The
-    design is judged only when the study declares its roster; a warehouse registration declares
-    none, so its design is judged at the schedule read.
+    design is judged only when the study declares its units; a registration without them is
+    checked against the plan-level limits alone.
     """
     from increment.switchback import _switchback_groups
 
@@ -176,15 +176,7 @@ def _admit_multi_arm_registration(
     if len(treatments) < 2:
         return
     primaries = [name for name, procedure in procedures.items() if procedure.role == "primary"]
-    if len(primaries) > _MAX_PRIMARIES:
-        refuse_multi_arm_design(
-            message=(
-                f"at most {_MAX_PRIMARIES} primary metrics can be evaluated for a multi-arm "
-                f"design; got {len(primaries)}"
-            ),
-            metric=primaries,
-            nearest_admitted=None,
-        )
+    _refuse_excess_primaries(primaries)
     if plan is not None and plan.alpha not in _BASE_ALPHAS:
         refuse_multi_arm_design(
             message=f"a multi-arm design admits plan alpha {_BASE_ALPHAS}; got {plan.alpha}",

@@ -588,6 +588,40 @@ def test_registration_refuses_unadmitted_multi_arm_design():
     assert caught.value.context["nearest_admitted"] == _nearest_from_committed_table("unit_cycle")
 
 
+def _warehouse_study() -> SwitchbackStudyEnvelope:
+    return SwitchbackStudyEnvelope(
+        identification=_three_arm_design(),
+        assignment=_arm_assignment(6, {"B": 2, "C": 2}),
+        observation_design=SwitchbackObservationDesign(
+            units=None, cycles=28, complete_event_metrics=()
+        ),
+    )
+
+
+def test_registration_refuses_plan_alpha_outside_base_levels():
+    plan = AnalysisPlan(alpha=0.02, alternative="greater", primary=("orders",))
+    procedures = compile_contrast_procedures(
+        plan, (_metric("orders"),), path="frame/contrast", treatment_arms=("B", "C")
+    )
+    with pytest.raises(CodedError) as caught:
+        _admit_multi_arm_registration(_warehouse_study(), procedures, plan=plan)
+    assert caught.value.context["reason"] == "multi_arm_design_not_evaluated"
+
+
+def test_registration_refuses_more_than_three_primary_metrics():
+    names = ("m1", "m2", "m3", "m4")
+    plan = AnalysisPlan(alpha=0.05, alternative="greater", primary=names)
+    procedures = compile_contrast_procedures(
+        plan,
+        tuple(_metric(name) for name in names),
+        path="frame/contrast",
+        treatment_arms=("B", "C"),
+    )
+    with pytest.raises(CodedError) as caught:
+        _admit_multi_arm_registration(_warehouse_study(), procedures, plan=plan)
+    assert caught.value.context["reason"] == "multi_arm_design_not_evaluated"
+
+
 def test_primary_level_is_split_over_primaries_and_arms():
     plan = AnalysisPlan(
         alpha=0.05,

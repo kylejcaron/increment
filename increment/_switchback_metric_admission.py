@@ -400,6 +400,19 @@ def _nearest_admitted(
     )
 
 
+def _refuse_excess_primaries(primaries: Sequence[str]) -> None:
+    """Refuse more than ``_MAX_PRIMARIES`` primary metrics before any level is read."""
+    if len(primaries) > _MAX_PRIMARIES:
+        refuse_multi_arm_design(
+            message=(
+                f"at most {_MAX_PRIMARIES} primary metrics can be evaluated for a multi-arm "
+                f"design; got {len(primaries)}"
+            ),
+            metric=primaries,
+            nearest_admitted=None,
+        )
+
+
 def admit_multi_arm_design(
     assignment: SwitchbackAssignment,
     *,
@@ -430,15 +443,7 @@ def admit_multi_arm_design(
     control_count = periods - sum(treatment_counts)
     grain = sequence.independence_unit
     primaries = tuple(name for name, (_, _, role) in metric_tests.items() if role == "primary")
-    if len(primaries) > _MAX_PRIMARIES:
-        refuse_multi_arm_design(
-            message=(
-                f"at most {_MAX_PRIMARIES} primary metrics can be evaluated for a multi-arm "
-                f"design; got {len(primaries)}"
-            ),
-            metric=primaries,
-            nearest_admitted=None,
-        )
+    _refuse_excess_primaries(primaries)
     for name, (alternative, level, _role) in metric_tests.items():
         admitted = any(
             (row.control_count, row.treatment_counts, row.periods_per_cycle, row.grain)
