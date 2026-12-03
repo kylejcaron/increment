@@ -5,6 +5,7 @@ import pytest
 from hypothesis import assume, given
 from hypothesis import strategies as st
 
+from increment.errors import CodedError
 from increment.estimation.switchback_windows import (
     merge_arm_moments,
     merge_moments,
@@ -276,3 +277,37 @@ def test_estimate_is_invariant_to_window_order(perm):
     arms, y = B
     permuted = series_moments(tuple(arms[i] for i in perm), tuple(y[i] for i in perm))
     assert window_difference((permuted,)) == window_difference((SB,))
+
+
+ALIGNMENT = "estimation.switchback.window_alignment"
+
+
+@pytest.mark.parametrize(
+    ("build", "lengths"),
+    [
+        (lambda: series_moments((True, False, True), (1, 2)), (3, 2)),
+        (lambda: series_moments((True, False), (1, 2), (1,)), (2, 2, 1)),
+        (lambda: window_forecast_adjusted(((True, False),), ((1, 2),), ((1,),)), (2, 2, 1)),
+        (lambda: window_forecast_adjusted(((True,),), ((1, 2),), ((1,),)), (1, 2, 1)),
+    ],
+)
+def test_misaligned_windows_refuse_with_the_alignment_code(build, lengths):
+    with pytest.raises(CodedError) as exc:
+        build()
+    assert exc.value.code == ALIGNMENT
+    assert exc.value.context["lengths"] == lengths
+
+
+def test_merging_a_denominator_partition_with_a_bare_one_refuses():
+    with_denominators = series_moments((True, False), (1, 2), (1, 1)).treated
+    bare = series_moments((True, False), (1, 2)).treated
+    with pytest.raises(CodedError) as exc:
+        merge_arm_moments(with_denominators, bare)
+    assert exc.value.code == "estimation.switchback.denominators_mixed"
+
+
+def test_ratio_without_denominators_refuses_with_the_required_code():
+    series = series_moments((True, True, False, False), (1, 2, 3, 4))
+    with pytest.raises(CodedError) as exc:
+        window_ratio((series,), alpha=0.05)
+    assert exc.value.code == "estimation.switchback.denominators_required"

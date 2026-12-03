@@ -26,7 +26,7 @@ _Moments = tuple[int, Fraction, Fraction]
 _REFUSALS = refusals(
     InvalidRequestError,
     {
-        "estimation.switchback.window_alignment": "window arms, outcomes, denominators and forecasts must align one entry per window within each series",
+        "estimation.switchback.window_alignment": "window arms, outcomes, denominators and forecasts must align one entry per window within each series; observed lengths {lengths}",
         "estimation.switchback.denominators_required": "ratio estimators need denominators in every window",
         "estimation.switchback.denominators_mixed": "partitions must both carry denominators or neither",
     },
@@ -115,7 +115,7 @@ def series_moments(
     if denominators is not None:
         counts.append(len(denominators))
     if len(set(counts)) != 1:
-        _raise("estimation.switchback.window_alignment")
+        _raise("estimation.switchback.window_alignment", lengths=tuple(counts))
     y = [Fraction(v) for v in outcomes]
     d = None if denominators is None else [Fraction(v) for v in denominators]
     treated = [i for i, arm in enumerate(arms) if arm]
@@ -299,11 +299,17 @@ def window_forecast_adjusted(
     by their share of retained windows.
     """
     if not (len(arms) == len(outcomes) == len(forecasts)):
-        _raise("estimation.switchback.window_alignment")
+        _raise(
+            "estimation.switchback.window_alignment",
+            lengths=(len(arms), len(outcomes), len(forecasts)),
+        )
     rows: list[tuple[list[tuple[Fraction, Fraction]], list[tuple[Fraction, Fraction]]]] = []
     for flags, ys, fs in zip(arms, outcomes, forecasts, strict=True):
         if not (len(flags) == len(ys) == len(fs)):
-            _raise("estimation.switchback.window_alignment")
+            _raise(
+                "estimation.switchback.window_alignment",
+                lengths=(len(flags), len(ys), len(fs)),
+            )
         triples = list(zip(flags, ys, fs, strict=True))
         treated = [(Fraction(f), Fraction(y)) for t, y, f in triples if t]
         control = [(Fraction(f), Fraction(y)) for t, y, f in triples if not t]
