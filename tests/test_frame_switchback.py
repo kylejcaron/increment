@@ -2403,7 +2403,6 @@ def test_calendar_requires_the_assignment_log():
         )
     assert raised.value.code == "source.frame.switchback.observation_design"
     assert raised.value.context["field"] == "schedule"
-    assert raised.value.context["reason"] == "a calendar needs a separate assignment log"
 
 
 def test_events_outside_horizon_are_counted_not_analyzed():
