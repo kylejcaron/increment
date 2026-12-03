@@ -34,15 +34,16 @@ CT means control then treatment; TC means treatment then control.
 - **One coin per window:** `BernoulliWindowOrder(probability_treated=p, independence_unit=...)`
   gives each window its own coin; see [Flip a coin for each window](#flip-a-coin-for-each-window).
 
-With one-period-per-arm and fixed-count orders, inference averages each unit's
-cycles and uses the variation between units. With a shared order, it averages
-the roster in each block and uses the variation between blocks. A per-window
-coin schedule uses the variation between windows instead; see
-[Flip a coin for each window](#flip-a-coin-for-each-window). Adding stores to the
-same blocks does not add independent draws. Neither t interval guarantees
-finite-sample coverage: in one paired four-unit study design, the nominal
-95% interval covered zero on only 302 of 512 null attempts. See the
-[paired measurements](../reference/switchback-inference.md#coverage-with-few-units-or-blocks);
+With independent one-period-per-arm or fixed-count orders (`IndependentBernoulliOrder`,
+or `FixedCountOrder` with `independence_unit="unit_cycle"`), inference averages each
+unit's cycles and uses the variation between units. With a shared order
+(`SharedScheduleOrder`, or `FixedCountOrder` with `"shared_block"`), it averages the
+roster in each block and uses the variation between blocks. Adding stores to the same
+blocks does not add independent draws. A per-window coin schedule uses the variation
+between windows instead; see [Flip a coin for each window](#flip-a-coin-for-each-window).
+None of these t intervals guarantees finite-sample coverage: in one paired four-unit
+study design, the nominal 95% interval covered zero on only 302 of 512 null attempts.
+See the [paired measurements](../reference/switchback-inference.md#coverage-with-few-units-or-blocks);
 they are not a calibration of the fixed-count design below.
 
 ### Washout and carryover
