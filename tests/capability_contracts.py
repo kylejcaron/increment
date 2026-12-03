@@ -10,6 +10,7 @@ type OutcomeKind = Literal[
     "refused",
     "unavailable",
     "source_limited",
+    "construction_limited",
     "not_expressible",
     "not_comparable",
     "replay_only",

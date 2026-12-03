@@ -87,6 +87,7 @@ nav:
       - Priors and Bayesian Decisions: guides/priors-and-decisions.md
       - Multiplicity: guides/multiplicity.md
       - Quantile Metrics: guides/quantile-metrics.md
+      - Custom Comparisons: guides/custom-comparisons.md
       - Heterogeneity and Rollout: guides/heterogeneity-and-rollout.md
       - SRM Diagnostics: guides/srm-diagnostics.md
   - Trust:

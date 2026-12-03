@@ -462,15 +462,17 @@ def _source_inputs(
     raw_connection = getattr(backend, "con", None)
     if frame is None and raw_connection is not None:
         try:
-            table_names = tuple(
-                sorted(row[0] for row in raw_connection.execute("show tables").fetchall())
-            )
+            tables = raw_connection.execute("show all tables").fetchall()
+            tables = sorted(tables, key=lambda row: row[2])
         except Exception as exc:
             raise TypeError(
                 f"cannot enumerate declared source tables for {type(source).__qualname__}"
             ) from exc
-        for table_name in table_names:
-            quoted_name = '"' + table_name.replace('"', '""') + '"'
+        for catalog, table_schema, table_name, *_details in tables:
+            quoted_name = ".".join(
+                '"' + str(part).replace('"', '""') + '"'
+                for part in (catalog, table_schema, table_name)
+            )
             schema = raw_connection.execute(f"describe {quoted_name}").fetchall()
             claimed, row_count = rows_digest(
                 {"schema": _plain(schema)},

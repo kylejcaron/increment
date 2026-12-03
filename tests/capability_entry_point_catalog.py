@@ -1855,7 +1855,60 @@ def _cuped_interaction_rows() -> tuple[EntryRow, ...]:
 
 
 ENTRY_ROWS: tuple[EntryRow, ...] = (
-    _INGRESS_ROWS + _AUXILIARY_ROWS + _STORED_STATE_ROWS + _cuped_interaction_rows()
+    _INGRESS_ROWS
+    + _AUXILIARY_ROWS
+    + _STORED_STATE_ROWS
+    + _cuped_interaction_rows()
+    + (
+        EntryRow(
+            "custom-comparisons",
+            "Custom unit comparisons",
+            "ingresses",
+            {
+                "from_unit_summary": (
+                    _case(
+                        "custom-comparisons-whole-window",
+                        "from_unit_summary",
+                        "whole-window parity",
+                    ),
+                    _consumer("custom-comparisons", "summary-total"),
+                ),
+                "from_unit_panel": (
+                    _case(
+                        "custom-comparisons-whole-window", "from_unit_panel", "whole-window parity"
+                    ),
+                    _consumer("custom-comparisons", "panel-daily-asof"),
+                    _consumer("custom-comparisons", "cuped"),
+                    _consumer("custom-comparisons", "ratio-metrics"),
+                    _consumer("custom-comparisons", "winsorization"),
+                    _consumer("custom-comparisons", "clustering"),
+                    _consumer("custom-comparisons", "sequential-inference"),
+                    _consumer("custom-comparisons", "breakouts"),
+                    _consumer("custom-comparisons", "nonrandomized-designs"),
+                    _consumer("custom-comparisons", "multiplicity"),
+                ),
+                "from_switchback_panel": (_consumer("custom-comparisons", "switchback-design"),),
+                "from_definitions": (
+                    _case(
+                        "custom-comparisons-whole-window", "from_definitions", "whole-window parity"
+                    ),
+                    _consumer("custom-comparisons", "definitions-total", "total rows"),
+                    _consumer("custom-comparisons", "warehouse-daily-asof", "daily/as-of rows"),
+                ),
+                "from_unit_day_artifact": (
+                    _case(
+                        "custom-comparisons-whole-window",
+                        "from_unit_day_artifact",
+                        "whole-window parity",
+                    ),
+                    _consumer("custom-comparisons", "artifact-total", "total rows"),
+                    _consumer("custom-comparisons", "artifact-daily-asof", "daily/as-of rows"),
+                ),
+                "from_moments": (_consumer("custom-comparisons", "moments-unit-rows"),),
+            },
+            {},
+        ),
+    )
 )
 
 
