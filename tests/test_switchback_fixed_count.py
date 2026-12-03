@@ -762,3 +762,21 @@ def test_multi_arm_schedule_refuses_a_single_integer_quota():
             reject_missingness=_reject,
             reject_schedule=_reject,
         )
+
+
+def test_bad_quota_is_refused_before_a_defective_frame_is_read():
+    frame = _schedule_frame({"u1": {0: ("A", None, "C")}, "u2": {0: ("B", "C", "A")}})
+    with pytest.raises(ValueError, match="per-arm treated_periods must name exactly"):
+        _validate_switchback_schedule(
+            frame,
+            keys=_SCHEDULE_KEYS,
+            group="arm",
+            control="A",
+            treatments=("B", "C"),
+            cycles=[0],
+            step_domain=range(1),
+            periods_per_cycle=3,
+            treated_periods={"B": 1},
+            reject_missingness=_reject,
+            reject_schedule=_reject,
+        )
