@@ -202,6 +202,22 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 ## `analysis.*`
 
+<span id="analysis.planning_baseline.ambiguous_compliance"></span>
+
+### `analysis.planning_baseline.ambiguous_compliance`
+
+**Cause and message:**
+
+<p>the pilot&#x27;s treatment arms give different sample uptake contrasts against control {control_group!r} ({candidates!r}), so a scalar compliance would depend on which arm is used; restrict the source to control and the one treatment arm the plan targets</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `CapabilityError`
+
+**Context keys:** `candidates`, `control_group`
+
+**Registering modules:** `increment._planning_baseline`
+
 <span id="analysis.planning_baseline.cluster_icc_not_estimable"></span>
 
 ### `analysis.planning_baseline.cluster_icc_not_estimable`
@@ -304,7 +320,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/_planning_baseline.py#L99).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/_planning_baseline.py#L106).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 

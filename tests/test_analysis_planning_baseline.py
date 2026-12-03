@@ -2640,3 +2640,83 @@ def test_forwarded_planning_baseline_ignores_mixed_assigned_unit_audit_bucket(tm
     finally:
         native_resolver.close()
         con.disconnect()
+
+
+class TestPlanningBaselineCompliancePublicRoute:
+    """Three-arm encouragement pilots through ``from_frame`` and the public planning route."""
+
+    @staticmethod
+    def _pilot(uptake_by_group):
+        import pandas as pd
+
+        from increment.frame import MetricSpec
+        from increment.semantics.design import Encouragement, ExclusionRestriction, UptakeSpec
+        from increment.semantics.models import AnalysisPlan
+
+        rows = []
+        for group, rate in uptake_by_group.items():
+            clickers = round(rate * 100)
+            for i in range(100):
+                rows.append(
+                    {
+                        "user_id": f"{group}{i}",
+                        "group": group,
+                        "clicked": int(i < clickers),
+                        "revenue": 9.0 if i % 2 == 0 else 11.0,
+                    }
+                )
+        design = Encouragement(
+            control_group="control",
+            uptake=UptakeSpec(fact="clicked"),
+            exclusion_restriction=ExclusionRestriction(
+                justification="assignment moves revenue only via uptake"
+            ),
+            one_sided=True,
+            allocation={group: 1 / len(uptake_by_group) for group in uptake_by_group},
+        )
+        return from_frame(
+            pd.DataFrame(rows),
+            shape="summary",
+            unit="user_id",
+            group="group",
+            metrics=[MetricSpec(name="revenue", type="mean", preferred_direction="increase")],
+            design=design,
+            uptake="clicked",
+            plan=AnalysisPlan(secondaries=["revenue"]),
+        )
+
+    @classmethod
+    def _refusal(cls, uptake_by_group):
+        with pytest.raises(CapabilityError) as raised:
+            _plan(cls._pilot(uptake_by_group), "revenue")
+        context: Any = raised.value.context
+        candidates = [dict(candidate) for candidate in context["candidates"]]
+        return raised.value.code, context["control_group"], candidates
+
+    def test_heterogeneous_three_arm_pilot_refuses_with_candidate_contrasts(self):
+        code, control_group, candidates = self._refusal({"control": 0.0, "a": 0.8, "b": 0.2})
+        assert code == "analysis.planning_baseline.ambiguous_compliance"
+        assert control_group == "control"
+        assert [candidate["group_id"] for candidate in candidates] == ["b", "a"]
+        assert [candidate["contrast"] for candidate in candidates] == pytest.approx([0.2, 0.8])
+        assert [(candidate["n_units"], candidate["uptake_total"]) for candidate in candidates] == [
+            (100, 20.0),
+            (100, 80.0),
+        ]
+
+    def test_relabeling_the_three_arm_pilot_refuses_with_the_same_context(self):
+        original = self._refusal({"control": 0.0, "a": 0.8, "b": 0.2})
+        relabeled = self._refusal({"control": 0.0, "a": 0.2, "b": 0.8})
+        assert original[0] == relabeled[0]
+        assert original[1] == relabeled[1]
+        assert [
+            {key: value for key, value in candidate.items() if key != "group_id"}
+            for candidate in original[2]
+        ] == [
+            {key: value for key, value in candidate.items() if key != "group_id"}
+            for candidate in relabeled[2]
+        ]
+
+    def test_equal_stage_three_arm_pilot_still_returns_the_common_contrast(self):
+        baseline = _plan(self._pilot({"control": 0.0, "a": 0.5, "b": 0.5}), "revenue")
+        assert baseline.compliance == pytest.approx(0.5)

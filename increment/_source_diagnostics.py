@@ -287,8 +287,10 @@ def planning_baseline(
     metric's linearized moments; a quantile metric returns a
     ``QuantileBaseline`` over its per-unit control values); cuped_rho, when the
     metric declares CUPED, as the control arm's variance reduction under the
-    runtime's own CUPED fit; compliance from the arms' uptake difference when
-    the design is Encouragement; and cluster_icc/cluster_size_cv from
+    runtime's own CUPED fit; compliance from the pilot's single treatment-control
+    uptake contrast when the design is Encouragement, refusing with
+    analysis.planning_baseline.ambiguous_compliance unless every treatment arm
+    shows the same exact contrast; and cluster_icc/cluster_size_cv from
     contributing clusters, with ICC on the analyzed score. avg_cluster_size
     retains assigned units per randomized cluster; cluster_participation is the
     pilot fraction of assigned clusters contributing analyzed units.
