@@ -5801,7 +5801,7 @@ def test_three_arm_allocation_on_single_count_refuses_at_envelope(tmp_path):
     assert caught.value.code == "facade.study.switchback_study.identification_exactly_one"
 
 
-def test_two_arm_design_without_allocation_keeps_todays_code(tmp_path):
+def test_two_arm_design_without_allocation_refuses_at_envelope(tmp_path):
     with pytest.raises(CodedError) as caught:
         _warehouse_setup(tmp_path, law="fixed_count", events=(), omit_allocation=True)
     assert caught.value.code == "facade.study.switchback_study.identification_allocation_exactly"
