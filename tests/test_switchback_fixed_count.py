@@ -466,6 +466,13 @@ def test_single_count_exposure_by_arm_is_a_coded_refusal():
     assert caught.value.context["reason"] == "single_count"
 
 
+def test_control_carrying_a_per_arm_count_is_a_coded_refusal():
+    with pytest.raises(InvalidRequestError) as caught:
+        _arm_assignment(6, {"A": 1, "B": 2}).exposure_by_arm("A")
+    assert caught.value.code == "source.frame.switchback.identification"
+    assert caught.value.context["reason"] == "invalid_allocation"
+
+
 def test_scalar_schedule_with_several_arms_refuses_on_the_frame_route():
     with pytest.raises(InvalidRequestError) as frame:
         _single_treatment(
