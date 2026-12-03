@@ -87,7 +87,7 @@ _TYPED_REPORT_MODELS = {
 def _report_summary(row: BaseModel, identity: CellIdentity) -> EffectEstimate:
     if identity.key.kind == "contrast" and getattr(row, "sampling_available", None) is False:
         return project_effect(row)
-    if hasattr(row, "lift"):
+    if identity.key.kind != "contrast" and hasattr(row, "lift"):
         effect = project_effect(row)
         reason = next(
             (

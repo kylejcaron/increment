@@ -455,6 +455,32 @@ def test_copying_legacy_run_preserves_payload_and_current_sampling(tmp_path, des
             backend.disconnect()
 
 
+@pytest.mark.integration
+def test_base_saved_available_contrast_reopens_with_its_interval():
+    import pyarrow.parquet as pq
+
+    from increment.result_envelope import AnalysisEnvelope
+
+    # Saved at 62ffe86f: one available switchback contrast, ``orders``, with a t interval.
+    fixture = Path(__file__).parent / "fixtures" / "switchback_legacy"
+    (path,) = (fixture / "available-store").glob("*.parquet")
+    manifest = json.loads(pq.read_schema(path).metadata[b"increment.run_manifest.v2"])
+    handle = ParquetResultsStore(fixture / "available-store").open_run(
+        manifest["experiment_id"], manifest["analysis_spec_hash"], manifest["run_id"]
+    )
+    envelope = handle.envelope()
+    cells = {cell.identity.key.metric: cell for cell in envelope.cells}
+    summary = cells["orders"].summary
+    assert summary is not None
+    assert (summary.point, summary.alpha, summary.reason) == (7, 0.05, None)
+    assert summary.geometry == "interval"
+    assert summary.intervals == ((3.0733713860393514, 10.926628613960649),)
+    assert (summary.lower, summary.upper) == (3.0733713860393514, 10.926628613960649)
+    saved = json.loads((fixture / "base-available-payload.json").read_text())
+    assert json.loads(json.dumps(AnalysisEnvelope.from_payload(saved).to_payload())) == saved
+    assert json.loads(json.dumps(envelope.to_payload())) == saved
+
+
 def _assert_selected_legacy_scope(selected):
     assert selected.metadata is not None
     assert selected.metadata.scope.decision_complete("assigned") is False
