@@ -602,24 +602,15 @@ def _saved_three_arm_registration() -> str:
     return json.dumps(payload)
 
 
-def test_saved_multi_arm_registration_loads_without_readmission(monkeypatch):
-    study = SwitchbackStudyEnvelope(
-        identification=_three_arm_design(),
-        assignment=_arm_assignment(6, {"B": 2, "C": 2}),
-        observation_design=SwitchbackObservationDesign(
-            units=tuple(f"s{i}" for i in range(10)), cycles=28, complete_event_metrics=()
-        ),
-    )
-    procedures = compile_contrast_procedures(
-        None, (_metric("orders"),), path="frame/contrast", treatment_arms=("B", "C")
-    )
-    _admit_multi_arm_registration(study, procedures, plan=None)
-    saved = Experiment.from_json(_saved_three_arm_registration())
-
+def test_saved_multi_arm_registration_loads_after_table_narrows(monkeypatch):
     def refuse_readmission(*args, **kwargs):
         raise AssertionError("loading a saved registration must not admit the design again")
 
     monkeypatch.setattr("increment.builders.admit_multi_arm_design", refuse_readmission)
+    monkeypatch.setattr(
+        "increment._switchback_metric_admission.admit_multi_arm_design", refuse_readmission
+    )
+    saved = Experiment.from_json(_saved_three_arm_registration())
     assert Experiment.from_json(saved.to_json()) == saved
 
 
