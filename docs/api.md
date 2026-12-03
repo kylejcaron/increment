@@ -324,7 +324,7 @@ values.
   each arm; `excluded_units` counts the dropped units, and `readouts.switchback.excluded_units`
   warns about them. `readouts.switchback.few_minority_windows` warns below 40 windows in the
   smaller arm. Forecast-adjusted metrics need at least three windows per arm in every kept unit;
-  a kept unit with exactly two windows makes the metric refuse with `insufficient_replicates`.
+  a kept unit with exactly two windows makes the metric unavailable (`insufficient_replicates`).
 - Planning: `SwitchbackWindowBaseline` (with `from_control_windows` for recorded untreated
   history) and `SwitchbackWindowPowerResult`. `switchback_achieved_power`,
   `switchback_minimum_detectable_effect` and `switchback_required_blocks_or_units` accept the
@@ -1524,6 +1524,8 @@ different approximations and limits.
 
 ::: increment.estimators.SwitchbackBaseline
 
+::: increment.power.SwitchbackWindowBaseline
+
 ::: increment.estimators.ProspectiveAssumptionProvenance
 
 ::: increment.estimators.UnitCycleReference
@@ -1970,6 +1972,8 @@ sampling or interval reasons.
 ::: increment.results.SwitchbackAssignmentDiagnostic
 
 ::: increment.results.SwitchbackPowerResult
+
+::: increment.results.SwitchbackWindowPowerResult
 
 ::: increment.results.UnitCycleFailureCount
 

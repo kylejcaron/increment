@@ -45,7 +45,8 @@ they are not a calibration of the fixed-count design below.
 
 ### Washout and carryover
 
-Each period has `washout_steps + observation_steps` scheduled steps. Discard the
+Each period (a window, for a per-window coin-flip schedule) has
+`washout_steps + observation_steps` scheduled steps. Discard the
 washout and then `carryover_order` extra steps; the retained count is
 `observation_steps - carryover_order`. Orders 0, 1 and 2 are supported
 when enough steps remain. A mean sums the retained values in each period.
@@ -401,20 +402,38 @@ adding stores to the same schedule does not add independent draws.
     or with no kept unit, refuses.
 
 A forecast-adjusted metric needs at least three windows per arm in every kept unit. A
-kept unit with exactly two windows in an arm makes the whole metric unavailable, and the
-readout refuses it with `insufficient_replicates`.
+kept unit with exactly two windows in an arm makes the whole metric unavailable
+(`insufficient_replicates`).
 
 The readout warns with `readouts.switchback.few_minority_windows` when the smaller arm has
 fewer than 40 windows. The [measured interval coverage](../reference/switchback-inference.md#per-window-interval-coverage)
 shows how the intervals hold up at each size.
 
 ```python
+import random
+
+import polars as pl
+
 from increment import AnalysisPlan, MetricSpec, Randomized, from_switchback_frame, run
 from increment.estimators import BernoulliWindowOrder, SwitchbackAssignment, SwitchbackWindow
 
 assignment = SwitchbackAssignment(
     sequence=BernoulliWindowOrder(probability_treated=0.5, independence_unit="unit_cycle"),
     window=SwitchbackWindow(washout_steps=0, observation_steps=1),
+)
+# Ten stores by ten windows; each store-window carries its own coin.
+rng = random.Random(2)
+window_rows = pl.DataFrame(
+    [
+        {
+            "store": store,
+            "window": window,
+            "arm": "treatment" if rng.random() < 0.5 else "control",
+            "orders": round(10 + 4 * rng.random(), 2),
+        }
+        for store in "abcdefghij"
+        for window in range(10)
+    ]
 )
 experiment, reader = from_switchback_frame(
     window_rows,  # one row per store and window
@@ -452,6 +471,13 @@ from increment.power import (
     switchback_minimum_detectable_effect,
 )
 
+# Untreated history: four stores by six windows, after washout.
+history_orders = [
+    [10.2, 9.8, 11.1, 10.4, 9.6, 10.9],
+    [12.0, 11.5, 12.3, 11.8, 12.6, 11.9],
+    [8.7, 9.1, 8.4, 9.0, 8.8, 9.3],
+    [10.5, 10.0, 10.9, 10.2, 10.7, 9.9],
+]
 baseline = SwitchbackWindowBaseline.from_control_windows(
     assignment=assignment,
     metric="orders",
@@ -473,8 +499,10 @@ for stores in (20, 40):
     print(stores, result.delta, result.power)
 ```
 
-The count is stores at unit grain and windows at shared grain. The history plan rests on
-three assumptions:
+The count is stores at unit grain and windows at shared grain. The SDs are on the scale the
+design averages over: with one coin per store, `sd_control` and `sd_treated` are the standard
+deviations of one store's window values; with one coin for the roster, they are the standard
+deviations of the roster-mean window value. The history plan rests on three assumptions:
 
 - The history is at least as long as the planned study and representative of it: the same
   stores, season and traffic.
@@ -488,7 +516,22 @@ three assumptions:
 completed pilot's control arm, with the same 80% upper bound.
 
 ```python
-pilot = planning_baseline(experiment, reader, "orders")
+from increment.workflows import planning_baseline
+
+pilot_experiment, pilot_reader = from_switchback_frame(
+    window_rows,
+    unit="store",
+    cycle="window",
+    group="arm",
+    metrics=[MetricSpec(name="orders", preferred_direction="increase")],
+    identification=Randomized(control_group="control"),
+    assignment=assignment,
+    plan=AnalysisPlan(primary="orders"),
+)
+pilot = planning_baseline(pilot_experiment, pilot_reader, "orders")
+for stores in (20, 40):
+    result = switchback_minimum_detectable_effect(stores, pilot, procedure, target_power=0.8)
+    print(stores, result.delta, result.power)
 ```
 
 `switchback_achieved_power`, `switchback_minimum_detectable_effect` and
@@ -501,6 +544,10 @@ takes the window assignment and reports the chance the planned schedule cannot b
 - **Coverage is calibrated for at least 40 minority windows.** Skewed outcomes were not
   simulated. The shared 48-window, p = .8 cell (9.6 minority windows) covers .927 to .938
   under Welch; it is reported but not gated.
+- **Planned kept units are an expectation.** Power and schedule refusal use the expected
+  number of kept units, `K̄ = N·A / (1 − (1 − A)^N)`, where `A` is a unit's admission
+  probability. This approximates the exact distribution of the kept count; see
+  [per-window coin-flip planning](../reference/switchback-inference.md#per-window-coin-flip-planning).
 - **Ratio metrics** are supported; their interval coverage is not simulated.
 - **Stores with different window counts** are planned at one common `windows_per_unit`.
 - See the [capability matrix](../reference/capabilities-by-entry-point.md#per-window-coin-flip-switchback-by-method)
