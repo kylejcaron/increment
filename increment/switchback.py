@@ -2499,7 +2499,7 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
         keys=(unit, cycle, period, step),
         group=group,
         control=control,
-        treatment=treatment,
+        treatments=(treatment,),
         cycles=cycles,
         step_domain=step_domain,
         periods_per_cycle=assignment.periods_per_cycle,

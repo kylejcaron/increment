@@ -287,7 +287,7 @@ def test_draw_and_planner_realize_the_same_law():
     def admitted(treated, assignment):
         try:
             admit_switchback_assignment(
-                SwitchbackSchedule(("u",), treated),
+                SwitchbackSchedule(("u",), {"treatment": treated}),
                 assignment,
                 range(treated.shape[1]),
                 "control",

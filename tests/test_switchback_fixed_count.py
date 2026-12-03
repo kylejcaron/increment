@@ -8,10 +8,12 @@ from itertools import combinations
 from pathlib import Path
 from statistics import mean, stdev
 
+import narwhals as nw
 import polars as pl
 import pytest
 
 from increment import from_switchback_frame
+from increment._frame_validation import _validate_switchback_schedule
 from increment._study import SwitchbackObservationDesign, SwitchbackStudyEnvelope
 from increment._switchback_metric_admission import MULTI_ARM_ADMISSION, _nearest_admitted
 from increment.builders import _admit_multi_arm_registration
@@ -620,3 +622,109 @@ def test_single_arm_primary_level_is_unchanged():
         plan, (_metric("orders"), _metric("visits")), path="frame/contrast"
     )
     assert procedures["orders"].alpha == _conservative_divide(0.05, 2)
+
+
+class _Rejected(Exception):
+    """Carries the reason of a schedule rejection raised by the test callbacks."""
+
+
+def _reject(*, message, reason, **context):
+    raise _Rejected(reason)
+
+
+def _schedule_frame(labels_by_unit):
+    rows = [
+        {"unit": unit, "cycle": cycle, "period": period, "step": 0, "arm": label}
+        for unit, cycles in labels_by_unit.items()
+        for cycle, labels in cycles.items()
+        for period, label in enumerate(labels)
+    ]
+    return nw.from_native(pl.DataFrame(rows))
+
+
+_SCHEDULE_KEYS = ("unit", "cycle", "period", "step")
+
+
+def test_multi_arm_schedule_meets_each_arm_quota():
+    frame = _schedule_frame(
+        {
+            "u1": {0: ("A", "B", "C"), 1: ("C", "A", "B")},
+            "u2": {0: ("B", "C", "A"), 1: ("A", "C", "B")},
+        }
+    )
+    schedule = _validate_switchback_schedule(
+        frame,
+        keys=_SCHEDULE_KEYS,
+        group="arm",
+        control="A",
+        treatments=("B", "C"),
+        cycles=[0, 1],
+        step_domain=range(1),
+        periods_per_cycle=3,
+        treated_periods={"B": 1, "C": 1},
+        reject_missingness=_reject,
+        reject_schedule=_reject,
+    )
+    for arm in ("B", "C"):
+        assert (schedule.treated_by_arm[arm].sum(axis=2) == 1).all()
+    assert schedule.treated_by_arm["B"][0, 0].tolist() == [False, True, False]
+    assert schedule.treated_by_arm["C"][0, 0].tolist() == [False, False, True]
+
+
+def test_multi_arm_schedule_refuses_a_broken_per_arm_quota():
+    frame = _schedule_frame(
+        {
+            "u1": {0: ("A", "B", "C"), 1: ("B", "B", "C")},
+            "u2": {0: ("B", "C", "A"), 1: ("A", "C", "B")},
+        }
+    )
+    with pytest.raises(_Rejected, match="invalid_period_assignment"):
+        _validate_switchback_schedule(
+            frame,
+            keys=_SCHEDULE_KEYS,
+            group="arm",
+            control="A",
+            treatments=("B", "C"),
+            cycles=[0, 1],
+            step_domain=range(1),
+            periods_per_cycle=3,
+            treated_periods={"B": 1, "C": 1},
+            reject_missingness=_reject,
+            reject_schedule=_reject,
+        )
+
+
+def test_multi_arm_quota_mapping_must_name_every_treatment_arm():
+    frame = _schedule_frame({"u1": {0: ("A", "B", "C")}, "u2": {0: ("B", "C", "A")}})
+    with pytest.raises(ValueError):
+        _validate_switchback_schedule(
+            frame,
+            keys=_SCHEDULE_KEYS,
+            group="arm",
+            control="A",
+            treatments=("B", "C"),
+            cycles=[0],
+            step_domain=range(1),
+            periods_per_cycle=3,
+            treated_periods={"B": 1},
+            reject_missingness=_reject,
+            reject_schedule=_reject,
+        )
+
+
+def test_multi_arm_schedule_refuses_a_single_integer_quota():
+    frame = _schedule_frame({"u1": {0: ("A", "B", "C")}, "u2": {0: ("B", "C", "A")}})
+    with pytest.raises(ValueError):
+        _validate_switchback_schedule(
+            frame,
+            keys=_SCHEDULE_KEYS,
+            group="arm",
+            control="A",
+            treatments=("B", "C"),
+            cycles=[0],
+            step_domain=range(1),
+            periods_per_cycle=3,
+            treated_periods=1,
+            reject_missingness=_reject,
+            reject_schedule=_reject,
+        )

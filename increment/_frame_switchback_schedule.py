@@ -105,7 +105,7 @@ def draw_switchback_schedule(
         treated = draw_treated(assignment, roster, cycles, seed, attempt)
         try:
             admit_switchback_assignment(
-                SwitchbackSchedule(units=roster, treated=treated),
+                SwitchbackSchedule(units=roster, treated_by_arm={treatment: treated}),
                 assignment,
                 range(cycles),
                 control,
