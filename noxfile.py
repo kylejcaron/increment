@@ -595,6 +595,7 @@ EXAMPLE_NOTEBOOKS = (
     "power",
     "hte",
     "encouragement",
+    "replication_synthesis",
 )
 
 
