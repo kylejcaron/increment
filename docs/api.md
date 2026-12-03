@@ -316,12 +316,13 @@ values.
   dataframe and warehouse routes. `ContrastResults.to_frame()` adds `lift`, `lift_lb`,
   `lift_ub`, `mean_control` and `relative_unavailable_reason` and keeps `estimate`, `lb` and
   `ub`. Switchback readouts put percent lift in `lift`, `lower` and `higher`, and the additive
-  effect in `abs_diff`, `abs_lb` and `abs_ub`. Ratio, CUPED, contrast-reference, relative-margin
-  and several-arm rows have no percent lift yet; they carry
-  `estimation.contrast.percent_lift_unavailable`. Saved results read as `not_recorded` until
+  effect in `abs_diff`, `abs_lb` and `abs_ub`. Ratio and CUPED-adjusted rows, and dataframe rows
+  with a declared variance envelope, carry `estimation.contrast.percent_lift_unavailable`. A
+  warehouse declared variance envelope and a relative margin are refused. Saved results read as
+  `not_recorded` until
   they are run again. `source_snapshot_id` is unchanged; result payload digests change for new
-  runs. The switchback planner gains `mde_relative` and `relative_bounds_probability` from a
-  baseline's `mean_control` and `sd_control`, and a pilot's `planning_baseline` fills both.
+  runs. The switchback planner gains `mde_relative` and `relative_bounds_probability` for a
+  baseline that records `mean_control` and `sd_control`, such as a replicate-level `SwitchbackBaseline`.
 
 - Warehouse definitions and published unit-day artifacts now warn when a
   scalar CUPED covariate with `missing="impute"` or `missing="zero"` has

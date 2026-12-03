@@ -8651,7 +8651,7 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 
 **Reason:** the percent is withheld for a CUPED-adjusted metric; the additive effect is unchanged
 
-**Stage:** declaration
+**Stage:** request
 
 **Tracked issue:** `2v8r`
 
@@ -8665,7 +8665,7 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 
 **Reason:** the warehouse route refuses a declared variance envelope before any estimate
 
-**Stage:** request
+**Stage:** declaration
 
 **Tracked issue:** `2v8r`
 

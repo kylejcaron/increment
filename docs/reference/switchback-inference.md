@@ -185,33 +185,33 @@ sums of squares and cross-products:
 - the set is the θ with (Δ̂ − θμ̂_C)² ≤ q²(var_a − 2θ·cov + θ²·var_c).
 
 The set is bounded exactly when μ̂_C² > q²·var_c. The displayed interval is the central
-inversion. A one-sided test therefore shows both percent bounds at coverage 1 − 2α, and
-its geometry says `one_sided`; it is never read as unbounded for that reason.
+inversion, so a one-sided test also shows both percent bounds, at coverage 1 − 2α.
 
 The reason is the first condition that applies, in this order:
 
 | # | Condition | `relative_unavailable_reason` | Point |
 |---|---|---|---|
-| 1 | Ratio, forecast-adjusted, variance-envelope or several treatment arms | `unsupported_construction` | none |
+| 1 | Ratio, forecast-adjusted or variance-envelope (dataframe route) | `unsupported_construction` | none |
 | 2 | Additive row has no point | the additive reason | none |
 | 3 | No control level recorded | `control_level_unrecorded` | none |
 | 4 | μ̂_C = 0 | `zero_denominator` | none |
 | 5 | μ̂_C < 0 on a signed metric | `nonpositive_arm_mean` | none |
-| 6 | Additive row has a point but no test | the additive reason | Δ̂/μ̂_C |
-| 7 | Var(μ̂_C) = 0 while Var(Δ̂) > 0 | `zero_variance` | Δ̂/μ̂_C |
-| 8 | Every D_i = θ̂C_i, so the covariance is not representable | `zero_relative_variance`, `joint_covariance_indefinite` or `joint_covariance_unrepresentable` | Δ̂/μ̂_C |
-| 9 | μ̂_C² ≤ q²·var_c: the central set is disconnected or all real numbers | none: the set is kept, and the percent bounds are null | Δ̂/μ̂_C, without bounds |
-| 10 | The ratio or a bound overflows binary64, or the set is `unavailable` or `empty` | `relative_unrepresentable` | none |
+| 6 | Δ̂/μ̂_C overflows binary64 | `relative_unrepresentable` | none |
+| 7 | Additive row has a point but no test | the additive reason | Δ̂/μ̂_C |
+| 8 | Var(μ̂_C) = 0 while Var(Δ̂) > 0 | `zero_variance` | Δ̂/μ̂_C |
+| 9 | Every D_i = θ̂C_i, so the covariance is not representable | `zero_relative_variance`, `joint_covariance_indefinite` or `joint_covariance_unrepresentable` | Δ̂/μ̂_C |
+| 10 | The set is `unavailable` or `empty`, or its estimate is null | `relative_unrepresentable` | none |
+| 11 | μ̂_C² ≤ q²·var_c: the central set is disconnected or all real numbers | none: the set is kept, and the percent bounds are null | Δ̂/μ̂_C, without bounds |
 | — | Saved before this change | `not_recorded`, set on read and never written back | none |
 
-Row 7 withholds bounds because a zero estimated spread from few replicates is not a known
-zero: the set would treat the control level as known. Row 9 keeps the set without a reason,
-as parallel rows do. The additive row is never changed by any of these conditions.
+Row 8 withholds bounds because a zero estimated spread from few replicates is not a known
+zero: the set would treat the control level as known. Row 11 keeps the set with no reason.
+The additive row is never changed by any of these conditions.
 
-Calibration is in `calibration/protocols/switchback_percent_lift_table.md`. At an 80%
-order probability, the nominal 95% percent interval covered the true value about
-90–94% of the time when the effect adds a fixed amount. With conversions near 5%, bounds
-rarely appear with fewer than 10 replicates.
+Calibration is in `calibration/protocols/switchback_percent_lift_table.md`. With an 80% order
+probability and a fixed additive effect, the nominal 95% percent interval covered the true
+value in 89–94% of runs. With conversions near 5%, bounds appeared in under 1% to about 10% of
+runs with 4 replicates, and in about 1% to 42% with 6.
 
 ### Market and geo units
 
@@ -641,18 +641,21 @@ with default fixed-query power and `mc_error=mc_error_per_n`.
 ### Relative minimum detectable effect
 
 A replicate baseline with `mean_control` (μ_C) and `sd_control` (σ_C) gives two relative
-figures on `SwitchbackPowerResult`. A pilot fills both through `planning_baseline`; a
-baseline built by hand may omit them, and both then stay unset.
+figures on `SwitchbackPowerResult`. A replicate-level pilot fills both. A window baseline has no
+`mean_control`, and a baseline built by hand may omit them; both figures then stay unset.
 
 - `mde_relative = mde_abs / mean_control`: the minimum detectable effect as a fraction of
   the control level. It is null with `mde_relative_unavailable_reason` when the inputs are
-  missing; the reason is `not_requested` or the additive reason.
+  missing; the reason is `not_requested`, the additive reason, or `unrepresentable` when the
+  ratio overflows binary64.
 - `relative_bounds_probability`: the chance the percent-lift interval has bounds, computed
   as `admission × F̄_nct(q; n−1, λ)` with λ = √n·μ_C/σ_C. It is null with
-  `relative_bounds_probability_unavailable_reason` when the additive variance at the
-  requested effect is zero (`degenerate_zero_variance`) or the procedure's metric differs
-  from the baseline's (`metadata_mismatch`). It is 0.0 when σ_C is 0, because bounds are
-  withheld at zero spread.
+  `relative_bounds_probability_unavailable_reason` when the request is `not_requested`, the
+  sample size or admission is missing, the additive variance at the requested effect is zero
+  (`degenerate_zero_variance`), or the procedure's metric differs from the baseline's
+  (`metadata_mismatch`). It can also be null with `numerical_resolution` or `unrepresentable`
+  when the probability cannot be resolved or stored. It is 0.0 when σ_C is 0, because bounds
+  are withheld at zero spread.
 
 The two fields follow the runtime rules for bounds: a positive control level, and a
 withheld interval when the control spread is zero.

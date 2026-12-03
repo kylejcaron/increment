@@ -487,6 +487,8 @@ def test_percent_lift_record_matches_measured_behaviour(tmp_path, key, route):
     verdict = interaction.warehouse if route == "warehouse" else interaction.frame
     assert verdict is not None
     outcome = _run_case(tmp_path, key, route)
+    stage = "declaration" if isinstance(outcome, CodedError) else "request"
+    assert verdict.stage == stage
     if verdict.status == "supported":
         assert outcome.relative_unavailable_reason is None
         assert outcome.lift.lb is not None

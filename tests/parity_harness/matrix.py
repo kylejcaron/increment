@@ -569,7 +569,7 @@ SWITCHBACK_PERCENT_LIFT: Mapping[str, SwitchbackInteraction] = {
         _percent_lift_unfinished(
             _PERCENT_LIFT_UNAVAILABLE,
             f"the percent is withheld for a CUPED-adjusted metric; {_PERCENT_LIFT_ADDITIVE}",
-            "declaration",
+            "request",
         ),
         frame=_percent_lift_unfinished(
             _PERCENT_LIFT_UNAVAILABLE,
@@ -582,7 +582,7 @@ SWITCHBACK_PERCENT_LIFT: Mapping[str, SwitchbackInteraction] = {
         _percent_lift_unfinished(
             "source.switchback.contrast_reference",
             "the warehouse route refuses a declared variance envelope before any estimate",
-            "request",
+            "declaration",
         ),
         frame=_percent_lift_unfinished(
             _PERCENT_LIFT_UNAVAILABLE,

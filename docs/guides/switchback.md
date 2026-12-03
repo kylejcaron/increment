@@ -249,8 +249,10 @@ Each contrast row also reports `lift`, the effect as a fraction of the control l
 interval and its decision do not change.
 
 Percent lift is reported for unadjusted means and conversions, on both the dataframe and
-warehouse routes. It is not yet reported for ratio metrics, CUPED-adjusted rows, contrast
-references or relative margins, nor for several treatment arms. On those rows `lift` is
+warehouse routes. Ratio metrics and CUPED-adjusted rows report no percent lift yet. On the
+dataframe route a declared variance envelope gives a row with no percent lift; the warehouse
+route refuses a declared variance envelope when the design loads. A margin stated as a percent
+of control is refused when the design is declared. On a row without percent lift `lift` is
 empty and `relative_unavailable_reason` names the cause.
 
 When `lift` is empty or has no bounds, read `relative_unavailable_reason`:
@@ -271,12 +273,11 @@ cannot be told apart from zero, so the data cannot rule out a control level smal
 to make the percent unbounded. The point is still the best estimate. The missing bounds
 are not zero.
 
-The calibration table, `calibration/protocols/switchback_percent_lift_table.md`, shows
-where this happens. With few stores and a noisy control level, a row often has a point
-without bounds. At an 80% order probability, the nominal 95% interval covered the true
-percent lift about 90–94% of the time when the effect adds a fixed amount. With
-conversions near 5%, bounds rarely appear with fewer than 10 replicates (stores or
-blocks).
+The calibration table, `calibration/protocols/switchback_percent_lift_table.md`, shows how
+often this happens. With few stores and a noisy control level, a row often has a point without
+bounds. With an 80% order probability and a fixed additive effect, the nominal 95% percent
+interval covered the true value in 89–94% of runs. With conversions near 5%, bounds appeared in
+under 1% to about 10% of runs with 4 replicates (stores or blocks), and in about 1% to 42% with 6.
 
 ### Check the schedule before launch
 
@@ -557,11 +558,12 @@ completed pilot, with the same 80% upper bound. A per-window design pools each a
 separately by degrees of freedom: `sd_treated` from the treated arm's windows and `sd_control`
 from the control arm's windows.
 
-A pilot also records the control level and its spread, so `planning_baseline` fills
-`mean_control` and `sd_control`. The planner then returns `mde_relative`, the minimum
-detectable effect as a fraction of the control level, and `relative_bounds_probability`,
-the chance that the percent-lift interval will have bounds. Both stay empty when the
-pilot's control level is not positive.
+A replicate-level baseline, such as `SwitchbackBaseline` built from stores or blocks, records the
+control level and its spread, so `mean_control` and `sd_control` are filled. The planner then
+returns `mde_relative`, the minimum detectable effect as a fraction of the control level, and
+`relative_bounds_probability`, the chance that the percent-lift interval will have bounds. Both
+stay empty when the pilot's control level is not positive. The window baseline in the example
+below has no `mean_control`, so the planner returns neither figure for it.
 
 ```python
 from increment.workflows import planning_baseline
