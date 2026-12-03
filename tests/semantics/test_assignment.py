@@ -416,3 +416,25 @@ def test_control_cannot_also_carry_a_per_arm_count():
         _fixed_count(6, {"A": 1, "B": 2}).exposure_by_arm("A")
     assert caught.value.code == "source.frame.switchback.assignment"
     assert caught.value.context["reason"] == "control_in_per_arm_counts"
+
+
+def test_envelope_from_dict_derives_the_allocation_it_omits():
+    assignment = _fixed_count(3, {"B": 1, "C": 1})
+    identification = Randomized(control_group="A").model_dump()
+    identification.pop("allocation", None)
+    from_dict = SwitchbackStudyEnvelope.model_validate(
+        {
+            "kind": "switchback",
+            "identification": identification,
+            "assignment": assignment.model_dump(),
+        }
+    )
+    assert from_dict.identification.allocation == {"A": 1 / 3, "B": 1 / 3, "C": 1 / 3}
+
+
+def test_single_treated_count_refuses_on_per_arm_counts():
+    sequence = _fixed_count(6, {"B": 2, "C": 2}).sequence
+    assert isinstance(sequence, FixedCountOrder)
+    with pytest.raises(InvalidRequestError) as caught:
+        _ = sequence.single_count
+    assert caught.value.context["reason"] == "per_arm_counts"

@@ -373,20 +373,29 @@ def _nearest_admitted(
     treatment_counts: tuple[int, ...],
     periods_per_cycle: int,
     grain: str,
+    alternative: str,
+    level: float,
     units: int,
     cycles: int,
 ) -> MultiArmDesign | None:
-    """The row of the same schedule and grain with the smallest larger shortfall, or None."""
-    same_schedule = [
+    """The admitted cell nearest the requested design, or None when no row can admit one.
+
+    Candidates share the schedule, grain, alternative and compiled level, and their own
+    minimum cell must be admitted; the nearest is the smallest shortfall from that cell.
+    """
+    candidates = [
         row
         for row in table
         if (row.control_count, row.treatment_counts, row.periods_per_cycle, row.grain)
         == (control_count, treatment_counts, periods_per_cycle, grain)
+        and row.alternative == alternative
+        and _within_ulp(level, row.alpha)
+        and row.admits(row.min_units, row.min_cycles)
     ]
-    if not same_schedule:
+    if not candidates:
         return None
     return min(
-        same_schedule,
+        candidates,
         key=lambda row: max(row.min_units - units, row.min_cycles - cycles, 0),
     )
 
@@ -453,6 +462,8 @@ def admit_multi_arm_design(
                     treatment_counts=treatment_counts,
                     periods_per_cycle=periods,
                     grain=grain,
+                    alternative=alternative,
+                    level=level,
                     units=units,
                     cycles=cycles,
                 ),
@@ -625,22 +636,6 @@ def validate_switchback_metric_admission(
             metrics=unsupported,
             reason="unsupported_metric_type",
         )
-    if treatment_arms > 1:
-        for metric in metrics:
-            forecast = forecast_column_for(
-                metric.name,
-                metric.type,
-                getattr(metric, "decision_method", None),
-                refuse_switchback_metric,
-            )
-            if metric.type == "ratio" or forecast is not None:
-                refuse_multi_arm_design(
-                    message=(
-                        f"metric {metric.name!r} is a ratio or forecast-adjusted metric; "
-                        "a multi-arm switchback cannot evaluate it"
-                    ),
-                    metric=metric.name,
-                )
     if schedule is not None:
         schedule.validate_metrics(metrics)
 
@@ -756,6 +751,17 @@ def validate_switchback_metric_admission(
             field="pre_assignment_forecasts",
             reason="unused_forecasts",
         )
+    if treatment_arms > 1:
+        for metric in metrics:
+            if metric.type == "ratio" or metric.name in forecasts:
+                refuse_multi_arm_design(
+                    message=(
+                        f"metric {metric.name!r} is a ratio or forecast-adjusted metric; "
+                        "a multi-arm switchback cannot evaluate it"
+                    ),
+                    metric=metric.name,
+                    nearest_admitted=None,
+                )
     if any(getattr(metric, "window_days", None) is not None for metric in metrics):
         refuse_switchback_metric(
             message="switchback metrics do not support window_days",

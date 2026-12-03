@@ -131,7 +131,7 @@ class FixedCountOrder(_AssignmentModel):
         if isinstance(self.treated_periods, dict):
             refuse(
                 SWITCHBACK_ASSIGNMENT,
-                message="Per-arm treated counts have no single count; use the per-arm exposure.",
+                message="Per-arm treated counts name one count per arm, so a single treated count is undefined.",
                 reason="per_arm_counts",
                 treated_periods=self.treated_periods,
             )
@@ -328,8 +328,8 @@ class SwitchbackAssignment(_AssignmentModel):
                 refuse(
                     SWITCHBACK_ASSIGNMENT,
                     message=(
-                        "per-arm treated counts have one exposure per arm, so a single "
-                        "exposure is undefined"
+                        "per-arm treated counts give one exposure per arm, so a single "
+                        "two-arm exposure is undefined"
                     ),
                     treated_periods=self.sequence.treated_periods,
                     reason="per_arm_counts",

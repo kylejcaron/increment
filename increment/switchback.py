@@ -43,6 +43,7 @@ from increment._study import (
     allocation_defect,
     derive_window_allocation,
     refuse_allocation_defect,
+    with_derived_allocation,
 )
 from increment._switchback_metric_admission import (
     refuse_multi_arm_design,
@@ -929,13 +930,14 @@ def _unit_order(units: Sequence[object], reject_units: Callable[..., NoReturn]) 
 def _switchback_groups(
     identification: Randomized, assignment: SwitchbackAssignment
 ) -> tuple[str, tuple[str, ...]]:
+    identification = with_derived_allocation(identification, assignment)
     allocation = identification.allocation
     control = str(identification.control_group)
     if allocation is None or control not in allocation:
         _reject_identification(
             message=(
-                "switchback identification allocation must contain exactly "
-                "its control and one treatment weight"
+                "switchback identification must declare an allocation that "
+                "includes its control group"
             ),
             allocation=allocation,
             control_group=control,
@@ -1020,7 +1022,7 @@ def _validated_unit_cycle_references(
     if copied and treatment_arms > 1:
         refuse_multi_arm_design(
             message="unit-cycle references cannot be evaluated on a multi-arm switchback",
-            metrics=tuple(sorted(copied)),
+            metric=tuple(sorted(copied)),
             nearest_admitted=None,
         )
     declared_metrics = {spec.name: spec for spec in specs}

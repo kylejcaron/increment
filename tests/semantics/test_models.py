@@ -1795,6 +1795,31 @@ def _experiment(**overrides: Any) -> Experiment:
     return Experiment(**kwargs)
 
 
+def test_per_arm_switchback_experiment_derives_the_allocation_it_omits():
+    design = {
+        "mechanism": "switchback",
+        "assignment": {
+            "periods_per_cycle": 6,
+            "sequence": {
+                "scheme": "fixed_count",
+                "treated_periods": {"B": 2, "C": 2},
+                "independence_unit": "unit_cycle",
+            },
+            "window": {"washout_steps": 1, "observation_steps": 4, "carryover_order": 1},
+        },
+        "cycles": 2,
+        "roster": "analytics.roster",
+        "schedule": "analytics.assignments",
+        "observations": "analytics.absent_outcomes",
+    }
+    omitted = _experiment(control_group="A", design=design)
+    written = _experiment(
+        control_group="A", design=design, allocation={"A": 1 / 3, "B": 1 / 3, "C": 1 / 3}
+    )
+    assert omitted.allocation == written.allocation
+    assert omitted.model_dump(mode="json") == written.model_dump(mode="json")
+
+
 def test_day_boundary_defaults_utc_zero_offset():
     exp = _experiment()
     assert exp.day_boundary == "UTC"

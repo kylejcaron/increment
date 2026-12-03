@@ -246,21 +246,13 @@ class SwitchbackStudyEnvelope(CodedModel, BaseModel):
         default=None, exclude_if=lambda value: value is None
     )
 
-    @model_validator(mode="before")
-    @classmethod
-    def _derive_allocation(cls, data: object) -> object:
-        """Fill an omitted per-arm allocation before the allocation checks run."""
-        if not isinstance(data, dict):
-            return data
-        identification, assignment = data.get("identification"), data.get("assignment")
-        if not isinstance(identification, Randomized) or not isinstance(
-            assignment, SwitchbackAssignment
-        ):
-            return data
-        return {**data, "identification": with_derived_allocation(identification, assignment)}
-
     @model_validator(mode="after")
     def _exactly_one_treatment_arm(self) -> SwitchbackStudyEnvelope:
+        object.__setattr__(
+            self,
+            "identification",
+            with_derived_allocation(self.identification, self.assignment),
+        )
         allocation = self.identification.allocation
         if allocation is None:
             _raise("facade.study.switchback_study.identification_allocation_exactly")

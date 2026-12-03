@@ -16,7 +16,12 @@ from increment._frame_switchback_observations import (
 )
 from increment._frame_validation import SwitchbackSchedule
 from increment._literals import Backend, default_frame_backend
-from increment._switchback_draw import MAX_ATTEMPTS, PROCEDURE, draw_treated
+from increment._switchback_draw import (
+    MAX_ATTEMPTS,
+    PROCEDURE,
+    draw_treated,
+    refuse_per_arm_schedule_draw,
+)
 from increment._switchback_refusals import SWITCHBACK_OBSERVATION_DESIGN, SWITCHBACK_SCHEDULE
 from increment.errors import InvalidRequestError, refuse
 from increment.semantics.assignment import switchback_calendar_bounds
@@ -84,6 +89,7 @@ def draw_switchback_schedule(
     be an integer from 0 to 2**63 - 1. ``draw_attempts`` on the result counts the attempts
     used, including the one that passed.
     """
+    refuse_per_arm_schedule_draw(assignment)
     control, treatments = _switchback_groups(identification, assignment)
     treatment = _single_treatment(identification, control, treatments)
     seed = _check_seed(seed)

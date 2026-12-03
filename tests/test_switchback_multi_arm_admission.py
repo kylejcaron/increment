@@ -339,3 +339,106 @@ def test_references_on_multi_arm_design_refuse():
             2,
         )
     assert caught.value.code == _IDENTIFICATION
+
+
+def test_nearest_admitted_matches_alternative_and_level():
+    other_alternative = _row(
+        control_count=2,
+        treatment_counts=(2, 2),
+        grain="unit_cycle",
+        alternative="greater",
+        alpha=0.025,
+        min_units=2,
+        min_cycles=14,
+        unbounded=True,
+    )
+    other_level = _row(
+        control_count=2,
+        treatment_counts=(2, 2),
+        grain="unit_cycle",
+        alternative="two-sided",
+        alpha=0.05,
+        min_units=2,
+        min_cycles=14,
+        unbounded=True,
+    )
+    matching = _row(
+        control_count=2,
+        treatment_counts=(2, 2),
+        grain="unit_cycle",
+        alternative="two-sided",
+        alpha=0.025,
+        min_units=4,
+        min_cycles=14,
+        unbounded=True,
+    )
+    with pytest.raises(CodedError) as caught:
+        admit_multi_arm_design(
+            _k6_assignment(),
+            control="A",
+            units=2,
+            cycles=14,
+            metric_tests={"orders": ("two-sided", 0.025, "primary")},
+            table=(other_alternative, other_level, matching),
+        )
+    assert caught.value.context["nearest_admitted"] == matching
+
+
+def test_nearest_admitted_is_none_when_no_cell_admits_a_design():
+    from increment._switchback_metric_admission import MAX_UNITS
+
+    unadmittable = _row(
+        control_count=2,
+        treatment_counts=(2, 2),
+        grain="shared_block",
+        alternative="two-sided",
+        alpha=0.025,
+        min_units=MAX_UNITS + 1,
+        min_cycles=14,
+        unbounded=False,
+    )
+    with pytest.raises(CodedError) as caught:
+        admit_multi_arm_design(
+            _assignment({"B": 2, "C": 2}, periods=6, grain="shared_block"),
+            control="A",
+            units=2,
+            cycles=14,
+            metric_tests={"orders": ("two-sided", 0.025, "primary")},
+            table=(unadmittable,),
+        )
+    assert (caught.value.code, caught.value.context["reason"]) == (_IDENTIFICATION, _REASON)
+    assert caught.value.context["nearest_admitted"] is None
+
+
+def test_warehouse_cuped_plan_entry_refuses_on_multi_arm_design():
+    from types import SimpleNamespace
+
+    from pydantic import BaseModel
+
+    class _Covariate(BaseModel):
+        name: str = "pre_orders"
+        kind: str = "continuous"
+        missing: str = "refuse"
+
+    method = SimpleNamespace(
+        name="cuped",
+        variance_reduction="cuped",
+        conversion_inference="auto",
+        procedure=None,
+        covariates=(_Covariate(),),
+    )
+    plan = SimpleNamespace(
+        primaries=(SimpleNamespace(metric="orders", decision_method=method),),
+        secondaries=None,
+        guardrails=(),
+    )
+    with pytest.raises(CodedError) as caught:
+        validate_switchback_metric_admission(
+            [MetricSpec(name="orders", type="mean")],
+            plan,
+            assignment=_k6_assignment(),
+            warehouse_forecasts=True,
+            treatment_arms=2,
+        )
+    assert (caught.value.code, caught.value.context["reason"]) == (_IDENTIFICATION, _REASON)
+    assert caught.value.context["metric"] == "orders"

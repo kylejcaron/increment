@@ -405,3 +405,18 @@ def test_mapping_keys_must_equal_non_control_arms():
         )
     assert caught.value.code == "source.frame.switchback.identification"
     assert caught.value.context["reason"] == "invalid_allocation"
+
+
+def test_per_arm_schedule_draw_refuses_without_a_schedule_draw():
+    from increment._frame_switchback_schedule import draw_switchback_schedule
+
+    with pytest.raises(InvalidRequestError) as caught:
+        draw_switchback_schedule(
+            _arm_assignment(6, {"B": 2, "C": 2}),
+            Randomized(control_group="A", allocation={"A": 1 / 3, "B": 1 / 3, "C": 1 / 3}),
+            units=("u1", "u2"),
+            cycles=1,
+            seed=1,
+        )
+    assert caught.value.code == "source.frame.switchback.assignment"
+    assert caught.value.context["reason"] == "no_schedule_draw"
