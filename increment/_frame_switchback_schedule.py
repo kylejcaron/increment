@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from numbers import Integral
 from typing import TYPE_CHECKING, Any
 
 import narwhals as nw
@@ -26,10 +27,17 @@ if TYPE_CHECKING:
     from increment.semantics.design import Randomized
 
 
+_MAX_SEED = 2**63
+
+
 def _check_seed(seed: object) -> int:
-    if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
-        refuse(SWITCHBACK_OBSERVATION_DESIGN, field="seed", reason="supply a non-negative integer")
-    return seed
+    if isinstance(seed, bool) or not isinstance(seed, Integral) or not 0 <= int(seed) < _MAX_SEED:
+        refuse(
+            SWITCHBACK_OBSERVATION_DESIGN,
+            field="seed",
+            reason="supply an integer from 0 to 2**63 - 1",
+        )
+    return int(seed)
 
 
 def _check_columns(names: Sequence[str], *, calendar: bool) -> None:

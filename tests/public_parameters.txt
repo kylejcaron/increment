@@ -136,7 +136,7 @@ row: Single relation row.
 provider: Source supplying typed statistical evidence.
 rows: Collection of rows.
 schema: Field schema describing serialized data.
-seed: Random seed for deterministic resampling.
+seed: Random seed for deterministic resampling or schedule draws.
 sensitivity_methods: Alternative analysis methods used for sensitivity checks.
 site_volume_coverage: Coverage declaration for site-volume evidence.
 skip_file_prefixes: File prefixes ignored when locating warning sources.

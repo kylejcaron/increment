@@ -327,6 +327,7 @@ def test_draw_and_planner_realize_the_same_law():
     [
         ({"seed": True}, "seed"),
         ({"seed": -1}, "seed"),
+        ({"seed": 2**63}, "seed"),
         ({"group": "period_start", "calendar": True}, "columns"),
         ({"group": "draw_seed"}, "columns"),
     ],
