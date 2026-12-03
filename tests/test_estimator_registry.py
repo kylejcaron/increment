@@ -185,6 +185,23 @@ def test_observational_estimator_declaring_raw_rows_is_refused_at_registration()
     assert "observational.raw_rows" not in ESTIMATORS
 
 
+def test_observational_estimator_with_unrepresentable_estimand_is_refused_at_registration():
+    att = EstimatorRef(
+        estimator_id="observational.att_probe",
+        module="module",
+        attribute="estimate",
+        contract="panel",
+        estimand="att",
+        selector="att_probe",
+        needs=((MomentsSpec("total"), UnitRowsSpec(covariates="design")),),
+    )
+    with pytest.raises(CodedError) as exc:
+        register(att)
+    assert exc.value.code == "estimation.estimator.ref.estimand_unsupported"
+    assert exc.value.context["estimand"] == "att"
+    assert "observational.att_probe" not in ESTIMATORS
+
+
 def test_unsupported_estimator_need_refuses_with_a_stable_code():
     ref = EstimatorRef(
         estimator_id="randomized.unsupported_need",

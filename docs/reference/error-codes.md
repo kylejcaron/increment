@@ -10806,6 +10806,22 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Registering modules:** `increment.declarations`
 
+<span id="estimation.estimator.ref.estimand_unsupported"></span>
+
+### `estimation.estimator.ref.estimand_unsupported`
+
+**Cause and message:**
+
+<p>Observational estimator {estimator_id!r} declares estimand {estimand!r}; observational estimators report &#x27;ate&#x27;, &#x27;plr_slope&#x27; or &#x27;overlap_subpopulation_ate&#x27;.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `estimand`, `estimator_id`
+
+**Registering modules:** `increment.declarations`
+
 <span id="estimation.estimator.ref.invalid_id"></span>
 
 ### `estimation.estimator.ref.invalid_id`

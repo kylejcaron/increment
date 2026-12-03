@@ -580,7 +580,6 @@ def test_single_refused_metric_returns_unavailable_row():
 
 
 def test_custom_plr_alias_returns_only_slope_cells_matching_builtin_dml():
-    from increment.estimation._adjust.dml import dml_estimate
     from increment.estimation.engine import Method
     from tests.estimation.registry_helpers import registered_estimand_alias
 
@@ -589,7 +588,7 @@ def test_custom_plr_alias_returns_only_slope_cells_matching_builtin_dml():
         metrics=(MetricSpec(name="rev", type="mean"),),
     )
     builtin = view_readout(*analysis, decision_method=Method(name="dml"))
-    with registered_estimand_alias("plr_alias", "plr_slope", dml_estimate):
+    with registered_estimand_alias("plr_alias", "plr_slope", "observational.dml"):
         alias = view_readout(*analysis, decision_method=Method(name="plr_alias"))
     assert {cell.estimand for cell in alias.metadata.scope.cells} == {"plr_slope"}
     assert all(row.failure_code is None for row in alias)
@@ -600,7 +599,6 @@ def test_custom_plr_alias_returns_only_slope_cells_matching_builtin_dml():
 
 
 def test_custom_plr_alias_frame_carries_no_phantom_ate_row():
-    from increment.estimation._adjust.dml import dml_estimate
     from increment.estimation.engine import Method
     from tests.estimation.registry_helpers import registered_estimand_alias
 
@@ -608,7 +606,7 @@ def test_custom_plr_alias_frame_carries_no_phantom_ate_row():
         _observational_frame(drop_second_metric_in=None),
         metrics=(MetricSpec(name="rev", type="mean"),),
     )
-    with registered_estimand_alias("plr_alias", "plr_slope", dml_estimate):
+    with registered_estimand_alias("plr_alias", "plr_slope", "observational.dml"):
         alias = view_readout(*analysis, decision_method=Method(name="plr_alias"))
     frame = nw.from_native(alias.to_frame(), eager_only=True)
     assert frame["failure_code"].null_count() == frame.shape[0]
@@ -616,7 +614,6 @@ def test_custom_plr_alias_frame_carries_no_phantom_ate_row():
 
 
 def test_custom_plr_alias_refusal_on_ratio_keeps_its_declared_cell():
-    from increment.estimation._adjust.dml import dml_estimate
     from increment.estimation.engine import Method
     from tests.estimation.registry_helpers import registered_estimand_alias
 
@@ -629,7 +626,7 @@ def test_custom_plr_alias_refusal_on_ratio_keeps_its_declared_cell():
             MetricSpec(name="rpu", type="ratio", numerator="rev", denominator="den"),
         ),
     )
-    with registered_estimand_alias("plr_alias", "plr_slope", dml_estimate):
+    with registered_estimand_alias("plr_alias", "plr_slope", "observational.dml"):
         with pytest.warns(IncrementWarning, match="skipping metric 'rpu'"):
             alias = view_readout(*analysis, decision_method=Method(name="plr_alias"))
     rows = list(alias)
@@ -655,13 +652,12 @@ def _identity_frame(*, covariate_changed):
 
 
 def test_registered_iptw_alias_identity_tracks_the_covariates_it_consumes():
-    from increment.estimation._adjust.iptw import iptw_estimate
     from increment.estimation.engine import Method
     from tests.estimation.registry_helpers import registered_estimand_alias
 
     design = Observational(control_group="C", adjustment=AdjustmentSet(covariates=("x",)))
     snapshot_ids = {}
-    with registered_estimand_alias("plain_iptw", "ate", iptw_estimate):
+    with registered_estimand_alias("plain_iptw", "ate", "observational.iptw"):
         for method in ("iptw", "plain_iptw"):
             for changed in (False, True):
                 analysis = from_frame(
@@ -721,10 +717,9 @@ def test_declared_primary_observational_run_blocks_on_integrity_after_persistenc
 
 
 def test_custom_plr_alias_primary_blocks_on_integrity_not_phantom_ate(tmp_path):
-    from increment.estimation._adjust.dml import dml_estimate
     from tests.estimation.registry_helpers import registered_estimand_alias
 
-    with registered_estimand_alias("plr_alias", "plr_slope", dml_estimate):
+    with registered_estimand_alias("plr_alias", "plr_slope", "observational.dml"):
         result, reopened, handle, experiment = _declared_primary_observational_run(
             tmp_path, "plr_alias"
         )

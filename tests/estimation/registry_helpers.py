@@ -13,6 +13,7 @@ from increment.declarations import (
     register_implementation,
     unregister_estimator,
 )
+from increment.estimators.registry import load
 
 
 @contextmanager
@@ -26,11 +27,10 @@ def registered_adjustment(name: str, fn: Callable[..., Any]) -> Iterator[None]:
 
 
 @contextmanager
-def registered_estimand_alias(
-    name: str, estimand: str, base: Callable[..., list[Any]]
-) -> Iterator[None]:
-    """Register *name* as a selector declared with *estimand*, relabelling *base*'s rows."""
+def registered_estimand_alias(name: str, estimand: str, base_estimator_id: str) -> Iterator[None]:
+    """Register *name* as a selector declared with *estimand*, relabelling a registered base's rows."""
     estimator_id = f"observational.{name}"
+    base = load(base_estimator_id)
 
     def estimate(inputs: Any, metric: Any, design: Any, **kwargs: Any) -> list[Any]:
         return [
