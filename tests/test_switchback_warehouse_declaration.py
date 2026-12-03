@@ -4829,7 +4829,12 @@ def test_missing_event_time_column_refuses_before_capture(tmp_path):
         con.disconnect()
 
 
-def test_warehouse_switchback_refuses_a_calendar_until_events_are_placed(tmp_path):
+@pytest.mark.parametrize(
+    "columns",
+    [_CALENDAR_COLUMNS, {**_CALENDAR_COLUMNS, "step": None}],
+    ids=("step-omitted", "step-null"),
+)
+def test_warehouse_switchback_refuses_a_calendar_until_events_are_placed(tmp_path, columns):
     ibis = pytest.importorskip("ibis")
     con = ibis.duckdb.connect()
     _create_calendar_schedule(con)
@@ -4840,15 +4845,18 @@ def test_warehouse_switchback_refuses_a_calendar_until_events_are_placed(tmp_pat
     experiment, reader = _bind(
         tmp_path,
         con,
-        _calendar_switchback(observations="main.orders", **_CALENDAR_RELATIONS),
+        _calendar_switchback(observations="main.orders", columns=columns, **_CALENDAR_RELATIONS),
     )
     try:
         from increment import run
 
         with pytest.raises(CodedError) as raised:
             run(experiment, reader)
-        assert raised.value.code == "source.frame.switchback.plan"
-        assert raised.value.context["reason"] == "calendar_from_definitions"
+        assert (raised.value.code, raised.value.context["reason"]) == (
+            "source.frame.switchback.plan",
+            "calendar_from_definitions",
+        )
+        assert raised.value.context["route"] == "from_switchback_frame"
     finally:
         reader.close()
         con.disconnect()

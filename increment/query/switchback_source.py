@@ -1313,8 +1313,12 @@ class SwitchbackWarehouseSource:
         if self._calendar_declared():
             refuse(
                 SWITCHBACK_PLAN,
-                message="warehouse switchbacks do not place events on a calendar",
+                message=(
+                    "warehouse switchbacks do not place events on a calendar. "
+                    "Pass an extract with event timestamps to from_switchback_frame."
+                ),
                 reason="calendar_from_definitions",
+                route="from_switchback_frame",
             )
         try:
             pinned = self._session.pin_sources((), extra_relations=projected)
