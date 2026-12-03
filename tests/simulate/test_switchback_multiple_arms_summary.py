@@ -11,12 +11,22 @@ from pathlib import Path
 
 import pytest
 
+from calibration.switchback_multiple_arms import (
+    CARRYOVERS,
+    CONFIDENCE,
+    LEVEL_KEYS,
+    RHOS,
+    clopper_pearson,
+    level_for,
+    passes,
+)
 from calibration.switchback_multiple_arms_summary import (
     admission,
     admission_markdown,
     anchor_pass,
     design_cells,
     error_table,
+    summarize_record,
 )
 
 PROTOCOLS = Path(__file__).resolve().parents[2] / "calibration" / "protocols"
@@ -44,26 +54,170 @@ def test_record_counts_are_integers_within_the_draw_count(summary):
             assert all(isinstance(k, int) and 0 <= k <= record["reps"] for k in triple)
 
 
+# The protocol's error table, one row per level key. Rates are k/20,000, so four decimals
+# hit exact ties; the slack covers float ties.
+ROUNDING = 5e-5 + 1e-9
+
+ERROR_ROWS = [
+    ("0.01", 0.0218, 0.0122, 0.0103, 0.0218, 0.0168, 0.0211, 0.0117, 0.0144, 155, 17),
+    ("0.01/2", 0.0117, 0.0065, 0.0051, 0.0142, 0.0103, 0.0115, 0.0065, 0.0076, 155, 17),
+    ("0.01/4", 0.0062, 0.0037, 0.0026, 0.0092, 0.0061, 0.0062, 0.0032, 0.0044, 152, 18),
+    ("0.01/6", 0.0046, 0.0026, 0.0018, 0.0076, 0.0048, 0.0042, 0.0023, 0.0034, 157, 18),
+    ("0.05", 0.0996, 0.0545, 0.0504, 0.0644, 0.0558, 0.0979, 0.0530, 0.0572, 154, 18),
+    ("0.05/2", 0.0511, 0.0281, 0.0252, 0.0388, 0.0321, 0.0509, 0.0281, 0.0294, 153, 17),
+    ("0.05/4", 0.0267, 0.0147, 0.0126, 0.0238, 0.0186, 0.0262, 0.0145, 0.0168, 157, 18),
+    ("0.05/6", 0.0187, 0.0103, 0.0086, 0.0184, 0.0139, 0.0181, 0.0103, 0.0128, 156, 16),
+    ("0.10", 0.1910, 0.1069, 0.1013, 0.1186, 0.1071, 0.1862, 0.1051, 0.1118, 152, 17),
+    ("0.10/2", 0.0996, 0.0545, 0.0504, 0.0644, 0.0558, 0.0979, 0.0530, 0.0572, 154, 18),
+    ("0.10/4", 0.0511, 0.0281, 0.0252, 0.0388, 0.0321, 0.0509, 0.0281, 0.0294, 153, 17),
+    ("0.10/6", 0.0355, 0.0191, 0.0166, 0.0278, 0.0222, 0.0349, 0.0194, 0.0206, 157, 17),
+]
+
+
 @pytest.mark.parametrize(
-    ("key", "familywise", "type_one", "partial_grid", "anchor_familywise", "grid", "anchor"),
-    [
-        ("0.01", 0.0218, 0.0122, 0.0218, 0.0211, 155, 17),
-        ("0.05", 0.0996, 0.0545, 0.0644, 0.0979, 154, 18),
-        ("0.10", 0.1910, 0.1069, 0.1186, 0.1862, 152, 17),
-    ],
+    (
+        "key",
+        "familywise",
+        "type_one",
+        "type_one_lo",
+        "partial_grid",
+        "partial_grid_lo",
+        "anchor_familywise",
+        "anchor_type_one",
+        "anchor_partial",
+        "grid",
+        "anchor",
+    ),
+    ERROR_ROWS,
 )
 def test_error_table_rows_match_the_protocol(
-    summary, key, familywise, type_one, partial_grid, anchor_familywise, grid, anchor
+    summary,
+    key,
+    familywise,
+    type_one,
+    type_one_lo,
+    partial_grid,
+    partial_grid_lo,
+    anchor_familywise,
+    anchor_type_one,
+    anchor_partial,
+    grid,
+    anchor,
 ):
     row = next(
         r for r in error_table(summary["records"], summary["design_cells"]) if r["level"] == key
     )
-    assert row["null_grid_max_familywise"] == pytest.approx(familywise, abs=5e-5)
-    assert row["null_grid_max_type_one"] == pytest.approx(type_one, abs=5e-5)
-    assert row["partial_null_grid_max"] == pytest.approx(partial_grid, abs=5e-5)
-    assert row["null_anchor_max_familywise"] == pytest.approx(anchor_familywise, abs=5e-5)
+    assert row["null_grid_max_familywise"] == pytest.approx(familywise, abs=ROUNDING)
+    assert row["null_grid_max_type_one"] == pytest.approx(type_one, abs=ROUNDING)
+    assert row["null_grid_max_type_one_ci99_lo"] == pytest.approx(type_one_lo, abs=ROUNDING)
+    assert row["partial_null_grid_max"] == pytest.approx(partial_grid, abs=ROUNDING)
+    assert row["partial_null_grid_max_ci99_lo"] == pytest.approx(partial_grid_lo, abs=ROUNDING)
+    assert row["null_anchor_max_familywise"] == pytest.approx(anchor_familywise, abs=ROUNDING)
+    assert row["null_anchor_max_type_one"] == pytest.approx(anchor_type_one, abs=ROUNDING)
+    assert row["partial_null_anchor_max"] == pytest.approx(anchor_partial, abs=ROUNDING)
     assert row["grid_cells_passing"] == grid
     assert row["anchor_cells_passing"] == anchor
+
+
+def _block(k, reps):
+    return {"k": k, "n": reps, "rate": k / reps, "ci99": list(clopper_pearson(k, reps, CONFIDENCE))}
+
+
+def _raw_record(kind, rho, carryover, *, type_one_k, partial_k, unavailable):
+    reps = 20_000
+    effects = {"B": 0.0, "C": 0.0} if kind == "null" else {"B": 2.0, "C": 0.0}
+    record = {
+        "cell": f"{kind}/K3_A1_B1_C1/U4/C14/unit_cycle/two-sided/rho{rho}/carry{carryover}",
+        "kind": kind,
+        "rho": rho,
+        "carryover": carryover,
+        "schedule": "K3_A1_B1_C1",
+        "units": 4,
+        "cycles": 14,
+        "grain": "unit_cycle",
+        "alternative": "two-sided",
+        "effects": effects,
+        "seed": 1,
+        "reps": reps,
+        "chunk": 1,
+        "unavailable": unavailable,
+        "bias_b_vs_a": 0.0,
+        "wall_seconds": 0.0,
+    }
+    for key in LEVEL_KEYS:
+        familywise = _block(0, reps)
+        if kind == "null":
+            arms = {
+                "type_one_by_comparison": {
+                    "B": _block(type_one_k, reps),
+                    "C": _block(type_one_k, reps),
+                }
+            }
+        else:
+            arms = {
+                "partial_null_by_comparison": {"C": _block(partial_k, reps)},
+                "power_by_comparison": {"B": _block(0, reps)},
+            }
+        record[key] = {"level": level_for(key), "familywise": familywise, **arms}
+    return record
+
+
+def _raw_cell(*, type_one_k=0, partial_k=0, unavailable=None):
+    """A complete raw design cell: one null and one alternative record per rho and carryover."""
+    unavailable = {"B": 0, "C": 0} if unavailable is None else unavailable
+    kwargs = {"type_one_k": type_one_k, "partial_k": partial_k, "unavailable": unavailable}
+    records = [_raw_record("null", rho, 0.0, **kwargs) for rho in RHOS]
+    records += [
+        _raw_record("alternative", rho, carryover, **kwargs)
+        for rho in RHOS
+        for carryover in CARRYOVERS
+    ]
+    return records
+
+
+def _verdicts(records):
+    cells = design_cells([summarize_record(record) for record in records])
+    assert len(cells) == 1
+    return {key: cells[0]["levels"][key][0] for key in LEVEL_KEYS}
+
+
+@pytest.mark.parametrize(("type_one_k", "partial_k"), [(0, 0), (1500, 0), (0, 1500), (1500, 1500)])
+def test_design_cell_verdicts_match_passes(type_one_k, partial_k):
+    records = _raw_cell(type_one_k=type_one_k, partial_k=partial_k)
+    verdicts = _verdicts(records)
+    assert verdicts == {key: passes(records, alpha=key) for key in LEVEL_KEYS}
+    if type_one_k or partial_k:
+        assert set(verdicts.values()) == {True, False}
+
+
+def test_design_cell_refuses_an_unavailable_draw():
+    records = _raw_cell(unavailable={"B": 1, "C": 0})
+    with pytest.raises(ValueError):
+        passes(records, alpha="0.05")
+    with pytest.raises(ValueError):
+        design_cells([summarize_record(record) for record in records])
+
+
+def test_design_cell_needs_every_record():
+    records = _raw_cell()[:-1]
+    with pytest.raises(ValueError):
+        design_cells([summarize_record(record) for record in records])
+
+
+def test_admission_needs_every_grid_cell(summary):
+    cells = [
+        c
+        for c in summary["design_cells"]
+        if not (
+            c["schedule"] == "K3_A1_B1_C1"
+            and c["units"] == 4
+            and c["cycles"] == 14
+            and c["grain"] == "unit_cycle"
+            and c["alternative"] == "two-sided"
+        )
+    ]
+    with pytest.raises(ValueError):
+        admission(cells)
 
 
 def test_admission_counts_match_the_protocol(summary):

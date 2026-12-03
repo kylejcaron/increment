@@ -19,8 +19,11 @@ from typing import Any
 
 from calibration.switchback_multiple_arms import (
     ANCHOR_UNITS,
+    CARRYOVERS,
     CONFIDENCE,
+    CYCLES,
     LEVEL_KEYS,
+    RHOS,
     UNITS,
     clopper_pearson,
     level_for,
@@ -80,17 +83,37 @@ def _rule_lower(record: Mapping[str, Any], j: int) -> float:
     )
 
 
+def _identity(cell: str) -> tuple[str, float, float]:
+    """(kind, rho, carryover) from a cell id."""
+    kind, _schedule, _units, _cycles, _grain, _alternative, rho, carryover = cell.split("/")
+    return kind, float(rho[3:]), float(carryover[5:])
+
+
+_EXPECTED = {("null", rho, 0.0) for rho in RHOS} | {
+    ("alternative", rho, carryover) for rho in RHOS for carryover in CARRYOVERS
+}
+
+
 def design_cells(records: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     """Per design cell and level key: [pass, largest rule lower bound].
 
     A design cell passes at a level when each of its six records has, for each null arm,
-    a 99% lower bound at most the level. This is the rule that ``passes`` applies.
+    a 99% lower bound at most the level. This is the rule that ``passes`` applies, with the
+    same guards: one null and one alternative record per rho and carryover, and no
+    unavailable draw. A cell that breaks a guard raises ValueError; it is never counted.
     """
     grouped: dict[tuple[str, int, int, str, str], list[Mapping[str, Any]]] = defaultdict(list)
     for record in records:
         grouped[_design(record["cell"])].append(record)
     cells = []
     for (schedule, units, cycles, grain, alternative), members in grouped.items():
+        found = {_identity(record["cell"]) for record in members}
+        if found != _EXPECTED or len(found) != len(members):
+            raise ValueError(
+                "a design cell needs one null and one alternative record per rho and carryover"
+            )
+        if any(count for record in members for count in record["unavailable"].values()):
+            raise ValueError("a replicate had no standard error; its rate would be lowered")
         levels = {}
         for j, key in enumerate(LEVEL_KEYS):
             worst = max(_rule_lower(record, j) for record in members)
@@ -198,6 +221,8 @@ def admission(cells: Sequence[Mapping[str, Any]]) -> Admission:
     admitted_count = 0
     failed_count = 0
     for group, by_size in groups.items():
+        if len(by_size) != len(UNITS) * len(CYCLES):
+            raise ValueError("an admission group needs every grid cell (units x cycles)")
         admitted: set[tuple[int, int]] = set()
         for (units, cycles), (passed, bound) in by_size.items():
             if not passed:
