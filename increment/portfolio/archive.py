@@ -464,6 +464,14 @@ class ExperimentArchive:
                 )
             if current.run is not None:
                 refuse(_DUPLICATE, kind="experiment", name=experiment_id, action=_REPLACE_WITH_RUN)
+            if program != current.program and (current.excluded or current.removed_runs):
+                # Its exclusion or removed runs belong to the original program's record.
+                refuse(
+                    _DUPLICATE,
+                    kind="experiment",
+                    name=experiment_id,
+                    action="its history stays with its program; register it under a new ID",
+                )
             if current.excluded is not None and registered_at > current.excluded.at:
                 refuse(
                     MODEL_FIELD_REFUSALS["model.field.range"],

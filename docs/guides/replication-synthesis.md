@@ -312,7 +312,9 @@ If the archive refuses a request:
   a second `add_run` and `exclude` refuse; call `remove_run` first, which records
   when and why. Adding a metric to a program needs no removal. An excluded
   experiment takes no run and cannot be excluded again; from `replication_set`,
-  leave it out of `experiments=`, since the set records the exclusion itself.
+  leave it out of `experiments=`, since the set records the exclusion itself. An
+  experiment that was excluded or had a run removed cannot move to another
+  program with `register(..., replace=True)`; register it there under a new ID.
 - `portfolio.archive.missing_entry`: from `open`, the file does not exist; start
   it with `ExperimentArchive.create`. From `save`, the file's directory does not
   exist; create it and save again. Otherwise register the program or experiment, or
@@ -349,7 +351,9 @@ If the archive refuses a request:
 - `model.field.range` from `remove_run`: `at` is earlier than when the run was
   added to the archive (its `pinned_at`). Pass the date you actually removed it.
   From `exclude`: `at` is earlier than the experiment's `registered_at` or its
-  latest run's removal. Pass the date you actually excluded it.
+  latest run's removal. Pass the date you actually excluded it. From `register`
+  with `replace=True`: `registered_at` is later than the experiment's exclusion;
+  pass the date it was actually registered.
 - `model.field.type` or `model.field.length` from `exclude`: pass `at` as a
   timezone-aware datetime and a non-empty `reason`.
 - `portfolio.archive.outcome_dependent_exclusion` from `replication_set` or

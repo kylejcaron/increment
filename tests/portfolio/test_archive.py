@@ -1238,6 +1238,10 @@ def test_excluding_a_seen_result_refuses_an_outcome_independent_set_or_corpus(sa
     before = _replication_set(archive, experiments=MARKETS[1:], inclusion_rule="launched")
     archive.remove_run("east", at=LATER, note="window misconfigured")
     archive.exclude("east", reason="window misconfigured; not rerun", at=LATER)
+    _add_program(archive, name="checkout-v2")
+    with pytest.raises(InvalidRequestError) as excinfo:
+        _register(archive, "east", program="checkout-v2", replace=True)
+    assert _code(excinfo) == "portfolio.archive.duplicate_entry"
     selected = archive.corpus(saved.store, "checkout-v1", selection="outcome_selected")
     assert selected.trials == tuple(
         _trial(eid, saved.runs[eid], saved.paired[eid]) for eid in MARKETS[1:]
