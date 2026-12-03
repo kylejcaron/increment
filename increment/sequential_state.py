@@ -447,6 +447,11 @@ class SequentialCheckpoint(CodedModel, BaseModel):
             or self.treatment not in states
         ):
             sequential_refuse("source.invalid", "checkpoint state differs from its verified prefix")
+        if self.status == "frozen" and self not in snapshot.frozen:
+            sequential_refuse(
+                "continuation.rewrite",
+                "frozen checkpoint is not a freeze retained on this chain",
+            )
 
     @property
     def checkpoint_id(self) -> str:

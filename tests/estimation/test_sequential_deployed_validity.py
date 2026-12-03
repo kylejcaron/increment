@@ -6,13 +6,16 @@ from fractions import Fraction as F
 
 import pytest
 
+from increment.breakout.estimates import LiftEstimates
 from increment.errors import CapabilityError
 from increment.estimation.decision_types import (
     AsymptoticSequentialEvidence,
+    DecisionComputation,
     EValueEvidence,
     sequential_hypothesis_key,
 )
 from increment.estimation.family import select_sequential_family
+from increment.estimation.readout_types import ReadoutResults
 from increment.estimation.sequential_runtime import (
     _evaluate_sequential_diagnostic,
     reinvert_selected,
@@ -323,6 +326,28 @@ def test_shared_controls_overlapping_metrics_and_cell_freeze_keep_exact_stopped_
     )
     assert active.checkpoint.control.n == 128
     assert active.log_e < stopped.log_e
+    sibling = capture(
+        reg,
+        rows + records([1, 1, 1, 0] * 8, [1, 0, 0, 0] * 8, offset=96, extra=("correlated",)),
+        first,
+    )
+    stopped_row = next(
+        r for r in bundle.results if r.metric == frozen_before.checkpoint.cell.metric
+    )
+    frozen_key = sequential_hypothesis_key(stopped.checkpoint.cell)
+    with pytest.raises(CapabilityError) as composed:
+        DecisionComputation(
+            results=(stopped_row,),
+            evidence={frozen_key: bundle.evidence[frozen_key]},
+            failures=bundle.failures,
+            sequential_snapshot=sibling,
+        )
+    assert composed.value.code == "sequential.continuation.rewrite"
+    with pytest.raises(CapabilityError) as decoded:
+        ReadoutResults.model_validate_json(
+            LiftEstimates([stopped_row], sequential_snapshot=sibling).model_dump_json()
+        )
+    assert decoded.value.code == "sequential.continuation.rewrite"
 
 
 @pytest.mark.slow

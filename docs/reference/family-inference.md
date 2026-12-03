@@ -345,8 +345,7 @@ An encouragement family may include exact uptake alongside asymptotic ITT,
 but the family's guarantee remains asymptotic.
 
 Selection uses the complete registered member list and a verified joint
-snapshot. Current members must share one reveal prefix; frozen members must
-prove an ancestor. Models, cells, registration and reveal identity must match.
+snapshot. Current members must share one reveal prefix; frozen members must carry an authenticated freeze declaration for their cell that the chain retains, not ancestor evidence alone. Models, cells, registration and reveal identity must match.
 Ratio evidence is capped by denominator stability and masked if unresolved at
 the nominal reporting ceiling; it can select only when its selected reporting
 level also resolves the denominator. See [ratio availability](sequential-contracts.md#denominator-availability-and-selection).
@@ -364,6 +363,8 @@ stops each observed registered cell for that metric, across treatment arms and
 segments, at the capture's evidence. A cell with no observations in either arm
 has nothing to freeze and remains monitored; name it again at a later capture.
 Raw-record producers use `declare_sequential_freeze(snapshot, ["metric_name"])`.
+
+A frozen checkpoint is accepted only where its own freeze declaration is retained on the chain being selected or decoded. A sibling branch that shares an ancestor but did not freeze the cell cannot reuse another branch's frozen checkpoint; the verifier refuses it as `sequential.continuation.rewrite`.
 
 Freezing is part of the hashed prefix, propagates through appends and parent
 proofs, and cannot retroactively choose an earlier look. `run()` has no runtime
