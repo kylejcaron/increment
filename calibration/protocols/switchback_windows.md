@@ -1,0 +1,117 @@
+# Calibration protocol: per-window coin-flip switchback intervals
+
+## Question and estimand
+
+Do the per-window switchback intervals cover the true effect at nominal 95% when each window is assigned by its own coin flip? Two estimators are checked on the same simulated draws: the Welch t interval from the Hájek difference of arm means (`window_difference`), and the Lin interval from the forecast-adjusted fit (`window_forecast_adjusted`).
+
+The target is the mean of τ over the kept units and their windows at unit grain, and the roster-mean τ at shared grain. The kept set varies by rep.
+
+## Frozen grid
+
+- unit N ∈ {2, 4, 30} × T ∈ {48, 96, 336} × p ∈ {.5, .8} × AR(1) ρ ∈ {0, .95} (36 cells)
+- shared T ∈ {48, 336} × p ∈ {.5, .8} × ρ ∈ {0, .95} (8 cells)
+- extra diagnostic cell: unit N = 20, T = 14, p = .8, ρ = 0
+- 2,000 reps per cell; seed for grid cell `k` (1-based, in grid order) is `k`
+
+Cell ids: `unit-n<N>-t<T>-p<p>-rho<ρ>` and `shared-t<T>-p<p>-rho<ρ>`.
+
+## Data-generating process
+
+Windows are hourly, `t = 0..T−1`.
+
+- `tod_t = 5·sin(2πt/24) + 2·cos(4πt/24)`; `dow_t = 3·sin(2πt/168)`
+- per unit: level `μ_i ~ N(50, 10²)`; seasonal scale `s_i ~ Uniform(0.5, 2)`; effect offset `u_i ~ N(0, 1)`
+- noise: `e_{i,0} ~ N(0,1)`, `e_{i,t} = ρ·e_{i,t−1} + √(1−ρ²)·ε`, `ε ~ N(0,1)`
+- `y0 = μ_i + s_i·(tod_t + dow_t) + 2·e_{i,t}`
+- effect `τ_{i,t} = 1 + u_i + 0.5·sin(2πt/24)`; `y1 = y0 + τ`
+- forecast `f = μ_i + s_i·(tod_t + dow_t) + N(0,1)`, fixed before assignment
+- shared grain: 10 units averaged into one roster series per window, one coin per window
+- unit grain: one coin per unit-window, `P(treated) = p`
+- each rep redraws outcomes, forecasts noise, and coins; population (`μ`, `s`, `u`) is drawn once per cell
+
+Units with fewer than 2 windows in an arm are left out of that rep (Task 4). `kept_units` is the mean number of kept series over available reps. Reps with no kept unit are refusals, counted as `1 − available/reps`.
+
+## Criterion
+
+Report coverage against .95 and flag any cell below .93. `coverage` is the shipped Welch t interval; `coverage_normal` is the same draws with the normal quantile. `size` is the two-sided rejection rate at α = .05 of H0 (τ = 0, so `y1 = y0`) on the same draws.
+
+## Acceptance rule (fixed before the campaign)
+
+Every cell whose expected minority-arm window count is at least 40 must have Welch `coverage` ≥ .93. The expected count is `N·T·min(p, 1−p)` at unit grain and `T·min(p, 1−p)` at shared grain. If any such cell fails, Task 9 does not start. The coordinator either raises the warning threshold to the smallest count at which every cell passes, or takes the table to the owner.
+
+The extra cell is diagnostic and sits outside the grid rule. Its minority count is 20 · 14 · .2 = 56, which is above 40, so the rule would otherwise apply to it. Hand value: `A = P(2 ≤ Bin(14, .8) ≤ 12) ≈ .802`, so kept units ≈ 16.0; zero-kept refusal `(1 − A)^20 ≈ 10⁻¹⁴`.
+
+## Timing and projection (recorded before the full run)
+
+Timing probe: `unit-n30-t336-p0.5-rho0.95` took 1.93 s. The grid totals 84,480 unit-windows per rep; the timed cell has 30·336 = 10,080; so the projection is 84,480 / 10,080 ≈ 8.4 × 1.93 s ≈ 16 s. The budget is 1 hour under `agent-slots`. The projection fits, so the full campaign ran.
+
+Measured: the full campaign (45 records) took 17.2 s wall; the summed `wall_seconds` is 16.1 s, of which 16.0 s is the 44 grid cells.
+
+Order note: the timing probe and projection were measured before the campaign ran, as stated above. This file was written after the run and transcribes its results.
+
+## Reproduction
+
+```
+uv run python -m calibration.switchback_windows --out /tmp/switchback-windows-<date>
+```
+
+Tests: `make test WORKERS=2 TESTS=tests/simulate/test_switchback_windows_campaign.py`. The equivalence test pins the float estimators to the exact estimators at `rel=1e-9`. The report-cell test (`shared-t48-p0.8`, ρ = 0, seed 11) checks the known weak spot.
+
+## Result (2,000 reps per cell, run 2026-12-02)
+
+Acceptance: 35 cells are rule-applicable (34 grid cells plus the extra cell); 0 fail. The 10 grid cells below the threshold are listed as `n/a`.
+
+| cell | minority count | kept units | Welch coverage | normal coverage | size | mean width | Lin usable reps | Lin coverage | acceptance |
+|---|---|---|---|---|---|---|---|---|---|
+| unit-n2-t48-p0.5-rho0 | 48 | 2 | 0.9495 | 0.9455 | 0.051 | 4.76 | 2000 | 0.9615 | pass |
+| unit-n2-t48-p0.5-rho0.95 | 48 | 2 | 0.955 | 0.949 | 0.045 | 4.179 | 2000 | 0.955 | pass |
+| unit-n2-t48-p0.8-rho0 | 19.2 | 2 | 0.937 | 0.921 | 0.064 | 6.672 | 1994 | 0.9453 | n/a |
+| unit-n2-t48-p0.8-rho0.95 | 19.2 | 2 | 0.9395 | 0.926 | 0.061 | 6.276 | 1995 | 0.9424 | n/a |
+| unit-n2-t96-p0.5-rho0 | 96 | 2 | 0.9515 | 0.95 | 0.048 | 2.929 | 2000 | 0.9545 | pass |
+| unit-n2-t96-p0.5-rho0.95 | 96 | 2 | 0.95 | 0.948 | 0.05 | 2.735 | 2000 | 0.951 | pass |
+| unit-n2-t96-p0.8-rho0 | 38.4 | 2 | 0.954 | 0.9495 | 0.0455 | 4.284 | 2000 | 0.945 | n/a |
+| unit-n2-t96-p0.8-rho0.95 | 38.4 | 2 | 0.9375 | 0.93 | 0.063 | 4.351 | 2000 | 0.9555 | n/a |
+| unit-n2-t336-p0.5-rho0 | 336 | 2 | 0.9405 | 0.9405 | 0.0595 | 2.172 | 2000 | 0.9515 | pass |
+| unit-n2-t336-p0.5-rho0.95 | 336 | 2 | 0.9465 | 0.946 | 0.0535 | 1.898 | 2000 | 0.9435 | pass |
+| unit-n2-t336-p0.8-rho0 | 134.4 | 2 | 0.9455 | 0.945 | 0.0545 | 1.953 | 2000 | 0.961 | pass |
+| unit-n2-t336-p0.8-rho0.95 | 134.4 | 2 | 0.9585 | 0.9585 | 0.04 | 1.499 | 2000 | 0.947 | pass |
+| unit-n4-t48-p0.5-rho0 | 96 | 4 | 0.9425 | 0.9405 | 0.0565 | 2.963 | 2000 | 0.947 | pass |
+| unit-n4-t48-p0.5-rho0.95 | 96 | 4 | 0.943 | 0.9415 | 0.0565 | 3.339 | 2000 | 0.9545 | pass |
+| unit-n4-t48-p0.8-rho0 | 38.4 | 4 | 0.9475 | 0.9375 | 0.053 | 4.45 | 1986 | 0.9562 | n/a |
+| unit-n4-t48-p0.8-rho0.95 | 38.4 | 4 | 0.95 | 0.943 | 0.05 | 4.351 | 1987 | 0.9356 | n/a |
+| unit-n4-t96-p0.5-rho0 | 192 | 4 | 0.9425 | 0.9425 | 0.058 | 2.096 | 2000 | 0.952 | pass |
+| unit-n4-t96-p0.5-rho0.95 | 192 | 4 | 0.9495 | 0.9495 | 0.0505 | 2.702 | 2000 | 0.9485 | pass |
+| unit-n4-t96-p0.8-rho0 | 76.8 | 4 | 0.95 | 0.9435 | 0.051 | 3.16 | 2000 | 0.9495 | pass |
+| unit-n4-t96-p0.8-rho0.95 | 76.8 | 4 | 0.9435 | 0.9395 | 0.0565 | 2.744 | 2000 | 0.9555 | pass |
+| unit-n4-t336-p0.5-rho0 | 672 | 4 | 0.9545 | 0.9545 | 0.044 | 1.397 | 2000 | 0.9495 | pass |
+| unit-n4-t336-p0.5-rho0.95 | 672 | 4 | 0.9525 | 0.9525 | 0.048 | 1.673 | 2000 | 0.9525 | pass |
+| unit-n4-t336-p0.8-rho0 | 268.8 | 4 | 0.9545 | 0.9535 | 0.0465 | 1.628 | 2000 | 0.948 | pass |
+| unit-n4-t336-p0.8-rho0.95 | 268.8 | 4 | 0.956 | 0.9545 | 0.0445 | 1.688 | 2000 | 0.9475 | pass |
+| unit-n30-t48-p0.5-rho0 | 720 | 30 | 0.9445 | 0.9445 | 0.0545 | 1.08 | 2000 | 0.938 | pass |
+| unit-n30-t48-p0.5-rho0.95 | 720 | 30 | 0.9415 | 0.941 | 0.0585 | 1.083 | 2000 | 0.9595 | pass |
+| unit-n30-t48-p0.8-rho0 | 288 | 29.99 | 0.946 | 0.944 | 0.055 | 1.417 | 1907 | 0.9407 | pass |
+| unit-n30-t48-p0.8-rho0.95 | 288 | 29.99 | 0.9535 | 0.951 | 0.0475 | 1.543 | 1909 | 0.9419 | pass |
+| unit-n30-t96-p0.5-rho0 | 1440 | 30 | 0.953 | 0.9525 | 0.0475 | 0.891 | 2000 | 0.9515 | pass |
+| unit-n30-t96-p0.5-rho0.95 | 1440 | 30 | 0.957 | 0.957 | 0.044 | 0.822 | 2000 | 0.954 | pass |
+| unit-n30-t96-p0.8-rho0 | 576 | 30 | 0.951 | 0.951 | 0.0485 | 1.081 | 2000 | 0.9465 | pass |
+| unit-n30-t96-p0.8-rho0.95 | 576 | 30 | 0.946 | 0.9445 | 0.055 | 1.145 | 2000 | 0.9485 | pass |
+| unit-n30-t336-p0.5-rho0 | 5040 | 30 | 0.9495 | 0.9495 | 0.051 | 0.501 | 2000 | 0.9425 | pass |
+| unit-n30-t336-p0.5-rho0.95 | 5040 | 30 | 0.947 | 0.947 | 0.051 | 0.461 | 2000 | 0.9425 | pass |
+| unit-n30-t336-p0.8-rho0 | 2016 | 30 | 0.9475 | 0.9475 | 0.0525 | 0.569 | 2000 | 0.9435 | pass |
+| unit-n30-t336-p0.8-rho0.95 | 2016 | 30 | 0.9445 | 0.9445 | 0.0555 | 0.582 | 2000 | 0.9485 | pass |
+| shared-t48-p0.5-rho0 | 24 | 1 | 0.9545 | 0.9485 | 0.0445 | 5.062 | 2000 | 0.9525 | n/a |
+| shared-t48-p0.5-rho0.95 | 24 | 1 | 0.952 | 0.945 | 0.0485 | 5.766 | 2000 | 0.9585 | n/a |
+| shared-t48-p0.8-rho0 | 9.6 | 1 | 0.9269 | 0.9109 | 0.0741 | 7.52 | 1996 | 0.9319 | n/a |
+| shared-t48-p0.8-rho0.95 | 9.6 | 1 | 0.9375 | 0.923 | 0.063 | 6.069 | 1993 | 0.9242 | n/a |
+| shared-t336-p0.5-rho0 | 168 | 1 | 0.946 | 0.9445 | 0.054 | 2.66 | 2000 | 0.952 | pass |
+| shared-t336-p0.5-rho0.95 | 168 | 1 | 0.9585 | 0.9575 | 0.042 | 2.566 | 2000 | 0.9515 | pass |
+| shared-t336-p0.8-rho0 | 67.2 | 1 | 0.9525 | 0.95 | 0.048 | 3.177 | 2000 | 0.959 | pass |
+| shared-t336-p0.8-rho0.95 | 67.2 | 1 | 0.952 | 0.9485 | 0.048 | 3.499 | 2000 | 0.952 | pass |
+| unit-n20-t14-p0.8-rho0 (extra, diagnostic) | 56 | 16.03 | 0.9575 | 0.9425 | 0.044 | 1.614 | 11 | 0.9091 | pass |
+
+## Findings for Task 9
+
+- Every rule-applicable cell has Welch coverage between .9405 and .9585. The lowest is unit N = 2, T = 336, p = .5, ρ = 0.
+- Shared T = 48, p = .8 is the known weak spot. Its minority count is 9.6, so the rule does not apply. Normal-quantile coverage is .911 (ρ = 0) and .923 (ρ = .95), against the report's .906. The t interval lifts Welch coverage to .927 and .937. The guide must carry this cell as a documented under-coverage.
+- Unit N = 2 and N = 4 at T = 48, p = .8 have minority counts of 19.2 and 38.4 and Welch coverage of .937 to .950. They are below the rule's threshold, so they are reported but not gated.
+- The extra cell refused 0 of 2,000 reps under Welch (the hand value was ≈10⁻¹⁴). The Lin estimator was usable in only 11 reps (0.55%), because it requires every kept series to have ≥3 windows per arm. Its coverage of .909 rests on those 11 reps and is not an estimate.
