@@ -846,11 +846,13 @@ def _failure_disclosure(
     return f"{code_text}: {context_text}"
 
 
-def _displayed_coverage(frame: Any) -> tuple[list[Any], list[Any], list[Any]] | None:
-    """Per-row (level, alpha, one_sided) of the interval each row displays.
+def _displayed_coverage(
+    frame: Any,
+) -> tuple[list[Any], list[Any], list[Any], list[bool]] | None:
+    """Per-row (level, alpha, one_sided, additive) of the interval each row displays.
 
     A switchback row without a percent interval shows its additive interval, so the coverage
-    note still names that interval's alpha.
+    note still names that interval's alpha; ``additive`` marks those rows.
     """
     levels = _column_values(frame, "__interval_level") or _column_values(frame, "level")
     if levels is None:
@@ -867,9 +869,9 @@ def _displayed_coverage(frame: Any) -> tuple[list[Any], list[Any], list[Any]] | 
     additive_sides = _column_values(frame, "__abs_interval_one_sided") or [False] * n
     methods = _column_values(frame, "method") or [None] * n
     displayed = [
-        (level, alpha, side)
+        (level, alpha, side, False)
         if not _is_missing(level) or not str(method).startswith("switchback")
-        else (additive_level, additive_alpha, additive_side)
+        else (additive_level, additive_alpha, additive_side, True)
         for level, alpha, side, method, additive_level, additive_alpha, additive_side in zip(
             levels,
             lift_alphas,
@@ -885,6 +887,7 @@ def _displayed_coverage(frame: Any) -> tuple[list[Any], list[Any], list[Any]] | 
         [item[0] for item in displayed],
         [item[1] for item in displayed],
         [item[2] for item in displayed],
+        [item[3] for item in displayed],
     )
 
 
@@ -897,7 +900,7 @@ def _interval_level_note(
     coverage = _displayed_coverage(frame)
     if coverage is None:
         return None
-    levels, alpha_values, sides = coverage
+    levels, alpha_values, sides, additive = coverage
     coverages = {
         (float(level), None if _is_missing(alpha) else cast(float, alpha), one_sided)
         for level, alpha, one_sided in zip(levels, alpha_values, sides, strict=True)
@@ -908,8 +911,16 @@ def _interval_level_note(
     level, alpha, one_sided = next(iter(coverages))
     if not one_sided and math.isclose(level, 0.95) and (alpha is None or math.isclose(alpha, 0.05)):
         return None
+    shown_additive = {
+        is_additive
+        for level_value, is_additive in zip(levels, additive, strict=True)
+        if not _is_missing(level_value)
+    }
     scope = "display intervals" if has_confidence_sets else "all intervals"
-    if any(_column_values(frame, "__abs_interval_one_sided") or []):
+    lift_one_sided = any(_column_values(frame, "__abs_interval_one_sided") or [])
+    if shown_additive == {True}:
+        scope = "additive intervals"
+    elif shown_additive == {False} and lift_one_sided:
         scope = "lift intervals"
     label = _format_coverage_levels([level], [alpha])[0]
     if one_sided:
@@ -1036,7 +1047,7 @@ def _rendered_metadata_columns(
     columns.update(_row_availability_columns(frame))
     coverage = _displayed_coverage(frame)
     if show_interval_level and coverage is not None:
-        levels, alpha_values, sides = coverage
+        levels, alpha_values, sides, _additive = coverage
         identities = [
             (float(level), None if _is_missing(alpha) else cast(float, alpha), one_sided)
             for level, alpha, one_sided in zip(levels, alpha_values, sides, strict=True)

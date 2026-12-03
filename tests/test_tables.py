@@ -3854,7 +3854,7 @@ def test_readout_table_retains_typed_contrast_interval_alpha():
 
     html = readout_table(ContrastResults([result])).gt().as_raw_html()
 
-    assert "all intervals 100% (α=1e-17)" in html
+    assert "additive intervals 100% (α=1e-17)" in html
 
 
 def test_readout_table_shows_confidence_set_for_a_real_unavailable_reason():
@@ -3910,22 +3910,64 @@ def test_percent_lift_without_a_set_names_the_unavailable_reason():
     assert text == "unavailable: zero_variance"
 
 
-def test_one_sided_switchback_additive_interval_keeps_its_open_side():
-    from increment._display import _readout_interval
+def _one_sided_additive_estimate():
+    from increment.estimation.results import Estimate
 
-    row = {
-        "role": "primary",
-        "abs_lb": 0.1,
-        "abs_ub": None,
-        "abs_alpha": 0.1,
-        "abs_open_side": "upper",
-        "alternative": "greater",
-        "inference": "fixed",
-    }
-    interval = _readout_interval(row, absolute=True)
-    assert interval.open_side == "upper"
-    assert interval.one_sided
-    assert interval.level == pytest.approx(0.9)
+    return Estimate(value=2.0, lb=0.3, ub=None, open_side="upper", alpha=0.1, level=0.9)
+
+
+def test_one_sided_switchback_additive_interval_renders_one_sided_beside_percent_lift():
+    pytest.importorskip("coeftable")
+    from increment.estimation.contrast_results import ContrastResults
+    from tests.percent_lift_rows import bounded_row
+
+    result = bounded_row("greater").model_copy(update={"estimate": _one_sided_additive_estimate()})
+
+    html = readout_table(ContrastResults([result])).gt().as_raw_html()
+
+    assert "90% one-sided" in html
+
+
+def test_one_sided_switchback_without_percent_lift_labels_the_additive_interval():
+    pytest.importorskip("coeftable")
+    from increment.estimation.contrast_results import ContrastResult, ContrastResults
+    from increment.semantics.unit_cycle import UnitCycleTApproximation
+
+    result = ContrastResult(
+        metric="revenue",
+        control_group="control",
+        treatment_group="treatment",
+        estimand="retained_window_total_difference",
+        aggregation="sum",
+        probability_ct=0.5,
+        randomization_law="independent_bernoulli_order",
+        independence_grain="unit_cycle",
+        carryover_order=0,
+        observation_steps=3,
+        retained_steps=3,
+        estimate=_one_sided_additive_estimate(),
+        alternative="greater",
+        null_abs=0.0,
+        alpha=0.1,
+        n_units=2,
+        n_cycles=2,
+        standard_error=0.25,
+        dof=1.0,
+        reference_spec=UnitCycleTApproximation(),
+        relative_unavailable_reason="unsupported_construction",
+        relative_error_code="estimation.contrast.percent_lift_unavailable",
+        relative_error_context={
+            "reason": "unsupported_construction",
+            "metric": "revenue",
+            "construction": "forecast_adjusted",
+        },
+    )
+
+    html = readout_table(ContrastResults([result])).gt().as_raw_html()
+
+    assert "90% one-sided" in html
+    assert "lift interval" not in html
+    assert "additive intervals" in html
 
 
 def test_readout_table_retains_typed_daily_value_interval_alpha():
