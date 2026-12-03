@@ -25,7 +25,7 @@ Laws: `independent` (paired CT, p=0.5, unit-cycle), `independent_p8` (p=0.8),
 - Continuous: `Y0 = 100·level·τ·exp(0.3·ε − 0.045)`, `ε` AR(1) with ρ=0.7 along cycles×periods.
   Effects: null `Y1=Y0`; mult `Y1=1.1·Y0`; add `Y1=Y0+10`; het `Y1=Y0·(1+θ)`, `θ~N(0.1, 0.15)`.
 - Conversion: `q0 = clip(base·level·τ, 0, 0.95)`, `q1 = clip(q0·(1+θ), 0, 1)`. Shared laws
-  average ten roster draws per block; unit laws use one Bernoulli per unit-cycle-period.
+  average ten roster draws per block; unit laws use one Bernoulli per unit-cycle-period over 8 cycles (continuous laws use 2 cycles).
 - Paired assignment: CT indicator with probability p, inverse-probability weights.
   Fixed-count assignment: m treated periods of K per cycle, by rank of random keys.
 
@@ -38,10 +38,10 @@ For each replicate, with `n` units (or blocks) and `dof = n−1`:
   `relative_unrepresentable` (non-finite point), `zero_standard_error`, `zero_variance`,
   `joint_covariance_unrepresentable`, `joint_covariance_indefinite`,
   `zero_relative_variance`, `relative_unrepresentable` (finite-set failure). Empty string otherwise.
+- Degenerate-covariance tests (`joint_covariance_indefinite`, `joint_covariance_unrepresentable`, `zero_relative_variance`) use exact rational arithmetic on the same float moments the shipped estimator reads, whenever the determinant lies within 1e-9 of its terms.
 - Published bounds only where the reason is empty and `c > 0` with `A = c² − q²var_c > 0`.
 - A cell is judged when it is eligible: order probability 0.5 or a fixed-count schedule, and a continuous outcome or a conversion with base rate at least 0.3; and at least 5% of its admitted draws are bounded. Cells at order probability 0.8 and conversions with base rate 0.05 are measured and published, not judged.
-- A cell passes when judged, relative coverage among published bounds ≥ 0.93, and the additive
-  and relative tests never disagree on the same replicate (disagreement = 0).
+- A cell passes when judged, relative coverage among published bounds ≥ 0.93, and the additive and relative tests at zero never disagree on the same replicate (disagreement = 0). The relative test rejects zero exactly when zero lies outside the Fieller set.
 
 Admission: unit paired laws use `unit_cycle_admission_rule` on the total CT count, inclusive;
 shared paired laws add `0 < CT < n·cycles`; fixed laws require every period treated and

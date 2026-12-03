@@ -15,6 +15,7 @@ import argparse
 import json
 import time
 from dataclasses import asdict, dataclass, replace
+from fractions import Fraction
 from pathlib import Path
 
 import numpy as np
@@ -107,7 +108,6 @@ class LiftBatch:
     additive_lower: np.ndarray
     additive_upper: np.ndarray
     p_additive: np.ndarray
-    p_relative_zero: np.ndarray
     bounded: np.ndarray
     reason: np.ndarray
     mean_delta: np.ndarray
@@ -125,6 +125,65 @@ class LiftBatch:
             return (a - theta * c) ** 2 <= self.q * self.q * var
 
 
+@dataclass(frozen=True, slots=True)
+class LiftMoments:
+    """Per-replicate means, centered sums of squares, and the centered cross-product."""
+
+    mean_delta: np.ndarray
+    mean_control: np.ndarray
+    m2_delta: np.ndarray
+    m2_control: np.ndarray
+    c2_delta_control: np.ndarray
+
+
+def percent_lift_moments(deltas, controls) -> LiftMoments:
+    """Row moments of the per-unit contrasts and control levels.
+
+    The batch and the equivalence test read these same floats, so the degenerate
+    decisions made exactly on them agree with the shipped estimator row by row.
+    """
+    d = np.asarray(deltas, dtype=float)
+    ctl = np.asarray(controls, dtype=float)
+    if d.ndim != 2 or d.shape != ctl.shape or d.shape[1] < 2:
+        raise ValueError("deltas and controls must be matching (reps, n) arrays with n >= 2")
+    if not (np.isfinite(d).all() and np.isfinite(ctl).all()):
+        raise ValueError("deltas and controls must be finite")
+    a = d.mean(axis=1)
+    c = ctl.mean(axis=1)
+    xd = d - a[:, None]
+    xc = ctl - c[:, None]
+    return LiftMoments(
+        mean_delta=a,
+        mean_control=c,
+        m2_delta=(xd * xd).sum(axis=1),
+        m2_control=(xc * xc).sum(axis=1),
+        c2_delta_control=(xd * xc).sum(axis=1),
+    )
+
+
+# Relative size of the determinant beyond which float rounding cannot change its sign.
+EXACT_DET_TOL = 1e-9
+
+
+def _zero_relative_variance(a: float, c: float, m2_a: float, m2_c: float, c2: float) -> bool:
+    """The shipped test, exactly: var_a·c² + var_c·a² == 2·cov·a·c (pair count cancels)."""
+    point_a, point_c = Fraction(a), Fraction(c)
+    return (
+        Fraction(m2_a) * point_c * point_c + Fraction(m2_c) * point_a * point_a
+        == 2 * Fraction(c2) * point_a * point_c
+    )
+
+
+def zero_in_set(batch: LiftBatch) -> np.ndarray:
+    """Whether each row's relative set contains zero.
+
+    Published bounded rows test the computed roots; other rows use the Fieller form.
+    """
+    published = (batch.reason == "") & batch.bounded
+    from_roots = (batch.lower <= 0.0) & (0.0 <= batch.upper)
+    return np.where(published, from_roots, batch.contains(np.zeros(batch.reason.shape)))
+
+
 def percent_lift_batch(deltas, controls, alpha: float = ALPHA) -> LiftBatch:
     """Percent-lift Fieller bounds for each replicate row.
 
@@ -133,28 +192,21 @@ def percent_lift_batch(deltas, controls, alpha: float = ALPHA) -> LiftBatch:
     in the design spec; published bounds only where the reason is empty and the
     set is bounded.
     """
-    d = np.asarray(deltas, dtype=float)
-    ctl = np.asarray(controls, dtype=float)
-    if d.ndim != 2 or d.shape != ctl.shape or d.shape[1] < 2:
-        raise ValueError("deltas and controls must be matching (reps, n) arrays with n >= 2")
-    if not (np.isfinite(d).all() and np.isfinite(ctl).all()):
-        raise ValueError("deltas and controls must be finite")
-    reps, n = d.shape
+    mom = percent_lift_moments(deltas, controls)
+    reps, n = np.shape(deltas)
     dof = n - 1
     q = float(student_t_isf(alpha / 2, dof))
     q2 = q * q
 
-    a = d.mean(axis=1)
-    c = ctl.mean(axis=1)
-    xd = d - a[:, None]
-    xc = ctl - c[:, None]
-    scale = 1.0 / (n * dof)
-    var_a = (xd * xd).sum(axis=1) * scale
-    var_c = (xc * xc).sum(axis=1) * scale
-    cov = (xd * xc).sum(axis=1) * scale
+    a, c = mom.mean_delta, mom.mean_control
+    pairs = n * dof
+    var_a = mom.m2_delta / pairs
+    var_c = mom.m2_control / pairs
+    cov = mom.c2_delta_control / pairs
 
     with np.errstate(all="ignore"):
         det = var_a * var_c - cov * cov
+        near = np.abs(det) <= EXACT_DET_TOL * (var_a * var_c + cov * cov)
         point = a / c
         A = c * c - q2 * var_c
         B = a * c - q2 * cov
@@ -167,7 +219,22 @@ def percent_lift_batch(deltas, controls, alpha: float = ALPHA) -> LiftBatch:
         additive_lower = np.where(var_a > 0, a - q * se_a, np.nan)
         additive_upper = np.where(var_a > 0, a + q * se_a, np.nan)
         p_additive = np.where(var_a > 0, 2 * stats.t.sf(np.abs(a / se_a), dof), np.nan)
-        p_relative_zero = np.where(var_a > 0, stats.f.sf(a * a / var_a, 1, dof), np.nan)
+        det_sign = np.sign(det)
+
+    # Away from zero the float determinant's sign is reliable; near zero, decide exactly
+    # on the same float moments the shipped estimator reads.
+    finite = np.isfinite(mom.m2_delta) & np.isfinite(mom.m2_control)
+    finite &= np.isfinite(mom.c2_delta_control)
+    zero_relative = np.zeros(reps, dtype=bool)
+    for r in np.flatnonzero(near & finite):
+        m2_a = float(mom.m2_delta[r])
+        m2_c = float(mom.m2_control[r])
+        c2 = float(mom.c2_delta_control[r])
+        exact = Fraction(m2_a) * Fraction(m2_c) - Fraction(c2) * Fraction(c2)
+        det_sign[r] = (exact > 0) - (exact < 0)
+        zero_relative[r] = (
+            exact == 0 and c[r] != 0 and _zero_relative_variance(a[r], c[r], m2_a, m2_c, c2)
+        )
 
     bounded = (c > 0) & (A > 0)
     finite_set = np.isfinite(lower) & np.isfinite(upper)
@@ -177,12 +244,12 @@ def percent_lift_batch(deltas, controls, alpha: float = ALPHA) -> LiftBatch:
         (~np.isfinite(point), "relative_unrepresentable"),
         (var_a == 0, "zero_standard_error"),
         (var_c == 0, "zero_variance"),
+        (det_sign < 0, "joint_covariance_indefinite"),
+        (zero_relative, "zero_relative_variance"),
         (
             ~(np.isfinite(var_a) & np.isfinite(var_c) & np.isfinite(cov)),
             "joint_covariance_unrepresentable",
         ),
-        (det < 0, "joint_covariance_indefinite"),
-        (det == 0, "zero_relative_variance"),
         ((A > 0) & ~finite_set, "relative_unrepresentable"),
     ]
     reason = np.full(reps, "", dtype="<U40")
@@ -204,7 +271,6 @@ def percent_lift_batch(deltas, controls, alpha: float = ALPHA) -> LiftBatch:
         additive_lower=additive_lower,
         additive_upper=additive_upper,
         p_additive=p_additive,
-        p_relative_zero=p_relative_zero,
         bounded=bounded,
         reason=reason,
         mean_delta=a,
@@ -234,9 +300,9 @@ def _level(reps: int, n: int, cv: float, *, shared: bool, rng: np.random.Generat
     return np.exp(sig * z - sig**2 / 2)
 
 
-def _assign(law: Law, reps: int, n: int, rng: np.random.Generator):
+def _assign(law: Law, cycles: int, reps: int, n: int, rng: np.random.Generator):
     """Return (Z, weights) with Z[..., k] True where position k is treated."""
-    cycles, K = law.cycles, law.K
+    K = law.K
     if law.p is not None:
         ct = rng.random((reps, n, cycles)) < law.p
         Z = np.stack([~ct, ct], axis=-1)
@@ -249,8 +315,7 @@ def _assign(law: Law, reps: int, n: int, rng: np.random.Generator):
     return rank < m, None
 
 
-def _admitted(law: Law, Z: np.ndarray, reps: int, n: int) -> np.ndarray:
-    cycles = law.cycles
+def _admitted(law: Law, cycles: int, Z: np.ndarray, reps: int, n: int) -> np.ndarray:
     if law.p is not None:
         ct_total = Z[..., 1].sum(axis=(1, 2))
         rule = unit_cycle_admission_rule(n * cycles, law.p)
@@ -302,7 +367,7 @@ def draw_cell(cell: Cell, rng: np.random.Generator) -> Draws:
             y0 = (u < q0).astype(float)
             y1 = (u < q1).astype(float)
 
-    Z, w = _assign(law, reps, n, rng)
+    Z, w = _assign(law, cycles, reps, n, rng)
     observed = np.where(Z, y1, y0)
     if law.p is not None:
         treated = (w[..., None] * observed * Z).sum(axis=-1)
@@ -320,7 +385,7 @@ def draw_cell(cell: Cell, rng: np.random.Generator) -> Draws:
     with np.errstate(all="ignore"):
         theta = np.where(defined, y1.sum(axis=(1, 2, 3)) / np.where(defined, s0, 1) - 1, np.nan)
     delta = (y1 - y0).mean(axis=(1, 2, 3))
-    admitted = _admitted(law, Z, reps, n) & defined
+    admitted = _admitted(law, cycles, Z, reps, n) & defined
     return Draws(deltas=T - C, controls=C, admitted=admitted, theta=theta, delta=delta)
 
 
@@ -416,7 +481,7 @@ def run_cell(cell: Cell) -> dict:
         delta[additive_ok] <= batch.additive_upper[additive_ok]
     )
     decide_add = batch.p_additive[kept] < ALPHA
-    decide_rel = batch.p_relative_zero[kept] < ALPHA
+    decide_rel = ~zero_in_set(batch)[kept]
     finite_p = np.isfinite(batch.p_additive[kept])
     widths = batch.upper[published] - batch.lower[published]
 
