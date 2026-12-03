@@ -2425,3 +2425,29 @@ def test_event_columns_named_like_the_axes_do_not_change_the_result():
     plain = _readout(events, timestamp="at")["orders"]
     noisy = _readout(clashing, timestamp="at")["orders"]
     assert _summary(noisy) == _summary(plain)
+
+
+def test_undeclared_contrast_reference_refuses_before_calendar_placement():
+    from tests.estimation.test_unit_cycle_envelope import envelope
+
+    events, _ = _events()
+    # Null timestamps would fail calendar placement, so reaching it would change the code.
+    unplaced = events.with_columns(at=pl.lit(None, dtype=events.schema["at"]))
+    with pytest.raises(CodedError) as raised:
+        from_switchback_panel(
+            unplaced,
+            unit="store",
+            cycle="cycle",
+            period="period",
+            group="arm",
+            timestamp="at",
+            metrics=[MetricSpec(name="orders", missing="zero")],
+            identification=_identification(),
+            assignment=_calendar_assignment(),
+            schedule=SwitchbackObservationSchedule(
+                assignments=_log(), units=STORES, cycles=2, complete_event_metrics=("orders",)
+            ),
+            contrast_references={"other": envelope(metric="other", cycles=2)},
+        )
+    assert raised.value.code == "unit_cycle.reference_mismatch"
+    assert raised.value.context["reason"] == "undeclared_metric"
