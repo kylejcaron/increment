@@ -204,6 +204,13 @@ def test_familywise_error_counts_any_null_arm_rejection():
     ]
 
 
+def test_two_sided_rejection_with_negative_point_is_familywise_error():
+    rejected = np.array([[True, False]])
+    point = np.array([[-1.5, 0.2]])
+    null_arms = np.array([True, True])
+    assert familywise_error(rejected, point, null_arms).tolist() == [True]
+
+
 def _mean_point(*, carryover, reps, seed):
     rng = np.random.default_rng(seed)
     labels = draw_schedule(

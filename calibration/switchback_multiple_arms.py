@@ -104,8 +104,8 @@ def arm_contrast(
     """Fixed-count contrast of ``arm`` against ``control`` from positions alone.
 
     The arm and control must occupy the same number of positions in every
-    unit-cycle. Replicates are cycles when ``shared`` and unit-cycle sums
-    otherwise, mirroring the shipped route's grouping.
+    unit-cycle. Replicates are cycles when ``shared`` (roster sums over units) and
+    units otherwise (unit sums over cycles), mirroring the shipped route's grouping.
     """
     labels = np.asarray(labels)
     totals = np.asarray(totals, dtype=float)
@@ -153,7 +153,8 @@ def arm_contrast(
 def familywise_error(rejected: np.ndarray, point: np.ndarray, null_arms: np.ndarray) -> np.ndarray:
     """Per replicate, whether any null-arm comparison rejected.
 
-    Rejections count in the declared direction; ``point`` is checked for shape only.
+    Any rejected null-arm comparison counts, whatever the sign of its point;
+    ``point`` is checked for shape only.
     """
     rejected = np.asarray(rejected, dtype=bool)
     point = np.asarray(point, dtype=float)
