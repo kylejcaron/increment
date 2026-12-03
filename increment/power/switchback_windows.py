@@ -256,7 +256,8 @@ class SwitchbackWindowBaseline(CodedModel, BaseModel):
             ),
             Fraction(0),
         )
-        mean_control = float(level) if level > 0 else None
+        # Ratio metrics have no percent lift (guide: unsupported_construction), so no percent base.
+        mean_control = float(level) if level > 0 and stats.aggregation != "ratio" else None
         return cls(
             assignment=assignment,
             metric=stats.metric,

@@ -50,7 +50,7 @@ from increment.semantics.assignment import (
     SwitchbackWindow,
 )
 from tests.estimation.test_contrast import _make_window_stats
-from tests.test_switchback_window_frame import A6, B6, _window_pilot_baseline
+from tests.test_switchback_window_frame import A6, B6, A, B, _window_pilot_baseline
 
 
 def _assignment(p, independence_unit):
@@ -924,7 +924,17 @@ def test_pilot_control_level_is_the_window_weighted_control_mean():
 
 
 def test_planned_control_level_equals_the_runtime_control_moment():
-    stats = _make_window_stats(A6, B6)
+    # Four and five windows: count weights give 57/9, a plain average of the two means gives 6.5.
+    stats = _make_window_stats(A, B)
     baseline = SwitchbackWindowBaseline.from_pilot(stats, _assignment(0.5, "unit_cycle"))
     runtime_mean_c, _, _, _ = window_control_moments(stats.series)
+    assert baseline.mean_control == pytest.approx(57 / 9, rel=1e-12)
     assert baseline.mean_control == pytest.approx(float(runtime_mean_c), rel=1e-15)
+
+
+def test_ratio_pilot_has_no_percent_base():
+    ratio_a = (*A, (1, 1, 1, 1))
+    ratio_b = (*B, (1, 1, 1, 1, 1))
+    stats = _make_window_stats(ratio_a, ratio_b, aggregation="ratio")
+    baseline = SwitchbackWindowBaseline.from_pilot(stats, _assignment(0.5, "unit_cycle"))
+    assert baseline.mean_control is None
