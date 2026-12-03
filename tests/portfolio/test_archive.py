@@ -895,7 +895,14 @@ def test_leaving_out_a_registered_experiment_requires_an_inclusion_rule(tmp_path
 
     listed = _replication_set(archive, experiments=MARKETS[:3], inclusion_rule="west canceled")
     assert [m.experiment_id for m in listed.members] == list(MARKETS[:3])
-    assert len(_replication_set(archive, inclusion_rule=None).members) == len(MARKETS)
+    complete = _replication_set(archive, inclusion_rule=None)
+    assert len(complete.members) == len(MARKETS)
+
+    # A set built before another experiment was registered now leaves it out unexplained.
+    _register(archive, "central")
+    with pytest.raises(CodedError) as excinfo:
+        archive.records(ParquetResultsStore(tmp_path / "runs"), complete)
+    assert _code(excinfo) == "portfolio.archive.replication_set_mismatch"
 
 
 @pytest.mark.integration

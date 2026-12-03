@@ -556,12 +556,9 @@ class ExperimentArchive:
         other arguments are your judgments, passed to ``ReplicationSet`` as given.
         """
         declared, entries = self._select(program, experiments)
-        listed = {experiment_id for experiment_id, _ in entries}
-        left_out = any(
-            entry.program == program and experiment_id not in listed
-            for experiment_id, entry in self._entries.items()
-        )
-        if left_out and inclusion_rule is None:
+        if self._leaves_out_registered(program, {eid for eid, _ in entries}) and (
+            inclusion_rule is None
+        ):
             # A registered experiment left out of the set must be accounted for in writing.
             refuse(
                 MODEL_FIELD_REFUSALS["model.field.missing"],
@@ -610,6 +607,15 @@ class ExperimentArchive:
         program = programs.pop()
         if replications.target_settings != self._programs[program].population:
             refuse(_SET_MISMATCH, reason="its target settings are not the program's population")
+        members_ids = {member.experiment_id for member in members}
+        if (
+            self._leaves_out_registered(program, members_ids)
+            and replications.inclusion_rule is None
+        ):
+            refuse(
+                _SET_MISMATCH,
+                reason="it leaves out a registered experiment without an inclusion_rule",
+            )
         _, entries = self._select(program, [member.experiment_id for member in members])
         for member, built in zip(
             members, self._members(program, entries, members[0].metric), strict=True
@@ -633,6 +639,13 @@ class ExperimentArchive:
             return Replication(member=member, scale=scale, status="missing", reason=reason)
         handle, _ = self._open_checked(store, member.experiment_id, paired=False)
         return capture(member, handle.envelope(), scale=scale)
+
+    def _leaves_out_registered(self, program: str, included: set[str]) -> bool:
+        """Whether a registered experiment of ``program`` is missing from ``included``."""
+        return any(
+            entry.program == program and experiment_id not in included
+            for experiment_id, entry in self._entries.items()
+        )
 
     def _select(
         self, program: str, experiments: Sequence[str] | None
