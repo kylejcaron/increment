@@ -475,6 +475,16 @@ def test_pandas_nullable_missing_stays_null(column, values, spec):
     assert pd.isna(rows[("a", 0, 0, 0)][0])
 
 
+def test_pandas_nullable_integer_total_stays_exact_beside_a_null_step():
+    # 2**53 + 1 rounds to 2**53 as a float, so a float route would total 2**53 here.
+    first = _events("orders", pd.array([2**53 + 1, 1], dtype="Int64"))
+    second = _events("orders", pd.array([2, pd.NA], dtype="Int64"), key=("a", 0, 0, 1))
+    native = pd.concat([pd.DataFrame(first), pd.DataFrame(second)], ignore_index=True)
+    rows, _ = _combine_native(native, [MetricSpec(name="orders")])
+    assert rows[("a", 0, 0, 0)] == (2**53 + 2,)
+    assert pd.isna(rows[("a", 0, 0, 1)][0])
+
+
 def test_cuped_covariate_outside_the_events_frame_is_not_read():
     method = Method.cuped(covariates=CupedCovariate(name="pre_orders", kind="continuous"))
     spec = MetricSpec(name="orders", decision_method=method)
