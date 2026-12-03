@@ -498,3 +498,62 @@ def test_window_law_integrity_without_counts_is_not_checked():
     result = window_law_integrity(_window_stats(treated=None, control=None))
     assert result.status == "not_checked_missing_counts"
     assert result.code == "integrity.counts_missing"
+
+
+def test_window_law_design_checks_counts_through_assignment_integrity():
+    from increment.estimation.assignment_integrity import assignment_integrity
+    from increment.semantics.assignment import (
+        BernoulliWindowOrder,
+        SwitchbackAssignment,
+        SwitchbackWindow,
+    )
+
+    design = SwitchbackAssignment(
+        sequence=BernoulliWindowOrder(probability_treated=0.3, independence_unit="unit_cycle"),
+        window=SwitchbackWindow(washout_steps=1, observation_steps=1),
+    )
+    result = assignment_integrity(design, {"control": 70, "treatment": 30})
+    assert result.status == "not_rejected"
+    assert result.observed == {"control": 70, "treatment": 30}
+    assert result.expected is not None
+    assert result.expected["control"] == pytest.approx(0.7)
+    assert result.expected["treatment"] == pytest.approx(0.3)
+
+    imbalanced = assignment_integrity(design, {"control": 10, "treatment": 90})
+    assert imbalanced.status == "failed"
+
+
+def test_window_law_design_without_counts_is_not_checked():
+    from increment.estimation.assignment_integrity import assignment_integrity
+    from increment.semantics.assignment import (
+        BernoulliWindowOrder,
+        SwitchbackAssignment,
+        SwitchbackWindow,
+    )
+
+    design = SwitchbackAssignment(
+        sequence=BernoulliWindowOrder(probability_treated=0.3, independence_unit="unit_cycle"),
+        window=SwitchbackWindow(washout_steps=1, observation_steps=1),
+    )
+    result = assignment_integrity(design, None)
+    assert result.status == "not_checked_missing_counts"
+    assert result.code == "integrity.counts_missing"
+
+
+def test_paired_law_without_order_draws_reports_zero_observed_counts():
+    from increment.estimation.assignment_integrity import assignment_integrity
+    from increment.semantics.assignment import (
+        SharedScheduleOrder,
+        SwitchbackAssignment,
+        SwitchbackWindow,
+    )
+
+    design = SwitchbackAssignment(
+        sequence=SharedScheduleOrder(probability_ct=0.5),
+        window=SwitchbackWindow(washout_steps=1, observation_steps=1),
+    )
+    result = assignment_integrity(design, None, order_draws=())
+    assert result.status == "not_checked_missing_counts"
+    assert result.code == "integrity.counts_missing"
+    assert result.observed == {"ct": 0, "tc": 0}
+    assert "order_draws" not in result.context

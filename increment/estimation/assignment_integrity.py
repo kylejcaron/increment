@@ -116,7 +116,7 @@ def _switchback_law_integrity(
     probabilities: Mapping[str, float],
     observed: Mapping[str, int] | None,
     population: Literal["assigned", "triggered"],
-    cumulative: bool,
+    counts_available: bool,
     constant_allocation: bool,
     context: Mapping[str, object] | None = None,
 ) -> IntegrityResult:
@@ -136,18 +136,18 @@ def _switchback_law_integrity(
     )
     if gated is not None:
         return gated
-    base_context = {"randomization_law": scheme, **(context or {})}
-    if not cumulative or observed is None:
+    law_context = {"randomization_law": scheme}
+    if not counts_available or observed is None:
         return IntegrityResult(
             analysis_population=population,
             construction="none",
             alpha=None,
-            observed=None,
+            observed=observed,
             expected=probabilities,
             randomization_grain=grain,
             status="not_checked_missing_counts",
             code="integrity.counts_missing",
-            context=base_context,
+            context=law_context,
         )
     result = sample_ratio_mismatch(
         observed,
@@ -166,7 +166,8 @@ def _switchback_law_integrity(
         randomization_grain=grain,
         code=None,
         context={
-            **base_context,
+            **law_context,
+            **(context or {}),
             "log_e_value": result.log_e_value,
             "unassigned_units": result.unassigned_units,
             "mixed_assignment_units": result.mixed_assignment_units,
@@ -189,7 +190,7 @@ def _window_law_integrity(
         probabilities=_window_probabilities(sequence.probability_treated),
         observed=counts,
         population=population,
-        cumulative=cumulative,
+        counts_available=cumulative and counts is not None,
         constant_allocation=constant_allocation,
     )
 
@@ -213,7 +214,7 @@ def window_law_integrity(
         probabilities=_window_probabilities(stats.treatment_probability),
         observed=counts,
         population="assigned",
-        cumulative=True,
+        counts_available=counts is not None,
         constant_allocation=True,
     )
 
@@ -275,18 +276,14 @@ def assignment_integrity(
                 constant_allocation=constant_allocation,
             )
         probabilities = {"ct": sequence.probability_ct, "tc": 1.0 - sequence.probability_ct}
-        observed = (
-            {name: sum(order == name for _, order in order_draws) for name in probabilities}
-            if order_draws
-            else None
-        )
+        observed = {name: sum(order == name for _, order in order_draws) for name in probabilities}
         return _switchback_law_integrity(
             scheme=sequence.scheme,
             grain=sequence.independence_unit,
             probabilities=probabilities,
             observed=observed,
             population=population,
-            cumulative=cumulative,
+            counts_available=cumulative and bool(order_draws),
             constant_allocation=constant_allocation,
             context={"order_draws": len(order_draws)},
         )
