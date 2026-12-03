@@ -860,6 +860,10 @@ def test_switchback_contrast_is_sampling_available_and_renders_its_effect():
     assert f"stat_sig={expected_verdict}" in decision
     assert result.relative_unavailable_reason == "not_recorded"
     assert "relative unavailable" not in text
+    from increment._interpretation import _render_effect
+
+    real_reason = result.model_copy(update={"relative_unavailable_reason": "zero_denominator"})
+    assert "value relative unavailable: zero_denominator." in _render_effect(real_reason)
 
 
 def test_decision_line_uses_interpreted_control_group():
