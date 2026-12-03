@@ -5292,14 +5292,14 @@ def _frame_setup(
     if occurrence:
         specs = [MetricSpec(name="orders", type="mean", value_column="orders", missing=missing)]
     else:
-        adjust = {"decision_method": Method.cuped(covariates="forecast")}
+        method = Method.cuped(covariates="forecast") if forecast_type is not None else None
         specs = [
             MetricSpec(
                 name=name,
                 type="conversion" if name == "ordered" else "mean",
                 value_column="order_count",
                 missing=missing,
-                **(adjust if forecast_type is not None else {}),
+                decision_method=method,
             )
             for name in metrics
         ]
