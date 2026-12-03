@@ -391,3 +391,21 @@ def test_per_arm_counts_without_control_position_refuse():
     with pytest.raises(InvalidRequestError) as exc_info:
         _fixed_count(4, {"B": 2, "C": 2})
     assert exc_info.value.code == "definition.assignment.fixed_count"
+
+
+def test_envelope_admits_per_arm_mapping():
+    envelope = SwitchbackStudyEnvelope(
+        identification=Randomized(
+            control_group="A", allocation={"A": 1 / 3, "B": 1 / 3, "C": 1 / 3}
+        ),
+        assignment=_fixed_count(6, {"B": 2, "C": 2}),
+    )
+    assert envelope.identification.allocation == {"A": 1 / 3, "B": 1 / 3, "C": 1 / 3}
+
+
+def test_omitted_allocation_is_derived_from_per_arm_counts():
+    envelope = SwitchbackStudyEnvelope(
+        identification=Randomized(control_group="A"),
+        assignment=_fixed_count(3, {"B": 1, "C": 1}),
+    )
+    assert envelope.identification.allocation == {"A": 1 / 3, "B": 1 / 3, "C": 1 / 3}

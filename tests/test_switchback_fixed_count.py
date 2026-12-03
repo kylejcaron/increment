@@ -18,6 +18,7 @@ from increment.estimation.results import contrast_p_value, contrast_rejection_si
 from increment.estimators import FixedCountOrder, SwitchbackAssignment, SwitchbackWindow
 from increment.semantics.design import Randomized
 from increment.semantics.unit_cycle import UnitCycleTApproximation
+from increment.switchback import _switchback_groups
 from increment.workflows import assignment_diagnostic
 from tests.analysis_factory import bound_source, contrast_rows, view_readout
 
@@ -342,3 +343,41 @@ def test_fixed_count_unrepresentable_contrast_refuses_after_exact_reduction():
         _build(rows, assignment)
     assert caught.value.code == "source.frame.switchback.numeric"
     assert caught.value.context["reason"] == "centered_contrast_reduction_overflow"
+
+
+def _arm_assignment(k, treated):
+    return SwitchbackAssignment(
+        periods_per_cycle=k,
+        sequence=FixedCountOrder(treated_periods=treated, independence_unit="unit_cycle"),
+        window=SwitchbackWindow(washout_steps=1, observation_steps=3, carryover_order=1),
+    )
+
+
+def test_multi_arm_allocation_weights_must_match_counts():
+    with pytest.raises(InvalidRequestError) as caught:
+        _switchback_groups(
+            Randomized(control_group="A", allocation={"A": 0.5, "B": 0.25, "C": 0.25}),
+            _arm_assignment(6, {"B": 2, "C": 2}),
+        )
+    assert caught.value.code == "source.frame.switchback.identification"
+    assert caught.value.context["reason"] == "unequal_allocation"
+    assert caught.value.context["expected_weights"] == {"A": 1 / 3, "B": 1 / 3, "C": 1 / 3}
+
+
+def test_multi_arm_allocation_within_one_ulp_is_accepted():
+    nudged = math.nextafter(1 / 3, 1.0)
+    control, treatments = _switchback_groups(
+        Randomized(control_group="A", allocation={"A": 1 / 3, "B": 1 / 3, "C": nudged}),
+        _arm_assignment(6, {"B": 2, "C": 2}),
+    )
+    assert (control, treatments) == ("A", ("B", "C"))
+
+
+def test_mapping_keys_must_equal_non_control_arms():
+    with pytest.raises(InvalidRequestError) as caught:
+        _switchback_groups(
+            Randomized(control_group="A", allocation={"A": 1 / 3, "B": 1 / 3, "D": 1 / 3}),
+            _arm_assignment(6, {"B": 2, "C": 2}),
+        )
+    assert caught.value.code == "source.frame.switchback.identification"
+    assert caught.value.context["reason"] == "invalid_allocation"
