@@ -1311,8 +1311,6 @@ def _row_construction(stats: _MetricDesign) -> PercentLiftConstruction | None:
         return "ratio"
     if stats.forecast_column is not None:
         return "forecast_adjusted"
-    if stats.randomization_law == "bernoulli_window":
-        return "window_difference"
     return None
 
 
@@ -1340,6 +1338,17 @@ def _percent_row(
     }
 
 
+_WINDOW_NO_POINT_REASONS = frozenset({"insufficient_replicates", "numeric_range"})
+
+
+def _no_point_reason(failure: DecisionFailure | None) -> str:
+    """The additive row's reason when no point was estimated."""
+    reason = None if failure is None else failure.context.get("reason")
+    if isinstance(reason, str) and reason in _WINDOW_NO_POINT_REASONS:
+        return reason
+    return "unobserved_response"
+
+
 def _percent_lift_fields(
     *,
     metric: str,
@@ -1347,6 +1356,7 @@ def _percent_lift_fields(
     alternative: str,
     alpha: float,
     point: float | None,
+    no_point_reason: str = "unobserved_response",
     construction: PercentLiftConstruction | None = None,
     control: _ControlState | None = None,
     no_test_reason: str | None = None,
@@ -1355,7 +1365,7 @@ def _percent_lift_fields(
     if construction is not None:
         return _percent_row(metric, "unsupported_construction", construction=construction)
     if point is None:
-        return _percent_row(metric, "unobserved_response")
+        return _percent_row(metric, no_point_reason)
     if control is None:
         return _percent_row(metric, "control_level_unrecorded")
     level = control.level
@@ -1426,6 +1436,7 @@ def _metric_row(
             alternative=procedure.alternative,
             alpha=procedure.alpha,
             point=None if estimate is None else estimate.value,
+            no_point_reason=_no_point_reason(failure),
             construction=_row_construction(stats),
         ),
         **stats.model_dump(include=set(_MetricDesign.model_fields)),

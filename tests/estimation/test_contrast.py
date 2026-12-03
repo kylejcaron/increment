@@ -8,6 +8,7 @@ import pytest
 from scipy.stats import t as _t
 
 from increment.decision import ContrastDecisionProcedure, FixedInference, NoFamily
+from increment.declarations import ContrastHypothesisKey
 from increment.errors import CapabilityError, CodedError, InvalidRequestError
 from increment.estimation.contrast import (
     ContrastPartition,
@@ -16,8 +17,10 @@ from increment.estimation.contrast import (
     WindowContrastStats,
     estimate_contrast,
     reduce_contrast_partitions,
+    unavailable_contrast,
 )
 from increment.estimation.contrast_results import ContrastResult
+from increment.estimation.decision_types import DecisionFailure
 from increment.estimation.results import contrast_p_value, contrast_stat_sig
 from increment.estimation.switchback_windows import (
     series_moments,
@@ -736,16 +739,12 @@ def test_evidence_without_control_moments_reports_control_level_unrecorded():
             ),
             "forecast_adjusted",
         ),
-        (
-            lambda: _make_window_stats(A, B),
-            "window_difference",
-        ),
         (lambda: unit_stats(metric="orders"), "variance_envelope"),
     ],
 )
 def test_unbuilt_constructions_keep_the_additive_row(build, construction):
     stats = build()
-    if construction in ("ratio", "window_difference"):
+    if construction == "ratio":
         procedure = _window_procedure()
     elif construction == "forecast_adjusted":
         procedure = _window_procedure(forecast_column="forecast")
@@ -764,3 +763,18 @@ def test_one_sided_rows_show_the_central_percent_interval():
     assert row.lift.alpha == 0.1
     assert row.lift.lb is not None
     assert row.lift.ub is not None
+
+
+def test_window_row_without_point_carries_its_failure_reason():
+    failure = DecisionFailure(
+        ContrastHypothesisKey("orders", "control", "treatment"),
+        "evidence.p_value.unavailable",
+        {"reason": "insufficient_replicates", "metric": "orders"},
+    )
+    row = unavailable_contrast(_make_window_stats(A), _window_procedure(), failure)
+    assert (row.lift, row.relative_unavailable_reason) == (None, "insufficient_replicates")
+
+
+def test_window_row_with_point_but_no_control_moments_reports_control_unrecorded():
+    (row,) = estimate_contrast(_make_window_stats(A, B), _window_procedure()).results
+    assert (row.lift, row.relative_unavailable_reason) == (None, "control_level_unrecorded")

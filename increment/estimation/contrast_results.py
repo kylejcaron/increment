@@ -130,9 +130,7 @@ def _contrast_identity(
 # Percent lift is the additive point over the control level. Its reason names why the
 # ratio cannot be kept as an interval or a point.
 PERCENT_LIFT_UNAVAILABLE: Final = "estimation.contrast.percent_lift_unavailable"
-PercentLiftConstruction = Literal[
-    "ratio", "forecast_adjusted", "variance_envelope", "several_arms", "window_difference"
-]
+PercentLiftConstruction = Literal["ratio", "forecast_adjusted", "variance_envelope", "several_arms"]
 ContrastRelativeReason = Literal[
     "unsupported_construction",
     "control_level_unrecorded",
@@ -172,6 +170,9 @@ _PERCENT_LIFT_POINT = frozenset(
         "joint_covariance_indefinite",
         "joint_covariance_unrepresentable",
     }
+)
+_PERCENT_LIFT_NO_POINT = frozenset(
+    {"unobserved_response", "insufficient_replicates", "numeric_range"}
 )
 _PERCENT_LIFT_ARM = frozenset({"zero_denominator", "nonpositive_arm_mean", "zero_variance"})
 
@@ -740,6 +741,8 @@ class ContrastResult(_FixedCountMetadata):
 
     def _valid_percent_point(self, reason: ContrastRelativeReason) -> bool:
         control, lift = self.mean_control, self.lift
+        if self.estimate is None and reason in _PERCENT_LIFT_NO_POINT:
+            return control is None and lift is None
         if reason in _PERCENT_LIFT_NO_CONTROL:
             if control is not None:
                 return False
