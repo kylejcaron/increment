@@ -858,7 +858,8 @@ def test_switchback_contrast_is_sampling_available_and_renders_its_effect():
 
     expected_verdict = contrast_results_to_readout([result])[0]["stat_sig"]
     assert f"stat_sig={expected_verdict}" in decision
-    assert result.relative_unavailable_reason == "not_recorded"
+    assert result.relative_unavailable_reason is None
+    assert result.relative_confidence_set is not None
     assert "relative unavailable" not in text
     from increment.estimation.contrast_results import PERCENT_LIFT_UNAVAILABLE, ContrastResult
 
@@ -867,6 +868,7 @@ def test_switchback_contrast_is_sampling_available_and_renders_its_effect():
         | {
             "mean_control": 0.0,
             "lift": None,
+            "relative_confidence_set": None,
             "relative_unavailable_reason": "zero_denominator",
             "relative_error_code": PERCENT_LIFT_UNAVAILABLE,
             "relative_error_context": {
@@ -1682,3 +1684,64 @@ def test_unavailable_reasons_stay_identifiable_across_methods_and_populations(tm
     (unavailable,) = (line for line in readout.splitlines() if line.startswith("Unavailable "))
     assert code in unavailable
     assert "method=region_adjusted" in unavailable
+
+
+_PERCENT_BOUNDED_ROWS = {
+    "a": [("CT", (10, 12)), ("TC", (13, 9))],
+    "b": [("CT", (8, 11)), ("TC", (9, 10))],
+}
+_PERCENT_POINT_ONLY_ROWS = {
+    "a": [("CT", (11, 15)), ("TC", (12, 10))],
+    "b": [("CT", (9, 10)), ("TC", (14, 8))],
+}
+
+
+def _percent_contrast_row(rows, *, null_abs=0.0):
+    from increment.estimation.contrast import estimate_contrast
+    from increment.estimation.decision_types import ContrastDecisionProcedure
+    from increment.semantics.assignment import IndependentBernoulliOrder
+    from increment.semantics.unit_cycle import UnitCycleTApproximation
+    from tests.test_frame_switchback import _reduce_rows
+
+    procedure = ContrastDecisionProcedure(
+        metric="y",
+        reference=UnitCycleTApproximation(),
+        role="primary",
+        alternative="two-sided",
+        null_abs=null_abs,
+        alpha=0.05,
+    )
+    stats = _reduce_rows(IndependentBernoulliOrder(probability_ct=0.5), rows)
+    return estimate_contrast(stats, procedure).results[0]
+
+
+def test_bounded_percent_lift_states_its_interval():
+    from increment._interpretation import render_effect_interpretation
+
+    row = _percent_contrast_row(_PERCENT_BOUNDED_ROWS)
+    assert row.lift.lb is not None and row.lift.ub is not None
+    text = render_effect_interpretation(row)
+    assert text is not None
+    assert f"Percent lift {row.lift.value:.1%}" in text
+    assert f"{row.lift.lb:.1%} to {row.lift.ub:.1%}" in text
+
+
+def test_point_only_percent_lift_says_no_interval_is_retained():
+    from increment._interpretation import render_effect_interpretation
+
+    row = _percent_contrast_row(_PERCENT_POINT_ONLY_ROWS)
+    assert row.lift.lb is None and row.lift.ub is None
+    text = render_effect_interpretation(row)
+    assert text is not None
+    assert f"Percent lift {row.lift.value:.1%}; no interval retained." in text
+
+
+def test_percent_lift_does_not_replace_the_additive_null():
+    from increment._interpretation import render_effect_interpretation
+
+    row = _percent_contrast_row(_PERCENT_BOUNDED_ROWS, null_abs=0.5)
+    assert row.lift is not None
+    text = render_effect_interpretation(row)
+    assert text is not None
+    assert f"Percent lift {row.lift.value:.1%}" in text
+    assert f"Additive null {0.5:.6g} is tested on the additive scale." in text

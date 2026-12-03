@@ -2326,3 +2326,47 @@ def test_unrepresentable_independent_unit_levels_leave_the_additive_row():
     assert (stats.reference_delta, stats.mean_residual, stats.m2_delta) == (0.0, 0.0, 0.0)
     assert stats.exact_delta_total == (0, 1)
     assert _control_quad(stats) == (None, None, None, None)
+
+
+_FIXED_COUNT_ROWS = {
+    "a": [("TCC", (12, 10, 11)), ("CCT", (6, 8, 10))],
+    "b": [("TCC", (9, 8, 7)), ("CCT", (4, 6, 9))],
+}
+
+
+def _law_case(law):
+    if law == "independent":
+        return IndependentBernoulliOrder(probability_ct=0.5), {
+            "a": [("CT", (10, 12)), ("TC", (13, 9))],
+            "b": [("CT", (8, 11)), ("TC", (9, 10))],
+        }
+    if law == "shared":
+        return SharedScheduleOrder(probability_ct=0.5), {
+            "a": [("CT", (10, 13)), ("TC", (14, 11))],
+            "b": [("CT", (8, 9)), ("TC", (12, 12))],
+        }
+    independence = "unit_cycle" if law == "fixed_count_unit" else "shared_block"
+    return FixedCountOrder(treated_periods=1, independence_unit=independence), _FIXED_COUNT_ROWS
+
+
+@pytest.mark.parametrize("law", ["independent", "shared", "fixed_count_unit", "fixed_count_shared"])
+def test_each_law_tests_percent_lift_at_zero_with_the_additive_test(law):
+    from increment.estimation.contrast import estimate_contrast
+    from increment.estimation.decision_types import ContrastDecisionProcedure
+    from increment.estimation.results import contrast_p_value
+
+    sequence, rows = _law_case(law)
+    procedure = ContrastDecisionProcedure(
+        metric="y",
+        reference=None if "shared" in law else UnitCycleTApproximation(),
+        role="primary",
+        alternative="two-sided",
+        null_abs=0.0,
+        alpha=0.05,
+    )
+    row = estimate_contrast(_reduce_rows(sequence, rows), procedure).results[0]
+    assert row.relative_confidence_set is not None
+    assert row.relative_confidence_set.p_value(0.0) == pytest.approx(
+        contrast_p_value(row), rel=1e-12
+    )
+    assert row.relative_confidence_set.reference.df == row.dof

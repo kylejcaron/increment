@@ -26,6 +26,8 @@ from increment.estimation.switchback_windows import (
     window_ratio,
 )
 from increment.semantics.unit_cycle import UnitCycleTApproximation
+from tests.estimation.test_unit_cycle_envelope import envelope
+from tests.estimation.test_unit_cycle_envelope import stats as unit_stats
 
 
 @pytest.mark.parametrize(
@@ -580,3 +582,181 @@ def test_window_ratio_row_uses_the_ratio_route():
     assert fit.point is not None
     assert row.estimate.value == pytest.approx(fit.point)
     assert row.dof == pytest.approx(fit.dof)
+
+
+def _sample(deltas, controls, **changes):
+    """Unit-cycle stats for one replicate per unit, with control moments."""
+    d = [Fraction(x) for x in deltas]
+    c = [Fraction(x) for x in controls]
+    n = len(d)
+    dbar, cbar = sum(d) / n, sum(c) / n
+    values = {
+        "metric": "orders",
+        "n_units": n,
+        "n_cycles": n,
+        "ct_cycles": n,
+        "tc_cycles": 0,
+        "reference_delta": float(d[0]),
+        "mean_residual": float(dbar - d[0]),
+        "m2_delta": float(sum((x - dbar) ** 2 for x in d)),
+        "reference_control": float(c[0]),
+        "mean_control_residual": float(cbar - c[0]),
+        "m2_control": float(sum((y - cbar) ** 2 for y in c)),
+        "c2_delta_control": float(sum((x - dbar) * (y - cbar) for x, y in zip(d, c, strict=True))),
+        "exact_delta_total": sum(d).as_integer_ratio(),
+    }
+    values.update(changes)
+    return unit_stats(**values)
+
+
+def _percent_row(stats, **changes):
+    return estimate_contrast(stats, _procedure(**changes)).results[0]
+
+
+def test_percent_lift_is_the_fieller_set_on_the_replicate_t():
+    # a = 2, c = 11, var_a = var_c = 1/3, cov = 1/6, df = 2.
+    row = _percent_row(_sample((2, 3, 1), (10, 12, 11)))
+    q2 = _t.isf(0.025, 2) ** 2
+    A, B, C = 121 - q2 / 3, 22 - q2 / 6, 4 - q2 / 3
+    lo = (B - math.sqrt(B * B - A * C)) / A
+    hi = (B + math.sqrt(B * B - A * C)) / A
+    assert row.lift.value == 2 / 11
+    assert row.mean_control == 11.0
+    assert (row.lift.lb, row.lift.ub) == pytest.approx((lo, hi), rel=1e-12)
+    assert row.relative_unavailable_reason is None
+    assert row.estimate.value == 2.0
+
+
+def test_relative_p_value_at_zero_equals_the_additive_p_value():
+    row = _percent_row(_sample((2, 3, 1), (10, 12, 11)))
+    assert row.relative_confidence_set.p_value(0.0) == pytest.approx(
+        contrast_p_value(row), rel=1e-12
+    )
+    assert contrast_p_value(row) == pytest.approx(2 * _t.sf(2 / math.sqrt(1 / 3), 2), rel=1e-12)
+
+
+def test_weak_control_level_keeps_the_set_without_bounds():
+    row = _percent_row(_sample((2, 3, 1), (2, 0, 1)))
+    assert (row.lift.value, row.lift.lb, row.lift.ub) == (2.0, None, None)
+    assert row.relative_unavailable_reason is None
+    assert row.relative_error_code is None
+    assert row.relative_confidence_set.geometry == "disconnected"
+    (low, _), (_, high) = row.relative_confidence_set.intervals
+    assert (low, high) == (None, None)
+    assert row.estimate.lb is not None
+
+
+def test_four_noisy_replicates_give_a_point_without_bounds():
+    # a = 2, c = 3, var_a = 2/12, var_c = 20/12, cov = 6/12.
+    row = _percent_row(_sample((3, 1, 2, 2), (6, 0, 4, 2)))
+    assert row.lift.value == 2 / 3
+    assert row.lift.lb is None and row.lift.ub is None
+    assert row.relative_unavailable_reason is None
+    assert row.relative_confidence_set.geometry == "disconnected"
+
+
+def test_negative_control_level_has_no_percent_point():
+    row = _percent_row(_sample((2, 3, 1), (-10, -12, -11)))
+    assert row.lift is None
+    assert row.mean_control == -11.0
+    assert row.relative_unavailable_reason == "nonpositive_arm_mean"
+    assert row.estimate.value == 2.0
+    assert row.estimate.lb is not None
+
+
+def test_zero_control_level_has_no_percent_point():
+    row = _percent_row(_sample((2, 3, 1), (1, -1, 0)))
+    assert (row.lift, row.mean_control, row.relative_unavailable_reason) == (
+        None,
+        0.0,
+        "zero_denominator",
+    )
+
+
+def test_constant_control_level_with_varying_effect_keeps_point_only():
+    row = _percent_row(_sample((2, 3, 1), (11, 11, 11)))
+    assert (row.lift.value, row.lift.lb, row.relative_unavailable_reason) == (
+        2 / 11,
+        None,
+        "zero_variance",
+    )
+
+
+def test_proportional_replicates_have_zero_relative_variance():
+    row = _percent_row(_sample((2, 3, 4), (10, 15, 20)))
+    assert (row.lift.value, row.relative_unavailable_reason) == (
+        0.2,
+        "zero_relative_variance",
+    )
+
+
+def test_zero_standard_error_passes_through_with_the_percent_point():
+    row = _percent_row(_sample((2, 2, 2), (10, 12, 11)))
+    assert row.failure_context["reason"] == "zero_standard_error"
+    assert (row.lift.value, row.lift.lb, row.relative_unavailable_reason) == (
+        2 / 11,
+        None,
+        "zero_standard_error",
+    )
+
+
+def test_evidence_without_control_moments_reports_control_level_unrecorded():
+    row = _percent_row(
+        unit_stats(
+            metric="orders",
+            n_units=3,
+            n_cycles=3,
+            ct_cycles=3,
+            tc_cycles=0,
+            reference_delta=2.0,
+            m2_delta=2.0,
+        )
+    )
+    assert (row.lift, row.relative_unavailable_reason) == (None, "control_level_unrecorded")
+
+
+@pytest.mark.parametrize(
+    "build,construction",
+    [
+        (
+            lambda: _make_window_stats(*RATIO_UNITS, aggregation="ratio"),
+            "ratio",
+        ),
+        (
+            lambda: _make_window_stats(
+                *((arms, ys) for arms, ys, _ in FORECAST_UNITS),
+                forecast_column="forecast",
+                window_rows=tuple(
+                    tuple(
+                        (arm, Fraction(y), Fraction(f))
+                        for arm, y, f in zip(arms, ys, fs, strict=True)
+                    )
+                    for arms, ys, fs in FORECAST_UNITS
+                ),
+            ),
+            "forecast_adjusted",
+        ),
+        (lambda: unit_stats(metric="orders"), "variance_envelope"),
+    ],
+)
+def test_unbuilt_constructions_keep_the_additive_row(build, construction):
+    stats = build()
+    if construction == "ratio":
+        procedure = _window_procedure()
+    elif construction == "forecast_adjusted":
+        procedure = _window_procedure(forecast_column="forecast")
+    else:
+        procedure = _procedure(reference=envelope(metric="orders"))
+    row = estimate_contrast(stats, procedure).results[0]
+    assert row.relative_unavailable_reason == "unsupported_construction"
+    assert row.relative_error_code == "estimation.contrast.percent_lift_unavailable"
+    assert row.relative_error_context is not None
+    assert row.relative_error_context["construction"] == construction
+    assert row.lift is None
+
+
+def test_one_sided_rows_show_the_central_percent_interval():
+    row = _percent_row(_sample((2, 3, 1), (10, 12, 11)), alternative="greater")
+    assert row.lift.alpha == 0.1
+    assert row.lift.lb is not None
+    assert row.lift.ub is not None

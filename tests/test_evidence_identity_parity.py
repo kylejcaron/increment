@@ -538,6 +538,20 @@ def _post_capture_row_projection(expected: Any, actual: Any) -> Any:
             # Recorded answers predate the control-level moments.
             for key in CONTROL_MOMENT_FIELDS:
                 projected.pop(key, None)
+        percent_lift_keys = (
+            "lift",
+            "mean_control",
+            "relative_confidence_set",
+            "relative_unavailable_reason",
+            "relative_error_code",
+            "relative_error_context",
+        )
+        if actual.get("assignment") == "switchback" and not any(
+            key in expected for key in percent_lift_keys
+        ):
+            # Recorded answers predate percent lift.
+            for key in percent_lift_keys:
+                projected.pop(key, None)
         if "lift" in expected and "metric" in expected:
             projected, _ = _retained_capture_projection(expected, projected)
         return projected

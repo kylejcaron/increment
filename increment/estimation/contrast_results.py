@@ -510,7 +510,7 @@ class ContrastResult(_FixedCountMetadata):
         "failure_context",
         "decision_scope_reason_context",
         "relative_error_context",
-        when_used="json",
+        when_used="always",
     )
     def _dump_reason_context(self, value):
         return thaw(value)

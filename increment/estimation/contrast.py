@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from fractions import Fraction
 from types import MappingProxyType
 from typing import Any, Literal
@@ -46,9 +47,11 @@ from increment.estimation.arm_contract import (
     ContrastCompatibilityRequest,
 )
 from increment.estimation.contrast_results import (
+    PERCENT_LIFT_UNAVAILABLE,
     ContrastAggregation,
     ContrastResult,
     IndependenceGrain,
+    PercentLiftConstruction,
     RandomizationLaw,
     _contrast_identity,
     _FixedCountMetadata,
@@ -73,9 +76,11 @@ from increment.estimation.results import (
     RejectionSide,
     _contrast_residual_p_value,
     _fraction_endpoint,
+    _joint_reference_from_exact,
     contrast_evidence_available,
     contrast_rejection_side,
     contrast_stat_sig,
+    relative_confidence_set,
 )
 from increment.estimation.switchback_metrics import (
     SwitchbackMetricFit,
@@ -981,6 +986,14 @@ def _envelope_result(
         else None
     )
     return ContrastResult(
+        **_percent_lift_fields(
+            metric=stats.metric,
+            control_group=stats.control_group,
+            alternative=alternative,
+            alpha=procedure.alpha,
+            point=estimate.value,
+            construction="variance_envelope",
+        ),
         metric=stats.metric,
         control_group=stats.control_group,
         treatment_group=stats.treatment_group,
@@ -1211,6 +1224,15 @@ def _t_reference_result(
         else "retained_window_conversion_difference"
     )
     return ContrastResult(
+        **_percent_lift_fields(
+            metric=stats.metric,
+            control_group=stats.control_group,
+            alternative=procedure.alternative,
+            alpha=procedure.alpha,
+            point=point,
+            control=_control_state(stats, replicates),
+            no_test_reason="zero_standard_error" if standard_error == 0.0 else None,
+        ),
         metric=stats.metric,
         control_group=stats.control_group,
         treatment_group=stats.treatment_group,
@@ -1251,6 +1273,131 @@ def _t_reference_result(
     )
 
 
+@dataclass(frozen=True, slots=True)
+class _ControlState:
+    """Exact control-arm moments behind a percent-lift Fieller set."""
+
+    level: float
+    df: float
+    var_a: Fraction
+    var_c: Fraction
+    cov_ac: Fraction
+
+
+def _control_state(stats: ContrastStats, replicates: int) -> _ControlState | None:
+    """The control level and replicate moments, or None when they are not recorded."""
+    if (
+        stats.reference_control is None
+        or stats.mean_control_residual is None
+        or stats.m2_control is None
+        or stats.c2_delta_control is None
+    ):
+        return None
+    level = math.fsum((stats.reference_control, stats.mean_control_residual))
+    if not math.isfinite(level):
+        _raise("estimation.contrast.contrast_stats_reconstructed")
+    pairs = replicates * (replicates - 1)
+    return _ControlState(
+        level=level,
+        df=float(replicates - 1),
+        var_a=Fraction(stats.m2_delta) / pairs,
+        var_c=Fraction(stats.m2_control) / pairs,
+        cov_ac=Fraction(stats.c2_delta_control) / pairs,
+    )
+
+
+def _row_construction(stats: _MetricDesign) -> PercentLiftConstruction | None:
+    if stats.aggregation == "ratio":
+        return "ratio"
+    if stats.forecast_column is not None:
+        return "forecast_adjusted"
+    return None
+
+
+def _percent_row(
+    metric: str,
+    reason: str,
+    *,
+    lift: Estimate | None = None,
+    mean_control: float | None = None,
+    arm: str | None = None,
+    construction: PercentLiftConstruction | None = None,
+) -> dict[str, Any]:
+    context: dict[str, object] = {"metric": metric, "reason": reason}
+    if arm is not None:
+        context["arm"] = arm
+    if construction is not None:
+        context["construction"] = construction
+    return {
+        "lift": lift,
+        "mean_control": mean_control,
+        "relative_confidence_set": None,
+        "relative_unavailable_reason": reason,
+        "relative_error_code": PERCENT_LIFT_UNAVAILABLE,
+        "relative_error_context": context,
+    }
+
+
+def _percent_lift_fields(
+    *,
+    metric: str,
+    control_group: str,
+    alternative: str,
+    alpha: float,
+    point: float | None,
+    construction: PercentLiftConstruction | None = None,
+    control: _ControlState | None = None,
+    no_test_reason: str | None = None,
+) -> dict[str, Any]:
+    """Percent-lift fields for one row: a Fieller set, a point, or the reason for neither."""
+    if construction is not None:
+        return _percent_row(metric, "unsupported_construction", construction=construction)
+    if point is None:
+        return _percent_row(metric, "unobserved_response")
+    if control is None:
+        return _percent_row(metric, "control_level_unrecorded")
+    level = control.level
+    if level == 0.0:
+        return _percent_row(metric, "zero_denominator", mean_control=0.0, arm=control_group)
+    if level < 0.0:
+        return _percent_row(metric, "nonpositive_arm_mean", mean_control=level, arm=control_group)
+    try:
+        value = float(Fraction(point) / Fraction(level))
+    except OverflowError:
+        return _percent_row(metric, "relative_unrepresentable", mean_control=level)
+    lift = Estimate(value=value)
+    if no_test_reason is not None:
+        return _percent_row(metric, no_test_reason, lift=lift, mean_control=level)
+    if control.var_a > 0 and control.var_c == 0:
+        return _percent_row(
+            metric, "zero_variance", lift=lift, mean_control=level, arm=control_group
+        )
+    reference, reason = _joint_reference_from_exact(
+        a=point,
+        c=level,
+        var_a=control.var_a,
+        var_c=control.var_c,
+        cov_ac=control.cov_ac,
+        kind="t",
+        df=control.df,
+    )
+    if reference is None:
+        assert reason is not None
+        return _percent_row(metric, reason, lift=lift, mean_control=level)
+    relative = relative_confidence_set(reference, alpha=alpha, alternative=alternative)
+    kept = relative.estimate()
+    if kept is None or relative.geometry in ("empty", "unavailable"):
+        return _percent_row(metric, "relative_unrepresentable", mean_control=level)
+    return {
+        "lift": kept,
+        "mean_control": level,
+        "relative_confidence_set": relative,
+        "relative_unavailable_reason": None,
+        "relative_error_code": None,
+        "relative_error_context": None,
+    }
+
+
 def _metric_row(
     stats: _MetricDesign,
     procedure: ContrastDecisionProcedure,
@@ -1271,6 +1418,14 @@ def _metric_row(
         procedure.alternative,
     )
     return ContrastResult(
+        **_percent_lift_fields(
+            metric=stats.metric,
+            control_group=stats.control_group,
+            alternative=procedure.alternative,
+            alpha=procedure.alpha,
+            point=None if estimate is None else estimate.value,
+            construction=_row_construction(stats),
+        ),
         **stats.model_dump(include=set(_MetricDesign.model_fields)),
         method=method,
         reference=reference,
