@@ -274,7 +274,7 @@ experiments:
 | `observation_end` | Extends follow-up past enrollment. For a one-time intervention, set it to `end` plus the longest metric window so late enrollees mature; omit it when treatment stops with the experiment. |
 | `control_group` | Required. |
 | `plan` | `primary`, `secondaries` (one multiplicity family), and `guardrails` (tested one-sided on the adverse side), plus `alpha`, `q`, and `inference`. |
-| `design` | An `Encouragement` or `Observational` design; see the [encouragement](../guides/encouragement.md#declare-on-from_definitions) and [observational](../guides/observational.md) guides. |
+| `design` | An `Encouragement` or `Observational` design; see the [encouragement](../guides/encouragement.md#declare-on-from_definitions) and [observational](../guides/observational.md) guides. For a switchback, `mechanism: switchback` with `assignment`, `cycles`, the `roster`, `schedule` and `observations` relations, optional `columns` and `complete_event_metrics`; see the [switchback guide](../guides/switchback.md#analyze-a-switchback-from-warehouse-definitions). |
 | `n_pre_periods` | CUPED lookback. The window ends at first exposure and includes earlier events on the exposure date. |
 | `breakouts` | Lift by declared property. |
 | `cluster` | Randomization grain when it is coarser than `unit`; see [below](#randomization-grain-vs-analysis-grain). |
@@ -1130,7 +1130,9 @@ directly, and its results are marked live
 ([Reading results](../guides/reading-results.md) explains what that gives up). Scalar
 CUPED can use this live route. Multicovariate CUPED fitting and
 categorical-cell acquisition still require TEMP tables; if the warehouse cannot
-create them, use `from_frame` for those analyses.
+create them, use `from_frame` for those analyses. A switchback design never
+reads live and refuses with `source.switchback.capture_required`; pass a
+consistent extract to `from_switchback_frame` instead.
 
 ### When Ibis cannot translate an operation
 

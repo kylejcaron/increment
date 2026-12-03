@@ -15,22 +15,28 @@ from __future__ import annotations
 
 import html
 import json
-from collections.abc import Mapping, Sequence
-from dataclasses import fields, replace
-from typing import TYPE_CHECKING, Any
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, fields, replace
+from typing import TYPE_CHECKING, Any, Literal
 
 import coeftable as ct
 import narwhals as nw
+import pandas as pd
 from coeftable.collapsible import make_collapsible
 from coeftable.frame import SPLIT_JOINER
 from coeftable.labels import ROW_LABEL
+from great_tables import loc, style
 
 from increment.dashboard._format import guardrail_text
+from increment.dashboard._theme import coeftable_theme
 from increment.tables import readout_table
 
 if TYPE_CHECKING:
-    # Annotation-only: great_tables is a transitive dependency and this module is private.
+    from coeftable.spec import Cell, Footer, Prepared, Scan
+    from great_tables import GT
     from great_tables._gt_data import FormatFn, FormatterSkipElement
+
+    from increment.dashboard._theme import DashboardTheme
 
 __all__ = [
     "append_diagnostics",
@@ -108,6 +114,15 @@ def _metric_label(
     return to_html
 
 
+def _native_gt(table: ct.CoefTable) -> GT:
+    """Keep native body colors in the active dashboard palette."""
+    return (
+        table.gt()
+        .tab_options(table_background_color="inherit")
+        .tab_style(style=style.text(color=table.theme.text), locations=loc.body())
+    )
+
+
 def native_html(
     table: ct.CoefTable,
     metrics: Mapping[str, str],
@@ -116,7 +131,7 @@ def native_html(
     references: Mapping[str, Sequence[str]] | None = None,
 ) -> str:
     """``table`` as an HTML fragment whose identified row labels carry ``data-inc-metric``."""
-    rendered = table.gt()
+    rendered = _native_gt(table)
     html_columns = [
         column.label
         for column in table.columns
@@ -208,4 +223,186 @@ def resize_forest(table: ct.CoefTable, *, width: int, height: int) -> None:
     table.columns = tuple(
         replace(column, width=width, height=height) if isinstance(column, ct.Forest) else column
         for column in table.columns
+    )
+
+
+type InteractionTone = Literal["favorable", "unfavorable", "neutral", "detected"]
+
+
+@dataclass(frozen=True, slots=True)
+class InteractionNativeRow:
+    """An identified row with stored numbers and an escaped label fragment.
+
+    Numbers carry no text: the table heading, or the row label when rows differ, names the unit.
+    """
+
+    key: str
+    label_html: str
+    estimate: float | None
+    lower: float | None
+    upper: float | None
+    status: str
+    tone: InteractionTone
+    conditioning: str | None = None
+
+
+@dataclass(frozen=True)
+class _InteractionEstimate(ct.Estimate):
+    compact_rows: tuple[InteractionNativeRow, ...] = ()
+
+    def cell(self, ctx: Cell) -> str:
+        if self.compact_rows:
+            return self._compact_cell(ctx)
+        return super().cell(ctx)
+
+    def _compact_cell(self, ctx: Cell) -> str:
+        row = self.compact_rows[ctx.index]
+        if row.estimate is None:
+            return html.escape(row.status)
+        point = self.fmt(row.estimate)
+        detail = (
+            f"Interval: {self.fmt(row.lower)} to {self.fmt(row.upper)}"
+            if row.lower is not None and row.upper is not None
+            else "No interval"
+        )
+        if row.status:
+            detail += f". {row.status}"
+        return (
+            f'<span class="inc-combination-point inc-interaction-{row.tone}" tabindex="0" '
+            f'aria-label="{html.escape(f"{point}. {detail}", quote=True)}" '
+            f'data-inc-interval="{html.escape(detail, quote=True)}">{html.escape(point)}</span>'
+        )
+
+
+@dataclass(frozen=True)
+class _InteractionForest(ct.Forest):
+    tones: tuple[InteractionTone, ...] = ()
+
+    def prepare(self, scan: Scan) -> Prepared:
+        # Only the plot uses normalized coordinates; Estimate displays the stored numbers.
+        source = ct.Estimate(self.of, "plot_point", ci=("plot_lower", "plot_upper"))
+        return super().prepare(replace(scan, columns=(source,)))
+
+    def cell(self, ctx: Cell) -> str:
+        tone = self.tones[ctx.index]
+        theme = replace(ctx.theme, neutral=ctx.theme.muted) if tone == "neutral" else ctx.theme
+        role = "neutral" if tone == "detected" else tone
+        return _decorative_svg(super().cell(replace(ctx, theme=theme, color_rule=lambda *_: role)))
+
+    def footer(self, ctx: Footer) -> str | None:
+        markup = super().footer(ctx)
+        return _decorative_svg(markup) if markup is not None else None
+
+
+def _decorative_svg(markup: str) -> str:
+    return markup.replace("<svg ", '<svg aria-hidden="true" focusable="false" ', 1)
+
+
+def interaction_native(
+    rows: Sequence[InteractionNativeRow],
+    *,
+    row_heading: str,
+    estimate_heading: str,
+    extent: float,
+    number: Callable[[float], str],
+    axis_number: Callable[[float], str],
+    theme: DashboardTheme,
+    assignment_columns: tuple[str, ...] = (),
+) -> str:
+    """Render stored points and bounds on the same zero-centered metric axis."""
+    state_keys = tuple(f"assignment_{i}" for i in range(len(assignment_columns)))
+    assignment = {
+        key: [
+            _assignment_dot(name, row.conditioning[index]) if row.conditioning is not None else ""
+            for row in rows
+        ]
+        for index, (key, name) in enumerate(zip(state_keys, assignment_columns, strict=True))
+    }
+    points, lower, upper = (
+        [getattr(row, field) for row in rows] for field in ("estimate", "lower", "upper")
+    )
+    plotted_points = [point / extent if point is not None else None for point in points]
+    # A point with no interval is a marker, not a bar with two open ends.
+    data = pd.DataFrame(
+        {
+            **assignment,
+            "row_key": [row.key for row in rows],
+            "point": points,
+            "lower": lower,
+            "upper": upper,
+            "plot_point": plotted_points,
+            "plot_lower": [
+                bound / extent if bound is not None else point
+                for bound, point in zip(lower, plotted_points, strict=True)
+            ],
+            "plot_upper": [
+                bound / extent if bound is not None else point
+                for bound, point in zip(upper, plotted_points, strict=True)
+            ],
+            "status": [
+                f'<span class="inc-interaction-{row.tone}">{html.escape(row.status)}</span>'
+                for row in rows
+            ],
+        }
+    )
+    estimate = _InteractionEstimate(
+        estimate_heading,
+        "point",
+        ci=("lower", "upper"),
+        fmt=number,
+        ci_style=ct.CIStyle(layout="value_only" if state_keys else "stacked"),
+        compact_rows=tuple(rows) if state_keys else (),
+    )
+    forest = _InteractionForest(
+        "Interval plot",
+        of=estimate.label,
+        ylim=(-1.0, 1.0),
+        width=theme.charts.segment_forest_width,
+        height=28 if state_keys else theme.charts.segment_forest_height,
+        axis_fmt=lambda tick: axis_number(tick * extent),
+        tones=tuple(row.tone for row in rows),
+    )
+    table = ct.CoefTable(
+        data,
+        rows="row_key",
+        columns=(
+            (*[ct.Passthrough(key, key) for key in state_keys], forest, estimate)
+            if state_keys
+            else (estimate, forest, ct.Passthrough("Status", "status"))
+        ),
+        theme=coeftable_theme(theme),
+    )
+    if state_keys:
+        return (
+            _native_gt(table)
+            .cols_hide(columns="row_key")
+            .cols_label(
+                cases={
+                    **{
+                        key: html.escape(label)
+                        for key, label in zip(state_keys, assignment_columns, strict=True)
+                    },
+                    forest.label: "Effect",
+                }
+            )
+            .fmt(lambda value: value, columns=[*state_keys, forest.label, estimate.label])
+            .as_raw_html()
+        )
+    labels = {row.key: row.label_html for row in rows}
+    return (
+        _native_gt(table)
+        .cols_label(row_key=row_heading)
+        .fmt(lambda key: labels.get(key, ""), columns="row_key")
+        .fmt(lambda value: value, columns=["Status", "Interval plot", estimate.label])
+        .as_raw_html()
+    )
+
+
+def _assignment_dot(experiment: str, bit: str) -> str:
+    on = bit == "1"
+    label = html.escape(f"{experiment} {'on' if on else 'off'}", quote=True)
+    return (
+        f'<span class="inc-assignment-dot" role="img" aria-label="{label}" title="{label}" '
+        f'data-inc-assignment="{bit}">'
+        f"{'●' if on else '○'}</span>"
     )

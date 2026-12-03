@@ -27,6 +27,11 @@ from increment._evidence_types import (
 from increment._source_operations import (
     DashboardGroupDataOperation,
     ExploratorySourceOperation,
+    InteractionCombinationCellsOperation,
+    InteractionCombinationRegistrationOperation,
+    InteractionFocalFactsOperation,
+    InteractionHistoryOperation,
+    InteractionPairFactsOperation,
     NativeCoreSource,
 )
 from increment._source_types import (
@@ -42,7 +47,20 @@ from increment.decision import ContrastContext
 from increment.errors import CapabilityError, _ArtifactContractErrorMarker
 
 if TYPE_CHECKING:
+    from increment._interaction_types import InteractionHistoryCapture, InteractionHistoryRequest
     from increment.kernel.context import EvidenceExecutionContext
+    from increment.semantics.interaction_scan import (
+        CombinationCell,
+        CombinationFeed,
+        CombinationRegistration,
+        ExperimentIdentity,
+        FocalSourceFacts,
+        InteractionCombination,
+        InteractionScanPlan,
+        StudyFeedFact,
+        _PairAssignmentSource,
+    )
+    from increment.semantics.overlap import OverlapEvidence
 
 
 def load_moments_batch(
@@ -266,6 +284,87 @@ def load_dashboard_group_data(
             metrics=metrics, checkpoints=checkpoints, population=population
         )
     )
+
+
+def load_interaction_focal_facts(
+    source: EvidenceSource, plan: InteractionScanPlan
+) -> FocalSourceFacts | None:
+    """Verify the focal fact projections on the existing pinned definitions source."""
+    if not is_builtin_source(source) or declared_evidence(source).kind != "definitions":
+        return None
+    return cast(InteractionFocalFactsOperation, source).interaction_focal_facts(plan)
+
+
+def load_interaction_pair_facts(
+    source: EvidenceSource,
+    evidence: OverlapEvidence,
+    tables: Mapping[str, tuple[str, str, str]],
+    focal: ExperimentIdentity,
+) -> tuple[StudyFeedFact, ...]:
+    """Verify original warehouse evidence against its qualified physical feeds."""
+    return cast(InteractionPairFactsOperation, source).interaction_pair_facts(
+        evidence, tables, focal
+    )
+
+
+def load_interaction_combination_cells(
+    source: EvidenceSource,
+    catalog: str,
+    plan: InteractionScanPlan,
+    combination: InteractionCombination,
+    feed: CombinationFeed,
+    pairs: Mapping[ExperimentIdentity, _PairAssignmentSource],
+) -> tuple[CombinationCell, ...]:
+    """Reduce qualified joint facts without returning per-unit rows."""
+    return cast(InteractionCombinationCellsOperation, source).interaction_combination_cells(
+        catalog, plan, combination, feed, pairs
+    )
+
+
+def load_interaction_combination_registration(
+    source: EvidenceSource, catalog: str, registration: CombinationRegistration
+) -> bool:
+    """Verify the registered joint-comparison commitment on the sealed source."""
+    return cast(
+        InteractionCombinationRegistrationOperation, source
+    ).interaction_combination_registered(catalog, registration)
+
+
+def require_interaction_history_operation(source: EvidenceSource) -> InteractionHistoryOperation:
+    """Admit only the qualified built-in history operation before acquiring data."""
+    declaration = declared_evidence(source)
+    if (
+        not is_builtin_source(source)
+        or declaration.kind != "definitions"
+        or not isinstance(source, InteractionHistoryOperation)
+    ):
+        refuse_operation(
+            source,
+            "interaction_history",
+            tuple(sorted(declaration.operations)),
+            route="use from_definitions with a read-only DuckDB source and shared interaction history",
+        )
+    source._interaction_require_route()
+    return source
+
+
+def load_interaction_history(
+    operation: InteractionHistoryOperation, request: InteractionHistoryRequest
+) -> InteractionHistoryCapture:
+    """Acquire the configured family inside its existing source pin."""
+    return operation.interaction_history(request)
+
+
+def load_interaction_history_focal_facts(
+    source: EvidenceSource, request: InteractionHistoryRequest
+) -> FocalSourceFacts | None:
+    """Recheck an automatic attachment against the dashboard's pinned source."""
+    if not is_builtin_source(source):
+        return None
+    declaration = declared_evidence(source)
+    if declaration.kind != "definitions":
+        return None
+    return require_interaction_history_operation(source).interaction_history_focal_facts(request)
 
 
 def build_triggered_srm_provider(

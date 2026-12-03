@@ -22,6 +22,9 @@ oracle. Switchback estimates a different quantity (a fixed-horizon contrast
 over a switchback schedule), so it is exercised independently rather than
 compared row for row with that oracle.
 
+For one frozen score per unit, see the [CUPAC recipe](../guides/cupac.md)
+and its [fixed-horizon mean comparison](#capability-ingresses-cuped-external-prediction).
+
 Regenerate the evidence-backed tables with `uv run python scripts/render_capability_table.py` (or check them with `uv run python scripts/render_capability_table.py --check`). A bounded behavioral probe is `uv run --extra demo --extra tables --extra dashboard python scripts/probe_capability_table.py --case encouragement_margin_guardrail`; it exercises only that named parity case, not the full corpus.
 
 <!-- capability-table:ingresses:start -->
@@ -32,10 +35,13 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 | Shared definition: completed-order ratio | [not comparable](#capability-ingresses-shared-warehouse-metric-from_unit_summary) | [not comparable](#capability-ingresses-shared-warehouse-metric-from_unit_panel) | [not comparable](#capability-ingresses-shared-warehouse-metric-from_switchback_panel) | [supported](#capability-ingresses-shared-warehouse-metric-from_definitions) | [supported](#capability-ingresses-shared-warehouse-metric-from_unit_day_artifact) | [not comparable](#capability-ingresses-shared-warehouse-metric-from_moments) |
 | Declared + exploratory metrics in one physical capture | [refused (conditional)](#capability-ingresses-shared-capture-exploratory-from_unit_summary) | [refused (conditional)](#capability-ingresses-shared-capture-exploratory-from_unit_panel) | [refused (conditional)](#capability-ingresses-shared-capture-exploratory-from_switchback_panel) | [supported (conditional)](#capability-ingresses-shared-capture-exploratory-from_definitions) | [refused (conditional)](#capability-ingresses-shared-capture-exploratory-from_unit_day_artifact) | [refused (conditional)](#capability-ingresses-shared-capture-exploratory-from_moments) |
 | Whole-window + daily scopes in one physical capture | [refused (conditional)](#capability-ingresses-shared-capture-multiview-from_unit_summary) | [supported (conditional)](#capability-ingresses-shared-capture-multiview-from_unit_panel) | [refused (conditional)](#capability-ingresses-shared-capture-multiview-from_switchback_panel) | [supported (conditional)](#capability-ingresses-shared-capture-multiview-from_definitions) | [supported (conditional)](#capability-ingresses-shared-capture-multiview-from_unit_day_artifact) | [refused (conditional)](#capability-ingresses-shared-capture-multiview-from_moments) |
-| Mean CUPED, fixed horizon | [supported](#capability-ingresses-mean-cuped-fixed-horizon-from_unit_summary) | [supported](#capability-ingresses-mean-cuped-fixed-horizon-from_unit_panel) | [refused](#capability-ingresses-mean-cuped-fixed-horizon-from_switchback_panel) | [supported](#capability-ingresses-mean-cuped-fixed-horizon-from_definitions) | [supported](#capability-ingresses-mean-cuped-fixed-horizon-from_unit_day_artifact) | [supported](#capability-ingresses-mean-cuped-fixed-horizon-from_moments) |
+| Mean CUPED, fixed horizon | [supported](#capability-ingresses-mean-cuped-fixed-horizon-from_unit_summary) | [supported](#capability-ingresses-mean-cuped-fixed-horizon-from_unit_panel) | [supported / refused (conditional)](#capability-ingresses-mean-cuped-fixed-horizon-from_switchback_panel) | [supported](#capability-ingresses-mean-cuped-fixed-horizon-from_definitions) | [supported](#capability-ingresses-mean-cuped-fixed-horizon-from_unit_day_artifact) | [supported](#capability-ingresses-mean-cuped-fixed-horizon-from_moments) |
 | Ratio CUPED, fixed horizon | [supported](#capability-ingresses-ratio-cuped-fixed-horizon-from_unit_summary) | [supported](#capability-ingresses-ratio-cuped-fixed-horizon-from_unit_panel) | [refused](#capability-ingresses-ratio-cuped-fixed-horizon-from_switchback_panel) | [supported](#capability-ingresses-ratio-cuped-fixed-horizon-from_definitions) | [supported](#capability-ingresses-ratio-cuped-fixed-horizon-from_unit_day_artifact) | [supported](#capability-ingresses-ratio-cuped-fixed-horizon-from_moments) |
+| Mean CUPED with a frozen external prediction, fixed horizon | [supported](#capability-ingresses-cuped-external-prediction-from_unit_summary) | [supported](#capability-ingresses-cuped-external-prediction-from_unit_panel) | [refused](#capability-ingresses-cuped-external-prediction-from_switchback_panel) | [supported](#capability-ingresses-cuped-external-prediction-from_definitions) | [supported](#capability-ingresses-cuped-external-prediction-from_unit_day_artifact) | [supported](#capability-ingresses-cuped-external-prediction-from_moments) |
 | Mixed-covariate CUPED, fixed-horizon mean/ratio | [supported (conditional)](#capability-ingresses-mixed-covariate-cuped-fixed-horizon-from_unit_summary) | [supported (conditional)](#capability-ingresses-mixed-covariate-cuped-fixed-horizon-from_unit_panel) | [source limited (conditional)](#capability-ingresses-mixed-covariate-cuped-fixed-horizon-from_switchback_panel) | [supported (conditional)](#capability-ingresses-mixed-covariate-cuped-fixed-horizon-from_definitions) | [supported (conditional)](#capability-ingresses-mixed-covariate-cuped-fixed-horizon-from_unit_day_artifact) | [supported (conditional)](#capability-ingresses-mixed-covariate-cuped-fixed-horizon-from_moments) |
-| Ratio denominator-precision advisory, fixed horizon | [supported (conditional)](#capability-ingresses-ratio-denominator-advisory-fixed-horizon-from_unit_summary) | [supported (conditional)](#capability-ingresses-ratio-denominator-advisory-fixed-horizon-from_unit_panel) | [refused](#capability-ingresses-ratio-denominator-advisory-fixed-horizon-from_switchback_panel) | [supported (conditional)](#capability-ingresses-ratio-denominator-advisory-fixed-horizon-from_definitions) | [supported (conditional)](#capability-ingresses-ratio-denominator-advisory-fixed-horizon-from_unit_day_artifact) | [supported (conditional)](#capability-ingresses-ratio-denominator-advisory-fixed-horizon-from_moments) |
+| Unadjusted ratio, fixed horizon | [supported](#capability-ingresses-ratio-fixed-horizon-from_unit_summary) | [supported](#capability-ingresses-ratio-fixed-horizon-from_unit_panel) | [supported (conditional)](#capability-ingresses-ratio-fixed-horizon-from_switchback_panel) | [supported](#capability-ingresses-ratio-fixed-horizon-from_definitions) | [supported](#capability-ingresses-ratio-fixed-horizon-from_unit_day_artifact) | [supported](#capability-ingresses-ratio-fixed-horizon-from_moments) |
+| Fixed-horizon decisions with an explicit multiplicity policy | [supported](#capability-ingresses-fixed-horizon-decision-multiplicity-from_unit_summary) | [supported](#capability-ingresses-fixed-horizon-decision-multiplicity-from_unit_panel) | [refused (conditional)](#capability-ingresses-fixed-horizon-decision-multiplicity-from_switchback_panel) | [supported](#capability-ingresses-fixed-horizon-decision-multiplicity-from_definitions) | [supported](#capability-ingresses-fixed-horizon-decision-multiplicity-from_unit_day_artifact) | [supported](#capability-ingresses-fixed-horizon-decision-multiplicity-from_moments) |
+| Ratio denominator precision, fixed horizon | [supported (conditional)](#capability-ingresses-ratio-denominator-advisory-fixed-horizon-from_unit_summary) | [supported (conditional)](#capability-ingresses-ratio-denominator-advisory-fixed-horizon-from_unit_panel) | [unavailable (conditional)](#capability-ingresses-ratio-denominator-advisory-fixed-horizon-from_switchback_panel) | [supported (conditional)](#capability-ingresses-ratio-denominator-advisory-fixed-horizon-from_definitions) | [supported (conditional)](#capability-ingresses-ratio-denominator-advisory-fixed-horizon-from_unit_day_artifact) | [supported (conditional)](#capability-ingresses-ratio-denominator-advisory-fixed-horizon-from_moments) |
 | Informative Normal/Student-t/mixture log-lift priors, fixed-horizon mean/ratio/conversion/mean CUPED | [supported (conditional)](#capability-ingresses-informative-log-lift-priors-from_unit_summary) | [supported (conditional)](#capability-ingresses-informative-log-lift-priors-from_unit_panel) | [not comparable (conditional)](#capability-ingresses-informative-log-lift-priors-from_switchback_panel) | [supported (conditional)](#capability-ingresses-informative-log-lift-priors-from_definitions) | [supported (conditional)](#capability-ingresses-informative-log-lift-priors-from_unit_day_artifact) | [supported (conditional)](#capability-ingresses-informative-log-lift-priors-from_moments) |
 | Relative Normal/Student-t/mixture priors, fixed-horizon mean/ratio/conversion/mean CUPED | [supported (conditional)](#capability-ingresses-informative-relative-lift-priors-from_unit_summary) | [supported (conditional)](#capability-ingresses-informative-relative-lift-priors-from_unit_panel) | [not comparable (conditional)](#capability-ingresses-informative-relative-lift-priors-from_switchback_panel) | [supported (conditional)](#capability-ingresses-informative-relative-lift-priors-from_definitions) | [supported (conditional)](#capability-ingresses-informative-relative-lift-priors-from_unit_day_artifact) | [supported (conditional)](#capability-ingresses-informative-relative-lift-priors-from_moments) |
 | Relative Normal prior on breakout rows | [supported](#capability-ingresses-relative-prior-breakout-from_unit_summary) | [supported](#capability-ingresses-relative-prior-breakout-from_unit_panel) | [not comparable](#capability-ingresses-relative-prior-breakout-from_switchback_panel) | [supported](#capability-ingresses-relative-prior-breakout-from_definitions) | [supported](#capability-ingresses-relative-prior-breakout-from_unit_day_artifact) | [refused](#capability-ingresses-relative-prior-breakout-from_moments) |
@@ -47,7 +53,7 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 | Pooled percentile winsorization, fixed horizon, default size route | [supported (conditional)](#capability-ingresses-pooled-percentile-winsor-routes-from_unit_summary) | [refused (conditional)](#capability-ingresses-pooled-percentile-winsor-routes-from_unit_panel) | [refused](#capability-ingresses-pooled-percentile-winsor-routes-from_switchback_panel) | [supported (conditional)](#capability-ingresses-pooled-percentile-winsor-routes-from_definitions) | [supported (conditional)](#capability-ingresses-pooled-percentile-winsor-routes-from_unit_day_artifact) | [refused (conditional)](#capability-ingresses-pooled-percentile-winsor-routes-from_moments) |
 | Ratio metric under sequential inference | [supported](#capability-ingresses-ratio-sequential-from_unit_summary) | [supported](#capability-ingresses-ratio-sequential-from_unit_panel) | [refused](#capability-ingresses-ratio-sequential-from_switchback_panel) | [supported](#capability-ingresses-ratio-sequential-from_definitions) | [supported](#capability-ingresses-ratio-sequential-from_unit_day_artifact) | [supported](#capability-ingresses-ratio-sequential-from_moments) |
 | CUPED under sequential inference | [supported (conditional)](#capability-ingresses-mean-cuped-sequential-from_unit_summary) | [refused](#capability-ingresses-mean-cuped-sequential-from_unit_panel) | [refused](#capability-ingresses-mean-cuped-sequential-from_switchback_panel) | [supported](#capability-ingresses-mean-cuped-sequential-from_definitions) | [supported](#capability-ingresses-mean-cuped-sequential-from_unit_day_artifact) | [supported](#capability-ingresses-mean-cuped-sequential-from_moments) |
-| Ratio CUPED under sequential inference | [supported (conditional)](#capability-ingresses-ratio-cuped-sequential-from_unit_summary) | [refused (conditional)](#capability-ingresses-ratio-cuped-sequential-from_unit_panel) | [refused](#capability-ingresses-ratio-cuped-sequential-from_switchback_panel) | [supported (conditional)](#capability-ingresses-ratio-cuped-sequential-from_definitions) | [supported (conditional)](#capability-ingresses-ratio-cuped-sequential-from_unit_day_artifact) | [supported (conditional)](#capability-ingresses-ratio-cuped-sequential-from_moments) |
+| Ratio CUPED under sequential inference | [supported (conditional)](#capability-ingresses-ratio-cuped-sequential-from_unit_summary) | [refused (conditional)](#capability-ingresses-ratio-cuped-sequential-from_unit_panel) | [refused (conditional)](#capability-ingresses-ratio-cuped-sequential-from_switchback_panel) | [supported (conditional)](#capability-ingresses-ratio-cuped-sequential-from_definitions) | [supported (conditional)](#capability-ingresses-ratio-cuped-sequential-from_unit_day_artifact) | [supported (conditional)](#capability-ingresses-ratio-cuped-sequential-from_moments) |
 | Bounded conversion under asymptotic sequential inference | [supported (conditional)](#capability-ingresses-bounded-conversion-asymptotic-sequential-from_unit_summary) | [supported (conditional)](#capability-ingresses-bounded-conversion-asymptotic-sequential-from_unit_panel) | [refused](#capability-ingresses-bounded-conversion-asymptotic-sequential-from_switchback_panel) | [supported (conditional)](#capability-ingresses-bounded-conversion-asymptotic-sequential-from_definitions) | [supported (conditional)](#capability-ingresses-bounded-conversion-asymptotic-sequential-from_unit_day_artifact) | [supported (conditional)](#capability-ingresses-bounded-conversion-asymptotic-sequential-from_moments) |
 | Bounded retention (a start and end threshold) under asymptotic sequential inference | [refused](#capability-ingresses-bounded-retention-asymptotic-sequential-from_unit_summary) | [supported](#capability-ingresses-bounded-retention-asymptotic-sequential-from_unit_panel) | [refused](#capability-ingresses-bounded-retention-asymptotic-sequential-from_switchback_panel) | [supported](#capability-ingresses-bounded-retention-asymptotic-sequential-from_definitions) | [supported](#capability-ingresses-bounded-retention-asymptotic-sequential-from_unit_day_artifact) | [supported](#capability-ingresses-bounded-retention-asymptotic-sequential-from_moments) |
 | Bounded conversion under automatic exact Bernoulli monitoring without a registration | [supported (conditional)](#capability-ingresses-bounded-conversion-exact-bernoulli-from_unit_summary) | [supported (conditional)](#capability-ingresses-bounded-conversion-exact-bernoulli-from_unit_panel) | [refused](#capability-ingresses-bounded-conversion-exact-bernoulli-from_switchback_panel) | [supported (conditional)](#capability-ingresses-bounded-conversion-exact-bernoulli-from_definitions) | [supported (conditional)](#capability-ingresses-bounded-conversion-exact-bernoulli-from_unit_day_artifact) | [supported (conditional)](#capability-ingresses-bounded-conversion-exact-bernoulli-from_moments) |
@@ -101,6 +107,8 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 | Triggered clustered daily/as-of outcome readouts | [refused (conditional)](#capability-ingresses-triggered-clustered-day-axis-from_unit_summary) | [refused (conditional)](#capability-ingresses-triggered-clustered-day-axis-from_unit_panel) | [refused (conditional)](#capability-ingresses-triggered-clustered-day-axis-from_switchback_panel) | [refused / supported (conditional)](#capability-ingresses-triggered-clustered-day-axis-from_definitions) | [refused / supported (conditional)](#capability-ingresses-triggered-clustered-day-axis-from_unit_day_artifact) | [refused (conditional)](#capability-ingresses-triggered-clustered-day-axis-from_moments) |
 | Logged-policy contrast | [not expressible (conditional)](#capability-ingresses-logged-policy-contrast-from_unit_summary) | [not expressible (conditional)](#capability-ingresses-logged-policy-contrast-from_unit_panel) | [not expressible (conditional)](#capability-ingresses-logged-policy-contrast-from_switchback_panel) | [not expressible (conditional)](#capability-ingresses-logged-policy-contrast-from_definitions) | [not expressible (conditional)](#capability-ingresses-logged-policy-contrast-from_unit_day_artifact) | [not expressible (conditional)](#capability-ingresses-logged-policy-contrast-from_moments) |
 | TabularPolicy persistence (JSON dump and validate) | [not comparable (conditional)](#capability-ingresses-tabular-policy-persistence-from_unit_summary) | [not comparable (conditional)](#capability-ingresses-tabular-policy-persistence-from_unit_panel) | [not comparable (conditional)](#capability-ingresses-tabular-policy-persistence-from_switchback_panel) | [not comparable (conditional)](#capability-ingresses-tabular-policy-persistence-from_definitions) | [not comparable (conditional)](#capability-ingresses-tabular-policy-persistence-from_unit_day_artifact) | [not comparable (conditional)](#capability-ingresses-tabular-policy-persistence-from_moments) |
+| Switchback contrast by method, dataframe and warehouse definitions | [not measured](#capability-ingresses-switchback-warehouse-interactions-from_unit_summary) | [not measured](#capability-ingresses-switchback-warehouse-interactions-from_unit_panel) | [supported / not expressible / refused (conditional)](#capability-ingresses-switchback-warehouse-interactions-from_switchback_panel) | [supported / refused (conditional)](#capability-ingresses-switchback-warehouse-interactions-from_definitions) | [not measured](#capability-ingresses-switchback-warehouse-interactions-from_unit_day_artifact) | [not measured](#capability-ingresses-switchback-warehouse-interactions-from_moments) |
+| Custom unit comparisons | [supported (conditional)](#capability-ingresses-custom-comparisons-from_unit_summary) | [supported / construction limited / unsound / unfinished (conditional)](#capability-ingresses-custom-comparisons-from_unit_panel) | [refused (conditional)](#capability-ingresses-custom-comparisons-from_switchback_panel) | [supported / source limited (conditional)](#capability-ingresses-custom-comparisons-from_definitions) | [supported / source limited (conditional)](#capability-ingresses-custom-comparisons-from_unit_day_artifact) | [refused (conditional)](#capability-ingresses-custom-comparisons-from_moments) |
 | Mixed-covariate CUPED × scalar cuped | [supported](#capability-ingresses-cuped-linear-interaction-scalar_cuped-from_unit_summary) | [supported](#capability-ingresses-cuped-linear-interaction-scalar_cuped-from_unit_panel) | [source limited](#capability-ingresses-cuped-linear-interaction-scalar_cuped-from_switchback_panel) | [supported](#capability-ingresses-cuped-linear-interaction-scalar_cuped-from_definitions) | [supported](#capability-ingresses-cuped-linear-interaction-scalar_cuped-from_unit_day_artifact) | [supported](#capability-ingresses-cuped-linear-interaction-scalar_cuped-from_moments) |
 | Mixed-covariate CUPED × ratio | [supported](#capability-ingresses-cuped-linear-interaction-ratio-from_unit_summary) | [supported](#capability-ingresses-cuped-linear-interaction-ratio-from_unit_panel) | [source limited](#capability-ingresses-cuped-linear-interaction-ratio-from_switchback_panel) | [supported](#capability-ingresses-cuped-linear-interaction-ratio-from_definitions) | [supported](#capability-ingresses-cuped-linear-interaction-ratio-from_unit_day_artifact) | [supported](#capability-ingresses-cuped-linear-interaction-ratio-from_moments) |
 | Mixed-covariate CUPED × clustering | [unfinished](#capability-ingresses-cuped-linear-interaction-clustering-from_unit_summary) | [source limited](#capability-ingresses-cuped-linear-interaction-clustering-from_unit_panel) | [source limited](#capability-ingresses-cuped-linear-interaction-clustering-from_switchback_panel) | [unfinished](#capability-ingresses-cuped-linear-interaction-clustering-from_definitions) | [unfinished](#capability-ingresses-cuped-linear-interaction-clustering-from_unit_day_artifact) | [source limited](#capability-ingresses-cuped-linear-interaction-clustering-from_moments) |
@@ -110,7 +118,6 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 | Mixed-covariate CUPED × breakouts | [source limited](#capability-ingresses-cuped-linear-interaction-breakouts-from_unit_summary) | [supported](#capability-ingresses-cuped-linear-interaction-breakouts-from_unit_panel) | [source limited](#capability-ingresses-cuped-linear-interaction-breakouts-from_switchback_panel) | [supported](#capability-ingresses-cuped-linear-interaction-breakouts-from_definitions) | [supported](#capability-ingresses-cuped-linear-interaction-breakouts-from_unit_day_artifact) | [source limited](#capability-ingresses-cuped-linear-interaction-breakouts-from_moments) |
 | Mixed-covariate CUPED × multiplicity roles | [supported](#capability-ingresses-cuped-linear-interaction-multiplicity_roles-from_unit_summary) | [supported](#capability-ingresses-cuped-linear-interaction-multiplicity_roles-from_unit_panel) | [source limited](#capability-ingresses-cuped-linear-interaction-multiplicity_roles-from_switchback_panel) | [supported](#capability-ingresses-cuped-linear-interaction-multiplicity_roles-from_definitions) | [supported](#capability-ingresses-cuped-linear-interaction-multiplicity_roles-from_unit_day_artifact) | [supported](#capability-ingresses-cuped-linear-interaction-multiplicity_roles-from_moments) |
 | Mixed-covariate CUPED × triggered population | [source limited](#capability-ingresses-cuped-linear-interaction-triggered_population-from_unit_summary) | [source limited](#capability-ingresses-cuped-linear-interaction-triggered_population-from_unit_panel) | [source limited](#capability-ingresses-cuped-linear-interaction-triggered_population-from_switchback_panel) | [supported](#capability-ingresses-cuped-linear-interaction-triggered_population-from_definitions) | [supported](#capability-ingresses-cuped-linear-interaction-triggered_population-from_unit_day_artifact) | [source limited](#capability-ingresses-cuped-linear-interaction-triggered_population-from_moments) |
-| Custom unit comparisons | [supported (conditional)](#capability-ingresses-custom-comparisons-from_unit_summary) | [supported / construction limited / unsound / unfinished (conditional)](#capability-ingresses-custom-comparisons-from_unit_panel) | [refused (conditional)](#capability-ingresses-custom-comparisons-from_switchback_panel) | [supported / source limited (conditional)](#capability-ingresses-custom-comparisons-from_definitions) | [supported / source limited (conditional)](#capability-ingresses-custom-comparisons-from_unit_day_artifact) | [refused (conditional)](#capability-ingresses-custom-comparisons-from_moments) |
 
 <span id="capability-ingresses-shared-warehouse-metric"></span>
 
@@ -423,15 +430,25 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 
 **Recorded path:** `from_switchback_panel`
 
-**Status:** refused
+**Condition:** separate pre-assignment forecasts
 
-**Classification:** SOURCE
+**Status:** supported
+
+**Reason:** runs; its fixed-horizon contrast is a different estimand, exercised on its own and never row-compared with the matched-arm ingresses once the request declares a separate table of retained-window forecasts fixed before assignment
+
+**Stage:** request
+
+**Condition:** the predictor column is present only in the response frame
+
+**Status:** refused
 
 **Codes:** `source.frame.switchback.metric`
 
-**Reason:** switchback procedures apply no decision-method variance reduction
+**Reason:** A response column does not establish when the forecast was fixed.
 
-**Stage:** declaration
+**Operation:** `mean CUPED without a separate pre-assignment forecast table`
+
+**Stage:** construction
 
 <span id="capability-ingresses-mean-cuped-fixed-horizon-from_definitions"></span>
 
@@ -486,11 +503,11 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 
 **Status:** refused
 
-**Classification:** SOURCE
+**Classification:** CONSTRUCTION
 
 **Codes:** `source.frame.switchback.metric`
 
-**Reason:** switchback metrics must be a mean or a conversion
+**Reason:** forecast adjustment fits a signed retained-total difference for a mean, not a conversion probability or a difference of arm rates
 
 **Stage:** declaration
 
@@ -517,6 +534,71 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 **Recorded path:** `from_moments`
 
 **Status:** supported
+
+
+<span id="capability-ingresses-cuped-external-prediction"></span>
+
+### Mean CUPED with a frozen external prediction, fixed horizon
+
+<span id="capability-ingresses-cuped-external-prediction-from_unit_summary"></span>
+
+#### Mean CUPED with a frozen external prediction, fixed horizon — Unit summary
+
+**Recorded path:** `from_unit_summary`
+
+**Status:** supported
+
+<span id="capability-ingresses-cuped-external-prediction-from_unit_panel"></span>
+
+#### Mean CUPED with a frozen external prediction, fixed horizon — Unit panel
+
+**Recorded path:** `from_unit_panel`
+
+**Status:** supported
+
+<span id="capability-ingresses-cuped-external-prediction-from_switchback_panel"></span>
+
+#### Mean CUPED with a frozen external prediction, fixed horizon — Switchback panel
+
+**Recorded path:** `from_switchback_panel`
+
+**Status:** refused
+
+**Classification:** SOURCE
+
+**Codes:** `source.frame.switchback.metric`
+
+**Reason:** switchback procedures do not use CUPED.
+
+<span id="capability-ingresses-cuped-external-prediction-from_definitions"></span>
+
+#### Mean CUPED with a frozen external prediction, fixed horizon — Definitions
+
+**Recorded path:** `from_definitions`
+
+**Status:** supported
+
+**Note:** Bind the named pre-exposure score on the CUPED sensitivity.
+
+<span id="capability-ingresses-cuped-external-prediction-from_unit_day_artifact"></span>
+
+#### Mean CUPED with a frozen external prediction, fixed horizon — Unit-day artifact
+
+**Recorded path:** `from_unit_day_artifact`
+
+**Status:** supported
+
+**Note:** Reopen the artifact with the saved score and matching definition binding.
+
+<span id="capability-ingresses-cuped-external-prediction-from_moments"></span>
+
+#### Mean CUPED with a frozen external prediction, fixed horizon — Portable moments
+
+**Recorded path:** `from_moments`
+
+**Status:** supported
+
+**Note:** Replay a cube exported with the score's moments.
 
 
 <span id="capability-ingresses-mixed-covariate-cuped-fixed-horizon"></span>
@@ -620,13 +702,155 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 **Stage:** read
 
 
+<span id="capability-ingresses-ratio-fixed-horizon"></span>
+
+### Unadjusted ratio, fixed horizon
+
+<span id="capability-ingresses-ratio-fixed-horizon-from_unit_summary"></span>
+
+#### Unadjusted ratio, fixed horizon — Unit summary
+
+**Recorded path:** `from_unit_summary`
+
+**Status:** supported
+
+**Reason:** runs and agrees with every other running matched-arm ingress
+
+**Stage:** request
+
+<span id="capability-ingresses-ratio-fixed-horizon-from_unit_panel"></span>
+
+#### Unadjusted ratio, fixed horizon — Unit panel
+
+**Recorded path:** `from_unit_panel`
+
+**Status:** supported
+
+**Reason:** runs and agrees with every other running matched-arm ingress
+
+**Stage:** request
+
+<span id="capability-ingresses-ratio-fixed-horizon-from_switchback_panel"></span>
+
+#### Unadjusted ratio, fixed horizon — Switchback panel
+
+**Recorded path:** `from_switchback_panel`
+
+**Condition:** treatment rate minus control rate
+
+**Status:** supported
+
+**Reason:** runs; its fixed-horizon contrast is a different estimand, exercised on its own and never row-compared with the matched-arm ingresses
+
+**Stage:** request
+
+<span id="capability-ingresses-ratio-fixed-horizon-from_definitions"></span>
+
+#### Unadjusted ratio, fixed horizon — Definitions
+
+**Recorded path:** `from_definitions`
+
+**Status:** supported
+
+**Reason:** runs and agrees with every other running matched-arm ingress
+
+**Stage:** request
+
+<span id="capability-ingresses-ratio-fixed-horizon-from_unit_day_artifact"></span>
+
+#### Unadjusted ratio, fixed horizon — Unit-day artifact
+
+**Recorded path:** `from_unit_day_artifact`
+
+**Status:** supported
+
+**Reason:** runs and agrees with every other running matched-arm ingress
+
+**Stage:** request
+
+<span id="capability-ingresses-ratio-fixed-horizon-from_moments"></span>
+
+#### Unadjusted ratio, fixed horizon — Portable moments
+
+**Recorded path:** `from_moments`
+
+**Status:** supported
+
+**Reason:** runs and agrees with every other running matched-arm ingress
+
+**Stage:** request
+
+
+<span id="capability-ingresses-fixed-horizon-decision-multiplicity"></span>
+
+### Fixed-horizon decisions with an explicit multiplicity policy
+
+<span id="capability-ingresses-fixed-horizon-decision-multiplicity-from_unit_summary"></span>
+
+#### Fixed-horizon decisions with an explicit multiplicity policy — Unit summary
+
+**Recorded path:** `from_unit_summary`
+
+**Status:** supported
+
+<span id="capability-ingresses-fixed-horizon-decision-multiplicity-from_unit_panel"></span>
+
+#### Fixed-horizon decisions with an explicit multiplicity policy — Unit panel
+
+**Recorded path:** `from_unit_panel`
+
+**Status:** supported
+
+<span id="capability-ingresses-fixed-horizon-decision-multiplicity-from_switchback_panel"></span>
+
+#### Fixed-horizon decisions with an explicit multiplicity policy — Switchback panel
+
+**Recorded path:** `from_switchback_panel`
+
+**Condition:** explicit plan q or Bonferroni view correction
+
+**Status:** refused
+
+**Codes:** `source.frame.switchback.plan`
+
+**Reason:** A switchback can report multiple metrics but does not adjust a decision family.
+
+**Operation:** `declare a fixed-horizon switchback plan`
+
+**Stage:** construction
+
+<span id="capability-ingresses-fixed-horizon-decision-multiplicity-from_definitions"></span>
+
+#### Fixed-horizon decisions with an explicit multiplicity policy — Definitions
+
+**Recorded path:** `from_definitions`
+
+**Status:** supported
+
+<span id="capability-ingresses-fixed-horizon-decision-multiplicity-from_unit_day_artifact"></span>
+
+#### Fixed-horizon decisions with an explicit multiplicity policy — Unit-day artifact
+
+**Recorded path:** `from_unit_day_artifact`
+
+**Status:** supported
+
+<span id="capability-ingresses-fixed-horizon-decision-multiplicity-from_moments"></span>
+
+#### Fixed-horizon decisions with an explicit multiplicity policy — Portable moments
+
+**Recorded path:** `from_moments`
+
+**Status:** supported
+
+
 <span id="capability-ingresses-ratio-denominator-advisory-fixed-horizon"></span>
 
-### Ratio denominator-precision advisory, fixed horizon
+### Ratio denominator precision, fixed horizon
 
 <span id="capability-ingresses-ratio-denominator-advisory-fixed-horizon-from_unit_summary"></span>
 
-#### Ratio denominator-precision advisory, fixed horizon — Unit summary
+#### Ratio denominator precision, fixed horizon — Unit summary
 
 **Recorded path:** `from_unit_summary`
 
@@ -640,7 +864,7 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 
 <span id="capability-ingresses-ratio-denominator-advisory-fixed-horizon-from_unit_panel"></span>
 
-#### Ratio denominator-precision advisory, fixed horizon — Unit panel
+#### Ratio denominator precision, fixed horizon — Unit panel
 
 **Recorded path:** `from_unit_panel`
 
@@ -654,23 +878,25 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 
 <span id="capability-ingresses-ratio-denominator-advisory-fixed-horizon-from_switchback_panel"></span>
 
-#### Ratio denominator-precision advisory, fixed horizon — Switchback panel
+#### Ratio denominator precision, fixed horizon — Switchback panel
 
 **Recorded path:** `from_switchback_panel`
 
-**Status:** refused
+**Condition:** the denominator is nonzero but its marginal t interval includes zero
 
-**Classification:** SOURCE
+**Status:** unavailable
 
-**Codes:** `source.frame.switchback.metric`
+**Codes:** `evidence.p_value.unavailable`
 
-**Reason:** switchback metrics must be a mean or a conversion
+**Reason:** The absolute rate difference keeps its point but has no sampling interval or decision.
 
-**Stage:** declaration
+**Operation:** `sampling inference for a retained-window ratio difference`
+
+**Stage:** read
 
 <span id="capability-ingresses-ratio-denominator-advisory-fixed-horizon-from_definitions"></span>
 
-#### Ratio denominator-precision advisory, fixed horizon — Definitions
+#### Ratio denominator precision, fixed horizon — Definitions
 
 **Recorded path:** `from_definitions`
 
@@ -684,7 +910,7 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 
 <span id="capability-ingresses-ratio-denominator-advisory-fixed-horizon-from_unit_day_artifact"></span>
 
-#### Ratio denominator-precision advisory, fixed horizon — Unit-day artifact
+#### Ratio denominator precision, fixed horizon — Unit-day artifact
 
 **Recorded path:** `from_unit_day_artifact`
 
@@ -698,7 +924,7 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 
 <span id="capability-ingresses-ratio-denominator-advisory-fixed-horizon-from_moments"></span>
 
-#### Ratio denominator-precision advisory, fixed horizon — Portable moments
+#### Ratio denominator precision, fixed horizon — Portable moments
 
 **Recorded path:** `from_moments`
 
@@ -1123,7 +1349,7 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 
 **Classification:** SOURCE
 
-**Reason:** switchback metrics must be type='mean' or type='conversion'; quantile is refused before any frame is read (confirmed live: source.frame.switchback.metric).
+**Reason:** a switchback panel cannot estimate a quantile contrast.
 
 <span id="capability-ingresses-relative-prior-quantile-from_definitions"></span>
 
@@ -1556,9 +1782,9 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 
 **Classification:** SOURCE
 
-**Codes:** `source.frame.switchback.metric`
+**Codes:** `source.frame.switchback.plan`
 
-**Reason:** switchback metrics must be a mean or a conversion
+**Reason:** switchback contrasts support fixed inference only
 
 **Stage:** declaration
 
@@ -1746,15 +1972,17 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 
 **Recorded path:** `from_switchback_panel`
 
-**Status:** refused
+**Condition:** ratio adjustment is checked before the sequential plan
 
-**Classification:** SOURCE
+**Status:** refused
 
 **Codes:** `source.frame.switchback.metric`
 
-**Reason:** switchback metrics must be a mean or a conversion
+**Reason:** Only a mean accepts the scalar forecast adjustment.
 
-**Stage:** declaration
+**Operation:** `declare a CUPED ratio with sequential monitoring`
+
+**Stage:** construction
 
 <span id="capability-ingresses-ratio-cuped-sequential-from_definitions"></span>
 
@@ -1944,7 +2172,7 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 
 **Codes:** `source.frame.switchback.metric`
 
-**Reason:** switchback metrics must be a mean or a conversion
+**Reason:** a switchback frame has no retention or quantile contrast
 
 **Stage:** declaration
 
@@ -2124,7 +2352,7 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 
 **Codes:** `source.frame.switchback.metric`
 
-**Reason:** switchback metrics must be a mean or a conversion
+**Reason:** a switchback frame has no retention or quantile contrast
 
 **Stage:** declaration
 
@@ -2300,7 +2528,7 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 
 **Codes:** `source.frame.switchback.metric`
 
-**Reason:** switchback metrics must be a mean or a conversion
+**Reason:** a switchback frame has no retention or quantile contrast
 
 **Stage:** declaration
 
@@ -2486,7 +2714,7 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 
 **Codes:** `source.frame.switchback.metric`
 
-**Reason:** switchback source only constructs its supported mean/conversion metrics
+**Reason:** the switchback source has no retention contrast
 
 **Operation:** `sequential retention with threshold_days=int`
 
@@ -5770,7 +5998,7 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 
 **Codes:** `source.frame.switchback.metric`
 
-**Reason:** switchback metrics must be a mean or a conversion
+**Reason:** a switchback frame has no retention or quantile contrast
 
 **Stage:** declaration
 
@@ -5877,7 +6105,7 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 
 **Classification:** SOURCE
 
-**Reason:** switchback accepts only mean/conversion metrics and refuses a quantile catalog (source.frame.switchback.metric); it also has no registered sequential construction. This dataset has no switchback schedule.
+**Reason:** switchback panels have neither a quantile contrast nor sequential inference. This dataset has no switchback schedule.
 
 <span id="capability-ingresses-quantile-checkpoint-retention-from_definitions"></span>
 
@@ -6546,7 +6774,7 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 
 **Codes:** `source.frame.switchback.metric`
 
-**Reason:** switchback metrics are mean or conversion only
+**Reason:** a switchback panel does not identify a quantile contrast
 
 **Operation:** `planning_baseline(quantile)`
 
@@ -7706,6 +7934,502 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 **Stage:** read
 
 
+<span id="capability-ingresses-switchback-warehouse-interactions"></span>
+
+### Switchback contrast by method, dataframe and warehouse definitions
+
+<span id="capability-ingresses-switchback-warehouse-interactions-from_unit_summary"></span>
+
+#### Switchback contrast by method, dataframe and warehouse definitions — Unit summary
+
+**Recorded path:** `from_unit_summary`
+
+**Status:** not measured
+
+**Reason:** a switchback contrast needs a switchback schedule
+
+<span id="capability-ingresses-switchback-warehouse-interactions-from_unit_panel"></span>
+
+#### Switchback contrast by method, dataframe and warehouse definitions — Unit panel
+
+**Recorded path:** `from_unit_panel`
+
+**Status:** not measured
+
+**Reason:** a switchback contrast needs a switchback schedule
+
+<span id="capability-ingresses-switchback-warehouse-interactions-from_switchback_panel"></span>
+
+#### Switchback contrast by method, dataframe and warehouse definitions — Switchback panel
+
+**Recorded path:** `from_switchback_panel`
+
+**Condition:** Mean, default Student-t reference
+
+**Status:** supported
+
+**Reason:** runs; its fixed-horizon contrast is a different estimand, exercised on its own and never row-compared with the matched-arm ingresses
+
+**Stage:** request
+
+**Condition:** Ratio
+
+**Status:** supported
+
+**Reason:** runs; its fixed-horizon contrast is a different estimand, exercised on its own and never row-compared with the matched-arm ingresses
+
+**Stage:** request
+
+**Condition:** Forecast adjustment (CUPED)
+
+**Status:** supported
+
+**Reason:** runs; its fixed-horizon contrast is a different estimand, exercised on its own and never row-compared with the matched-arm ingresses once the request declares a separate table of retained-window forecasts fixed before assignment
+
+**Stage:** request
+
+**Condition:** Clustered assignment
+
+**Status:** not expressible
+
+**Reason:** from_switchback_panel takes no cluster= parameter: a switchback contrast has no arm-cluster shape
+
+**Stage:** declaration
+
+**Condition:** Sequential inference
+
+**Status:** refused
+
+**Classification:** SOURCE
+
+**Codes:** `source.frame.switchback.plan`
+
+**Reason:** switchback contrasts support fixed inference only
+
+**Stage:** declaration
+
+**Condition:** Winsorization
+
+**Status:** refused
+
+**Classification:** SOURCE
+
+**Codes:** `source.frame.switchback.metric`
+
+**Reason:** switchback aggregation applies no winsorization
+
+**Stage:** declaration
+
+**Condition:** Breakouts
+
+**Status:** refused
+
+**Classification:** SOURCE
+
+**Codes:** `facade.analysis.contrast_unavailable`
+
+**Reason:** switchback contrast evidence has no breakout, daily or as-of view
+
+**Stage:** request
+
+**Condition:** Several primary metrics
+
+**Status:** supported
+
+**Reason:** each metric keeps its own fixed-horizon decision and availability
+
+**Stage:** request
+
+**Condition:** Explicit multiplicity policy
+
+**Status:** refused
+
+**Classification:** SOURCE
+
+**Codes:** `source.frame.switchback.plan`
+
+**Reason:** a switchback contrast tests one absolute difference per metric and supplies no family correction
+
+**Stage:** declaration
+
+**Condition:** Prospective variance-envelope reference
+
+**Status:** supported
+
+**Reason:** a declared envelope replaces the Student-t reference
+
+**Stage:** request
+
+<span id="capability-ingresses-switchback-warehouse-interactions-from_definitions"></span>
+
+#### Switchback contrast by method, dataframe and warehouse definitions — Definitions
+
+**Recorded path:** `from_definitions`
+
+**Condition:** Mean, default Student-t reference
+
+**Status:** supported
+
+**Reason:** matches the dataframe route's point, interval, side and independent draws
+
+**Stage:** request
+
+**Condition:** Ratio
+
+**Status:** supported
+
+**Reason:** numerator and denominator period totals reduce jointly as on the dataframe route
+
+**Stage:** request
+
+**Condition:** Forecast adjustment (CUPED)
+
+**Status:** refused
+
+**Classification:** UNFINISHED
+
+**Codes:** `source.frame.switchback.plan`
+
+**Reason:** definitions declare no pre-assignment forecast relation for a switchback
+
+**Stage:** declaration
+
+**Tracked issue:** `w4az`
+
+**Condition:** Clustered assignment
+
+**Status:** refused
+
+**Classification:** CONSTRUCTION
+
+**Codes:** `source.frame.switchback.assignment`
+
+**Reason:** a switchback contrast's independent draw is the unit or unit-cycle order, so an arm-cluster declaration has no meaning
+
+**Stage:** declaration
+
+**Condition:** Sequential inference
+
+**Status:** refused
+
+**Classification:** SOURCE
+
+**Codes:** `source.frame.switchback.plan`
+
+**Reason:** switchback contrasts support fixed inference only
+
+**Stage:** declaration
+
+**Condition:** Winsorization
+
+**Status:** refused
+
+**Classification:** SOURCE
+
+**Codes:** `source.frame.switchback.metric`
+
+**Reason:** switchback aggregation applies no winsorization
+
+**Stage:** declaration
+
+**Condition:** Breakouts
+
+**Status:** refused
+
+**Classification:** SOURCE
+
+**Codes:** `source.frame.switchback.plan`
+
+**Reason:** switchback contrast evidence has no breakout view
+
+**Stage:** declaration
+
+**Condition:** Several primary metrics
+
+**Status:** supported
+
+**Reason:** each metric keeps its own fixed-horizon decision and availability
+
+**Stage:** request
+
+**Condition:** Explicit multiplicity policy
+
+**Status:** refused
+
+**Classification:** SOURCE
+
+**Codes:** `source.frame.switchback.plan`
+
+**Reason:** a switchback contrast tests one absolute difference per metric and supplies no family correction
+
+**Stage:** declaration
+
+**Condition:** Prospective variance-envelope reference
+
+**Status:** refused
+
+**Classification:** UNFINISHED
+
+**Codes:** `source.switchback.contrast_reference`
+
+**Reason:** inference parity covers the default Student-t reference only; pass a consistent extract to from_switchback_frame with contrast_references
+
+**Stage:** declaration
+
+**Tracked issue:** `w4az`
+
+**Note:** switchback design declared in warehouse definitions
+
+<span id="capability-ingresses-switchback-warehouse-interactions-from_unit_day_artifact"></span>
+
+#### Switchback contrast by method, dataframe and warehouse definitions — Unit-day artifact
+
+**Recorded path:** `from_unit_day_artifact`
+
+**Status:** not measured
+
+**Reason:** a switchback contrast needs a switchback schedule
+
+<span id="capability-ingresses-switchback-warehouse-interactions-from_moments"></span>
+
+#### Switchback contrast by method, dataframe and warehouse definitions — Portable moments
+
+**Recorded path:** `from_moments`
+
+**Status:** not measured
+
+**Reason:** a switchback contrast needs a switchback schedule
+
+
+<span id="capability-ingresses-custom-comparisons"></span>
+
+### Custom unit comparisons
+
+<span id="capability-ingresses-custom-comparisons-from_unit_summary"></span>
+
+#### Custom unit comparisons — Unit summary
+
+**Recorded path:** `from_unit_summary`
+
+**Condition:** whole-window parity
+
+**Status:** supported
+
+**Condition:** whole-window total
+
+**Status:** supported
+
+**Operation:** `run(comparisons=...)`
+
+**Stage:** read
+
+<span id="capability-ingresses-custom-comparisons-from_unit_panel"></span>
+
+#### Custom unit comparisons — Unit panel
+
+**Recorded path:** `from_unit_panel`
+
+**Condition:** whole-window parity
+
+**Status:** supported
+
+**Condition:** total, daily and as-of views
+
+**Status:** supported
+
+**Operation:** `run(comparisons=...)`
+
+**Stage:** read
+
+**Condition:** comparison receives unadjusted unit values when the built-in metric uses CUPED
+
+**Status:** supported
+
+**Operation:** `run(comparisons=...)`
+
+**Stage:** read
+
+**Condition:** ratio metrics cannot be represented by one supported scalar unit value
+
+**Status:** construction limited
+
+**Classification:** CONSTRUCTION
+
+**Reason:** unsupported scalar metric constructions do not provide a supported comparison value
+
+**Operation:** `run(comparisons=...)`
+
+**Stage:** read
+
+**Condition:** winsorized metrics are not accepted by custom comparisons
+
+**Status:** construction limited
+
+**Classification:** CONSTRUCTION
+
+**Reason:** winsorized values are excluded from custom comparisons
+
+**Operation:** `run(comparisons=...)`
+
+**Stage:** read
+
+**Condition:** clustered designs do not expose cluster-aware comparison slices
+
+**Status:** construction limited
+
+**Classification:** CONSTRUCTION
+
+**Reason:** comparison slices omit cluster identity and cluster-robust inference
+
+**Operation:** `run(comparisons=...)`
+
+**Stage:** read
+
+**Condition:** sequential plans and capture are refused
+
+**Status:** unsound
+
+**Classification:** UNSOUND
+
+**Reason:** fixed-look p-values are not valid under sequential monitoring
+
+**Operation:** `run(comparisons=...)`
+
+**Stage:** read
+
+**Condition:** breakout comparison cells retain identity as unavailable segment_view rows
+
+**Status:** unfinished
+
+**Classification:** UNFINISHED
+
+**Reason:** segmented views produce unavailable rows until segment unit slices are supported
+
+**Operation:** `run(comparisons=...)`
+
+**Stage:** read
+
+**Condition:** observational and encouragement designs are not supported
+
+**Status:** unsound
+
+**Classification:** UNSOUND
+
+**Reason:** two-sample randomized inference does not estimate effects for self-selected or encouragement assignments
+
+**Operation:** `run(comparisons=...)`
+
+**Stage:** read
+
+**Condition:** results remain exploratory_unadjusted
+
+**Status:** unfinished
+
+**Classification:** UNFINISHED
+
+**Reason:** adjustment is performed by the analyst after results are returned
+
+**Operation:** `adjust custom comparison p-values`
+
+**Stage:** read
+
+<span id="capability-ingresses-custom-comparisons-from_switchback_panel"></span>
+
+#### Custom unit comparisons — Switchback panel
+
+**Recorded path:** `from_switchback_panel`
+
+**Condition:** switchback is not an independent-unit comparison design
+
+**Status:** refused
+
+**Codes:** `comparison.design_unsupported`
+
+**Reason:** switchback comparisons require a different unit-level design
+
+**Operation:** `run(comparisons=...)`
+
+**Stage:** read
+
+<span id="capability-ingresses-custom-comparisons-from_definitions"></span>
+
+#### Custom unit comparisons — Definitions
+
+**Recorded path:** `from_definitions`
+
+**Condition:** whole-window parity
+
+**Status:** supported
+
+**Condition:** total rows
+
+**Status:** supported
+
+**Operation:** `run(comparisons=...)`
+
+**Stage:** read
+
+**Condition:** daily/as-of rows
+
+**Status:** source limited
+
+**Classification:** SOURCE
+
+**Reason:** warehouse per-day unit comparisons are not built
+
+**Operation:** `run(comparisons=...)`
+
+**Stage:** read
+
+<span id="capability-ingresses-custom-comparisons-from_unit_day_artifact"></span>
+
+#### Custom unit comparisons — Unit-day artifact
+
+**Recorded path:** `from_unit_day_artifact`
+
+**Condition:** whole-window parity
+
+**Status:** supported
+
+**Condition:** total rows
+
+**Status:** supported
+
+**Operation:** `run(comparisons=...)`
+
+**Stage:** read
+
+**Condition:** daily/as-of rows
+
+**Status:** source limited
+
+**Classification:** SOURCE
+
+**Reason:** warehouse per-day unit comparisons are not built
+
+**Operation:** `run(comparisons=...)`
+
+**Stage:** read
+
+<span id="capability-ingresses-custom-comparisons-from_moments"></span>
+
+#### Custom unit comparisons — Portable moments
+
+**Recorded path:** `from_moments`
+
+**Condition:** portable moments do not retain unit rows
+
+**Status:** refused
+
+**Codes:** `evidence.unit_rows_unavailable`
+
+**Reason:** portable moments cannot provide per-unit outcomes
+
+**Operation:** `run(comparisons=...)`
+
+**Stage:** read
+
+
 <span id="capability-ingresses-cuped-linear-interaction-scalar_cuped"></span>
 
 ### Mixed-covariate CUPED × scalar cuped
@@ -8485,235 +9209,6 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 **Reason:** Portable moments carry joint cells only for categorical-only fixed-horizon requests.
 
 **Stage:** construction
-
-
-<span id="capability-ingresses-custom-comparisons"></span>
-
-### Custom unit comparisons
-
-<span id="capability-ingresses-custom-comparisons-from_unit_summary"></span>
-
-#### Custom unit comparisons — Unit summary
-
-**Recorded path:** `from_unit_summary`
-
-**Condition:** whole-window parity
-
-**Status:** supported
-
-**Condition:** whole-window total
-
-**Status:** supported
-
-**Operation:** `run(comparisons=...)`
-
-**Stage:** read
-
-<span id="capability-ingresses-custom-comparisons-from_unit_panel"></span>
-
-#### Custom unit comparisons — Unit panel
-
-**Recorded path:** `from_unit_panel`
-
-**Condition:** whole-window parity
-
-**Status:** supported
-
-**Condition:** total, daily and as-of views
-
-**Status:** supported
-
-**Operation:** `run(comparisons=...)`
-
-**Stage:** read
-
-**Condition:** comparison receives unadjusted unit values when the built-in metric uses CUPED
-
-**Status:** supported
-
-**Operation:** `run(comparisons=...)`
-
-**Stage:** read
-
-**Condition:** ratio metrics cannot be represented by one supported scalar unit value
-
-**Status:** construction limited
-
-**Classification:** CONSTRUCTION
-
-**Reason:** unsupported scalar metric constructions do not provide a supported comparison value
-
-**Operation:** `run(comparisons=...)`
-
-**Stage:** read
-
-**Condition:** winsorized metrics are not accepted by custom comparisons
-
-**Status:** construction limited
-
-**Classification:** CONSTRUCTION
-
-**Reason:** winsorized values are excluded from custom comparisons
-
-**Operation:** `run(comparisons=...)`
-
-**Stage:** read
-
-**Condition:** clustered designs do not expose cluster-aware comparison slices
-
-**Status:** construction limited
-
-**Classification:** CONSTRUCTION
-
-**Reason:** comparison slices omit cluster identity and cluster-robust inference
-
-**Operation:** `run(comparisons=...)`
-
-**Stage:** read
-
-**Condition:** sequential plans and capture are refused
-
-**Status:** unsound
-
-**Classification:** UNSOUND
-
-**Reason:** fixed-look p-values are not valid under sequential monitoring
-
-**Operation:** `run(comparisons=...)`
-
-**Stage:** read
-
-**Condition:** breakout comparison cells retain identity as unavailable segment_view rows
-
-**Status:** unfinished
-
-**Classification:** UNFINISHED
-
-**Reason:** segmented views produce unavailable rows until segment unit slices are supported
-
-**Operation:** `run(comparisons=...)`
-
-**Stage:** read
-
-**Condition:** observational and encouragement designs are not supported
-
-**Status:** unsound
-
-**Classification:** UNSOUND
-
-**Reason:** two-sample randomized inference does not estimate effects for self-selected or encouragement assignments
-
-**Operation:** `run(comparisons=...)`
-
-**Stage:** read
-
-**Condition:** results remain exploratory_unadjusted
-
-**Status:** unfinished
-
-**Classification:** UNFINISHED
-
-**Reason:** adjustment is performed by the analyst after results are returned
-
-**Operation:** `adjust custom comparison p-values`
-
-**Stage:** read
-
-<span id="capability-ingresses-custom-comparisons-from_switchback_panel"></span>
-
-#### Custom unit comparisons — Switchback panel
-
-**Recorded path:** `from_switchback_panel`
-
-**Condition:** switchback is not an independent-unit comparison design
-
-**Status:** refused
-
-**Codes:** `comparison.design_unsupported`
-
-**Reason:** switchback comparisons require a different unit-level design
-
-**Operation:** `run(comparisons=...)`
-
-**Stage:** read
-
-<span id="capability-ingresses-custom-comparisons-from_definitions"></span>
-
-#### Custom unit comparisons — Definitions
-
-**Recorded path:** `from_definitions`
-
-**Condition:** whole-window parity
-
-**Status:** supported
-
-**Condition:** total rows
-
-**Status:** supported
-
-**Operation:** `run(comparisons=...)`
-
-**Stage:** read
-
-**Condition:** daily/as-of rows
-
-**Status:** source limited
-
-**Classification:** SOURCE
-
-**Reason:** warehouse per-day unit comparisons are not built
-
-**Operation:** `run(comparisons=...)`
-
-**Stage:** read
-
-<span id="capability-ingresses-custom-comparisons-from_unit_day_artifact"></span>
-
-#### Custom unit comparisons — Unit-day artifact
-
-**Recorded path:** `from_unit_day_artifact`
-
-**Condition:** whole-window parity
-
-**Status:** supported
-
-**Condition:** total rows
-
-**Status:** supported
-
-**Operation:** `run(comparisons=...)`
-
-**Stage:** read
-
-**Condition:** daily/as-of rows
-
-**Status:** source limited
-
-**Classification:** SOURCE
-
-**Reason:** warehouse per-day unit comparisons are not built
-
-**Operation:** `run(comparisons=...)`
-
-**Stage:** read
-
-<span id="capability-ingresses-custom-comparisons-from_moments"></span>
-
-#### Custom unit comparisons — Portable moments
-
-**Recorded path:** `from_moments`
-
-**Condition:** portable moments do not retain unit rows
-
-**Status:** refused
-
-**Codes:** `evidence.unit_rows_unavailable`
-
-**Reason:** portable moments cannot provide per-unit outcomes
-
-**Operation:** `run(comparisons=...)`
-
-**Stage:** read
 <!-- capability-table:ingresses:end -->
 
 Triggered encouragement compliance histories are dense calendar series from
@@ -8742,6 +9237,7 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 
 | Read | Definitions | Unit-day artifact | Other entry points |
 |---|---|---|---|
+| `prepare_interactions()` from original shared history | [supported / refused (conditional)](#capability-triggered-auxiliary-automatic-interaction-preparation-from_definitions) | [refused (conditional)](#capability-triggered-auxiliary-automatic-interaction-preparation-from_unit_day_artifact) | [refused (conditional)](#capability-triggered-auxiliary-automatic-interaction-preparation-other_entry_points) |
 | breakout view / `breakout_summaries()` with a declared trigger | [supported (conditional)](#capability-triggered-auxiliary-triggered-read-breakout-from_definitions) | [supported / refused (conditional)](#capability-triggered-auxiliary-triggered-read-breakout-from_unit_day_artifact) | [refused (conditional)](#capability-triggered-auxiliary-triggered-read-breakout-other_entry_points) |
 | `factor_summaries()` with a declared trigger | [supported (conditional)](#capability-triggered-auxiliary-triggered-read-factor-summaries-from_definitions) | [supported / refused (conditional)](#capability-triggered-auxiliary-triggered-read-factor-summaries-from_unit_day_artifact) | [refused (conditional)](#capability-triggered-auxiliary-triggered-read-factor-summaries-other_entry_points) |
 | `prepare_dashboard()` group data per population | [supported (conditional)](#capability-triggered-auxiliary-triggered-read-dashboard-group-from_definitions) | [refused (conditional)](#capability-triggered-auxiliary-triggered-read-dashboard-group-from_unit_day_artifact) | [refused (conditional)](#capability-triggered-auxiliary-triggered-read-dashboard-group-other_entry_points) |
@@ -8750,6 +9246,115 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 | `sitewide(population='triggered')` with a declared trigger | [supported / refused (conditional)](#capability-triggered-auxiliary-triggered-read-sitewide-from_definitions) | [supported / refused (conditional)](#capability-triggered-auxiliary-triggered-read-sitewide-from_unit_day_artifact) | [refused (conditional)](#capability-triggered-auxiliary-triggered-read-sitewide-other_entry_points) |
 | `estimate_cate()`, `validate_cate()`, `targeting_rule()`, `select_targeting_rule()` with a declared trigger | [supported / refused (conditional)](#capability-triggered-auxiliary-triggered-read-cate-from_definitions) | [supported / refused (conditional)](#capability-triggered-auxiliary-triggered-read-cate-from_unit_day_artifact) | [not comparable (conditional)](#capability-triggered-auxiliary-triggered-read-cate-other_entry_points) |
 | `health_check()` source diagnostics | [supported (conditional)](#capability-triggered-auxiliary-callable-experiment-health-from_definitions) | [supported (conditional)](#capability-triggered-auxiliary-callable-experiment-health-from_unit_day_artifact) | [supported (conditional)](#capability-triggered-auxiliary-callable-experiment-health-other_entry_points) |
+
+<span id="capability-triggered-auxiliary-automatic-interaction-preparation"></span>
+
+### `prepare_interactions()` from original shared history
+
+<span id="capability-triggered-auxiliary-automatic-interaction-preparation-from_definitions"></span>
+
+#### `prepare_interactions()` from original shared history — Definitions
+
+**Recorded path:** `from_definitions`
+
+**Condition:** read-only file-backed DuckDB with original shared history and compatible fixed-date definitions
+
+**Status:** supported
+
+**Operation:** `prepare_interactions()`
+
+**Stage:** prepare
+
+**Condition:** a definitions reader without the original-history operation
+
+**Status:** refused
+
+**Codes:** `evidence.operation_unavailable`
+
+**Reason:** SOURCE: Use a read-only native DuckDB file with original shared history.
+
+**Operation:** `prepare_interactions()`
+
+**Stage:** prepare
+
+**Note:** Independent binary experiments, ordinary mean/conversion recipes, fixed UTC windows; configured-only discovery, not a registry of every running experiment.
+
+<span id="capability-triggered-auxiliary-automatic-interaction-preparation-from_unit_day_artifact"></span>
+
+#### `prepare_interactions()` from original shared history — Unit-day artifact
+
+**Recorded path:** `from_unit_day_artifact`
+
+**Condition:** a reader without original shared assignment history
+
+**Status:** refused
+
+**Codes:** `evidence.operation_unavailable`
+
+**Reason:** SOURCE: This source does not retain original shared history; use a read-only native DuckDB definitions reader.
+
+**Operation:** `prepare_interactions()`
+
+**Stage:** prepare
+
+**Note:** Retained per-unit outcomes do not establish original joint eligibility or assignment decisions.
+
+<span id="capability-triggered-auxiliary-automatic-interaction-preparation-other_entry_points"></span>
+
+#### `prepare_interactions()` from original shared history — Other entry points
+
+**Recorded path:** `other_entry_points`
+
+**Condition:** a reader without original shared assignment history
+
+**Status:** refused
+
+**Codes:** `evidence.operation_unavailable`
+
+**Reason:** SOURCE: This source does not retain original shared history; use a read-only native DuckDB definitions reader.
+
+**Operation:** `prepare_interactions()`
+
+**Stage:** prepare
+
+**Condition:** a reader without original shared assignment history
+
+**Status:** refused
+
+**Codes:** `evidence.operation_unavailable`
+
+**Reason:** SOURCE: This source does not retain original shared history; use a read-only native DuckDB definitions reader.
+
+**Operation:** `prepare_interactions()`
+
+**Stage:** prepare
+
+**Condition:** a reader without original shared assignment history
+
+**Status:** refused
+
+**Codes:** `evidence.operation_unavailable`
+
+**Reason:** SOURCE: This source does not retain original shared history; use a read-only native DuckDB definitions reader.
+
+**Operation:** `prepare_interactions()`
+
+**Stage:** prepare
+
+**Condition:** a reader without original shared assignment history
+
+**Status:** refused
+
+**Codes:** `evidence.operation_unavailable`
+
+**Reason:** SOURCE: This source does not retain original shared history; use a read-only native DuckDB definitions reader.
+
+**Operation:** `prepare_interactions()`
+
+**Stage:** prepare
+
+**Note:** Manual frame/archive overlap tools remain separate; this is a source operation, not another estimator mode.
+
 
 <span id="capability-triggered-auxiliary-triggered-read-breakout"></span>
 

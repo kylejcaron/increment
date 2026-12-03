@@ -386,7 +386,7 @@ PARITY_DECLARATIONS = MappingProxyType(
                 ),
                 (
                     "from_switchback_panel",
-                    "SOURCE: switchback metrics must be type='mean' or type='conversion'; quantile is refused before any frame is read (confirmed live: source.frame.switchback.metric).",
+                    "SOURCE: a switchback panel cannot estimate a quantile contrast.",
                 ),
             ),
             refusals=(("from_moments", "source.frame.quantile_no_moments"),),
@@ -436,7 +436,7 @@ PARITY_DECLARATIONS = MappingProxyType(
                 ),
                 (
                     "from_switchback_panel",
-                    "SOURCE: switchback metrics must be type='mean' or type='conversion'; quantile is refused before any frame is read (confirmed live: source.frame.switchback.metric).",
+                    "SOURCE: a switchback panel cannot estimate a quantile contrast.",
                 ),
             ),
             refusals=(("from_moments", "source.frame.quantile_no_moments"),),
@@ -1073,6 +1073,18 @@ PARITY_DECLARATIONS = MappingProxyType(
             waive=(("from_switchback_panel", "SOURCE: switchback is a different design."),),
             refusals=(("from_switchback_panel", "source.frame.switchback.metric"),),
         ),
+        "cuped_external_prediction_fixed_horizon": ParityDeclaration(
+            attempted=(
+                "from_definitions",
+                "from_unit_day_artifact",
+                "from_unit_summary",
+                "from_unit_panel",
+                "from_moments",
+                "from_switchback_panel",
+            ),
+            waive=(("from_switchback_panel", "SOURCE: switchback procedures do not use CUPED."),),
+            refusals=(("from_switchback_panel", "source.frame.switchback.metric"),),
+        ),
         "mean_ratio_conversion_cuped_fixed_horizon": ParityDeclaration(
             attempted=(
                 "from_definitions",
@@ -1362,7 +1374,7 @@ PARITY_DECLARATIONS = MappingProxyType(
                 ),
                 (
                     "from_switchback_panel",
-                    "SOURCE: switchback metrics must be type='mean' or type='conversion'; quantile is refused before any frame is read (confirmed live: source.frame.switchback.metric).",
+                    "SOURCE: a switchback panel cannot estimate a quantile contrast.",
                 ),
             ),
             refusals=(("from_moments", "source.frame.quantile_no_moments"),),
@@ -1378,7 +1390,7 @@ PARITY_DECLARATIONS = MappingProxyType(
             waive=(
                 (
                     "from_switchback_panel",
-                    "SOURCE: switchback accepts only mean/conversion metrics and refuses a quantile catalog (source.frame.switchback.metric); it also has no registered sequential construction. This dataset has no switchback schedule.",
+                    "SOURCE: switchback panels have neither a quantile contrast nor sequential inference. This dataset has no switchback schedule.",
                 ),
             ),
         ),

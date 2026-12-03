@@ -89,10 +89,10 @@ from increment._plan_compatibility import (
 )
 from increment._source_types import _BuiltinMomentSource
 from increment._study import ParallelStudyEnvelope, SwitchbackStudyEnvelope
+from increment._switchback_refusals import SWITCHBACK_PLAN as _SWITCHBACK_DECISION
 from increment.compatibility import _conservative_divide
 from increment.declarations import Method
 from increment.errors import (
-    CapabilityError,
     CodedModel,
     IncrementWarning,
     InvalidRequestError,
@@ -147,16 +147,13 @@ from increment.semantics.unit_cycle import UnitCycleReference, _copy_references
 if TYPE_CHECKING:
     from ibis.backends.sql import SQLBackend
 
-    from increment.estimation.contrast import ContrastStats
+    from increment.estimation.contrast import ContrastEvidenceStats
     from increment.power.switchback import SwitchbackBaseline
+    from increment.power.switchback_profiles import (
+        SwitchbackConversionBaseline,
+        SwitchbackTrajectoryBaseline,
+    )
     from increment.query.session import WarehouseSession
-
-
-_SWITCHBACK_DECISION = RefusalSpec(
-    "source.frame.switchback.plan",
-    CapabilityError,
-    template="switchback decision rejected for {reason!r}: {message}",
-)
 
 
 def reject_switchback_decision(*, message: str, **context: object) -> NoReturn:
@@ -535,9 +532,11 @@ class ContrastContext(CodedModel, BaseModel):
 class ContrastSource(Protocol):
     context: ContrastContext
 
-    def contrast_stats(self, metric: Metric) -> ContrastStats: ...
+    def contrast_stats(self, metric: Metric) -> ContrastEvidenceStats: ...
 
-    def planning_baseline(self, metric: Metric) -> SwitchbackBaseline: ...
+    def planning_baseline(
+        self, metric: Metric
+    ) -> SwitchbackBaseline | SwitchbackTrajectoryBaseline | SwitchbackConversionBaseline: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -611,6 +610,7 @@ def compile_contrast_procedures(
     *,
     path: Literal["frame", "frame/contrast"] = "frame/contrast",
     contrast_references: Mapping[str, UnitCycleReference] | None = None,
+    forecast_columns: Mapping[str, str] | None = None,
 ) -> Mapping[str, ContrastDecisionProcedure]:
     """Compile one fixed, family-free decision rule per metric."""
     references = _copy_references(contrast_references)
@@ -716,6 +716,7 @@ def compile_contrast_procedures(
             alpha=test.alpha,
             preferred_direction=metric.declared_preferred_direction,
             reference=references.get(name),
+            forecast_column=forecast_columns.get(name) if forecast_columns else None,
         )
     return MappingProxyType(dict(procedures))
 

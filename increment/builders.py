@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any, Literal, cast, overload
 if TYPE_CHECKING:
     from ibis.backends.sql import SQLBackend
 
+    from increment._frame_switchback_observations import SwitchbackObservationSchedule
     from increment._metric_specs import MetricsArg
     from increment.artifacts import SourceSnapshotEvidence
     from increment.decision import ContrastSource
@@ -162,7 +163,12 @@ def _bind_definitions(
     from increment.query.native_source import DefinitionsMomentSource
     from increment.query.session import WarehouseSession
     from increment.semantics.loader import load, verify_sql_admission_matches_execution
-    from increment.semantics.models import Experiment as AnalysisExperiment
+    from increment.semantics.models import (
+        Experiment as AnalysisExperiment,
+    )
+    from increment.semantics.models import (
+        SwitchbackDeclaration,
+    )
     from increment.sequential_source import native_observation_mapping
 
     if on_mixed_assignment not in ("error", "warn", "exclude"):
@@ -184,6 +190,51 @@ def _bind_definitions(
     metrics_by_name = {m.name: m for m in defs.metrics}
     metrics = [metrics_by_name[name] for name in experiment.metric_names if name in metrics_by_name]
     design = experiment.resolved_design()
+
+    if isinstance(experiment.design, SwitchbackDeclaration):
+        from increment._study import SwitchbackObservationDesign, SwitchbackStudyEnvelope
+        from increment.decision import ContrastContext, compile_contrast_procedures
+        from increment.query.switchback_source import SwitchbackWarehouseSource
+        from increment.semantics.design import Randomized
+        from increment.switchback import default_unit_cycle_references
+
+        sequence = experiment.design.assignment.sequence
+        references = default_unit_cycle_references(metrics, sequence)
+        procedures = compile_contrast_procedures(
+            experiment.plan, metrics, path="frame", contrast_references=references
+        )
+        context = ContrastContext(
+            study_id=experiment.name,
+            study=SwitchbackStudyEnvelope(
+                identification=cast(Randomized, design),
+                assignment=experiment.design.assignment,
+                observation_design=SwitchbackObservationDesign(
+                    units=None,
+                    cycles=experiment.design.cycles,
+                    complete_event_metrics=experiment.design.complete_event_metrics,
+                ),
+            ),
+            metrics=tuple(metrics),
+            procedures=procedures,
+            contrast_references=references,
+        )
+        session = WarehouseSession(con, defs, source_snapshot_evidence=source_snapshot_evidence)
+        verify_sql_admission_matches_execution(defs, con)
+        session.drop_materialized()
+        source = SwitchbackWarehouseSource(session, experiment.design, context)
+        binding = bind_source(
+            source,
+            design,
+            defs=defs,
+            experiment=experiment,
+            con=con,
+            session=session,
+            experiment_name=experiment_name,
+            backend=backend,
+            store=store,
+            on_mixed_assignment=on_mixed_assignment,
+        )
+        return binding, definitions_digest
     experiment_plan = bind_automatic_sequential_plan(
         experiment.plan,
         metrics,
@@ -357,7 +408,7 @@ def _bind_artifact(
     return bind_source(source, source.context.design)
 
 
-def _bind_switchback(
+def _bind_switchback(  # noqa: PLR0913
     frame: IntoDataFrame,
     *,
     unit: str,
@@ -371,6 +422,8 @@ def _bind_switchback(
     experiment_id: str = "frame",
     plan: AnalysisPlan | None = None,
     contrast_references: Mapping[str, UnitCycleReference] | None = None,
+    schedule: SwitchbackObservationSchedule | None = None,
+    pre_assignment_forecasts: IntoDataFrame | None = None,
 ) -> SourceBinding:
     from increment.switchback import from_switchback_panel
 
@@ -387,6 +440,8 @@ def _bind_switchback(
         experiment_id=experiment_id,
         plan=plan,
         contrast_references=contrast_references,
+        schedule=schedule,
+        pre_assignment_forecasts=pre_assignment_forecasts,
     )
     binding = bind_source(cast(Any, source), identification)
     return SourceBinding(binding.state, input_backend=_input_backend_of(frame))
@@ -937,7 +992,7 @@ def from_unit_day_artifact(
     )
 
 
-def from_switchback_frame(
+def from_switchback_frame(  # noqa: PLR0913
     frame: IntoDataFrame,
     *,
     unit: str,
@@ -951,6 +1006,8 @@ def from_switchback_frame(
     experiment_id: str = "frame",
     plan: AnalysisPlan | None = None,
     contrast_references: Mapping[str, UnitCycleReference] | None = None,
+    schedule: SwitchbackObservationSchedule | None = None,
+    pre_assignment_forecasts: IntoDataFrame | None = None,
 ) -> tuple[Experiment, ExperimentReader]:
     binding = _bind_switchback(
         frame,
@@ -965,6 +1022,8 @@ def from_switchback_frame(
         experiment_id=experiment_id,
         plan=plan,
         contrast_references=contrast_references,
+        schedule=schedule,
+        pre_assignment_forecasts=pre_assignment_forecasts,
     )
     return resolver_for(binding)
 

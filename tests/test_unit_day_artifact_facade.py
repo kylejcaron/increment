@@ -52,6 +52,7 @@ from tests.analysis_factory import (
     make_binding_like,
     view_readout,
 )
+from tests.covariate_cases import allow_filled_covariate
 
 
 def _seed_event_log_input(*, with_pre_period: bool, with_late_returns: bool) -> pa.Table:
@@ -2599,6 +2600,7 @@ def test_triggered_scalar_refuse_ignores_missing_outside_population(
 
 @pytest.mark.slow
 @pytest.mark.parametrize("binding", ["property", "measure"])
+@allow_filled_covariate
 def test_triggered_scalar_imputation_ignores_missing_outside_population(
     tmp_path: Path, binding: str
 ) -> None:
@@ -2619,6 +2621,7 @@ def test_triggered_scalar_imputation_ignores_missing_outside_population(
 
 @pytest.mark.slow
 @pytest.mark.parametrize("binding", ["property", "measure"])
+@allow_filled_covariate
 def test_triggered_scalar_imputation_uses_triggered_population_mean(
     tmp_path: Path, binding: str
 ) -> None:
@@ -2650,6 +2653,7 @@ def test_triggered_scalar_imputation_uses_triggered_population_mean(
 
 @pytest.mark.slow
 @pytest.mark.parametrize("binding", ["property", "measure"])
+@allow_filled_covariate
 def test_triggered_scalar_all_null_within_population_refuses(tmp_path: Path, binding: str) -> None:
     con, native, (experiment, resolver), metric_name, _covariate_name = (
         _triggered_scalar_covariate_case(tmp_path, binding=binding, scenario="all_null")

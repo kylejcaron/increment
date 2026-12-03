@@ -4,6 +4,11 @@
 tests/test_readout_execution_context.py::test_analysis_run_exposes_live_coherence_when_temp_tables_are_denied::_con
 tests/test_readout_execution_context.py::test_mutable_sql_panel_is_not_reported_as_captured::_con
 tests/test_readout_execution_context.py::test_whole_window_assigned_and_triggered_reads_share_capture.count_snapshot::_con
+# Warehouse switchback capture checks observe the session's pinned relations and deny its
+# temp-table privilege; no public hook reaches the run-wide capture.
+tests/test_switchback_warehouse_declaration.py::test_assignment_diagnostic_reads_schedule_before_any_contrast::_session
+tests/test_switchback_warehouse_declaration.py::test_default_switchback_capture_reports_missing_temp_privilege::_session
+tests/test_switchback_warehouse_declaration.py::test_live_switchback_refuses_before_capture_with_preflight_context::_session
 # H3: patches targeting increment internals
 tests/breakout/test_daily.py 1
 tests/breakout/test_heterogeneity.py 2
@@ -66,6 +71,8 @@ tests/test_readouts_observational.py 4
 tests/test_readouts_plan.py 2
 tests/test_readouts_switchback.py 2
 tests/test_sequential_public_sources.py 2
+# Warehouse switchback checks count captures and pinned reads and fail any parallel-arm source.
+tests/test_switchback_warehouse_declaration.py 6
 tests/test_unit_cycle_numerics.py 1
 tests/test_unit_day_artifact_adoption.py 1
 tests/test_unit_day_artifact_digest_v2.py 1
@@ -88,6 +95,18 @@ tests/test_frame_unit_slices.py 5
 # remain covered by the public evidence API contract.
 # Test-only evidence-fixture inspection of retired internal acquisition envelopes.
 tests/evidence_fixtures/capture.py 2
+# Owner-approved (6h8j): exact conformance oracles with no public equivalent.
+# Warehouse binary64 decomposition matched against the pinned float64 fixture.
+tests/query/test_overlap.py 1
+# Archived SDK replay program and draw checked against published v1 decision vectors.
+tests/test_allocation_sdk.py 2
+# Owner-approved: holdout has no public API until its readout ships with the
+# program-impact estimator. Remove these when holdout tests move to that API.
+tests/power/test_holdout_precision.py 3
+tests/test_holdout_contract.py 14
+tests/test_holdout_exposure.py 13
+tests/test_holdout_look.py 4
+tests/test_holdout_roster.py 6
 # Captured declarations and genuine data-only family, alpha, identity and readout consumers.
 tests/test_evidence_level_parity.py 40
 # Pinned acquisition, genuine slice routes, qualified fit/frame receipts and source identity.
@@ -308,6 +327,9 @@ tests/test_sequential_public_sources.py 3
 tests/test_source_capabilities.py 10
 tests/test_sources.py 3
 tests/test_tables.py 6
+# Borrowed-scope switchback contrast acquisition, assignment loading, and relation resolution.
+tests/test_switchback_observations.py 2
+tests/test_switchback_warehouse_declaration.py 17
 tests/test_unit_cycle_numerics.py 3
 tests/test_unit_day_artifact_adoption.py 8
 tests/test_unit_day_artifact_digest_v2.py 3

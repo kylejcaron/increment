@@ -102,7 +102,7 @@ for completed changes and remaining investigations (`1tce`, `xeth`, `0p4v`, `4xw
 ## Reference inventory
 
 The [evidence index](reference/validation-evidence.md#find-an-evidence-record) leads
-to all 19 evidence IDs. Each record keeps the method, guarantee, assumptions,
+to the named evidence records. Each record keeps the method, guarantee, assumptions,
 reference version, tolerance, source files, direct and transitive input-path
 coverage, and regimes not covered.
 
@@ -121,6 +121,7 @@ written in this repository is not independent review. See the exact
 | Clopper–Pearson single-arm interval | [EV-CP-BINOM-TEST](reference/validation-evidence.md#ev-cp-binom-test) |
 | Benjamini–Hochberg selection | [EV-BH-P-ADJUST](reference/validation-evidence.md#ev-bh-p-adjust) |
 | Meta-analysis: DL, HKSJ and HT | [EV-META-DL-HKSJ-HT](reference/validation-evidence.md#ev-meta-dl-hksj-ht) |
+| Eight contrasts for two independent experiments | [EV-OVERLAP-WELCH](reference/validation-evidence.md#ev-overlap-welch) |
 | Quantile order-statistic bracket | [EV-QUANTILE-QBINOM](reference/validation-evidence.md#ev-quantile-qbinom) |
 | DML, AIPW and IPTW aggregation | [EV-ADJ-DML-AIPW-IPTW](reference/validation-evidence.md#ev-adj-dml-aipw-iptw) |
 
@@ -130,6 +131,26 @@ written in this repository is not independent review. See the exact
 cover arithmetic, confounding bounds, binomial sets, cluster covariance, CUPED,
 meta-analysis and targeting. Their finite grids and regression bands are not
 universal coverage guarantees.
+
+### Scalar CUPED with a frozen external prediction
+
+The [CUPAC recipe](guides/cupac.md) uses scalar CUPED for a fixed horizon.
+The interval [treats the CUPED adjustment coefficient as fixed](limitations.md#cuped-treats-its-adjustment-coefficient-as-known),
+even though Increment estimates it from the experiment.
+
+`tests/test_cupac.py::test_cupac_coverage_and_bias` checks mean and ratio results
+with useful, irrelevant-feature and shifted predictors. It compares nominal
+95% coverage and signed lift error with prespecified bands over 1,500 draws
+per metric and scenario, with 1,000 units per arm.
+`tests/test_cupac.py::test_cupac_precision_tracks_prediction_quality` separately
+compares interval widths with 20,000 units per arm. Neither check establishes
+a new finite-sample guarantee.
+
+The `cuped_external_prediction_fixed_horizon` case in
+`helper:tests/parity_harness/cases.py` checks that the same units and frozen
+scores produce matching decision and sensitivity results on five supported
+inputs and a CUPED refusal on switchback input. That comparison checks agreement
+across sources, not interval coverage.
 
 ## Methods without an independent reference
 
@@ -170,6 +191,17 @@ gates, not observed results.
 - **Switchbacks:** carryover is assumed away, not tested, and the default t
   reference is approximate ([carryover](limitations.md#switchback-carryover-is-assumed-away-not-tested),
   [reference](limitations.md#the-switchback-t-reference-is-itself-an-approximation)).
+  [Measured coverage with few units or blocks](reference/switchback-inference.md#coverage-with-few-units-or-blocks)
+  separates returned intervals from all attempted experiments.
+  [Ratio and forecast-adjustment checks](reference/validation-evidence.md#switchback-unit-cycle-t)
+  verify their calculations separately; they do not inherit the unadjusted
+  mean's measured coverage. [Pilot-profile planning checks](reference/validation-evidence.md#switchback-planning)
+  verify simulated power under the chosen model, not the model's fit to a future experiment.
+- **Two-stage offers, rejected method:** With 40 groups per offer level,
+  one influential untreated outcome per group, and 99% versus 1% treated,
+  a proposed 5% Normal test called a change on **22.15%** of assignments
+  when the average effect was zero. That test is not used for decisions
+  or sizing. Reproduce it with `python -m calibration.randomized_saturation`.
 - **Adaptive logged policies:** refused. Historical coverage figures predate the
   gate and cannot be reproduced from the retained estimator
   ([measurements](reference/validation-evidence.md#adaptive-logger-measurements),

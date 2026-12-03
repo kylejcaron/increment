@@ -69,6 +69,8 @@ warehouse = [
     # Ibis 12 reads the deprecated pandas 3.1 future.infer_string option,
     # which raises under this project's warnings-as-errors policy.
     "pandas>=3.0.5,<3.1",
+    # DuckDB's timezone-aware row reader needs pytz; pandas 3 no longer supplies it.
+    "pytz",
     # Newer SQLGlot releases break Ibis 12's DuckDB cleanup SQL.
     # Keep the verified compatible range until the Ibis adapter is updated.
     "sqlglot>=30.14,<30.18",
@@ -82,12 +84,13 @@ demo   = [
     "ibis-framework[duckdb]>=10.1.0; python_version < '3.14'",
     "ibis-framework[duckdb]>=12.0.0; python_version >= '3.14'",
 ]
-tables = ["coeftable>=0.13.1", "pandas>=3.0.5"]
+tables = ["coeftable>=0.13.1", "great-tables>=0.23", "pandas>=3.0.5"]
 # Optional presentation layer for `increment.dashboard`. Core Increment,
 # estimation, power, and the dataframe entry points never import these.
 dashboard = [
     "marimo>=0.25.2",
     "coeftable>=0.13.1",
+    "great-tables>=0.23",
     "pandas>=3.0.5,<3.1",
     "anywidget>=0.9",
 ]
@@ -106,6 +109,7 @@ dev = [
     "marimo>=0.25.2",
     "altair>=6.3.0",
     "pytest==9.2.0",
+    "css-inline>=0.14",
     # ty 0.0.91 emits hundreds of new diagnostics across existing code/tests;
     # hold at 0.0.64 until the stricter checks are adopted incrementally (2026-10-28).
     "ty>=0.0.64,<0.0.65",

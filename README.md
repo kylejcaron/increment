@@ -143,7 +143,8 @@ Other Ibis SQL backends warn once and run when Ibis can translate the queries;
 an unsupported translation stops with `query.backend.operation_unsupported`.
 The default captured run needs TEMP tables. Scalar CUPED can use
 `coherence="live"` without them; multicovariate fitting and categorical-cell
-acquisition still need TEMP tables. Unit-day artifacts need a verified backend.
+acquisition still need TEMP tables, and warehouse switchbacks never read live.
+Unit-day artifacts need a verified backend.
 
 Follow the [warehouse setup guide](https://getincrement.io/docs/guides/data-model/),
 or try the complete [local DuckDB notebook](https://github.com/kylejcaron/increment/blob/main/examples/analysis_from_a_warehouse.py).

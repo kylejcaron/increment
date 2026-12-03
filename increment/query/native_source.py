@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 import ibis
+import ibis.expr.datatypes as ibis_dt
 import ibis.expr.types as ir
 from ibis import Table
 from ibis import to_sql as ibis_to_sql
@@ -50,6 +51,7 @@ from increment._frame_validation import (
 from increment._frame_validation import (
     COVARIATE_IMPUTE_ALL_NULL as _NATIVE_COVARIATE_IMPUTE_ALL_NULL,
 )
+from increment._frame_validation import warn_covariate_filled
 from increment._immutable import _FrozenMapping
 from increment._moment_plan import COMPLIANCE_ARM_FROM_CLUSTER_ROW, DAY_GRAIN
 from increment._source_operations import DashboardGroupData
@@ -89,6 +91,7 @@ from increment.query._native_refusals import (
 )
 from increment.query._native_triggered import TriggeredPopulationSource
 from increment.query._summary_sql import SummarySqlStages
+from increment.query._timestamps import _naive_utc, _naive_utc_ts, _utc_timestamp_literal
 from increment.query.artifact_contract import ArtifactStore
 from increment.query.artifact_ports import artifact_query_ports
 from increment.query.builders import (
@@ -97,11 +100,9 @@ from increment.query.builders import (
     _censor_to_observable_window,
     _dense_unit_days,
     _local_date,
-    _naive_utc_ts,
     _observable_window_flags,
     _scope_exposure_events,
     _uptake_events_in_elapsed_window,
-    _utc_timestamp_literal,
     _windowed_fact_sum,
     breakout_property_table,
     canonical_dimension_value,
@@ -143,6 +144,7 @@ from increment.query.fact_resolution import (
     OutcomeRows,
     PanelRows,
     PrePeriodRows,
+    _dim_joined_fact_table,
     _find_fact_source,
     _rename_to_builder_cols,
     _resolve_breakout_fact_source,
@@ -174,7 +176,15 @@ from increment.query.native_contract import (
     DayEvidenceSource,
     SitewideEvidence,
 )
-from increment.query.session import SourceScope, SourceSnapshotEvidence, WarehouseSession
+from increment.query.session import (
+    SourceScope,
+    SourceSnapshotEvidence,
+    WarehouseSession,
+    _remember_materialized,
+    _temporary_relation_exists,
+    _temporary_relation_locator,
+)
+from increment.query.session import _raise as session_raise
 from increment.semantics.artifact import UnitDayArtifactRef
 from increment.semantics.design import Encouragement
 from increment.semantics.models import (
@@ -219,9 +229,24 @@ if TYPE_CHECKING:
 
     from increment._analysis_config import ResolvedMetricConfig
     from increment._evidence_types import RowValue
+    from increment._interaction_types import InteractionHistoryCapture, InteractionHistoryRequest
     from increment.decision import CompiledDecisionPlan
+    from increment.query.interaction_history import _HistorySession, _HistorySource
     from increment.semantics.design import Observational, Randomized
+    from increment.semantics.interaction_history import HistoryRole
+    from increment.semantics.interaction_scan import (
+        CombinationCell,
+        CombinationFeed,
+        CombinationRegistration,
+        ExperimentIdentity,
+        FocalSourceFacts,
+        InteractionCombination,
+        InteractionScanPlan,
+        StudyFeedFact,
+        _PairAssignmentSource,
+    )
     from increment.semantics.models import FactRef
+    from increment.semantics.overlap import OverlapEvidence
     from increment.semantics.shared import BoundSharedMetric, SharedRoster
     from increment.sequential_state import SequentialCheckpoint
     from increment.sources import Grain, _BuiltinMomentSource
@@ -370,6 +395,341 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
             "metrics": self._metrics,
             "observation_mapping": self._sequential_observation_mapping(),
         }
+
+    def _interaction_history_supported(self) -> bool:
+        if self._con.name != "duckdb":
+            return False
+        from ibis.backends.duckdb import Backend
+
+        if not isinstance(self._con, Backend):
+            return False
+        rows = self._con.con.execute(
+            "SELECT path, readonly FROM system.main.duckdb_databases() WHERE NOT internal"
+        ).fetchall()
+        if len(rows) != 1 or not rows[0][1] or rows[0][0] is None:
+            return False
+        path = Path(rows[0][0])
+        return path.is_file() and not path.with_suffix(path.suffix + ".wal").exists()
+
+    def _interaction_require_route(self) -> None:
+        if not self._interaction_history_supported():
+            _refuse_operation(
+                operation="interaction_history",
+                request={},
+                offered=tuple(sorted(self.operations)),
+                route=(
+                    "use definitions over one checkpointed DuckDB file opened read-only, "
+                    "or the manual overlap capture route"
+                ),
+            )
+
+    @contextmanager
+    def _interaction_pin(
+        self,
+        relations: Mapping[HistoryRole, Table],
+        *,
+        assignments: Mapping[str, Table],
+        metrics: Sequence[str],
+    ) -> Iterator[tuple[_HistorySource, Mapping[HistoryRole, Table], _HistorySession]]:
+        from increment.query.interaction_history import _assignment_key
+        from increment.query.overlap import _fact_queries
+
+        snapshot = self._require_source_snapshot_evidence(operation="interaction_history")
+        scratch = WarehouseSession(self._con, self._defs, source_snapshot_evidence=snapshot)
+        owned = None
+        try:
+            by_name = {item.name: item for item in self._defs.metrics}
+            queries = []
+            for name in metrics:
+                metric = by_name[name]
+                assert isinstance(metric, (MeanMetric, ConversionMetric))
+                dependencies = _fact_queries(self._defs, metric.fact)
+                assert dependencies is not None
+                queries.extend(dependencies)
+            exposure = self._exp_lookup_exposures[self._experiment.exposure]
+            if exposure.sql is not None:
+                queries.append(exposure.sql)
+            else:
+                assert exposure.fact is not None
+                dependencies = _fact_queries(self._defs, exposure.fact)
+                assert dependencies is not None
+                queries.extend(dependencies)
+            if self._experiment.assignment_ledger is not None:
+                queries.append(self._experiment.assignment_ledger.sql)
+            assignment_streams = {
+                _assignment_key(query): table for query, table in assignments.items()
+            }
+            owned = self._session.pin_sources(
+                tuple(queries),
+                extra_relations={
+                    **assignment_streams,
+                    **{f"interaction:{role}": table for role, table in relations.items()},
+                },
+                retain_snapshot_inputs=True,
+            )
+            originals = self._session._snapshot_inputs
+            if originals is not None and owned._snapshot_inputs is not None:
+                owned._snapshot_inputs = {
+                    query: originals.get(query, table) if query in queries else table
+                    for query, table in owned._snapshot_inputs.items()
+                }
+            pinned = DefinitionsMomentSource(
+                owned,
+                self._experiment,
+                self._metrics,
+                store="none",
+                on_mixed_assignment=self._on_mixed_assignment,
+                backend=self._backend,
+                design=self.context.design,
+                plan=self.context.plan,
+            )
+            relations = {role: owned.source_sql(f"interaction:{role}") for role in relations}
+            yield cast("_HistorySource", pinned), relations, scratch
+        finally:
+            scratch.drop_materialized()
+            if owned is not None:
+                owned.drop_materialized()
+
+    def _interaction_metric_watermarks(
+        self, names: Sequence[str], cutoff: dt.datetime
+    ) -> tuple[tuple[str, dt.datetime | None], ...]:
+        snapshot = self._require_source_snapshot_evidence(operation="interaction_history")
+        metrics = {metric.name: metric for metric in self._defs.metrics}
+        result = []
+        for name in names:
+            metric = metrics[name]
+            assert isinstance(metric, (MeanMetric, ConversionMetric))
+            feed, _ = _find_fact_source(self._defs, metric.fact)
+            mark = snapshot.complete_through_by_feed.get(feed.name)
+            result.append((name, min(cutoff, mark) if mark is not None else None))
+        return tuple(result)
+
+    def _interaction_null_checks(self, metric: Metric, cohort: Table) -> None:
+        from ibis.backends.duckdb import Backend
+
+        from increment.query.overlap import _query
+
+        anchors = self._get_exposures().semi_join(cohort.select("unit_id"), "unit_id")
+        counts = self._null_value_counts((OutcomeRows(metric, anchors),))
+        query = with_null_counts(ibis.literal(0).name("_").as_table(), counts)
+        backend = cast("Backend", self._con)
+        for row in _query(backend.con, backend, query):
+            if row["_fact_null_count_row"]:
+                refuse_null_fact_values(counts, row)
+
+    def _interaction_sql_relation(self, query: str, scratch: _HistorySession) -> Table:
+        from ibis.backends.duckdb import Backend
+        from sqlglot import exp, parse_one
+
+        from increment.query.overlap import _execute_sql
+
+        backend = cast("Backend", self._con)
+        session = cast("WarehouseSession", scratch)
+        name = session.temp_name("interaction_draw", str(len(session._materialized)))
+        relation = _temporary_relation_locator(backend, name)
+        if relation is None or _temporary_relation_exists(backend, relation):
+            session_raise("query.session.snapshot.materialization_failed")
+        _remember_materialized(session._materialized, relation)
+        quoted = exp.to_identifier(name, quoted=True).sql(dialect="duckdb")
+        statement = parse_one(f"CREATE TEMP TABLE {quoted} AS {query}", dialect="duckdb")
+        _execute_sql(backend.con, backend, statement)
+        return backend.table(name, database=("temp", "main"))
+
+    def _interaction_assignment_relation(self, experiment: Experiment) -> Table | None:
+        from increment.query.interaction_history import _assignment_key
+
+        def resolve(query: str) -> Table:
+            return self._session.source_sql(_assignment_key(query))
+
+        exposure_def = self._exp_lookup_exposures[experiment.exposure]
+        if exposure_def.sql is not None:
+            raw = resolve(exposure_def.sql)
+            if not {"unit_id", "group_id", "ts"}.issubset(raw.columns):
+                return None
+        feed = _find_fact_source(self._defs, exposure_def.fact)[0] if exposure_def.fact else None
+        dims = {dim.name: dim for dim in self._defs.dim_sources}
+        for name in feed.dims if feed is not None else ():
+            dim = dims[name]
+            validity = dim.validity
+            required = {
+                dim.entity,
+                *(prop.column for prop in dim.properties),
+                *(
+                    (validity.changed_at, validity.valid_from, validity.valid_to)
+                    if validity is not None
+                    else ()
+                ),
+            } - {None}
+            if not required.issubset(resolve(dim.sql).columns):
+                return None
+        try:
+            exposure, keyed = self._unscoped_exposure_events(
+                experiment.exposure, dim_joined=False, source_sql=resolve
+            )
+        except CodedError as error:
+            if feed is None:
+                raise
+            if error.code == "definition.fact_source.missing_columns":
+                if error.context["fact_source"] != feed.name:
+                    raise
+                return None
+            # A malformed candidate dimension affects only that candidate.
+            if error.code.startswith("query.dims.") and error.context.get("name") in feed.dims:
+                return None
+            raise
+        if not {"unit_id", "group_id", "ts"}.issubset(exposure.columns):
+            return None
+        if keyed:
+            exposure = self._scope_to_experiment_key(exposure, experiment.name)
+        for flt in exposure_def.filters:
+            exposure = _apply_filter(exposure, flt)
+        if not exposure.ts.type().is_timestamp():
+            return None
+        records = exposure.select(
+            unit_id=exposure.unit_id.cast("string"),
+            arm=exposure.group_id.cast("string"),
+            recorded_at=_naive_utc(exposure.ts),
+        )
+        ledger = experiment.assignment_ledger
+        if ledger is None:
+            return records
+        table = resolve(ledger.sql)
+        roles = ledger.roles
+        if any(
+            role not in roles or roles[role] not in table.columns
+            for role in ("experiment", "unit", "arm", "allocated_at")
+        ):
+            return None
+        if not table[roles["allocated_at"]].type().is_timestamp():
+            return None
+        table = table.filter(table[roles["experiment"]] == experiment.name)
+        ledger_time = _naive_utc(table[roles["allocated_at"]])
+        exposure_type = cast("ibis_dt.Timestamp", records.recorded_at.type())
+        ledger_type = cast("ibis_dt.Timestamp", ledger_time.type())
+        clock = exposure_type.copy(scale=max(exposure_type.scale or 6, ledger_type.scale or 6))
+        return records.mutate(recorded_at=records.recorded_at.cast(clock)).union(
+            table.select(
+                unit_id=table[roles["unit"]].cast("string"),
+                arm=table[roles["arm"]].cast("string"),
+                recorded_at=ledger_time.cast(clock),
+            )
+        )
+
+    def interaction_history(self, request: InteractionHistoryRequest) -> InteractionHistoryCapture:
+        """Acquire shared original assignments and bounded metric evidence."""
+        self._interaction_require_route()
+        from increment.query.interaction_history import interaction_history
+
+        return interaction_history(cast("_HistorySource", self), request)
+
+    def interaction_history_focal_facts(
+        self, request: InteractionHistoryRequest
+    ) -> FocalSourceFacts | None:
+        """Recheck the sealed history and the reader's actual focal projections."""
+        self._interaction_require_route()
+        from increment.query.interaction_history import interaction_history_focal_facts
+
+        return interaction_history_focal_facts(cast("_HistorySource", self), request)
+
+    def _interaction_outcome_relation(
+        self,
+        metric: Metric,
+        cohort: Table,
+        *,
+        start: dt.datetime,
+        end: dt.datetime,
+        cutoff: dt.datetime,
+    ) -> Table:
+        """Reconstruct ordinary metric values without replacing their original anchors."""
+        snapshot = self._require_source_snapshot_evidence(operation="interaction_history")
+        edge, certified = self._metric_snapshot_edges(metric, snapshot)
+        final_day = end.date() - dt.timedelta(days=1)
+        experiment = self._experiment.model_copy(
+            update={"observation_end": dt.datetime.combine(final_day, dt.time())}
+        )
+        anchors = self._get_exposures().semi_join(cohort.select("unit_id").distinct(), "unit_id")
+        events = self._metric_primary_events(metric)
+        events = events.filter(
+            events.ts >= _utc_timestamp_literal(events.ts, start),
+            events.ts < _utc_timestamp_literal(events.ts, end),
+            events.ts <= _utc_timestamp_literal(events.ts, cutoff),
+        )
+        spine, stats = unit_day_spine_stats(
+            anchors, events, experiment, metric.name, end_date=ibis.literal(final_day)
+        )
+        totals = unit_totals(
+            spine,
+            stats,
+            metric,
+            experiment,
+            data_as_of=edge,
+            warn_on_censoring=False,
+        )
+        anchor_flags = anchors.mutate(
+            first_exposure_date=_local_date(anchors.first_exposure_ts, experiment),
+            ds=_local_date(anchors.first_exposure_ts, experiment),
+        )
+        observed_day, mature, _ = _observable_window_flags(anchor_flags, metric, experiment, edge)
+        flags = anchor_flags.select(
+            "unit_id", anchor_present=ibis.literal(True), mature=observed_day & mature
+        )
+        joined = cohort.left_join(flags, "unit_id").select(
+            cohort, flags.anchor_present, flags.mature
+        )
+        joined = joined.left_join(totals, "unit_id").select(joined, value=totals.y)
+        complete = cutoff >= end and certified is not None and certified >= final_day
+        pending = cast(
+            "ir.BooleanValue",
+            joined.anchor_present.fill_null(False) & ~joined.mature.fill_null(False)
+            if complete
+            else ibis.literal(True),
+        )
+        return joined.select(
+            cohort.columns,
+            metric=ibis.literal(metric.name),
+            value=pending.ifelse(ibis.null("float64"), joined.value),
+            finalized_at=pending.ifelse(ibis.null("timestamp('UTC')"), ibis.literal(end)),
+        )
+
+    def interaction_focal_facts(self, plan: InteractionScanPlan) -> FocalSourceFacts | None:
+        """Verify focal facts on this pinned source if its backend can seal them."""
+        if self._con.name != "duckdb":
+            return None
+        from increment.query.overlap import interaction_focal_facts
+
+        return interaction_focal_facts(self, plan)
+
+    def interaction_pair_facts(
+        self,
+        evidence: OverlapEvidence,
+        tables: Mapping[str, tuple[str, str, str]],
+        focal: ExperimentIdentity,
+    ) -> tuple[StudyFeedFact, ...]:
+        """Verify the archived pair receipts on an already qualified DuckDB source."""
+        from increment.query.overlap import interaction_pair_facts
+
+        return interaction_pair_facts(self, evidence, tables, focal)
+
+    def interaction_combination_cells(
+        self,
+        catalog: str,
+        plan: InteractionScanPlan,
+        combination: InteractionCombination,
+        feed: CombinationFeed,
+        pairs: Mapping[ExperimentIdentity, _PairAssignmentSource],
+    ) -> tuple[CombinationCell, ...]:
+        """Reduce joint source facts in the qualified DuckDB generation."""
+        from increment.query.overlap import interaction_combination_cells
+
+        return interaction_combination_cells(self, catalog, plan, combination, feed, pairs)
+
+    def interaction_combination_registered(
+        self, catalog: str, registration: CombinationRegistration
+    ) -> bool:
+        """Verify the archived joint-comparison registration commitment."""
+        from increment.query.overlap import interaction_combination_registered
+
+        return interaction_combination_registered(self, catalog, registration)
 
     def __init__(
         self,
@@ -1143,6 +1503,7 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
         snapshot_horizon_relation: Table | None = None,
         assignment_requests: Sequence[AssignmentRequest] = (),
         shared: Sequence[BoundSharedMetric] = (),
+        interaction_facts: bool = False,
     ) -> DefinitionsMomentSource:
         """Capture the experiment's input streams before any data validation."""
         if self._session._source_tables is not None:
@@ -1350,6 +1711,7 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
                 extra_relations=self._snapshot_auxiliary_relations(
                     shared, snapshot_horizon_relation
                 ),
+                retain_snapshot_inputs=interaction_facts,
             )
             mixed_timestamp_kinds = self._timestamp_kinds_mixed()
 
@@ -1434,6 +1796,7 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
         configs: Sequence[ResolvedMetricConfig] | None = None,
         snapshot_horizon_relation: Table | None = None,
         assignment_requests: Sequence[AssignmentRequest] = (),
+        interaction_facts: bool = False,
     ):
         """Bind assignment, outcomes, freshness and extensions to one execution."""
         shared = self._shared_bindings(self._horizon_metrics if metrics is None else metrics)
@@ -1448,6 +1811,7 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
             snapshot_horizon_relation=snapshot_horizon_relation,
             assignment_requests=assignment_requests,
             shared=shared,
+            interaction_facts=interaction_facts,
         )
         try:
             if pinned is self:
@@ -1494,6 +1858,7 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
         reuse_retained_snapshot_integrity: bool = False,
         assignment_requests: Sequence[Any] = (),
         horizon_metrics: Sequence[Metric] = (),
+        interaction_facts: bool = False,
     ) -> Iterator[_BuiltinMomentSource]:
         """Pin selected metrics, requested uptake streams, and optionally breakout properties.
 
@@ -1570,6 +1935,7 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
             configs=configs,
             snapshot_horizon_relation=snapshot_horizon_relation,
             assignment_requests=tuple(assignment_requests),
+            interaction_facts=interaction_facts,
         ) as pinned:
             previous_horizon = pinned._fixed_event_horizon
             previous_override = pinned._has_fixed_event_horizon_override
@@ -2028,6 +2394,7 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
         value = values[covariate.name].cast("float64")
         normalized = ibis.ifelse(value.isnan(), ibis.null().cast("float64"), value)
         values = values.select("unit_id", **{covariate.name: normalized})
+        any_missing = True
         if covariate.missing in ("refuse", "impute"):
             population = values
             if breakout is not None:
@@ -2045,6 +2412,7 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
                 )
             ).to_pylist()
             all_missing = not any(row["n_observed"] for row in counts)
+            any_missing = any(row["n_missing"] for row in counts)
             for row in counts:
                 n_missing = int(row["n_missing"] or 0)
                 context: dict[str, object] = {"metric": metric.name, "covariate": covariate.name}
@@ -2065,7 +2433,23 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
                         _FrozenMapping(context),
                     )
                 )
+        if covariate.missing in ("impute", "zero") and any_missing:
+            self._warn_covariate_filled(covariate, values, exposures, metric)
         return values.select("unit_id", sum_value=values[covariate.name])
+
+    def _warn_covariate_filled(
+        self, covariate: Any, values: Table, exposures: Table, metric: Metric
+    ) -> None:
+        joined = values.join(exposures.select("unit_id", "group_id").distinct(), "unit_id")
+        rows = self._session.fetch_arrow(
+            joined.group_by("group_id").aggregate(
+                n_missing=joined[covariate.name].isnull().cast("int64").sum(),
+                n_units=joined.count(),
+            )
+        ).to_pylist()
+        warn_covariate_filled(
+            rows, metric=metric.name, covariate=covariate.name, missing=covariate.missing
+        )
 
     def _build_exposure_events_table(self) -> Table:
         """Build the raw exposure-events table from the experiment's exposure.
@@ -2094,7 +2478,7 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
         exposure_def = self._exp_lookup_exposures[exposure_name]
         tbl, keyed = self._unscoped_exposure_events(exposure_name, dim_joined=dim_joined)
         if keyed:
-            tbl = self._scope_to_experiment_key(tbl)
+            tbl = self._scope_to_experiment_key(tbl, self._experiment.name)
         elif exposure_def.sql is not None:
             # The column is documented as optional, and downstream reductions
             # read it unconditionally, so supply it rather than crashing on a
@@ -2107,13 +2491,18 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
         return tbl
 
     def _unscoped_exposure_events(
-        self, exposure_name: str, *, dim_joined: bool
+        self,
+        exposure_name: str,
+        *,
+        dim_joined: bool,
+        source_sql: Callable[[str], Table] | None = None,
     ) -> tuple[Table, bool]:
         """The named exposure's rows before experiment-key scoping, and whether
         the source itself carries an ``experiment_id`` column."""
         exposure_def = self._exp_lookup_exposures[exposure_name]
+        resolve = self._session.source_sql if source_sql is None else source_sql
         if exposure_def.sql is not None:
-            tbl = self._session.source_sql(exposure_def.sql)
+            tbl = resolve(exposure_def.sql)
             # first_exposures() requires unit_id/ts/group_id; a documented
             # (entity_id, first_exposure_ts)-only result would otherwise
             # surface as an opaque AttributeError deep inside first_exposures.
@@ -2145,7 +2534,7 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
         # fact table, _get_fact_table synthesizes an all-NULL one, so a post-rename check
         # would always pass and silently drop every row.
         fs, _fact = _find_fact_source(self._defs, exposure_def.fact)
-        source_table = resolve_fact_source_sql(self._session.source_sql, fs)
+        source_table = resolve_fact_source_sql(resolve, fs)
         validate_fact_source_schema(
             source_table, fs, require_values=self._session._source_tables is None
         )
@@ -2155,7 +2544,20 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
         # `_assemble_publication` rebuilds the joined table from the snapshot.
         # Declared dims still join because `exposure_def.filters` may read them.
         if dim_joined or fs.dims:
-            tbl = self._get_fact_table(fs)
+            if source_sql is None:
+                tbl = self._get_fact_table(fs)
+            else:
+                # Assignment inputs have their own pin; do not reuse ordinary dim caches.
+                tbl = _dim_joined_fact_table(
+                    self._con,
+                    self._defs,
+                    fs,
+                    self._experiment.unit,
+                    {},
+                    resolve_sql=resolve,
+                    require_values=self._session._source_tables is None,
+                    naive_utc=self._timestamp_kinds_mixed(),
+                )
         else:
             tbl = _rename_to_builder_cols(
                 source_table,
@@ -2165,7 +2567,7 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
             )
         return tbl.filter(tbl.event == exposure_def.fact), raw_has_experiment_id
 
-    def _scope_to_experiment_key(self, tbl: Table) -> Table:
+    def _scope_to_experiment_key(self, tbl: Table, experiment_name: str) -> Table:
         """Keep the rows whose ``experiment_id`` is this experiment's name.
 
         A NULL key can mark unrelated rows sharing the relation, such as pre-period
@@ -2174,9 +2576,9 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
         """
         column_unused = ~tbl.experiment_id.notnull().any()
         tbl = tbl.mutate(
-            experiment_id=ibis.ifelse(column_unused, self._experiment.name, tbl.experiment_id)
+            experiment_id=ibis.ifelse(column_unused, experiment_name, tbl.experiment_id)
         )
-        return tbl.filter(tbl.experiment_id == self._experiment.name)
+        return tbl.filter(tbl.experiment_id == experiment_name)
 
     def _refuse_unmatched_experiment_key(self) -> None:
         """Refuse an empty enrollment whose exposure rows carry keys, none of them this one."""

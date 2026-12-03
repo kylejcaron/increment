@@ -1046,6 +1046,15 @@ experiments:
         assert evidence.population == "assigned"
         assert evidence.versions == (3,)
         assert evidence.periods == ("global",)
+
+        assert evidence.arm_counts == (
+            (3, "global", "control", 1),
+            (3, "global", "treatment", 1),
+        )
+        assert {
+            (row["group_id"], row["n_cumulative"])
+            for row in allocation_history(analysis_experiment, analysis_resolver).to_pylist()
+        } == {("control", 1), ("treatment", 1)}
     finally:
         if artifact is not None:
             artifact[1].close()

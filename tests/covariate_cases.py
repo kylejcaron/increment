@@ -19,6 +19,8 @@ from tests.warning_codes import allow_warning_codes
 #: `covariate_defs_and_con` gives control the ten lowest tenures, so tenure
 #: differs by arm and a CUPED cell adjusted by it carries the balance advisory.
 allow_tenure_imbalance = allow_warning_codes("estimation.cuped.covariate_imbalance")
+#: Tests that check estimates after a covariate fill, not the fill warning itself.
+allow_filled_covariate = allow_warning_codes("frame.validation.metric_covariate_missing_imputed")
 
 _OBSERVATIONAL_DESIGN = """    design:
       mechanism: observational

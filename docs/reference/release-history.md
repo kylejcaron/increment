@@ -1,7 +1,6 @@
 # Release history
 
-This archive preserves earlier prerelease API change notes from the API reference.
-It is a historical record, not a second ongoing changelog. See
+This page records prerelease API changes and numerical corrections. See
 [GitHub releases](https://github.com/kylejcaron/increment/releases) for release
 notes, or the API reference for [current changes](../api.md#current-changes),
 [compatibility policy](../api.md#compatibility-policy) and
@@ -11,8 +10,89 @@ The notes describe behavior at the time each change was made. Later changes may
 supersede them; old names and call forms below are historical, not runnable
 instructions for the current API.
 
+## Interaction preparation and related corrections
+
+- Interaction tables name a mean metric's unit from `DashboardConfig.metric_units`.
+  Reports prepared from shared history no longer show the outcome fact's name
+  as a unit; without a label they show none. Estimates and saved results are
+  unchanged.
+- `prepare_interactions` prepares exploratory reports from configured
+  experiments, existing metric facts, and four shared original history tables.
+  One `InteractionHistory` mapping serves every focal dashboard; explicit
+  three-to-five-experiment sets use those same records. The automatic route is
+  limited to native, file-backed, read-only DuckDB and compatible independent
+  binary, fixed-date experiments. Registered launch and archive tools remain
+  available separately. Start with the [complete setup](overlap-warehouse.md#prepare-reports-from-shared-history).
+  Other warehouse readers keep their existing optional dependencies. Original
+  eligibility, including a decision that someone was not eligible, must be
+  recorded before the first assignment attempt or treatment, including earlier
+  allocations in each experiment's configured ledger and on-treatment deliveries
+  under older revisions, even when treatment labels changed. These make affected
+  comparisons unavailable; their original groups stay intact. Malformed
+  candidate assignment inputs no longer abort unrelated comparisons, and
+  unsupported offered metrics no longer block supported mean or conversion
+  reports.
+  Automatic preparation also joins declared dimensions for metric and
+  assignment filters, using the same joins as ordinary experiment analysis.
+  Those dimension inputs are captured and verified with the raw fact sources.
+- Pair correction now protects the directional comparisons across configured
+  focal views using the smallest saved `AnalysisPlan.alpha`, not discovery
+  `q`. Unknown and unavailable comparisons still count. Relative scales and
+  explicit combinations have separate protection; display filters do not
+  change it. Complete configured coverage does not certify experiments
+  elsewhere in the organization.
+  Warehouse SDK replay now lowers a typed program from the assignment module;
+  it no longer maintains a second set of assignment rules.
+- Exact format-2 moments preserve small signed effects and adjacent means
+  across frame capture, DuckDB capture, and prospective planning. Existing
+  format-1 JSON, SHA-256 identities, and read precision are preserved without
+  silent rewriting. Recapture original records at the original plan and
+  cutoff for corrected precision. Automatic joint-assignment evidence records
+  required, ordered per-metric completeness in `metric_complete_through`;
+  legacy `OverlapEvidence` formats 1 and 2 are unchanged. See
+  [saved formats](saved-formats.md#overlap-evidence-and-results).
+  Invalid exact-moment inputs now use `overlap.numeric.range` with the affected
+  metric and quantity instead of an uncoded `ValueError`.
+  For very large effects, interval bounds now round outward instead of
+  collapsing together. Decision-threshold probabilities use the unrounded
+  effect. Previously saved results and their hashes are unchanged; reanalyze
+  the saved evidence to apply this correction.
+- Interaction Health warnings identify the affected pair and metric when
+  outcomes are missing from a certified-complete feed. Pending feeds, small or
+  empty groups, and inconclusive results stay in comparison details rather
+  than invalidating the main result. Prepared relative rows keep their
+  estimates, intervals, and exact unavailable reasons. The high-order view
+  now names the interaction changed by the last experiment; it does not
+  claim to summarize every lower-order interaction.
+  Requested combinations keep their unavailable rows and reasons even when
+  no pair of experiments overlaps in the analysis window.
+- Dashboard rendering avoids repeated searches through the same saved results.
+  Estimates, intervals and saved-data formats are unchanged.
+
 ## Earlier release notes
 
+- Release note (usability): interaction tables show only numbers in estimate
+  cells, such as `−5 [−7.76, −2.24]`; the column heading or row label names
+  the unit. The Report moves the cutoff and interval-adjustment notes into a
+  **Scope and interval adjustment** disclosure, and interaction times read as
+  `2026-01-04 12:00 UTC`. The interaction source, inventory version and cutoff
+  are listed under **Reproduction settings**. Estimates, intervals and saved
+  results are unchanged.
+- Invalid exact overlap moment inputs now refuse with `overlap.numeric.range`,
+  naming the affected metric and quantity, instead of an uncoded `ValueError`.
+  Exact estimates and saved evidence are unchanged.
+- The research-only harm input adapter accepts correctly rounded complete
+  allocation ratios, including 100 treated units out of 300 declared as
+  `1/3`. Mismatched counts or a neighboring probability still fail the design
+  check, and trials must respect the registered unblinding date and fixed arm
+  counts. This changes neither the harm construction nor its research-only
+  status, and does not establish operational usefulness or owner clearance.
+- Original holdout membership retains a later contradictory claim about an
+  already included identity, even when it refers to another entry, and flags
+  impossible assignment clocks without dropping evidence. The first
+  assignment and denominators remain fixed; new late entrants remain excluded
+  and unresolved originals carry `holdout.original_assignment_unresolved`.
+  This does not release a standalone public holdout analysis.
 - Release note (performance): dashboard preparation shares eager Explore lift
   reads across metric selections and applies each selection's own correction
   to its captured evidence. Each distinct runtime warning is shown once per

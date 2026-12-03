@@ -43,6 +43,7 @@ from increment._literals import (
 from increment.errors import (
     MODEL_FIELD_REFUSALS,
     CodedModel,
+    CodedValidationMixin,
     DefinitionError,
     InvalidRequestError,
     RefusalSpec,
@@ -50,6 +51,7 @@ from increment.errors import (
     refusals,
     refuse,
 )
+from increment.semantics.assignment import SwitchbackAssignment
 from increment.semantics.design import (
     ALLOCATION_SCHEME_INCOMPATIBLE,
     AllocationScheme,
@@ -649,6 +651,82 @@ def _require_nonblank_source_sql(kind: str, name: str, sql: str) -> None:
             source_name=name,
             route="supply a read-only SELECT or WITH query",
         )
+
+
+_ARTIFACT_IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_$]*$")
+_ARTIFACT_CATALOG_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_$-]*$")
+
+
+def _artifact_scalar(value: str, field_name: str) -> str:
+    """Validate an exact, non-empty UTF-8 scalar used in artifact identity."""
+    if not isinstance(value, str) or not value:
+        _definition_refusal(
+            "definition.non_empty_string",
+            f"{field_name} must be a non-empty string",
+            field_name=field_name,
+        )
+    if value != value.strip():
+        _definition_refusal(
+            "definition.surrounding_whitespace",
+            f"{field_name} must not have surrounding whitespace",
+            field_name=field_name,
+        )
+    if any(ord(char) < 0x20 or 0x7F <= ord(char) <= 0x9F for char in value):
+        _definition_refusal(
+            "definition.contain_control_characters",
+            f"{field_name} must not contain control characters",
+            field_name=field_name,
+        )
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        _definition_refusal(
+            "definition.utf",
+            f"{field_name} must be valid UTF-8",
+            field_name=field_name,
+        )
+    return value
+
+
+def _artifact_identifier(value: str, field_name: str) -> str:
+    value = _artifact_scalar(value, field_name)
+    pattern = _ARTIFACT_CATALOG_RE if field_name == "catalog" else _ARTIFACT_IDENTIFIER_RE
+    if not pattern.fullmatch(value):
+        _definition_refusal(
+            "definition.single_sql_identifier",
+            f"{field_name} must be a single SQL identifier "
+            "(letters, digits, '_', '$', '-' in catalogs; no quoting or separators)",
+            field_name=field_name,
+        )
+    return value
+
+
+class RelationLocator(CodedValidationMixin, BaseModel):
+    """A namespace-qualified relation name; never a backend SQL fragment."""
+
+    model_config = ConfigDict(
+        frozen=True,
+        extra="forbid",
+        revalidate_instances="always",
+        populate_by_name=True,
+        serialize_by_alias=True,
+    )
+
+    catalog: str | None = Field(default=None, max_length=255)
+    schema_name: str | None = Field(default=None, alias="schema", max_length=255)
+    name: str = Field(min_length=1, max_length=255)
+
+    @field_validator("catalog", "schema_name")
+    @classmethod
+    def _namespace_identifier(cls, value: str | None, info) -> str | None:
+        if value is not None:
+            return _artifact_identifier(value, info.field_name)
+        return value
+
+    @field_validator("name")
+    @classmethod
+    def _relation_identifier(cls, value: str) -> str:
+        return _artifact_identifier(value, "name")
 
 
 # Base / mixin
@@ -1881,8 +1959,110 @@ class ObservationalDeclaration(_Base):
     covariates: tuple[AdjustmentCovariate, ...] = Field(min_length=1)
 
 
+class SwitchbackColumns(_Base):
+    """Warehouse columns carrying the five switchback schedule roles."""
+
+    unit: str = "unit"
+    cycle: str = "cycle"
+    period: str = "period"
+    step: str = "step"
+    group: str = "group"
+
+    @model_validator(mode="after")
+    def _distinct_roles(self) -> "SwitchbackColumns":
+        values = (self.unit, self.cycle, self.period, self.step, self.group)
+        if len(set(values)) != len(values):
+            from increment._switchback_refusals import SWITCHBACK_COLUMNS
+
+            refuse(
+                SWITCHBACK_COLUMNS,
+                message="switchback role columns must be distinct",
+                reason="overlapping_roles",
+            )
+        return self
+
+
+def _switchback_relation(value: object) -> object:
+    if isinstance(value, str):
+        parts = value.split(".")
+        if not 1 <= len(parts) <= 3:
+            _definition_refusal(
+                "definition.single_sql_identifier",
+                "switchback relation must be a one-, two-, or three-part identifier",
+            )
+        return RelationLocator(
+            name=parts[-1],
+            schema=parts[-2] if len(parts) > 1 else None,
+            catalog=parts[-3] if len(parts) > 2 else None,
+        )
+    return value
+
+
+class SwitchbackDeclaration(_Base):
+    """Warehouse relations and schedule declarations for one switchback."""
+
+    mechanism: Literal["switchback"] = "switchback"
+    assignment: SwitchbackAssignment
+    cycles: int
+    roster: RelationLocator
+    schedule: RelationLocator
+    observations: RelationLocator
+    columns: SwitchbackColumns | None = Field(default=None, exclude_if=lambda value: value is None)
+    complete_event_metrics: tuple[str, ...] = Field(default=(), exclude_if=lambda value: not value)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _refuse_contrast_references(cls, value: Any) -> Any:
+        if isinstance(value, Mapping) and "contrast_references" in value:
+            from increment._switchback_refusals import SWITCHBACK_CONTRAST_REFERENCE
+
+            requested = value["contrast_references"]
+            if isinstance(requested, Mapping | list | tuple):
+                metrics = tuple(sorted({str(name) for name in requested}))
+            elif isinstance(requested, str):
+                metrics = (requested,)
+            else:
+                metrics = ()
+            if metrics:
+                refuse(SWITCHBACK_CONTRAST_REFERENCE, metrics=metrics)
+            refuse(SWITCHBACK_CONTRAST_REFERENCE, metrics=(), field="contrast_references")
+        return value
+
+    @field_validator("cycles", mode="before")
+    @classmethod
+    def _positive_cycles(cls, value: object) -> object:
+        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+            from increment._switchback_refusals import SWITCHBACK_OBSERVATION_DESIGN
+
+            refuse(
+                SWITCHBACK_OBSERVATION_DESIGN,
+                field="cycles",
+                reason="supply a positive integer",
+            )
+        return value
+
+    @field_validator("roster", "schedule", "observations", mode="before")
+    @classmethod
+    def _parse_relation_locator(cls, value: object) -> object:
+        return _switchback_relation(value)
+
+    @field_validator("complete_event_metrics")
+    @classmethod
+    def _unique_complete_metrics(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        if len(set(value)) != len(value):
+            from increment._switchback_refusals import SWITCHBACK_OBSERVATION_DESIGN
+
+            refuse(
+                SWITCHBACK_OBSERVATION_DESIGN,
+                field="complete_event_metrics",
+                reason="supply distinct nonempty names",
+            )
+        return value
+
+
 ExperimentDesignDeclaration = Annotated[
-    EncouragementDeclaration | ObservationalDeclaration, Field(discriminator="mechanism")
+    EncouragementDeclaration | ObservationalDeclaration | SwitchbackDeclaration,
+    Field(discriminator="mechanism"),
 ]
 
 
@@ -2745,7 +2925,7 @@ class Experiment(AliasMixin, _ExplicitOnlyFields, _Base):
         from increment.semantics.design import Observational as _Observational
         from increment.semantics.design import Randomized as _Randomized
 
-        if self.design is None:
+        if self.design is None or isinstance(self.design, SwitchbackDeclaration):
             return _Randomized(
                 control_group=self.control_group,
                 allocation=self.allocation,
@@ -3447,11 +3627,59 @@ class Definitions(_Base):
         index: _DefinitionIndex,
         errors: list[tuple[str, str]],
     ):
+        self._validate_switchback_declaration(experiment, index)
         self._validate_experiment_exposure_and_trigger(experiment, index, errors)
         self._validate_experiment_plan(experiment, index, errors)
         self._validate_experiment_breakouts_and_factors(experiment, index, errors)
         self._validate_experiment_cluster(experiment, errors)
         self._validate_experiment_design(experiment, index, errors)
+
+    @staticmethod
+    def _validate_switchback_declaration(experiment: Experiment, index: _DefinitionIndex) -> None:
+        declaration = experiment.design
+        if not isinstance(declaration, SwitchbackDeclaration):
+            return
+        from increment._switchback_metric_admission import validate_switchback_metric_admission
+        from increment._switchback_refusals import (
+            SWITCHBACK_ASSIGNMENT,
+            SWITCHBACK_EVENT_COVERAGE,
+            SWITCHBACK_PLAN,
+        )
+
+        if experiment.cluster is not None:
+            refuse(
+                SWITCHBACK_ASSIGNMENT,
+                message="clustered switchback assignments are unsupported",
+                reason="clustered_assignment",
+            )
+        unsupported_design_options = (
+            experiment.trigger is not None
+            or experiment.n_pre_periods > 0
+            or bool(experiment.breakouts)
+            or bool(experiment.factors)
+        )
+        if unsupported_design_options:
+            refuse(
+                SWITCHBACK_PLAN,
+                message="warehouse switchbacks do not support triggers, pre-periods, breakouts, or factors",
+                reason="unsupported_design_options",
+            )
+        metrics = tuple(
+            index.metric_by_name[name]
+            for name in experiment.metric_names
+            if name in index.metric_by_name
+        )
+        validate_switchback_metric_admission(metrics, experiment.plan, warehouse=True)
+        declared_metrics = {metric.name for metric in metrics}
+        undeclared_complete = tuple(
+            name for name in declaration.complete_event_metrics if name not in declared_metrics
+        )
+        if undeclared_complete:
+            refuse(
+                SWITCHBACK_EVENT_COVERAGE,
+                metric=min(undeclared_complete),
+                reason="zero_policy_not_declared",
+            )
 
     def _validate_experiment_exposure_and_trigger(
         self,

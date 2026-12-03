@@ -9,7 +9,7 @@ from typing import Any, cast
 import pytest
 from pydantic import ValidationError
 
-from increment.errors import InvalidRequestError
+from increment.errors import CapabilityError, InvalidRequestError
 from increment.query import artifact_contract as ac
 from increment.semantics import Definitions
 
@@ -588,6 +588,19 @@ def test_effective_encouragement_design_survives_a_query_free_round_trip() -> No
         _artifact_source_context(_reseal(legacy_context, add_legacy_acknowledgement))
     assert refused.value.code == "artifact.context.legacy_exclusion_acknowledged"
     assert refused.value.context["route"] == "re-materialize the artifact"
+
+
+def test_a_resealed_switchback_context_is_refused_on_read() -> None:
+    context = ac.compile_unit_day_artifact_context(_EXPERIMENT, _definitions())
+
+    def make_switchback(payload: dict[str, Any]) -> None:
+        payload["experiment"]["design"] = {"mechanism": "switchback"}
+
+    with pytest.raises(CapabilityError) as refused:
+        ac.validate_artifact_context(_reseal(context, make_switchback))
+    assert refused.value.code == "source.frame.switchback.plan"
+    assert refused.value.context["reason"] == "unit_day_artifact"
+    assert refused.value.context["route"] == "from_definitions"
 
 
 def test_undeclared_day_boundary_is_inherited_from_definitions_and_explicit_wins() -> None:

@@ -43,6 +43,11 @@ layer = "core"
 depends_on = ["increment.errors"]
 
 [[modules]]
+path = "increment._holdout_records"
+layer = "core"
+depends_on = ["increment._immutable", "increment.assignment", "increment.errors"]
+
+[[modules]]
 path = "increment._optional"
 layer = "core"
 depends_on = ["increment.errors"]
@@ -86,7 +91,41 @@ depends_on = ["increment.errors"]
 [[modules]]
 path = "increment.semantics"
 layer = "core"
-depends_on = ["increment._finite_sample_refusals", "increment._immutable", "increment._literals", "increment.winsor", "increment.errors", "increment._canonical", "increment._artifact_identity", "increment._assignment_refusals", "increment._optional"]
+depends_on = ["increment._finite_sample_refusals", "increment._immutable", "increment._literals", "increment._switchback_refusals", "increment._switchback_metric_admission", "increment.winsor", "increment.errors", "increment._canonical", "increment._artifact_identity", "increment._assignment_refusals", "increment._optional"]
+
+[[modules]]
+path = "increment.semantics.overlap"
+layer = "core"
+depends_on = [
+  "increment._canonical", "increment._overlap_evidence", "increment._overlap_refusals",
+  "increment.errors",
+]
+
+[[modules]]
+path = "increment.semantics.interaction_scan"
+layer = "core"
+depends_on = [
+  "increment._overlap_evidence", "increment._overlap_refusals",
+  "increment.errors", "increment.semantics.overlap",
+]
+
+[[modules]]
+path = "increment.semantics.interaction_history"
+layer = "core"
+depends_on = [
+  "increment._canonical", "increment._overlap_evidence", "increment._overlap_refusals",
+  "increment._overlap_sdk", "increment.assignment", "increment.errors",
+  "increment.semantics", "increment.semantics.overlap",
+  "increment.semantics.interaction_scan",
+]
+
+[[modules]]
+path = "increment._interaction_types"
+layer = "core"
+depends_on = [
+  "increment._overlap_evidence", "increment.semantics.interaction_history",
+  "increment.semantics.interaction_scan",
+]
 
 [[modules]]
 path = "increment._canonical"
@@ -138,6 +177,10 @@ path = "increment._source_operations"
 layer = "core"
 depends_on = ["increment._source_types", "increment.errors"]
 
+[[modules]]
+path = "increment._holdout_exposure"
+layer = "core"
+depends_on = ["increment._canonical", "increment._holdout_records"]
 
 [[modules]]
 path = "increment._source_admission"
@@ -208,11 +251,25 @@ depends_on = ["increment._evidence_types", "increment.errors"]
 [[modules]]
 path = "increment._evidence_refusals"
 layer = "core"
-depends_on = ["increment._assignment_refusals", "increment._source_types", "increment._evidence_types", "increment.errors"]
+depends_on = ["increment._assignment_refusals", "increment._source_types", "increment._evidence_types", "increment._switchback_refusals", "increment.errors"]
 [[modules]]
 path = "increment._assignment_refusals"
 layer = "core"
 depends_on = ["increment.errors"]
+[[modules]]
+path = "increment._switchback_refusals"
+layer = "core"
+depends_on = ["increment.errors"]
+
+[[modules]]
+path = "increment._fact_resolution_refusals"
+layer = "core"
+depends_on = ["increment.errors"]
+
+[[modules]]
+path = "increment._switchback_metric_admission"
+layer = "core"
+depends_on = ["increment._switchback_refusals", "increment.errors"]
 [[modules]]
 path = "increment._assignment_ledger_contract"
 layer = "core"
@@ -221,6 +278,79 @@ depends_on = ["increment._assignment_refusals", "increment._identity"]
 path = "increment._frame_ledger"
 layer = "core"
 depends_on = ["increment._assignment_ledger_contract", "increment._assignment_refusals"]
+
+[[modules]]
+path = "increment._frame_overlap"
+layer = "core"
+depends_on = [
+  "increment._assignment_refusals",
+  "increment._overlap_evidence",
+  "increment._overlap_moments",
+  "increment._overlap_refusals",
+  "increment.errors",
+  "increment.semantics.overlap",
+]
+
+[[modules]]
+path = "increment._interaction_binding"
+layer = "core"
+depends_on = [
+  "increment._binding",
+  "increment._canonical",
+  "increment._dashboard_capture",
+  "increment._evidence_loaders",
+  "increment._interaction_types",
+  "increment._overlap_refusals",
+  "increment.errors",
+  "increment.semantics",
+  "increment.semantics.interaction_history",
+  "increment.semantics.interaction_scan",
+]
+
+[[modules]]
+path = "increment._interaction_capture"
+layer = "core"
+depends_on = [
+  "increment._overlap_evidence",
+  "increment._overlap_refusals",
+  "increment.errors",
+  "increment.semantics.interaction_scan",
+  "increment.semantics.overlap",
+]
+
+[[modules]]
+path = "increment._overlap_sdk"
+layer = "core"
+depends_on = [
+  "increment._assignment_refusals",
+  "increment._overlap_evidence",
+  "increment._overlap_refusals",
+  "increment.assignment",
+  "increment.errors",
+  "increment.semantics.overlap",
+]
+
+[[modules]]
+path = "increment.overlap"
+layer = "core"
+depends_on = [
+  "increment._frame_overlap",
+  "increment._interaction_binding",
+  "increment._interaction_capture",
+  "increment._overlap_sdk",
+  "increment.estimation.interaction_scan",
+  "increment.estimation.overlap",
+  "increment.power.overlap",
+  "increment.query.overlap",
+  "increment.semantics.interaction_history",
+  "increment.semantics.interaction_scan",
+  "increment.semantics.overlap",
+]
+
+[[modules]]
+path = "increment._holdout_roster"
+layer = "core"
+depends_on = ["increment._holdout_records", "increment.assignment", "increment.errors"]
 
 [[modules]]
 path = "increment._trigger_integrity"
@@ -262,6 +392,7 @@ path = "increment.estimation.decision_types"
 layer = "core"
 depends_on = [
   "increment._literals",
+  "increment._unit_cycle",
   "increment.errors", "increment.estimation._certified", "increment.estimation._sequential_likelihood",
   "increment.estimation.advisory",
   "increment.estimation.sequential_result", "increment.sequential_state",
@@ -305,6 +436,11 @@ depends_on = [
   "increment.errors", "increment.estimation._sequential_likelihood",
   "increment.estimation.asymptotic_mean", "increment.semantics",
 ]
+
+[[modules]]
+path = "increment._holdout_look"
+layer = "core"
+depends_on = ["increment._holdout_records", "increment.errors"]
 
 [[modules]]
 path = "increment.estimation.sequential_result"
@@ -361,6 +497,7 @@ depends_on = [
   "increment.estimation.decision_types", "increment.estimation.sequential", "increment.semantics",
   "increment.sequential_state",
   "increment.declarations", "increment.estimation.priors",
+  "increment._switchback_refusals",
 ]
 
 [[modules]]
@@ -467,9 +604,53 @@ expose = [
 ]
 
 [[modules]]
+path = "increment._overlap_evidence"
+layer = "core"
+depends_on = ["increment._canonical", "increment._overlap_refusals", "increment.errors"]
+
+[[modules]]
+path = "increment._overlap_moments"
+layer = "core"
+depends_on = ["increment._overlap_refusals", "increment.errors"]
+
+[[modules]]
+path = "increment._overlap_refusals"
+layer = "core"
+depends_on = ["increment.errors"]
+
+[[modules]]
 path = "increment.estimation"
 layer = "core"
 depends_on = []
+
+[[modules]]
+path = "increment.estimation.interaction_scan"
+layer = "core"
+depends_on = [
+  "increment._interaction_capture",
+  "increment._interaction_types",
+  "increment._overlap_evidence",
+  "increment._overlap_refusals",
+  "increment.errors",
+  "increment.estimation._tails",
+  "increment.estimation.overlap",
+  "increment.estimation.results",
+  "increment.semantics.interaction_scan",
+  "increment.semantics.overlap",
+]
+
+[[modules]]
+path = "increment.estimation.overlap"
+layer = "core"
+depends_on = [
+  "increment._canonical",
+  "increment._overlap_evidence",
+  "increment._overlap_refusals",
+  "increment.errors",
+  "increment.estimation._tails",
+  "increment.estimation.results",
+  "increment.semantics.overlap",
+]
 
 [[modules]]
 path = "increment.estimation._adjust"
@@ -710,21 +891,27 @@ layer = "core"
 depends_on = [
   "increment._unit_cycle",
   "increment.compatibility",
+  "increment.declarations",
   "increment.errors",
   "increment.estimation._tails",
   "increment.estimation.arm_contract",
   "increment.estimation.contrast_results",
   "increment.estimation.decision_types",
+  "increment.estimation.switchback_metrics",
   "increment.estimation.results",
   "increment.semantics",
 ]
+
+[[modules]]
+path = "increment.estimation.switchback_metrics"
+layer = "core"
+depends_on = ["increment.estimation._student_t"]
 
 [[modules]]
 path = "increment.estimation.contrast_results"
 layer = "core"
 depends_on = [
   "increment._canonical",
-  "increment._immutable",
   "increment._literals",
   "increment._unit_cycle",
   "increment.declarations",
@@ -1149,6 +1336,21 @@ layer = "core"
 depends_on = ["increment._day_axis_labels", "increment._frame_validation", "increment._window", "increment.errors", "increment.sequential_state", "increment.sources"]
 
 [[modules]]
+path = "increment._frame_switchback_metrics"
+layer = "core"
+depends_on = [
+  "increment._frame_validation", "increment.estimation.contrast", "increment.semantics",
+]
+
+[[modules]]
+path = "increment._frame_switchback_observations"
+layer = "core"
+depends_on = [
+  "increment._frame_validation", "increment._study", "increment._switchback_refusals",
+  "increment.errors",
+]
+
+[[modules]]
 path = "increment._frame_validation"
 layer = "core"
 depends_on = ["increment._evidence_types", "increment._labels", "increment._metric_specs", "increment.errors", "increment.plan", "increment.semantics", "increment.sources", "increment.estimation.armstats", "increment.estimation._readout_refusals", "increment.estimation.diagnostics"]
@@ -1192,8 +1394,11 @@ layer = "core"
 depends_on = [
   "increment._source_types", "increment._assignment_refusals", "increment._evidence_types",
   "increment._frame_validation", "increment._metric_specs", "increment._study",
+  "increment._frame_switchback_metrics", "increment._frame_switchback_observations", "increment.power.switchback_profiles",
   "increment.decision", "increment.errors", "increment.power.switchback", "increment.semantics",
   "increment._unit_cycle", "increment._frame_ledger", "increment.estimation.contrast_results", "increment.estimation.contrast",
+  "increment._switchback_refusals",
+  "increment._switchback_metric_admission",
 ]
 
 [[modules]]
@@ -1202,6 +1407,7 @@ layer = "core"
 depends_on = [
   "increment._analysis_config", "increment._canonical", "increment._compile_gaps", "increment._cuped_evidence", "increment._evidence_types", "increment._immutable", "increment._labels", "increment._frame_validation", "increment._metric_specs", "increment._moment_plan",
   "increment._evidence_refusals",
+  "increment._switchback_refusals",
   "increment._run_spines",
   "increment._optional",
   "increment._warehouse_namespace",
@@ -1214,8 +1420,55 @@ depends_on = [
   "increment._assignment_ledger_contract", "increment._frame_ledger",
   "increment.query.artifact_ports",
   "increment.query._day_offsets",
+  "increment.query._timestamps",
+  "increment.query.overlap",
+  "increment.query.interaction_history",
   "increment.query._summary_sql",
   "increment.query._workflows", "increment.estimation.variance", "increment.estimation.cuped.multicovariate", "increment.estimation.cuped.inference", "increment.estimation.engine", "increment.estimation.cuped._numeric", "increment.estimation._readout_refusals", "increment.estimation.cuped.cells", "increment.estimation.armstats", "increment.estimation.cuped.encoding", "increment.estimation.cuped.types",
+  "increment.query._relation_resolver",
+  "increment._fact_resolution_refusals",
+]
+
+[[modules]]
+path = "increment.query._timestamps"
+layer = "core"
+depends_on = []
+
+[[modules]]
+path = "increment.query._artifact_float"
+layer = "core"
+depends_on = []
+
+[[modules]]
+path = "increment.query.overlap"
+layer = "core"
+depends_on = [
+  "increment._assignment_refusals",
+  "increment._canonical",
+  "increment._overlap_evidence",
+  "increment._overlap_moments",
+  "increment._overlap_refusals",
+  "increment.errors",
+  "increment.query._artifact_float",
+  "increment.semantics.interaction_scan",
+  "increment.semantics.overlap",
+]
+
+[[modules]]
+path = "increment.query.interaction_history"
+layer = "core"
+depends_on = [
+  "increment._interaction_types",
+  "increment._overlap_evidence",
+  "increment._overlap_refusals",
+  "increment._overlap_sdk",
+  "increment.assignment",
+  "increment.errors",
+  "increment.query._timestamps",
+  "increment.query.overlap",
+  "increment.semantics.interaction_history",
+  "increment.semantics.interaction_scan",
+  "increment.semantics.overlap",
 ]
 
 [[modules]]
@@ -1227,6 +1480,29 @@ depends_on = []
 path = "increment.query._summary_sql"
 layer = "core"
 depends_on = ["increment._compile_gaps"]
+
+[[modules]]
+path = "increment.query._relation_resolver"
+layer = "core"
+depends_on = ["increment.semantics"]
+
+[[modules]]
+path = "increment.query.switchback_source"
+layer = "core"
+depends_on = [
+  "increment._evidence_refusals",
+  "increment._metric_specs",
+  "increment._source_types",
+  "increment._switchback_refusals",
+  "increment._assignment_refusals",
+  "increment.errors",
+  "increment.estimation.contrast",
+  "increment.semantics",
+  "increment.query._relation_resolver",
+  "increment._fact_resolution_refusals",
+  "increment.switchback",
+]
+
 
 [[modules]]
 path = "increment.query._workflows"
@@ -1253,6 +1529,7 @@ depends_on = [
   "increment._artifact_identity", "increment._canonical", "increment.errors",
   "increment._optional",
   "increment.query", "increment.query.artifact_ports",
+  "increment.query._artifact_float",
 ]
 
 [[modules]]
@@ -1269,6 +1546,7 @@ path = "increment.query.artifact_publish"
 layer = "artifacts"
 depends_on = [
   "increment.errors", "increment.query", "increment.query.artifact_digest",
+  "increment.query._timestamps",
   "increment.semantics",
   "increment.sources", "increment._evidence_types", "increment.query.artifact_extensions",
 ]
@@ -1277,6 +1555,7 @@ depends_on = [
 path = "increment.query.artifact_reader"
 layer = "artifacts"
 depends_on = ["increment.query", "increment.query.artifact_publish",
+  "increment.query._timestamps",
   "increment.query.sequential_capture", "increment.semantics",
   "increment._evidence_types", "increment._frame_validation", "increment._metric_specs",
   "increment._moment_plan", "increment._source_types", "increment._window",
@@ -1310,6 +1589,19 @@ path = "increment.power"
 layer = "core"
 depends_on = [
   "increment.power.core", "increment.power.curve", "increment.power.pairwise", "increment.power.switchback", "increment.power.unit_cycle", "increment.estimation.arm_contract",
+  "increment.power.switchback_profiles", "increment.power.switchback_schedule", "increment.estimation.decision_types",
+]
+
+[[modules]]
+path = "increment.power.overlap"
+layer = "core"
+depends_on = [
+  "increment._canonical",
+  "increment._overlap_evidence",
+  "increment._overlap_moments",
+  "increment._overlap_refusals",
+  "increment.errors",
+  "increment.semantics.overlap",
 ]
 
 [[modules]]
@@ -1348,6 +1640,22 @@ depends_on = [
 ]
 
 [[modules]]
+path = "increment.power.switchback_profiles"
+layer = "core"
+depends_on = [
+  "increment._unit_cycle", "increment.errors", "increment.estimation._tails", "increment.estimation.decision_types",
+  "increment.power._validation", "increment.power.switchback", "increment.semantics",
+]
+
+[[modules]]
+path = "increment.power.switchback_schedule"
+layer = "core"
+depends_on = [
+  "increment._unit_cycle", "increment.errors", "increment.power._validation",
+  "increment.power.switchback", "increment.semantics",
+]
+
+[[modules]]
 path = "increment.power.curve"
 layer = "core"
 depends_on = ["increment._literals", "increment.decision", "increment.errors", "increment.power._validation", "increment.power.core", "increment.estimation.arm_contract"]
@@ -1379,6 +1687,15 @@ depends_on = ["increment._finite_sample_refusals", "increment.errors", "incremen
 path = "increment.power._noncentral_t"
 layer = "core"
 depends_on = ["increment._literals", "increment.estimation._tails"]
+
+[[modules]]
+path = "increment.power.holdout"
+layer = "core"
+depends_on = [
+  "increment._holdout_look", "increment._holdout_records", "increment.errors",
+  "increment.estimation._tails", "increment.estimation.armstats",
+  "increment.power._noncentral_t", "increment.power._shared",
+]
 
 [[modules]]
 path = "increment.breakout.projection"
@@ -1609,6 +1926,7 @@ depends_on = [
   "increment._evidence_loaders", "increment._evidence_scopes", "increment.kernel.context",
   "increment._sequential_readouts", "increment.estimation.sequential",
   "increment.declarations", "increment._source_admission",
+  "increment.estimation.advisory",
   "increment.sequential_state", "increment.sequential_source", "increment.estimation.sequential_result", "increment.estimation._readout_refusals", "increment.estimation.assignment_integrity", "increment.estimation.results", "increment.estimation.readout_types", "increment.estimation.family", "increment.estimation.cuped", "increment.estimation.encouragement", "increment.estimation.winsor", "increment.estimation.conversion_route", "increment.estimation.diagnostics", "increment.estimation.quantile", "increment.estimation.multiplicity", "increment.estimation.adjust", "increment.estimation.engine", "increment.estimation.contrast_results", "increment.estimation.inference",
   "increment._source_operations",
 ]
@@ -1665,6 +1983,7 @@ layer = "core"
 depends_on = [
   "increment._literals",
   "increment._analysis_config", "increment._readout_request", "increment.decision",
+  "increment._evidence_refusals",
   "increment._source_identity",
   "increment.errors", "increment.readouts", "increment.semantics", "increment.sources",
   "increment._evidence_loaders", "increment._evidence_types",
@@ -1699,6 +2018,10 @@ path = "increment.dashboard"
 layer = "core"
 depends_on = [
   "increment.dashboard._references",
+  "increment.dashboard._format",
+  "increment.dashboard._native",
+  "increment.dashboard._theme",
+  "increment.dashboard._interaction_html",
   "increment._binding",
   "increment._breakout_readouts",
   "increment._canonical",
@@ -1708,6 +2031,7 @@ depends_on = [
   "increment._evidence_refusals",
   "increment._execute",
   "increment._exploratory",
+  "increment._interaction_binding",
   "increment._interpretation",
   "increment._optional",
   "increment._readout_html",
@@ -1717,6 +2041,7 @@ depends_on = [
   "increment.breakout.estimates",
   "increment.declarations",
   "increment.estimation.readout_types",
+  "increment.estimation.interaction_scan",
   "increment.errors",
   "increment.tables", "increment.estimation.health", "increment.estimation.diagnostics", "increment.estimation.exploratory_family",
 ]
@@ -1728,6 +2053,31 @@ depends_on = [
   "increment._interpretation",
   "increment.estimation.readout_types",
   "increment.tables",
+]
+
+[[modules]]
+path = "increment.dashboard._format"
+layer = "core"
+depends_on = ["increment._display", "increment.tables"]
+
+[[modules]]
+path = "increment.dashboard._native"
+layer = "core"
+depends_on = ["increment.dashboard._format", "increment.dashboard._theme", "increment.tables"]
+
+[[modules]]
+path = "increment.dashboard._theme"
+layer = "core"
+depends_on = ["increment.errors"]
+
+[[modules]]
+path = "increment.dashboard._interaction_html"
+layer = "core"
+depends_on = [
+  "increment._overlap_evidence",
+  "increment.dashboard._native",
+  "increment.dashboard._theme",
+  "increment.semantics.interaction_scan",
 ]
 
 [[modules]]
@@ -1756,6 +2106,7 @@ path = "increment._evidence_scopes"
 layer = "core"
 depends_on = [
   "increment._evidence_loaders",
+  "increment._evidence_refusals",
   "increment._evidence_types",
   "increment._source_types",
   "increment.errors",
@@ -2062,6 +2413,7 @@ depends_on = [
   "increment.decision", "increment.errors", "increment.frame",
   "increment.kernel", "increment.kernel.contracts",
   "increment.plan", "increment.query", "increment.semantics",
+  "increment.query.switchback_source",
   "increment.sequential_source", "increment.sources", "increment.switchback",
 ]
 

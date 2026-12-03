@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, ClassVar, Literal, NoReturn
 
 from increment import readouts
 from increment._analysis_config import UNSET, _Unset
+from increment._evidence_refusals import is_warehouse_switchback_capture
 from increment._literals import ValueScale
 from increment._readout_request import ReadoutRequest
 from increment._unit_cycle import _refuse as _unit_refuse
@@ -16,7 +17,12 @@ from increment.decision import ContrastDecisionProcedure, ContrastSource
 from increment.declarations import Method
 from increment.errors import InvalidRequestError, RefusalSpec, raiser, refusals
 from increment.errors import refuse as _refuse
-from increment.estimation.contrast import compute_contrast
+from increment.estimation.contrast import (
+    SwitchbackMetricStats,
+    UnavailableContrastStats,
+    compute_contrast,
+    unavailable_contrast,
+)
 from increment.estimation.contrast_results import ContrastResults
 from increment.estimation.inference import Prior
 from increment.estimation.results import LiftEstimate
@@ -122,8 +128,10 @@ class ContrastHandler:
                     metric_name=metric.name,
                 )
             if (
-                source.context.study.assignment.sequence.scheme == "independent_bernoulli_order"
+                source.context.study.assignment.sequence.independence_unit == "unit_cycle"
                 and procedure.reference is None
+                and metric.type != "ratio"
+                and procedure.forecast_column is None
             ):
                 _unit_refuse(
                     "unit_cycle.envelope_required",
@@ -148,12 +156,18 @@ class ContrastHandler:
         stats = {}
         for metric in request.metrics:
             procedure = request.procedures[metric.name]
-            stats[metric.name] = load_contrast_stats(
+            evidence = load_contrast_stats(
                 source,
                 ContrastStatsRequest(metric),
                 execution_context=execution_context,
             )
-            results.append(compute_contrast(stats[metric.name], procedure).results[0])
+            stats[metric.name] = evidence
+            computation = compute_contrast(evidence, procedure)
+            results.extend(computation.results)
+            if not computation.results:
+                assert isinstance(evidence, (SwitchbackMetricStats, UnavailableContrastStats))
+                (failure,) = computation.failures.values()
+                results.append(unavailable_contrast(evidence, procedure, failure))
         rows = scope_contrast_results(
             results,
             metrics=request.metrics,
@@ -193,6 +207,7 @@ class ContrastEvidenceOperation:
         source: ContrastSource,
         request: ContrastReadoutRequest,
         *,
+        coherence: Literal["captured", "live"] = "captured",
         execution_context: EvidenceExecutionContext | None = None,
     ) -> ContrastResults:
         handler = ContrastHandler()
@@ -210,6 +225,7 @@ class ContrastEvidenceOperation:
             validate_switchback_requests(source, stats_requests, execution_context)
             return handler.run(source, request, execution_context=execution_context)
 
+        route_coherence = coherence if is_warehouse_switchback_capture(source) else "captured"
         from uuid import uuid4
 
         from increment.kernel.context import EvidenceExecutionContext
@@ -222,6 +238,7 @@ class ContrastEvidenceOperation:
                 metrics=request.metrics,
             ),
             run_id=uuid4().hex,
+            coherence=route_coherence,
         )
         with owner.evidence_scope():
             return handler.run(source, request, execution_context=owner)

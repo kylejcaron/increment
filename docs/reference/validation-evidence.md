@@ -16,6 +16,7 @@ mathematical guarantee.
 | Meta-analysis: DL, HKSJ and HT | [EV-META-DL-HKSJ-HT](#ev-meta-dl-hksj-ht) |
 | Quantile order-statistic bracket | [EV-QUANTILE-QBINOM](#ev-quantile-qbinom) |
 | DML, AIPW and IPTW aggregation | [EV-ADJ-DML-AIPW-IPTW](#ev-adj-dml-aipw-iptw) |
+| Eight contrasts for two independent experiments | [EV-OVERLAP-WELCH](#ev-overlap-welch) |
 | Marginal confounding bound | [EV-CONFOUNDING-MARGINAL](#ev-confounding-marginal) |
 | Segment posterior quadrature | [EV-META-POSTERIOR-QUAD](#ev-meta-posterior-quad) |
 | Welch arithmetic | [EV-WELCH-ARITHMETIC](#ev-welch-arithmetic) |
@@ -94,6 +95,22 @@ A tolerance that is absolute is stated as absolute.
 ## Frozen comparisons against a third-party tool or independent primitive
 
 These records compare the named estimator and assumptions, not every use of the method.
+
+### EV-OVERLAP-WELCH
+
+**Method:** `increment.overlap.analyze_overlap` estimates prespecified fixed-window marginal, conditional, joint-launch and interaction effects in original outcome units.
+
+**Guarantee and assumptions:** approximate Welch intervals with Bonferroni adjustment, on independent units assigned under a registered product law. Requires pretreatment eligibility, no cross-unit interference, stable outcome definitions and complete fixed-window measurement. The adjustment does not make the component approximation exact.
+
+**Independent reference:** R 4.4.2 saturated regression and its signed covariance transformed from cell means, with independent `qt` and `pt` calls. `helper:tests/oracles/overlap_contrasts.R` generates `helper:tests/fixtures/overlap/regression_reference.json` (SHA-256 `73f0e5180fb3e0799f7bdd1d9f839df6510cf03ceb0053af750d04ef4d6faa05`). Compare all eight contrasts, covariance, degrees of freedom, adjusted bands and boundary probabilities in `test:tests/estimation/test_overlap.py::test_saturated_regression_reference`. Small-support and extreme-tail cases are checked separately in that module.
+
+**Input checks:** `test:tests/test_overlap_workflow.py::test_public_sdk_external_frame_warehouse_and_wire` compares archived assignments, an independent external log, frame and DuckDB capture, and checked replay. The aggregate-only DuckDB witness `test:tests/query/test_overlap.py::test_query_egress_is_aggregate_only` returned 9 rows × 83 scalar columns for both 3 and 1,003 supplied units, and 1 × 83 for a duplicate-key refusal (DuckDB 1.5.5, Ibis 12.0.0, macOS arm64). This is a transfer-size measurement, not a runtime promise.
+
+**Frozen simulation:** 960,000 synthetic attempts across 12 registered cases, with 20,000 attempts per case for each of four model-by-algorithm combinations. All 172 checks passed: 88 exact-binomial checks, 36 matched planning-rate checks and 48 support checks. The worst upper bound on false-claim approval was 1.860%, against a 6% limit; the worst upper bound on false joint clearance was 0.433%, also against 6%. Among the dense cases, the lowest lower bounds were 99.954% for complete issuance and 96.487% for simultaneous issued-and-cover, against 99% and 94% limits. The largest difference between matched planning rates was 0.605 percentage points. These are bounds and observations from the specified simulations, not guarantees for other data.
+
+**Reproduce:** `campaign:calibration.overlap --protocol calibration/protocols/overlap.md --out overlap-qualification.json`. The frozen protocol SHA-256 is `5863fb24ba484fcaf0ab9ce6338f0799f38b0c75371367da17135583375021ad`, with seed `2026111983`. The recorded run used source `bcb0365a`, Python 3.15.2, NumPy 2.5.4 and SciPy 1.18.1; its JSON SHA-256 is `f3528bf3c46c660366690b5f1d2f89689c8fa86a0a1ea9820d8cb1832ff8092f`. A later reporting correction counts overlapping reasons for unavailable reference rows separately. That changes reason totals only, not attempts, estimates, intervals, decisions or gates.
+
+**Limits:** Does not certify a real producer's assignment law or operating data. No clusters, dependent assignments, repeated looks, covariate adjustment, relative effects or warehouse engines other than the documented DuckDB path were verified for this workflow.
 
 
 ### EV-WELCH-T
@@ -599,7 +616,7 @@ computed enclosure resolves to absolute error at most `1e-6` conditional on that
 
 **Basis and evidence limits:** `tests/estimation/test_ratio.py::TestRatioStatisticalValidation::test_se_within_5pc_of_bootstrap` compares the delta SE with 2000 bootstrap replications on 2000 units, within 5%; `tests/estimation/test_ratio.py::test_unclustered_ratio_interval_coverage_is_nominal` measures coverage at a 20% lift over 1500 draws with 500 units per arm, within three Monte Carlo standard errors of 95%. These bounded simulations do not cover arbitrary rates or denominator distributions. No third-party comparison was attempted because `mratios` was unavailable. [Limitations](../limitations.md#signed-effects-require-a-suitable-scale-and-reference)
 
-**Entry points and parity:** [matrix](capabilities-by-entry-point.md#what-runs-where): `ratio-run-none-utc-error`: `supported` (`from_switchback_frame` refuses it as `source_limited`, `source.frame.switchback.metric`)
+**Entry points and parity:** [matrix](capabilities-by-entry-point.md#what-runs-where): `ratio-run-none-utc-error` is `supported`. `from_switchback_frame` estimates the [absolute rate difference](switchback-inference.md#ratios-and-forecast-adjusted-means), not parallel-arm ratio lift. The bootstrap and coverage studies above concern only the parallel-arm method.
 
 
 ### Joint relative inversion
@@ -716,7 +733,11 @@ computed enclosure resolves to absolute error at most `1e-6` conditional on that
 
 **Basis and evidence limits:** An analytic lower bound on the miscoverage of the unit-t pivot in one small-N cell (4 units, 1 cycle, CT probability 0.9) is 0.0565 at effect 0 and 0.0564 at effect 1 against a nominal 0.05, pinned by `tests/simulate/test_unit_cycle_calibration.py::test_corrected_counterexample_and_corrected_envelope`; it is a derivation that contradicts nominal coverage there. Two slow parameter-recovery cells run the default independent unit-cycle path end to end (`tests/simulate/test_switchback.py::test_supported_switchback_calibration_is_covered` and `tests/simulate/test_switchback.py::test_switchback_null_effect_type_i_calibration`: 120 units, 4 cycles, 24 replications each, treatment effects 2.0 and 0.0); each asserts only that unconditional coverage lies between 0.80 and 1.0 and that bias is below 0.15, a weak floor on a small replication count that does not establish nominal coverage.
 
-**Entry points and parity:** [matrix](capabilities-by-entry-point.md#what-runs-where): `mean-run-none-utc-error` and `conversion-run-none-utc-error`: `from_switchback_frame` is `supported`; `ratio-run-none-utc-error`, `retention-run-none-utc-error` and `quantile-run-none-utc-error`: `from_switchback_frame` is `source_limited` (`source.frame.switchback.metric`)
+**Entry points and parity:** [matrix](capabilities-by-entry-point.md#what-runs-where): `from_switchback_frame` supports `mean-run-none-utc-error` and `conversion-run-none-utc-error`. It also supports `ratio-run-none-utc-error` through `switchback_ratio_delta_t`, a separate reference for absolute rate differences. `retention-run-none-utc-error` and `quantile-run-none-utc-error` remain `source_limited` (`source.frame.switchback.metric`).
+
+**Fixed-count schedules:** `tests/test_switchback_fixed_count.py::test_fixed_count_reference_over_complete_independent_replicates` checks the public readout against separately calculated replicate means and standard errors for 1 treated period out of 10 per unit and 4 out of 5 per shared block (pytest's default tolerance: relative `1e-6`, absolute `1e-12`). Copying stores under a shared schedule must not increase the number of independent blocks. These are arithmetic checks, not coverage measurements. The [fixed-count coverage record](switchback-inference.md#unadjusted-means-and-conversions) reports a separate calendar where the approximate test exceeds its requested false-alarm rate.
+
+**Ratio and forecast adjustment:** These have separate `independent_derivation_in_repo` evidence, not the unadjusted mean's calibration. `tests/estimation/test_switchback_metrics.py::test_ratio_of_totals_with_full_replicate_covariance` checks a five-replicate ratio difference of `31/20` and variance `1727741/28224000`, including power-of-two rescaling; the standard-error tolerance is relative `1e-13`, absolute `1e-12`. `tests/estimation/test_switchback_metrics.py::test_cuped_refits_slope_on_each_deletion_even_at_large_offset` checks the forecast-adjusted intercept and a separately computed leave-one-replicate-out standard error across rescaling and a large common offset (relative `1e-12`, absolute `0`). `tests/estimation/test_switchback_metrics.py::test_exact_ht_inputs_retain_adjusted_effect_after_removing_large_slope` checks exact weighted inputs with a large forecast slope. These establish calculation contracts, not nominal coverage for ratios or forecast-adjusted intervals.
 
 
 ### Switchback variance envelope
@@ -740,7 +761,7 @@ computed enclosure resolves to absolute error at most `1e-6` conditional on that
 
 **Evidence status:** `calibration_only`
 
-**Basis and evidence limits:** One slow parameter-recovery cell exercises the shared-schedule block-t path (`tests/simulate/test_switchback.py::test_shared_schedule_block_t_refuses_degenerate_cycle_order_and_recovers_coverage`): 3 units, 6 blocks, `probability_ct=0.8`, 400 replications, null treatment effect. About a quarter of replications realize a single cycle order and are refused (`source.frame.switchback.schedule`); the asserted bound is coverage of at least 0.85 conditional on an interval being produced, a floor and not nominal coverage. No other shared-block cell is inventoried, and the independent unit-cycle calibration cells declare independent Bernoulli unit-cycle orders only.
+**Basis and evidence limits:** One slow paired-schedule parameter-recovery cell exercises the shared-schedule block-t path (`tests/simulate/test_switchback.py::test_shared_schedule_block_t_refuses_degenerate_cycle_order_and_recovers_coverage`): 3 units, 6 blocks, `probability_ct=0.8`, 400 replications, null treatment effect. About a quarter of replications realize a single cycle order and are refused (`source.frame.switchback.schedule`); the asserted bound is coverage of at least 0.85 conditional on an interval being produced, a floor and not nominal coverage. The [fixed-count checks above](#switchback-unit-cycle-t) and [coverage record](switchback-inference.md#unadjusted-means-and-conversions) cover a different schedule. Neither inherits the independent unit-cycle calibration, which declares independent Bernoulli unit-cycle orders only.
 
 **Entry points and parity:** [matrix](capabilities-by-entry-point.md#what-runs-where): no matrix row (the matrix declares independent Bernoulli orders only)
 
@@ -793,6 +814,8 @@ computed enclosure resolves to absolute error at most `1e-6` conditional on that
 **Evidence status:** `calibration_only`
 
 **Basis and evidence limits:** The noncentral-t power is compared with direct numerical integration over its chi factor and with analytic quadratic roots at hand-computed two-branch moments (`tests/power/test_switchback.py::test_independent_branch_oracle_and_two_analytic_roots`), and the two-period case with a closed form (`tests/power/test_switchback.py::test_two_period_power_matches_the_one_dof_oracle_and_replays`). Shared-schedule power scaled by the admission probability is checked against a 200,000-replication simulation of the two-stage process within four Monte Carlo standard errors (`tests/power/test_switchback.py::test_shared_schedule_power_available_matches_bounded_simulation`, slow). Four pytest sentinels check the planning variance against the actual source and estimator under a frozen bounded law; the full 32-cell grid runs with `python -m calibration.mc_safety switchback --out switchback.jsonl`. Neither gates coverage or power. The status is `calibration_only` because bounded Monte Carlo evidence sits beside the in-repository derivations; no third-party tool is involved.
+
+**Pilot-profile planning:** `switchback_profile_plan` is a separate simulation-based route, not the moment-t solver above. `tests/power/test_switchback_profiles.py::test_fixed_count_joint_admission_not_product_of_marginals` enumerates all `5**5` schedules: 120 are usable and 3,005 fail admission. Simulated frequencies are compared with that exact law within six Monte Carlo standard errors; reported power counts every attempted experiment, including failures. `tests/power/test_switchback_profiles.py::test_fixed_count_conversion_joint_law_and_simultaneous_zero_hit_limit` checks a three-period conversion model and its simultaneous probability bounds when no usable test is observed. `tests/power/test_switchback_profiles.py::test_grid_first_crossing_requires_ruling_out_smaller_candidates` keeps the size recommendation unresolved when an earlier candidate's uncertainty spans the target. These are model-specific calculation and decision checks; they do not establish runtime interval coverage or account for uncertainty in the chosen historical model.
 
 **Entry points and parity:** [matrix](capabilities-by-entry-point.md#what-runs-where): no matrix row (planning is not a readout)
 

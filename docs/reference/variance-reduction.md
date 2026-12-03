@@ -228,9 +228,10 @@ rejects missing values. Such a refusal makes only that method's cell unavailable
 with `frame.validation.metric_covariate_column`; it does not impute that input
 or prevent sibling methods and metrics from returning. An all-missing
 `missing="impute"` input similarly yields
-`frame.validation.metric_covariate_impute_all_null`. These codes and cell-local
-semantics apply to frame, definitions, and artifact readouts in either method
-role. A requested column that does not exist is instead a request incompatibility
+`frame.validation.metric_covariate_impute_all_null`. These codes, the fill
+warning and the cell-local semantics apply to frame, definitions, and artifact
+readouts in either method role.
+A requested column that does not exist is instead a request incompatibility
 and is rejected before evidence acquisition.
 
 The adjustment subtracts the fitted coefficient times the filled covariate's
@@ -1066,11 +1067,11 @@ with adequate category support; do not duplicate observations as if they
 were new users. A failed decision fit stays unavailable rather than silently
 switching to unadjusted inference.
 
-This same-experiment estimator does not train an external prediction model:
-external-prediction training (tracker #72) and longitudinal dependence
-(tracker #80) are not implemented. A preregistered coverage campaign exists
-but has not been run, so coverage is not established. Its current commands
-and status are recorded in [External validation coverage](../validation.md#mixed-covariate-linear-cuped).
+This estimator does not train an external prediction model. To supply one
+frozen score per unit, use the [CUPAC recipe](../guides/cupac.md) with scalar
+CUPED. The multicovariate estimator does not handle longitudinal dependence.
+Its preregistered coverage campaign has not been run; see
+[External validation coverage](../validation.md#mixed-covariate-linear-cuped).
 
 
 Fits must lie in support region **M1**: at most 203 encoded covariates,

@@ -19,99 +19,151 @@ def _():
 @app.cell
 def _():
     from pathlib import Path
+    from tempfile import TemporaryDirectory
 
     import _dashboard_demo as demo
     import ibis
+    import interaction_discovery as interaction_demo
 
     import increment
     from increment.dashboard import DashboardConfig, prepare_dashboard, render_dashboard
+    from increment.overlap import prepare_interactions
     from increment.workflows import experiment_definition
 
     return (
         DashboardConfig,
         Path,
+        TemporaryDirectory,
         demo,
         experiment_definition,
         ibis,
         increment,
+        interaction_demo,
         prepare_dashboard,
+        prepare_interactions,
         render_dashboard,
     )
 
 
-@app.cell
-def _(Path, demo):
-    # Only the example needs the repository root for relative fixture paths.
-    demo_manifest = demo.ensure_demo_warehouse(Path.cwd())
-    return (demo_manifest,)
-
-
-@app.cell
-def _(ibis):
-    con = ibis.duckdb.connect()
-    return (con,)
-
-
-@app.cell
-def _(demo, mo):
-    experiment_name = mo.ui.dropdown(
-        options=demo.EXPERIMENTS, value=demo.EXPERIMENTS[0], label="Experiment"
+@app.cell(hide_code=True)
+def _(mo):
+    demo_input = mo.ui.dropdown(
+        options=(
+            "General dashboard",
+            "Automatic interactions",
+            "Automatic interactions: missing archive",
+            "Automatic interactions: restored archive",
+        ),
+        value="General dashboard",
+        label="Input",
     )
-    experiment_name
-    return (experiment_name,)
+    demo_input
+    return (demo_input,)
 
 
-@app.cell
-def _(
-    con,
-    demo,
-    demo_manifest,
-    experiment_definition,
-    experiment_name,
-    increment,
-):
-    experiment, reader = increment.from_definitions(
-        demo.DEFINITIONS, con, experiment_name=experiment_name.value
+@app.cell(hide_code=True)
+def _(demo, demo_input, interaction_demo, mo):
+    choices = (
+        demo.EXPERIMENTS
+        if demo_input.value == "General dashboard"
+        else interaction_demo.EXPERIMENTS
     )
-    if experiment_definition(experiment, reader).trigger is not None:
-        # A triggered population is read up to the snapshot's event-time cutoff.
-        experiment, reader = increment.from_definitions(
-            demo.DEFINITIONS,
-            con,
-            experiment_name=experiment_name.value,
-            source_snapshot_evidence=demo.snapshot_evidence(demo_manifest),
-        )
-    return experiment, reader
+    experiment_name = mo.ui.dropdown(options=choices, value=choices[0], label="Experiment")
+    include_combination = mo.ui.checkbox(value=True, label="Include four-experiment comparison")
+    mo.hstack(
+        [experiment_name]
+        if demo_input.value == "General dashboard"
+        else [experiment_name, include_combination],
+        justify="start",
+        wrap=True,
+    )
+    return experiment_name, include_combination
 
 
-@app.cell
+@app.cell(hide_code=True)
 def _(
     DashboardConfig,
+    Path,
     demo,
-    demo_manifest,
-    experiment,
     experiment_definition,
-    reader,
+    ibis,
+    increment,
+    prepare_dashboard,
 ):
-    definition = experiment_definition(experiment, reader)
-    config = DashboardConfig(
-        expected_allocation=definition.allocation,
-        title=definition.name.replace("_", " ").capitalize(),
-        source_label="Synthetic snapshot",
-        metric_units={
-            "revenue_per_user": "USD",
-            "average_order_value": "USD",
-            "checkout_latency_ms": "ms",
-        },
-        provenance=demo.demo_provenance(demo_manifest),
-    )
-    return (config,)
+    def prepare_general(name):
+        manifest = demo.ensure_demo_warehouse(Path.cwd())
+        con = ibis.duckdb.connect()
+        try:
+            experiment, reader = increment.from_definitions(
+                demo.DEFINITIONS,
+                con,
+                experiment_name=name,
+                source_snapshot_evidence=demo.snapshot_evidence(manifest),
+            )
+            try:
+                definition = experiment_definition(experiment, reader)
+                config = DashboardConfig(
+                    expected_allocation=definition.allocation,
+                    title=definition.name.replace("_", " ").capitalize(),
+                    source_label="Synthetic snapshot",
+                    metric_units={
+                        "revenue_per_user": "USD",
+                        "average_order_value": "USD",
+                        "checkout_latency_ms": "ms",
+                    },
+                    provenance=demo.demo_provenance(manifest),
+                )
+                snapshot = prepare_dashboard(experiment, reader, config=config)
+            finally:
+                reader.close()
+        finally:
+            con.disconnect()
+        return experiment, snapshot
+
+    return (prepare_general,)
 
 
 @app.cell
-def _(config, experiment, prepare_dashboard, reader):
-    snapshot = prepare_dashboard(experiment, reader, config=config)
-    return (snapshot,)
+def _(
+    Path,
+    TemporaryDirectory,
+    demo_input,
+    experiment_name,
+    include_combination,
+    interaction_demo,
+    mo,
+    prepare_dashboard,
+    prepare_general,
+    prepare_interactions,
+):
+    if demo_input.value == "General dashboard":
+        experiment, snapshot = prepare_general(experiment_name.value)
+    else:
+        with (
+            TemporaryDirectory() as directory,
+            interaction_demo.open_example(
+                Path(directory),
+                focal=experiment_name.value,
+                combinations=include_combination.value,
+                missing_archive=demo_input.value == "Automatic interactions: missing archive",
+            ) as automatic,
+        ):
+            experiment = automatic.experiment
+            interactions = prepare_interactions(
+                experiment,
+                automatic.reader,
+                history=automatic.history,
+                cutoff=automatic.cutoff,
+                combinations=automatic.combinations,
+            )
+            snapshot = prepare_dashboard(
+                experiment,
+                automatic.reader,
+                config=automatic.config,
+                interactions=interactions,
+            )
+    mo.show_code(position="above")
+    return experiment, snapshot
 
 
 @app.cell(hide_code=True)

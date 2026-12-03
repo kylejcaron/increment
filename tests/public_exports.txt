@@ -40,6 +40,7 @@ from_definitions: Build an experiment and reader from warehouse definitions, or 
 load_definitions: List experiments and their declared metrics from YAML without connecting.
 from_unit_day_artifact: Build an experiment and reader from a unit-day artifact.
 from_switchback_frame: Build an experiment and reader from a switchback panel.
+SwitchbackObservationSchedule: Match observed outcomes to a known assignment roster and horizon.
 from_moments: Build an experiment and reader from retained moments.
 render: Display qualified result cells for review.
 
@@ -109,6 +110,7 @@ DashboardTypography: Adjust dashboard fonts and text sizes.
 DashboardConfig: Configure how a dashboard displays an experiment.
 DashboardSnapshot: Hold one prepared dashboard reading of an experiment.
 ExploreView: Type the advanced dashboard views.
+dashboard_html: Save a prepared dashboard as standalone HTML.
 dashboard_styles: Embed the dashboard stylesheet.
 group_data_csv: Export a dashboard's group data as CSV.
 load_explore: Load one advanced dashboard view.
@@ -243,6 +245,7 @@ Assignment: Type the assignment declaration accepted by planning and switchback 
 ParallelAssignment: Declare ordinary parallel-arm assignment for planning.
 IndependentBernoulliOrder: Declare independent per-unit switchback orders.
 SharedScheduleOrder: Declare one switchback schedule shared by every unit.
+FixedCountOrder: Randomly treat a fixed number of periods in each switchback cycle.
 SwitchbackWindow: Declare a switchback washout and observation window.
 SwitchbackAssignment: Declare a switchback assignment mechanism.
 ParallelStudyEnvelope: Bind a parallel design to its study identity.
@@ -286,9 +289,56 @@ request_evidence: Request evidence with the shared capability checks.
 require_evidence: Refuse an undeclared operation inside a custom provider before reading.
 EvidenceExecutionContext: Hold one pinned evidence scope across a run.
 
+[increment.overlap]
+CombinationFeed: Match a registered set to its native joint roster and outcome tables.
+CombinationRegistration: Publish the planned comparison sets, metric recipes and cutoff before entry.
+ExperimentIdentity: Identify one archived assignment regime.
+FocalStudy: Describe the experiment whose effect you want to compare.
+InteractionCombination: Select the other independently assigned experiments and their order.
+InteractionDuckDBSource: Point the interaction scan to a published DuckDB generation.
+InteractionHistory: Connect the shared eligibility, assignment, delivery and configuration records.
+InteractionInventory: Supply the published list of experiments before outcomes.
+InteractionScanPlan: Read which comparisons belong to the frozen scan.
+InteractionTable: Identify one native table, its record fields and earliest coverage.
+InventoryEntry: Describe one experiment in the published list.
+ObservedInventory: Declare which experiments the source covered at the analysis cutoff.
+OverlapCapture: Describe the source versions and dates covered by all four inputs.
+OverlapClaim: Register which metric and comparison will drive a decision.
+OverlapEvidence: Save bounded cell summaries and reopen them with a pinned digest.
+OverlapFactor: Describe one external experiment's off and on assignment rules.
+OverlapFeed: Declare the identity, version, and time coverage of an input.
+OverlapLaw: Declare the source and independent assignment law for two experiments.
+OverlapMetric: Declare a fixed-window outcome and its decision role.
+OverlapPlan: Register the population, calendar, assignments, outcomes, and claims.
+OverlapPowerResult: Read simulated decision rates and their Monte Carlo uncertainty.
+OverlapResult: Read the effects and decisions or reopen the saved result.
+OverlapSdkArchive: Parse the original allocation file once and preserve its identity.
+SourceFact: Record a source table and what it contains.
+SourceGenerationManifest: Identify the sealed generation and its intended focal and pair inputs.
+StudyFeedFact: Match one original pair input to its study and role.
+analyze_interaction_scan: Estimate changes in effect across the planned comparisons.
+analyze_overlap: Read both-launch, conditional, marginal, and interaction effects.
+bind_interaction_scan: Verify the scan inputs and prepare the evidence for a dashboard.
+capture_interaction_scan: Match archived pair results to the planned experiment list.
+capture_overlap_frame: Reduce four supplied dataframes to bounded cell summaries.
+capture_overlap_warehouse: Reduce four bound warehouse tables without transferring unit rows.
+freeze_interaction_scan: Fix the experiments, outcomes and cutoff before looking at results.
+interaction_duckdb_fact: Fingerprint a native DuckDB table for a source manifest.
+interaction_metric_sha256: Identify a saved metric definition before collecting pair outcomes.
+prepare_interactions: Prepare adjusted overlap reports from the configured experiments and shared records.
+sdk_overlap_decision: Convert one persisted allocator decision under its original configuration.
+sdk_overlap_plan: Register an overlap plan using the archived allocator rules.
+simulate_overlap: Rehearse decisions with prespecified per-cell outcome distributions.
+
 [increment.power]
 SwitchbackBaseline: Supply switchback planning variance and correlation assumptions.
 SwitchbackPowerResult: Read a switchback power solver's answer.
+ContrastDecisionProcedure: Specify the additive null, tail and significance level for a switchback power plan.
+SwitchbackTrajectoryBaseline: Retain whole pilot trajectories for unequal-exposure planning.
+SwitchbackConversionBaseline: Specify retained-window event risk for conversion planning.
+SwitchbackProfilePlan: Read power bounds and the first resolved size or effect on the tested grid.
+switchback_profile_plan: Estimate power over a grid of switchback sizes and effects, counting refused experiments.
+switchback_schedule_refusal_probability: Check the chance a drawn switchback schedule cannot support analysis.
 switchback_achieved_power: Compute achieved power for a switchback design.
 switchback_minimum_detectable_effect: Compute the minimum detectable effect of a switchback design.
 switchback_required_blocks_or_units: Size a switchback design in blocks or units.
@@ -319,6 +369,10 @@ joint_q_power_random: Compute power to detect random segment spread.
 build_panel_for_metric: Build one metric's live warehouse panel.
 panel_sql: Preview a metric's panel SQL without executing it.
 summary_sql: Preview a metric's group-summary SQL without executing it.
+
+[increment.query.overlap]
+bind_overlap_warehouse: Bind declared coverage to verified DuckDB source identities and versions.
+capture_overlap_warehouse: Read only aggregated evidence from verified DuckDB tables.
 
 [increment.results]
 Estimate: Read a number with its quantified uncertainty.

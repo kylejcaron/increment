@@ -12,6 +12,7 @@ from increment._evidence_loaders import (
     day_axis_grains,
     require_request_evidence,
 )
+from increment._evidence_refusals import is_warehouse_switchback_capture
 from increment._evidence_types import (
     BreakoutIdentity,
     ContrastStatsRequest,
@@ -31,6 +32,7 @@ from increment._source_types import (
     effective_capabilities,
     is_builtin_source,
     is_custom_source,
+    refuse_switchback_live_read,
 )
 from increment.errors import InvalidRequestError
 
@@ -263,6 +265,7 @@ def capture_requirements(src: EvidenceSource, requests: Sequence[EvidenceScope])
         assignment_requests=tuple(
             item for request in requests for item in request.assignment_requests
         ),
+        interaction_facts=any(request.interaction_facts for request in requests),
     )
 
 
@@ -304,6 +307,8 @@ def scope_source(src: EvidenceSource, scope: EvidenceScope) -> Iterator[Evidence
                     if scope.horizon_metrics is None
                     else scope.horizon_metrics
                 )
+            if scope.interaction_facts and declared_evidence(source).kind == "definitions":
+                snapshot_options["interaction_facts"] = True
             if (
                 scope.checkpoint_only
                 and scope.execution
@@ -399,22 +404,42 @@ class _SwitchbackScopeProvider(_OwnedLoaderAdapter):
 @contextmanager
 def _switchback_scope_source(source: object, scope: EvidenceScope) -> Iterator[Any]:
     _validate_switchback_scope(source, scope)
+    pinned_session = None
     pinned: dict[str, Any] | None = None
-    if scope.snapshot and is_builtin_source(source):
+    relations: tuple[Any, Any, Any] | None = None
+    if is_warehouse_switchback_capture(source):
+        pinned_session, relations = cast(Any, source).pin_sources(scope.metrics)
+    elif scope.snapshot and is_builtin_source(source):
         pinned = {
             metric.name: acquire_contrast_stats(source, ContrastStatsRequest(metric))
             for metric in scope.metrics
         }
-    yield _SwitchbackScopedSource(source, scope, pinned)
+    try:
+        yield _SwitchbackScopedSource(source, scope, pinned, relations)
+    finally:
+        if pinned_session is not None:
+            pinned_session.drop_materialized()
 
 
 class _SwitchbackScopedSource(_OwnedLoaderAdapter):
-    __slots__ = ("source", "scope", "_pinned")
+    __slots__ = ("source", "scope", "_pinned", "_relations", "_prepared_schedule")
 
-    def __init__(self, source: object, scope: EvidenceScope, pinned: dict[str, Any] | None) -> None:
+    def __init__(
+        self,
+        source: object,
+        scope: EvidenceScope,
+        pinned: dict[str, Any] | None,
+        relations: tuple[Any, Any, Any] | None,
+    ) -> None:
         self.source = source
         self.scope = scope
         self._pinned = pinned
+        self._relations = relations
+        self._prepared_schedule: tuple[Any, ...] | None = None
+
+    def resolve_relations(self) -> tuple[Any, Any, Any]:
+        assert self._relations is not None
+        return self._relations
 
     def validate_requests(self, requests: Sequence[ContrastStatsRequest]) -> None:
         _validate_switchback_scope(self.source, self.scope)
@@ -428,8 +453,17 @@ class _SwitchbackScopedSource(_OwnedLoaderAdapter):
     def contrast_stats(self, metric: Any) -> Any:
         request = ContrastStatsRequest(metric)
         self.validate_requests((request,))
-        if self._pinned is not None:
+        if self._pinned is not None and metric.name in self._pinned:
             return self._pinned[metric.name]
+        if is_warehouse_switchback_capture(self.source):
+            relations = self.resolve_relations()
+            if self._prepared_schedule is None:
+                prepared_schedule = self.source.prepare_schedule_for_relations(relations)
+                self.source.validate_observations_for_relations(relations, prepared_schedule)
+                self._prepared_schedule = prepared_schedule
+            return self.source.contrast_stats_for_relations(
+                metric, relations, prepared_schedule=self._prepared_schedule
+            )
         return acquire_contrast_stats(self.source, request)
 
 
@@ -460,6 +494,8 @@ def _validate_switchback_scope(source: object, scope: EvidenceScope) -> None:
         _refuse_switchback_field("switchback_population")
     if scope.grain != "total" or scope.breakouts or scope.configs or scope.uptake_facts:
         _refuse_switchback_field("switchback_scope")
+    if is_warehouse_switchback_capture(source) and not scope.snapshot:
+        refuse_switchback_live_read()
     source_metrics = cast(Any, _loader_owner(source)).context.metrics
     if any(metric not in source_metrics for metric in scope.metrics):
         _refuse_switchback_metric()

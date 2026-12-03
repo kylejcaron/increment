@@ -192,3 +192,67 @@ def test_dataframe_run_never_imports_ibis_or_sqlglot() -> None:
 
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout.splitlines()[-1]) == []
+
+
+@pytest.mark.integration
+def test_non_duckdb_reader_refuses_interactions_without_requiring_duckdb(tmp_path: Path) -> None:
+    probe = """
+import importlib.abc, json, sys
+from datetime import UTC, datetime
+from pathlib import Path
+
+class NoDuckDB(importlib.abc.MetaPathFinder):
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname == "duckdb" or fullname.startswith(("duckdb.", "ibis.backends.duckdb")):
+            raise ModuleNotFoundError(name=fullname)
+
+sys.meta_path.insert(0, NoDuckDB())
+import ibis
+from increment import from_definitions
+from increment.errors import CodedError
+from increment.overlap import InteractionHistory, InteractionTable, prepare_interactions
+
+directory = Path(sys.argv[1])
+definitions = {
+    "dialect": "sqlite",
+    "fact_sources": [{
+        "name": "events", "sql": "SELECT * FROM events", "timestamp_column": "ts",
+        "entities": ["unit_id"], "facts": [{"name": "amount", "column": "amount"}],
+    }],
+    "exposures": [{"name": "assigned", "sql": "SELECT * FROM assignments"}],
+    "metrics": [{"name": "amount", "type": "mean", "entity": "unit_id",
+                 "fact": "amount", "aggregation": "sum"}],
+    "experiments": [{
+        "name": "checkout", "exposure": "assigned", "unit": "unit_id",
+        "start": "2026-01-01", "end": "2026-01-02", "control_group": "off",
+        "plan": {"primary": "amount"},
+    }],
+}
+path = directory / "definitions.json"
+path.write_text(json.dumps(definitions))
+con = ibis.sqlite.connect(":memory:")
+con.raw_sql("CREATE TABLE assignments(unit_id TEXT, experiment_id TEXT, group_id TEXT, ts TIMESTAMP)")
+con.raw_sql("CREATE TABLE events(unit_id TEXT, ts TIMESTAMP, amount REAL)")
+experiment, reader = from_definitions(path, con, experiment_name="checkout", store="none")
+cutoff = datetime(2026, 1, 3, tzinfo=UTC)
+history = InteractionHistory("unavailable", "unit_id", **{
+    role: InteractionTable(("missing", "main", role), cutoff)
+    for role in ("eligibility", "decisions", "deliveries", "archives")
+})
+try:
+    prepare_interactions(experiment, reader, history=history, cutoff=cutoff)
+except CodedError as exc:
+    print(json.dumps([exc.code, exc.context["requested"]]))
+finally:
+    reader.close()
+    con.disconnect()
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", probe, str(tmp_path)],
+        capture_output=True,
+        text=True,
+        cwd=ROOT,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == ["evidence.operation_unavailable", "interaction_history"]

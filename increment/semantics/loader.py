@@ -38,6 +38,7 @@ from increment.semantics.models import (
     Definitions,
     FactSource,
     MeanMetric,
+    SwitchbackDeclaration,
     _Base,
     consistency_message,
 )
@@ -305,13 +306,20 @@ def _load(path_obj: Path, *, advise: bool) -> Definitions:
     # day_boundary inheritance lives on Definitions itself
     # (`_inherit_day_boundary`), so model_validate and load() agree.
 
-    # Warn when variable-window metrics omit window_days
+    # Warn when variable-window metrics omit window_days. Switchback windows come
+    # from the assignment, so a metric read only by switchbacks needs no advice.
     if advise:
+        switchback_metrics: set[str] = set()
+        other_metrics: set[str] = set()
+        for experiment in defs.experiments:
+            is_switchback = isinstance(experiment.design, SwitchbackDeclaration)
+            (switchback_metrics if is_switchback else other_metrics).update(experiment.metric_names)
         for m in defs.metrics:
             if (
                 isinstance(m, MeanMetric | ConversionMetric)
                 and m.window_days is None
                 and "window_days" not in m.model_fields_set
+                and (m.name not in switchback_metrics or m.name in other_metrics)
             ):
                 warn(_VARIABLE_WINDOW_DAYS_NONE_WARNING, context={"name": m.name}, stacklevel=3)
     return defs
