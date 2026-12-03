@@ -821,6 +821,7 @@ def test_history_of_int64_counts_matches_python_ints():
     assert from_numpy == _history((row,)).sd_control
 
 
+@pytest.mark.grid("one case per recorded-history refusal reason")
 @pytest.mark.parametrize(
     ("reason", "kwargs"),
     [

@@ -82,6 +82,9 @@ tests/test_warehouse_cuped_parity.py 2
 tests/test_evidence_identity_parity.py 1
 tests/test_metric_evidence.py 1
 tests/test_warehouse_cuped_qr.py 5
+# Warehouse window tests observe that the health check and refusal paths never read outcome
+# tables by patching the source's read methods; the source has no recording seam for those reads.
+tests/test_switchback_warehouse_window.py 5
 # H4: imports of increment private modules or names
 # Narrow allowances for tests of the internal compound evidence-acquisition
 # request boundary. Primitive custom-provider requests and EvidenceProvider
@@ -317,6 +320,16 @@ tests/test_unit_day_artifact_parity.py 2
 tests/test_warehouse_cuped_qr.py 47
 tests/test_warehouse_cuped_qr_edges.py 4
 tests/test_warehouse_cuped_qr_regressions.py 3
+# Per-window formula helpers (admission rule, pilot variance bound, closed-form variance,
+# guard routes) have no public export; the window tests pin their values directly.
+tests/power/test_switchback_windows.py 4
+tests/test_switchback_window_frame.py 1
+tests/test_window_admission_rule.py 1
+# Study binding helpers for the Bernoulli window tests have no public export; the tests
+# construct the switchback study directly.
+tests/test_switchback_bernoulli_window.py 3
+# The warehouse window tests bind experiments through the internal source binder.
+tests/test_switchback_warehouse_window.py 1
 # H5: literal parameter grids over 12 collected cases
 tests/calibration/test_binomial_oracle.py::TestAgainstExactReferences.test_cdf_and_sf_equal_the_decimal_summation 20
 tests/estimation/test_absorption.py::TestAbsorptionIntervalAtExtremeScales.test_bounds_are_finite_or_refused_never_infinite 16

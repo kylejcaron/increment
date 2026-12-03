@@ -380,8 +380,6 @@ def _assert_window_expected_weights(context) -> None:
 
 
 def test_warehouse_window_invalid_allocation_refuses_at_load(tmp_path):
-    from increment._study import SWITCHBACK_IDENTIFICATION
-
     ibis = pytest.importorskip("ibis")
     units = {"a": A6, "b": B6}
     con = ibis.duckdb.connect()
@@ -399,14 +397,12 @@ def test_warehouse_window_invalid_allocation_refuses_at_load(tmp_path):
             _load(path, con)
     finally:
         con.disconnect()
-    assert raised.value.code == SWITCHBACK_IDENTIFICATION.code
+    assert raised.value.code == "source.frame.switchback.identification"
     assert raised.value.context["reason"] == "invalid_allocation"
     _assert_window_expected_weights(raised.value.context)
 
 
 def test_warehouse_window_refuses_when_schedule_has_no_treatment_arm(tmp_path):
-    from increment._study import SWITCHBACK_IDENTIFICATION
-
     ibis = pytest.importorskip("ibis")
     units = {"a": A6, "b": B6}
     con = ibis.duckdb.connect()
@@ -421,7 +417,7 @@ def test_warehouse_window_refuses_when_schedule_has_no_treatment_arm(tmp_path):
             _load(path, con)
     finally:
         con.disconnect()
-    assert raised.value.code == SWITCHBACK_IDENTIFICATION.code
+    assert raised.value.code == "source.frame.switchback.identification"
     assert raised.value.context["reason"] == "invalid_allocation"
     _assert_window_expected_weights(raised.value.context)
 
@@ -602,8 +598,6 @@ def test_warehouse_window_law_interactions_refuse(tmp_path, interaction):
 
 
 def test_warehouse_shared_block_invalid_allocation_refuses_at_load(tmp_path):
-    from increment._study import SWITCHBACK_IDENTIFICATION
-
     ibis = pytest.importorskip("ibis")
     units = {"a": A6, "b": S6}
     con = ibis.duckdb.connect()
@@ -621,7 +615,7 @@ def test_warehouse_shared_block_invalid_allocation_refuses_at_load(tmp_path):
             _load(path, con)
     finally:
         con.disconnect()
-    assert raised.value.code == SWITCHBACK_IDENTIFICATION.code
+    assert raised.value.code == "source.frame.switchback.identification"
     assert raised.value.context["reason"] == "invalid_allocation"
     _assert_window_expected_weights(raised.value.context)
 
