@@ -85,7 +85,7 @@ The Clopper–Pearson interval is two-sided at 99% (tail 0.005 each side). The v
 
 ## Reproduction
 
-- **Code:** the campaign module `calibration/switchback_multiple_arms.py` at commit `8afcfbe8` (started from `7a404ee4`), as it stood when the run started (2026-12-02, 19:59 local time). The protocol's frozen sections were amended during the run (20:25): the q* table was added, "replicate" was renamed "Monte Carlo draw", a clause was added that `passes` refuses a design cell with an unavailable draw, and the seed and chunk wording was clarified. That amendment changed no code. Since the run, `familywise_error` dropped an unused `point` argument and `_EXPECTED_SETS` was renamed `EXPECTED_SETS`; the rejection counts are unchanged and no output changed. No record had an unavailable draw and no cell was refused, so the amendment changed no verdict.
+- **Code:** the campaign module `calibration/switchback_multiple_arms.py` at commit `8afcfbe8` (started from `7a404ee4`), as it stood when the run started (2026-12-03 00:59 UTC). The protocol's frozen sections were amended during the run (2026-12-03 01:25 UTC): the q* table was added, "replicate" was renamed "Monte Carlo draw", a clause was added that `passes` refuses a design cell with an unavailable draw, and the seed and chunk wording was clarified. That amendment changed no code. Since the run, `familywise_error` dropped an unused `point` argument and `_EXPECTED_SETS` was renamed `EXPECTED_SETS`; the rejection counts are unchanged and no output changed. No record had an unavailable draw and no cell was refused, so the amendment changed no verdict.
 - **Command** (from the worktree root):
 
   ```bash
@@ -101,7 +101,7 @@ The Clopper–Pearson interval is two-sided at 99% (tail 0.005 each side). The v
 
 ## Executed results
 
-Run: `uv run python -m calibration.switchback_multiple_arms --out /tmp/switchback-multiple-arms-2026-12-02`, with the campaign code Reproduction describes. The protocol was amended during the run (20:25), as Reproduction lists. Exit 0; wall 3,820.85 s on the shared machine. K3 and K4 per-arm cost was not measured separately, so the runtime split between schedules is unknown.
+Run: `uv run python -m calibration.switchback_multiple_arms --out /tmp/switchback-multiple-arms-2026-12-02`, with the campaign code Reproduction describes. The protocol was amended during the run (2026-12-03 01:25 UTC), as Reproduction lists. Exit 0; wall 3,820.85 s on the shared machine. K3 and K4 per-arm cost was not measured separately, so the runtime split between schedules is unknown.
 
 Records: 1,080 (grid 972, anchor 108; null 360, alternative 720). Refused design cells: 0. Unavailable draws: 0 in every record.
 
