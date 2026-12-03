@@ -524,10 +524,10 @@ shows how the intervals hold up at each size.
 A per-window row reports `lift` as the percent of the control mean, or of the control rate
 for conversions, over the kept units. It is the ratio of the weighted effect to the weighted
 control level, so it describes the kept windows as a whole, not the average of per-store
-percents. Its bounds are the Fieller set for that ratio. When the control level is too
-imprecise to rule out zero, the set is unbounded and the bounds are empty; the point is kept.
-Window ratio and forecast-adjusted
-rows report no percent lift yet; their additive effect and interval are unchanged.
+percents. Its bounds come from the joint uncertainty of the effect and the control level.
+When the control level is too imprecise to rule out zero, the bounds are empty; the point is
+kept. Window ratio and forecast-adjusted rows report no percent lift yet; their additive
+effect and interval are unchanged.
 
 ```python
 import random
