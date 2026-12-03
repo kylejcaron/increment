@@ -31,6 +31,9 @@ LOW_RELIABILITY_CAVEAT = (
     "Caveat: low reliability, an arm has fewer units than the configured reliability threshold."
 )
 
+#: Note on daily and as-of readout rows: fixed-alpha p-values are not valid under repeated looks.
+REPEATED_LOOKS_NOTE = "monitoring readout: fixed-alpha, not valid under repeated looks"
+
 
 def _assignment_check_warning(
     status: str | None, population: str | None
