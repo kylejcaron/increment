@@ -466,7 +466,7 @@ def test_warehouse_window_two_primaries_keep_their_own_decisions(tmp_path):
 
 
 def test_warehouse_window_two_primaries_one_failing_keeps_each_decision(tmp_path):
-    units = {"a": B6, "b": (B6[0], (6, 8, 9, 5, 4, 6))}
+    units = {"a": (B6[0], (10, 0, 7, 0, 8, 8)), "b": (B6[0], (6, 8, 9, 5, 4, 6))}
     metrics = [_CONVERSION, _REVENUE]
     primary = ["orders", "revenue"]
     healthy_dir = tmp_path / "healthy"
@@ -484,8 +484,14 @@ def test_warehouse_window_two_primaries_one_failing_keeps_each_decision(tmp_path
         primary=primary,
         unobserved_revenue_windows=(("a", 0),),
     )
-    assert failing["orders"].estimate.value == pytest.approx(
-        healthy["orders"].estimate.value, rel=1e-12
+    assert healthy["orders"].estimate is not None
+    assert (
+        failing["orders"].estimate.value,
+        failing["orders"].standard_error,
+        failing["orders"].dof,
+    ) == pytest.approx(
+        (healthy["orders"].estimate.value, healthy["orders"].standard_error, healthy["orders"].dof),
+        rel=1e-12,
     )
     assert failing["revenue"].estimate is None
     assert failing["revenue"].failure_context["reason"] == "unobserved_response"
