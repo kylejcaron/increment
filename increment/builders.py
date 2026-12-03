@@ -239,6 +239,9 @@ def _bind_definitions(
         verify_sql_admission_matches_execution(defs, con)
         # The run re-validates these labels against the pinned schedule before any read.
         design = resolve_window_identification(con, experiment.design, design)
+        randomized = cast(Randomized, design)
+        control, treatments = _switchback_groups(randomized, experiment.design.assignment)
+        _single_treatment(randomized, experiment.design.assignment, control, treatments)
         context = ContrastContext(
             study_id=experiment.name,
             study=SwitchbackStudyEnvelope(
