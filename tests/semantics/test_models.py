@@ -1818,6 +1818,7 @@ def test_per_arm_switchback_experiment_derives_the_allocation_it_omits():
     )
     assert omitted.allocation == written.allocation
     assert omitted.model_dump(mode="json") == written.model_dump(mode="json")
+    assert "allocation" in omitted.model_fields_set
 
 
 def test_day_boundary_defaults_utc_zero_offset():
