@@ -965,6 +965,13 @@ def test_excluded_experiments_leave_the_set_and_are_named_in_its_inclusion_rule(
         archive.records(ParquetResultsStore(tmp_path / "runs"), generated_only)
     assert _code(excinfo) == "portfolio.archive.replication_set_mismatch"
 
+    # A set built before a later exclusion cannot pass its old note off as a reason.
+    _register(archive, "zz")
+    archive.exclude("zz", reason="registered by mistake", at=LATER)
+    with pytest.raises(CodedError) as excinfo:
+        archive.records(ParquetResultsStore(tmp_path / "runs"), generated_only)
+    assert _code(excinfo) == "portfolio.archive.replication_set_mismatch"
+
 
 def test_exclusion_is_saved_in_utc_and_survives_correcting_the_registration(tmp_path):
     path = tmp_path / "archive.json"

@@ -743,18 +743,20 @@ class ExperimentArchive:
         )
 
     def _stated_rule(self, program: str, inclusion_rule: str | None) -> str | None:
-        """The part of ``inclusion_rule`` the analyst wrote, without the generated exclusions."""
+        """The part of ``inclusion_rule`` the analyst wrote, without the generated exclusions.
+
+        A set built before the program's latest exclusion lacks its current note; it
+        refuses, so an outdated note is never read as the analyst's reason.
+        """
         generated = self._exclusions(program)
-        if not generated or inclusion_rule is None:
+        if not generated:
             return inclusion_rule
         if inclusion_rule == generated:
             return None
         suffix = f"; {generated}"
-        return (
-            inclusion_rule.removesuffix(suffix)
-            if inclusion_rule.endswith(suffix)
-            else inclusion_rule
-        )
+        if inclusion_rule is None or not inclusion_rule.endswith(suffix):
+            refuse(_SET_MISMATCH, reason="it was built before a later exclusion")
+        return inclusion_rule.removesuffix(suffix)
 
     def corpus(
         self,
