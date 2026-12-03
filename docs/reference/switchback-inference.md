@@ -659,7 +659,8 @@ figures only if it sets `mean_control`.
   `admission × F̄_nct(q; df, λ)`, where `q` is the procedure's critical value at `df`. For a
   replicate baseline, `df = n−1` and `λ = √n·μ_C/σ_C`. For a window baseline,
   `λ = μ_C·√(K̄(1−p)T)/σ_C`, where `K̄` is the expected number of kept units, `p` the treated
-  probability and `T` the windows per unit, and `df` is the Welch df of the closed-form
+  probability and `T` the windows per unit (for a shared schedule, `K̄ = 1` and `T` is the total
+  window count), and `df` is the Welch df of the closed-form
   variance. It is null with `relative_bounds_probability_unavailable_reason` when the request
   is `not_requested`, the sample size or admission is missing, the additive variance at the
   requested effect is zero (`degenerate_zero_variance`), the procedure's metric differs from
