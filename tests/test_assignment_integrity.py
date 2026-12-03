@@ -540,6 +540,24 @@ def test_window_law_design_without_counts_is_not_checked():
     assert result.code == "integrity.counts_missing"
 
 
+def test_window_law_counts_not_cumulative_are_reported_unchecked():
+    from increment.estimation.assignment_integrity import assignment_integrity
+    from increment.semantics.assignment import (
+        BernoulliWindowOrder,
+        SwitchbackAssignment,
+        SwitchbackWindow,
+    )
+
+    design = SwitchbackAssignment(
+        sequence=BernoulliWindowOrder(probability_treated=0.3, independence_unit="unit_cycle"),
+        window=SwitchbackWindow(washout_steps=1, observation_steps=1),
+    )
+    result = assignment_integrity(design, {"control": 70, "treatment": 30}, cumulative=False)
+    assert result.status == "not_checked_missing_counts"
+    assert result.code == "integrity.counts_missing"
+    assert result.observed == {"control": 70, "treatment": 30}
+
+
 def test_paired_law_without_order_draws_reports_zero_observed_counts():
     from increment.estimation.assignment_integrity import assignment_integrity
     from increment.semantics.assignment import (
