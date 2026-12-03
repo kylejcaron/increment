@@ -879,6 +879,28 @@ class SequentialSnapshot(_State):
             )
 
 
+def resolve_capture_parent(previous, live):
+    """The parent a capture continues. Without an explicit parent it is the live
+    snapshot. While the live snapshot holds a freeze, an explicit parent must
+    continue that live snapshot: a parent captured before the freeze, or one that
+    rewinds the live prefix, would drop the committed stop, so it is refused and
+    the live snapshot is kept. Omitting previous= continues the live snapshot."""
+    if previous is None:
+        return live
+    if live is not None and previous is not live and live.frozen:
+        try:
+            previous.verify_parent(live)
+        except CodedError as error:
+            if error.code != "sequential.continuation.rewrite":
+                raise
+            sequential_refuse(
+                "continuation.rewrite",
+                "the explicit previous= does not continue this reader's frozen checkpoint; "
+                "omit previous= to continue it, or pass sequential_snapshot(experiment, reader)",
+            )
+    return previous
+
+
 def _retained_expectation(registration):
     """Roster keys and declared laws every retained state tuple must still match."""
     return _state_keys(registration), {m.metric: m.law for m in registration.models}

@@ -13,6 +13,7 @@ from increment.sequential_state import (
     capture_sequential_snapshot,
     model_adjustment,
     require_public_laws,
+    resolve_capture_parent,
     sequential_refuse,
     validate_sequential_transform,
 )
@@ -283,7 +284,7 @@ def capture_frame_panel(source, *, as_of, finalized, previous=None):
         _with_day_index,
     )
 
-    previous = previous if previous is not None else getattr(source, "_sequential_snapshot", None)
+    previous = resolve_capture_parent(previous, getattr(source, "_sequential_snapshot", None))
     registration = getattr(source.context.plan.inference, "registration", None)
     if registration is None or not finalized:
         sequential_refuse(

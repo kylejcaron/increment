@@ -465,6 +465,65 @@ def test_linking_a_frozen_capture_to_an_earlier_unfrozen_parent_keeps_the_freeze
     assert linked.frozen == declared.frozen
     assert sequential_snapshot(*later).frozen == declared.frozen
     assert _row(later).require_asymptotic_sequential_result().checkpoint.status == "frozen"
+    relinked = capture_sequential(*later, finalized=True, previous=parent)
+    assert relinked.frozen == declared.frozen
+    assert sequential_snapshot(*later).frozen == declared.frozen
+
+
+def test_stale_pre_freeze_parent_cannot_unfreeze_a_committed_stop_on_the_same_reader():
+    """A parent captured before a freeze is stale on the same reader. Using it as
+    the capture parent would drop the freeze, so a favorable later wave could
+    reopen the stopped cell. The refusal keeps the freeze at the first look, while
+    the same reader, a restored live parent, and a fresh reader still capture."""
+    import pandas as pd
+
+    specs = [MetricSpec(name="outcome", type="mean", window_days=2)]
+    plan = _plan(specs, panel=True)
+    start = date(2025, 1, 1)
+    first = _frame([1, 2] * 16, [1, 2] * 16)
+    first["exposed"] = start
+    first["day"] = start
+    second = _frame([1, 2] * 16, [5, 7] * 16, offset=32)
+    second["exposed"] = start + timedelta(days=14)
+    second["day"] = start + timedelta(days=14)
+    frame = pd.concat([first, second], ignore_index=True)
+
+    def reader():
+        return from_frame(
+            frame,
+            shape="panel",
+            unit="unit",
+            group="arm",
+            date="day",
+            exposure_date="exposed",
+            design=Randomized(control_group="control"),
+            metrics=specs,
+            experiment_id="experiment",
+            plan=plan,
+            observation_end=start + timedelta(days=40),
+        )
+
+    first_look = start + timedelta(days=14)
+    second_look = start + timedelta(days=27)
+    live = reader()
+    pre_freeze = capture_sequential(*live, finalized=True, as_of=first_look)
+    assert len(pre_freeze.records) == 64 and not pre_freeze.frozen
+    stale_parent = snapshot_from_json(pre_freeze.model_dump_json())
+    declared = capture_sequential(*live, finalized=True, as_of=first_look, freeze=["outcome"])
+    assert len(declared.records) == 64 and declared.frozen
+
+    with pytest.raises(CapabilityError) as raised:
+        capture_sequential(*live, finalized=True, as_of=second_look, previous=stale_parent)
+    assert raised.value.code == "sequential.continuation.rewrite"
+    assert sequential_snapshot(*live).frozen == declared.frozen
+    assert len(sequential_snapshot(*live).records) == 64
+
+    restored = snapshot_from_json(declared.model_dump_json())
+    grown = capture_sequential(*live, finalized=True, as_of=second_look, previous=restored)
+    assert grown.frozen == declared.frozen and len(grown.records) == 128
+
+    fresh = capture_sequential(*reader(), finalized=True, as_of=second_look, previous=stale_parent)
+    assert len(fresh.records) == 128
 
 
 def test_raw_records_and_analysis_freeze_every_cell_of_a_segmented_metric_alike():
