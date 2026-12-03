@@ -42,6 +42,7 @@ from increment.results import LiftEstimate
 from increment.semantics.models import Fact
 from increment.workflows import allocation_history, metrics
 from tests.analysis_factory import bound_source, held_source, view_readout
+from tests.source_conformance import _captured_source_session
 from tests.warning_codes import warning_codes, warning_context
 
 pytestmark = pytest.mark.integration
@@ -1224,11 +1225,14 @@ def test_local_start_day_capture_keeps_day_zero_outcomes_at_positive_offset(tmp_
 
 
 @pytest.mark.integration
-def test_local_start_day_capture_keeps_pre_exposure_outcomes_ineligible(tmp_path):
-    """Control: events before the safe bound stay out, and pre-exposure events stay ineligible.
+def test_local_start_day_capture_opens_at_preperiod_midnight(tmp_path):
+    """Capture opens at the UTC instant of local midnight that starts the experiment's day.
 
-    Dec 31 23:00Z is before the Jan 1 12:00Z bound. Jan 1 12:00:30Z is inside the bound but
-    before unit u02's 12:01Z enrollment. Both carry large values that would move the lift.
+    At UTC+12 the start day Jan 2 opens at Jan 1 12:00Z. The Dec 31 23:00Z row lies before
+    that bound, and the Jan 1 12:00:00Z row sits exactly on it. Captured outcomes must start
+    at 12:00:00Z: an earlier bound keeps the Dec 31 row, a later one drops the 12:00:00 row.
+    Both rows carry large values, but each unit's 12:01Z enrollment makes them ineligible,
+    so the captured and live readouts both report the oracle lift.
     """
     enrollments, outcomes = _local_start_day_rows()
     outcomes += [
@@ -1240,7 +1244,7 @@ def test_local_start_day_capture_keeps_pre_exposure_outcomes_ineligible(tmp_path
         },
         {
             "unit_id": "u02",
-            "ts": dt.datetime(2025, 1, 1, 12, 0, 30),
+            "ts": dt.datetime(2025, 1, 1, 12, 0),
             "event": "purchase",
             "value": 1000.0,
         },
@@ -1255,6 +1259,12 @@ def test_local_start_day_capture_keeps_pre_exposure_outcomes_ineligible(tmp_path
         live = view_readout(experiment, resolver, coherence="live")
         assert captured[0].require_lift().value == pytest.approx(_ORACLE_RELATIVE_LIFT)
         assert live[0].require_lift().value == pytest.approx(_ORACLE_RELATIVE_LIFT)
+        with bound_source(resolver).readout_snapshot(
+            metrics=metrics(experiment, resolver), population="assigned"
+        ) as pinned:
+            session = _captured_source_session(pinned)
+            earliest = session.source_sql("SELECT * FROM outcome_events").ts.min().execute()
+        assert earliest == dt.datetime(2025, 1, 1, 12, 0)
     finally:
         cast(Any, resolver).close()
         con.disconnect()
