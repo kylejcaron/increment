@@ -195,12 +195,23 @@ class ContrastPartition(CodedModel, BaseModel):
     cycles_by_unit: Mapping[str, int]
     unit_slopes: Mapping[str, float] = Field(default_factory=dict)
     ct_counts_by_unit: Mapping[str, int] = Field(default_factory=dict)
+    # Per-replicate control-arm level, keyed like unit_deltas; empty when absent.
+    unit_control_levels: Mapping[str, float] = Field(
+        default_factory=dict, exclude_if=lambda v: not v
+    )
 
     @field_validator("unit_slopes")
     @classmethod
     def _slopes(cls, value: Mapping[str, float]) -> Mapping[str, float]:
         if any(not math.isfinite(v) or v <= 0 for v in value.values()):
             _unit_refuse("unit_cycle.sufficient_state", reason="invalid_unit_slopes")
+        return MappingProxyType(dict(value))
+
+    @field_validator("unit_control_levels")
+    @classmethod
+    def _finite_control_levels(cls, value: Mapping[str, float]) -> Mapping[str, float]:
+        if any(not math.isfinite(level) for level in value.values()):
+            _unit_refuse("unit_cycle.sufficient_state", reason="invalid_unit_control_levels")
         return MappingProxyType(dict(value))
 
     @field_validator("exact_unit_deltas", mode="before")
@@ -223,7 +234,12 @@ class ContrastPartition(CodedModel, BaseModel):
         return MappingProxyType(dict(value))
 
     @field_serializer(
-        "unit_deltas", "exact_unit_deltas", "cycles_by_unit", "unit_slopes", "ct_counts_by_unit"
+        "unit_deltas",
+        "exact_unit_deltas",
+        "cycles_by_unit",
+        "unit_slopes",
+        "ct_counts_by_unit",
+        "unit_control_levels",
     )
     def _serialize_mappings(self, value: Mapping[str, object]) -> dict[str, object]:
         return dict(sorted(value.items()))
@@ -297,6 +313,8 @@ class ContrastPartition(CodedModel, BaseModel):
                 == self.ct_counts_by_unit.keys()
             ):
                 _unit_refuse("unit_cycle.sufficient_state", reason="unit_metadata_keys_or_counts")
+        if self.unit_control_levels and self.unit_control_levels.keys() != self.unit_deltas.keys():
+            _unit_refuse("unit_cycle.sufficient_state", reason="unit_control_levels_keys")
         if self.control_group == self.treatment_group:
             _raise("estimation.contrast.contrast_stats.control_group_treatment")
         return self
@@ -338,11 +356,37 @@ class ContrastStats(_FixedCountMetadata):
     maximum_cycles_per_unit: int | None = Field(default=None, ge=1, strict=True)
     # Divide by the number of independent units or shared blocks to recover the mean.
     exact_delta_total: tuple[int, int] | None = None
+    # Control-arm moments: the level is reference_control + mean_control_residual.
+    # Either all four are recorded or none is.
+    reference_control: float | None = Field(
+        default=None, allow_inf_nan=False, exclude_if=lambda v: v is None
+    )
+    mean_control_residual: float | None = Field(
+        default=None, allow_inf_nan=False, exclude_if=lambda v: v is None
+    )
+    m2_control: float | None = Field(
+        default=None, ge=0.0, allow_inf_nan=False, exclude_if=lambda v: v is None
+    )
+    c2_delta_control: float | None = Field(
+        default=None, allow_inf_nan=False, exclude_if=lambda v: v is None
+    )
 
     @field_validator("exact_delta_total", mode="before")
     @classmethod
     def _exact_total(cls, value: object) -> tuple[int, int] | None:
         return None if value is None else _canonical_exact_ratio(value)
+
+    @model_validator(mode="after")
+    def _control_moments_all_or_none(self) -> ContrastStats:
+        controls = (
+            self.reference_control,
+            self.mean_control_residual,
+            self.m2_control,
+            self.c2_delta_control,
+        )
+        if any(v is not None for v in controls) and any(v is None for v in controls):
+            _unit_refuse("unit_cycle.sufficient_state", reason="incomplete_control_moments")
+        return self
 
     @model_validator(mode="after")
     def _distinct_groups(self) -> ContrastStats:
@@ -572,9 +616,32 @@ def _unit_centered_moments(values: Any) -> tuple[Any, Any, Any]:
     return reference, mean, m2
 
 
-def _partition_moments(part: ContrastPartition) -> tuple[int, int, float, float, float]:
+def _unit_centered_comoment(
+    deltas: Sequence[float], controls: Sequence[float]
+) -> tuple[float, float, float, float]:
+    """Control reference, mean control residual, S_CC and S_DC for ordered replicates.
+
+    The first replicate is the shift for both series, and every sum is fsum.
+    """
+    delta_residuals = [delta - deltas[0] for delta in deltas]
+    control_residuals = [control - controls[0] for control in controls]
+    n_units = len(deltas)
+    delta_mean = math.fsum(delta_residuals) / n_units
+    control_mean = math.fsum(control_residuals) / n_units
+    control_m2 = math.fsum((residual - control_mean) ** 2 for residual in control_residuals)
+    c2 = math.fsum(
+        (delta - delta_mean) * (control - control_mean)
+        for delta, control in zip(delta_residuals, control_residuals, strict=True)
+    )
+    return controls[0], control_mean, control_m2, c2
+
+
+def _partition_moments(
+    part: ContrastPartition,
+) -> tuple[int, int, float, float, float, tuple[float, float, float, float] | None]:
     units = sorted(part.unit_deltas)
     n_units = len(units)
+    control = None
     try:
         if part.randomization_law == "independent_bernoulli_order":
             reference, mean_residual, m2_delta = _unit_centered_moments(
@@ -585,13 +652,18 @@ def _partition_moments(part: ContrastPartition) -> tuple[int, int, float, float,
             residuals = [part.unit_deltas[unit] - reference for unit in units]
             mean_residual = math.fsum(residuals) / n_units
             m2_delta = math.fsum((residual - mean_residual) ** 2 for residual in residuals)
+        if part.unit_control_levels:
+            control = _unit_centered_comoment(
+                [part.unit_deltas[unit] for unit in units],
+                [part.unit_control_levels[unit] for unit in units],
+            )
     except (OverflowError, ValueError):
         _raise("estimation.contrast.contrast_partition_centered")
     n_cycles = sum(part.cycles_by_unit.values())
-    values = (reference, mean_residual, m2_delta)
-    if not all(math.isfinite(value) for value in values):
+    moments = (reference, mean_residual, m2_delta, *(control or ()))
+    if not all(math.isfinite(value) for value in moments):
         _raise("estimation.contrast.contrast_partition_centered")
-    return n_units, n_cycles, reference, mean_residual, m2_delta
+    return n_units, n_cycles, reference, mean_residual, m2_delta, control
 
 
 def reduce_contrast_partitions(parts: Sequence[ContrastPartition]) -> ContrastStats:
@@ -617,7 +689,9 @@ def reduce_contrast_partitions(parts: Sequence[ContrastPartition]) -> ContrastSt
     shared = identity[3] == "shared_schedule"
     seen_units: set[str] = set()
     roster_sizes: set[int] = set()
-    normalized: list[tuple[ContrastPartition, tuple[int, int, float, float, float]]] = []
+    normalized: list[
+        tuple[ContrastPartition, tuple[int, int, float, float, float, tuple[float, ...] | None]]
+    ] = []
     for part in parts:
         current = (
             part.metric,
@@ -667,9 +741,9 @@ def reduce_contrast_partitions(parts: Sequence[ContrastPartition]) -> ContrastSt
         _raise("estimation.contrast.shared_roster_size_mismatch", roster_sizes=sorted(roster_sizes))
 
     normalized.sort(key=lambda item: min(item[0].unit_deltas))
-    n_a, cycles_a, ref_a, mean_a, m2_a = normalized[0][1]
+    n_a, cycles_a, ref_a, mean_a, m2_a, control_a = normalized[0][1]
     for _, state in normalized[1:]:
-        n_b, cycles_b, ref_b, mean_b, m2_b = state
+        n_b, cycles_b, ref_b, mean_b, m2_b, control_b = state
         n_total = n_a + n_b
         delta = math.fsum((ref_b, -ref_a, mean_b, -mean_a))
         cross_scale = math.sqrt(n_a) * math.sqrt(n_b / n_total)
@@ -681,6 +755,24 @@ def reduce_contrast_partitions(parts: Sequence[ContrastPartition]) -> ContrastSt
         merged_m2 = math.fsum((m2_a, m2_b, cross))
         if not math.isfinite(merged_m2):
             _raise("estimation.contrast.contrast_reduction_delta_mean_finite")
+        if control_a is None or control_b is None:
+            control_a = None
+        else:
+            ref_ca, mean_ca, m2_ca, c2_a = control_a
+            ref_cb, mean_cb, m2_cb, c2_b = control_b
+            delta_control = math.fsum((ref_cb, -ref_ca, mean_cb, -mean_ca))
+            scaled_control = delta_control * cross_scale
+            merged_control = (
+                ref_ca,
+                math.fsum((mean_ca, delta_control * (n_b / n_total))),
+                math.fsum((m2_ca, m2_cb, scaled_control * scaled_control)),
+                math.fsum((c2_a, c2_b, scaled_delta * scaled_control)),
+            )
+            if not all(
+                math.isfinite(value) for value in (delta_control, scaled_control, *merged_control)
+            ):
+                _raise("estimation.contrast.contrast_reduction_delta_mean_finite")
+            control_a = merged_control
         n_a = n_total
         cycles_a += cycles_b
         mean_a = merged_mean
@@ -742,6 +834,10 @@ def reduce_contrast_partitions(parts: Sequence[ContrastPartition]) -> ContrastSt
         reference_delta=ref_a,
         mean_residual=mean_a,
         m2_delta=m2_a,
+        reference_control=None if control_a is None else control_a[0],
+        mean_control_residual=None if control_a is None else control_a[1],
+        m2_control=None if control_a is None else control_a[2],
+        c2_delta_control=None if control_a is None else control_a[3],
     )
 
 
