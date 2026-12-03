@@ -1292,6 +1292,16 @@ def _result_presentation(row: Mapping[str, Any]) -> tuple[_ResultTone, str]:
         not interval_correction and any(not _is_missing(row.get(field)) for field in family_fields)
     )
     sampling_available = row.get("sampling_available")
+    descriptive = row.get("descriptive")
+    if (
+        not _is_missing(descriptive)
+        and bool(descriptive)
+        and not _is_missing(sampling_available)
+        and bool(sampling_available)
+        and _is_missing(row.get("failure_code"))
+    ):
+        # An arm mean is a level with an interval; it has no decision to reach.
+        return "neutral", "Arm mean"
     if (
         (not _is_missing(sampling_available) and not bool(sampling_available))
         or not _is_missing(row.get("failure_code"))

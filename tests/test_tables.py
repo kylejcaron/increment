@@ -4546,6 +4546,36 @@ def test_daily_metric_arm_means_are_not_reported_as_lift_or_decisions():
     assert "Lift" not in html
 
 
+def test_arm_mean_rows_report_an_arm_mean_result_and_unavailable_arms_stay_unavailable():
+    pytest.importorskip("coeftable")
+    from increment.breakout.estimates import DailyMetricValue, DailyMetricValues
+
+    values = DailyMetricValues(
+        [
+            DailyMetricValue(
+                ds=date(2025, 1, 1),
+                metric="revenue",
+                group_id="control",
+                value=Estimate(value=4.0, lb=3.0, ub=5.0, level=0.95),
+                n=3,
+            ),
+            DailyMetricValue(
+                ds=date(2025, 1, 1),
+                metric="revenue",
+                group_id="treatment",
+                value=None,
+                unavailable="few_units",
+                n=1,
+            ),
+        ]
+    )
+
+    results = _rendered_column(readout_table(values), "Result")
+
+    assert results[0] == "Arm mean"
+    assert results[1].startswith("Unavailable")
+
+
 def test_unavailable_daily_arm_does_not_bring_back_lift_columns():
     pytest.importorskip("coeftable")
     from increment.breakout.estimates import DailyMetricValue, DailyMetricValues
