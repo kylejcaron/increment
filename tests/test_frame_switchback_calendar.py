@@ -349,6 +349,16 @@ def test_pandas_object_decimal_events_sum_exactly():
     assert combined.frame["refund"].to_list() == [Decimal("0.3")]
 
 
+def test_string_conversion_column_refuses_as_nonnumeric():
+    specs = [MetricSpec(name="ordered", type="conversion", value_column="orders")]
+    with pytest.raises(InvalidRequestError) as raised:
+        _combine(_events("orders", ["yes", "no"]), specs)
+    assert (raised.value.code, raised.value.context["reason"]) == (
+        "source.frame.switchback.numeric",
+        "nonnumeric_metric",
+    )
+
+
 @pytest.mark.benchmark
 def test_combining_two_million_integer_events_benchmark(benchmark):
     # 100 stores x 200 steps x 100 events of value 1: 20,000 steps, each totaling 100.

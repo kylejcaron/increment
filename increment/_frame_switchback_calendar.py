@@ -387,7 +387,7 @@ def combine_step_events(
                 message=f"conversion {metric!r} needs Boolean or numeric values in {column!r}",
                 metric=metric,
                 column=column,
-                reason="nonfinite_numeric",
+                reason="nonnumeric_metric",
             )
 
     aggs: list[nw.Expr] = [nw.len().alias(_ROWS)]
