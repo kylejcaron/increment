@@ -229,6 +229,8 @@ class SwitchbackWarehouseSource:
                 "observation_rows",
                 "retained_rows",
                 "integrity_failures",
+                "events_before_start",
+                "events_after_end",
             }
         )
         metadata.update(control_group=control, treatment_group=treatment)
