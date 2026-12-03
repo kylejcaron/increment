@@ -5192,9 +5192,11 @@ def _asof_monitoring_note(
     on this per-date view - `readouts.asof_lift` never runs BH/FCR family
     selection across dates or cells, only `readouts.run` does.
     """
+    from increment._interpretation import REPEATED_LOOKS_NOTE
+
     notes = [note] if note else []
     if inference is None:
-        notes.append("monitoring readout: fixed-alpha, not valid under repeated looks")
+        notes.append(REPEATED_LOOKS_NOTE)
     if (
         estimand in ("compliance", "late")
         and isinstance(design, Encouragement)

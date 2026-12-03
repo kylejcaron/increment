@@ -10340,9 +10340,213 @@ metrics:
     )
 
 
+def _custom_comparisons_whole_window_case() -> ParityCase:  # noqa: PLR0915
+    """Compare one custom whole-window result across the four supported builders."""
+    metric_name = "unwindowed_purchase_count"
+
+    def copied_definitions() -> tuple[Path, Callable[[], None]]:
+        directory = tempfile.TemporaryDirectory(prefix="increment-custom-comparison-")
+        target = Path(directory.name) / "definitions"
+        import shutil
+
+        import yaml
+
+        shutil.copytree(Path("examples/definitions"), target)
+        metrics_path = target / "metrics.yaml"
+        metrics_doc = yaml.safe_load(metrics_path.read_text())
+        metrics_doc["metrics"].append(
+            {
+                "type": "mean",
+                "name": metric_name,
+                "description": "Purchase count per enrolled user",
+                "entity": "user_id",
+                "preferred_direction": "increase",
+                "fact": "purchase",
+                "aggregation": "count",
+            }
+        )
+        metrics_path.write_text(yaml.safe_dump(metrics_doc, sort_keys=False))
+        experiments_path = target / "experiments.yaml"
+        experiments_doc = yaml.safe_load(experiments_path.read_text())
+        experiment_doc = next(
+            item for item in experiments_doc["experiments"] if item["name"] == "new_onboarding_v2"
+        )
+        experiment_doc["plan"]["secondaries"].append(metric_name)
+        experiments_path.write_text(yaml.safe_dump(experiments_doc, sort_keys=False))
+        return target, directory.cleanup
+
+    def warehouse_pair(*, artifact: bool = False) -> Bound:
+        import warnings
+
+        import ibis
+
+        from examples._seed import seed_event_log
+        from increment.errors import IncrementWarning
+
+        definitions, cleanup = copied_definitions()
+        con = ibis.duckdb.connect()
+        seed_event_log(con)
+        with warnings.catch_warnings():
+            warnings.filterwarnings(
+                "ignore",
+                message=f"metric '{metric_name}' has window_days=None",
+                category=IncrementWarning,
+            )
+            native = builders.from_definitions(
+                str(definitions), con, experiment_name="new_onboarding_v2", store="none"
+            )
+        _track_cleanup(native, cleanup)
+        if artifact:
+            return _publish_and_adopt(con, native)
+        return _track_connection(native, con)
+
+    def frame_pair(shape: Literal["summary", "panel"]) -> Bound:
+        import warnings
+
+        import ibis
+        import narwhals.stable.v2 as nw
+
+        from examples._seed import seed_event_log
+        from increment._evidence_loaders import load_unit_slices
+        from increment.errors import IncrementWarning
+        from tests.analysis_factory import bound_source
+
+        definitions, cleanup = copied_definitions()
+        con = ibis.duckdb.connect()
+        seed_event_log(con)
+        with warnings.catch_warnings():
+            warnings.filterwarnings(
+                "ignore",
+                message=f"metric '{metric_name}' has window_days=None",
+                category=IncrementWarning,
+            )
+            native = builders.from_definitions(
+                str(definitions), con, experiment_name="new_onboarding_v2", store="none"
+            )
+        try:
+            source = bound_source(native[1])
+            metric = next(item for item in source.context.metrics if item.name == metric_name)
+            (unit_slice,) = tuple(load_unit_slices(source, metric, "total"))
+            table = unit_slice.units.to_native()
+            frame = nw.from_native(table, eager_only=True, allow_series=False).rename(
+                {"value": metric_name}
+            )
+            if shape == "panel":
+                # One row per unit: the case's frozen consumer inputs record this panel shape.
+                frame = frame.with_columns(nw.lit(dt.date(2025, 2, 14)).alias("date"))
+        finally:
+            _close_parity_binding(_track_connection(_track_cleanup(native, cleanup), con))
+        metrics = [
+            MetricSpec(
+                name=metric_name,
+                type="mean",
+                missing="zero",
+                preferred_direction="increase",
+            )
+        ]
+        plan = AnalysisPlan(secondaries=[metric_name])
+        if shape == "panel":
+            return builders.from_frame(
+                frame,
+                shape="panel",
+                unit="unit_id",
+                group="group_id",
+                date="date",
+                control="control",
+                metrics=metrics,
+                plan=plan,
+            )
+        return builders.from_frame(
+            frame,
+            shape="summary",
+            unit="unit_id",
+            group="group_id",
+            control="control",
+            metrics=metrics,
+            plan=plan,
+        )
+
+    def comparison_probe(name: str, bound: Bound) -> None:
+        import narwhals.stable.v2 as nw
+
+        from increment import run
+        from increment.estimators import ComparisonResult, UnitComparison
+
+        class MeanDifference(UnitComparison):
+            def evaluate(self, units, *, control, treatments):
+                control_values = units.filter(nw.col("group_id") == control)["value"].to_numpy()
+                control_mean = float(control_values.mean())
+                return {
+                    arm: ComparisonResult(
+                        estimate=float(
+                            units.filter(nw.col("group_id") == arm)["value"].to_numpy().mean()
+                        )
+                        - control_mean
+                    )
+                    for arm in treatments
+                }
+
+        experiment, reader = bound
+        result = run(
+            experiment,
+            reader,
+            views=experiment.views,
+            comparisons={metric_name: [MeanDifference()]},
+        )
+        rows = tuple(result.comparisons)
+        captured[name] = rows
+        if len(captured) != 4:
+            return
+        baseline = captured["from_unit_summary"]
+        assert baseline and all(row.view == "total" for row in baseline)
+
+        def identity(row):
+            return (
+                row.metric,
+                row.comparison,
+                row.view_hash,
+                row.view,
+                row.segment,
+                row.population,
+                row.ds,
+                row.control,
+                row.treatment,
+            )
+
+        from tests.parity_harness.comparison import nested_close
+
+        expected = {identity(row): row for row in baseline}
+        for ingress, ingress_rows in captured.items():
+            assert len(ingress_rows) == len(baseline), f"{ingress} total row count differs"
+            actual = {identity(row): row for row in ingress_rows}
+            assert actual.keys() == expected.keys(), f"{ingress} comparison identities differ"
+            for key, expected_row in expected.items():
+                actual_row = actual[key]
+                assert actual_row.n_control == expected_row.n_control
+                assert actual_row.n_treatment == expected_row.n_treatment
+                assert actual_row.estimate is not None and expected_row.estimate is not None
+                assert nested_close(actual_row.estimate, expected_row.estimate), (
+                    f"{ingress} comparison estimate differs for {key}"
+                )
+
+    captured: dict[str, tuple[Any, ...]] = {}
+    return ParityCase(
+        id="custom-comparisons-whole-window",
+        build={
+            "from_unit_summary": partial(frame_pair, "summary"),
+            "from_unit_panel": partial(frame_pair, "panel"),
+            "from_definitions": warehouse_pair,
+            "from_unit_day_artifact": partial(warehouse_pair, artifact=True),
+        },
+        metrics=(metric_name,),
+        source_probe=comparison_probe,
+    )
+
+
 PARITY_CASES: tuple[ParityCase, ...] = (
     *_edge_cases(),
     _shared_order_value_case(),
+    _custom_comparisons_whole_window_case(),
     _arm_facts_parity_case(),
     _categorical_cuped_moments_case(),
     _bare_metric_name_frame_case(),
@@ -10515,6 +10719,7 @@ _PR_PARITY_CASE_IDS = (
     "mixed-cuped-multicovariate-fixed-horizon",
     "scalar_sequential_mean_cuped_asymptotic",
     "shared-completed-order-value",
+    "custom-comparisons-whole-window",
 )
 _CASES_BY_ID = {case.id: case for case in PARITY_CASES}
 PR_PARITY_CASES: tuple[ParityCase, ...] = tuple(

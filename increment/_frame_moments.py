@@ -17,6 +17,7 @@ from increment._frame_panel import (
     _censor_units,
     _censoring_warning,
     _day_axis_label_order,
+    _day_labels,
     _observable_end_index,
     _partition_panel_days,
     _scratch_name,
@@ -1027,6 +1028,65 @@ def _moment_rows(
     return rows
 
 
+def _daily_unit_frames(
+    panel: nw.DataFrame[Any],
+    *,
+    bounded_dense: bool,
+    identity: nw.DataFrame[Any],
+    identity_ordinal: str,
+    spec: MetricSpec,
+    metric: Metric,
+    exposure: nw.DataFrame[Any],
+    by: Sequence[str] = (),
+    labels: Sequence[Any] | None = None,
+    day_slices: Mapping[Any, nw.DataFrame[Any]] | None = None,
+) -> Iterator[tuple[object, nw.DataFrame[Any]]]:
+    """Yield (ds, long_frame) tuples with per-unit rows, `unit_id` included.
+
+    Bounded dense input yields one `(None, all-days frame)`; sparse input yields
+    one frame per day. Each frame contains ds, [by...], group_id, unit_id, y,
+    and y_den when the metric has a denominator.
+    """
+    from increment._frame_panel import _day_population
+
+    labels = _day_labels(panel) if labels is None else labels
+    if not bounded_dense and day_slices is None:
+        day_slices = _partition_panel_days(panel)
+    right_edge = _resolve_window_days(metric)
+
+    for ds in labels if not bounded_dense else [None]:
+        if bounded_dense:
+            population = panel
+        else:
+            assert day_slices is not None
+            values = [spec.y_column]
+            if spec.denominator is not None:
+                values.append(spec.denominator)
+            population = _day_population(
+                panel,
+                identity=identity,
+                ds=ds,
+                value_columns=values,
+                ordinal=identity_ordinal,
+                day_slices=day_slices,
+            )
+        indexed, day_index = _with_day_index(population, exposure)
+        population = indexed.filter(nw.col(day_index) >= 0)
+        if right_edge is not None:
+            population = population.filter(nw.col(day_index) < right_edge)
+
+        long = population.select(
+            nw.col("ds"),
+            *[nw.col(name) for name in by],
+            nw.col("group_id"),
+            nw.col("unit_id"),
+            nw.col(spec.y_column).alias("y"),
+            *([nw.col(spec.denominator).alias("y_den")] if spec.denominator is not None else []),
+        )
+        if not long.is_empty():
+            yield ds, long
+
+
 def _daily_moment_rows(
     panel: nw.DataFrame[Any],
     *,
@@ -1043,60 +1103,37 @@ def _daily_moment_rows(
 
     Each day's population is the units exposed by that day.
     """
-    from increment._frame_panel import _day_population
-
-    labels = panel.get_column("ds").unique().to_list()
-
-    axis_labels = (
-        [*labels, *exposure.get_column("__exposure__").unique().to_list()]
-        if isinstance(panel.schema["ds"], nw.String)
-        else None
-    )
+    labels = _day_labels(panel)
     day_slices = _partition_panel_days(panel) if not bounded_dense else None
+
+    axis_labels = [*labels, *exposure.get_column("__exposure__").unique().to_list()]
     rows: list[dict[str, Any]] = []
     failures: dict[str, _DeferredRefusal] = {}
     for spec, metric in zip(metrics, synthesised, strict=True):
         if spec.type in ("retention", "quantile"):
             continue
         has_den = spec.denominator is not None
-        right_edge = _resolve_window_days(metric)
         spec_rows: list[dict[str, Any]] = []
+        axis_order: Mapping[Any, tuple[Any, ...]] = {}
         try:
-            if axis_labels is not None:
-                _day_axis_label_order(axis_labels)
-            for ds in labels if not bounded_dense else [None]:
-                if bounded_dense:
-                    population = panel
-                else:
-                    assert day_slices is not None
-                    values = [spec.y_column]
-                    if spec.denominator is not None:
-                        values.append(spec.denominator)
-                    population = _day_population(
-                        panel,
-                        identity=identity,
-                        ds=ds,
-                        value_columns=values,
-                        ordinal=identity_ordinal,
-                        day_slices=day_slices,
-                    )
-                indexed, day_index = _with_day_index(population, exposure)
-                population = indexed.filter(nw.col(day_index) >= 0)
-                if right_edge is not None:
-                    population = population.filter(nw.col(day_index) < right_edge)
-                long = population.select(
-                    nw.col("ds"),
-                    *[nw.col(name) for name in by],
-                    nw.col("group_id"),
-                    nw.col(spec.y_column).alias("y"),
-                    *(
-                        [nw.col(spec.denominator).alias("y_den")]
-                        if spec.denominator is not None
-                        else []
-                    ),
-                )
+            axis_order = _day_axis_label_order(axis_labels)
+            for _ds, long in _daily_unit_frames(
+                panel,
+                bounded_dense=bounded_dense,
+                identity=identity,
+                identity_ordinal=identity_ordinal,
+                spec=spec,
+                metric=metric,
+                exposure=exposure,
+                by=by,
+                labels=labels,
+                day_slices=day_slices,
+            ):
+                # Drop unit_id from long before passing to _day_moment_records
+                # (moment records doesn't need it, only day/by/group_id matter for aggregation)
+                long_for_moments = long.drop("unit_id")
                 for record, winsor_metadata in _day_moment_records(
-                    long, spec, by=by, has_den=has_den, has_d=False
+                    long_for_moments, spec, by=by, has_den=has_den, has_d=False
                 ):
                     spec_rows.append(
                         {
@@ -1114,6 +1151,13 @@ def _daily_moment_rows(
                 raise
             failures[spec.name] = (_WINSOR_COLLAPSED_BOUND, exc.context)
             continue
+        spec_rows.sort(
+            key=lambda row: (
+                axis_order[row["ds"]],
+                *(str(row[name]) for name in by),
+                str(row["group_id"]),
+            )
+        )
         rows.extend(spec_rows)
     return rows, failures
 
@@ -1480,6 +1524,7 @@ def _asof_stream_day(
             "ds",
             *settings.by,
             "group_id",
+            "unit_id",
             "y",
             *(["y_den"] if spec.denominator is not None else []),
             *(["d"] if settings.uptake is not None else []),
@@ -1562,6 +1607,78 @@ def _asof_dense_rows(
     return _asof_metric_rows(records, spec, settings)
 
 
+def _asof_metric_identity(
+    spec: MetricSpec,
+    metric: Metric,
+    settings: _AsOfSettings,
+    labels: Sequence[Any],
+) -> nw.DataFrame[Any]:
+    """Extract metric-specific identity filter per completion policy and maturity."""
+    metric_identity = settings.identity
+    maturity = _final_maturity_day(metric)
+    if settings.completed_windows_only and spec.denominator is not None and maturity is not None:
+        panel_order = _day_axis_label_order(labels)
+        panel_ds_max = max(labels, key=panel_order.__getitem__)
+        observable_end = _effective_observable_end(
+            spec,
+            panel_ds_max=panel_ds_max,
+            panel_order=panel_order,
+            observation_end=settings.observation_end,
+            fact_max_ds=settings.fact_max_ds,
+        )
+        if observable_end is not None:
+            observable = _observable_end_index(settings.exposure, observable_end)
+            eligible = observable.filter(nw.col("__observable_days__") >= maturity).select(
+                "unit_id"
+            )
+            metric_identity = settings.identity.join(eligible, on="unit_id", how="semi")
+    return metric_identity
+
+
+def _asof_stream_frames(
+    panel: nw.DataFrame[Any],
+    *,
+    spec: MetricSpec,
+    metric: Metric,
+    settings: _AsOfSettings,
+) -> Iterator[tuple[Any, nw.DataFrame[Any]]]:
+    """Yield (ds, long_frame) tuples streaming asof state day-by-day with unit_id."""
+    from increment._frame_panel import _day_labels
+
+    labels = _day_labels(panel)
+    if not labels:
+        return
+    day_slices = _partition_panel_days(panel) if not settings.bounded_dense else None
+    metric_identity = _asof_metric_identity(spec, metric, settings, labels)
+    state = _AsOfState(
+        np.zeros(metric_identity.shape[0], dtype=np.float64),
+        np.zeros(metric_identity.shape[0], dtype=np.float64),
+        np.zeros(metric_identity.shape[0], dtype=np.float64),
+    )
+    completion_days = _asof_completion_days(metric, settings)
+    for ds in labels:
+        records = _asof_stream_day(
+            panel,
+            metric_identity,
+            spec,
+            metric,
+            ds,
+            settings,
+            state,
+            completion_days,
+            day_slices or {},
+        )
+        if records.shape[0] > 0:
+            long = records.select(
+                nw.col("ds"),
+                nw.col("group_id"),
+                nw.col("unit_id"),
+                nw.col("y"),
+                *([nw.col("y_den")] if spec.denominator is not None else []),
+            )
+            yield ds, long
+
+
 def _asof_moment_rows(
     panel: nw.DataFrame[Any],
     specs: Sequence[MetricSpec],
@@ -1576,8 +1693,6 @@ def _asof_moment_rows(
     if not labels:
         return rows, failures
     day_slices = _partition_panel_days(panel) if not settings.bounded_dense else None
-    panel_order = _day_axis_label_order(labels)
-    panel_ds_max = max(labels, key=panel_order.__getitem__)
     for spec, metric in zip(specs, settings.synthesised, strict=True):
         if spec.type == "quantile" or (
             settings.completed_windows_only
@@ -1585,26 +1700,7 @@ def _asof_moment_rows(
             and metric.band[1] is None
         ):
             continue
-        metric_identity = settings.identity
-        maturity = _final_maturity_day(metric)
-        if (
-            settings.completed_windows_only
-            and spec.denominator is not None
-            and maturity is not None
-        ):
-            observable_end = _effective_observable_end(
-                spec,
-                panel_ds_max=panel_ds_max,
-                panel_order=panel_order,
-                observation_end=settings.observation_end,
-                fact_max_ds=settings.fact_max_ds,
-            )
-            if observable_end is not None:
-                observable = _observable_end_index(settings.exposure, observable_end)
-                eligible = observable.filter(nw.col("__observable_days__") >= maturity).select(
-                    "unit_id"
-                )
-                metric_identity = settings.identity.join(eligible, on="unit_id", how="semi")
+        metric_identity = _asof_metric_identity(spec, metric, settings, labels)
         try:
             if settings.bounded_dense:
                 metric_rows = _asof_dense_rows(panel, spec, metric, metric_identity, settings)

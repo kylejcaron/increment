@@ -108,6 +108,7 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 | Logged-policy contrast | [not expressible (conditional)](#capability-ingresses-logged-policy-contrast-from_unit_summary) | [not expressible (conditional)](#capability-ingresses-logged-policy-contrast-from_unit_panel) | [not expressible (conditional)](#capability-ingresses-logged-policy-contrast-from_switchback_panel) | [not expressible (conditional)](#capability-ingresses-logged-policy-contrast-from_definitions) | [not expressible (conditional)](#capability-ingresses-logged-policy-contrast-from_unit_day_artifact) | [not expressible (conditional)](#capability-ingresses-logged-policy-contrast-from_moments) |
 | TabularPolicy persistence (JSON dump and validate) | [not comparable (conditional)](#capability-ingresses-tabular-policy-persistence-from_unit_summary) | [not comparable (conditional)](#capability-ingresses-tabular-policy-persistence-from_unit_panel) | [not comparable (conditional)](#capability-ingresses-tabular-policy-persistence-from_switchback_panel) | [not comparable (conditional)](#capability-ingresses-tabular-policy-persistence-from_definitions) | [not comparable (conditional)](#capability-ingresses-tabular-policy-persistence-from_unit_day_artifact) | [not comparable (conditional)](#capability-ingresses-tabular-policy-persistence-from_moments) |
 | Switchback contrast by method, dataframe and warehouse definitions | [not measured](#capability-ingresses-switchback-warehouse-interactions-from_unit_summary) | [not measured](#capability-ingresses-switchback-warehouse-interactions-from_unit_panel) | [supported / not expressible / refused (conditional)](#capability-ingresses-switchback-warehouse-interactions-from_switchback_panel) | [supported / refused (conditional)](#capability-ingresses-switchback-warehouse-interactions-from_definitions) | [not measured](#capability-ingresses-switchback-warehouse-interactions-from_unit_day_artifact) | [not measured](#capability-ingresses-switchback-warehouse-interactions-from_moments) |
+| Custom unit comparisons | [supported (conditional)](#capability-ingresses-custom-comparisons-from_unit_summary) | [supported / construction limited / unsound / unfinished (conditional)](#capability-ingresses-custom-comparisons-from_unit_panel) | [refused (conditional)](#capability-ingresses-custom-comparisons-from_switchback_panel) | [supported / source limited (conditional)](#capability-ingresses-custom-comparisons-from_definitions) | [supported / source limited (conditional)](#capability-ingresses-custom-comparisons-from_unit_day_artifact) | [refused (conditional)](#capability-ingresses-custom-comparisons-from_moments) |
 | Mixed-covariate CUPED × scalar cuped | [supported](#capability-ingresses-cuped-linear-interaction-scalar_cuped-from_unit_summary) | [supported](#capability-ingresses-cuped-linear-interaction-scalar_cuped-from_unit_panel) | [source limited](#capability-ingresses-cuped-linear-interaction-scalar_cuped-from_switchback_panel) | [supported](#capability-ingresses-cuped-linear-interaction-scalar_cuped-from_definitions) | [supported](#capability-ingresses-cuped-linear-interaction-scalar_cuped-from_unit_day_artifact) | [supported](#capability-ingresses-cuped-linear-interaction-scalar_cuped-from_moments) |
 | Mixed-covariate CUPED × ratio | [supported](#capability-ingresses-cuped-linear-interaction-ratio-from_unit_summary) | [supported](#capability-ingresses-cuped-linear-interaction-ratio-from_unit_panel) | [source limited](#capability-ingresses-cuped-linear-interaction-ratio-from_switchback_panel) | [supported](#capability-ingresses-cuped-linear-interaction-ratio-from_definitions) | [supported](#capability-ingresses-cuped-linear-interaction-ratio-from_unit_day_artifact) | [supported](#capability-ingresses-cuped-linear-interaction-ratio-from_moments) |
 | Mixed-covariate CUPED × clustering | [unfinished](#capability-ingresses-cuped-linear-interaction-clustering-from_unit_summary) | [source limited](#capability-ingresses-cuped-linear-interaction-clustering-from_unit_panel) | [source limited](#capability-ingresses-cuped-linear-interaction-clustering-from_switchback_panel) | [unfinished](#capability-ingresses-cuped-linear-interaction-clustering-from_definitions) | [unfinished](#capability-ingresses-cuped-linear-interaction-clustering-from_unit_day_artifact) | [source limited](#capability-ingresses-cuped-linear-interaction-clustering-from_moments) |
@@ -8198,6 +8199,235 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 **Status:** not measured
 
 **Reason:** a switchback contrast needs a switchback schedule
+
+
+<span id="capability-ingresses-custom-comparisons"></span>
+
+### Custom unit comparisons
+
+<span id="capability-ingresses-custom-comparisons-from_unit_summary"></span>
+
+#### Custom unit comparisons — Unit summary
+
+**Recorded path:** `from_unit_summary`
+
+**Condition:** whole-window parity
+
+**Status:** supported
+
+**Condition:** whole-window total
+
+**Status:** supported
+
+**Operation:** `run(comparisons=...)`
+
+**Stage:** read
+
+<span id="capability-ingresses-custom-comparisons-from_unit_panel"></span>
+
+#### Custom unit comparisons — Unit panel
+
+**Recorded path:** `from_unit_panel`
+
+**Condition:** whole-window parity
+
+**Status:** supported
+
+**Condition:** total, daily and as-of views
+
+**Status:** supported
+
+**Operation:** `run(comparisons=...)`
+
+**Stage:** read
+
+**Condition:** comparison receives unadjusted unit values when the built-in metric uses CUPED
+
+**Status:** supported
+
+**Operation:** `run(comparisons=...)`
+
+**Stage:** read
+
+**Condition:** ratio metrics cannot be represented by one supported scalar unit value
+
+**Status:** construction limited
+
+**Classification:** CONSTRUCTION
+
+**Reason:** unsupported scalar metric constructions do not provide a supported comparison value
+
+**Operation:** `run(comparisons=...)`
+
+**Stage:** read
+
+**Condition:** winsorized metrics are not accepted by custom comparisons
+
+**Status:** construction limited
+
+**Classification:** CONSTRUCTION
+
+**Reason:** winsorized values are excluded from custom comparisons
+
+**Operation:** `run(comparisons=...)`
+
+**Stage:** read
+
+**Condition:** clustered designs do not expose cluster-aware comparison slices
+
+**Status:** construction limited
+
+**Classification:** CONSTRUCTION
+
+**Reason:** comparison slices omit cluster identity and cluster-robust inference
+
+**Operation:** `run(comparisons=...)`
+
+**Stage:** read
+
+**Condition:** sequential plans and capture are refused
+
+**Status:** unsound
+
+**Classification:** UNSOUND
+
+**Reason:** fixed-look p-values are not valid under sequential monitoring
+
+**Operation:** `run(comparisons=...)`
+
+**Stage:** read
+
+**Condition:** breakout comparison cells retain identity as unavailable segment_view rows
+
+**Status:** unfinished
+
+**Classification:** UNFINISHED
+
+**Reason:** segmented views produce unavailable rows until segment unit slices are supported
+
+**Operation:** `run(comparisons=...)`
+
+**Stage:** read
+
+**Condition:** observational and encouragement designs are not supported
+
+**Status:** unsound
+
+**Classification:** UNSOUND
+
+**Reason:** two-sample randomized inference does not estimate effects for self-selected or encouragement assignments
+
+**Operation:** `run(comparisons=...)`
+
+**Stage:** read
+
+**Condition:** results remain exploratory_unadjusted
+
+**Status:** unfinished
+
+**Classification:** UNFINISHED
+
+**Reason:** adjustment is performed by the analyst after results are returned
+
+**Operation:** `adjust custom comparison p-values`
+
+**Stage:** read
+
+<span id="capability-ingresses-custom-comparisons-from_switchback_panel"></span>
+
+#### Custom unit comparisons — Switchback panel
+
+**Recorded path:** `from_switchback_panel`
+
+**Condition:** switchback is not an independent-unit comparison design
+
+**Status:** refused
+
+**Codes:** `comparison.design_unsupported`
+
+**Reason:** switchback comparisons require a different unit-level design
+
+**Operation:** `run(comparisons=...)`
+
+**Stage:** read
+
+<span id="capability-ingresses-custom-comparisons-from_definitions"></span>
+
+#### Custom unit comparisons — Definitions
+
+**Recorded path:** `from_definitions`
+
+**Condition:** whole-window parity
+
+**Status:** supported
+
+**Condition:** total rows
+
+**Status:** supported
+
+**Operation:** `run(comparisons=...)`
+
+**Stage:** read
+
+**Condition:** daily/as-of rows
+
+**Status:** source limited
+
+**Classification:** SOURCE
+
+**Reason:** warehouse per-day unit comparisons are not built
+
+**Operation:** `run(comparisons=...)`
+
+**Stage:** read
+
+<span id="capability-ingresses-custom-comparisons-from_unit_day_artifact"></span>
+
+#### Custom unit comparisons — Unit-day artifact
+
+**Recorded path:** `from_unit_day_artifact`
+
+**Condition:** whole-window parity
+
+**Status:** supported
+
+**Condition:** total rows
+
+**Status:** supported
+
+**Operation:** `run(comparisons=...)`
+
+**Stage:** read
+
+**Condition:** daily/as-of rows
+
+**Status:** source limited
+
+**Classification:** SOURCE
+
+**Reason:** warehouse per-day unit comparisons are not built
+
+**Operation:** `run(comparisons=...)`
+
+**Stage:** read
+
+<span id="capability-ingresses-custom-comparisons-from_moments"></span>
+
+#### Custom unit comparisons — Portable moments
+
+**Recorded path:** `from_moments`
+
+**Condition:** portable moments do not retain unit rows
+
+**Status:** refused
+
+**Codes:** `evidence.unit_rows_unavailable`
+
+**Reason:** portable moments cannot provide per-unit outcomes
+
+**Operation:** `run(comparisons=...)`
+
+**Stage:** read
 
 
 <span id="capability-ingresses-cuped-linear-interaction-scalar_cuped"></span>

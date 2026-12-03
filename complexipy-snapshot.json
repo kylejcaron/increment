@@ -430,10 +430,6 @@
         "complexity": 44
       },
       {
-        "name": "_assert_current_input_scope_metadata",
-        "complexity": 46
-      },
-      {
         "name": "_assert_breakout_receipt_domain",
         "complexity": 47
       },

@@ -2111,3 +2111,170 @@ def test_registered_selection_precedes_unsupported_quantile_window():
             resolver.close()
     finally:
         original.close()
+
+
+def test_unit_day_grains_declared_for_panel_with_exposure() -> None:
+    """unit_day_grains returns {daily, asof} for unit_panel with exposure."""
+    from increment._evidence_refusals import unit_day_grains
+
+    table = exposed_unit_panel_table()
+    analysis = from_frame(
+        table,
+        shape="panel",
+        unit="user_id",
+        group="variant",
+        date="ds",
+        control="control",
+        metrics={"revenue": "mean"},
+        exposure_date="exposed_on",
+    )
+    source = held_source(analysis[1])
+
+    grains = unit_day_grains(source)
+    assert grains == frozenset({"daily", "asof"})
+
+
+def test_unit_day_grains_empty_without_panel_exposure() -> None:
+    """A panel without exposure cannot provide assigned day rows."""
+    from increment._evidence_refusals import unit_day_grains
+
+    analysis = from_frame(
+        unit_panel_table(),
+        shape="panel",
+        unit="user_id",
+        group="variant",
+        date="ds",
+        control="control",
+        metrics={"revenue": "mean"},
+    )
+    source = held_source(analysis[1])
+    assert unit_day_grains(source) == frozenset()
+
+
+def test_unit_day_grains_empty_for_custom_provider_even_when_declared() -> None:
+    """Custom provider declarations do not enable built-in panel day rows."""
+    from dataclasses import replace
+
+    from increment._evidence_refusals import unit_day_grains
+
+    source_result = from_frame(
+        exposed_unit_panel_table(),
+        shape="panel",
+        unit="user_id",
+        group="variant",
+        date="ds",
+        control="control",
+        metrics={"revenue": "mean"},
+        exposure_date="exposed_on",
+    )
+    source = cast(Any, held_source(source_result[1]))
+    provider = _ForwardingProvider(
+        source,
+        evidence=replace(
+            source.evidence,
+            kind="unit_panel",
+            grains=frozenset({"total", "daily", "asof"}),
+        ),
+    )
+    assert unit_day_grains(provider) == frozenset()
+
+
+def test_unit_day_grains_empty_for_summary_source() -> None:
+    """unit_day_grains returns empty set for unit_summary source."""
+    from increment._evidence_refusals import unit_day_grains
+
+    table = unit_summary_table()
+    analysis = from_frame(
+        table,
+        shape="summary",
+        unit="user_id",
+        group="variant",
+        control="control",
+        metrics={"revenue": "mean"},
+    )
+    source = held_source(analysis[1])
+
+    grains = unit_day_grains(source)
+    assert grains == frozenset()
+
+
+def test_unit_day_grains_empty_for_moments_source(tmp_path) -> None:
+    import pyarrow.parquet as pq
+
+    from increment._evidence_refusals import unit_day_grains
+
+    producer, producer_reader = from_frame(
+        unit_summary_table(),
+        shape="summary",
+        unit="user_id",
+        group="variant",
+        control="control",
+        metrics={"revenue": "mean"},
+    )
+    path = tmp_path / "unit-day-capability-moments.parquet"
+    export_moments(producer, producer_reader, path)
+    rows = pq.read_table(path).to_pylist()
+    producer_reader.close()
+    analysis = from_moments(rows, metrics={"revenue": "mean"}, control="control")
+    source = held_source(analysis[1])
+    assert unit_day_grains(source) == frozenset()
+    analysis[1].close()
+
+
+@pytest.mark.integration
+def test_windowed_unit_rows_true_for_definitions(seeded_con, seeded_defs) -> None:
+    """windowed_unit_rows returns True for definitions source."""
+    from increment._evidence_refusals import windowed_unit_rows
+
+    experiment, resolver = from_definitions(
+        seeded_defs,
+        seeded_con,
+        experiment_name="new_onboarding_v2",
+        store="none",
+    )
+    try:
+        source = held_source(resolver)
+        result = windowed_unit_rows(source)
+        assert result is True
+        from increment._evidence_refusals import unit_day_grains
+
+        assert unit_day_grains(source) == frozenset()
+    finally:
+        resolver.close()
+
+
+def test_windowed_unit_rows_false_for_frame() -> None:
+    """windowed_unit_rows returns False for frame panel source."""
+    from increment._evidence_refusals import windowed_unit_rows
+
+    table = exposed_unit_panel_table()
+    analysis = from_frame(
+        table,
+        shape="panel",
+        unit="user_id",
+        group="variant",
+        date="ds",
+        control="control",
+        metrics={"revenue": "mean"},
+        exposure_date="exposed_on",
+    )
+    source = held_source(analysis[1])
+
+    result = windowed_unit_rows(source)
+    assert result is False
+    provider = _ForwardingProvider(source)
+    assert windowed_unit_rows(provider) is False
+
+
+@pytest.mark.integration
+def test_windowed_unit_rows_true_for_artifact(tmp_path) -> None:
+    """Artifact unit rows apply their declared window construction."""
+    from increment._evidence_refusals import windowed_unit_rows
+
+    analysis = unit_day_artifact_analysis(tmp_path)
+    source = held_source(analysis[1])
+    assert windowed_unit_rows(source) is True
+    from increment._evidence_refusals import unit_day_grains
+
+    assert unit_day_grains(source) == frozenset()
+    analysis[1].close()

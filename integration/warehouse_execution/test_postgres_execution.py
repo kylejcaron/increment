@@ -27,6 +27,7 @@ from integration.warehouse_execution._suite import (
     run_materialized_cache_correction_probe,
     run_ratio_metric_probe,
     run_summary_sql_probe,
+    run_whole_window_comparison_probe,
 )
 from tests._override_warnings import allow_declared_overrides
 
@@ -35,6 +36,10 @@ pytestmark = pytest.mark.warehouse_postgres
 
 def test_ratio_metric_lift(postgres_con):
     run_ratio_metric_probe(postgres_con, dialect="postgres")
+
+
+def test_whole_window_comparisons(postgres_con):
+    run_whole_window_comparison_probe(postgres_con, dialect="postgres")
 
 
 def test_summary_sql_preview(postgres_con):

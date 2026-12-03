@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 from increment._canonical import declaration_value
@@ -19,8 +19,10 @@ from increment._evidence_types import (
     MomentsRequest,
     SequentialCaptureRequest,
     SourceContext,
+    UnitDayRowsRequest,
     UnitRows,
     UnitRowsRequest,
+    UnitSlice,
 )
 from increment._source_operations import (
     DashboardGroupDataOperation,
@@ -399,6 +401,50 @@ def breakout_readout_source(source: EvidenceSource) -> Any:
     """Select the panel's restricted summary reducer for whole-window breakouts."""
     summary = getattr(source, "summary_breakout_source", None)
     return source if summary is None else summary
+
+
+def load_unit_slices(src: Any, metric: Any, grain: str) -> Iterator[UnitSlice]:
+    """Normalize and yield per-unit slices: total via unit_rows, day grains via unit_day_rows.
+
+    Every slice is a UnitSlice(ds, units) where units is narwhals.stable.v2.DataFrame
+    over pyarrow.Table with columns: unit_id (string), group_id (string), value (float64).
+    """
+    import narwhals.stable.v2 as nw
+    import pyarrow as pa
+
+    def normalize(frame: Any) -> Any:
+        df = nw.from_native(frame, eager_only=True, allow_series=False)
+        selected = df.select(
+            nw.col("unit_id").cast(nw.String).alias("unit_id"),
+            nw.col("group_id").cast(nw.String).alias("group_id"),
+            nw.col("y").cast(nw.Float64).alias("value"),
+        )
+        table = (
+            selected.to_arrow()
+            .select(["unit_id", "group_id", "value"])
+            .cast(
+                pa.schema(
+                    [("unit_id", pa.string()), ("group_id", pa.string()), ("value", pa.float64())]
+                )
+            )
+        )
+        return nw.from_native(table, eager_only=True, allow_series=False)
+
+    if grain == "total":
+        # Route through load_unit_rows for total grain
+        unit_frame_data = load_unit_rows(src, UnitRowsRequest(metric=metric))
+        # Wrap in narwhals and normalize
+        yield UnitSlice(ds=None, units=normalize(unit_frame_data))
+    else:
+        # Route through unit_day_rows for daily/asof grains
+        from typing import Literal, cast
+
+        day_grain = cast(Literal["daily", "asof"], grain)
+        request = UnitDayRowsRequest(metric=metric, grain=day_grain)
+        require_request_evidence(src, request)
+        unit_rows = src.unit_day_rows(request)
+        for ds, frame in unit_rows:
+            yield UnitSlice(ds=ds, units=normalize(frame))
 
 
 def source_context_payload(source: Any) -> dict[str, Any]:

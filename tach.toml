@@ -218,6 +218,11 @@ layer = "core"
 depends_on = ["increment.errors"]
 
 [[modules]]
+path = "increment.comparisons"
+layer = "core"
+depends_on = ["increment.errors", "increment._literals"]
+
+[[modules]]
 path = "increment.results"
 layer = "core"
 depends_on = []
@@ -590,6 +595,13 @@ depends_on = []
 path = "increment._evidence_types"
 layer = "core"
 depends_on = ["increment._immutable", "increment._moment_plan", "increment.errors", "increment.semantics"]
+
+[[interfaces]]
+from = ["increment._evidence_types"]
+expose = [
+  "UnitDayRowsRequest",
+  "UnitSlice",
+]
 
 [[modules]]
 path = "increment._overlap_evidence"
@@ -1810,6 +1822,7 @@ depends_on = [
   "increment.readouts",
   "increment.readouts._execution_context",
   "increment.readouts._line2",
+  "increment.readouts._comparisons",
   "increment.readouts._whole_window",
   "increment.semantics",
   "increment.sequential_source", "increment.estimation.arm_contract", "increment.estimation.readout_types", "increment.estimation.engine",
@@ -1935,6 +1948,16 @@ depends_on = [
 path = "increment.readouts._execution_context"
 layer = "core"
 depends_on = []
+
+[[modules]]
+path = "increment.readouts._comparisons"
+layer = "core"
+depends_on = [
+  "increment.comparisons", "increment._evidence_loaders", "increment._evidence_refusals", "increment._labels",
+  "increment._evidence_types", "increment._interpretation", "increment._source_types",
+  "increment.errors", "increment.readouts",
+]
+
 [[modules]]
 path = "increment._day_axis"
 layer = "core"
@@ -2443,6 +2466,9 @@ depends_on = [
   "increment._exploratory",
   "increment._interpretation",
   "increment._runnability",
+  "increment._source_types",
+  "increment.comparisons",
+  "increment.readouts._comparisons",
   "increment.semantics",
   "increment.errors",
   "increment.kernel.contracts",

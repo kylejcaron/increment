@@ -41,6 +41,9 @@ from increment._evidence_types import (
     UnitRows,
     UnitRowsRequest,
 )
+from increment._evidence_types import (
+    UnitDayRowsRequest as _UnitDayRowsRequest,
+)
 from increment._source_types import (
     BoundResolver,
     EvidenceCapabilities,
@@ -123,6 +126,7 @@ def request_evidence(provider: EvidenceProvider, request: object) -> object:
         BreakoutMethodMomentsRequest: "breakout_method_moments",
         MomentsRequest: "moments",
         UnitRowsRequest: "unit_rows",
+        _UnitDayRowsRequest: "unit_day_rows",
         MethodFitRequest: "method_fit",
         ComplianceRequest: "compliance",
         ComplianceSeriesRequest: "compliance_series",

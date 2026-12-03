@@ -2144,16 +2144,67 @@ def _consumer_context(transcript):
     return configuration, context, design, configs, plan
 
 
-def _assert_current_input_scope_metadata(results, rows, receipt, advisories):
+def _expected_scope_cell_record(row, cells, config, snapshot_id, advisories):
     from increment.estimation.decision_types import PValueEvidence
     from increment.estimation.readout_types import (
-        CellKey,
         CellRecord,
+        PosteriorInference,
+        SamplingInference,
+    )
+
+    cell = next(
+        cell
+        for cell in cells
+        if cell.metric == row.metric
+        and cell.group_id == row.group_id
+        and cell.method == row.method
+        and cell.estimand == row.estimand
+        and cell.value_scale == row.value_scale
+        and cell.dimension_value == row.dimension_value
+    )
+    assert cell.method is not None
+    try:
+        p_value = row.p_value() if row.sampling_available and row.lift is not None else None
+    except (AttributeError, ValueError):
+        p_value = None
+    evidence = (
+        PValueEvidence(cell.hypothesis(), cell.method, p_value, row.reference_kind)
+        if isinstance(p_value, (int, float))
+        else None
+    )
+    posterior = None
+    if config.prior is not None and hasattr(row, "posterior_available"):
+        posterior = PosteriorInference(
+            available=row.posterior_available,
+            model=row.posterior_model,
+            scale=row.posterior_scale,
+            prior=config.prior,
+            relative_model=row.posterior_relative_model,
+            student_t_state=row.posterior_student_t_state,
+            reason_code=row.posterior_reason_code,
+            reason_context=row.posterior_reason_context,
+        )
+    return CellRecord(
+        cell=cell,
+        source_snapshot_id=snapshot_id,
+        sampling=SamplingInference(
+            available=row.sampling_available,
+            evidence=evidence,
+            reason_code=row.sampling_reason_code,
+            reason_context=row.sampling_reason_context,
+        ),
+        posterior=posterior,
+        advisories=advisories.get(cell, ()),
+    )
+
+
+def _assert_current_input_scope_metadata(results, rows, receipt, advisories, configs):
+    from increment.estimation.readout_types import (
+        CellKey,
         FamilyScope,
         PopulationRoster,
         ReadoutMetadata,
         ReadoutScope,
-        SamplingInference,
         SourceReadoutScope,
     )
     from tests.evidence_fixtures.transcript import _restore
@@ -2272,39 +2323,17 @@ def _assert_current_input_scope_metadata(results, rows, receipt, advisories):
         families=ordered_families,
         by_source={snapshot_id: source_scope},
     )
-    assert all(config.prior is None for config in context.configs)
-    records: list[CellRecord] = []
-    for row in results:
-        cell = next(
-            cell
-            for cell in cells
-            if cell.metric == row.metric
-            and cell.group_id == row.group_id
-            and cell.method == row.method
-            and cell.estimand == row.estimand
-            and cell.value_scale == row.value_scale
-            and cell.dimension_value == row.dimension_value
+    config_by_metric = {config.metric.name: config for config in configs}
+    records = tuple(
+        _expected_scope_cell_record(
+            row,
+            cells,
+            config_by_metric[row.metric],
+            snapshot_id,
+            advisories,
         )
-        assert cell.method is not None
-        p_value = row.p_value() if row.sampling_available and row.lift is not None else None
-        evidence = (
-            PValueEvidence(cell.hypothesis(), cell.method, p_value, row.reference_kind)
-            if isinstance(p_value, (int, float))
-            else None
-        )
-        records.append(
-            CellRecord(
-                cell=cell,
-                source_snapshot_id=snapshot_id,
-                sampling=SamplingInference(
-                    available=row.sampling_available,
-                    evidence=evidence,
-                    reason_code=row.sampling_reason_code,
-                    reason_context=row.sampling_reason_context,
-                ),
-                advisories=advisories.get(cell, ()),
-            )
-        )
+        for row in results
+    )
     provenance = _restore(receipt["artifact_provenance"])
     ordered_records = tuple(
         sorted(
@@ -5488,8 +5517,11 @@ def _scope_breakout_inputs(transcript, rows, identity, source, advisories):
     )
     _register_readout_identities(result, artifact_provenance=receipt["artifact_provenance"])
     if _old_daily_consumer(transcript.scenario_id, transcript.ingress) is None:
-        assert components
-        _assert_current_input_scope_metadata(result, rows, receipt, advisories)
+        if receipt["input_kind"] != "materialized_breakout_slice":
+            assert components
+        _assert_current_input_scope_metadata(result, rows, receipt, advisories, configs)
+    elif receipt["input_kind"] == "materialized_breakout_slice":
+        _assert_current_input_scope_metadata(result, rows, receipt, advisories, configs)
     return result
 
 

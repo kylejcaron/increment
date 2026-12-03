@@ -31,9 +31,14 @@ from integration.warehouse_execution._suite import (
     run_materialized_cache_correction_probe,
     run_ratio_metric_probe,
     run_summary_sql_probe,
+    run_whole_window_comparison_probe,
 )
 
 pytestmark = pytest.mark.warehouse_snowflake
+
+
+def test_whole_window_comparisons(snowflake_con):
+    run_whole_window_comparison_probe(snowflake_con, dialect="snowflake")
 
 
 def test_ratio_metric_lift(snowflake_con):

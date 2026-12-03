@@ -452,7 +452,29 @@ def _compliance_route(declaration: EvidenceCapabilities) -> str:
     return "use a source with the requested compliance axis and population"
 
 
-def _request_requirements(  # noqa: PLR0915
+def unit_day_grains(src: object) -> frozenset[str]:
+    """Per-day unit row grains a source supports (daily, asof for unit_panel with exposure)."""
+    from increment._source_types import declared_evidence, is_builtin_source
+
+    if not is_builtin_source(src):
+        return frozenset()
+    evidence = declared_evidence(src)
+    if evidence.kind != "unit_panel" or not evidence.unit_rows:
+        return frozenset()
+    return evidence.grains & frozenset({"daily", "asof"})
+
+
+def windowed_unit_rows(src: object) -> bool:
+    """True if unit rows from this source apply window construction."""
+    from increment._source_types import declared_evidence, is_builtin_source
+
+    if not is_builtin_source(src):
+        return False
+    evidence = declared_evidence(src)
+    return evidence.kind in {"definitions", "artifact"}
+
+
+def _request_requirements(  # noqa: PLR0915, C901
     src: object, request: object
 ) -> tuple[Grain | None, Sequence[str], bool, bool, Sequence[str], str | None]:
     from increment._evidence_types import (
@@ -469,6 +491,7 @@ def _request_requirements(  # noqa: PLR0915
         MomentsRequest,
         SequentialCaptureRequest,
         SequentialSnapshotRequest,
+        UnitDayRowsRequest,
         UnitRowsRequest,
     )
     from increment._source_types import declared_evidence, is_builtin_source
@@ -507,6 +530,18 @@ def _request_requirements(  # noqa: PLR0915
         unit_rows = True
         raw_outcomes = request.outcome_stage == "raw"
         covariates = request.covariates
+    elif isinstance(request, UnitDayRowsRequest):
+        population = request.population
+        grain = request.grain
+        unit_rows = True
+        available_grains = unit_day_grains(src)
+        if grain not in available_grains:
+            refuse_grain(
+                src,
+                grain,
+                tuple(available_grains),
+                route="use a unit_panel source with an exposure_date and the requested grain",
+            )
     elif isinstance(request, BreakoutSlicesRequest):
         population = request.population
         by = tuple(item.property for item in request.breakouts)
@@ -632,6 +667,7 @@ def _request_requirements(  # noqa: PLR0915
                     MomentsRequest,
                     SequentialCaptureRequest,
                     SequentialSnapshotRequest,
+                    UnitDayRowsRequest,
                     UnitRowsRequest,
                 )
             ),

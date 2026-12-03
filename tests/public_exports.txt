@@ -159,6 +159,10 @@ WireFormatError: Catch serialized data with an invalid wire format.
 unwrap_coded: Recover a coded refusal from a pydantic validation error.
 
 [increment.estimators]
+UnitComparison: Implement a user-written unit comparison to run on prepared unit slices.
+ComparisonResult: Return a comparison result with optional estimate, p-value, and interval.
+ComparisonUnavailable: Return why a comparison could not produce a result.
+ComparisonResults: Hold the rows a user comparison produces, with iteration and frame export.
 impute: Choose an explicit missing-value repair for a dataframe metric or covariate.
 moments_from_summaries: Build moment rows from hand-authored per-arm summaries.
 MetricTrends: Evaluate governed metrics over calendar time without an experiment.
