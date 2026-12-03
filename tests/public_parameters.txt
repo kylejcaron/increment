@@ -38,6 +38,7 @@ con: Warehouse backend connection.
 context: Structured context associated with a request or refusal.
 contrast_references: Per-metric switchback contrast reference values.
 control: Label identifying the control arm.
+treatment: Values assigned to one treatment arm for a two-sample comparison.
 cost_per_treated: Cost assigned to each treated unit.
 counts: Observed counts by arm.
 covered_from: Earliest timestamp covered by these records.

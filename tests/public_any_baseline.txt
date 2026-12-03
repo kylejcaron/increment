@@ -186,6 +186,7 @@
   "increment.estimators.SwitchbackWindow": {},
   "increment.estimators.TabularPolicy": {},
   "increment.estimators.UnitComparison": {},
+  "increment.estimators.PairwiseComparison": {},
   "increment.estimators.UnitCycleReference": {},
   "increment.estimators.UnitCycleTApproximation": {},
   "increment.estimators.UnitCycleVarianceEnvelope": {},

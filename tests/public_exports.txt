@@ -160,6 +160,7 @@ unwrap_coded: Recover a coded refusal from a pydantic validation error.
 
 [increment.estimators]
 UnitComparison: Implement a user-written unit comparison to run on prepared unit slices.
+PairwiseComparison: Write a two-sample comparison as one compare(treatment, control) method.
 ComparisonResult: Return a comparison result with optional estimate, p-value, and interval.
 ComparisonUnavailable: Return why a comparison could not produce a result.
 ComparisonResults: Hold the rows a user comparison produces, with iteration and frame export.

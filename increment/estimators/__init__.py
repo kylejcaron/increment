@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 _EXPORTS = {
     "UnitComparison": ("increment.comparisons", "UnitComparison"),
+    "PairwiseComparison": ("increment.comparisons", "PairwiseComparison"),
     "ComparisonResult": ("increment.comparisons", "ComparisonResult"),
     "ComparisonUnavailable": ("increment.comparisons", "ComparisonUnavailable"),
     "ComparisonResults": ("increment.comparisons", "ComparisonResults"),
@@ -176,6 +177,9 @@ if TYPE_CHECKING:
     )
     from increment.comparisons import (
         ComparisonUnavailable as ComparisonUnavailable,
+    )
+    from increment.comparisons import (
+        PairwiseComparison as PairwiseComparison,
     )
     from increment.comparisons import (
         UnitComparison as UnitComparison,
@@ -385,6 +389,7 @@ def __dir__() -> list[str]:
 
 __all__ = [
     "UnitComparison",
+    "PairwiseComparison",
     "ComparisonResult",
     "ComparisonUnavailable",
     "ComparisonResults",
