@@ -4962,7 +4962,7 @@ def test_warehouse_calendar_places_events_then_refuses_an_unscheduled_cell(tmp_p
         con.disconnect()
 
 
-# Task 6: warehouse events placed on the calendar match the dataframe route.
+# Warehouse events placed on the calendar match the dataframe route.
 
 _START = datetime(2026, 3, 2, 8, tzinfo=UTC)
 _CALENDAR_PARITY = {"start": "2026-03-02T08:00:00Z", "step": "PT1H"}

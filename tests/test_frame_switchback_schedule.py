@@ -112,7 +112,7 @@ def test_adding_a_unit_keeps_other_units_draws():
         )
     )
     assert {k: v for k, v in three.items() if k[0] != "west"} == two
-    # north: TC, CT, TC per Task 7's vectors
+    # north: TC, CT, TC, as pinned by the hand-computed draw vectors
     assert [two["north", c, 0] for c in range(3)] == ["treatment", "control", "treatment"]
 
 
