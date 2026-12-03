@@ -180,11 +180,15 @@ def headline_endpoint(value: Any, row: Mapping[str, Any]) -> str | None:
 
 
 def retained_set_unavailable(row: Mapping[str, Any]) -> Any:
-    """The relative reason for the retained set, or None once a percent point is shown.
+    """The relative reason for the retained set, or None for a switchback additive card.
 
-    The card then displays the additive interval beside the point; the reason stays in the caveats.
+    A switchback row whose headline is the additive effect (``value_scale == "absolute"``) shows
+    the additive interval beside the point; its relative reason stays in the caveats. Every other
+    row keeps its own reason, so a validated point with an unavailable relative set reports why.
     """
-    return None if not is_missing(row.get("lift")) else row.get("relative_unavailable_reason")
+    if is_switchback_contrast_row(row) and row.get("value_scale") == "absolute":
+        return None
+    return row.get("relative_unavailable_reason")
 
 
 def complete_confidence_set_text(row: Mapping[str, Any]) -> str | None:

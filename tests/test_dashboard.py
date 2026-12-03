@@ -36,8 +36,13 @@ from increment.dashboard import (
 )
 from increment.dashboard._app import _render_entry, build_payload, document
 from increment.dashboard._data import _dashboard_row, enriched_rows, row_for_metric
-from increment.dashboard._format import effect_html, interval_html
-from increment.dashboard._html import _geometry_explanations, _is_adverse, temporal_figure
+from increment.dashboard._format import complete_confidence_set_text, effect_html, interval_html
+from increment.dashboard._html import (
+    _RELATIVE_SET_EXPLANATIONS,
+    _geometry_explanations,
+    _is_adverse,
+    temporal_figure,
+)
 from increment.semantics.interaction_scan import PairKey
 from tests.dashboard_snapshots import (
     binomial_region,
@@ -471,12 +476,55 @@ def test_primary_card_shows_a_point_only_percent_lift_with_its_set(
 ) -> None:
     result = point_only_row()
     (readout,) = contrast_results_to_readout([result])
-    html = render_header(_switchback_primary(storefront, result)).text
+    snapshot = _switchback_primary(storefront, result)
+    html = render_header(snapshot).text
 
     assert '<p class="inc-dashboard-card-label">Relative lift vs control</p>' in html
     point = _signed(_number(readout, "lift"), relative=True)
     assert f'<span class="inc-dashboard-primary-estimate">{point}</span>' in html
     assert "Point estimate unavailable" not in html
+    row = row_for_metric(snapshot, storefront.primary_metric)
+    assert row is not None
+    assert complete_confidence_set_text(row) is not None
+    assert _RELATIVE_SET_EXPLANATIONS["disconnected"] in _geometry_explanations(snapshot, row)
+
+
+@pytest.mark.slow
+def test_parallel_point_with_unavailable_relative_set_shows_the_reason(
+    storefront: DashboardSnapshot,
+) -> None:
+    from increment.estimation.armstats import ScoreStats
+    from increment.estimation.inference import infer_ate
+
+    prim = storefront.primary_metric
+    base = next(e for e in storefront.estimates if e.metric == prim)
+    estimate = infer_ate(
+        prim,
+        "treatment",
+        "unadjusted",
+        point=0.1,
+        scores=ScoreStats(metric=prim, contrast="treatment", n=64, sum_psi=0.0, sum_psi2=2.56),
+        alpha=0.05,
+        alternative="two-sided",
+        method_role="decision",
+        abs_diff=0.2,
+        abs_se=0.1,
+        abs_dof=7.5,
+        relative_unavailable_reason="joint_covariance_indefinite",
+    )
+    estimates = tuple(estimate if e is base else e for e in storefront.estimates)
+    snapshot = dataclasses.replace(
+        storefront, estimates=estimates, readout_rows=enriched_rows(estimates)
+    )
+    row = row_for_metric(snapshot, prim)
+    assert row is not None
+
+    html = render_header(snapshot).text
+
+    assert "unavailable: joint_covariance_indefinite" in html
+    assert "Relative evidence is unavailable: joint_covariance_indefinite." in (
+        _geometry_explanations(snapshot, row)
+    )
 
 
 @pytest.mark.slow
@@ -620,12 +668,12 @@ def test_switchback_decision_tone_reads_the_additive_bounds(
             "role": "guardrail",
             "null_abs": 0.0,
             "alternative": "greater",
-            "abs_lb": -1.0,
-            "abs_ub": -0.5,
         }
     )
 
-    assert _is_adverse(row) is True
+    # A "greater" guardrail at margin 0 is adverse only when its additive upper bound is below 0.
+    # bounded_row's additive upper bound is 4.48; ratio_row carries no additive bound.
+    assert _is_adverse(row) is False
 
 
 @pytest.mark.slow
