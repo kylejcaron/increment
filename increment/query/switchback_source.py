@@ -33,7 +33,7 @@ from increment.errors import CodedError, refuse
 from increment.estimation.contrast import UnavailableContrastStats
 from increment.query._relation_resolver import resolve_relation_table
 from increment.semantics.assignment import BernoulliWindowOrder, FixedCountOrder
-from increment.semantics.design import Randomized
+from increment.semantics.design import Encouragement, Observational, Randomized
 from increment.semantics.models import Metric, SwitchbackDeclaration
 from increment.switchback import (
     MissingForecast,
@@ -1350,18 +1350,25 @@ def _checked_arm_label(arm: object, group: str) -> str:
     return arm
 
 
-def window_identification_from_schedule(
+def resolve_window_identification(
     con: Any,
     declaration: SwitchbackDeclaration,
-    design: Randomized,
-    sequence: BernoulliWindowOrder,
-) -> Randomized:
+    design: Randomized | Encouragement | Observational,
+) -> Randomized | Encouragement | Observational:
     """Fill an omitted per-window allocation from the arms the schedule relation logs.
 
     Runs at build time, before any observation is read, so the study envelope carries the
-    derived allocation. The treatment label is the single non-control arm; zero or several
-    refuse with ``invalid_allocation``.
+    derived allocation. Designs that declare their allocation, and orders other than a
+    per-window coin, pass through unchanged. The treatment label is the single non-control
+    arm; zero or several refuse with ``invalid_allocation``.
     """
+    sequence = declaration.assignment.sequence
+    if not (
+        isinstance(design, Randomized)
+        and design.allocation is None
+        and isinstance(sequence, BernoulliWindowOrder)
+    ):
+        return design
     group = "group" if declaration.columns is None else declaration.columns.group
     schedule = resolve_relation_table(con, declaration.schedule)
     SwitchbackWarehouseSource._require_relation_columns(schedule, (group,), "schedule")

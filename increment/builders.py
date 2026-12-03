@@ -39,7 +39,6 @@ from increment._optional import require_warehouse
 from increment.errors import InvalidRequestError, RefusalSpec, raiser, refusals
 from increment.kernel.contracts import _refuse
 from increment.kernel.experiment import Experiment
-from increment.semantics.assignment import BernoulliWindowOrder
 
 _BINDING_REFUSALS = refusals(
     InvalidRequestError,
@@ -197,7 +196,7 @@ def _bind_definitions(
         from increment.decision import ContrastContext, compile_contrast_procedures
         from increment.query.switchback_source import (
             SwitchbackWarehouseSource,
-            window_identification_from_schedule,
+            resolve_window_identification,
         )
         from increment.semantics.design import Randomized
         from increment.switchback import (
@@ -224,13 +223,8 @@ def _bind_definitions(
         )
         session = WarehouseSession(con, defs, source_snapshot_evidence=source_snapshot_evidence)
         verify_sql_admission_matches_execution(defs, con)
-        if (
-            isinstance(design, Randomized)
-            and design.allocation is None
-            and isinstance(sequence, BernoulliWindowOrder)
-        ):
-            # The run re-validates these labels against the pinned schedule before any read.
-            design = window_identification_from_schedule(con, experiment.design, design, sequence)
+        # The run re-validates these labels against the pinned schedule before any read.
+        design = resolve_window_identification(con, experiment.design, design)
         context = ContrastContext(
             study_id=experiment.name,
             study=SwitchbackStudyEnvelope(
