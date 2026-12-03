@@ -1901,9 +1901,51 @@ def test_warehouse_switchback_runs_from_pinned_period_observations(tmp_path):
         con.disconnect()
 
 
+_PARITY_DECLARED_SEQUENCE = {
+    "independent": {"scheme": "independent_bernoulli_order", "probability_ct": 0.5},
+    "shared": {"scheme": "shared_schedule", "probability_ct": 0.5},
+    "fixed_count": {
+        "scheme": "fixed_count",
+        "treated_periods": 1,
+        "independence_unit": "shared_block",
+    },
+    "fixed_count_unit_cycle": {
+        "scheme": "fixed_count",
+        "treated_periods": 1,
+        "independence_unit": "unit_cycle",
+    },
+    "fixed_count_decimal": {
+        "scheme": "fixed_count",
+        "treated_periods": 1,
+        "independence_unit": "shared_block",
+    },
+}
+
+
+def _parity_treated_period(scheme: str, unit_index: int, cycle: int) -> int | None:
+    if scheme == "fixed_count_unit_cycle":
+        return (cycle + unit_index) % 3
+    if scheme == "shared":
+        return (1, 0, 1)[cycle]
+    if scheme in {"fixed_count", "fixed_count_decimal"}:
+        return cycle
+    return None
+
+
+def _assert_lift_agrees(warehouse_stats: Any, frame_stats: Any) -> None:
+    assert warehouse_stats.lift is not None and frame_stats.lift is not None
+    for attribute in ("value", "lb", "ub"):
+        expected = getattr(frame_stats.lift, attribute)
+        actual = getattr(warehouse_stats.lift, attribute)
+        if expected is None:
+            assert actual is None
+        else:
+            assert actual == pytest.approx(expected, rel=1e-12)
+
+
 @pytest.mark.parametrize(
     "scheme",
-    ("independent", "fixed_count", "fixed_count_unit_cycle", "fixed_count_decimal"),
+    ("independent", "shared", "fixed_count", "fixed_count_unit_cycle", "fixed_count_decimal"),
 )
 def test_warehouse_switchback_parity_for_independent_and_fixed_count(  # noqa: PLR0915
     tmp_path, scheme
@@ -1916,6 +1958,7 @@ def test_warehouse_switchback_parity_for_independent_and_fixed_count(  # noqa: P
     from increment.semantics.assignment import (
         FixedCountOrder,
         IndependentBernoulliOrder,
+        SharedScheduleOrder,
         SwitchbackAssignment,
         SwitchbackWindow,
     )
@@ -1939,6 +1982,15 @@ def test_warehouse_switchback_parity_for_independent_and_fixed_count(  # noqa: P
         )
         periods_per_cycle = 2
         allocation = {"control": 0.5, "treatment": 0.5}
+    elif scheme == "shared":
+        periods = range(2)
+        orders = {}
+        assignment = SwitchbackAssignment(
+            sequence=SharedScheduleOrder(probability_ct=0.5),
+            window=SwitchbackWindow(washout_steps=0, observation_steps=1),
+        )
+        periods_per_cycle = 2
+        allocation = {"control": 0.5, "treatment": 0.5}
     else:
         periods = range(3)
         orders = {}
@@ -1958,13 +2010,7 @@ def test_warehouse_switchback_parity_for_independent_and_fixed_count(  # noqa: P
     rows: list[dict[str, object]] = []
     for unit_index, unit in enumerate(units):
         for cycle in cycles:
-            treated_period = (
-                (cycle + unit_index) % 3
-                if scheme == "fixed_count_unit_cycle"
-                else cycle
-                if scheme in {"fixed_count", "fixed_count_decimal"}
-                else None
-            )
+            treated_period = _parity_treated_period(scheme, unit_index, cycle)
             if scheme == "independent":
                 treated_period = orders[unit][cycle].index("T")
             for period in periods:
@@ -2000,17 +2046,7 @@ def test_warehouse_switchback_parity_for_independent_and_fixed_count(  # noqa: P
         cycles=3,
         assignment={
             "periods_per_cycle": periods_per_cycle,
-            "sequence": (
-                {"scheme": "independent_bernoulli_order", "probability_ct": 0.5}
-                if scheme == "independent"
-                else {
-                    "scheme": "fixed_count",
-                    "treated_periods": 1,
-                    "independence_unit": (
-                        "unit_cycle" if scheme == "fixed_count_unit_cycle" else "shared_block"
-                    ),
-                }
-            ),
+            "sequence": _PARITY_DECLARED_SEQUENCE[scheme],
             "window": {"washout_steps": 0, "observation_steps": 1},
         },
         columns={
@@ -2083,6 +2119,11 @@ def test_warehouse_switchback_parity_for_independent_and_fixed_count(  # noqa: P
             "tc_cycles",
         ):
             assert getattr(warehouse_stats, attribute) == getattr(frame_stats, attribute)
+        assert warehouse_stats.mean_control == frame_stats.mean_control
+        assert (
+            warehouse_stats.relative_unavailable_reason == frame_stats.relative_unavailable_reason
+        )
+        _assert_lift_agrees(warehouse_stats, frame_stats)
         assert warehouse_stats.n_units == len(units)
         if scheme == "independent":
             assert warehouse_stats.n_cycles == 9

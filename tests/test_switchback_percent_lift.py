@@ -1,0 +1,380 @@
+"""Dataframe and warehouse switchback routes report the same percent-lift fields."""
+
+from __future__ import annotations
+
+import warnings
+from typing import Any, Literal
+
+import pytest
+
+from increment.errors import CodedError, IncrementWarning
+
+pytestmark = pytest.mark.integration
+
+_LAWS = ("independent", "shared", "fixed_count_unit", "fixed_count_shared")
+_METRIC_TYPES: tuple[Literal["mean", "conversion"], ...] = ("mean", "conversion")
+
+# Units, cycles and periods per cycle for each assignment law.
+_SHAPE: dict[str, tuple[tuple[str, ...], int, int]] = {
+    "independent": (("a", "b", "c", "d"), 3, 2),
+    "shared": (("a", "b", "c"), 4, 2),
+    "fixed_count_unit": (("a", "b", "c"), 2, 3),
+    "fixed_count_shared": (("a", "b", "c"), 3, 3),
+}
+_SHARED_TREATED = (1, 0, 0, 1)
+_DECLARED_SEQUENCE: dict[str, dict[str, object]] = {
+    "independent": {"scheme": "independent_bernoulli_order", "probability_ct": 0.5},
+    "shared": {"scheme": "shared_schedule", "probability_ct": 0.5},
+    "fixed_count_unit": {
+        "scheme": "fixed_count",
+        "treated_periods": 1,
+        "independence_unit": "unit_cycle",
+    },
+    "fixed_count_shared": {
+        "scheme": "fixed_count",
+        "treated_periods": 1,
+        "independence_unit": "shared_block",
+    },
+}
+
+
+def _treated_period(law: str, unit_index: int, cycle: int) -> int:
+    if law == "independent":
+        # Both orders CT and TC are realized across units and cycles.
+        return 1 if (unit_index + cycle) % 2 == 0 else 0
+    if law == "shared":
+        return _SHARED_TREATED[cycle]
+    if law == "fixed_count_unit":
+        return (unit_index + cycle) % 3
+    return cycle % 3
+
+
+def _value(metric_type: str, unit_index: int, cycle: int, period: int, treated: bool) -> int:
+    if metric_type == "mean":
+        return 10 + 2 * unit_index + cycle + period + (4 if treated else 0)
+    return int((unit_index + cycle + period + (2 if treated else 0)) % 3 != 0)
+
+
+def _rows(law: str, metric_type: str) -> list[dict[str, Any]]:
+    units, cycles, periods = _SHAPE[law]
+    rows: list[dict[str, Any]] = []
+    for unit_index, unit in enumerate(units):
+        for cycle in range(cycles):
+            treated = _treated_period(law, unit_index, cycle)
+            for period in range(periods):
+                is_treated = period == treated
+                rows.append(
+                    {
+                        "store": unit,
+                        "cycle": cycle,
+                        "period": period,
+                        "step": 0,
+                        "arm": "treatment" if is_treated else "control",
+                        "purchase": _value(metric_type, unit_index, cycle, period, is_treated),
+                    }
+                )
+    return rows
+
+
+def _task2_fixed_rows() -> list[dict[str, Any]]:
+    """K = 3, m = 1, unit-cycle, one cycle: a (T12, C10, C11), b (C8, T9, C7), c (C6, C8, T10)."""
+    table = {
+        "a": (("treatment", 12), ("control", 10), ("control", 11)),
+        "b": (("control", 8), ("treatment", 9), ("control", 7)),
+        "c": (("control", 6), ("control", 8), ("treatment", 10)),
+    }
+    return [
+        {"store": unit, "cycle": 0, "period": period, "step": 0, "arm": arm, "purchase": value}
+        for unit, cells in table.items()
+        for period, (arm, value) in enumerate(cells)
+    ]
+
+
+def _net_revenue_rows() -> list[dict[str, Any]]:
+    """Every control total is negative, so the control mean is not positive."""
+    return [{**row, "purchase": -row["purchase"]} for row in _rows("independent", "mean")]
+
+
+def _no_control_events_rows() -> list[dict[str, Any]]:
+    """Control never converts, so the control conversion rate is zero."""
+    return [
+        {**row, "purchase": 0 if row["arm"] == "control" else row["purchase"]}
+        for row in _rows("shared", "conversion")
+    ]
+
+
+def _create_tables(con: Any, rows: list[dict[str, Any]]) -> None:
+    units = list(dict.fromkeys(row["store"] for row in rows))
+    con.raw_sql("CREATE SCHEMA analytics")
+    con.raw_sql("CREATE TABLE analytics.roster (store VARCHAR)")
+    con.raw_sql("INSERT INTO analytics.roster VALUES " + ", ".join(f"('{u}')" for u in units))
+    con.raw_sql(
+        "CREATE TABLE analytics.assignments (store VARCHAR, cycle INTEGER, period INTEGER, arm VARCHAR)"
+    )
+    assignments = ", ".join(
+        f"('{row['store']}', {row['cycle']}, {row['period']}, '{row['arm']}')" for row in rows
+    )
+    con.raw_sql(f"INSERT INTO analytics.assignments VALUES {assignments}")
+    con.raw_sql(
+        "CREATE TABLE analytics.absent_outcomes "
+        "(store VARCHAR, cycle INTEGER, period INTEGER, step INTEGER, purchase BIGINT)"
+    )
+    observations = ", ".join(
+        f"('{row['store']}', {row['cycle']}, {row['period']}, 0, {row['purchase']})" for row in rows
+    )
+    con.raw_sql(f"INSERT INTO analytics.absent_outcomes VALUES {observations}")
+
+
+def _definitions(law: str, metric_type: str, rows: list[dict[str, Any]], primary: Any) -> dict:
+    periods_per_cycle = _SHAPE[law][2]
+    allocation = (
+        {"control": 2 / 3, "treatment": 1 / 3}
+        if law.startswith("fixed_count")
+        else {"control": 0.5, "treatment": 0.5}
+    )
+    metric: dict[str, Any] = (
+        {
+            "type": "mean",
+            "name": "orders",
+            "entity": "store_id",
+            "fact": "purchase",
+            "aggregation": "sum",
+        }
+        if metric_type == "mean"
+        else {"type": "conversion", "name": "orders", "entity": "store_id", "fact": "purchase"}
+    )
+    return {
+        "dialect": "duckdb",
+        "fact_sources": [
+            {
+                "name": "events",
+                "sql": "SELECT * FROM absent_outcomes",
+                "timestamp_column": "event_at",
+                "entities": ["store_id"],
+                "facts": [
+                    {"name": "exposure", "column": None},
+                    {"name": "purchase", "column": "purchase"},
+                ],
+            }
+        ],
+        "exposures": [{"name": "assignment", "fact": "exposure"}],
+        "metrics": [metric],
+        "experiments": [
+            {
+                "name": "exp",
+                "exposure": "assignment",
+                "unit": "store_id",
+                "start": "2026-01-01",
+                "end": "2026-01-07",
+                "control_group": "control",
+                "allocation": allocation,
+                "plan": {"primary": primary or "orders"},
+                "design": {
+                    "mechanism": "switchback",
+                    "assignment": {
+                        "periods_per_cycle": periods_per_cycle,
+                        "sequence": _DECLARED_SEQUENCE[law],
+                        "window": {"washout_steps": 0, "observation_steps": 1},
+                    },
+                    "cycles": 1 + max(row["cycle"] for row in rows),
+                    "roster": "analytics.roster",
+                    "schedule": "analytics.assignments",
+                    "observations": "analytics.absent_outcomes",
+                    "columns": {
+                        "unit": "store",
+                        "cycle": "cycle",
+                        "period": "period",
+                        "step": "step",
+                        "group": "arm",
+                    },
+                },
+            }
+        ],
+    }
+
+
+def _warehouse_result(
+    tmp_path: Any,
+    con: Any,
+    law: str,
+    metric_type: str,
+    rows: list[dict[str, Any]],
+    primary: Any = None,
+):
+    import yaml
+
+    from increment import run
+    from increment.builders import from_definitions
+
+    path = tmp_path / "definitions.yaml"
+    path.write_text(yaml.safe_dump(_definitions(law, metric_type, rows, primary)))
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", IncrementWarning)
+        experiment, reader = from_definitions(path, con, experiment_name="exp")
+    try:
+        return run(experiment, reader).readout()[0]
+    finally:
+        reader.close()
+
+
+def _frame_result(
+    law: str,
+    metric_type: Literal["mean", "conversion"],
+    rows: list[dict[str, Any]],
+    plan: Any = None,
+):
+    import polars as pl
+
+    from increment import MetricSpec, from_switchback_frame, run
+    from increment.semantics.assignment import (
+        FixedCountOrder,
+        IndependentBernoulliOrder,
+        SharedScheduleOrder,
+        SwitchbackAssignment,
+        SwitchbackWindow,
+    )
+    from increment.semantics.design import Randomized
+    from increment.semantics.unit_cycle import UnitCycleTApproximation
+
+    sequence = {
+        "independent": IndependentBernoulliOrder(probability_ct=0.5),
+        "shared": SharedScheduleOrder(probability_ct=0.5),
+        "fixed_count_unit": FixedCountOrder(treated_periods=1, independence_unit="unit_cycle"),
+        "fixed_count_shared": FixedCountOrder(treated_periods=1, independence_unit="shared_block"),
+    }[law]
+    allocation = (
+        {"control": 2 / 3, "treatment": 1 / 3}
+        if law.startswith("fixed_count")
+        else {"control": 0.5, "treatment": 0.5}
+    )
+    experiment, reader = from_switchback_frame(
+        pl.DataFrame(rows),
+        unit="store",
+        cycle="cycle",
+        period="period",
+        step="step",
+        group="arm",
+        metrics=(MetricSpec(name="orders", type=metric_type, value_column="purchase"),),
+        identification=Randomized(control_group="control", allocation=allocation),
+        assignment=SwitchbackAssignment(
+            periods_per_cycle=_SHAPE[law][2],
+            sequence=sequence,
+            window=SwitchbackWindow(washout_steps=0, observation_steps=1),
+        ),
+        contrast_references=(
+            {"orders": UnitCycleTApproximation()} if law == "independent" else None
+        ),
+        plan=plan,
+    )
+    try:
+        return run(experiment, reader).readout()[0]
+    finally:
+        reader.close()
+
+
+def _both_routes(
+    tmp_path: Any,
+    *,
+    law: str,
+    metric_type: Literal["mean", "conversion"],
+    rows: list[dict[str, Any]],
+):
+    """Return (warehouse, frame) ContrastResults for the same rows."""
+    ibis = pytest.importorskip("ibis")
+    con = ibis.duckdb.connect()
+    try:
+        _create_tables(con, rows)
+        warehouse = _warehouse_result(tmp_path, con, law, metric_type, rows)
+    finally:
+        con.disconnect()
+    frame = _frame_result(law, metric_type, rows)
+    return warehouse, frame
+
+
+def _assert_lift_agrees(warehouse: Any, frame: Any) -> None:
+    assert warehouse.lift is not None and frame.lift is not None
+    assert warehouse.lift.open_side == frame.lift.open_side
+    for attribute in ("value", "lb", "ub"):
+        expected = getattr(frame.lift, attribute)
+        actual = getattr(warehouse.lift, attribute)
+        if expected is None:
+            assert actual is None
+        else:
+            assert actual == pytest.approx(expected, rel=1e-12)
+
+
+@pytest.mark.parametrize("metric_type", _METRIC_TYPES)
+@pytest.mark.parametrize("law", _LAWS)
+def test_warehouse_and_frame_percent_lift_agree(tmp_path, law, metric_type):
+    warehouse, frame = _both_routes(
+        tmp_path, law=law, metric_type=metric_type, rows=_rows(law, metric_type)
+    )
+    assert warehouse.estimate == frame.estimate
+    assert warehouse.mean_control == frame.mean_control
+    assert warehouse.relative_unavailable_reason == frame.relative_unavailable_reason
+    _assert_lift_agrees(warehouse, frame)
+
+
+def test_fixed_count_percent_lift_matches_hand_value(tmp_path):
+    # K = 3, m = 1, units a, b, c from the Task 2 hand example:
+    # D = (1.5, 1.5, 3), Δ̂ = 2, μ̂_C = 25/3, θ̂ = 2 / (25/3) = 0.24.
+    warehouse, frame = _both_routes(
+        tmp_path, law="fixed_count_unit", metric_type="mean", rows=_task2_fixed_rows()
+    )
+    for result in (warehouse, frame):
+        assert result.estimate.value == pytest.approx(2.0, rel=1e-15)
+        assert result.mean_control == pytest.approx(25 / 3, rel=1e-15)
+        assert result.lift.value == pytest.approx(0.24, rel=1e-15)
+
+
+def test_nonpositive_control_mean_leaves_lift_unset(tmp_path):
+    warehouse, frame = _both_routes(
+        tmp_path, law="independent", metric_type="mean", rows=_net_revenue_rows()
+    )
+    for result in (warehouse, frame):
+        assert result.lift is None
+        assert result.relative_unavailable_reason == "nonpositive_arm_mean"
+    assert warehouse.estimate == frame.estimate
+
+
+def test_zero_control_conversion_leaves_lift_unset(tmp_path):
+    warehouse, frame = _both_routes(
+        tmp_path, law="shared", metric_type="conversion", rows=_no_control_events_rows()
+    )
+    for result in (warehouse, frame):
+        assert result.lift is None
+        assert result.mean_control == 0.0
+        assert result.relative_unavailable_reason == "zero_denominator"
+
+
+def _load_with_margin(tmp_path: Any, route: str, margin: float) -> CodedError:
+    rows = _rows("independent", "mean")
+    if route == "frame":
+        from increment.semantics.models import AnalysisPlan, ExperimentMetric
+
+        plan = AnalysisPlan(primary=ExperimentMetric(metric="orders", margin=margin))
+        with pytest.raises(CodedError) as raised:
+            _frame_result("independent", "mean", rows, plan=plan)
+        return raised.value
+    ibis = pytest.importorskip("ibis")
+    con = ibis.duckdb.connect()
+    try:
+        _create_tables(con, rows)
+        with pytest.raises(CodedError) as raised:
+            _warehouse_result(
+                tmp_path,
+                con,
+                "independent",
+                "mean",
+                rows,
+                primary={"metric": "orders", "margin": margin},
+            )
+        return raised.value
+    finally:
+        con.disconnect()
+
+
+@pytest.mark.parametrize("route", ("frame", "warehouse"))
+def test_relative_margin_is_refused_on_both_routes(tmp_path, route):
+    err = _load_with_margin(tmp_path, route, margin=0.05)
+    assert (err.code, err.context["reason"]) == ("source.frame.switchback.plan", "relative_margin")
