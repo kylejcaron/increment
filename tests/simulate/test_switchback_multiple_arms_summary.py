@@ -211,6 +211,12 @@ def test_design_cell_refuses_an_unavailable_draw():
     assert set(cells[0]["refused"]) == {record["cell"] for record in records}
 
 
+def test_error_table_refuses_an_unavailable_draw(summary):
+    records = [{**record, "unavailable": {"B": 1, "C": 0}} for record in summary["records"]]
+    with pytest.raises(ValueError):
+        error_table(records, summary["design_cells"])
+
+
 def test_design_cell_needs_every_record():
     records = _raw_cell()[:-1]
     with pytest.raises(ValueError):

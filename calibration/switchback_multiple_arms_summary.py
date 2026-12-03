@@ -37,7 +37,9 @@ COUNT_ORDER = (
     "rejections of comparisons B and C, and of the familywise rule; n is the record's reps. "
     "For a null arm, a counted rejection is a type-I error; for a non-null arm it is a "
     "sign-aware power rejection in alternative records. null lists the arms whose effect is "
-    "zero. Each design cell's levels maps a level key to [pass, max_rule_ci99_lo]."
+    "zero. Each design cell's levels maps a level key to [pass, max_rule_ci99_lo]. Each design "
+    "cell's refused maps each record id with an unavailable draw to its unavailable counts; a "
+    "cell with any refused record passes at no level."
 )
 
 
@@ -151,6 +153,10 @@ def error_table(
     """Rows of the protocol's error table, one per level key, recomputed from counts."""
     grid = [r for r in records if _design(r["cell"])[1] in UNITS]
     anchor = [r for r in records if _design(r["cell"])[1] == ANCHOR_UNITS]
+    unavailable = [r["cell"] for r in grid + anchor if any(r["unavailable"].values())]
+    if unavailable:
+        names = ", ".join(unavailable[:3])
+        raise ValueError(f"error_table cannot publish maxima over unavailable draws: {names}")
     null_grid = [r for r in grid if _is_null(r)]
     alt_grid = [r for r in grid if not _is_null(r)]
     null_anchor = [r for r in anchor if _is_null(r)]
