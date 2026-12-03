@@ -20,6 +20,15 @@ instructions for the current API.
   bounds are finite. Both are numeric nulls with reasons, and both are
   `not_requested` without control inputs.
 
+## Per-window switchback percent lift
+
+- `BernoulliWindowOrder` switchbacks report percent lift for unadjusted means and conversions,
+  on both the dataframe and warehouse routes, in the same `lift`, `lift_lb` and `lift_ub`
+  fields as the other switchback designs. The bounds are the Fieller set over the kept units'
+  window moments. Window ratio and forecast-adjusted rows report
+  `estimation.contrast.percent_lift_unavailable` with `unsupported_construction`, and their
+  additive effect is unchanged.
+
 ## Interaction preparation and related corrections
 
 - Interaction tables name a mean metric's unit from `DashboardConfig.metric_units`.

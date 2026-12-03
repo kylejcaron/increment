@@ -8605,6 +8605,50 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 
 **Tracked issue:** `2v8r`
 
+**Condition:** Percent of control: per-window mean
+
+**Status:** supported
+
+**Reason:** the per-window law reports the percent of the control level where it is positive
+
+**Stage:** request
+
+**Condition:** Percent of control: per-window conversion
+
+**Status:** supported
+
+**Reason:** the per-window law reports the percent of the control rate when control has events
+
+**Stage:** request
+
+**Condition:** Percent of control: per-window ratio metric
+
+**Status:** refused
+
+**Classification:** UNFINISHED
+
+**Codes:** `estimation.contrast.percent_lift_unavailable`
+
+**Reason:** the percent is withheld for a ratio metric; the additive effect is unchanged
+
+**Stage:** request
+
+**Tracked issue:** `2v8r`
+
+**Condition:** Percent of control: per-window CUPED-adjusted mean
+
+**Status:** refused
+
+**Classification:** UNFINISHED
+
+**Codes:** `estimation.contrast.percent_lift_unavailable`
+
+**Reason:** the percent is withheld for a CUPED-adjusted metric; the additive effect is unchanged
+
+**Stage:** request
+
+**Tracked issue:** `2v8r`
+
 <span id="capability-ingresses-switchback-percent-lift-from_definitions"></span>
 
 #### Percent of the control level on a switchback contrast, by method — Definitions
@@ -8680,6 +8724,50 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 **Reason:** a margin stated as a percent of control is not accepted
 
 **Stage:** declaration
+
+**Tracked issue:** `2v8r`
+
+**Condition:** Percent of control: per-window mean
+
+**Status:** supported
+
+**Reason:** the per-window law reports the percent of the control level where it is positive
+
+**Stage:** request
+
+**Condition:** Percent of control: per-window conversion
+
+**Status:** supported
+
+**Reason:** the per-window law reports the percent of the control rate when control has events
+
+**Stage:** request
+
+**Condition:** Percent of control: per-window ratio metric
+
+**Status:** refused
+
+**Classification:** UNFINISHED
+
+**Codes:** `estimation.contrast.percent_lift_unavailable`
+
+**Reason:** the percent is withheld for a ratio metric; the additive effect is unchanged
+
+**Stage:** request
+
+**Tracked issue:** `2v8r`
+
+**Condition:** Percent of control: per-window CUPED-adjusted mean
+
+**Status:** refused
+
+**Classification:** UNFINISHED
+
+**Codes:** `estimation.contrast.percent_lift_unavailable`
+
+**Reason:** the percent is withheld for a CUPED-adjusted metric; the additive effect is unchanged
+
+**Stage:** request
 
 **Tracked issue:** `2v8r`
 

@@ -351,6 +351,14 @@ values.
   `{control: 1 - p, treatment: p}`. Ratio metrics are supported, but their interval coverage is
   not simulated; see the [per-window interval coverage](reference/switchback-inference.md#per-window-interval-coverage).
 
+- Per-window percent lift: a `BernoulliWindowOrder` switchback reports `lift`, `lift_lb` and
+  `lift_ub` for unadjusted means and conversions, on both the dataframe and warehouse routes,
+  with the same fields as the other switchback designs. Its bounds are the Fieller set over the
+  kept units' window moments. Window ratio and forecast-adjusted rows keep `lift` empty with
+  `estimation.contrast.percent_lift_unavailable`; their additive effect is unchanged. See the
+  [percent of the control level](reference/switchback-inference.md#percent-of-the-control-level)
+  reference.
+
 - Configured interaction reports can be prepared from shared original history
   with `prepare_interactions`; registered archive and launch tools remain
   separate. See the [combined repair notes](reference/release-history.md#interaction-preparation-and-related-corrections).

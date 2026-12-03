@@ -603,6 +603,50 @@ SWITCHBACK_PERCENT_LIFT: Mapping[str, SwitchbackInteraction] = {
             "declaration",
         ),
     ),
+    "window_mean": SwitchbackInteraction(
+        "Percent of control: per-window mean",
+        _percent_lift_supported(
+            "the per-window law reports the percent of the control level where it is positive"
+        ),
+        frame=_percent_lift_supported(
+            "the per-window law reports the percent of the control level where it is positive"
+        ),
+    ),
+    "window_conversion": SwitchbackInteraction(
+        "Percent of control: per-window conversion",
+        _percent_lift_supported(
+            "the per-window law reports the percent of the control rate when control has events"
+        ),
+        frame=_percent_lift_supported(
+            "the per-window law reports the percent of the control rate when control has events"
+        ),
+    ),
+    "window_ratio": SwitchbackInteraction(
+        "Percent of control: per-window ratio metric",
+        _percent_lift_unfinished(
+            _PERCENT_LIFT_UNAVAILABLE,
+            f"the percent is withheld for a ratio metric; {_PERCENT_LIFT_ADDITIVE}",
+            "request",
+        ),
+        frame=_percent_lift_unfinished(
+            _PERCENT_LIFT_UNAVAILABLE,
+            f"the percent is withheld for a ratio metric; {_PERCENT_LIFT_ADDITIVE}",
+            "request",
+        ),
+    ),
+    "window_cuped": SwitchbackInteraction(
+        "Percent of control: per-window CUPED-adjusted mean",
+        _percent_lift_unfinished(
+            _PERCENT_LIFT_UNAVAILABLE,
+            f"the percent is withheld for a CUPED-adjusted metric; {_PERCENT_LIFT_ADDITIVE}",
+            "request",
+        ),
+        frame=_percent_lift_unfinished(
+            _PERCENT_LIFT_UNAVAILABLE,
+            f"the percent is withheld for a CUPED-adjusted metric; {_PERCENT_LIFT_ADDITIVE}",
+            "request",
+        ),
+    ),
 }
 
 

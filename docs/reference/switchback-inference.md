@@ -210,6 +210,19 @@ Row 8 withholds bounds because a zero estimated spread from few replicates is no
 zero: the set would treat the control level as known. Row 11 keeps the set with no reason.
 The additive row is never changed by any of these conditions.
 
+On a per-window design (`BernoulliWindowOrder`), the replicates are the kept units, and the
+pair (Δ̂, μ̂_C) is the weighted difference and the weighted control mean, with weights
+w_u = (n_1u + n_0u) / Σ_v (n_1v + n_0v) over the kept units. With s²_au the sample variance
+of arm a's windows in unit u and n_au its window count:
+
+- var_a = Σ w_u² (s²_1u/n_1u + s²_0u/n_0u),
+- var_c = Σ w_u² s²_0u/n_0u, and cov = −var_c, because Δ̂ and μ̂_C both use the control arm.
+
+The degrees of freedom are the additive Welch–Satterthwaite value, and the Fieller set and
+reason table above apply unchanged. The ratio of weighted sums means the percent describes
+the kept windows as a whole, not an average of per-unit percents. Window ratio and
+forecast-adjusted rows take condition 1 and report `unsupported_construction`.
+
 The calibration protocol, `calibration/protocols/switchback_percent_lift.md`, is accepted: all
 256 judged cells pass, and the weakest has relative coverage 0.9458. The table,
 `calibration/protocols/switchback_percent_lift_table.md`, lists every cell. Cells at 80% order
@@ -217,6 +230,12 @@ probability are published but not judged. For continuous outcomes with a fixed a
 the nominal 95% percent interval covered the true value in 89–94% of runs. With conversions near
 5%, bounds appeared in under 1% to about 10% of runs with 4 replicates, and in about 1% to 42%
 with 6.
+
+The per-window percent-lift calibration, `calibration/protocols/switchback_windows_percent_lift.md`,
+covers the 45 grid records at 2,000 repetitions each. Its 34 judged cells have relative coverage
+between .9405 and .9585 against nominal .95, and the weakest is unit N = 2, T = 336, p = .5, ρ = 0.
+Every admitted repetition has a bounded set in every cell. The shared 48-window, p = .8 cell is
+reported with the additive interval, below.
 
 ### Market and geo units
 
@@ -704,8 +723,13 @@ Gaussian outcomes were simulated; skewed or heavy-tailed outcomes were not.
   least 40) has Welch coverage between .9405 and .9585 against nominal .95.
 - Shared schedule, 48 windows, p = .8 (9.6 minority windows) is the known weak spot.
   Welch coverage is .9269 at ρ = 0 and .9375 at ρ = .95, and the Welch size is .0741
-  at ρ = 0 against nominal .05. The normal quantile gives .911 and .923. This cell is
-  reported but not gated; treat its intervals as too narrow.
+  at ρ = 0 against nominal .05. The normal quantile gives .911 and .923. The window
+  percent-lift interval has the same relative coverage in this cell, .9269 and .9375, so
+  the under-coverage applies to both. This cell is reported but not gated; treat its
+  intervals as too narrow.
+- Percent-lift intervals were simulated on the same grid, in
+  `calibration/protocols/switchback_windows_percent_lift.md`. Coverage is in that report's
+  table, not repeated here.
 - Unit grain with 2 or 4 units, 48 windows, p = .8 (19.2 and 38.4 minority windows):
   Welch coverage .937 to .950. Reported, not gated.
 - The forecast-adjusted interval is available in fewer than 2,000 repetitions in nine

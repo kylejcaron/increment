@@ -251,7 +251,8 @@ interval and its decision do not change.
 A one-sided test still shows both percent bounds, at coverage 1 − 2α, because the percent interval is central. Paired and fixed-count additive intervals are also central at 1 − 2α under a one-sided test. Window, ratio and CUPED additive intervals stay open on one side.
 
 Percent lift is reported for unadjusted means and conversions, on both the dataframe and
-warehouse routes. Ratio metrics and CUPED-adjusted rows report no percent lift yet. On the
+warehouse routes, for paired, fixed-count and per-window designs. Ratio metrics and
+CUPED-adjusted rows report no percent lift yet, on any design. On the
 dataframe route a declared variance envelope gives a row with no percent lift; the warehouse
 route refuses a declared variance envelope when the design loads. A margin stated as a percent
 of control is refused when the design is declared. On a row without percent lift `lift` is
@@ -520,6 +521,14 @@ The readout warns with `readouts.switchback.few_minority_windows` when the small
 fewer than 40 windows. The [measured interval coverage](../reference/switchback-inference.md#per-window-interval-coverage)
 shows how the intervals hold up at each size.
 
+A per-window row reports `lift` as the percent of the control mean, or of the control rate
+for conversions, over the kept units. It is the ratio of the weighted effect to the weighted
+control level, so it describes the kept windows as a whole, not the average of per-store
+percents. Its bounds are the Fieller set for that ratio. When the control level is too
+imprecise to rule out zero, the set is unbounded and the bounds are empty; the point is kept.
+Window ratio and forecast-adjusted
+rows report no percent lift yet; their additive effect and interval are unchanged.
+
 ```python
 import random
 
@@ -659,8 +668,9 @@ takes the window assignment and reports the chance the planned schedule cannot b
 - **Carryover across windows is not in the data.** Nothing in the record shows it. When
   carryover lasts longer than the discarded steps, lengthen the windows or the washout.
 - **Coverage is calibrated for at least 40 minority windows.** Skewed outcomes were not
-  simulated. The shared 48-window, p = .8 cell (9.6 minority windows) covers .927 to .938
-  under Welch; it is reported but not gated.
+  simulated. The shared 48-window, p = .8 cell (9.6 minority windows) is a documented
+  under-coverage. Its additive interval covers .927 to .938 under Welch, and its window
+  percent-lift interval covers the same .927 and .938. It is reported but not gated.
 - **Planned kept units are an expectation.** Power uses the expected number of kept units,
   `K̄ = N·A / (1 − (1 − A)^N)`, where `A` is a unit's admission probability. This
   approximates the exact distribution of the kept count. The schedule refusal probability,

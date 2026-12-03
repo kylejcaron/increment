@@ -540,6 +540,22 @@ def test_relative_margin_is_refused_on_both_routes(tmp_path, route):
     assert (err.code, err.context["reason"]) == ("source.frame.switchback.plan", "relative_margin")
 
 
+def _window_cuped(tmp_path: Any, route: str):
+    """The CUPED-adjusted mean of one window series with its pre-assignment forecasts. One series
+    keeps three treated and three control windows, the least forecast adjustment accepts."""
+    from tests.test_switchback_warehouse_window import _ADJUSTED_PRIMARY, _warehouse_rows
+    from tests.test_switchback_window_frame import _frame_experiment
+
+    if route == "frame":
+        experiment, reader = _frame_experiment(
+            {"b": B6}, metrics=("orders_adj",), independence_unit="unit_cycle"
+        )
+        return _readout(experiment, reader)
+    return _warehouse_rows(
+        tmp_path, {"b": B6}, independence="unit_cycle", primary=_ADJUSTED_PRIMARY, forecasts=True
+    )["orders"]
+
+
 def _outcome(tmp_path: Any, key: str, route: str):
     """The outcome of one recorded percent-lift case on one route: a ContrastResult, or the
     CodedError the route raises."""
@@ -565,6 +581,25 @@ def _outcome(tmp_path: Any, key: str, route: str):
                 # build or the run is a mismatch with that record and is reported as request.
                 raise _RunRefusal(err) from err
             return (warehouse if route == "warehouse" else frame)["orders_adj"]
+        if key in ("window_mean", "window_conversion"):
+            metric_type = "mean" if key == "window_mean" else "conversion"
+            return _route_result(
+                tmp_path,
+                route,
+                law="window_unit_cycle",
+                metric_type=metric_type,
+                rows=_window_rows("unit_cycle", metric_type),
+            )
+        if key == "window_ratio":
+            return _route_result(
+                tmp_path,
+                route,
+                law="window_unit_cycle",
+                metric_type="ratio",
+                rows=_window_rows("unit_cycle", "mean"),
+            )
+        if key == "window_cuped":
+            return _window_cuped(tmp_path, route)
         if key == "contrast_references":
             return _route_result(
                 tmp_path,
@@ -601,9 +636,16 @@ _UNSUPPORTED_CONSTRUCTION = {
     "ratio": "ratio",
     "cuped": "forecast_adjusted",
     "contrast_references": "variance_envelope",
+    "window_ratio": "ratio",
+    "window_cuped": "forecast_adjusted",
 }
 
 
+# Window fixtures are thin by design; their thin-arm and interval warnings are asserted elsewhere.
+@pytest.mark.filterwarnings(
+    r"ignore:switchback.+ arm has \d+ windows:increment.errors.IncrementWarning"
+)
+@pytest.mark.filterwarnings("ignore:switchback.+estimate covers:increment.errors.IncrementWarning")
 @pytest.mark.parametrize("key", sorted(SWITCHBACK_PERCENT_LIFT))
 @pytest.mark.parametrize("route", ("frame", "warehouse"))
 def test_percent_lift_record_matches_measured_behaviour(tmp_path, key, route):
