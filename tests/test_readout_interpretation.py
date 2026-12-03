@@ -1754,3 +1754,13 @@ def test_point_only_percent_keeps_the_additive_coverage_alpha(alternative):
     row = _percent_contrast_row(_PERCENT_POINT_ONLY_ROWS, alternative=alternative)
     (readout,) = estimates_to_readout([row])
     assert readout["coverage_alpha"] == row.estimate.alpha
+
+
+def test_point_only_percent_brief_label_uses_the_additive_confidence():
+    from increment._interpretation import render_brief_qualification
+
+    row = _percent_contrast_row(_PERCENT_POINT_ONLY_ROWS)
+    assert row.lift.alpha is None
+    text = render_brief_qualification(row)
+    assert text is not None
+    assert f"{1 - row.estimate.alpha:.1%} confidence" in text

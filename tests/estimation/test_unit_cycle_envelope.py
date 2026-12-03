@@ -519,13 +519,22 @@ def test_probability_arithmetic_never_overflows_a_huge_null_product():
 
 def test_hand_calculated_envelope_wire_fixture():
     payload = _wire_fixture()
-    expected = ContrastResult.model_validate(payload)
+    legacy = ContrastResult.model_validate(payload)
+    assert legacy.relative_unavailable_reason == "not_recorded"
+    assert legacy.model_dump(mode="json") == payload
     actual = estimate_contrast(
         stats(probability_ct=0.5, mean_slope=1, reference_delta=2, ct_cycles=2, tc_cycles=2),
         procedure(envelope(p=0.5, variance=1), alpha=0.25),
     ).results[0]
-    assert actual == expected
-    assert actual.model_dump(mode="json") == payload
+    assert actual.model_dump(mode="json") == payload | {
+        "relative_unavailable_reason": "unsupported_construction",
+        "relative_error_code": "estimation.contrast.percent_lift_unavailable",
+        "relative_error_context": {
+            "metric": "value",
+            "reason": "unsupported_construction",
+            "construction": "variance_envelope",
+        },
+    }
 
 
 def test_one_sided_inference_does_not_compute_the_unbounded_endpoint():

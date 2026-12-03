@@ -1293,9 +1293,12 @@ def _control_state(stats: ContrastStats, replicates: int) -> _ControlState | Non
         or stats.c2_delta_control is None
     ):
         return None
-    level = math.fsum((stats.reference_control, stats.mean_control_residual))
+    try:
+        level = math.fsum((stats.reference_control, stats.mean_control_residual))
+    except OverflowError:
+        return None
     if not math.isfinite(level):
-        _raise("estimation.contrast.contrast_stats_reconstructed")
+        return None
     pairs = replicates * (replicates - 1)
     return _ControlState(
         level=level,

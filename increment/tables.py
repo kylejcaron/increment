@@ -1419,7 +1419,14 @@ def _retained_coverage_alpha(estimate: Any) -> float | None:
     if confidence_set is not None:
         return confidence_set.alpha
     lift = getattr(estimate, "lift", None)
-    if lift is not None and lift.alpha is not None:
+    if lift is not None:
+        if (
+            lift.alpha is None
+            and isinstance(estimate, ContrastResult)
+            and estimate.estimate is not None
+        ):
+            # A point-only percent lift has no level of its own; use the additive one.
+            return estimate.estimate.alpha
         return lift.alpha
     binomial = getattr(estimate, "binomial_set", None)
     if binomial is not None:

@@ -617,7 +617,8 @@ def _percent_row(stats, **changes):
 
 
 def test_percent_lift_is_the_fieller_set_on_the_replicate_t():
-    # a = 2, c = 11, var_a = var_c = 1/3, cov = 1/6, df = 2.
+    # a = 2, c = 11, var_a = var_c = 1/3, cov = 1/6, df = 2. With q = t.isf(.025, 2):
+    # bounds are roots of (c² − q²/3)θ² − 2(ac − q²/6)θ + (a² − q²/3) = 0 → (−0.0498461, 0.3792842)
     row = _percent_row(_sample((2, 3, 1), (10, 12, 11)))
     q2 = _t.isf(0.025, 2) ** 2
     A, B, C = 121 - q2 / 3, 22 - q2 / 6, 4 - q2 / 3
@@ -631,6 +632,7 @@ def test_percent_lift_is_the_fieller_set_on_the_replicate_t():
 
 
 def test_relative_p_value_at_zero_equals_the_additive_p_value():
+    # t = 2 / sqrt(1/3), df 2 → p = 2·t.sf(3.4641016, 2) = 0.0741799
     row = _percent_row(_sample((2, 3, 1), (10, 12, 11)))
     assert row.relative_confidence_set.p_value(0.0) == pytest.approx(
         contrast_p_value(row), rel=1e-12
@@ -639,6 +641,10 @@ def test_relative_p_value_at_zero_equals_the_additive_p_value():
 
 
 def test_weak_control_level_keeps_the_set_without_bounds():
+    # D = (2, 3, 1), C = (2, 0, 1): a = 2, c = 1, var_a = 2/6 = 1/3, var_c = 2/6 = 1/3,
+    # S_DC = 0·1 + 1·(−1) + (−1)·0 = −1 → cov = −1/6. q² = t.isf(.025, 2)² = 18.513.
+    # A = c² − q²/3 = −5.171 < 0; B = ac − q²·cov = 2 + 18.513/6 = 5.0855; C = a² − q²/3 = −2.171;
+    # B² − AC = 14.636 > 0 → disconnected: θ ≤ (B + √14.636)/A = −1.7233 or θ ≥ (B − √14.636)/A = −0.2436
     row = _percent_row(_sample((2, 3, 1), (2, 0, 1)))
     assert (row.lift.value, row.lift.lb, row.lift.ub) == (2.0, None, None)
     assert row.relative_unavailable_reason is None
@@ -650,12 +656,22 @@ def test_weak_control_level_keeps_the_set_without_bounds():
 
 
 def test_four_noisy_replicates_give_a_point_without_bounds():
-    # a = 2, c = 3, var_a = 2/12, var_c = 20/12, cov = 6/12.
+    # n = 4, D = (3, 1, 2, 2), C = (6, 0, 4, 2): a = 2, c = 3, var_a = 2/12, var_c = 20/12, cov = 6/12.
+    # c² = 9 ≤ t.isf(.025, 3)²·20/12 = 16.88 → disconnected: θ ≤ −0.6733 or θ ≥ 0.4358
     row = _percent_row(_sample((3, 1, 2, 2), (6, 0, 4, 2)))
     assert row.lift.value == 2 / 3
     assert row.lift.lb is None and row.lift.ub is None
     assert row.relative_unavailable_reason is None
     assert row.relative_confidence_set.geometry == "disconnected"
+
+
+def test_overflowing_control_level_is_unrecorded_and_keeps_the_additive_row():
+    row = _percent_row(
+        _sample((2, 3, 1), (10, 12, 11), reference_control=1.5e308, mean_control_residual=1.5e308)
+    )
+    assert (row.lift, row.mean_control) == (None, None)
+    assert row.relative_unavailable_reason == "control_level_unrecorded"
+    assert row.estimate.value == 2.0
 
 
 def test_negative_control_level_has_no_percent_point():
@@ -751,6 +767,17 @@ def test_unbuilt_constructions_keep_the_additive_row(build, construction):
     else:
         procedure = _procedure(reference=envelope(metric="orders"))
     row = estimate_contrast(stats, procedure).results[0]
+    if construction == "ratio":
+        expected = window_ratio([series_moments(*unit) for unit in RATIO_UNITS], alpha=0.05).point
+    elif construction == "forecast_adjusted":
+        expected = window_forecast_adjusted(
+            [arms for arms, _, _ in FORECAST_UNITS],
+            [ys for _, ys, _ in FORECAST_UNITS],
+            [fs for _, _, fs in FORECAST_UNITS],
+        ).point
+    else:
+        expected = 1.25
+    assert row.estimate is not None and row.estimate.value == pytest.approx(expected)
     assert row.relative_unavailable_reason == "unsupported_construction"
     assert row.relative_error_code == "estimation.contrast.percent_lift_unavailable"
     assert row.relative_error_context is not None
