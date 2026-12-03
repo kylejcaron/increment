@@ -1795,8 +1795,8 @@ def _experiment(**overrides: Any) -> Experiment:
     return Experiment(**kwargs)
 
 
-def test_per_arm_switchback_experiment_derives_the_allocation_it_omits():
-    design = {
+def _per_arm_switchback_design() -> dict[str, Any]:
+    return {
         "mechanism": "switchback",
         "assignment": {
             "periods_per_cycle": 6,
@@ -1812,6 +1812,10 @@ def test_per_arm_switchback_experiment_derives_the_allocation_it_omits():
         "schedule": "analytics.assignments",
         "observations": "analytics.absent_outcomes",
     }
+
+
+def test_per_arm_switchback_experiment_derives_the_allocation_it_omits():
+    design = _per_arm_switchback_design()
     omitted = _experiment(control_group="A", design=design)
     written = _experiment(
         control_group="A", design=design, allocation={"A": 1 / 3, "B": 1 / 3, "C": 1 / 3}
@@ -1819,6 +1823,38 @@ def test_per_arm_switchback_experiment_derives_the_allocation_it_omits():
     assert omitted.allocation == written.allocation
     assert omitted.model_dump(mode="json") == written.model_dump(mode="json")
     assert "allocation" in omitted.model_fields_set
+
+
+def test_derived_allocation_has_the_same_definitions_digest_as_written():
+    from pathlib import Path
+
+    from increment.builders import _definitions_digest
+    from increment.semantics.models import Exposure, Fact, FactSource
+
+    design = _per_arm_switchback_design()
+    omitted = _experiment(control_group="A", design=design)
+    written = _experiment(
+        control_group="A", design=design, allocation={"A": 1 / 3, "B": 1 / 3, "C": 1 / 3}
+    )
+    assert omitted.model_dump(mode="json", by_alias=True) == written.model_dump(
+        mode="json", by_alias=True
+    )
+    source = FactSource(
+        name="raw",
+        sql="SELECT * FROM raw_events",
+        timestamp_column="event_at",
+        entities=["unit_id"],
+        facts=[Fact(name="signup", column=None)],
+    )
+    exposures = [Exposure(name="x", fact="signup")]
+    digests = [
+        _definitions_digest(
+            Path("definitions"),
+            definitions=Definitions(fact_sources=[source], exposures=exposures, experiments=[exp]),
+        )
+        for exp in (omitted, written)
+    ]
+    assert digests[0] == digests[1]
 
 
 def test_day_boundary_defaults_utc_zero_offset():
