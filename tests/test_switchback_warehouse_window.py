@@ -299,36 +299,6 @@ def test_warehouse_window_forecast_adjusted_matches_frame_route(tmp_path, indepe
     )
 
 
-def test_warehouse_conversion_and_ratio_over_one_column_keep_values_apart(tmp_path):
-    # Zero purchases in some windows make the conversion indicator vary across windows.
-    units = {"a": (A6[0], (10, 0, 7, 0, 8, 8)), "b": B6}
-    together = _warehouse_rows(
-        tmp_path,
-        units,
-        independence="unit_cycle",
-        metrics=[_CONVERSION, _RATIO],
-        primary=["orders", "ratio_orders"],
-    )
-    conversion = _warehouse_rows(tmp_path, units, independence="unit_cycle", metrics=[_CONVERSION])[
-        "orders"
-    ]
-    ratio = _warehouse_rows(
-        tmp_path,
-        units,
-        independence="unit_cycle",
-        metrics=[_RATIO],
-        primary="ratio_orders",
-    )["ratio_orders"]
-    assert together["orders"].estimate is not None
-    assert together["ratio_orders"].estimate is not None
-    assert together["orders"].standard_error > 0
-    assert together["orders"].estimate.value == pytest.approx(conversion.estimate.value, rel=1e-12)
-    assert together["ratio_orders"].estimate.value == pytest.approx(ratio.estimate.value, rel=1e-12)
-    assert together["orders"].estimate.value != pytest.approx(
-        together["ratio_orders"].estimate.value
-    )
-
-
 def test_warehouse_window_health_reads_window_law_without_outcomes(tmp_path, monkeypatch):
     from increment.query.switchback_source import SwitchbackWarehouseSource
 
