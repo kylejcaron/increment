@@ -1757,6 +1757,29 @@ def without_value_row_scale(expected: Any, actual: Any) -> Any:
     return actual
 
 
+PERCENT_LIFT_FIELDS = (
+    "lift",
+    "mean_control",
+    "relative_confidence_set",
+    "relative_unavailable_reason",
+    "relative_error_code",
+    "relative_error_context",
+)
+
+
+def without_percent_lift_fields(expected: Mapping[str, Any], actual: Mapping[str, Any]) -> dict:
+    """``actual`` without the percent-lift fields a switchback row predates.
+
+    A switchback row whose captured ``expected`` holds none of ``PERCENT_LIFT_FIELDS`` predates
+    percent lift, so those fields are projected. Every other row is returned unchanged.
+    """
+    if actual.get("assignment") != "switchback" or any(
+        key in expected for key in PERCENT_LIFT_FIELDS
+    ):
+        return dict(actual)
+    return {key: value for key, value in actual.items() if key not in PERCENT_LIFT_FIELDS}
+
+
 def without_metric_outcome_columns(expected: Any, actual: Any) -> Any:
     """``actual`` consumer inputs without the ``metric_outcome_columns`` each source context
     gained after ``expected`` was captured.

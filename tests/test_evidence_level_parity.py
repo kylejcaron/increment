@@ -5319,6 +5319,7 @@ def _assert_old_readout_rows(actual, expected, *, nominal_alpha=None):
     from tests.evidence_fixtures.replay import _assert_projected_value
     from tests.parity_harness.expected_differences import (
         without_gained_arm_facts,
+        without_percent_lift_fields,
         without_post_capture_family_size,
         without_relative_late_log_reference,
         without_value_row_scale,
@@ -5349,6 +5350,7 @@ def _assert_old_readout_rows(actual, expected, *, nominal_alpha=None):
         left = without_relative_late_log_reference(
             right, without_post_capture_family_size(right, without_gained_arm_facts(right, left))
         )
+        left = without_percent_lift_fields(right, left)
         left, _compatibility_fields = _retained_capture_projection(right, left)
         extra = left.keys() - right.keys()
         if extra:

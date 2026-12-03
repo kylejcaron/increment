@@ -25,6 +25,7 @@ from tests.parity_harness.expected_differences import (
     with_declared_favorable_sides,
     with_expected_difference,
     without_gained_arm_facts,
+    without_percent_lift_fields,
     without_post_capture_family_size,
     without_unit_t_advisory,
     without_value_row_scale,
@@ -538,20 +539,7 @@ def _post_capture_row_projection(expected: Any, actual: Any) -> Any:
             # Recorded answers predate the control-level moments.
             for key in CONTROL_MOMENT_FIELDS:
                 projected.pop(key, None)
-        percent_lift_keys = (
-            "lift",
-            "mean_control",
-            "relative_confidence_set",
-            "relative_unavailable_reason",
-            "relative_error_code",
-            "relative_error_context",
-        )
-        if actual.get("assignment") == "switchback" and not any(
-            key in expected for key in percent_lift_keys
-        ):
-            # Recorded answers predate percent lift.
-            for key in percent_lift_keys:
-                projected.pop(key, None)
+        projected = without_percent_lift_fields(expected, projected)
         if "lift" in expected and "metric" in expected:
             projected, _ = _retained_capture_projection(expected, projected)
         return projected
