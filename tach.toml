@@ -1349,7 +1349,7 @@ depends_on = [
 path = "increment._frame_switchback_calendar"
 layer = "core"
 depends_on = [
-  "increment._switchback_refusals", "increment.errors", "increment.semantics",
+  "increment._frame_validation", "increment._switchback_refusals", "increment.errors", "increment.semantics",
 ]
 
 [[modules]]
