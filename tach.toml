@@ -257,6 +257,11 @@ layer = "core"
 depends_on = ["increment.errors"]
 
 [[modules]]
+path = "increment._switchback_draw"
+layer = "core"
+depends_on = ["increment.semantics", "increment._switchback_refusals", "increment.errors"]
+
+[[modules]]
 path = "increment._fact_resolution_refusals"
 layer = "core"
 depends_on = ["increment.errors"]

@@ -96,6 +96,7 @@ core = [
   "increment._trigger*",
   "increment._assignment*",
   "increment._switchback_refusals",
+  "increment._switchback_draw",
   "increment._switchback_metric_admission",
   "increment._holdout_roster",
   "increment._frame*",
