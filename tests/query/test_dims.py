@@ -382,3 +382,30 @@ def test_join_dims_compiles_to_snowflake(con):
     )
     sql = ibis.to_sql(out, dialect="snowflake")
     assert "LEFT" in sql.upper()  # the join strategy survives transpilation
+
+
+@pytest.mark.parametrize("shape", ["ranged", "changelog"])
+def test_all_aware_dim_join_compiles_on_dialect_without_utc_conversion(shape):
+    # Both the fact timestamp and the validity bounds carry UTC, so they compare as instants
+    # directly; a dialect with no naive-UTC conversion must still translate the join.
+    fact = ibis.table({"user_id": "string", "ts": "timestamp('UTC')"}, name="fact_aware")
+    if shape == "ranged":
+        dim = ibis.table(
+            {
+                "user_id": "string",
+                "plan": "string",
+                "valid_from": "timestamp('UTC')",
+                "valid_to": "timestamp('UTC')",
+            },
+            name="dim_aware_ranged",
+        )
+        model = _ranged_dim_model()
+    else:
+        dim = ibis.table(
+            {"user_id": "string", "plan": "string", "changed_at": "timestamp('UTC')"},
+            name="dim_aware_changelog",
+        )
+        model = _changelog_dim_model()
+    out = join_dims(fact, ts_column="ts", dims=[(model, dim)], execute=lambda _: 0)
+    sql = ibis.to_sql(out, dialect="trino")
+    assert "LEFT" in sql.upper()

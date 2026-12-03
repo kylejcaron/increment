@@ -5,8 +5,9 @@ dim LEFT-joins on the entity column; a validity-range dim LEFT-joins
 on entity plus ``ts >= valid_from AND ts < valid_to``; a changelog dim
 is windowed into ranges first, then joined the same way.
 
-Versioned bounds and the fact timestamp are compared as naive UTC instants, so an
-aware and a naive timestamp select the same version whatever the session time zone.
+Time-zone-aware and naive timestamps are compared as naive UTC instants whenever
+only one side is aware, so the version a fact selects does not depend on the session
+time zone.
 
 ``valid_to`` is normalized to a sentinel before the join - a
 NULL-tolerant predicate in the join itself defeats range-join
@@ -26,7 +27,7 @@ from typing import TYPE_CHECKING, cast
 import ibis
 
 from increment.errors import InvalidRequestError, raiser, refusals
-from increment.query.builders import _naive_utc
+from increment.query._timestamps import _naive_utc
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -34,6 +35,11 @@ if TYPE_CHECKING:
     import ibis.expr.types as ir
 
     from increment.semantics.models import DimSource
+
+
+def _is_aware(expr: ir.Value) -> bool:
+    return getattr(expr.type(), "timezone", None) is not None
+
 
 #: Far-future close for open validity ranges. Matches the convention the
 #: data-model guide asks warehouse tables to follow.
@@ -53,32 +59,36 @@ _REFUSALS = refusals(
 _raise = raiser(_REFUSALS)
 
 
-def _as_ranges(dim: DimSource, tbl: ir.Table) -> ir.Table:
+def _as_ranges(dim: DimSource, tbl: ir.Table, *, fact_aware: bool) -> ir.Table:
     """Project *tbl* to ``(entity, valid_from, valid_to, <property columns>)``.
 
     Normalizes all three physical shapes to one ranged, sentinel-closed
     form, renaming property columns so the join step never touches raw
-    column names.
+    column names. Aware bounds compare directly against an aware fact;
+    against a naive fact they are converted to naive UTC.
     """
     assert dim.validity is not None
     props = {p.name: tbl[p.column] for p in dim.properties}
     if dim.validity.changed_at is not None:
         changed = tbl[dim.validity.changed_at]
         window = ibis.window(group_by=tbl[dim.entity], order_by=changed)
-        return tbl.select(
-            tbl[dim.entity],
-            valid_from=_naive_utc(changed),
-            valid_to=_naive_utc(changed.lead().over(window)).coalesce(
-                ibis.literal(VALID_TO_SENTINEL)
-            ),
-            **props,
-        )
-    valid_from, valid_to = dim.validity.valid_from, dim.validity.valid_to
-    assert valid_from is not None and valid_to is not None  # enforced by DimValidity
+        valid_from, valid_to = changed, changed.lead().over(window)
+    else:
+        assert dim.validity.valid_from is not None and dim.validity.valid_to is not None
+        valid_from, valid_to = tbl[dim.validity.valid_from], tbl[dim.validity.valid_to]
+    bounds_aware = _is_aware(valid_from)
+    if not fact_aware:
+        valid_from, valid_to = _naive_utc(valid_from), _naive_utc(valid_to)
+    # The sentinel carries the bounds' zone when they stay aware, so the coalesce keeps one type.
+    sentinel = (
+        VALID_TO_SENTINEL.replace(tzinfo=dt.UTC)
+        if bounds_aware and fact_aware
+        else VALID_TO_SENTINEL
+    )
     return tbl.select(
         tbl[dim.entity],
-        valid_from=_naive_utc(tbl[valid_from]),
-        valid_to=_naive_utc(tbl[valid_to]).coalesce(ibis.literal(VALID_TO_SENTINEL)),
+        valid_from=valid_from,
+        valid_to=valid_to.coalesce(ibis.literal(sentinel)),
         **props,
     )
 
@@ -160,9 +170,10 @@ def join_dims(
             )
             joined = out.left_join(proj, out[dim.entity] == proj[dim.entity])
         else:
-            proj = _as_ranges(dim, tbl)
+            proj = _as_ranges(dim, tbl, fact_aware=_is_aware(out[ts_column]))
             _reject_overlapping_ranges(dim, proj, execute)
-            fact_ts = _naive_utc(out[ts_column])
+            # Aware bounds stay aware only against an aware fact; any other pairing is naive UTC.
+            fact_ts = out[ts_column] if _is_aware(proj.valid_from) else _naive_utc(out[ts_column])
             joined = out.left_join(
                 proj,
                 [
