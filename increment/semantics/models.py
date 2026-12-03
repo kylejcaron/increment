@@ -51,7 +51,7 @@ from increment.errors import (
     refusals,
     refuse,
 )
-from increment.semantics.assignment import SwitchbackAssignment
+from increment.semantics.assignment import SwitchbackAssignment, switchback_calendar_bounds
 from increment.semantics.design import (
     ALLOCATION_SCHEME_INCOMPATIBLE,
     AllocationScheme,
@@ -1967,12 +1967,13 @@ class SwitchbackColumns(_Base):
     period: str | None = "period"
     step: str | None = "step"
     group: str = "group"
+    timestamp: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def _distinct_roles(self) -> "SwitchbackColumns":
         values = tuple(
             role
-            for role in (self.unit, self.cycle, self.period, self.step, self.group)
+            for role in (self.unit, self.cycle, self.period, self.step, self.group, self.timestamp)
             if role is not None
         )
         if len(set(values)) != len(values):
@@ -2052,22 +2053,20 @@ class SwitchbackDeclaration(_Base):
 
     @model_validator(mode="after")
     def _refuse_switchback_step_roles(self) -> "SwitchbackDeclaration":
-        from increment._switchback_refusals import SWITCHBACK_PLAN, refuse_switchback_step_roles
+        from increment._switchback_refusals import refuse_switchback_step_roles
 
-        if self.assignment.calendar is not None:
-            refuse(
-                SWITCHBACK_PLAN,
-                message="warehouse switchbacks do not place events on a calendar",
-                reason="calendar_from_definitions",
-            )
         if self.columns is None:
             return self
 
+        calendar = self.assignment.calendar is not None
+        # A calendar sets each event's step, so a step role counts only when written.
+        explicit_step = "step" in self.columns.model_fields_set
+        step = self.columns.step if explicit_step or not calendar else None
         refuse_switchback_step_roles(
             period=self.columns.period,
-            step=self.columns.step,
-            timestamp=None,
-            calendar=self.assignment.calendar is not None,
+            step=step,
+            timestamp=self.columns.timestamp,
+            calendar=calendar,
             frame=False,
             scheme=self.assignment.sequence.scheme,
             washout_steps=self.assignment.window.washout_steps,
@@ -3732,8 +3731,18 @@ class Definitions(_Base):
             for name in experiment.metric_names
             if name in index.metric_by_name
         )
+        calendar = declaration.assignment.calendar is not None
+        if calendar:
+            switchback_calendar_bounds(declaration.assignment, declaration.cycles)
+        occurrence_facts = frozenset(
+            name for name, column in index.fact_to_column.items() if column is None
+        )
         validate_switchback_metric_admission(
-            metrics, experiment.plan, warehouse_forecasts=declaration.forecasts is not None
+            metrics,
+            experiment.plan,
+            warehouse_forecasts=declaration.forecasts is not None,
+            occurrence_facts=occurrence_facts,
+            calendar=calendar,
         )
         declared_metrics = {metric.name for metric in metrics}
         undeclared_complete = tuple(

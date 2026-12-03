@@ -26,8 +26,10 @@ from increment._switchback_refusals import (
     SWITCHBACK_METRIC,
     SWITCHBACK_MISSINGNESS,
     SWITCHBACK_NUMERIC,
+    SWITCHBACK_PLAN,
     SWITCHBACK_SCHEDULE,
     SWITCHBACK_UNITS,
+    refuse_switchback_calendar,
 )
 from increment.errors import CodedError, refuse
 from increment.estimation.contrast import UnavailableContrastStats
@@ -297,6 +299,41 @@ class SwitchbackWarehouseSource:
             "group" if columns is None else columns.group,
         )
 
+    def _calendar_declared(self) -> bool:
+        return self._declaration.assignment.calendar is not None
+
+    def _timestamp_column(self) -> str:
+        columns = self._declaration.columns
+        return "timestamp" if columns is None or columns.timestamp is None else columns.timestamp
+
+    def _event_keys(self, unit: str, cycle: str, period: str, step: str) -> tuple[str, ...]:
+        """Observation key columns; a calendar keys each event by its timestamp instead."""
+        if self._calendar_declared():
+            return (unit, self._timestamp_column())
+        return (unit, cycle, period, step)
+
+    def _value_facts(self, metrics: tuple[Metric, ...]) -> tuple[str, ...]:
+        """Fact names read from value columns; calendar occurrence facts read none."""
+        names = dict.fromkeys(
+            fact
+            for metric in metrics
+            for fact in (
+                (metric.numerator.fact, metric.denominator.fact)
+                if metric.type == "ratio"
+                else (metric.fact,)
+            )
+        )
+        if not self._calendar_declared():
+            return tuple(names)
+        return tuple(name for name in names if self._fact(name).column is not None)
+
+    def _require_timestamp_type(self, observations: Any) -> None:
+        """Refuse a calendar whose event-time column is not a timestamp."""
+        column = self._timestamp_column()
+        dtype = observations[column].type()
+        if not dtype.is_timestamp():
+            refuse_switchback_calendar("not_a_timestamp", column=column, dtype=str(dtype))
+
     @staticmethod
     def _require_relation_columns(relation: Any, required: tuple[str, ...], field: str) -> None:
         missing = tuple(name for name in required if name not in relation.columns)
@@ -311,17 +348,11 @@ class SwitchbackWarehouseSource:
 
     def validate_fact_types(self, metrics: tuple[Metric, ...], observations: Any) -> None:
         """Refuse unsupported floating facts before schedule queries."""
-        for metric in metrics:
-            facts = (
-                (metric.numerator.fact, metric.denominator.fact)
-                if metric.type == "ratio"
-                else (metric.fact,)
-            )
-            for fact_name in facts:
-                column = self._fact_column(fact_name)
-                fact_type = observations[column].type()
-                if fact_type.is_floating():
-                    refuse(SWITCHBACK_FLOAT_FACT, fact=column, dtype=str(fact_type))
+        for fact_name in self._value_facts(metrics):
+            column = self._fact_column(fact_name)
+            fact_type = observations[column].type()
+            if fact_type.is_floating():
+                refuse(SWITCHBACK_FLOAT_FACT, fact=column, dtype=str(fact_type))
 
     def contrast_stats_for_relations(
         self,
@@ -1244,33 +1275,23 @@ class SwitchbackWarehouseSource:
                 "switchback:schedule": relations.schedule.select(unit, cycle, period, group),
             }
         elif metrics:
-            fact_columns = tuple(
-                dict.fromkeys(
-                    self._fact_column(fact)
-                    for metric in metrics
-                    for fact in (
-                        (metric.numerator.fact, metric.denominator.fact)
-                        if metric.type == "ratio"
-                        else (metric.fact,)
-                    )
-                )
-            )
+            value_facts = self._value_facts(metrics)
+            fact_columns = tuple(dict.fromkeys(self._fact_column(fact) for fact in value_facts))
             observations = relations.observations
             assert observations is not None
             self._require_relation_columns(relations.roster, (unit,), "roster")
             self._require_relation_columns(
                 relations.schedule, (unit, cycle, period, group), "schedule"
             )
-            self._require_relation_columns(
-                observations, (unit, cycle, period, step, *fact_columns), "observations"
-            )
+            keys = self._event_keys(unit, cycle, period, step)
+            self._require_relation_columns(observations, (*keys, *fact_columns), "observations")
+            if self._calendar_declared():
+                self._require_timestamp_type(observations)
             self.validate_fact_types(metrics, observations)
             projected = {
                 "switchback:roster": relations.roster.select(unit),
                 "switchback:schedule": relations.schedule.select(unit, cycle, period, group),
-                "switchback:observations": observations.select(
-                    unit, cycle, period, step, *fact_columns
-                ),
+                "switchback:observations": observations.select(*keys, *fact_columns),
             }
             forecast_map = self._forecast_columns(metrics)
             if forecast_map:
@@ -1289,6 +1310,12 @@ class SwitchbackWarehouseSource:
                 "switchback:schedule": relations.schedule,
                 "switchback:observations": observations,
             }
+        if self._calendar_declared():
+            refuse(
+                SWITCHBACK_PLAN,
+                message="warehouse switchbacks do not place events on a calendar",
+                reason="calendar_from_definitions",
+            )
         try:
             pinned = self._session.pin_sources((), extra_relations=projected)
         except CodedError as error:

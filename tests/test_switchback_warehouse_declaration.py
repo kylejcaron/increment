@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import warnings
 from collections.abc import Sequence
-from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -14,7 +13,6 @@ from increment.errors import CodedError, IncrementWarning
 from increment.semantics.assignment import (
     IndependentBernoulliOrder,
     SwitchbackAssignment,
-    SwitchbackCalendar,
     SwitchbackWindow,
 )
 from increment.semantics.models import RelationLocator, SwitchbackColumns, SwitchbackDeclaration
@@ -4663,24 +4661,194 @@ def test_existing_switchback_declaration_dump_is_unchanged():
     assert declaration.model_dump(mode="json") == _BASE_DELIVERY_FEE_DUMP
 
 
-@pytest.mark.parametrize("step", [None, "step"])
-def test_warehouse_switchback_refuses_a_calendar_until_events_are_placed(step):
+_CALENDAR = {"start": "2026-03-02T00:00:00Z", "step": "P1D"}
+_CALENDAR_COLUMNS = {"unit": "store_id", "group": "arm", "timestamp": "ordered_at"}
+_CALENDAR_RELATIONS = {"roster": "main.stores", "schedule": "main.log"}
+_OCCURRENCE_COUNT = [
+    {
+        "type": "mean",
+        "name": "orders",
+        "entity": "store_id",
+        "fact": "exposure",
+        "aggregation": "count",
+    }
+]
+
+
+def _calendar_switchback(*, calendar=_CALENDAR, columns=None, **changes):
+    return _switchback(
+        assignment={
+            "sequence": {"scheme": "independent_bernoulli_order"},
+            "window": {"washout_steps": 0, "observation_steps": 1},
+            "calendar": calendar,
+        },
+        columns=_CALENDAR_COLUMNS if columns is None else columns,
+        **changes,
+    )
+
+
+def _create_calendar_schedule(con) -> None:
+    con.raw_sql("CREATE TABLE main.stores (store_id VARCHAR)")
+    con.raw_sql("INSERT INTO main.stores VALUES ('a')")
+    con.raw_sql(
+        "CREATE TABLE main.log (store_id VARCHAR, cycle INTEGER, period INTEGER, arm VARCHAR)"
+    )
+    con.raw_sql("INSERT INTO main.log VALUES ('a', 1, 1, 'control'), ('a', 2, 1, 'treatment')")
+
+
+def test_timestamp_role_is_omitted_from_json_when_unset():
+    declaration = SwitchbackDeclaration.model_validate(
+        _switchback(columns={"unit": "store_id", "cycle": "window", "group": "arm"})
+    )
+    assert "timestamp" not in declaration.model_dump(mode="json")["columns"]
+
+
+@pytest.mark.parametrize(
+    ("design", "reason"),
+    [
+        (_switchback(columns=_CALENDAR_COLUMNS), "timestamp_without_calendar"),
+        (
+            _calendar_switchback(columns={**_CALENDAR_COLUMNS, "step": "step"}),
+            "step_with_calendar",
+        ),
+    ],
+    ids=("timestamp-without-calendar", "explicit-step-with-calendar"),
+)
+def test_calendar_roles_refuse_on_load(design, reason):
     with pytest.raises(CodedError) as raised:
-        SwitchbackDeclaration(
-            assignment=SwitchbackAssignment(
-                sequence=IndependentBernoulliOrder(),
-                window=SwitchbackWindow(washout_steps=0, observation_steps=1),
-                calendar=SwitchbackCalendar(
-                    start=datetime(2026, 3, 2, tzinfo=UTC), step=timedelta(hours=1)
-                ),
-            ),
-            cycles=2,
-            roster="warehouse.analytics.roster",
-            schedule="warehouse.analytics.assignments",
-            observations="warehouse.analytics.observations",
-            columns=SwitchbackColumns(
-                unit="store_id", cycle="cycle", period="period", step=step, group="arm"
-            ),
+        SwitchbackDeclaration.model_validate(design)
+    assert (raised.value.code, raised.value.context["reason"]) == (
+        "source.frame.switchback.columns",
+        reason,
+    )
+
+
+def test_calendar_declaration_accepts_an_omitted_or_null_step_role():
+    SwitchbackDeclaration.model_validate(_calendar_switchback())
+    SwitchbackDeclaration.model_validate(
+        _calendar_switchback(columns={**_CALENDAR_COLUMNS, "step": None})
+    )
+
+
+def test_calendar_horizon_past_the_last_instant_refuses_on_load(tmp_path):
+    design = _calendar_switchback(
+        cycles=100, calendar={"start": "9999-12-01T00:00:00Z", "step": "P1D"}
+    )
+    error = _load_error(tmp_path, _definitions(switchback=design))
+    assert error.code == "source.frame.switchback.observation_design"
+    assert error.context["field"] == "cycles"
+
+
+@pytest.mark.parametrize("calendar", [True, False])
+def test_occurrence_count_is_admitted_only_with_a_calendar(tmp_path, calendar):
+    ibis = pytest.importorskip("ibis")
+    con = ibis.duckdb.connect()
+    try:
+        if not calendar:
+            with pytest.raises(CodedError) as raised:
+                _bind(
+                    tmp_path,
+                    con,
+                    _switchback(columns={"unit": "store_id", "group": "arm"}),
+                    metrics=_OCCURRENCE_COUNT,
+                )
+            assert raised.value.code == "source.frame.switchback.metric"
+            assert raised.value.context["reason"] == "unsupported_measure"
+            return
+        _, reader = _bind(tmp_path, con, _calendar_switchback(), metrics=_OCCURRENCE_COUNT)
+        reader.close()
+    finally:
+        con.disconnect()
+
+
+@pytest.mark.parametrize(
+    ("timestamp_type", "timestamp_value"),
+    [("DATE", "2026-03-02"), ("VARCHAR", "2026-03-02T08:00:00Z")],
+    ids=("date", "text"),
+)
+def test_non_timestamp_event_column_refuses_before_capture(
+    tmp_path, timestamp_type, timestamp_value
+):
+    ibis = pytest.importorskip("ibis")
+    con = ibis.duckdb.connect()
+    _create_calendar_schedule(con)
+    con.raw_sql(
+        f"CREATE TABLE main.orders (store_id VARCHAR, ordered_at {timestamp_type}, purchase BIGINT)"
+    )
+    con.raw_sql(f"INSERT INTO main.orders VALUES ('a', '{timestamp_value}', 1)")
+    experiment, reader = _bind(
+        tmp_path,
+        con,
+        _calendar_switchback(observations="main.orders", **_CALENDAR_RELATIONS),
+    )
+    try:
+        from increment import run
+
+        with pytest.raises(CodedError) as raised:
+            run(experiment, reader)
+        assert (raised.value.code, raised.value.context["reason"]) == (
+            "source.frame.switchback.calendar",
+            "not_a_timestamp",
         )
-    assert raised.value.code == "source.frame.switchback.plan"
-    assert raised.value.context["reason"] == "calendar_from_definitions"
+        assert (
+            con.raw_sql("SELECT table_name FROM duckdb_tables() WHERE temporary").fetchall() == []
+        )
+    finally:
+        reader.close()
+        con.disconnect()
+
+
+def test_missing_event_time_column_refuses_before_capture(tmp_path):
+    ibis = pytest.importorskip("ibis")
+    con = ibis.duckdb.connect()
+    _create_calendar_schedule(con)
+    con.raw_sql("CREATE TABLE main.orders (store_id VARCHAR, purchase BIGINT)")
+    experiment, reader = _bind(
+        tmp_path,
+        con,
+        _calendar_switchback(observations="main.orders", **_CALENDAR_RELATIONS),
+    )
+    try:
+        from increment import run
+
+        with pytest.raises(CodedError) as raised:
+            run(experiment, reader)
+        assert (
+            raised.value.code,
+            raised.value.context["reason"],
+            raised.value.context["field"],
+            raised.value.context["missing"],
+        ) == (
+            "source.frame.switchback.columns",
+            "missing_columns",
+            "observations",
+            ("ordered_at",),
+        )
+    finally:
+        reader.close()
+        con.disconnect()
+
+
+def test_warehouse_switchback_refuses_a_calendar_until_events_are_placed(tmp_path):
+    ibis = pytest.importorskip("ibis")
+    con = ibis.duckdb.connect()
+    _create_calendar_schedule(con)
+    con.raw_sql(
+        "CREATE TABLE main.orders (store_id VARCHAR, ordered_at TIMESTAMPTZ, purchase BIGINT)"
+    )
+    con.raw_sql("INSERT INTO main.orders VALUES ('a', '2026-03-02T08:00:00Z', 1)")
+    experiment, reader = _bind(
+        tmp_path,
+        con,
+        _calendar_switchback(observations="main.orders", **_CALENDAR_RELATIONS),
+    )
+    try:
+        from increment import run
+
+        with pytest.raises(CodedError) as raised:
+            run(experiment, reader)
+        assert raised.value.code == "source.frame.switchback.plan"
+        assert raised.value.context["reason"] == "calendar_from_definitions"
+    finally:
+        reader.close()
+        con.disconnect()

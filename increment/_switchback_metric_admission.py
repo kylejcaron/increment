@@ -171,6 +171,8 @@ def validate_switchback_metric_admission(
     schedule: Any = None,
     pre_assignment_forecasts: Any = None,
     warehouse_forecasts: bool | None = None,
+    occurrence_facts: frozenset[str] = frozenset(),
+    calendar: bool = False,
 ) -> dict[str, str]:
     """Reject unsupported metric, plan, and forecast declarations for switchbacks.
 
@@ -220,7 +222,12 @@ def validate_switchback_metric_admission(
                     reason="unsupported_measure",
                 )
             aggregation = getattr(measure, "aggregation", None)
-            if aggregation is not None and aggregation != "sum":
+            occurrence_count = (
+                calendar
+                and aggregation == "count"
+                and getattr(measure, "fact", None) in occurrence_facts
+            )
+            if aggregation is not None and aggregation != "sum" and not occurrence_count:
                 refuse_switchback_metric(
                     message=f"switchback metric {metric.name!r} declares aggregation={aggregation!r}, which switchback aggregation does not reproduce",
                     metric=metric.name,

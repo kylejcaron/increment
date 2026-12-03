@@ -205,10 +205,19 @@ def _bind_definitions(
         )
 
         sequence = experiment.design.assignment.sequence
+        calendar = experiment.design.assignment.calendar is not None
+        occurrence_facts = frozenset(
+            fact.name
+            for source in defs.fact_sources
+            for fact in source.facts
+            if fact.column is None
+        )
         forecast_columns = validate_switchback_metric_admission(
             metrics,
             experiment.plan,
             warehouse_forecasts=experiment.design.forecasts is not None,
+            occurrence_facts=occurrence_facts,
+            calendar=calendar,
         )
         references = default_unit_cycle_references(
             [metric for metric in metrics if metric.name not in forecast_columns], sequence
