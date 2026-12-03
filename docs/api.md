@@ -320,7 +320,7 @@ values.
   switchback rows, a pre-1.0 column change. Rows without a percent point (ratio, forecast-adjusted,
   nonpositive control or zero denominator) keep `lift` empty and show the additive effect.
   Readout rows carry `coverage_alpha`, the noncoverage budget of the displayed interval (2α for a
-  one-sided bounded percent set). The dashboard card shows percent lift, or the additive effect
+  one-sided bounded percent set). When a switchback row has a percent point but no percent bounds, `coverage_alpha` is the budget of the additive interval (`abs_lb`, `abs_ub`), not a percent interval. The dashboard card shows percent lift, or the additive effect
   when there is no percent point. Ratio and CUPED-adjusted rows, and dataframe rows with a declared
   variance envelope, carry `estimation.contrast.percent_lift_unavailable`. A warehouse declared
   variance envelope and a relative margin are refused. Saved results read as `not_recorded` until

@@ -1173,7 +1173,7 @@ rows:
 | `coverage_alpha` | The displayed interval's stored noncoverage budget, such as `0.05` for 95% coverage. It survives when `level` rounds to `1.0`; null means the budget is unavailable. It is not a family allocation or a reconstructed complement. |
 | `stat_sig`, `null_lift`, `null_abs` | The verdict and the nulls it was tested against. |
 | `value_scale`, `estimand`, `inference`, `role`, `discovery` | Row identity and status. `ContrastResult` rows set `value_scale="relative"` and `group_id=treatment_group`. |
-| `decision_scale`, `decision_available` | `LiftEstimate`, `BreakoutEstimate`, and `DailyLiftEstimate` only: the scale the verdict is made on (`"absolute"` for a declared absolute margin, an additive-zero decision, or a native absolute row; `"relative"` otherwise), and whether a `False` verdict is a genuine non-rejection rather than the absence of a test. |
+| `decision_scale`, `decision_available` | `LiftEstimate`, `BreakoutEstimate`, and `DailyLiftEstimate` set the scale the verdict is made on (`"absolute"` for a declared absolute margin, an additive-zero decision, or a native absolute row; `"relative"` otherwise). `ContrastResult` rows always use `"absolute"`, because the verdict is on the additive effect. `decision_available` is whether a `False` verdict is a genuine non-rejection rather than the absence of a test. |
 | `sequential_*` | Added when the row is sequential. |
 
 ```python
