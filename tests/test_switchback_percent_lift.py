@@ -497,11 +497,11 @@ def test_window_percent_lift_matches_across_routes(tmp_path, independence, metri
     assert warehouse.relative_confidence_set.geometry == frame.relative_confidence_set.geometry
     assert_lift_agrees(warehouse, frame)
     if (independence, metric_type) == ("unit_cycle", "mean"):
-        # Task 11 hand values from A6 and B6: mu_C = 13/2, theta = 5/13.
+        # Hand values: mu_C = 13/2, theta = 5/13.
         assert warehouse.mean_control == pytest.approx(13 / 2, rel=1e-15)
         assert warehouse.lift.value == pytest.approx(5 / 13, rel=1e-15)
     if (independence, metric_type) == ("shared_block", "mean"):
-        # Roster mean of A6 and S6: control windows (7, 6.5, 7, 6.5), so mu_C = 27/4.
+        # Roster mean of the shared-block control windows (7, 6.5, 7, 6.5), so mu_C = 27/4.
         # Treated roster means (7.5, 10.5) give delta = 9/4 and theta = 1/3.
         assert warehouse.mean_control == pytest.approx(27 / 4, rel=1e-15)
         assert warehouse.lift.value == pytest.approx(1 / 3, rel=1e-15)

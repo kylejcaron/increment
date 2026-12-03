@@ -14,12 +14,12 @@ from tests.estimation.test_contrast import (
 
 
 def bounded_row(alternative: str = "two-sided") -> ContrastResult:
-    """Percent lift 2/11 with bounded Fieller set (Task 4's bounded example)."""
+    """Percent lift 2/11 with a bounded Fieller set."""
     return _percent_row(_sample((2, 3, 1), (10, 12, 11)), alternative=alternative)
 
 
 def point_only_row(alternative: str = "two-sided") -> ContrastResult:
-    """Percent point 2 with an unbounded kept set (Task 4's weak example)."""
+    """Percent point 2 with an unbounded kept set."""
     return _percent_row(_sample((2, 3, 1), (2, 0, 1)), alternative=alternative)
 
 

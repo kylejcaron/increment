@@ -784,7 +784,7 @@ def test_relative_unrepresentable_needs_a_positive_control_level(mean_control):
 
 
 def test_unbounded_set_is_kept_without_a_reason():
-    # a = 2, c = 1, var_a = var_c = 1/3, cov = -1/6, df = 2 (Task 4's weak example).
+    # a = 2, c = 1, var_a = var_c = 1/3, cov = -1/6, df = 2.
     # c² − q²·var_c = 1 − 18.513/3 < 0, so the central set is disconnected: θ ≤ −1.7233 or θ ≥ −0.2436.
     reference = JointContrastReference(
         a=2.0, c=1.0, var_a=1 / 3, var_c=1 / 3, cov_ac=-1 / 6, kind="t", df=2.0

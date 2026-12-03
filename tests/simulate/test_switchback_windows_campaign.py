@@ -68,7 +68,7 @@ def test_float_estimators_match_exact_estimators_on_fixed_inputs(shared, p):
 
 
 def _exact_on_kept(arms, y, f):
-    """Exact estimators on the series Task 4 keeps (at least two windows per arm)."""
+    """Exact estimators on the kept series (at least two windows per arm)."""
     treated = arms.sum(axis=1)
     keep = (treated >= 2) & (arms.shape[1] - treated >= 2)
     arms, y, f = arms[keep], y[keep], f[keep]
@@ -87,7 +87,7 @@ def _exact_on_kept(arms, y, f):
 
 
 def _kept_series(arms, y):
-    """Exact moments of the series Task 4 keeps (at least two windows per arm)."""
+    """Exact moments of the kept series (at least two windows per arm)."""
     treated = arms.sum(axis=1)
     keep = (treated >= 2) & (arms.shape[1] - treated >= 2)
     return tuple(

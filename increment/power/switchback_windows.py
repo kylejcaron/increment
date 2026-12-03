@@ -31,6 +31,7 @@ from increment.power._switchback_guards import (
     _invalid,
     _require_null_reasons,
     _search_sign,
+    relative_mde,
 )
 from increment.power._validation import _as_count
 from increment.power.core import _pilot_variance_bound
@@ -496,22 +497,6 @@ def _grain_minimum(baseline: SwitchbackWindowBaseline) -> int:
 _MDE_NOT_REQUESTED: tuple[None, WindowUnavailableReason] = (None, "not_requested")
 
 
-def _relative_mde(
-    baseline: SwitchbackWindowBaseline,
-    delta: float | None,
-    reason: WindowUnavailableReason | None,
-) -> tuple[float | None, WindowUnavailableReason | None]:
-    """The effect in percent of the control level; null with `reason` when delta is null."""
-    if baseline.mean_control is None:
-        return None, "not_requested"
-    if delta is None:
-        return None, reason
-    value = delta / baseline.mean_control
-    if not math.isfinite(value):
-        return None, "unrepresentable"
-    return value, None
-
-
 def _relative_bounds(
     n: int | None,
     admission: float | None,
@@ -718,7 +703,7 @@ def switchback_window_minimum_detectable_effect(
             df=closed.df,
             standard_error=closed.standard_error,
             power=None,
-            mde=_relative_mde(baseline, None, closed.reason),
+            mde=relative_mde(baseline.mean_control, None, closed.reason),
         )
     if closed.admission <= target_power:
         return _window_result(
@@ -731,7 +716,7 @@ def switchback_window_minimum_detectable_effect(
             df=closed.df,
             standard_error=closed.standard_error,
             power=None,
-            mde=_relative_mde(baseline, None, "unattained"),
+            mde=relative_mde(baseline.mean_control, None, "unattained"),
         )
     assert closed.df is not None and closed.standard_error is not None
     two_sided = procedure.alternative == "two-sided"
@@ -742,7 +727,7 @@ def switchback_window_minimum_detectable_effect(
         effect += _search_sign(procedure) * closed.standard_error * offset
     effect = _check_delta(effect)
     return _window_power(
-        count, effect, baseline, procedure, mde=_relative_mde(baseline, effect, None)
+        count, effect, baseline, procedure, mde=relative_mde(baseline.mean_control, effect, None)
     )
 
 

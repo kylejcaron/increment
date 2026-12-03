@@ -199,11 +199,10 @@ def _center(
 
 
 def _arm_terms(
-    series: Sequence[SeriesMoments], weights: Sequence[Fraction], *, ratio: bool
+    weights: Sequence[Fraction], spreads: Sequence[tuple[int, Fraction, int, Fraction]]
 ) -> list[tuple[Fraction, Fraction, int]]:
     """(weight, variance of the arm's mean, dof) for each arm of each series."""
     terms: list[tuple[Fraction, Fraction, int]] = []
-    spreads = window_arm_spread(series, ratio=ratio)
     for w, (n1, s1, n0, s0) in zip(weights, spreads, strict=True):
         terms.append((w, s1 / n1, n1 - 1))
         terms.append((w, s0 / n0, n0 - 1))
@@ -254,7 +253,7 @@ def window_difference(series: Sequence[SeriesMoments]) -> SwitchbackMetricFit:
     point = point_value(center)
     if point is None:
         return SwitchbackMetricFit(reason="numeric_range")
-    terms = _arm_terms(series, weights, ratio=False)
+    terms = _arm_terms(weights, window_arm_spread(series, ratio=False))
     variance = _variance(terms)
     if not variance:
         return SwitchbackMetricFit(
@@ -279,7 +278,7 @@ def window_control_moments(
         (w * w * s0 / n0 for w, (_, _, n0, s0) in zip(weights, spreads, strict=True)),
         Fraction(0),
     )
-    var_a = _variance(_arm_terms(series, weights, ratio=False))
+    var_a = _variance(_arm_terms(weights, spreads))
     return mean_c, var_a, var_c, -var_c
 
 
@@ -300,7 +299,7 @@ def window_ratio(series: Sequence[SeriesMoments], *, alpha: float) -> Switchback
     guard = denominator_guard(point, _denominator_arms(series), alpha)
     if guard is not None:
         return guard
-    terms = _arm_terms(series, weights, ratio=True)
+    terms = _arm_terms(weights, window_arm_spread(series, ratio=True))
     variance = _variance(terms)
     if not variance:
         return SwitchbackMetricFit(point=point, reason="zero_spread", center=center)

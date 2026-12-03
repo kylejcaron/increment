@@ -42,6 +42,7 @@ from increment.power._switchback_guards import (
     _invalid,
     _require_null_reasons,
     _search_sign,
+    relative_mde,
 )
 from increment.power._validation import _as_count
 from increment.power.switchback_windows import (
@@ -375,7 +376,7 @@ def _result(
     se_reason: UnavailableReason | None = None,
 ) -> SwitchbackPowerResult:
     admission_probability = _admission_probability(n, baseline) if n is not None else None
-    mde_relative, mde_relative_reason = _relative_mde(baseline, mde, mde_reason)
+    mde_relative, mde_relative_reason = relative_mde(baseline.mean_control, mde, mde_reason)
     relative_probability, relative_reason = _relative_bounds_probability(
         n, baseline, procedure, admission_probability, reason
     )
@@ -492,20 +493,6 @@ def _admission_probability(n: int, baseline: SwitchbackBaseline) -> float:
     assert sequence.scheme == "shared_schedule"
     p = sequence.probability_ct
     return 1.0 - p**n - (1.0 - p) ** n
-
-
-def _relative_mde(
-    baseline: SwitchbackBaseline, mde: float | None, mde_reason: UnavailableReason | None
-) -> tuple[float | None, UnavailableReason | None]:
-    """mde over the pilot control level: the favorable effect in percent of control."""
-    if baseline.mean_control is None:
-        return None, "not_requested"
-    if mde is None:
-        return None, mde_reason
-    value = mde / baseline.mean_control
-    if not math.isfinite(value):
-        return None, "unrepresentable"
-    return value, None
 
 
 def _relative_bounds_probability(
@@ -980,7 +967,9 @@ def switchback_minimum_detectable_effect(
     row = _minimum_detectable_effect(n, baseline, procedure, target_power=target_power)
     if not isinstance(row, SwitchbackPowerResult):
         return row
-    mde_relative, reason = _relative_mde(row.baseline, row.mde_abs, row.mde_unavailable_reason)
+    mde_relative, reason = relative_mde(
+        row.baseline.mean_control, row.mde_abs, row.mde_unavailable_reason
+    )
     return row.model_copy(
         update={"mde_relative": mde_relative, "mde_relative_unavailable_reason": reason}
     )

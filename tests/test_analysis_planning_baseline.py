@@ -2350,7 +2350,7 @@ class TestPlanningBaselineOnSwitchback:
 
     @staticmethod
     def _independent_example(sign=1.0):
-        """Task 2's p = 0.8 example: C_a = 16.875, C_b = 6.25."""
+        """The p = 0.8 example: C_a = 16.875, C_b = 6.25."""
         import polars as pl
 
         cells = {

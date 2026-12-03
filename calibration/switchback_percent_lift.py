@@ -196,9 +196,9 @@ def percent_lift_batch(deltas, controls, alpha: float = ALPHA) -> LiftBatch:
     """Percent-lift Fieller bounds for each replicate row.
 
     ``deltas[r, i]`` is the per-unit treatment-minus-control contrast and
-    ``controls[r, i]`` the per-unit control level. Reasons follow the precedence
-    in the design spec; published bounds only where the reason is empty and the
-    set is bounded.
+    ``controls[r, i]`` the per-unit control level. Reasons follow the precedence the runtime
+    applies in ``increment.estimation.contrast._percent_lift_fields``; published bounds only
+    where the reason is empty and the set is bounded.
     """
     mom = percent_lift_moments(deltas, controls)
     reps, n = np.shape(deltas)
