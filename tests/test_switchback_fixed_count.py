@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import math
 from fractions import Fraction
 from itertools import combinations
@@ -24,6 +25,7 @@ from increment.estimation.contrast_results import ContrastResult
 from increment.estimation.decision_types import ContrastDecisionProcedure, PValueEvidence
 from increment.estimation.results import contrast_p_value, contrast_rejection_side
 from increment.estimators import FixedCountOrder, SwitchbackAssignment, SwitchbackWindow
+from increment.kernel.experiment import Experiment
 from increment.semantics.design import Randomized
 from increment.semantics.models import AnalysisPlan, ExperimentMetric, MeanMetric
 from increment.semantics.unit_cycle import UnitCycleTApproximation
@@ -588,6 +590,39 @@ def test_registration_refuses_unadmitted_multi_arm_design():
     assert caught.value.context["nearest_admitted"] == _nearest_from_committed_table("unit_cycle")
 
 
+def _saved_three_arm_registration() -> str:
+    payload = json.loads(
+        (
+            Path(__file__).parent / "fixtures" / "switchback_two_arm_experiment_prechange.json"
+        ).read_text(encoding="utf-8")
+    )
+    design = payload["design"]
+    design["identification"]["allocation"] = {"A": 1 / 3, "B": 1 / 3, "C": 1 / 3}
+    design["assignment"]["sequence"]["treated_periods"] = {"B": 2, "C": 2}
+    return json.dumps(payload)
+
+
+def test_saved_multi_arm_registration_loads_without_readmission(monkeypatch):
+    study = SwitchbackStudyEnvelope(
+        identification=_three_arm_design(),
+        assignment=_arm_assignment(6, {"B": 2, "C": 2}),
+        observation_design=SwitchbackObservationDesign(
+            units=tuple(f"s{i}" for i in range(10)), cycles=28, complete_event_metrics=()
+        ),
+    )
+    procedures = compile_contrast_procedures(
+        None, (_metric("orders"),), path="frame/contrast", treatment_arms=("B", "C")
+    )
+    _admit_multi_arm_registration(study, procedures, plan=None)
+    saved = Experiment.from_json(_saved_three_arm_registration())
+
+    def refuse_readmission(*args, **kwargs):
+        raise AssertionError("loading a saved registration must not admit the design again")
+
+    monkeypatch.setattr("increment.builders.admit_multi_arm_design", refuse_readmission)
+    assert Experiment.from_json(saved.to_json()) == saved
+
+
 def _warehouse_study() -> SwitchbackStudyEnvelope:
     return SwitchbackStudyEnvelope(
         identification=_three_arm_design(),
@@ -619,6 +654,25 @@ def test_registration_refuses_more_than_three_primary_metrics():
     )
     with pytest.raises(CodedError) as caught:
         _admit_multi_arm_registration(_warehouse_study(), procedures, plan=plan)
+    assert caught.value.context["reason"] == "multi_arm_design_not_evaluated"
+
+
+def test_plan_refuses_more_than_three_primaries_without_a_frame_roster():
+    names = ("m1", "m2", "m3", "m4")
+    plan = AnalysisPlan(alpha=0.05, alternative="greater", primary=names)
+    procedures = compile_contrast_procedures(
+        plan,
+        tuple(_metric(name) for name in names),
+        path="frame/contrast",
+        treatment_arms=("B", "C"),
+    )
+    study = SwitchbackStudyEnvelope(
+        identification=_three_arm_design(),
+        assignment=_arm_assignment(6, {"B": 2, "C": 2}),
+        observation_design=None,
+    )
+    with pytest.raises(CodedError) as caught:
+        _admit_multi_arm_registration(study, procedures, plan=plan)
     assert caught.value.context["reason"] == "multi_arm_design_not_evaluated"
 
 
@@ -713,6 +767,29 @@ def test_multi_arm_schedule_refuses_a_broken_per_arm_quota():
         }
     )
     with pytest.raises(_Rejected, match="invalid_period_assignment"):
+        _validate_switchback_schedule(
+            frame,
+            keys=_SCHEDULE_KEYS,
+            group="arm",
+            control="A",
+            treatments=("B", "C"),
+            cycles=[0, 1],
+            step_domain=range(1),
+            periods_per_cycle=3,
+            treated_periods={"B": 1, "C": 1},
+            reject_missingness=_reject,
+            reject_schedule=_reject,
+        )
+
+
+def test_multi_arm_schedule_refuses_a_third_label():
+    frame = _schedule_frame(
+        {
+            "u1": {0: ("A", "B", "D"), 1: ("A", "B", "C")},
+            "u2": {0: ("B", "C", "A"), 1: ("A", "C", "B")},
+        }
+    )
+    with pytest.raises(_Rejected, match="third_arm"):
         _validate_switchback_schedule(
             frame,
             keys=_SCHEDULE_KEYS,
