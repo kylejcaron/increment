@@ -2174,11 +2174,36 @@ def _place_calendar_events(
     """
     if axes is None or cycles is None or timestamp is None:
         return frame, None, specs
-    from increment._frame_validation import eager_frame
+    from increment._frame_validation import _validate_columns, eager_frame
+
+    eager = eager_frame(frame)
+    # Outcome-only view, as the integer route: decision methods may read columns the frame lacks.
+    outcomes = tuple(
+        spec.model_copy(update={"decision_method": None, "sensitivity_methods": ()})
+        if spec._methods
+        else spec
+        for spec in specs
+    )
+    _validate_columns(
+        eager,
+        roles=(("unit", unit), ("timestamp", timestamp)),
+        metrics=outcomes,
+        reject=_reject_columns,
+    )
+    placement_columns = {unit, cycle, period, group, timestamp}
+    for spec in specs:
+        for column in (spec.y_column, spec.denominator):
+            if column in placement_columns:
+                _reject_columns(
+                    message="An observation identity column is not a measured response.",
+                    name=column,
+                    metric=spec.name,
+                    reason="metric_overlaps_column",
+                )
 
     cycle_axis, period_axis, step_axis = axes
     placed, horizon = place_events(
-        eager_frame(frame),
+        eager,
         timestamp=timestamp,
         assignment=assignment,
         cycles=cycles,
@@ -2204,7 +2229,7 @@ def _refuse_calendar_without_log(
         refuse(
             SWITCHBACK_OBSERVATION_DESIGN,
             field="schedule",
-            reason="calendar_without_assignment_log",
+            reason="a calendar needs a separate assignment log",
         )
 
 
