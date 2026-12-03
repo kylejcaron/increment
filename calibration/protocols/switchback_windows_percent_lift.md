@@ -2,7 +2,7 @@
 
 Linked from `switchback_windows.md`. Run 2026-12-03 on the final code, 2,000 reps per cell, seeds as in the frozen grid (`k` in grid order; the extra cell is seed 45). Target θ = ΣY1/ΣY0 − 1 over the kept windows of each rep. The Fieller set is the per-window percent-lift interval.
 
-Columns: `minority` = windows × min(p, 1−p) per analysed series (× N at unit grain). `kept` = mean kept units per rep. `bounded share` = bounded / admitted reps. `rel coverage` = share of bounded sets covering θ. `judged` = minority ≥ 40 and bounded share ≥ .05 (rule in `switchback_windows.md`). `MC SE` = √(c(1−c)/n_bounded), with n_bounded the Welch-available reps (every admitted rep is bounded). `size` = rejections / Welch-available reps, so its denominator is 2,000 unless the cell's Welch column says otherwise.
+Columns: `minority` = windows × min(p, 1−p) per analysed series (× N at unit grain). `kept` = mean kept units per rep. `bounded share` = bounded / admitted reps. `rel coverage` = share of bounded sets covering θ. `judged` = minority ≥ 40 and bounded share ≥ .05 (rule in `switchback_windows.md`). `MC SE` = √(c(1−c)/n_bounded), with n_bounded the Welch-available reps (every admitted rep is bounded). `size` = rejections / Welch-available reps. The Welch-available count is 2,000 in every cell except shared T = 48, p = .8: 1,998 at ρ = 0 (size .0741 = 148/1998) and 1,999 at ρ = .95 (size .0630 over 1,999). The `Lin avail` column is a different count and does not set these denominators.
 
 The additive columns (Welch, normal, size, width, Lin) match the table in `switchback_windows.md` to four decimals.
 
