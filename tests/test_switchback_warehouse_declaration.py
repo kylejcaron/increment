@@ -2110,6 +2110,7 @@ def test_warehouse_switchback_parity_for_independent_and_fixed_count(  # noqa: P
         ):
             assert getattr(warehouse_stats, attribute) == getattr(frame_stats, attribute)
         assert warehouse_stats.mean_control == frame_stats.mean_control
+        assert warehouse_stats.lift is not None and frame_stats.lift is not None
         assert_lift_agrees(warehouse_stats, frame_stats)
         assert warehouse_stats.n_units == len(units)
         if scheme == "independent":
