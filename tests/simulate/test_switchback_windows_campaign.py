@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 from calibration.switchback_windows import (
+    RELATIVE_REASONS,
     draw,
     population,
     run_cell,
@@ -171,7 +172,9 @@ def test_campaign_cell_covers_near_nominal():
     record = run_cell(n_units=4, windows=48, p=0.5, rho=0.0, reps=400, seed=7)
     assert 0.90 <= record["coverage"] <= 0.99
     assert 0.90 <= record["coverage_forecast_adjusted"] <= 0.99
-    assert "zero_variance" in record["reason_shares_relative"]
+    shares = record["reason_shares_relative"]
+    assert set(shares) == {*RELATIVE_REASONS, "kept"}
+    assert sum(shares.values()) == pytest.approx(1.0)
     assert 0.90 <= record["coverage_relative"] <= 0.99
 
 
