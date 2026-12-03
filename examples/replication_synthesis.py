@@ -7,6 +7,7 @@ app = marimo.App(width="medium")
 @app.cell
 def _():
     import json
+    import shutil
     import tempfile
     from datetime import UTC, datetime
     from pathlib import Path
@@ -37,6 +38,7 @@ def _():
         np,
         pl,
         run,
+        shutil,
         synthesize,
         tempfile,
     )
@@ -155,11 +157,22 @@ def _(COUNTRIES, accounts, mo, pl, true_effect):
 
 
 @app.cell
-def _(Path, tempfile):
+def _(Path, shutil, tempfile):
     # Scratch space for this session, removed when the notebook closes.
     workspace = tempfile.TemporaryDirectory(prefix="increment-replications-")
     scratch = Path(workspace.name)
-    return scratch, workspace
+
+    # A real archive is one file, committed with the analysis code, that every step
+    # opens, updates and saves; this notebook gives each step its own copy instead,
+    # so that any cell can be re-run on its own.
+    def step_archive_path(copy_of=None):
+        """Path for one step's archive file in a new folder, starting as a copy of ``copy_of``."""
+        path = Path(tempfile.mkdtemp(dir=scratch)) / "archive.json"
+        if copy_of is not None:
+            shutil.copy(copy_of, path)
+        return path
+
+    return scratch, step_archive_path
 
 
 @app.cell
@@ -223,20 +236,17 @@ def _(
     COUNTRIES,
     ExperimentArchive,
     ParquetResultsStore,
-    Path,
     UTC,
     datetime,
     experiment_ids,
     metric,
     mo,
     scratch,
-    tempfile,
+    step_archive_path,
 ):
-    # A new, empty folder holds the archive file and the saved runs, so the
-    # timeline starts over whenever anything above changes.
-    folder = Path(tempfile.mkdtemp(dir=scratch))
-    store = ParquetResultsStore(folder / "runs")
-    archive_path = folder / "archive.json"
+    # Every saved run gets a new run ID, so re-running an analysis adds a run.
+    store = ParquetResultsStore(scratch / "runs")
+    archive_path = step_archive_path()
     archive = ExperimentArchive.create(archive_path)
     archive.add_program(
         "checkout-v1",
@@ -287,15 +297,25 @@ def _(mo):
     experiment, arms and metric match the registration before recording it.
     Brazil's test is still running.
 
-    Steps 3 and 5 each open the saved archive file, as a later session would.
+    Steps 3 and 5 each open the archive file the step before saved, as a later
+    session would.
     """)
     return
 
 
 @app.cell
-def _(COUNTRIES, ExperimentArchive, analyze, archive_path, mo, store):
+def _(
+    COUNTRIES,
+    ExperimentArchive,
+    analyze,
+    archive_path,
+    mo,
+    step_archive_path,
+    store,
+):
     first_five = [country for country in COUNTRIES if country != "Brazil"]
-    archive_with_five = ExperimentArchive.open(archive_path)
+    five_reported_path = step_archive_path(copy_of=archive_path)
+    archive_with_five = ExperimentArchive.open(five_reported_path)
     own_results = {}
     for country in first_five:
         result = analyze(country, store)
@@ -303,7 +323,7 @@ def _(COUNTRIES, ExperimentArchive, analyze, archive_path, mo, store):
         own_results[country] = result.readout()[0]
     archive_with_five.save()
     mo.show_code(position="above")
-    return archive_with_five, own_results
+    return archive_with_five, five_reported_path, own_results
 
 
 @app.cell
@@ -391,13 +411,23 @@ def _(mo):
 
 
 @app.cell
-def _(ExperimentArchive, analyze, archive_path, json, mo, own_results, store):
+def _(
+    ExperimentArchive,
+    analyze,
+    five_reported_path,
+    json,
+    mo,
+    own_results,
+    step_archive_path,
+    store,
+):
     brazil = analyze("Brazil", store)
-    archive_with_all = ExperimentArchive.open(archive_path)
+    all_reported_path = step_archive_path(copy_of=five_reported_path)
+    archive_with_all = ExperimentArchive.open(all_reported_path)
     archive_with_all.add_run(store, brazil.run)
     archive_with_all.save()
     own_estimates = own_results | {"Brazil": brazil.readout()[0]}
-    archive_file = json.loads(archive_path.read_text())
+    archive_file = json.loads(all_reported_path.read_text())
     mo.show_code(position="above")
     return archive_file, archive_with_all, own_estimates
 
@@ -433,17 +463,18 @@ def _(archive_with_all, mo, store, synthesis_choices, synthesize):
     records = archive_with_all.records(store, replications)
     combined = synthesize(replications, records)
     mo.show_code(position="above")
-    return combined, records
+    return (combined,)
 
 
 @app.cell(hide_code=True)
 def _(combined, mo):
-    mo.md(
-        f"**Combined effect:** {combined.mean.point:+.2f} USD per account, "
-        f"95% interval [{combined.mean.lower:+.2f}, {combined.mean.upper:+.2f}].\n\n"
-        f"**Range for a new country:** [{combined.prediction.lower:+.2f}, "
-        f"{combined.prediction.upper:+.2f}] USD per account."
-    )
+    mo.md(f"""
+    **Combined effect:** {combined.mean.point:+.2f} USD per account,
+    95% interval [{combined.mean.lower:+.2f}, {combined.mean.upper:+.2f}].
+
+    **Range for a new country:** [{combined.prediction.lower:+.2f},
+    {combined.prediction.upper:+.2f}] USD per account.
+    """)
     return
 
 

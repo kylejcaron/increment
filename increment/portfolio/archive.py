@@ -655,15 +655,13 @@ class ExperimentArchive:
                     name=experiment_id,
                     action="leave it out of experiments=; the set records its exclusion",
                 )
-        listed = {experiment_id for experiment_id, _ in entries}
         owned = sorted(
             (item for item in self._entries.items() if item[1].program == program),
             key=lambda item: item[0],
         )
-        left_out = any(
-            entry.excluded is None and experiment_id not in listed for experiment_id, entry in owned
-        )
-        if left_out and inclusion_rule is None:
+        if self._leaves_out_registered(program, {eid for eid, _ in entries}) and (
+            inclusion_rule is None
+        ):
             # A registered experiment left out of the set must be accounted for in writing.
             refuse(
                 MODEL_FIELD_REFUSALS["model.field.missing"],
@@ -723,6 +721,15 @@ class ExperimentArchive:
             refuse(_SET_MISMATCH, reason="its target settings are not the program's population")
         if replications.selection == "outcome_independent":
             self._refuse_seen_exclusions(program)
+        members_ids = {member.experiment_id for member in members}
+        if (
+            self._leaves_out_registered(program, members_ids)
+            and replications.inclusion_rule is None
+        ):
+            refuse(
+                _SET_MISMATCH,
+                reason="it leaves out a registered experiment without an inclusion_rule",
+            )
         _, entries = self._select(program, [member.experiment_id for member in members])
         for experiment_id, entry in entries:
             if entry.excluded is not None:
@@ -790,6 +797,13 @@ class ExperimentArchive:
             return Replication(member=member, scale=scale, status="missing", reason=reason)
         handle, _ = self._open_checked(store, member.experiment_id, paired=False)
         return capture(member, handle.envelope(), scale=scale)
+
+    def _leaves_out_registered(self, program: str, included: set[str]) -> bool:
+        """Whether a registered, non-excluded experiment of ``program`` is not ``included``."""
+        return any(
+            entry.program == program and entry.excluded is None and experiment_id not in included
+            for experiment_id, entry in self._entries.items()
+        )
 
     def _select(
         self, program: str, experiments: Sequence[str] | None
