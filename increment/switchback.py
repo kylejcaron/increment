@@ -19,6 +19,7 @@ import numpy as np
 from pydantic import ConfigDict, Field, model_validator
 
 from increment._frame_switchback_metrics import (
+    _arm_averages,
     forecast_data,
     reduce_joint_metrics,
     validate_metric_columns,
@@ -91,6 +92,7 @@ from increment.estimation.contrast import (
     UnavailableContrastStats,
     WindowContrastStats,
     _exact_sum,
+    _unit_centered_comoment,
     reduce_contrast_partitions,
 )
 from increment.estimation.contrast_results import (
@@ -1182,6 +1184,7 @@ def reduce_switchback_period_summaries(
         return _build_shared_stats(
             summaries,
             specs=specs,
+            assignment=assignment,
             probability_ct=sequence.probability_ct,
             randomization_law=sequence.scheme,
             independence_grain=sequence.independence_unit,
@@ -1190,6 +1193,7 @@ def reduce_switchback_period_summaries(
     return _build_stats(
         summaries,
         specs=specs,
+        assignment=assignment,
         probability_ct=sequence.probability_ct,
         randomization_law=sequence.scheme,
         independence_grain=sequence.independence_unit,
@@ -1234,6 +1238,7 @@ def _build_stats(
     summaries: RetainedPeriodSummaries,
     *,
     specs: Sequence[MetricSpec],
+    assignment: SwitchbackAssignment,
     probability_ct: float,
     randomization_law: Literal["independent_bernoulli_order", "shared_schedule"],
     independence_grain: IndependenceGrain,
@@ -1298,7 +1303,18 @@ def _build_stats(
             else exact_values
         )
         ct_sums, tc_sums = _exact_branch_sums(branch_values, ct, rows=1)
+        try:
+            levels = _arm_averages(
+                np.asarray(exact_values).reshape(treated.shape), treated, assignment
+            )
+        except (OverflowError, ValueError):
+            reject_numeric(
+                message=f"metric {spec.name!r}: control level cannot be represented",
+                metric=spec.name,
+                reason="centered_contrast_reduction_overflow",
+            )
         deltas: dict[str, float] = {}
+        control_levels: dict[str, float] = {}
         exact_deltas: dict[str, tuple[int, int]] = {}
         cycles_by_unit: dict[str, int] = {}
         for index in order:
@@ -1309,6 +1325,7 @@ def _build_stats(
                 )
                 # Round once, after exact cancellation of the weighted terms.
                 cycle_average = float(exact_average)
+                control_level = float(levels[index][1])
             except OverflowError:
                 reject_numeric(
                     message=(
@@ -1319,6 +1336,7 @@ def _build_stats(
                     reason="cycle_contribution_overflow",
                 )
             deltas[token] = cycle_average
+            control_levels[token] = control_level
             exact_deltas[token] = (exact_average.numerator, exact_average.denominator)
             cycles_by_unit[token] = n_cycles
         window = summaries.window
@@ -1334,6 +1352,7 @@ def _build_stats(
             control_group=summaries.control_group,
             treatment_group=summaries.treatment_group,
             unit_deltas=deltas,
+            unit_control_levels=control_levels,
             exact_unit_deltas=exact_deltas,
             cycles_by_unit=cycles_by_unit,
             unit_slopes=slopes,
@@ -1392,6 +1411,7 @@ def _build_shared_stats(
     summaries: RetainedPeriodSummaries,
     *,
     specs: Sequence[MetricSpec],
+    assignment: SwitchbackAssignment,
     probability_ct: float,
     randomization_law: Literal["independent_bernoulli_order", "shared_schedule"],
     independence_grain: IndependenceGrain,
@@ -1426,7 +1446,18 @@ def _build_shared_stats(
             if isinstance(observations, np.ndarray) and observations.dtype.kind in "fiu"
             else None
         )
+        try:
+            levels = _arm_averages(
+                np.asarray(observations).reshape(treated.shape), treated, assignment
+            )
+        except (OverflowError, ValueError):
+            reject_numeric(
+                message=f"metric {spec.name!r}: control level cannot be represented",
+                metric=spec.name,
+                reason="centered_contrast_reduction_overflow",
+            )
         block_deltas: dict[str, float] = {}
+        block_controls: dict[str, float] = {}
         block_sizes: dict[str, int] = {}
         for offset, current_cycle in enumerate(cycles):
             try:
@@ -1441,6 +1472,7 @@ def _build_shared_stats(
                         exact_total += _exact_signed_total(((1, second), (-1, first)))
                 exact_delta = exact_total / (n_units * exact_weights[offset])
                 x_b = float(exact_delta)
+                control_level = float(levels[offset][1])
             except OverflowError:
                 reject_numeric(
                     message=f"metric {spec.name!r}: shared-block contribution overflowed",
@@ -1460,6 +1492,7 @@ def _build_shared_stats(
                 )
             token = str(current_cycle)
             block_deltas[token] = x_b
+            block_controls[token] = control_level
             block_sizes[token] = n_units
         window = summaries.window
         partition = ContrastPartition(
@@ -1475,6 +1508,7 @@ def _build_shared_stats(
             treatment_group=summaries.treatment_group,
             washout_steps=window.washout_steps,
             unit_deltas=block_deltas,
+            unit_control_levels=block_controls,
             cycles_by_unit=block_sizes,
             ct_counts_by_unit={
                 str(cycle): int(is_ct) for cycle, is_ct in zip(cycles, block_ct, strict=True)
@@ -1895,8 +1929,10 @@ def _fixed_count_stats(
     stats = {}
     for spec in specs:
         # Exact period totals may exceed binary64 when the centered contrast cancels them.
-        values = np.asarray(summaries.values[spec.name]).reshape(len(summaries.units), cycles, k)
-        values = values[order].ravel()
+        cell_values = np.asarray(summaries.values[spec.name]).reshape(
+            len(summaries.units), cycles, k
+        )[order]
+        values = cell_values.ravel()
         if values.dtype.kind == "O":
             sums = [Fraction(0)] * (2 * n)
             for group, value in zip(groups, values, strict=True):
@@ -1907,6 +1943,10 @@ def _fixed_count_stats(
             numerators = ((k - m) * sums[2 * i + 1] - m * sums[2 * i] for i in range(n))
             total, m2 = _fixed_count_moments(numerators, n, per_replicate * m * (k - m))
             point = float(total / n)
+            levels = _arm_averages(cell_values, treated, assignment)
+            control_ref, control_mean, control_m2, control_c2 = _unit_centered_comoment(
+                [float(t - c) for t, c in levels], [float(c) for _, c in levels]
+            )
         except (OverflowError, ValueError):
             _reject_numeric(
                 message=f"metric {spec.name!r}: centered contrast cannot be represented",
@@ -1936,6 +1976,10 @@ def _fixed_count_stats(
             mean_residual=0.0,
             exact_delta_total=total.as_integer_ratio(),
             m2_delta=m2,
+            reference_control=control_ref,
+            mean_control_residual=control_mean,
+            m2_control=control_m2,
+            c2_delta_control=control_c2,
         )
     return stats
 

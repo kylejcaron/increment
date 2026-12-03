@@ -45,6 +45,11 @@ def input_evidence(value: Any, *, field: str | None = None) -> Any:
                 # Display copies of arm means already summarized by the input rows.
                 "mean_control",
                 "mean_treat",
+                # Control-level moments are derived from the same retained rows.
+                "reference_control",
+                "mean_control_residual",
+                "m2_control",
+                "c2_delta_control",
                 # Rendered text: identity keeps codes and structured context.
                 "display",
                 "note",

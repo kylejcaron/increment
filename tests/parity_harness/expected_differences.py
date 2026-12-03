@@ -1443,13 +1443,19 @@ def with_expected_difference(
     return expected
 
 
-#: Mixed CUPED fields gained after the frozen captures, keyed by the field that marks the
-#: mapping holding them: a finalized fit (``_projections``) or a fitted payload's state
-#: (``triangular_factor``). A frozen value that predates them decodes with their empty
-#: defaults and is compared without them.
+#: Fields gained after the frozen captures, keyed by the field that marks the mapping
+#: holding them: a finalized fit (``_projections``), a fitted payload's state
+#: (``triangular_factor``), or a switchback contrast (``reference_delta``) that gained its
+#: control-level moments. A frozen value that predates them is compared without them.
 _GAINED_AFTER_CAPTURE = {
     "_projections": ("covariate_mean_differences", "within_arm_scatter"),
     "triangular_factor": ("within_arm_scatter",),
+    "reference_delta": (
+        "reference_control",
+        "mean_control_residual",
+        "m2_control",
+        "c2_delta_control",
+    ),
 }
 FIT_FIELDS_GAINED_AFTER_CAPTURE = _GAINED_AFTER_CAPTURE["_projections"]
 

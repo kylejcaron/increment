@@ -19,6 +19,7 @@ from increment.estimation.engine import Method
 from increment.estimation.inference import Normal
 from increment.frame import MetricSpec, from_switchback_panel
 from increment.semantics.assignment import (
+    FixedCountOrder,
     IndependentBernoulliOrder,
     ParallelAssignment,
     SharedScheduleOrder,
@@ -28,6 +29,7 @@ from increment.semantics.assignment import (
 from increment.semantics.design import Randomized
 from increment.semantics.models import InferenceSpec, Winsorization
 from increment.semantics.unit_cycle import UnitCycleTApproximation
+from increment.switchback import RetainedPeriodSummaries, reduce_switchback_period_summaries
 from tests.analysis_factory import view_readout
 from tests.capability_consumers_scalar import (
     IMPUTE_POOLED_MEAN,
@@ -2144,3 +2146,135 @@ def test_switchback_unbounded_retention_refuses_before_sequential_monitoring():
     assert isinstance(raised, CapabilityError)
     assert raised.context["reason"] == "unsupported_metric_type"
     assert raised.context["metrics"] == ("d7",)
+
+
+def _reduce_rows(sequence, rows):
+    """Reduce hand-built period totals through the switchback reducer.
+
+    ``rows`` maps each unit to its cycles, each cycle an ``(arms, values)`` pair
+    where ``arms`` is a string of ``C``/``T`` per period.
+    """
+    units = tuple(rows)
+    cycles = tuple(range(len(rows[units[0]])))
+    periods = len(rows[units[0]][0][1])
+    arms_by_cell = []
+    values = []
+    keys = []
+    for unit in units:
+        for cycle, (arms, cell_values) in enumerate(rows[unit]):
+            for period, (arm, value) in enumerate(zip(arms, cell_values, strict=True)):
+                keys.append((unit, cycle, period))
+                arms_by_cell.append("treatment" if arm == "T" else "control")
+                values.append(float(value))
+    window = SwitchbackWindow(washout_steps=0, observation_steps=periods)
+    summaries = RetainedPeriodSummaries(
+        units=units,
+        cycles=cycles,
+        periods_per_cycle=periods,
+        keys=tuple(keys),
+        arms=tuple(arms_by_cell),
+        control_group="control",
+        treatment_group="treatment",
+        values={"y": values},
+        window=window,
+    )
+    assignment = SwitchbackAssignment(periods_per_cycle=periods, sequence=sequence, window=window)
+    stats, _ = reduce_switchback_period_summaries(
+        (MetricSpec(name="y"),),
+        sequence,
+        assignment,
+        summaries,
+        ("unit", "cycle", "period"),
+        {},
+    )
+    return stats["y"]
+
+
+def test_independent_order_control_level_uses_the_order_weights():
+    # p = 0.8: w_CT = 5/8, w_TC = 5/2.
+    # a: CT (C 10, T 13), TC (T 14, C 11) -> C_a = 16.875, D_a = 4.6875
+    # b: CT (C 8, T 9), CT (C 12, T 12)   -> C_b = 6.25,   D_b = 0.3125
+    # mean C = 11.5625, S_CC = 2*5.3125^2 = 56.4453125, S_DC = 2*2.1875*5.3125 = 23.2421875
+    stats = _reduce_rows(
+        IndependentBernoulliOrder(probability_ct=0.8),
+        {
+            "a": [("CT", (10, 13)), ("TC", (14, 11))],
+            "b": [("CT", (8, 9)), ("CT", (12, 12))],
+        },
+    )
+    assert math.fsum((stats.reference_control, stats.mean_control_residual)) == pytest.approx(
+        11.5625, rel=1e-15
+    )
+    assert (stats.m2_control, stats.c2_delta_control) == pytest.approx(
+        (56.4453125, 23.2421875), rel=1e-15
+    )
+
+
+def test_shared_block_control_level_is_the_weighted_roster_mean():
+    # p = 0.5, w = 1. Blocks: CT a(C10,T12) b(C6,T9); TC a(T13,C10) b(T8,C7); CT a(C9,T9) b(C11,T13)
+    # C = (8, 8.5, 10), D = (2.5, 2, 1): mean C = 53/6, S_CC = 13/6, S_DC = -19/12
+    stats = _reduce_rows(
+        SharedScheduleOrder(probability_ct=0.5),
+        {
+            "a": [("CT", (10, 12)), ("TC", (13, 10)), ("CT", (9, 9))],
+            "b": [("CT", (6, 9)), ("TC", (8, 7)), ("CT", (11, 13))],
+        },
+    )
+    assert math.fsum((stats.reference_control, stats.mean_control_residual)) == pytest.approx(
+        53 / 6, rel=1e-15
+    )
+    assert (stats.m2_control, stats.c2_delta_control) == pytest.approx(
+        (13 / 6, -19 / 12), rel=1e-15
+    )
+
+
+def test_fixed_count_control_level_is_the_mean_control_position_total():
+    # K = 3, m = 1, unit-cycle, one cycle: a (T12, C10, C11), b (C8, T9, C7), c (C6, C8, T10)
+    # C = (10.5, 7.5, 7), D = (1.5, 1.5, 3): mean C = 25/3, S_CC = 43/6, S_DC = -2
+    stats = _reduce_rows(
+        FixedCountOrder(treated_periods=1, independence_unit="unit_cycle"),
+        {
+            "a": [("TCC", (12, 10, 11))],
+            "b": [("CTC", (8, 9, 7))],
+            "c": [("CCT", (6, 8, 10))],
+        },
+    )
+    assert math.fsum((stats.reference_control, stats.mean_control_residual)) == pytest.approx(
+        25 / 3, rel=1e-15
+    )
+    assert (stats.m2_control, stats.c2_delta_control) == pytest.approx((43 / 6, -2.0), rel=1e-15)
+
+
+def test_fixed_count_shared_control_level():
+    # K = 3, m = 1, roster {a, b}. Block 0 treats position 0: C_0 = 9, D_0 = 1.5.
+    # Block 1 treats position 2: C_1 = 6, D_1 = 3.5. mean C = 7.5, S_CC = 4.5, S_DC = -3
+    stats = _reduce_rows(
+        FixedCountOrder(treated_periods=1, independence_unit="shared_block"),
+        {
+            "a": [("TCC", (12, 10, 11)), ("CCT", (6, 8, 10))],
+            "b": [("TCC", (9, 8, 7)), ("CCT", (4, 6, 9))],
+        },
+    )
+    assert math.fsum((stats.reference_control, stats.mean_control_residual)) == pytest.approx(
+        7.5, rel=1e-15
+    )
+    assert (stats.m2_control, stats.c2_delta_control) == pytest.approx((4.5, -3.0), rel=1e-15)
+
+
+def test_additive_evidence_is_unchanged_by_control_levels():
+    # Unit deltas (1, 2) with p = 0.5: reference 1, mean residual 0.5, m2 0.5, total 3.
+    stats = _reduce_rows(
+        IndependentBernoulliOrder(probability_ct=0.5),
+        {"a": [("CT", (0, 1))], "b": [("CT", (0, 2))]},
+    )
+    assert (
+        stats.reference_delta,
+        stats.mean_residual,
+        stats.m2_delta,
+        stats.exact_delta_total,
+    ) == (
+        1.0,
+        0.5,
+        0.5,
+        (3, 1),
+    )

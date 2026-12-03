@@ -511,6 +511,14 @@ def _without_snapshot_identity(value: Any, *, clear_content_digest: bool = False
     return value
 
 
+_CONTROL_LEVEL_KEYS = (
+    "reference_control",
+    "mean_control_residual",
+    "m2_control",
+    "c2_delta_control",
+)
+
+
 def _post_capture_row_projection(expected: Any, actual: Any) -> Any:
     if isinstance(expected, Mapping) and isinstance(actual, Mapping):
         projected = {
@@ -533,6 +541,10 @@ def _post_capture_row_projection(expected: Any, actual: Any) -> Any:
         ):
             assert actual.get("value_scale") == "absolute"
             projected.pop("value_scale")
+        if "reference_delta" in expected and "reference_control" not in expected:
+            # Recorded answers predate the control-level moments.
+            for key in _CONTROL_LEVEL_KEYS:
+                projected.pop(key, None)
         if "lift" in expected and "metric" in expected:
             projected, _ = _retained_capture_projection(expected, projected)
         return projected
@@ -2130,3 +2142,23 @@ def test_aggregate_moment_inputs_match_at_practical_tolerance() -> None:
         _assert_outcome_matches(expected, outcome(0.0, 31.80729))
     with pytest.raises(AssertionError):
         _assert_outcome_matches(expected, outcome(1e-6, 31.807265452763186))
+
+
+# Recorded at 51a9cc4c (before control-level moments) by running this case there.
+# A regression pin, not a derived value: the id is a SHA-256 with no closed form.
+BASE_SWITCHBACK_SNAPSHOT_ID = (
+    "sha256:2dbc6d9ae3ad0b3cd60db31fab72e5de37d35f9b08ed55f6354bb0434948f39c"
+)
+
+
+def test_switchback_snapshot_id_is_unchanged_by_control_moments():
+    outcome = cast(
+        Mapping[str, Any],
+        _line1_actual_outcome(
+            "audit-switchback-neighboring-integers", "from_switchback_panel", scoped=True
+        ),
+    )
+    metadata: Mapping[str, Any] = outcome["metadata"]
+    ids = {cell["source_snapshot_id"] for cell in metadata["cells"]}
+    assert ids == {BASE_SWITCHBACK_SNAPSHOT_ID}
+    assert metadata["scope"]["snapshot_id"] == BASE_SWITCHBACK_SNAPSHOT_ID
