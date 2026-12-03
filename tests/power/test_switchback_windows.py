@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
-from scipy.stats import norm, t
+from scipy.stats import nct, norm, t
 
 from increment._unit_cycle import window_admission_rule
 from increment.errors import CodedError, InvalidRequestError
@@ -67,6 +67,7 @@ def _baseline(
     sd_control=None,
     metric="orders",
     independence="unit_cycle",
+    mean_control=None,
 ):
     control = sd if sd_control is None else sd_control
     shared = independence == "shared_block"
@@ -78,6 +79,7 @@ def _baseline(
         windows_per_unit=None if shared else T,
         sd_control=control,
         sd_treated=control if sd_treated is None else sd_treated,
+        mean_control=mean_control,
     )
 
 
@@ -867,3 +869,53 @@ def test_fixed_count_history_refuses_as_a_non_window_law():
         )
     assert caught.value.code == "power.switchback.baseline"
     assert caught.value.context["reason"] == "non_window_law"
+
+
+def test_window_relative_mde_times_control_level_is_the_additive_mde():
+    r = switchback_window_minimum_detectable_effect(
+        4, _baseline(p=0.5, T=48, sd=2.0, mean_control=2.0), _procedure(), target_power=0.8
+    )
+    assert r.mde_relative is not None
+    assert r.mde_relative * 2.0 == pytest.approx(r.delta, rel=1e-15)
+
+
+def test_window_bounds_probability_four_stores():
+    r = switchback_window_power(
+        4, 1.0, _baseline(p=0.5, T=48, sd=2.0, mean_control=1.0), _procedure()
+    )
+    q = t.isf(0.025, 184)
+    expected = r.admission_probability * nct.sf(q, 184, math.sqrt(24))
+    assert r.relative_bounds_probability == pytest.approx(expected, rel=1e-9)
+
+
+def test_window_zero_spread_gives_zero_bounds_probability():
+    r = switchback_window_power(
+        4, 1.0, _baseline(p=0.5, T=48, sd=0.0, mean_control=1.0), _procedure()
+    )
+    assert r.relative_bounds_probability == 0.0
+
+
+def test_window_relative_fields_are_not_requested_without_a_control_level():
+    power = switchback_window_power(4, 1.0, _baseline(p=0.5, T=48, sd=2.0), _procedure())
+    assert power.relative_bounds_probability is None
+    assert power.relative_bounds_probability_unavailable_reason == "not_requested"
+    mde = switchback_window_minimum_detectable_effect(
+        4, _baseline(p=0.5, T=48, sd=2.0), _procedure(), target_power=0.8
+    )
+    assert mde.mde_relative is None
+    assert mde.mde_relative_unavailable_reason == "not_requested"
+
+
+def test_window_bounds_probability_names_the_df_reason_when_df_is_null():
+    r = switchback_window_power(
+        4, 1.0, _baseline(p=0.1, T=4, sd=2.0, mean_control=1.0), _procedure()
+    )
+    assert r.df is None
+    assert r.relative_bounds_probability is None
+    assert r.relative_bounds_probability_unavailable_reason == "insufficient_expected_windows"
+
+
+def test_pilot_control_level_is_the_window_weighted_control_mean():
+    # Series a and b each hold six windows: control means 8 and 5, so the level is 6.5.
+    baseline = _window_pilot_baseline(units={"a": A6, "b": B6}, independence_unit="unit_cycle")
+    assert baseline.mean_control == pytest.approx(6.5, rel=1e-12)

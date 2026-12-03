@@ -17,7 +17,7 @@ from typing import Any, Literal
 
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from scipy.stats import norm, t
+from scipy.stats import nct, norm, t
 
 from increment._unit_cycle import window_admission_rule
 from increment.errors import CodedModel
@@ -182,6 +182,8 @@ class SwitchbackWindowBaseline(CodedModel, BaseModel):
     sd_treated: float = Field(
         default_factory=lambda data: data["sd_control"], ge=0, allow_inf_nan=False
     )
+    # Window-weighted mean control outcome of the pilot; percent-of-control results need it.
+    mean_control: float | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def _consistent(self) -> SwitchbackWindowBaseline:
@@ -215,6 +217,15 @@ class SwitchbackWindowBaseline(CodedModel, BaseModel):
                 field="treatment_group",
                 value=self.treatment_group,
             )
+        if self.mean_control is not None and not (
+            math.isfinite(self.mean_control) and self.mean_control > 0
+        ):
+            _invalid(
+                "baseline",
+                "The control level must be a finite positive mean.",
+                field="mean_control",
+                value=self.mean_control,
+            )
         return self
 
     @classmethod
@@ -236,6 +247,16 @@ class SwitchbackWindowBaseline(CodedModel, BaseModel):
                 route="Plan the unadjusted metric.",
             )
         spreads = window_arm_spread(stats.series, ratio=stats.aggregation == "ratio")
+        counts = [s.treated.n + s.control.n for s in stats.series]
+        total = sum(counts)
+        level = sum(
+            (
+                Fraction(count, total) * s.control.mean_y
+                for count, s in zip(counts, stats.series, strict=True)
+            ),
+            Fraction(0),
+        )
+        mean_control = float(level) if level > 0 else None
         return cls(
             assignment=assignment,
             metric=stats.metric,
@@ -246,6 +267,7 @@ class SwitchbackWindowBaseline(CodedModel, BaseModel):
             else stats.n_cycles // stats.n_units,
             sd_treated=_pooled_sd([(n1, s1) for n1, s1, _, _ in spreads]),
             sd_control=_pooled_sd([(n0, s0) for _, _, n0, s0 in spreads]),
+            mean_control=mean_control,
         )
 
     @classmethod
@@ -359,6 +381,12 @@ class SwitchbackWindowPowerResult(CodedModel, BaseModel):
     standard_error_unavailable_reason: WindowUnavailableReason | None = None
     power_unavailable_reason: WindowUnavailableReason | None = None
     admission_probability_unavailable_reason: WindowUnavailableReason | None = None
+    mde_relative: float | None = Field(default=None, allow_inf_nan=False)
+    mde_relative_unavailable_reason: WindowUnavailableReason | None = "not_requested"
+    relative_bounds_probability: float | None = Field(
+        default=None, ge=0.0, le=1.0, allow_inf_nan=False
+    )
+    relative_bounds_probability_unavailable_reason: WindowUnavailableReason | None = "not_requested"
 
     @model_validator(mode="after")
     def _consistent(self) -> SwitchbackWindowPowerResult:
@@ -371,6 +399,8 @@ class SwitchbackWindowPowerResult(CodedModel, BaseModel):
                 "standard_error": "standard_error_unavailable_reason",
                 "power": "power_unavailable_reason",
                 "admission_probability": "admission_probability_unavailable_reason",
+                "mde_relative": "mde_relative_unavailable_reason",
+                "relative_bounds_probability": "relative_bounds_probability_unavailable_reason",
             },
         )
         return self
@@ -460,6 +490,65 @@ def _grain_minimum(baseline: SwitchbackWindowBaseline) -> int:
     return 4 if baseline.planning_grain == "shared_block" else 1
 
 
+# Shared by every solver except the effect solver, which reports its own percent-of-control value.
+_MDE_NOT_REQUESTED: tuple[None, WindowUnavailableReason] = (None, "not_requested")
+
+
+def _relative_mde(
+    baseline: SwitchbackWindowBaseline,
+    delta: float | None,
+    reason: WindowUnavailableReason | None,
+) -> tuple[float | None, WindowUnavailableReason | None]:
+    """The effect in percent of the control level; null with `reason` when delta is null."""
+    if baseline.mean_control is None:
+        return None, "not_requested"
+    if delta is None:
+        return None, reason
+    value = delta / baseline.mean_control
+    if not math.isfinite(value):
+        return None, "unrepresentable"
+    return value, None
+
+
+def _relative_bounds(
+    n: int | None,
+    admission: float | None,
+    df: float | None,
+    reason: WindowUnavailableReason | None,
+    baseline: SwitchbackWindowBaseline,
+    procedure: ContrastDecisionProcedure,
+) -> tuple[float | None, WindowUnavailableReason | None]:
+    """Admission times the noncentral-t upper tail at the control level's standardized mean.
+
+    The standardized mean uses the kept-series control SD, sd_control over
+    sqrt(K-bar (1 - p) T). A zero control SD gives 0.0 at any count.
+    """
+    level = baseline.mean_control
+    if level is None:
+        return None, "not_requested"
+    if n is None or admission is None:
+        return None, reason
+    if baseline.sd_control == 0:
+        return 0.0, None
+    if df is None:
+        return None, reason
+    _, kept, windows = _series_plan(n, baseline)
+    sequence = baseline.assignment.sequence
+    assert isinstance(sequence, BernoulliWindowOrder)
+    p = sequence.probability_treated
+    noncentrality = level * math.sqrt(kept * (1 - p) * windows) / baseline.sd_control
+    if not math.isfinite(noncentrality):
+        return None, "unrepresentable"
+    two_sided = procedure.alternative == "two-sided"
+    critical = t.isf(procedure.alpha / 2 if two_sided else procedure.alpha, df)
+    value = admission * float(nct.sf(critical, df, noncentrality))
+    if not math.isfinite(value):
+        return None, "unrepresentable"
+    if not 0.0 <= value <= 1.0:
+        return None, "numerical_resolution"
+    return value, None
+
+
 def _window_result(
     baseline: SwitchbackWindowBaseline,
     procedure: ContrastDecisionProcedure,
@@ -471,12 +560,14 @@ def _window_result(
     df: float | None,
     standard_error: float | None,
     power: float | None,
+    mde: tuple[float | None, WindowUnavailableReason | None] = _MDE_NOT_REQUESTED,
 ) -> SwitchbackWindowPowerResult:
     """Keep each given value; every null field carries `reason`."""
 
     def tag(value: object) -> WindowUnavailableReason | None:
         return None if value is not None else reason
 
+    bounds = _relative_bounds(n, admission, df, reason, baseline, procedure)
     return SwitchbackWindowPowerResult(
         baseline=baseline,
         procedure=procedure,
@@ -492,6 +583,10 @@ def _window_result(
         df_unavailable_reason=tag(df),
         standard_error_unavailable_reason=tag(standard_error),
         power_unavailable_reason=tag(power),
+        mde_relative=mde[0],
+        mde_relative_unavailable_reason=mde[1],
+        relative_bounds_probability=bounds[0],
+        relative_bounds_probability_unavailable_reason=bounds[1],
     )
 
 
@@ -553,6 +648,29 @@ def _closed_form_power(
     return _closed(n, delta, baseline, procedure).power
 
 
+def _window_power(
+    n: int,
+    delta: float,
+    baseline: SwitchbackWindowBaseline,
+    procedure: ContrastDecisionProcedure,
+    mde: tuple[float | None, WindowUnavailableReason | None] = _MDE_NOT_REQUESTED,
+) -> SwitchbackWindowPowerResult:
+    """Power at a checked count and effect; `mde` carries the percent-of-control effect."""
+    closed = _closed(n, delta, baseline, procedure)
+    return _window_result(
+        baseline,
+        procedure,
+        closed.reason,
+        n=n,
+        delta=delta,
+        admission=closed.admission,
+        df=closed.df,
+        standard_error=closed.standard_error,
+        power=closed.power,
+        mde=mde,
+    )
+
+
 def switchback_window_power(
     n: int,
     delta: float,
@@ -568,18 +686,7 @@ def switchback_window_power(
     delta = _check_delta(delta)
     count = _check_window_count(n, minimum=_grain_minimum(baseline))
     _check_procedure(baseline, procedure)
-    closed = _closed(count, delta, baseline, procedure)
-    return _window_result(
-        baseline,
-        procedure,
-        closed.reason,
-        n=count,
-        delta=delta,
-        admission=closed.admission,
-        df=closed.df,
-        standard_error=closed.standard_error,
-        power=closed.power,
-    )
+    return _window_power(count, delta, baseline, procedure)
 
 
 def switchback_window_minimum_detectable_effect(
@@ -609,6 +716,7 @@ def switchback_window_minimum_detectable_effect(
             df=closed.df,
             standard_error=closed.standard_error,
             power=None,
+            mde=_relative_mde(baseline, None, closed.reason),
         )
     if closed.admission <= target_power:
         return _window_result(
@@ -621,6 +729,7 @@ def switchback_window_minimum_detectable_effect(
             df=closed.df,
             standard_error=closed.standard_error,
             power=None,
+            mde=_relative_mde(baseline, None, "unattained"),
         )
     assert closed.df is not None and closed.standard_error is not None
     two_sided = procedure.alternative == "two-sided"
@@ -629,7 +738,10 @@ def switchback_window_minimum_detectable_effect(
     effect = procedure.null_abs
     if offset > 0:
         effect += _search_sign(procedure) * closed.standard_error * offset
-    return switchback_window_power(count, effect, baseline, procedure)
+    effect = _check_delta(effect)
+    return _window_power(
+        count, effect, baseline, procedure, mde=_relative_mde(baseline, effect, None)
+    )
 
 
 def switchback_window_required_size(
