@@ -410,7 +410,8 @@ def test_nearest_admitted_is_none_when_no_cell_admits_a_design():
     assert caught.value.context["nearest_admitted"] is None
 
 
-def test_warehouse_cuped_plan_entry_refuses_on_multi_arm_design():
+@pytest.mark.parametrize("warehouse_forecasts", [True, False])
+def test_warehouse_cuped_plan_entry_refuses_on_multi_arm_design(warehouse_forecasts):
     from types import SimpleNamespace
 
     from pydantic import BaseModel
@@ -437,7 +438,7 @@ def test_warehouse_cuped_plan_entry_refuses_on_multi_arm_design():
             [MetricSpec(name="orders", type="mean")],
             plan,
             assignment=_k6_assignment(),
-            warehouse_forecasts=True,
+            warehouse_forecasts=warehouse_forecasts,
             treatment_arms=2,
         )
     assert (caught.value.code, caught.value.context["reason"]) == (_IDENTIFICATION, _REASON)

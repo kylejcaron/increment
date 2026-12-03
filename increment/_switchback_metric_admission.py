@@ -563,12 +563,9 @@ def forecast_column(spec: MetricSpec, reject: Reject) -> str | None:
 
 
 def _warehouse_forecast_columns(
-    entries: tuple[Any, ...], metrics: tuple[Any, ...], *, warehouse_forecasts: bool
+    entries: tuple[Any, ...], metrics: tuple[Any, ...]
 ) -> dict[str, str]:
-    """Return CUPED forecast columns read from plan entries on the warehouse route.
-
-    The declaration's ``forecasts`` relation must exist exactly when a plan entry uses CUPED.
-    """
+    """Return CUPED forecast columns read from plan entries on the warehouse route."""
     metric_types = {metric.name: metric.type for metric in metrics}
     forecasts: dict[str, str] = {}
     for entry in entries:
@@ -582,6 +579,15 @@ def _warehouse_forecast_columns(
         )
         if column is not None:
             forecasts[entry.metric] = column
+    return forecasts
+
+
+def _refuse_unmatched_forecast_relation(
+    forecasts: dict[str, str], *, warehouse_forecasts: bool | None
+) -> None:
+    """The declaration's ``forecasts`` relation must exist exactly when a plan entry uses CUPED."""
+    if warehouse_forecasts is None:
+        return
     if forecasts and not warehouse_forecasts:
         refuse_switchback_metric(
             message="CUPED on this warehouse switchback requires a forecasts relation on the design",
@@ -594,7 +600,6 @@ def _warehouse_forecast_columns(
             field="design.forecasts",
             reason="unused_forecasts",
         )
-    return forecasts
 
 
 def treatment_arm_count(assignment: SwitchbackAssignment) -> int:
@@ -742,9 +747,7 @@ def validate_switchback_metric_admission(
                 reason="ignored_metric_option",
             )
     if warehouse_forecasts is not None:
-        forecasts.update(
-            _warehouse_forecast_columns(entries, metrics, warehouse_forecasts=warehouse_forecasts)
-        )
+        forecasts.update(_warehouse_forecast_columns(entries, metrics))
     elif pre_assignment_forecasts is not None and not forecasts:
         refuse_switchback_metric(
             message="A forecast frame requires a mean with Method.cuped(covariates='column').",
@@ -762,6 +765,7 @@ def validate_switchback_metric_admission(
                     metric=metric.name,
                     nearest_admitted=None,
                 )
+    _refuse_unmatched_forecast_relation(forecasts, warehouse_forecasts=warehouse_forecasts)
     if any(getattr(metric, "window_days", None) is not None for metric in metrics):
         refuse_switchback_metric(
             message="switchback metrics do not support window_days",
