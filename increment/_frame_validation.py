@@ -19,6 +19,7 @@ import numpy as np
 from increment._evidence_types import MissingValueAccount
 from increment._labels import boolean_group_count_aliases, canonical_group_label
 from increment._metric_specs import MetricsArg, MetricSpec, coerce_metrics
+from increment._switchback_refusals import SWITCHBACK_ASSIGNMENT
 from increment.errors import (
     PACKAGE_FRAMES,
     CapabilityError,
@@ -2447,7 +2448,12 @@ class SwitchbackSchedule:
     def treated(self) -> np.ndarray:
         """The sole arm's indicators; a multi-arm schedule is read through ``treated_by_arm``."""
         if len(self.treated_by_arm) != 1:
-            raise ValueError("multi-arm schedule has no single treated array; use treated_by_arm")
+            refuse(
+                SWITCHBACK_ASSIGNMENT,
+                message="multi-arm schedule has no single treated array; use treated_by_arm",
+                reason="multi_arm_schedule",
+                arms=tuple(self.treated_by_arm),
+            )
         (treated,) = self.treated_by_arm.values()
         return treated
 
@@ -2471,12 +2477,22 @@ def _arm_quotas(
     """Return each treatment arm's treated-period quota per unit-cycle."""
     if treated_periods is None or isinstance(treated_periods, int):
         if treated_periods is not None and len(treatments) > 1:
-            raise ValueError("a multi-arm schedule needs a per-arm treated_periods mapping")
+            refuse(
+                SWITCHBACK_ASSIGNMENT,
+                message="a multi-arm schedule needs a per-arm treated_periods mapping",
+                reason="per_arm_quota_required",
+                arms=tuple(treatments),
+            )
         return dict.fromkeys(treatments, treated_periods)
     if set(treated_periods) != set(treatments):
-        raise ValueError(
-            "per-arm treated_periods must name exactly the treatment arms "
-            f"{sorted(treatments)}; got {sorted(treated_periods)}"
+        refuse(
+            SWITCHBACK_ASSIGNMENT,
+            message=(
+                "per-arm treated_periods must name exactly the treatment arms "
+                f"{sorted(treatments)}; got {sorted(treated_periods)}"
+            ),
+            reason="per_arm_quota_arms",
+            arms=tuple(treatments),
         )
     return dict(treated_periods)
 

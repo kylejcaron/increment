@@ -2819,9 +2819,9 @@ def test_one_hazard_has_one_code_and_context_across_every_layer():
     """A ``finite_sample`` request on a metric that is not a conversion or retention rate, and
     on a CUPED-adjusted method, is refused with the same code and typed context whether a
     definition, a frame metric, an estimator method or a power plan carries it."""
-    from increment._metric_specs import MetricSpec
     from increment.estimation.arm_contract import ArmPlanningProcedure
     from increment.estimation.engine import Method
+    from increment.frame import MetricSpec
 
     metric_code = "conversion_inference.finite_sample.metric_type"
     cuped_code = "conversion_inference.finite_sample.cuped"

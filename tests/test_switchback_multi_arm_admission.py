@@ -7,7 +7,6 @@ from typing import Literal, cast
 import pytest
 
 from increment._literals import Alternative, Role
-from increment._metric_specs import MetricSpec
 from increment._switchback_metric_admission import (
     MULTI_ARM_ADMISSION,
     MultiArmDesign,
@@ -16,6 +15,7 @@ from increment._switchback_metric_admission import (
 )
 from increment.compatibility import _conservative_divide
 from increment.errors import CodedError
+from increment.frame import MetricSpec
 from increment.semantics.assignment import FixedCountOrder, SwitchbackAssignment, SwitchbackWindow
 from increment.switchback import UnitCycleTApproximation, _validated_unit_cycle_references
 

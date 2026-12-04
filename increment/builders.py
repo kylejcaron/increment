@@ -482,10 +482,11 @@ def _bind_switchback(  # noqa: PLR0913
     pre_assignment_forecasts: IntoDataFrame | None = None,
 ) -> SourceBinding:
     from increment._study import with_derived_allocation
+    from increment.semantics.design import Randomized
     from increment.switchback import from_switchback_panel
 
     identification, assignment = resolve_declaration(schedule, identification, assignment)
-    if assignment is not None:
+    if assignment is not None and isinstance(identification, Randomized):
         identification = with_derived_allocation(identification, assignment)
 
     source = from_switchback_panel(

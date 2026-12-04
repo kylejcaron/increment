@@ -1497,8 +1497,10 @@ burn-out step, and reports the same pair estimates as the integer-column frame. 
 warehouse route the multi-arm admission runs before the check that events fall inside the
 declared horizon, so a design outside the table refuses first. With a declared allocation, a
 scheme other than fixed count refuses on the warehouse route with
-`facade.study.switchback_study.identification_exactly_one`; without one, it refuses with
-`source.frame.switchback.identification` and `invalid_allocation`. For a refused
+`facade.study.switchback_study.identification_exactly_one`. Without one, a per-window coin
+(`bernoulli_window`) refuses with `source.frame.switchback.identification` and `invalid_allocation`
+unless the schedule logs exactly one treatment arm; a scheme without per-arm counts refuses with
+`facade.study.switchback_study.identification_allocation_exactly`. For a refused
 design, either choose an admitted design from the table above, or analyse each treatment
 arm against control as its own two-arm study.
 

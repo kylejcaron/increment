@@ -757,7 +757,11 @@ def test_compiled_plan_carries_the_split_level_through_the_wire():
 
 
 class _Rejected(Exception):
-    """Carries the reason of a schedule rejection raised by the test callbacks."""
+    """A schedule rejection raised by the test callbacks, carrying its coded reason."""
+
+    def __init__(self, reason):
+        super().__init__(reason)
+        self.reason = reason
 
 
 def _reject(*, message, reason, **context):
@@ -810,7 +814,7 @@ def test_multi_arm_schedule_refuses_a_broken_per_arm_quota():
             "u2": {0: ("B", "C", "A"), 1: ("A", "C", "B")},
         }
     )
-    with pytest.raises(_Rejected, match="invalid_period_assignment"):
+    with pytest.raises(_Rejected) as caught:
         _validate_switchback_schedule(
             frame,
             keys=_SCHEDULE_KEYS,
@@ -824,6 +828,7 @@ def test_multi_arm_schedule_refuses_a_broken_per_arm_quota():
             reject_missingness=_reject,
             reject_schedule=_reject,
         )
+    assert caught.value.reason == "invalid_period_assignment"
 
 
 def test_multi_arm_schedule_refuses_a_third_label():
@@ -833,7 +838,7 @@ def test_multi_arm_schedule_refuses_a_third_label():
             "u2": {0: ("B", "C", "A"), 1: ("A", "C", "B")},
         }
     )
-    with pytest.raises(_Rejected, match="third_arm"):
+    with pytest.raises(_Rejected) as caught:
         _validate_switchback_schedule(
             frame,
             keys=_SCHEDULE_KEYS,
@@ -847,6 +852,7 @@ def test_multi_arm_schedule_refuses_a_third_label():
             reject_missingness=_reject,
             reject_schedule=_reject,
         )
+    assert caught.value.reason == "third_arm"
 
 
 def test_multi_arm_quota_mapping_must_name_every_treatment_arm():
