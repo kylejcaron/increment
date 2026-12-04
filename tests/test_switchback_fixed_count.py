@@ -1327,10 +1327,10 @@ def test_frame_route_keeps_a_supported_arm_pair_when_its_sibling_is_unsupported(
         _arm_assignment(6, {"B": 2, "C": 2}),
         {"A": 1 / 3, "B": 1 / 3, "C": 1 / 3},
     )
-    available = {
-        r.treatment_group: r.sampling_available for r in view_readout(experiment, resolver)
-    }
-    assert available == {"B": False, "C": True}
+    rows = {r.treatment_group: r for r in view_readout(experiment, resolver)}
+    assert {group: row.sampling_available for group, row in rows.items()} == {"B": False, "C": True}
+    assert rows["B"].sampling_reason_context["reason"] == "missing_position_support"
+    assert rows["B"].sampling_reason_context["positions"] == (0,)
 
 
 def test_missing_response_on_a_logged_three_arm_schedule_is_refused_with_its_code():
