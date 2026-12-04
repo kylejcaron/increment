@@ -205,17 +205,22 @@ def _bind_definitions(
         from increment.switchback import (
             _frame_groups,
             default_unit_cycle_references,
-            treatment_arm_count,
             validate_switchback_metric_admission,
         )
 
-        sequence = experiment.design.assignment.sequence
+        assignment = experiment.design.assignment
+        sequence = assignment.sequence
+        per_arm = assignment.per_arm_fixed_count
+        treatment_arms: tuple[str, ...] = ()
+        if per_arm:
+            treated = cast(dict[str, int], cast(FixedCountOrder, sequence).treated_periods)
+            treatment_arms = tuple(str(arm) for arm in treated)
         forecast_columns = validate_switchback_metric_admission(
             metrics,
             experiment.plan,
             warehouse_forecasts=experiment.design.forecasts is not None,
-            assignment=experiment.design.assignment,
-            treatment_arms=treatment_arm_count(experiment.design.assignment),
+            assignment=assignment,
+            treatment_arms=len(treatment_arms) if per_arm else 1,
             fact_columns=(
                 (fact.name, fact.column) for source in defs.fact_sources for fact in source.facts
             ),
@@ -223,12 +228,6 @@ def _bind_definitions(
         references = default_unit_cycle_references(
             [metric for metric in metrics if metric.name not in forecast_columns], sequence
         )
-        per_arm = experiment.design.assignment.per_arm_fixed_count
-        treatment_arms: tuple[str, ...] = ()
-        if per_arm:
-            sequence = cast(FixedCountOrder, experiment.design.assignment.sequence)
-            treated = cast(dict[str, int], sequence.treated_periods)
-            treatment_arms = tuple(str(arm) for arm in treated)
         procedures = compile_contrast_procedures(
             experiment.plan,
             metrics,

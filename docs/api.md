@@ -395,15 +395,19 @@ values.
   moment-t interpretation. Pilot power does not certify coverage: see the
   [fixed-count calendar](reference/switchback-inference.md#unadjusted-means-and-conversions)
   and [paired measurements](reference/switchback-inference.md#coverage-with-few-units-or-blocks).
-- `from_switchback_frame` and the warehouse switchback declaration analyse several
-  treatment arms for a fixed-count order with one treated-period count per arm
-  (`FixedCountOrder(treated_periods={...})`). Each treatment arm is one comparison
-  against control. The allocation is derived from the per-arm counts when omitted.
-  A written allocation that disagrees with the counts refuses with reason
-  `unequal_allocation`. Designs outside the multi-arm admission table, and ratio,
-  forecast-adjusted and unit-cycle reference metrics on a several-arm design,
-  refuse with `source.frame.switchback.identification` and reason
-  `multi_arm_design_not_evaluated`. No error code is retired. See the
+- `from_switchback_frame` and the warehouse switchback declaration analyse two treatment
+  arms against one control for a fixed-count order with one treated-period count per arm
+  (`FixedCountOrder(treated_periods={...})`). Each treatment arm is one comparison against
+  control. A several-arm design runs only with a row in the multi-arm admission table, which
+  fixes its schedule, grain, alternative, plan alpha and smallest units and cycles. Each
+  primary metric's alpha is divided across its two comparisons (Bonferroni); guardrail and
+  unassigned metrics keep the full alpha. The allocation is derived from the per-arm counts
+  when omitted. A written allocation that disagrees with the counts refuses with reason
+  `unequal_allocation`. A design with three or more treatment arms, a design outside the
+  table, and ratio, forecast-adjusted (CUPED) or unit-cycle reference metrics on a
+  several-arm design refuse with `source.frame.switchback.identification` and reason
+  `multi_arm_design_not_evaluated`. On the warehouse route, a two-treatment-arm calendar
+  reports a schedule defect before an event-horizon defect. No error code is retired. See the
   [switchback guide](guides/switchback.md#compare-several-treatment-arms).
 - `increment.power.switchback_schedule_refusal_probability` checks the chance a drawn schedule is refused before outcomes are read.
 

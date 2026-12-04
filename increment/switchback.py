@@ -556,7 +556,7 @@ class FrameSwitchbackSource:
                 if stats.aggregation == "any"
                 else SwitchbackTrajectoryBaseline
             )
-            # Multi-arm designs leave ``treated`` unset and raise before this point.
+            # Pilot profiles are built with the treated mask; multi-arm comparisons raise above.
             assert self._treated is not None
             return model.from_pilot(
                 assignment=self.context.study.assignment,
