@@ -2131,12 +2131,15 @@ def _multi_arm_fixed_count_stats(
     }
     for treatment in sorted(counts):
         treated = labels == treatment
+        control_mask = labels == summaries.control_group
         unsupported = np.union1d(
             _admit_fixed_count(treated, shared=shared, allow_missing=True),
-            _admit_fixed_count(
-                labels == summaries.control_group, shared=shared, allow_missing=True
-            ),
+            _admit_fixed_count(control_mask, shared=shared, allow_missing=True),
         )
+        # A position where only a third arm occurs is not a gap in this pair's support.
+        pair_occupied = treated | control_mask
+        pair_occupied = pair_occupied[0] if shared else pair_occupied.reshape(-1, k)
+        unsupported = unsupported[pair_occupied.any(axis=0)[unsupported]]
         draws = treated[0] if shared else treated.reshape(-1, k)
         m = counts[treatment]
         pair_k = control_count + m

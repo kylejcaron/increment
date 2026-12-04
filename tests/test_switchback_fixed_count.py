@@ -1117,7 +1117,9 @@ def test_multi_arm_pair_is_unavailable_when_control_lacks_position_support():
     assert b.failure_context["positions"] == (0, 1, 4)
 
 
-def _three_arm_frame(seed, *, units=4, cycles=14, arms_per_cycle=("A", "A", "B", "B", "C", "C")):
+def _three_arm_frame(
+    seed, *, units=4, cycles=14, arms_per_cycle=("A", "A", "B", "B", "C", "C"), pinned_first=None
+):
     rng = random.Random(seed)
     shifts = {"A": 0.0, "B": 2.0, "C": -1.0}
     rows = []
@@ -1125,6 +1127,8 @@ def _three_arm_frame(seed, *, units=4, cycles=14, arms_per_cycle=("A", "A", "B",
         for cycle in range(cycles):
             arms = list(arms_per_cycle)
             rng.shuffle(arms)
+            if pinned_first is not None:
+                arms = [pinned_first, *(arm for arm in arms if arm != pinned_first)]
             for period, arm in enumerate(arms):
                 for step in range(4):
                     value = (
@@ -1230,6 +1234,22 @@ def test_one_position_per_arm_frame_reports_each_pair_with_one_treated_period():
         (r.treatment_group, r.periods_per_cycle, r.treated_periods, r.treatment_probability)
         for r in results
     } == {("B", 2, 1, 0.5), ("C", 2, 1, 0.5)}
+
+
+def test_pair_is_reported_when_a_third_arm_alone_holds_a_position():
+    experiment, resolver = _run_frame(
+        _three_arm_frame(3, arms_per_cycle=("A", "B", "C"), pinned_first="C"),
+        _arm_assignment(3, {"B": 1, "C": 1}),
+        {"A": 1 / 3, "B": 1 / 3, "C": 1 / 3},
+    )
+    results = list(view_readout(experiment, resolver))
+    (pair,) = (r for r in results if r.treatment_group == "B")
+    assert pair.estimate is not None
+    assert (pair.periods_per_cycle, pair.treated_periods, pair.treatment_probability) == (
+        2,
+        1,
+        0.5,
+    )
 
 
 def test_unadmitted_three_arm_design_refuses_before_metric_values_are_read():
