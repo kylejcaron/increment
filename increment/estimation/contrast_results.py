@@ -583,6 +583,13 @@ class ContrastResult(_FixedCountMetadata):
             or (estimate is not None and (estimate.lb is not None or estimate.ub is not None))
         ):
             return False
+        if reason == "missing_position_support":
+            return (
+                self.multi_arm_comparison
+                and self.failure_code == "source.frame.switchback.schedule"
+                and estimate is None
+                and self.failure_context.get("treatment_group") == self.treatment_group
+            )
         if reason == "unobserved_response":
             return (
                 self.failure_code == "source.frame.switchback.response_unobserved"

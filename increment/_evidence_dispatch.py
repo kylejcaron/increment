@@ -18,6 +18,7 @@ from increment.declarations import Method
 from increment.errors import InvalidRequestError, RefusalSpec, raiser, refusals
 from increment.errors import refuse as _refuse
 from increment.estimation.contrast import (
+    SwitchbackArmComparisons,
     SwitchbackMetricStats,
     UnavailableContrastStats,
     WindowContrastStats,
@@ -165,15 +166,21 @@ class ContrastHandler:
                 execution_context=execution_context,
             )
             stats[metric.name] = evidence
-            computation = compute_contrast(evidence, procedure)
-            results.extend(computation.results)
-            if not computation.results:
-                assert isinstance(
-                    evidence,
-                    (SwitchbackMetricStats, WindowContrastStats, UnavailableContrastStats),
-                )
-                (failure,) = computation.failures.values()
-                results.append(unavailable_contrast(evidence, procedure, failure))
+            items = (
+                evidence.comparisons
+                if isinstance(evidence, SwitchbackArmComparisons)
+                else (evidence,)
+            )
+            for item in items:
+                computation = compute_contrast(item, procedure)
+                results.extend(computation.results)
+                if not computation.results:
+                    assert isinstance(
+                        item,
+                        (SwitchbackMetricStats, WindowContrastStats, UnavailableContrastStats),
+                    )
+                    (failure,) = computation.failures.values()
+                    results.append(unavailable_contrast(item, procedure, failure))
         rows = scope_contrast_results(
             results,
             metrics=request.metrics,

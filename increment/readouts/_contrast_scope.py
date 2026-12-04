@@ -33,6 +33,7 @@ if TYPE_CHECKING:
 
     from increment.estimation.contrast import (
         ContrastStats,
+        SwitchbackArmComparisons,
         SwitchbackMetricStats,
         UnavailableContrastStats,
     )
@@ -100,7 +101,10 @@ def scope_contrast_results(
     results: Sequence[ContrastResult],
     *,
     metrics: Sequence[Metric],
-    stats: Mapping[str, ContrastStats | SwitchbackMetricStats | UnavailableContrastStats],
+    stats: Mapping[
+        str,
+        ContrastStats | SwitchbackArmComparisons | SwitchbackMetricStats | UnavailableContrastStats,
+    ],
     procedures: Mapping[str, Any],
     component_source: str | None = None,
     dimension: str | None = None,
@@ -109,6 +113,8 @@ def scope_contrast_results(
     effective_modes: Mapping[str, Literal["captured", "live", "provider"]] | None = None,
 ) -> ContrastResults:
     """Stamp every selected contrast, including cells without a decision."""
+    from increment.estimation.contrast import SwitchbackArmComparisons
+
     components = [
         component(
             kind="unit_evidence_rows",
@@ -177,8 +183,25 @@ def scope_contrast_results(
 
     metric_types = declared_metric_types(metrics)
     unavailable = tuple(sorted(row.metric for row in results if not row.sampling_available))
+    arm_metrics = {
+        metric for metric, value in stats.items() if isinstance(value, SwitchbackArmComparisons)
+    }
+    unavailable_comparisons = tuple(
+        sorted(
+            (row.metric, row.treatment_group)
+            for row in results
+            if not row.sampling_available and row.metric in arm_metrics
+        )
+    )
     complete = not unavailable
-    scope_reason = {"unavailable_metrics": unavailable} if unavailable else None
+    scope_reason = {
+        key: value
+        for key, value in (
+            ("unavailable_metrics", unavailable),
+            ("unavailable_comparisons", unavailable_comparisons),
+        )
+        if value
+    } or None
     stamped = [
         row.model_copy(
             update={
@@ -199,7 +222,14 @@ def scope_contrast_results(
         sorted({group for row in results for group in (row.control_group, row.treatment_group)})
     )
     design = next(iter(stats.values()), None)
-    if design is not None and design.randomization_law == "fixed_count":
+    if isinstance(design, SwitchbackArmComparisons):
+        integrity = fixed_count_integrity(
+            periods=design.periods_per_cycle,
+            treated=design.treated_periods,
+            grain=design.independence_grain,
+            draws=design.draws,
+        )
+    elif design is not None and design.randomization_law == "fixed_count":
         assert design.periods_per_cycle is not None and design.treated_periods is not None
         integrity = fixed_count_integrity(
             periods=design.periods_per_cycle,

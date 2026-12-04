@@ -41,10 +41,21 @@ ALLOCATION_MISSING_OR_NONCONSTANT_REFUSAL = RefusalSpec(
 
 
 def fixed_count_integrity(
-    *, periods: int, treated: int, grain: Literal["unit_cycle", "shared_block"], draws: int
+    *,
+    periods: int,
+    treated: int | Mapping[str, int],
+    grain: Literal["unit_cycle", "shared_block"],
+    draws: int,
 ) -> IntegrityResult:
     """Fixed arm counts cannot diagnose bias in how the positions were selected."""
     from increment.estimation.readout_types import IntegrityResult
+
+    if isinstance(treated, int):
+        treated_periods: int | dict[str, int] = treated
+        treatment_probability: float | dict[str, float] = treated / periods
+    else:
+        treated_periods = dict(treated)
+        treatment_probability = {arm: count / periods for arm, count in treated.items()}
 
     return IntegrityResult(
         status="not_applicable",
@@ -57,9 +68,9 @@ def fixed_count_integrity(
         randomization_grain=grain,
         context={
             "randomization_law": "fixed_count",
+            "treated_periods": treated_periods,
+            "treatment_probability": treatment_probability,
             "periods_per_cycle": periods,
-            "treated_periods": treated,
-            "treatment_probability": treated / periods,
             "order_draws": draws,
         },
     )

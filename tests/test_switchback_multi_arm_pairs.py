@@ -171,3 +171,57 @@ def test_planning_baseline_refuses_schedule_gap_without_reading_forecast_fields(
     with pytest.raises(InvalidRequestError) as caught:
         source.planning_baseline(source.metrics[0])
     assert caught.value.context["reason"] == "missing_position_support"
+
+
+def test_scope_names_each_unavailable_arm_and_integrity_counts_each_arm():
+    from increment.estimation.contrast import SwitchbackArmComparisons, unavailable_contrast
+    from increment.readouts._contrast_scope import scope_contrast_results
+
+    _, reader = _build(_two_arm_rows(), _assignment(6, 2, "unit_cycle"))
+    source = bound_source(reader)
+    procedure = ContrastDecisionProcedure(
+        reference=UnitCycleTApproximation(),
+        metric="response",
+        role="primary",
+        alternative="two-sided",
+        null_abs=0.0,
+        alpha=0.05,
+    )
+    pairs = (
+        _schedule_pair(
+            metric="response", treatment="B", periods=2, treated=1, multi_arm_comparison=True
+        ),
+        _schedule_pair(
+            metric="response", treatment="C", periods=3, treated=2, multi_arm_comparison=True
+        ),
+    )
+    comparisons = SwitchbackArmComparisons(
+        metric="response",
+        control_group="A",
+        periods_per_cycle=4,
+        treated_periods={"B": 1, "C": 2},
+        independence_grain="unit_cycle",
+        draws=20,
+        comparisons=pairs,
+    )
+    results = []
+    for item in pairs:
+        (failure,) = estimate_contrast(item, procedure).failures.values()
+        results.append(unavailable_contrast(item, procedure, failure))
+    rows = scope_contrast_results(
+        results,
+        metrics=source.metrics,
+        stats={"response": comparisons},
+        procedures={"response": procedure},
+    )
+    assert rows.metadata is not None
+    first = next(iter(rows))
+    assert first.decision_scope_reason_context is not None
+    assert first.decision_scope_reason_context["unavailable_comparisons"] == (
+        ("response", "B"),
+        ("response", "C"),
+    )
+    (scope,) = rows.metadata.scope.by_source.values()
+    (integrity,) = scope.integrity
+    assert dict(integrity.context["treated_periods"]) == {"B": 1, "C": 2}
+    assert dict(integrity.context["treatment_probability"]) == {"B": 0.25, "C": 0.5}
