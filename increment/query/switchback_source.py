@@ -981,7 +981,7 @@ class SwitchbackWarehouseSource:
         )
         self._assignment_evidence, self._order_cycles = _reduce_switchback_assignment_schedule(
             experiment=self.context.study_id,
-            schedule=cast(Any, schedule_state),
+            schedule=schedule_state,
             cycles=cycles,
             assignment=assignment,
             control_arm=control,
