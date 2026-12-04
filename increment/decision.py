@@ -428,6 +428,7 @@ class CompiledDecisionPlan(CodedModel, BaseModel):
     q: float = Field(gt=0.0, lt=1.0)
     q_explicit: bool = False
     path: Literal["warehouse", "frame", "frame/contrast"]
+    arm_count: int = Field(default=1, ge=1, exclude_if=lambda value: value == 1)
     inference: AsymptoticMean | AlwaysValid | MixedFamily | FixedInference = FixedInference()
     compliance: SequentialCompliancePolicy | None = None
     procedures: Mapping[str, DecisionProcedure]

@@ -25,12 +25,14 @@ from increment._switchback_metric_admission import (
 from increment.builders import _admit_multi_arm_registration
 from increment.compatibility import _conservative_divide
 from increment.decision import compile_contrast_procedures
+from increment.decision_wire import compiled_plan_from_dict, compiled_plan_to_dict
 from increment.errors import CodedError, InvalidRequestError
 from increment.estimation.contrast_results import ContrastResult
 from increment.estimation.decision_types import ContrastDecisionProcedure, PValueEvidence
 from increment.estimation.results import contrast_p_value, contrast_rejection_side
 from increment.estimators import FixedCountOrder, SwitchbackAssignment, SwitchbackWindow
 from increment.kernel.experiment import Experiment
+from increment.plan import compile_decision_plan
 from increment.semantics.design import Randomized
 from increment.semantics.models import AnalysisPlan, ExperimentMetric, MeanMetric
 from increment.semantics.unit_cycle import UnitCycleTApproximation
@@ -739,6 +741,19 @@ def test_single_arm_primary_level_is_unchanged():
         plan, (_metric("orders"), _metric("visits")), path="frame/contrast"
     )
     assert procedures["orders"].alpha == _conservative_divide(0.05, 2)
+
+
+def test_compiled_plan_carries_the_split_level_through_the_wire():
+    plan = AnalysisPlan(alpha=0.05, alternative="greater", primary=("orders", "visits"))
+    compiled = compile_decision_plan(
+        plan,
+        (_metric("orders"), _metric("visits")),
+        path="frame/contrast",
+        treatment_arms=("B", "C"),
+    )
+    restored = compiled_plan_from_dict(compiled_plan_to_dict(compiled))
+    assert restored.arm_count == 2
+    assert {procedure.alpha for procedure in restored.procedures.values()} == {0.0125}
 
 
 class _Rejected(Exception):
