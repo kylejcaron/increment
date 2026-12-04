@@ -5812,6 +5812,30 @@ def _three_arm_declaration(schedule, independence_unit, cycles):
     )
 
 
+def _three_arm_calendar_declaration(cycles):
+    periods, treated, _pattern = _THREE_ARM_SCHEDULES["A1"]
+    return _switchback(
+        cycles=cycles,
+        assignment={
+            "sequence": {
+                "scheme": "fixed_count",
+                "treated_periods": treated,
+                "independence_unit": "unit_cycle",
+            },
+            "window": {"washout_steps": 0, "observation_steps": 1},
+            "periods_per_cycle": periods,
+            "calendar": _CALENDAR,
+        },
+        columns={
+            "unit": "store",
+            "cycle": "cycle",
+            "period": "period",
+            "group": "arm",
+            "timestamp": "ordered_at",
+        },
+    )
+
+
 def _create_schedule_tables(con, rows):
     assignment_rows = sorted({(r["store"], r["cycle"], r["period"], r["arm"]) for r in rows})
     con.raw_sql("CREATE SCHEMA analytics")
@@ -5918,32 +5942,47 @@ def test_warehouse_three_arm_matches_frame_route(tmp_path, independence_unit, sc
         assert warehouse_row.standard_error == pytest.approx(frame_row.standard_error, rel=1e-12)
         assert warehouse_row.dof == pytest.approx(frame_row.dof, rel=1e-12)
         assert warehouse_row.alpha == frame_row.alpha
+        assert warehouse_row.alpha == 0.025
         assert warehouse_row.probability_ct == frame_row.probability_ct
         assert warehouse_row.periods_per_cycle == frame_row.periods_per_cycle
         assert warehouse_row.treated_periods == frame_row.treated_periods
         assert warehouse_row.treatment_probability == frame_row.treatment_probability == 0.5
 
 
-def test_warehouse_unadmitted_multi_arm_design_refuses_before_observation_reads(tmp_path):
+@pytest.mark.parametrize("calendar", [False, True])
+def test_warehouse_unadmitted_multi_arm_design_refuses_before_observation_reads(tmp_path, calendar):
     ibis = pytest.importorskip("ibis")
 
     from tests.analysis_factory import view_readout
 
     # Three cycles is below the admission table's minimum for four units at this alpha.
+    # A calendar design with no outcome table rows has no events in its horizon, so only
+    # admission can refuse it before the horizon check.
     cycles = 3
     rows = _three_arm_rows("A1", "unit_cycle", cycles)
+    declaration = (
+        _three_arm_calendar_declaration(cycles)
+        if calendar
+        else _three_arm_declaration("A1", "unit_cycle", cycles)
+    )
     con = ibis.duckdb.connect()
+    _create_schedule_tables(con, rows)
+    # The outcome table exists but is empty, so its name resolves while no row can be read.
+    if calendar:
+        con.raw_sql(
+            "CREATE TABLE analytics.absent_outcomes "
+            "(store VARCHAR, ordered_at TIMESTAMP, purchase BIGINT)"
+        )
+    else:
+        _create_outcome_table(con, [])
     experiment, reader = _bind(
         tmp_path,
         con,
-        _three_arm_declaration("A1", "unit_cycle", cycles),
+        declaration,
         metrics=[_MEAN_ORDERS],
         primary=["orders"],
         allocation=_THREE_ARM_ALLOCATION,
     )
-    _create_schedule_tables(con, rows)
-    # The outcome table exists but is empty, so its name resolves while no row can be read.
-    _create_outcome_table(con, [])
     try:
         with pytest.raises(CodedError) as caught:
             view_readout(experiment, reader)
@@ -5952,6 +5991,7 @@ def test_warehouse_unadmitted_multi_arm_design_refuses_before_observation_reads(
         con.disconnect()
     assert caught.value.code == "source.frame.switchback.identification"
     assert caught.value.context["reason"] == "multi_arm_design_not_evaluated"
+    assert caught.value.context["metric"] == "orders"
 
 
 def test_warehouse_ratio_metric_on_multi_arm_design_refuses_before_observation_reads(tmp_path):
@@ -6176,12 +6216,13 @@ def test_warehouse_missing_response_in_one_arm_matches_frame_route(tmp_path):
     assert frame_ab.estimate is not None and warehouse_ab.estimate is not None
     assert warehouse_ab.estimate.value == pytest.approx(frame_ab.estimate.value, rel=1e-12)
     assert warehouse_ab.standard_error == pytest.approx(frame_ab.standard_error, rel=1e-12)
-    for readout in (frame_rows, warehouse_rows):
-        assert not readout["C"].sampling_available
-        assert readout["C"].sampling_reason_code == "source.frame.switchback.response_unobserved"
-        context = readout["C"].sampling_reason_context
-        assert context is not None
-        assert context["arm"] == "C"
+    frame_c, warehouse_c = frame_rows["C"], warehouse_rows["C"]
+    for row in (frame_c, warehouse_c):
+        assert not row.sampling_available
+        assert row.sampling_reason_code == "source.frame.switchback.response_unobserved"
+    assert warehouse_c.sampling_reason_context is not None
+    assert warehouse_c.sampling_reason_context["arm"] == "C"
+    assert warehouse_c.sampling_reason_context == frame_c.sampling_reason_context
 
 
 def test_warehouse_missing_response_in_control_makes_every_pair_unavailable(tmp_path):
@@ -6231,14 +6272,14 @@ def test_warehouse_missing_response_in_control_makes_every_pair_unavailable(tmp_
         con.disconnect()
     assert set(frame_rows) == set(warehouse_rows) == {"B", "C"}
     # Every pair includes the unobserved control, so no pair keeps an estimate on either route.
-    for readout in (frame_rows, warehouse_rows):
-        for treatment in ("B", "C"):
-            row = readout[treatment]
+    for treatment in ("B", "C"):
+        frame_row, warehouse_row = frame_rows[treatment], warehouse_rows[treatment]
+        for row in (frame_row, warehouse_row):
             assert not row.sampling_available
             assert row.sampling_reason_code == "source.frame.switchback.response_unobserved"
-            context = row.sampling_reason_context
-            assert context is not None
-            assert context["arm"] == "control"
+        assert warehouse_row.sampling_reason_context is not None
+        assert warehouse_row.sampling_reason_context["arm"] == "control"
+        assert warehouse_row.sampling_reason_context == frame_row.sampling_reason_context
 
 
 def test_warehouse_per_arm_quota_violation_refuses_before_observation_reads(tmp_path):

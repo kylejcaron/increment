@@ -96,7 +96,7 @@ class SwitchbackRelations:
     forecasts: Any | None
     period: str
     step: str
-    horizon: EventHorizon | None = None
+    horizon_counts: Any | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -339,12 +339,13 @@ class SwitchbackWarehouseSource:
             period,
             group,
         )
-        if relations.horizon is not None:
+        if relations.horizon_counts is not None:
             assert self._diagnostics is not None
+            horizon = self._check_horizon(relations.horizon_counts)
             self._diagnostics = self._diagnostics.model_copy(
                 update={
-                    "events_before_start": relations.horizon.before_start,
-                    "events_after_end": relations.horizon.after_end,
+                    "events_before_start": horizon.before_start,
+                    "events_after_end": horizon.after_end,
                 }
             )
         return prepared
@@ -1356,9 +1357,9 @@ class SwitchbackWarehouseSource:
                 refuse_switchback_live_read()
             raise
 
-    def _check_horizon(self, pinned: Any) -> EventHorizon:
-        """Read the one horizon counts row from the capture and refuse an unusable horizon."""
-        row = pinned.source_sql("switchback:event_horizon").to_pyarrow().to_pylist()[0]
+    def _check_horizon(self, counts: Any) -> EventHorizon:
+        """Read the one horizon counts row from the captured relation; refuse an unusable horizon."""
+        row = counts.to_pyarrow().to_pylist()[0]
         return horizon_from_counts(
             row,
             timestamp=self._timestamp_column(),
@@ -1371,8 +1372,8 @@ class SwitchbackWarehouseSource:
     ) -> tuple[Any, SwitchbackRelations]:
         """Capture only roles and requested outcomes; assignment checks omit outcomes.
 
-        A calendar's event horizon counts are captured with the outcomes and checked before
-        any caller reads an outcome.
+        A calendar's event horizon counts are captured with the outcomes and checked in
+        prepare_schedule_for_relations, after schedule admission and before any outcome read.
         """
         relations = self.resolve_relations()
         unit, cycle, period, step, group = self._role_columns(relations)
@@ -1446,20 +1447,15 @@ class SwitchbackWarehouseSource:
         def captured(key: str) -> Any:
             return pinned.source_sql(key) if key in projected else None
 
-        try:
-            horizon = self._check_horizon(pinned) if calendar else None
-            return pinned, SwitchbackRelations(
-                roster=captured("switchback:roster"),
-                schedule=captured("switchback:schedule"),
-                observations=captured("switchback:observations"),
-                forecasts=captured("switchback:forecasts"),
-                period=relations.period,
-                step=relations.step,
-                horizon=horizon,
-            )
-        except BaseException:
-            pinned.drop_materialized()
-            raise
+        return pinned, SwitchbackRelations(
+            roster=captured("switchback:roster"),
+            schedule=captured("switchback:schedule"),
+            observations=captured("switchback:observations"),
+            forecasts=captured("switchback:forecasts"),
+            period=relations.period,
+            step=relations.step,
+            horizon_counts=captured("switchback:event_horizon"),
+        )
 
     def contrast_stats(self, metric: Any) -> Any:
         refuse_operation(
