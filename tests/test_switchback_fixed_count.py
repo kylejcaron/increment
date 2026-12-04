@@ -1512,55 +1512,31 @@ def test_unadmitted_three_arm_design_refuses_before_metric_values_are_read():
 
 
 def test_decision_verdict_retains_the_available_arm_and_withholds_only_the_unavailable_arm():
-    from types import SimpleNamespace
+    from increment import run
 
-    from increment.decide.evaluator import _contrast_verdict
-    from increment.estimation.contrast import estimate_contrast, unavailable_contrast
-    from increment.readouts._contrast_scope import scope_contrast_results
-
-    _, resolver = _run_frame(
+    experiment, resolver = from_switchback_frame(
         _repeated_three_arm_frame(),
-        _arm_assignment(6, {"B": 2, "C": 2}),
-        {"A": 1 / 3, "B": 1 / 3, "C": 1 / 3},
+        unit="unit",
+        cycle="cycle",
+        period="period",
+        step="step",
+        group="group",
+        metrics={"value": "mean"},
+        identification=Randomized(
+            control_group="A", allocation={"A": 1 / 3, "B": 1 / 3, "C": 1 / 3}
+        ),
+        assignment=_arm_assignment(6, {"B": 2, "C": 2}),
+        plan=AnalysisPlan(alpha=0.05, alternative="two-sided", primary=("value",)),
     )
-    source = bound_source(resolver)
-    metric = next(m for m in source.metrics if m.name == "value")
-    arm = source.contrast_stats(metric)
-    procedure = ContrastDecisionProcedure(
-        reference=UnitCycleTApproximation(),
-        metric="value",
-        role="primary",
-        alternative="two-sided",
-        null_abs=0.0,
-        alpha=0.05,
-    )
-    results = []
-    for row in arm.comparisons:
-        computation = estimate_contrast(row, procedure)
-        if computation.results:
-            results.append(computation.results[0])
-        else:
-            failure = next(iter(computation.failures.values()))
-            results.append(unavailable_contrast(row, procedure, failure))
-    scoped = scope_contrast_results(
-        results,
-        metrics=source.metrics,
-        stats={},
-        arm_comparisons={"value": arm},
-        procedures={"value": procedure},
-    )
+    try:
+        result = run(experiment, resolver)
+    finally:
+        resolver.close()
 
-    def verdict(result):
-        cell = SimpleNamespace(
-            row_payload={"data": json.loads(result.model_dump_json())},
-            provenance=SimpleNamespace(run_id="run"),
-            identity=SimpleNamespace(
-                key=SimpleNamespace(metric="value"), hash=lambda: result.treatment_group
-            ),
-        )
-        return _contrast_verdict(cell, {"value": procedure})
-
-    verdicts = {result.treatment_group: verdict(result) for result in scoped}
+    verdicts = {}
+    for cell in result.run.cells:
+        verdict = next(v for v in result.decisions.cells if v.identity_hash == cell.identity.hash())
+        verdicts[cell.identity.key.treatment_group] = verdict
     assert verdicts["C"].status in {"reject", "retain"}
     assert verdicts["B"].status == "not_evaluated"
     assert verdicts["B"].reason_codes == ("source.frame.switchback.schedule",)
