@@ -1516,6 +1516,7 @@ depends_on = [
   "increment._evidence_refusals",
   "increment._metric_specs",
   "increment._source_types",
+  "increment._frame_validation",
   "increment._switchback_refusals",
   "increment._frame_switchback_calendar",
   "increment.query._switchback_calendar",

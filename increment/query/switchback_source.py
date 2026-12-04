@@ -16,6 +16,7 @@ from increment._assignment_refusals import refuse_assignment_selection
 from increment._evidence_refusals import refuse_operation
 from increment._fact_resolution_refusals import FACT_DECLARED_ANY
 from increment._frame_switchback_calendar import EventHorizon
+from increment._frame_validation import SwitchbackSchedule
 from increment._metric_specs import MetricSpec
 from increment._source_types import EvidenceCapabilities, refuse_switchback_live_read
 from increment._study import derive_window_allocation
@@ -54,24 +55,6 @@ from increment.switchback import (
     classify_forecast_values,
     reduce_switchback_period_summaries,
 )
-
-
-class _ScheduleState:
-    def __init__(self, units: tuple[object, ...], treated: np.ndarray) -> None:
-        self.units = units
-        self.treated = treated
-
-    @property
-    def control_first(self) -> np.ndarray:
-        return ~self.treated[..., 0]
-
-    @property
-    def ct_cycles(self) -> int:
-        return int(self.control_first.sum())
-
-    @property
-    def tc_cycles(self) -> int:
-        return int(self.control_first.size) - self.ct_cycles
 
 
 def _is_numeric_out_of_range(error: Exception) -> bool:
@@ -974,7 +957,7 @@ class SwitchbackWarehouseSource:
         treated = np.asarray(
             [assigned[key] == treatment for key in expected_keys], dtype=bool
         ).reshape(len(units), len(cycles), periods)
-        schedule_state = _ScheduleState(units, treated)
+        schedule_state = SwitchbackSchedule(units=units, treated_by_arm={treatment: treated})
         treated_periods = sequence.single_count if isinstance(sequence, FixedCountOrder) else 1
         invalid = np.flatnonzero(treated.sum(axis=2).ravel() != treated_periods)
         if invalid.size and not isinstance(sequence, BernoulliWindowOrder):
