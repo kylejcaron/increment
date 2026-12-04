@@ -807,6 +807,32 @@ def test_multi_arm_schedule_meets_each_arm_quota():
     assert schedule.treated_by_arm["C"][0, 0].tolist() == [False, False, True]
 
 
+def test_multi_arm_schedule_has_no_single_treated_array():
+    frame = _schedule_frame(
+        {
+            "u1": {0: ("A", "B", "C"), 1: ("C", "A", "B")},
+            "u2": {0: ("B", "C", "A"), 1: ("A", "C", "B")},
+        }
+    )
+    schedule = _validate_switchback_schedule(
+        frame,
+        keys=_SCHEDULE_KEYS,
+        group="arm",
+        control="A",
+        treatments=("B", "C"),
+        cycles=[0, 1],
+        step_domain=range(1),
+        periods_per_cycle=3,
+        treated_periods={"B": 1, "C": 1},
+        reject_missingness=_reject,
+        reject_schedule=_reject,
+    )
+    with pytest.raises(CodedError) as caught:
+        _ = schedule.treated
+    assert caught.value.code == "source.frame.switchback.assignment"
+    assert caught.value.context["reason"] == "multi_arm_schedule"
+
+
 def test_multi_arm_schedule_refuses_a_broken_per_arm_quota():
     frame = _schedule_frame(
         {
