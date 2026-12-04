@@ -312,6 +312,7 @@ class ContrastStats(_FixedCountMetadata):
 
     model_config = ConfigDict(frozen=True, extra="forbid", revalidate_instances="always")
     metric: str = Field(min_length=1)
+    multi_arm_comparison: bool = Field(default=False, strict=True, exclude_if=lambda x: x is False)
     aggregation: Literal["sum", "any"]
     probability_ct: float | None = Field(gt=0.0, lt=1.0)
     randomization_law: RandomizationLaw
@@ -350,7 +351,11 @@ class ContrastStats(_FixedCountMetadata):
             _raise("estimation.contrast.metric_components", metric=self.metric)
         _validate_retained_window(self.observation_steps, self.retained_steps, self.carryover_order)
         _validate_assignment_metadata(self.randomization_law, self.independence_grain)
-        self._validate_exposure(self.randomization_law, self.probability_ct)
+        self._validate_exposure(
+            self.randomization_law,
+            self.probability_ct,
+            multi_arm_comparison=self.multi_arm_comparison,
+        )
         _validate_replication_counts(
             self.randomization_law,
             self.independence_grain,
@@ -405,6 +410,7 @@ class _MetricDesign(_FixedCountMetadata):
 
     model_config = ConfigDict(frozen=True, extra="forbid", revalidate_instances="always")
     metric: str = Field(min_length=1)
+    multi_arm_comparison: bool = Field(default=False, strict=True, exclude_if=lambda x: x is False)
     aggregation: ContrastAggregation
     forecast_column: str | None = Field(default=None, min_length=1, exclude_if=lambda v: v is None)
     probability_ct: float | None = Field(gt=0, lt=1)
@@ -432,7 +438,11 @@ class _MetricDesign(_FixedCountMetadata):
     def _valid_schedule(self):
         _validate_retained_window(self.observation_steps, self.retained_steps, self.carryover_order)
         _validate_assignment_metadata(self.randomization_law, self.independence_grain)
-        self._validate_exposure(self.randomization_law, self.probability_ct)
+        self._validate_exposure(
+            self.randomization_law,
+            self.probability_ct,
+            multi_arm_comparison=self.multi_arm_comparison,
+        )
         _validate_replication_counts(
             self.randomization_law,
             self.independence_grain,
@@ -921,6 +931,7 @@ def _envelope_result(
         role=procedure.role,
         estimand="mean_unit_retained_window_difference",
         aggregation=stats.aggregation,
+        multi_arm_comparison=stats.multi_arm_comparison,
         probability_ct=stats.probability_ct,
         randomization_law=stats.randomization_law,
         independence_grain=stats.independence_grain,
@@ -1151,6 +1162,7 @@ def _t_reference_result(
         role=procedure.role,
         estimand=estimand,
         aggregation=stats.aggregation,
+        multi_arm_comparison=stats.multi_arm_comparison,
         probability_ct=stats.probability_ct,
         periods_per_cycle=stats.periods_per_cycle,
         treated_periods=stats.treated_periods,

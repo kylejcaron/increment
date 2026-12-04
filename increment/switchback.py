@@ -483,6 +483,14 @@ class FrameSwitchbackSource:
         if isinstance(stats, UnavailableContrastStats):
             if stats.failure_code == "source.frame.switchback.response_unobserved":
                 self._missing[metric.name].refuse_planning()
+            if stats.failure_code == "source.frame.switchback.schedule":
+                _reject_schedule(
+                    message=(
+                        f"Metric {metric.name!r} has no planning spread for treatment group "
+                        f"{stats.treatment_group!r}: the schedule lacks position support."
+                    ),
+                    **stats.failure_context,
+                )
             _reject_metric(
                 message=(
                     f"Metric {metric.name!r} is missing a forecast in {stats.forecast_column!r} "
@@ -1935,12 +1943,28 @@ def _fixed_count_stats(
     assert isinstance(sequence, FixedCountOrder)
     if isinstance(sequence.treated_periods, dict):
         return _multi_arm_fixed_count_stats(assignment, specs, summaries)
+    return _arm_contrasts(
+        specs,
+        summaries,
+        treated_count=sequence.single_count,
+        independence_unit=sequence.independence_unit,
+    )
+
+
+def _arm_contrasts(
+    specs: Sequence[MetricSpec],
+    summaries: RetainedPeriodSummaries,
+    *,
+    treated_count: int,
+    independence_unit: Literal["unit_cycle", "shared_block"],
+    multi_arm_comparison: bool = False,
+) -> dict[str, ContrastStats]:
     order = _unit_order(summaries.units, _reject_units)
     units, cycles, k = len(order), len(summaries.cycles), summaries.periods_per_cycle
     treated = np.asarray(summaries.arms) == summaries.treatment_group
     treated = treated.reshape(len(summaries.units), cycles, k)[order]
-    m = sequence.single_count
-    shared = sequence.independence_unit == "shared_block"
+    m = treated_count
+    shared = independence_unit == "shared_block"
     n = cycles if shared else units
     per_replicate = units if shared else cycles
     replicate = np.arange(n)[None, :, None] if shared else np.arange(n)[:, None, None]
@@ -1970,9 +1994,10 @@ def _fixed_count_stats(
             )
         stats[spec.name] = ContrastStats(
             metric=spec.name,
+            multi_arm_comparison=multi_arm_comparison,
             aggregation="any" if spec.type == "conversion" else "sum",
             randomization_law="fixed_count",
-            independence_grain=sequence.independence_unit,
+            independence_grain=independence_unit,
             periods_per_cycle=k,
             treated_periods=m,
             treatment_probability=m / k,
@@ -2035,6 +2060,7 @@ def _multi_arm_fixed_count_stats(
                         randomization_law="fixed_count",
                         independence_grain=sequence.independence_unit,
                         periods_per_cycle=pair_k,
+                        multi_arm_comparison=True,
                         treated_periods=m,
                         treatment_probability=m / pair_k,
                         washout_steps=summaries.window.washout_steps,
@@ -2093,14 +2119,13 @@ def _multi_arm_fixed_count_stats(
             values=pair_values,
             window=summaries.window,
         )
-        pair_assignment = SwitchbackAssignment(
-            periods_per_cycle=pair_k,
-            sequence=FixedCountOrder(
-                treated_periods=m, independence_unit=sequence.independence_unit
-            ),
-            window=assignment.window,
+        pair_stats = _arm_contrasts(
+            specs,
+            pair_summary,
+            treated_count=m,
+            independence_unit=sequence.independence_unit,
+            multi_arm_comparison=True,
         )
-        pair_stats = _fixed_count_stats(pair_assignment, specs, pair_summary)
         for spec in specs:
             pair_stat = pair_stats[spec.name]
             assert isinstance(pair_stat, ContrastStats)

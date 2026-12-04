@@ -298,7 +298,13 @@ class _FixedCountMetadata(CodedModel, BaseModel):
         default=None, ge=0, strict=True, exclude_if=lambda x: x is None
     )
 
-    def _validate_exposure(self, law: RandomizationLaw, probability_ct: float | None) -> None:
+    def _validate_exposure(
+        self,
+        law: RandomizationLaw,
+        probability_ct: float | None,
+        *,
+        multi_arm_comparison: bool = False,
+    ) -> None:
         k, m, p = self.periods_per_cycle, self.treated_periods, self.treatment_probability
         no_window_counts = all(
             count is None
@@ -314,7 +320,7 @@ class _FixedCountMetadata(CodedModel, BaseModel):
             if (
                 k is not None
                 and m is not None
-                and k >= 3
+                and (k >= 3 or (multi_arm_comparison and k >= 2))
                 and 0 < m < k
                 and p == m / k
                 and probability_ct is None
@@ -353,6 +359,7 @@ class ContrastResult(_FixedCountMetadata):
     method: ContrastMethod = "switchback_unit_t_approximation"
     method_role: Literal["decision"] = "decision"
     role: Role = "unassigned"
+    multi_arm_comparison: bool = Field(default=False, strict=True, exclude_if=lambda x: x is False)
     estimand: ContrastEstimand
     aggregation: ContrastAggregation
     probability_ct: float | None = Field(gt=0.0, lt=1.0)
@@ -610,7 +617,11 @@ class ContrastResult(_FixedCountMetadata):
     def _consistent_design(self) -> ContrastResult:
         _validate_retained_window(self.observation_steps, self.retained_steps, self.carryover_order)
         _validate_assignment_metadata(self.randomization_law, self.independence_grain)
-        self._validate_exposure(self.randomization_law, self.probability_ct)
+        self._validate_exposure(
+            self.randomization_law,
+            self.probability_ct,
+            multi_arm_comparison=self.multi_arm_comparison,
+        )
         replicates = _validate_replication_counts(
             self.randomization_law,
             self.independence_grain,
