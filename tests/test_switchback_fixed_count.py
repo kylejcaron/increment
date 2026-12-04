@@ -857,7 +857,7 @@ def test_multi_arm_schedule_refuses_a_third_label():
 
 def test_multi_arm_quota_mapping_must_name_every_treatment_arm():
     frame = _schedule_frame({"u1": {0: ("A", "B", "C")}, "u2": {0: ("B", "C", "A")}})
-    with pytest.raises(ValueError):
+    with pytest.raises(CodedError) as caught:
         _validate_switchback_schedule(
             frame,
             keys=_SCHEDULE_KEYS,
@@ -871,11 +871,13 @@ def test_multi_arm_quota_mapping_must_name_every_treatment_arm():
             reject_missingness=_reject,
             reject_schedule=_reject,
         )
+    assert caught.value.code == "source.frame.switchback.assignment"
+    assert caught.value.context["reason"] == "per_arm_quota_arms"
 
 
 def test_multi_arm_schedule_refuses_a_single_integer_quota():
     frame = _schedule_frame({"u1": {0: ("A", "B", "C")}, "u2": {0: ("B", "C", "A")}})
-    with pytest.raises(ValueError):
+    with pytest.raises(CodedError) as caught:
         _validate_switchback_schedule(
             frame,
             keys=_SCHEDULE_KEYS,
@@ -889,11 +891,13 @@ def test_multi_arm_schedule_refuses_a_single_integer_quota():
             reject_missingness=_reject,
             reject_schedule=_reject,
         )
+    assert caught.value.code == "source.frame.switchback.assignment"
+    assert caught.value.context["reason"] == "per_arm_quota_required"
 
 
 def test_bad_quota_is_refused_before_a_defective_frame_is_read():
     frame = _schedule_frame({"u1": {0: ("A", None, "C")}, "u2": {0: ("B", "C", "A")}})
-    with pytest.raises(ValueError):
+    with pytest.raises(CodedError) as caught:
         _validate_switchback_schedule(
             frame,
             keys=_SCHEDULE_KEYS,
@@ -907,6 +911,8 @@ def test_bad_quota_is_refused_before_a_defective_frame_is_read():
             reject_missingness=_reject,
             reject_schedule=_reject,
         )
+    assert caught.value.code == "source.frame.switchback.assignment"
+    assert caught.value.context["reason"] == "per_arm_quota_arms"
 
 
 def test_multi_arm_pair_stats_match_hand_computation_and_two_arm_oracle():
