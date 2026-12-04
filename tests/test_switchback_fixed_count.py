@@ -1438,6 +1438,61 @@ def test_missing_response_in_the_control_arm_makes_every_pair_unavailable():
         )
 
 
+def _without_other_step(frame: pl.DataFrame, period: int) -> tuple[pl.DataFrame, str]:
+    """Drop unit u0's cycle-3 step-2 row, a retained step, in one period; return the frame and arm."""
+    row = (
+        (pl.col("unit") == "u0")
+        & (pl.col("cycle") == 3)
+        & (pl.col("period") == period)
+        & (pl.col("step") == 2)
+    )
+    arm = frame.filter(row)["group"].unique().item()
+    return frame.filter(~row), arm
+
+
+def test_absent_response_in_one_arm_leaves_the_pair_without_it_estimable():
+    complete = _repeated_three_arm_frame(_SUPPORTED_SCHEDULE).with_columns(
+        pl.col("value").alias("other")
+    )
+    frame, arm = _without_other_step(complete, period=0)
+    assert arm == "C"
+    _, oracle_resolver = _three_arm_experiment(complete)
+    oracle = bound_source(oracle_resolver)
+    oracle_ab = oracle.contrast_stats(_source_metric(oracle, "other")).comparisons[0]
+
+    _, resolver = _three_arm_experiment(frame)
+    source = bound_source(resolver)
+    other = source.contrast_stats(_source_metric(source, "other"))
+    assert [row.treatment_group for row in other.comparisons] == ["B", "C"]
+    ab, ac = other.comparisons
+    assert ab == oracle_ab
+    assert isinstance(ac, UnavailableContrastStats)
+    assert ac.failure_code == "source.frame.switchback.response_unobserved"
+    assert ac.failure_context["reason"] == "unobserved_response"
+    assert ac.failure_context["arm"] == "C"
+    assert ac.failure_context["missing_count"] == 1
+
+
+def test_unobserved_responses_in_two_treatment_arms_locate_each_pair_at_its_own_arm():
+    complete = _repeated_three_arm_frame(_SUPPORTED_SCHEDULE).with_columns(
+        pl.col("value").alias("other")
+    )
+    frame, arm_c = _with_unobserved_other(complete, period=0)
+    frame, arm_b = _with_unobserved_other(frame, period=1)
+    assert (arm_c, arm_b) == ("C", "B")
+    _, resolver = _three_arm_experiment(frame)
+    source = bound_source(resolver)
+    other = source.contrast_stats(_source_metric(source, "other"))
+    assert [row.treatment_group for row in other.comparisons] == ["B", "C"]
+    # Each pair names the unobserved arm it includes, with that arm's own count and first step.
+    for row, arm, period in ((other.comparisons[0], "B", 1), (other.comparisons[1], "C", 0)):
+        assert isinstance(row, UnavailableContrastStats)
+        assert row.failure_context["arm"] == arm
+        # The window keeps steps 2 and 3 of each four-step period, so each arm has two unobserved.
+        assert row.failure_context["missing_count"] == 2
+        assert row.failure_context["first_missing_key"][2] == period
+
+
 def test_planning_baseline_refuses_a_multi_arm_frame_with_its_coded_error():
     _, resolver = _run_frame(
         _repeated_three_arm_frame(),
