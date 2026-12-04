@@ -12,9 +12,12 @@ Declare one control arm and one or more treatment arms, equal-duration periods a
 fixed analysis horizon. Several treatment arms need a fixed-count order with one
 treated-period count per arm (`FixedCountOrder(treated_periods={...})`); each
 treatment arm is compared with control, and the allocation follows from the counts.
-Several arms refuse ratio metrics, CUPED, contrast references and inferred
-families, and a schedule for several arms cannot be drawn yet, so pass the realized
-schedule. A shared-block design with several arms admits at most 40 units. Pass an eager pandas,
+Several arms refuse ratio metrics, CUPED metrics, unit-cycle contrast references and
+more than three primary metrics. A schedule for several arms cannot be drawn yet, and
+planning for several arms is not supported yet, so pass the realized schedule. A
+several-arm design needs an admission row; the admitted designs have two treatment
+arms and are listed in [Compare several treatment arms](#compare-several-treatment-arms).
+Pass an eager pandas,
 Polars or PyArrow frame to `from_switchback_frame`, or keep the data in the warehouse and
 [declare the switchback in definitions](#analyze-a-switchback-from-warehouse-definitions).
 The randomization determines both the arm allocation and what counts as
@@ -285,8 +288,9 @@ traffic or certify that production used this log.
 Several treatment arms with declared units run the multi-arm admission at
 registration, before any frame is read. A design outside the admission table
 refuses with `source.frame.switchback.identification` and reason
-`multi_arm_design_not_evaluated`; the refusal's context names the nearest
-admitted design. Without declared units only the plan-level limits are
+`multi_arm_design_not_evaluated`. The refusal's context names the nearest admitted design
+when one exists for the same schedule, grain, alternative and alpha level; otherwise it is
+empty. Without declared units only the plan-level limits are
 checked: at most three primary metrics, and a plan alpha of 0.01, 0.05 or 0.10.
 
 Every position must appear in both arms across the independent draws.
@@ -1237,8 +1241,8 @@ is different: it invalidates the whole study
 
 ### Compare several treatment arms
 
-A fixed-count switchback can compare one control with two or three treatment
-arms in one design. Give each arm's count per cycle in `treated_periods` and
+A fixed-count switchback can compare one control with two treatment arms in one
+design. Give each arm's count per cycle in `treated_periods` and
 leave out `allocation`: Increment derives it as each arm's count divided by the
 positions per cycle. Here `B` and `C` each take 2 of the 6 positions, and the
 control `A` takes the other 2, so each arm has allocation 1/3.
@@ -1411,10 +1415,12 @@ keep the full alpha for each comparison. The plan alpha must be 0.01, 0.05, or
 table.
 Up to three primary metrics are supported; a fourth refuses.
 
-**Admission.** A several-arm design runs only when its schedule, grain,
-alternative and alpha level have an admission row, and its units and cycles
-reach a passing size in that row. Three schedules are admitted, each at both
-grains and at all twelve evaluated alpha levels:
+**Admission.** A several-arm design runs only when its schedule, grain, alternative and
+plan alpha (0.01, 0.05 or 0.10) have an admission row. The row sets the smallest units
+and cycles it admits; a smaller design refuses. Shared-block designs admit at most 40
+units. The full table is `calibration/protocols/switchback_multiple_arms.admission.md`,
+which lists each row's bounds. Three schedules are admitted, each at both grains and at
+all twelve evaluated alpha levels:
 
 | Schedule (positions per cycle; positions per arm) | Grains | Alpha levels |
 | --- | --- | --- |
@@ -1424,7 +1430,7 @@ grains and at all twelve evaluated alpha levels:
 
 Of the 1,944 grid rows, 1,689 are admitted. A row that passes without being
 upward-closed is not admitted, and the admission file lists it with its bounds.
-Shared-block designs admit at most 40 units. Above the grid, admission rests on
+Above the grid, admission rests on
 an anchor of 60 units and 112 cycles, which is 16 weeks of daily cycles; for
 shared-block designs only cycles extend above the grid. Eight admitted groups
 failed their anchor, so for them error at the anchor scale is not shown to be
@@ -1479,20 +1485,20 @@ contract, not the message text.
 | More than three primary metrics | `source.frame.switchback.identification` | `multi_arm_design_not_evaluated` |
 | Plan alpha outside 0.01, 0.05, 0.10 | `source.frame.switchback.identification` | `multi_arm_design_not_evaluated` |
 | Design or size without an admission row | `source.frame.switchback.identification` | `multi_arm_design_not_evaluated` |
-| Scheme other than fixed count | `source.frame.switchback.identification` | `multi_arm_design_not_evaluated` |
-| Sizing a several-arm design for planning | `source.frame.switchback.identification` | `multi_arm_design_not_evaluated` |
+| Scheme other than fixed count | `source.frame.switchback.identification` | `invalid_allocation` |
+| Sizing a several-arm design for planning | `power.switchback.baseline` | `per_arm_counts` |
 | Drawing a schedule with per-arm counts | `source.frame.switchback.assignment` | `no_schedule_draw` |
 
 Drawing a schedule for several arms is not yet supported. Supply the arm of
 each unit, cycle and period in the schedule table instead.
 
 A timestamped calendar works with several arms on the frame route, including a
-burn-out step. The test `test_three_arm_calendar_frame_with_burnout_matches_integer_columns`
-checks that such a frame reports the same pair estimates as the integer-column
-frame. On the warehouse route the multi-arm admission runs before the event-horizon
-check, so a design outside the table refuses first. For a refused design, either
-choose an admitted design from the table above, or analyse each treatment arm
-against control as its own two-arm study.
+burn-out step, and reports the same pair estimates as the integer-column frame. On the
+warehouse route the multi-arm admission runs before the check that events fall inside the declared horizon, so a design
+outside the table refuses first. A scheme other than fixed count refuses on the warehouse
+route with `facade.study.switchback_study.identification_exactly_one`. For a refused
+design, either choose an admitted design from the table above, or analyse each treatment
+arm against control as its own two-arm study.
 
 **Availability per pair.** Each control-versus-arm pair is estimated from the
 positions where only those two arms run. A position where a third arm runs is
