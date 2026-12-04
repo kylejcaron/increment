@@ -161,6 +161,8 @@ def _admit_multi_arm_registration(
     study: SwitchbackStudyEnvelope,
     procedures: Mapping[str, ContrastDecisionProcedure],
     *,
+    control: str,
+    treatments: tuple[str, ...],
     plan: AnalysisPlan | None = None,
 ) -> None:
     """Refuse a several-arm registration the committed multi-arm admission table does not cover.
@@ -170,9 +172,6 @@ def _admit_multi_arm_registration(
     design is judged only when the study declares its units; a registration without them is
     checked against the plan-level limits alone.
     """
-    from increment.switchback import _switchback_groups
-
-    control, treatments = _switchback_groups(study.identification, study.assignment)
     if len(treatments) < 2:
         return
     primaries = [name for name, procedure in procedures.items() if procedure.role == "primary"]
@@ -268,9 +267,14 @@ def _bind_definitions(
         references = default_unit_cycle_references(
             [metric for metric in metrics if metric.name not in forecast_columns], sequence
         )
-        groups = None
-        if experiment.design.assignment.per_arm_fixed_count:
-            groups = _switchback_groups(cast(Randomized, design), experiment.design.assignment)
+        per_arm = experiment.design.assignment.per_arm_fixed_count
+        treatment_arms: tuple[str, ...] = ()
+        if per_arm:
+            from increment.semantics.assignment import FixedCountOrder
+
+            sequence = cast(FixedCountOrder, experiment.design.assignment.sequence)
+            treated = cast(dict[str, int], sequence.treated_periods)
+            treatment_arms = tuple(str(arm) for arm in treated)
         procedures = compile_contrast_procedures(
             experiment.plan,
             metrics,
@@ -278,12 +282,14 @@ def _bind_definitions(
             contrast_references=references,
             forecast_columns=forecast_columns,
             forecasts_from_plan=True,
-            treatment_arms=() if groups is None else groups[1],
+            treatment_arms=treatment_arms,
         )
-        if groups is not None:
+        if per_arm:
             # Several-arm analysis is not routed yet: admission runs, then the per-arm mapping
             # refuses before any read.
-            control, treatments = groups
+            control, treatments = _switchback_groups(
+                cast(Randomized, design), experiment.design.assignment
+            )
             randomized = cast(Randomized, design)
             _admit_multi_arm_registration(
                 SwitchbackStudyEnvelope(
@@ -296,6 +302,8 @@ def _bind_definitions(
                     ),
                 ),
                 procedures,
+                control=control,
+                treatments=treatments,
                 plan=experiment.plan,
             )
             _single_treatment(randomized, experiment.design.assignment, control, treatments)

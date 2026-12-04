@@ -586,7 +586,9 @@ def test_registration_refuses_unadmitted_multi_arm_design():
         None, (_metric("orders"),), path="frame/contrast", treatment_arms=("B", "C")
     )
     with pytest.raises(CodedError) as caught:
-        _admit_multi_arm_registration(study, procedures, plan=None)
+        _admit_multi_arm_registration(
+            study, procedures, control="A", treatments=("B", "C"), plan=None
+        )
     assert (caught.value.code, caught.value.context["reason"]) == (
         "source.frame.switchback.identification",
         "multi_arm_design_not_evaluated",
@@ -648,8 +650,11 @@ def test_registration_refuses_plan_alpha_outside_base_levels():
         plan, (_metric("orders"),), path="frame/contrast", treatment_arms=("B", "C")
     )
     with pytest.raises(CodedError) as caught:
-        _admit_multi_arm_registration(_warehouse_study(), procedures, plan=plan)
+        _admit_multi_arm_registration(
+            _warehouse_study(), procedures, control="A", treatments=("B", "C"), plan=plan
+        )
     assert caught.value.context["reason"] == "multi_arm_design_not_evaluated"
+    assert caught.value.code == "source.frame.switchback.identification"
 
 
 def test_registration_refuses_more_than_three_primary_metrics():
@@ -662,8 +667,46 @@ def test_registration_refuses_more_than_three_primary_metrics():
         treatment_arms=("B", "C"),
     )
     with pytest.raises(CodedError) as caught:
-        _admit_multi_arm_registration(_warehouse_study(), procedures, plan=plan)
+        _admit_multi_arm_registration(
+            _warehouse_study(), procedures, control="A", treatments=("B", "C"), plan=plan
+        )
     assert caught.value.context["reason"] == "multi_arm_design_not_evaluated"
+    assert caught.value.code == "source.frame.switchback.identification"
+
+
+@pytest.mark.parametrize(
+    "primaries", [("orders",), ("orders", "visits"), ("orders", "visits", "clicks")]
+)
+def test_registration_admits_one_to_three_primaries_with_a_guardrail(primaries):
+    plan = AnalysisPlan(
+        alpha=0.05,
+        alternative="greater",
+        primary=primaries,
+        guardrails=(ExperimentMetric(metric="latency", margin_abs=0.02),),
+    )
+    procedures = compile_contrast_procedures(
+        plan,
+        (
+            *(_metric(name) for name in primaries),
+            MeanMetric(
+                name="latency",
+                entity="user",
+                fact="revenue",
+                aggregation="sum",
+                preferred_direction="decrease",
+            ),
+        ),
+        path="frame/contrast",
+        treatment_arms=("B", "C"),
+    )
+    study = SwitchbackStudyEnvelope(
+        identification=_three_arm_design(),
+        assignment=_arm_assignment(6, {"B": 2, "C": 2}),
+        observation_design=SwitchbackObservationDesign(
+            units=tuple(f"s{i}" for i in range(40)), cycles=28, complete_event_metrics=()
+        ),
+    )
+    _admit_multi_arm_registration(study, procedures, control="A", treatments=("B", "C"), plan=plan)
 
 
 def test_primary_level_is_split_over_primaries_and_arms():
