@@ -1113,13 +1113,13 @@ def test_multi_arm_pair_is_unavailable_when_control_lacks_position_support():
     assert b.failure_context["positions"] == (0, 1, 4)
 
 
-def _three_arm_frame(seed, *, units=4, cycles=14):
+def _three_arm_frame(seed, *, units=4, cycles=14, arms_per_cycle=("A", "A", "B", "B", "C", "C")):
     rng = random.Random(seed)
     shifts = {"A": 0.0, "B": 2.0, "C": -1.0}
     rows = []
     for unit in range(units):
         for cycle in range(cycles):
-            arms = ["A", "A", "B", "B", "C", "C"]
+            arms = list(arms_per_cycle)
             rng.shuffle(arms)
             for period, arm in enumerate(arms):
                 for step in range(4):
@@ -1197,3 +1197,42 @@ def test_three_arm_pair_matches_the_two_arm_route_on_its_own_positions():
     assert pair.estimate.value == pytest.approx(oracle.estimate.value, rel=1e-12)
     assert pair.standard_error == pytest.approx(oracle.standard_error, rel=1e-12)
     assert pair.dof == pytest.approx(oracle.dof, rel=1e-12)
+
+
+def test_three_arm_frame_runs_without_a_written_allocation():
+    experiment, resolver = _run_frame(
+        _three_arm_frame(3), _arm_assignment(6, {"B": 2, "C": 2}), None
+    )
+    results = list(view_readout(experiment, resolver))
+    assert {r.treatment_group: r.treatment_probability for r in results} == {"B": 0.5, "C": 0.5}
+
+
+def test_three_arm_omitted_and_written_allocation_give_identical_experiment_json():
+    frame = _three_arm_frame(3)
+    assignment = _arm_assignment(6, {"B": 2, "C": 2})
+    omitted, _ = _run_frame(frame, assignment, None)
+    written, _ = _run_frame(frame, assignment, {"A": 1 / 3, "B": 1 / 3, "C": 1 / 3})
+    assert omitted.to_json() == written.to_json()
+
+
+def test_one_position_per_arm_frame_reports_each_pair_with_one_treated_period():
+    experiment, resolver = _run_frame(
+        _three_arm_frame(3, arms_per_cycle=("A", "B", "C")),
+        _arm_assignment(3, {"B": 1, "C": 1}),
+        {"A": 1 / 3, "B": 1 / 3, "C": 1 / 3},
+    )
+    results = list(view_readout(experiment, resolver))
+    assert {
+        (r.treatment_group, r.periods_per_cycle, r.treated_periods, r.treatment_probability)
+        for r in results
+    } == {("B", 2, 1, 0.5), ("C", 2, 1, 0.5)}
+
+
+def test_unadmitted_three_arm_design_refuses_before_metric_values_are_read():
+    frame = _three_arm_frame(3, units=2).with_columns(pl.col("value").cast(pl.Utf8))
+    with pytest.raises(InvalidRequestError) as caught:
+        _run_frame(
+            frame, _arm_assignment(6, {"B": 2, "C": 2}), {"A": 1 / 3, "B": 1 / 3, "C": 1 / 3}
+        )
+    assert caught.value.code == "source.frame.switchback.identification"
+    assert caught.value.context["reason"] == "multi_arm_design_not_evaluated"
