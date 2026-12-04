@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import math
 import random
+from datetime import UTC, datetime, timedelta
 from fractions import Fraction
 from itertools import combinations
 from pathlib import Path
@@ -34,6 +35,7 @@ from increment.estimators import FixedCountOrder, SwitchbackAssignment, Switchba
 from increment.frame import MetricSpec
 from increment.kernel.experiment import Experiment
 from increment.plan import compile_decision_plan
+from increment.semantics.assignment import SwitchbackCalendar
 from increment.semantics.design import Randomized
 from increment.semantics.models import AnalysisPlan, ExperimentMetric, MeanMetric, MethodSpec
 from increment.semantics.unit_cycle import UnitCycleTApproximation
@@ -1171,6 +1173,71 @@ def _ab_only_frame(frame):
     return frame.filter(pl.col("group").is_in(["A", "B"])).with_columns(
         (pl.col("period").rank("dense").over(["unit", "cycle"]) - 1).alias("period")
     )
+
+
+def test_three_arm_calendar_frame_with_burnout_matches_integer_columns():
+    start = datetime(2026, 3, 2, 8, tzinfo=UTC)
+    periods, steps = 6, 3
+    window = SwitchbackWindow(washout_steps=0, observation_steps=2, burnout_steps=1)
+    sequence = FixedCountOrder(treated_periods={"B": 2, "C": 2}, independence_unit="unit_cycle")
+    allocation = {"A": 1 / 3, "B": 1 / 3, "C": 1 / 3}
+    identification = Randomized(control_group="A", allocation=allocation)
+    frame = _three_arm_frame(3, units=4, cycles=14).filter(pl.col("step") < steps)
+    integer_experiment, integer_resolver = from_switchback_frame(
+        frame,
+        unit="unit",
+        cycle="cycle",
+        period="period",
+        step="step",
+        group="group",
+        metrics={"value": "mean"},
+        identification=identification,
+        assignment=SwitchbackAssignment(
+            periods_per_cycle=periods, sequence=sequence, window=window
+        ),
+    )
+    timestamped = frame.with_columns(
+        (
+            start
+            + pl.duration(
+                hours=pl.col("cycle") * periods * steps + pl.col("period") * steps + pl.col("step")
+            )
+        ).alias("at")
+    ).drop("step")
+    log = frame.select("unit", "cycle", "period", "group").unique()
+    calendar_experiment, calendar_resolver = from_switchback_frame(
+        timestamped,
+        unit="unit",
+        cycle="cycle",
+        period="period",
+        step=None,
+        timestamp="at",
+        group="group",
+        metrics=[MetricSpec(name="value", missing="zero")],
+        identification=identification,
+        assignment=SwitchbackAssignment(
+            periods_per_cycle=periods,
+            sequence=sequence,
+            window=window,
+            calendar=SwitchbackCalendar(start=start, step=timedelta(hours=1)),
+        ),
+        schedule=SwitchbackObservationSchedule(
+            assignments=log,
+            units=tuple(f"u{unit}" for unit in range(4)),
+            cycles=14,
+            complete_event_metrics=("value",),
+        ),
+    )
+    integer = sorted(
+        (r.treatment_group, r.model_dump())
+        for r in view_readout(integer_experiment, integer_resolver)
+    )
+    calendar = sorted(
+        (r.treatment_group, r.model_dump())
+        for r in view_readout(calendar_experiment, calendar_resolver)
+    )
+    assert [pair for pair, _ in calendar] == ["B", "C"]
+    assert calendar == integer
 
 
 def test_three_arm_frame_reports_each_treatment_against_control():
