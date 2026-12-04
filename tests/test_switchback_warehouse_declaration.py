@@ -5949,6 +5949,57 @@ def test_warehouse_three_arm_matches_frame_route(tmp_path, independence_unit, sc
         assert warehouse_row.treatment_probability == frame_row.treatment_probability == 0.5
 
 
+def test_warehouse_calendar_three_arm_matches_integer_route(tmp_path):
+    ibis = pytest.importorskip("ibis")
+
+    from tests.analysis_factory import contrast_rows, view_readout
+
+    # The calendar's step is one day, so a row at cycle c and period p sits at day
+    # c * periods + p and reports the same pair estimates as the integer-column route.
+    periods = _THREE_ARM_SCHEDULES["A1"][0]
+    start = datetime(2026, 3, 2)
+
+    def stamp(row):
+        return start + timedelta(days=row["cycle"] * periods + row["period"])
+
+    rows = _three_arm_rows("A1", "unit_cycle", _THREE_ARM_CYCLES)
+    frame_experiment, frame_reader = _three_arm_frame(
+        rows, "A1", "unit_cycle", _THREE_ARM_CYCLES, _THREE_ARM_ALLOCATION
+    )
+    con = ibis.duckdb.connect()
+    warehouse_experiment, warehouse_reader = _bind(
+        tmp_path,
+        con,
+        _three_arm_calendar_declaration(_THREE_ARM_CYCLES),
+        metrics=[_MEAN_ORDERS],
+        primary=["orders"],
+        allocation=_THREE_ARM_ALLOCATION,
+    )
+    _create_schedule_tables(con, rows)
+    outcome_values = ", ".join(
+        f"('{r['store']}', TIMESTAMP '{stamp(r)}', {r['purchase']})" for r in rows
+    )
+    con.raw_sql(
+        "CREATE TABLE analytics.absent_outcomes "
+        "(store VARCHAR, ordered_at TIMESTAMP, purchase BIGINT)"
+    )
+    con.raw_sql(f"INSERT INTO analytics.absent_outcomes VALUES {outcome_values}")
+    try:
+        frame_rows = contrast_rows(view_readout(frame_experiment, frame_reader))
+        warehouse_rows = contrast_rows(view_readout(warehouse_experiment, warehouse_reader))
+    finally:
+        frame_reader.close()
+        warehouse_reader.close()
+        con.disconnect()
+    assert [row.treatment_group for row in warehouse_rows] == ["B", "C"]
+    assert len(frame_rows) == len(warehouse_rows) == 2
+    for frame_row, warehouse_row in zip(frame_rows, warehouse_rows, strict=True):
+        assert warehouse_row.estimate is not None and frame_row.estimate is not None
+        assert warehouse_row.estimate.value == pytest.approx(frame_row.estimate.value, rel=1e-12)
+        assert warehouse_row.standard_error == pytest.approx(frame_row.standard_error, rel=1e-12)
+        assert warehouse_row.alpha == frame_row.alpha == 0.025
+
+
 @pytest.mark.parametrize("calendar", [False, True])
 def test_warehouse_unadmitted_multi_arm_design_refuses_before_observation_reads(tmp_path, calendar):
     ibis = pytest.importorskip("ibis")

@@ -382,6 +382,23 @@ WAREHOUSE_SWITCHBACK_INTERACTIONS: Mapping[str, SwitchbackInteraction] = {
             "request",
         ),
     ),
+    "several_arms_clock_time": SwitchbackInteraction(
+        "Several treatment arms on a clock-time calendar",
+        SwitchbackVerdict(
+            "supported",
+            None,
+            "a calendar three-arm design matches the integer-column route on every pair",
+            f"{_WAREHOUSE_SWITCHBACK_TESTS}::test_warehouse_calendar_three_arm_matches_integer_route",
+            "request",
+        ),
+        frame=SwitchbackVerdict(
+            "supported",
+            None,
+            "a calendar three-arm frame with burnout matches the integer-column route",
+            "tests/test_switchback_fixed_count.py::test_three_arm_calendar_frame_with_burnout_matches_integer_columns",
+            "request",
+        ),
+    ),
 }
 
 _WINDOW_LAW_FRAME_TESTS = "tests/test_switchback_window_frame.py"
