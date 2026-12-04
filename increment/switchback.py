@@ -2526,6 +2526,36 @@ def _refuse_calendar_without_log(
         )
 
 
+def _record_unobserved_metrics(
+    stats: dict[str, ContrastEvidenceStats],
+    specs: Sequence[MetricSpec],
+    missing: Mapping[str, MissingSwitchbackResponse],
+    forecasts: Mapping[str, str],
+    assignment: SwitchbackAssignment,
+    metadata: Mapping[str, Any],
+) -> None:
+    """Record each metric whose response was unobserved as an unavailable contrast."""
+    for spec in specs:
+        failure = missing.get(spec.name)
+        if failure is None:
+            continue
+        if assignment.per_arm_fixed_count:
+            # The unobserved step names only its first arm; a pair without that arm cannot carry it.
+            failure.refuse_planning()
+        stats[spec.name] = UnavailableContrastStats(
+            metric=spec.name,
+            forecast_column=forecasts.get(spec.name),
+            aggregation="ratio"
+            if spec.type == "ratio"
+            else "any"
+            if spec.type == "conversion"
+            else "sum",
+            failure_code=failure.code,
+            failure_context=failure.context(),
+            **metadata,
+        )
+
+
 def _with_horizon_counts(
     diagnostics: SwitchbackAssignmentDiagnostic, horizon: EventHorizon | None
 ) -> SwitchbackAssignmentDiagnostic:
@@ -2961,24 +2991,7 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
                     metadata=metadata,
                 )
             )
-        for spec in specs:
-            failure = missing.get(spec.name)
-            if failure is not None:
-                if assignment.per_arm_fixed_count:
-                    # The unobserved step names only its first arm; a pair without that arm cannot carry it.
-                    failure.refuse_planning()
-                stats[spec.name] = UnavailableContrastStats(
-                    metric=spec.name,
-                    forecast_column=forecasts.get(spec.name),
-                    aggregation="ratio"
-                    if spec.type == "ratio"
-                    else "any"
-                    if spec.type == "conversion"
-                    else "sum",
-                    failure_code=failure.code,
-                    failure_context=failure.context(),
-                    **metadata,
-                )
+        _record_unobserved_metrics(stats, specs, missing, forecasts, assignment, metadata)
     inputs: dict[str, object] = {}
     outcome_aliases = tuple(
         sorted(
