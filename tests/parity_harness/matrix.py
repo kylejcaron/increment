@@ -299,15 +299,15 @@ WAREHOUSE_SWITCHBACK_INTERACTIONS: Mapping[str, SwitchbackInteraction] = {
         SwitchbackVerdict(
             "source_limited",
             "source.frame.switchback.plan",
-            "a switchback contrast tests one absolute difference per metric and supplies no "
-            "family correction",
+            "a switchback contrast splits a primary's alpha across its arm comparisons, as a "
+            "randomized experiment does, and supplies no plan-level family correction",
             _WAREHOUSE_SWITCHBACK_REFUSALS,
         ),
         frame=SwitchbackVerdict(
             "source_limited",
             "source.frame.switchback.plan",
-            "a switchback contrast tests one absolute difference per metric and supplies no "
-            "family correction",
+            "a switchback contrast splits a primary's alpha across its arm comparisons, as a "
+            "randomized experiment does, and supplies no plan-level family correction",
             "tests/test_readouts_switchback.py::test_switchback_plan_multiplicity_refusals_precede_frame_access",
         ),
     ),
@@ -360,6 +360,25 @@ WAREHOUSE_SWITCHBACK_INTERACTIONS: Mapping[str, SwitchbackInteraction] = {
             None,
             "burn-out steps are validated and never retained",
             "tests/test_switchback_observations.py::test_logged_responses_in_burnout_steps_are_accepted_and_never_retained",
+            "request",
+        ),
+    ),
+    "several_arms": SwitchbackInteraction(
+        "Several treatment arms",
+        SwitchbackVerdict(
+            "supported",
+            None,
+            "each treatment arm is compared with control on an admitted fixed-count design; "
+            "a design outside the admission table refuses",
+            f"{_WAREHOUSE_SWITCHBACK_TESTS}::test_warehouse_three_arm_matches_frame_route",
+            "request",
+        ),
+        frame=SwitchbackVerdict(
+            "supported",
+            None,
+            "each treatment arm is compared with control on an admitted fixed-count design; "
+            "a design outside the admission table refuses",
+            "tests/test_switchback_fixed_count.py::test_three_arm_frame_reports_each_treatment_against_control",
             "request",
         ),
     ),

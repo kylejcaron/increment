@@ -8,9 +8,14 @@ metrics and uses the orders pilot to size a future study.
 
 ## Supported contract
 
-Declare one control arm, one treatment arm, equal-duration periods and a
-fixed analysis horizon. Pass an eager pandas, Polars or PyArrow frame to
-`from_switchback_frame`, or keep the data in the warehouse and
+Declare one control arm and one or more treatment arms, equal-duration periods and a
+fixed analysis horizon. Several treatment arms need a fixed-count order with one
+treated-period count per arm (`FixedCountOrder(treated_periods={...})`); each
+treatment arm is compared with control, and the allocation follows from the counts.
+Several arms refuse ratio metrics, CUPED, contrast references and inferred
+families, and a schedule for several arms cannot be drawn yet, so pass the realized
+schedule. A shared-block design with several arms admits at most 40 units. Pass an eager pandas,
+Polars or PyArrow frame to `from_switchback_frame`, or keep the data in the warehouse and
 [declare the switchback in definitions](#analyze-a-switchback-from-warehouse-definitions).
 The randomization determines both the arm allocation and what counts as
 an independent replicate.
