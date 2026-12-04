@@ -16,7 +16,11 @@ import pytest
 from increment import from_switchback_frame
 from increment._frame_validation import _validate_switchback_schedule
 from increment._study import SwitchbackObservationDesign, SwitchbackStudyEnvelope
-from increment._switchback_metric_admission import MULTI_ARM_ADMISSION, _nearest_admitted
+from increment._switchback_metric_admission import (
+    MULTI_ARM_ADMISSION,
+    _nearest_admitted,
+    admit_multi_arm_design,
+)
 from increment.builders import _admit_multi_arm_registration
 from increment.compatibility import _conservative_divide
 from increment.decision import compile_contrast_procedures
@@ -610,6 +614,20 @@ def test_saved_multi_arm_registration_loads_without_readmission(monkeypatch):
     monkeypatch.setattr(
         "increment._switchback_metric_admission.admit_multi_arm_design", refuse_readmission
     )
+    saved = Experiment.from_json(_saved_three_arm_registration())
+    assert Experiment.from_json(saved.to_json()) == saved
+
+
+def test_saved_multi_arm_registration_loads_after_table_narrows(monkeypatch):
+    monkeypatch.setattr("increment._switchback_metric_admission.MULTI_ARM_ADMISSION", ())
+    with pytest.raises(InvalidRequestError):
+        admit_multi_arm_design(
+            _arm_assignment(6, {"B": 2, "C": 2}),
+            control="A",
+            units=40,
+            cycles=28,
+            metric_tests={"orders": ("two-sided", 0.05, "primary")},
+        )
     saved = Experiment.from_json(_saved_three_arm_registration())
     assert Experiment.from_json(saved.to_json()) == saved
 

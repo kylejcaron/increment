@@ -420,13 +420,15 @@ def admit_multi_arm_design(
     units: int,
     cycles: int,
     metric_tests: Mapping[str, tuple[Alternative, float, Role]],
-    table: Sequence[MultiArmDesign] = MULTI_ARM_ADMISSION,
+    table: Sequence[MultiArmDesign] | None = None,
 ) -> None:
     """Refuse unless every metric's (alternative, compiled level) is admitted for this design.
 
     Each metric is judged on its compiled level under one rule, so a primary's level is already
     split per arm. More than three primary metrics refuse before any level is read.
     """
+    if table is None:
+        table = MULTI_ARM_ADMISSION
     sequence = assignment.sequence
     if sequence.scheme != "fixed_count":
         refuse_multi_arm_design(
