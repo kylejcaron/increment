@@ -304,6 +304,7 @@ class _FixedCountMetadata(CodedModel, BaseModel):
         probability_ct: float | None,
         *,
         multi_arm_comparison: bool = False,
+        per_arm_treated_periods: dict[str, int] | None = None,
     ) -> None:
         k, m, p = self.periods_per_cycle, self.treated_periods, self.treatment_probability
         no_window_counts = all(
@@ -317,6 +318,17 @@ class _FixedCountMetadata(CodedModel, BaseModel):
             )
         )
         if law == "fixed_count":
+            if (
+                per_arm_treated_periods is not None
+                and k is not None
+                and m is None
+                and p is None
+                and probability_ct is None
+                and no_window_counts
+                and len(per_arm_treated_periods) >= 2
+                and all(0 < count < k for count in per_arm_treated_periods.values())
+            ):
+                return
             if (
                 k is not None
                 and m is not None

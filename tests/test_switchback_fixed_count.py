@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import random
 from fractions import Fraction
 from itertools import combinations
 from pathlib import Path
@@ -500,27 +501,22 @@ def test_omitted_allocation_refuses_on_the_frame_route():
     assert frame.value.context["reason"] == "invalid_allocation"
 
 
-def test_several_arm_mapping_refuses_in_builders_until_comparisons_ship():
+def test_single_arm_per_arm_mapping_refuses_on_the_frame_route():
     frame = pl.DataFrame({"u": ["a"], "c": [0], "p": [0], "s": [0], "arm": ["A"], "response": [1]})
-    cases = (
-        (_arm_assignment(6, {"B": 2, "C": 2}), {"A": 1 / 3, "B": 1 / 3, "C": 1 / 3}),
-        (_arm_assignment(6, {"B": 1}), {"A": 5 / 6, "B": 1 / 6}),
-    )
-    for assignment, allocation in cases:
-        with pytest.raises(InvalidRequestError) as caught:
-            from_switchback_frame(
-                frame,
-                unit="u",
-                cycle="c",
-                period="p",
-                step="s",
-                group="arm",
-                metrics={"response": "mean"},
-                identification=Randomized(control_group="A", allocation=allocation),
-                assignment=assignment,
-            )
-        assert caught.value.code == "source.frame.switchback.identification"
-        assert caught.value.context["reason"] == "invalid_allocation"
+    with pytest.raises(InvalidRequestError) as caught:
+        from_switchback_frame(
+            frame,
+            unit="u",
+            cycle="c",
+            period="p",
+            step="s",
+            group="arm",
+            metrics={"response": "mean"},
+            identification=Randomized(control_group="A", allocation={"A": 5 / 6, "B": 1 / 6}),
+            assignment=_arm_assignment(6, {"B": 1}),
+        )
+    assert caught.value.code == "source.frame.switchback.identification"
+    assert caught.value.context["reason"] == "invalid_allocation"
 
 
 def _two_arm_experiment():
@@ -1100,3 +1096,89 @@ def test_multi_arm_pair_is_unavailable_when_control_lacks_position_support():
     assert b.treatment_group == "B"
     assert b.failure_context["reason"] == "missing_position_support"
     assert b.failure_context["positions"] == (0, 1, 4)
+
+
+def _three_arm_frame(seed, *, units=4, cycles=14):
+    rng = random.Random(seed)
+    shifts = {"A": 0.0, "B": 2.0, "C": -1.0}
+    rows = []
+    for unit in range(units):
+        for cycle in range(cycles):
+            arms = ["A", "A", "B", "B", "C", "C"]
+            rng.shuffle(arms)
+            for period, arm in enumerate(arms):
+                for step in range(4):
+                    value = (
+                        1000.0 * (step < 2)
+                        + (1 + period) ** 2
+                        + 2.0 * cycle
+                        + shifts[arm]
+                        + rng.gauss(0.0, 0.5)
+                    )
+                    rows.append(
+                        {
+                            "unit": f"u{unit}",
+                            "cycle": cycle,
+                            "period": period,
+                            "step": step,
+                            "group": arm,
+                            "value": value,
+                        }
+                    )
+    return pl.DataFrame(rows)
+
+
+def _run_frame(frame, assignment, allocation):
+    return from_switchback_frame(
+        frame,
+        unit="unit",
+        cycle="cycle",
+        period="period",
+        step="step",
+        group="group",
+        metrics={"value": "mean"},
+        identification=Randomized(control_group="A", allocation=allocation),
+        assignment=assignment,
+    )
+
+
+def _ab_only_frame(frame):
+    """The A and B periods of each unit-cycle, renumbered 0..3: a two-arm frame."""
+    return frame.filter(pl.col("group").is_in(["A", "B"])).with_columns(
+        (pl.col("period").rank("dense").over(["unit", "cycle"]) - 1).alias("period")
+    )
+
+
+def test_three_arm_frame_reports_each_treatment_against_control():
+    experiment, resolver = _run_frame(
+        _three_arm_frame(3),
+        _arm_assignment(6, {"B": 2, "C": 2}),
+        {"A": 1 / 3, "B": 1 / 3, "C": 1 / 3},
+    )
+    results = list(view_readout(experiment, resolver))
+    assert sorted((r.control_group, r.treatment_group) for r in results) == [
+        ("A", "B"),
+        ("A", "C"),
+    ]
+    assert all(r.multi_arm_comparison for r in results)
+
+
+def test_three_arm_pair_matches_the_two_arm_route_on_its_own_positions():
+    frame = _three_arm_frame(3)
+    experiment, resolver = _run_frame(
+        frame, _arm_assignment(6, {"B": 2, "C": 2}), {"A": 1 / 3, "B": 1 / 3, "C": 1 / 3}
+    )
+    pair = next(r for r in view_readout(experiment, resolver) if r.treatment_group == "B")
+    oracle_assignment = SwitchbackAssignment(
+        periods_per_cycle=4,
+        sequence=FixedCountOrder(treated_periods=2, independence_unit="unit_cycle"),
+        window=SwitchbackWindow(washout_steps=1, observation_steps=3, carryover_order=1),
+    )
+    oracle_experiment, oracle_resolver = _run_frame(
+        _ab_only_frame(frame), oracle_assignment, {"A": 0.5, "B": 0.5}
+    )
+    (oracle,) = view_readout(oracle_experiment, oracle_resolver)
+    assert (pair.periods_per_cycle, pair.treated_periods) == (4, 2)
+    assert pair.estimate.value == pytest.approx(oracle.estimate.value, rel=1e-12)
+    assert pair.standard_error == pytest.approx(oracle.standard_error, rel=1e-12)
+    assert pair.dof == pytest.approx(oracle.dof, rel=1e-12)
