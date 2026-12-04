@@ -1215,6 +1215,49 @@ def test_three_arm_frame_runs_without_a_written_allocation():
     assert {r.treatment_group: r.treatment_probability for r in results} == {"B": 0.5, "C": 0.5}
 
 
+def test_frame_route_keeps_a_supported_arm_pair_when_its_sibling_is_unsupported():
+    schedule = (
+        ("A", "A", "B", "B", "C", "C"),
+        ("C", "A", "B", "C", "B", "A"),
+        ("A", "C", "C", "B", "A", "B"),
+        ("C", "B", "A", "A", "B", "C"),
+    )
+    rng = random.Random(7)
+    shifts = {"A": 0.0, "B": 2.0, "C": -1.0}
+    rows = []
+    for unit in range(4):
+        for cycle in range(14):
+            arms_per_cycle = schedule[cycle % len(schedule)]
+            for period, arm in enumerate(arms_per_cycle):
+                for step in range(4):
+                    value = (
+                        1000.0 * (step < 2)
+                        + (1 + period) ** 2
+                        + 2.0 * cycle
+                        + shifts[arm]
+                        + rng.gauss(0.0, 0.5)
+                    )
+                    rows.append(
+                        {
+                            "unit": f"u{unit}",
+                            "cycle": cycle,
+                            "period": period,
+                            "step": step,
+                            "group": arm,
+                            "value": value,
+                        }
+                    )
+    experiment, resolver = _run_frame(
+        pl.DataFrame(rows),
+        _arm_assignment(6, {"B": 2, "C": 2}),
+        {"A": 1 / 3, "B": 1 / 3, "C": 1 / 3},
+    )
+    available = {
+        r.treatment_group: r.sampling_available for r in view_readout(experiment, resolver)
+    }
+    assert available == {"B": False, "C": True}
+
+
 def test_three_arm_omitted_and_written_allocation_give_identical_experiment_json():
     frame = _three_arm_frame(3)
     assignment = _arm_assignment(6, {"B": 2, "C": 2})
