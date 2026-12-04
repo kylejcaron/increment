@@ -23,6 +23,7 @@
   "treated_periods": 2,
   "treatment_probability": 0.5,
   "failure_code": "source.frame.switchback.schedule",
+  "multi_arm_comparison": true,
   "failure_context": {
     "metric": "orders",
     "treatment_group": "C",

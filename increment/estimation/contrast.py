@@ -555,7 +555,8 @@ class UnavailableContrastStats(_MetricDesign):
             valid = _valid_missing_forecast(self.failure_context, self.metric, self.forecast_column)
         else:
             valid = (
-                self.failure_context.get("metric") == self.metric
+                self.multi_arm_comparison
+                and self.failure_context.get("metric") == self.metric
                 and self.failure_context.get("treatment_group") == self.treatment_group
                 and self.failure_context.get("reason") == "missing_position_support"
             )

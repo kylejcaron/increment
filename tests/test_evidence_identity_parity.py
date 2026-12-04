@@ -2154,6 +2154,7 @@ def test_unavailable_comparison_wire_form_is_pinned() -> None:
         n_cycles=20,
         mean_slope=1.0,
         failure_code="source.frame.switchback.schedule",
+        multi_arm_comparison=True,
         failure_context={
             "metric": "orders",
             "treatment_group": "C",
@@ -2170,3 +2171,20 @@ def test_unavailable_comparison_wire_form_is_pinned() -> None:
     )
     assert stats.model_dump(mode="json") == json.loads(fixture.read_text())
     assert UnavailableContrastStats.model_validate(stats.model_dump(mode="json")) == stats
+
+
+def test_schedule_coded_unavailable_row_is_refused_without_a_multi_arm_comparison() -> None:
+    from increment.errors import InvalidRequestError
+    from increment.estimation.contrast import UnavailableContrastStats
+
+    fixture = (
+        Path(__file__).parent
+        / "fixtures"
+        / "evidence_identity"
+        / "switchback_unavailable_comparison.json"
+    )
+    data = json.loads(fixture.read_text())
+    del data["multi_arm_comparison"]
+    with pytest.raises(InvalidRequestError) as caught:
+        UnavailableContrastStats.model_validate(data)
+    assert caught.value.code == "estimation.contrast.metric_components"
