@@ -173,7 +173,7 @@ def test_planning_baseline_refuses_schedule_gap_without_reading_forecast_fields(
     assert caught.value.context["reason"] == "missing_position_support"
 
 
-def test_scope_names_each_unavailable_arm_and_integrity_counts_each_arm():
+def _unavailable_arm_scope(alpha):
     from increment.estimation.contrast import SwitchbackArmComparisons, unavailable_contrast
     from increment.readouts._contrast_scope import scope_contrast_results
 
@@ -185,7 +185,7 @@ def test_scope_names_each_unavailable_arm_and_integrity_counts_each_arm():
         role="primary",
         alternative="two-sided",
         null_abs=0.0,
-        alpha=0.05,
+        alpha=alpha,
     )
     pairs = (
         _schedule_pair(
@@ -208,13 +208,17 @@ def test_scope_names_each_unavailable_arm_and_integrity_counts_each_arm():
     for item in pairs:
         (failure,) = estimate_contrast(item, procedure).failures.values()
         results.append(unavailable_contrast(item, procedure, failure))
-    rows = scope_contrast_results(
+    return scope_contrast_results(
         results,
         metrics=source.metrics,
         stats={},
         arm_comparisons={"response": comparisons},
         procedures={"response": procedure},
     )
+
+
+def test_scope_names_each_unavailable_arm_and_integrity_counts_each_arm():
+    rows = _unavailable_arm_scope(0.05)
     assert rows.metadata is not None
     first = next(iter(rows))
     assert first.decision_scope_reason_context is not None
@@ -222,7 +226,15 @@ def test_scope_names_each_unavailable_arm_and_integrity_counts_each_arm():
         ("response", "B"),
         ("response", "C"),
     )
+    assert first.decision_scope_reason_context["unavailable_metrics"] == ("response",)
     (scope,) = rows.metadata.scope.by_source.values()
     (integrity,) = scope.integrity
     assert dict(integrity.context["treated_periods"]) == {"B": 1, "C": 2}
     assert dict(integrity.context["treatment_probability"]) == {"B": 0.25, "C": 0.5}
+
+
+def test_multi_arm_scopes_differing_only_in_procedure_get_different_snapshot_ids():
+    default = next(iter(_unavailable_arm_scope(0.05)))
+    stricter = next(iter(_unavailable_arm_scope(0.10)))
+    assert default.source_snapshot_id is not None
+    assert default.source_snapshot_id != stricter.source_snapshot_id

@@ -150,16 +150,17 @@ def scope_contrast_results(
         "treatment_probability",
         "forecast_column",
     }
+    every_metric = {**stats, **arm_comparisons}
     request = {
         "kind": "contrast",
-        "metrics": sorted(stats),
+        "metrics": sorted(every_metric),
         "procedures": {
-            metric: procedures[metric].model_dump(mode="json") for metric in sorted(stats)
+            metric: procedures[metric].model_dump(mode="json") for metric in sorted(every_metric)
         },
         "populations": ["assigned"],
         "construction": {
-            metric: stats[metric].model_dump(mode="json", include=construction_fields)
-            for metric in sorted(stats)
+            metric: every_metric[metric].model_dump(mode="json", include=construction_fields)
+            for metric in sorted(every_metric)
         },
     }
     snapshot_id = (
@@ -179,7 +180,7 @@ def scope_contrast_results(
     )
 
     metric_types = declared_metric_types(metrics)
-    unavailable = tuple(sorted(row.metric for row in results if not row.sampling_available))
+    unavailable = tuple(sorted({row.metric for row in results if not row.sampling_available}))
     arm_metrics = set(arm_comparisons)
     unavailable_comparisons = tuple(
         sorted(
