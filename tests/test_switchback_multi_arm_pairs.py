@@ -238,3 +238,26 @@ def test_multi_arm_scopes_differing_only_in_procedure_get_different_snapshot_ids
     stricter = next(iter(_unavailable_arm_scope(0.10)))
     assert default.source_snapshot_id is not None
     assert default.source_snapshot_id != stricter.source_snapshot_id
+
+
+def test_unavailable_arm_blocks_only_its_own_comparison():
+    from types import SimpleNamespace
+
+    from increment.decide.evaluator import _scope_blocked
+
+    arm_scope = {
+        "unavailable_metrics": ("response",),
+        "unavailable_comparisons": (("response", "C"),),
+    }
+
+    def row(metric, treatment, context):
+        return SimpleNamespace(
+            metric=metric, treatment_group=treatment, decision_scope_reason_context=context
+        )
+
+    assert not _scope_blocked(row("response", "B", arm_scope))
+    assert _scope_blocked(row("response", "C", arm_scope))
+    assert not _scope_blocked(row("other", "B", arm_scope))
+    assert _scope_blocked(
+        row("other", "B", {"unavailable_metrics": ("other",), "unavailable_comparisons": ()})
+    )
