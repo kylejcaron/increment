@@ -491,7 +491,7 @@ class FrameSwitchbackSource:
         | SwitchbackWindowBaseline
     ):
         """Fit the planning model corresponding to the observed metric and schedule."""
-        from increment.power.switchback import SwitchbackBaseline
+        from increment.power.switchback import SwitchbackBaseline, planned_treated_count
 
         stats = self.contrast_stats(metric)
         if isinstance(stats, UnavailableContrastStats):
@@ -533,11 +533,10 @@ class FrameSwitchbackSource:
                 reason="planning_requires_outcome_model",
             )
         if isinstance(stats, SwitchbackArmComparisons):
-            refuse_multi_arm_design(
-                message="Sizing a multi-arm switchback needs a per-arm planning model, which is not evaluated",
-                metric=metric.name,
-                nearest_admitted=None,
-            )
+            sequence = self.context.study.assignment.sequence
+            assert isinstance(sequence, FixedCountOrder)
+            planned_treated_count(sequence.treated_periods)
+            raise AssertionError("multi-arm comparisons carry per-arm treated counts")
         shared = stats.independence_grain == "shared_block"
         moments = self._planning.get(metric.name)
         if metric.name not in self._profiles and moments is None:

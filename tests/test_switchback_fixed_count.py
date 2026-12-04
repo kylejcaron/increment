@@ -1499,10 +1499,10 @@ def test_planning_baseline_refuses_a_multi_arm_frame_with_its_coded_error():
         {"A": 1 / 3, "B": 1 / 3, "C": 1 / 3},
     )
     source = bound_source(resolver)
-    with pytest.raises(CodedError) as caught:
+    with pytest.raises(InvalidRequestError) as caught:
         source.planning_baseline(source.metrics[0])
-    assert caught.value.code == "source.frame.switchback.identification"
-    assert caught.value.context["reason"] == "multi_arm_design_not_evaluated"
+    assert caught.value.code == "power.switchback.baseline"
+    assert caught.value.context["reason"] == "per_arm_counts"
 
 
 _IDENTIFICATION = "source.frame.switchback.identification"
