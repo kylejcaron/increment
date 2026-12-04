@@ -10,6 +10,7 @@ from fractions import Fraction
 from itertools import combinations
 from pathlib import Path
 from statistics import mean, stdev
+from typing import Literal
 
 import narwhals as nw
 import polars as pl
@@ -964,38 +965,45 @@ def test_multi_arm_pair_stats_match_hand_computation_and_two_arm_oracle():
     assert (c.treatment_group, c.periods_per_cycle, c.treated_periods) == ("C", 4, 2)
     assert c.reference_delta == pytest.approx(10.0)
 
-    pair_labels, pair_values = [], []
-    for label, value in zip(labels, values, strict=True):
-        if label in ("A", "B"):
-            pair_labels.append(label)
-            pair_values.append(value)
-    oracle_summary = RetainedPeriodSummaries(
-        units=units,
-        cycles=cycles,
-        periods_per_cycle=4,
-        keys=tuple(
-            (unit, cycle, period) for unit in units for cycle in cycles for period in range(4)
-        ),
-        arms=tuple(pair_labels),
-        control_group="A",
-        treatment_group="B",
-        values={"orders": pair_values},
-        window=summary.window,
-    )
-    oracle_assignment = SwitchbackAssignment(
-        periods_per_cycle=4,
-        sequence=FixedCountOrder(treated_periods=2, independence_unit="unit_cycle"),
-        window=summary.window,
-    )
-    oracle_result = _fixed_count_stats(oracle_assignment, (spec,), oracle_summary)["orders"]
-    assert isinstance(oracle_result, ContrastStats)
-    oracle = oracle_result
-    assert (b.reference_delta, b.m2_delta, b.n_units, b.n_cycles) == (
-        oracle.reference_delta,
-        oracle.m2_delta,
-        oracle.n_units,
-        oracle.n_cycles,
-    )
+    def two_arm_oracle(
+        treatment: str, independence_unit: Literal["unit_cycle", "shared_block"]
+    ) -> ContrastStats:
+        """Estimate ``treatment`` against A two-arm, from the periods that pair reads."""
+        pair = [
+            (label, value)
+            for label, value in zip(labels, values, strict=True)
+            if label in ("A", treatment)
+        ]
+        oracle_summary = RetainedPeriodSummaries(
+            units=units,
+            cycles=cycles,
+            periods_per_cycle=4,
+            keys=tuple(
+                (unit, cycle, period) for unit in units for cycle in cycles for period in range(4)
+            ),
+            arms=tuple(label for label, _ in pair),
+            control_group="A",
+            treatment_group=treatment,
+            values={"orders": [value for _, value in pair]},
+            window=summary.window,
+        )
+        oracle_assignment = SwitchbackAssignment(
+            periods_per_cycle=4,
+            sequence=FixedCountOrder(treated_periods=2, independence_unit=independence_unit),
+            window=summary.window,
+        )
+        oracle_result = _fixed_count_stats(oracle_assignment, (spec,), oracle_summary)["orders"]
+        assert isinstance(oracle_result, ContrastStats)
+        return oracle_result
+
+    for stat, treatment in ((b, "B"), (c, "C")):
+        oracle = two_arm_oracle(treatment, "unit_cycle")
+        assert (stat.reference_delta, stat.m2_delta, stat.n_units, stat.n_cycles) == (
+            oracle.reference_delta,
+            oracle.m2_delta,
+            oracle.n_units,
+            oracle.n_cycles,
+        )
 
     shared_assignment = SwitchbackAssignment(
         periods_per_cycle=6,
@@ -1007,24 +1015,15 @@ def test_multi_arm_pair_stats_match_hand_computation_and_two_arm_oracle():
     shared_result = _fixed_count_stats(shared_assignment, (spec,), summary)["orders"]
     assert isinstance(shared_result, SwitchbackArmComparisons)
     assert shared_result.draws == len(cycles)
-    shared_b = shared_result.comparisons[0]
-    assert isinstance(shared_b, ContrastStats)
-    assert shared_b.n_blocks == len(cycles)
-
-    shared_oracle_assignment = SwitchbackAssignment(
-        periods_per_cycle=4,
-        sequence=FixedCountOrder(treated_periods=2, independence_unit="shared_block"),
-        window=summary.window,
-    )
-    shared_oracle_result = _fixed_count_stats(shared_oracle_assignment, (spec,), oracle_summary)[
-        "orders"
-    ]
-    assert isinstance(shared_oracle_result, ContrastStats)
-    assert (shared_b.reference_delta, shared_b.m2_delta, shared_b.n_blocks) == (
-        shared_oracle_result.reference_delta,
-        shared_oracle_result.m2_delta,
-        shared_oracle_result.n_blocks,
-    )
+    for treatment, shared in zip(("B", "C"), shared_result.comparisons, strict=True):
+        assert isinstance(shared, ContrastStats)
+        assert shared.n_blocks == len(cycles)
+        shared_oracle = two_arm_oracle(treatment, "shared_block")
+        assert (shared.reference_delta, shared.m2_delta, shared.n_blocks) == (
+            shared_oracle.reference_delta,
+            shared_oracle.m2_delta,
+            shared_oracle.n_blocks,
+        )
 
 
 def test_multi_arm_unsupported_position_marks_only_that_comparison_unavailable():
@@ -1533,6 +1532,25 @@ def test_unobserved_responses_in_two_treatment_arms_locate_each_pair_at_its_own_
         assert row.failure_context["first_missing_key"][2] == period
 
 
+def test_absent_responses_in_two_treatment_arms_locate_each_pair_at_its_own_arm():
+    complete = _repeated_three_arm_frame(_SUPPORTED_SCHEDULE).with_columns(
+        pl.col("value").alias("other")
+    )
+    frame, arm_c = _without_other_step(complete, period=0)
+    frame, arm_b = _without_other_step(frame, period=1)
+    assert (arm_c, arm_b) == ("C", "B")
+    _, resolver = _three_arm_experiment(frame)
+    source = bound_source(resolver)
+    other = source.contrast_stats(_source_metric(source, "other"))
+    assert [row.treatment_group for row in other.comparisons] == ["B", "C"]
+    # Each pair names the arm it includes, with that arm's own missing row and period.
+    for row, arm, period in ((other.comparisons[0], "B", 1), (other.comparisons[1], "C", 0)):
+        assert isinstance(row, UnavailableContrastStats)
+        assert row.failure_context["arm"] == arm
+        assert row.failure_context["missing_count"] == 1
+        assert row.failure_context["first_missing_key"][2] == period
+
+
 def test_planning_baseline_refuses_a_multi_arm_frame_with_its_coded_error():
     _, resolver = _run_frame(
         _repeated_three_arm_frame(),
@@ -1616,15 +1634,14 @@ def test_three_arm_omitted_and_written_allocation_give_identical_experiment_json
 
 
 def test_one_position_per_arm_frame_reports_each_pair_with_one_treated_period():
+    frame = _three_arm_frame(3, arms_per_cycle=("A", "B", "C"))
     experiment, resolver = _run_frame(
-        _three_arm_frame(3, arms_per_cycle=("A", "B", "C")),
-        _arm_assignment(3, {"B": 1, "C": 1}),
-        {"A": 1 / 3, "B": 1 / 3, "C": 1 / 3},
+        frame, _arm_assignment(3, {"B": 1, "C": 1}), {"A": 1 / 3, "B": 1 / 3, "C": 1 / 3}
     )
-    results = list(view_readout(experiment, resolver))
+    results = {r.treatment_group: r for r in view_readout(experiment, resolver)}
     assert {
         (r.treatment_group, r.periods_per_cycle, r.treated_periods, r.treatment_probability)
-        for r in results
+        for r in results.values()
     } == {("B", 2, 1, 0.5), ("C", 2, 1, 0.5)}
 
 
