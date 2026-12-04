@@ -406,7 +406,7 @@ values.
   `unequal_allocation`. A design with three or more treatment arms, a design outside the
   table, and ratio, forecast-adjusted (CUPED) or unit-cycle reference metrics on a
   several-arm design refuse with `source.frame.switchback.identification` and reason
-  `multi_arm_design_not_evaluated`. On the warehouse route, a two-treatment-arm calendar
+  `multi_arm_design_not_evaluated`. On the warehouse route with a calendar, any design now
   reports a schedule defect before an event-horizon defect. No error code is retired. See the
   [switchback guide](guides/switchback.md#compare-several-treatment-arms).
 - `increment.power.switchback_schedule_refusal_probability` checks the chance a drawn schedule is refused before outcomes are read.
