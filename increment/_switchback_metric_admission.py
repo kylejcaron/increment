@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, NoReturn, Protocol
+from typing import TYPE_CHECKING, Any, NoReturn, Protocol, cast
 
 from increment._switchback_refusals import SWITCHBACK_IDENTIFICATION, SWITCHBACK_METRIC
 from increment.compatibility import _conservative_divide
@@ -16,7 +16,7 @@ if TYPE_CHECKING:
     from increment._metric_specs import MetricSpec
     from increment._study import SwitchbackStudyEnvelope
     from increment.estimation.decision_types import ContrastDecisionProcedure
-    from increment.semantics.assignment import SwitchbackAssignment
+    from increment.semantics.assignment import FixedCountOrder, SwitchbackAssignment
     from increment.semantics.models import AnalysisPlan
 
 type Reject = Callable[..., NoReturn]
@@ -49,7 +49,6 @@ _MAX_PRIMARIES = 3
 MAX_UNITS = 40
 MAX_CYCLES = 56
 _BASE_ALPHAS = (0.01, 0.05, 0.10)
-_LEVEL_DIVISORS = (1, 2, 4, 6)
 
 
 def refuse_multi_arm_design(*, message: str, **context: object) -> NoReturn:
@@ -113,10 +112,6 @@ def _design(
         unbounded=unbounded,
     )
 
-
-EVALUATED_LEVELS = tuple(
-    _conservative_divide(alpha, n) for alpha in _BASE_ALPHAS for n in _LEVEL_DIVISORS
-)
 
 # Transcribed from calibration/protocols/switchback_multiple_arms.admission.md ("Admitted
 # frontier"): one row per minimal admitted cell. ``unbounded`` is the anchor verdict.
@@ -432,18 +427,10 @@ def admit_multi_arm_design(
     """
     if table is None:
         table = MULTI_ARM_ADMISSION
-    sequence = assignment.sequence
-    if sequence.scheme != "fixed_count":
-        refuse_multi_arm_design(
-            message="multi-arm admission covers fixed-count switchback schedules only",
-            metric=None,
-            nearest_admitted=None,
-        )
+    sequence = cast("FixedCountOrder", assignment.sequence)
     treated = sequence.treated_periods
-    if isinstance(treated, dict):
-        treatment_counts = tuple(sorted(n for arm, n in treated.items() if arm != control))
-    else:
-        treatment_counts = (treated,)
+    assert isinstance(treated, dict), "a multi-arm design names its treated count per arm"
+    treatment_counts = tuple(sorted(n for arm, n in treated.items() if arm != control))
     periods = assignment.periods_per_cycle
     control_count = periods - sum(treatment_counts)
     grain = sequence.independence_unit
@@ -458,8 +445,7 @@ def admit_multi_arm_design(
             and row.admits(units, cycles)
             for row in table
         )
-        evaluated = any(_within_ulp(level, reference) for reference in EVALUATED_LEVELS)
-        if not (admitted and evaluated):
+        if not admitted:
             refuse_multi_arm_design(
                 message=(
                     f"metric {name!r} is not evaluated for this multi-arm design: its "
