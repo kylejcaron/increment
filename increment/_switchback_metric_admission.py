@@ -14,7 +14,10 @@ from increment.errors import refuse
 if TYPE_CHECKING:
     from increment._literals import Alternative, Role
     from increment._metric_specs import MetricSpec
+    from increment._study import SwitchbackStudyEnvelope
+    from increment.estimation.decision_types import ContrastDecisionProcedure
     from increment.semantics.assignment import SwitchbackAssignment
+    from increment.semantics.models import AnalysisPlan
 
 type Reject = Callable[..., NoReturn]
 
@@ -481,6 +484,43 @@ _WAREHOUSE_CUPED_FORM = (
     "decision_method: {name: cuped, variance_reduction: cuped, "
     "covariates: [{name: <column>, kind: continuous}]}"
 )
+
+
+def _admit_multi_arm_registration(
+    study: SwitchbackStudyEnvelope,
+    procedures: Mapping[str, ContrastDecisionProcedure],
+    *,
+    control: str,
+    treatments: tuple[str, ...],
+    plan: AnalysisPlan | None = None,
+) -> None:
+    """Refuse a several-arm registration the committed multi-arm admission table does not cover.
+
+    Runs before any frame or table is read. The plan-level limits (at most three primary
+    metrics, and a plan alpha at a base level) hold whenever several arms are declared. The
+    design is judged only when the study declares its units; a registration without them is
+    checked against the plan-level limits alone.
+    """
+    if len(treatments) < 2:
+        return
+    primaries = [name for name, procedure in procedures.items() if procedure.role == "primary"]
+    _refuse_excess_primaries(primaries)
+    if plan is not None and plan.alpha not in _BASE_ALPHAS:
+        refuse_multi_arm_design(
+            message=f"a multi-arm design admits plan alpha {_BASE_ALPHAS}; got {plan.alpha}",
+            metric=None,
+            nearest_admitted=None,
+        )
+    roster = study.observation_design
+    if roster is None or roster.units is None:
+        return
+    admit_multi_arm_design(
+        study.assignment,
+        control=control,
+        units=len(roster.units),
+        cycles=roster.cycles,
+        metric_tests={name: (p.alternative, p.alpha, p.role) for name, p in procedures.items()},
+    )
 
 
 def _warehouse_reject(*, message: str, field: str, **context: object) -> NoReturn:

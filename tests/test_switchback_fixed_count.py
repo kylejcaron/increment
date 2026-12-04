@@ -20,10 +20,10 @@ from increment._frame_validation import _validate_switchback_schedule
 from increment._study import SwitchbackObservationDesign, SwitchbackStudyEnvelope
 from increment._switchback_metric_admission import (
     MULTI_ARM_ADMISSION,
+    _admit_multi_arm_registration,
     _nearest_admitted,
     admit_multi_arm_design,
 )
-from increment.builders import _admit_multi_arm_registration
 from increment.compatibility import _conservative_divide
 from increment.decision import compile_contrast_procedures
 from increment.decision_wire import compiled_plan_from_dict, compiled_plan_to_dict
@@ -614,7 +614,6 @@ def test_saved_multi_arm_registration_loads_without_readmission(monkeypatch):
     def refuse_readmission(*args, **kwargs):
         raise AssertionError("loading a saved registration must not admit the design again")
 
-    monkeypatch.setattr("increment.builders.admit_multi_arm_design", refuse_readmission)
     monkeypatch.setattr(
         "increment._switchback_metric_admission.admit_multi_arm_design", refuse_readmission
     )
@@ -1609,6 +1608,38 @@ def test_unadmitted_three_arm_design_refuses_before_metric_values_are_read():
     with pytest.raises(InvalidRequestError) as caught:
         _run_frame(
             frame, _arm_assignment(6, {"B": 2, "C": 2}), {"A": 1 / 3, "B": 1 / 3, "C": 1 / 3}
+        )
+    assert caught.value.code == "source.frame.switchback.identification"
+    assert caught.value.context["reason"] == "multi_arm_design_not_evaluated"
+
+
+def test_unadmitted_declared_three_arm_design_refuses_before_an_unreadable_frame_is_read():
+    frame = _three_arm_frame(3, units=2)
+    schedule = SwitchbackObservationSchedule(
+        assignments=frame.select("unit", "cycle", "period", "group").unique(),
+        units=("u0", "u1"),
+        cycles=14,
+    )
+    unreadable = frame.with_columns(
+        pl.when(pl.col("period") == 0)
+        .then(pl.lit(None, dtype=pl.String))
+        .otherwise(pl.col("group"))
+        .alias("group")
+    )
+    with pytest.raises(CodedError) as caught:
+        from_switchback_frame(
+            unreadable,
+            unit="unit",
+            cycle="cycle",
+            period="period",
+            step="step",
+            group="group",
+            metrics={"value": "mean"},
+            identification=Randomized(
+                control_group="A", allocation={"A": 1 / 3, "B": 1 / 3, "C": 1 / 3}
+            ),
+            assignment=_arm_assignment(6, {"B": 2, "C": 2}),
+            schedule=schedule,
         )
     assert caught.value.code == "source.frame.switchback.identification"
     assert caught.value.context["reason"] == "multi_arm_design_not_evaluated"

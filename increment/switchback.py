@@ -47,6 +47,7 @@ from increment._study import (
     with_derived_allocation,
 )
 from increment._switchback_metric_admission import (
+    _admit_multi_arm_registration,
     admit_multi_arm_design,
     refuse_multi_arm_design,
     treatment_arm_count,
@@ -2748,13 +2749,15 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
         burnout_steps=assignment.window.burnout_steps,
     )
     _refuse_calendar_without_log(assignment, schedule)
-    schema = eager_frame(frame).schema if _metrics_need_schema(metrics) else None
     window_omitted = (
         isinstance(assignment.sequence, BernoulliWindowOrder) and identification.allocation is None
     )
     if not window_omitted:
         control, arms = _frame_groups(identification, assignment)
-    specs = coerce_metrics(metrics, schema=schema)
+    specs = coerce_metrics(
+        metrics,
+        schema=eager_frame(frame).schema if _metrics_need_schema(metrics) else None,
+    )
 
     forecasts = _validate_metric_declarations(
         specs, plan, schedule, pre_assignment_forecasts, treatment_arm_count(assignment)
@@ -2827,6 +2830,7 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
             forecast_columns=forecasts,
             treatment_arms=arms,
         )
+    _admit_multi_arm_registration(study, procedures, control=control, treatments=arms, plan=plan)
     nwf, missing, horizon, reading = observed or _read_switchback_observations(
         frame,
         schedule=schedule,
