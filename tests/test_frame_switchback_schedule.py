@@ -136,6 +136,21 @@ def test_a_design_no_draw_can_support_refuses_after_the_attempt_limit():
     )
 
 
+def test_per_arm_fixed_count_schedule_refuses_to_draw():
+    assignment = SwitchbackAssignment(
+        periods_per_cycle=6,
+        sequence=FixedCountOrder(treated_periods={"B": 2, "C": 2}, independence_unit="unit_cycle"),
+        window=SwitchbackWindow(washout_steps=0, observation_steps=1),
+    )
+    design = Randomized(control_group="A")
+    with pytest.raises(InvalidRequestError) as raised:
+        draw_switchback_schedule(assignment, design, units=["north", "south"], cycles=2, seed=29)
+    assert (raised.value.code, raised.value.context["reason"]) == (
+        "source.frame.switchback.assignment",
+        "no_schedule_draw",
+    )
+
+
 def test_drawn_log_period_bounds_are_elapsed_time():
     la = ZoneInfo("America/Los_Angeles")
     calendar = SwitchbackCalendar(start=datetime(2026, 3, 7, tzinfo=la), step=timedelta(days=1))

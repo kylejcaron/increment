@@ -282,6 +282,13 @@ traffic or certify that production used this log.
 
 ### Check the schedule before launch
 
+Several treatment arms with declared units run the multi-arm admission at
+registration, before any frame is read. A design outside the admission table
+refuses with `source.frame.switchback.identification` and reason
+`multi_arm_design_not_evaluated`; the refusal's context names the nearest
+admitted design. Without declared units only the plan-level limits are
+checked: at most three primary metrics, and a plan alpha of 0.01, 0.05 or 0.10.
+
 Every position must appear in both arms across the independent draws.
 For a shared schedule those draws are blocks, not stores. Before drawing,
 check the chance of a refusal under the declared order:
@@ -1228,6 +1235,267 @@ metrics in the same run keep their results. A missing row in `schedule`
 is different: it invalidates the whole study
 (`source.frame.switchback.assignment_unrecorded`).
 
+### Compare several treatment arms
+
+A fixed-count switchback can compare one control with two or three treatment
+arms in one design. Give each arm's count per cycle in `treated_periods` and
+leave out `allocation`: Increment derives it as each arm's count divided by the
+positions per cycle. Here `B` and `C` each take 2 of the 6 positions, and the
+control `A` takes the other 2, so each arm has allocation 1/3.
+
+```python
+import polars as pl
+
+from increment import AnalysisPlan, MetricSpec, Randomized, from_switchback_frame, run
+from increment.estimators import FixedCountOrder, SwitchbackAssignment, SwitchbackWindow
+
+ARMS = ("A", "A", "B", "B", "C", "C")
+EFFECT = {"A": 0.0, "B": 2.0, "C": 4.0}
+rows = []
+for store in range(4):
+    for block in range(14):
+        for position in range(6):
+            arm = ARMS[(position + block + store) % 6]
+            for step in range(2):
+                rows.append(
+                    {
+                        "store": f"store_{store}",
+                        "block": block,
+                        "position": position,
+                        "step": step,
+                        "arm": arm,
+                        "orders": 10.0 + position + block + store + EFFECT[arm] + step,
+                    }
+                )
+observations = pl.DataFrame(rows)
+
+assignment = SwitchbackAssignment(
+    periods_per_cycle=6,
+    sequence=FixedCountOrder(treated_periods={"B": 2, "C": 2}, independence_unit="unit_cycle"),
+    window=SwitchbackWindow(washout_steps=1, observation_steps=1),
+)
+plan = AnalysisPlan(primary=["orders"], alpha=0.05)
+experiment, reader = from_switchback_frame(
+    observations,
+    unit="store",
+    cycle="block",
+    period="position",
+    step="step",
+    group="arm",
+    metrics=[MetricSpec(name="orders")],
+    identification=Randomized(control_group="A"),
+    assignment=assignment,
+    plan=plan,
+)
+with reader:
+    results = run(experiment, reader).readout().to_frame(backend="polars")
+for row in results.select("treatment_group", "estimate", "standard_error", "alpha").to_dicts():
+    print(row)
+```
+
+<!-- output -->
+```text
+{'treatment_group': 'B', 'estimate': 1.8571428571428572, 'standard_error': 0.12371791482634839, 'alpha': 0.025}
+{'treatment_group': 'C', 'estimate': 3.9285714285714284, 'standard_error': 0.15152288168283162, 'alpha': 0.025}
+```
+
+The readout has one row per treated arm, each compared with the control. The
+same design in a warehouse binds from definitions. The arm schedule and the
+order steps are tables, and the experiment names the per-arm counts with the
+same `AnalysisPlan`: `plan: {primary: orders, alpha: 0.05}`.
+
+```python
+from datetime import datetime, timedelta
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import ibis
+import polars as pl
+
+from increment import from_definitions, run
+
+ARMS = ("A", "A", "B", "B", "C", "C")
+EFFECT = {"A": 0.0, "B": 2.0, "C": 4.0}
+arm_warehouse = ibis.duckdb.connect()
+arm_warehouse.raw_sql("CREATE SCHEMA analytics")
+schedule, steps = [], []
+for store in range(4):
+    for cycle in range(14):
+        for period in range(6):
+            arm = ARMS[(period + cycle + store) % 6]
+            schedule.append(
+                {"store_id": f"store_{store}", "cycle": cycle, "period": period, "arm": arm}
+            )
+            for step in range(2):
+                steps.append(
+                    {
+                        "store_id": f"store_{store}",
+                        "cycle": cycle,
+                        "period": period,
+                        "step": step,
+                        "step_at": datetime(2026, 3, 2)
+                        + timedelta(days=6 * cycle + period, hours=12 * step),
+                        "order_count": 10 + period + cycle + store + int(EFFECT[arm]) + step,
+                    }
+                )
+for name, table_rows in (
+    ("stores", [{"store_id": f"store_{i}"} for i in range(4)]),
+    ("switchback_log", schedule),
+    ("order_steps", steps),
+):
+    arm_warehouse.create_table(name, pl.DataFrame(table_rows).to_arrow(), database="analytics")
+
+ARM_DEFINITIONS = """\
+dialect: duckdb
+fact_sources:
+  - name: steps
+    sql: SELECT * FROM analytics.order_steps
+    timestamp_column: step_at
+    entities: [store_id]
+    facts:
+      - {name: exposure, column: null}
+      - {name: order, column: order_count}
+exposures:
+  - {name: assignment, fact: exposure}
+metrics:
+  - {name: orders, type: mean, entity: store_id, fact: order, aggregation: sum}
+experiments:
+  - name: delivery_fee
+    exposure: assignment
+    unit: store_id
+    start: 2026-03-02
+    end: 2026-05-26
+    control_group: A
+    plan: {primary: orders, alpha: 0.05}
+    design:
+      mechanism: switchback
+      assignment:
+        sequence:
+          scheme: fixed_count
+          treated_periods: {B: 2, C: 2}
+          independence_unit: unit_cycle
+        window: {washout_steps: 1, observation_steps: 1}
+        periods_per_cycle: 6
+      cycles: 14
+      roster: analytics.stores
+      schedule: analytics.switchback_log
+      observations: analytics.order_steps
+      columns: {unit: store_id, group: arm}
+"""
+with TemporaryDirectory() as directory:
+    Path(directory, "delivery_fee.yaml").write_text(ARM_DEFINITIONS)
+    experiment, reader = from_definitions(directory, arm_warehouse, experiment_name="delivery_fee")
+    with reader:
+        warehouse_results = run(experiment, reader).readout().to_frame(backend="polars")
+arm_warehouse.disconnect()
+for row in warehouse_results.select("treatment_group", "estimate", "standard_error", "alpha").to_dicts():
+    print(row)
+```
+
+<!-- output -->
+```text
+{'treatment_group': 'B', 'estimate': 1.8571428571428572, 'standard_error': 0.12371791482634839, 'alpha': 0.025}
+{'treatment_group': 'C', 'estimate': 3.9285714285714284, 'standard_error': 0.15152288168283162, 'alpha': 0.025}
+```
+
+**Arm correction.** A primary's alpha is split over its comparisons: one
+comparison per primary and treatment arm. One primary with two arms at plan
+alpha 0.05 gives 0.025 per comparison, the `alpha` in the readout above. Two
+primaries with two arms give 0.0125. A switchback contrast splits a primary's
+alpha across its arm comparisons, as a randomized experiment does, and
+supplies no plan-level family correction. Guardrail and unassigned metrics
+keep the full alpha for each comparison. The plan alpha must be 0.01, 0.05, or
+0.10; the comparisons then use the matching divided level from the admission
+table.
+Up to three primary metrics are supported; a fourth refuses.
+
+**Admission.** A several-arm design runs only when its schedule, grain,
+alternative and alpha level have an admission row, and its units and cycles
+reach a passing size in that row. Three schedules are admitted, each at both
+grains and at all twelve evaluated alpha levels:
+
+| Schedule (positions per cycle; positions per arm) | Grains | Alpha levels |
+| --- | --- | --- |
+| `K6_A2_B2_C2` (6; A 2, B 2, C 2) | `unit_cycle`, `shared_block` | all 12 |
+| `K4_A2_B1_C1` (4; A 2, B 1, C 1) | `unit_cycle`, `shared_block` | all 12 |
+| `K3_A1_B1_C1` (3; A 1, B 1, C 1) | `unit_cycle`, `shared_block` | all 12 |
+
+Of the 1,944 grid rows, 1,689 are admitted. A row that passes without being
+upward-closed is not admitted, and the admission file lists it with its bounds.
+Shared-block designs admit at most 40 units. Above the grid, admission rests on
+an anchor of 60 units and 112 cycles, which is 16 weeks of daily cycles; for
+shared-block designs only cycles extend above the grid. Eight admitted groups
+failed their anchor, so for them error at the anchor scale is not shown to be
+controlled: `K6_A2_B2_C2` `shared_block` less at 0.01 and 0.05/6;
+`K4_A2_B1_C1` `unit_cycle` greater at 0.10/6; `K4_A2_B1_C1` `unit_cycle` less
+at 0.01/2, 0.05/2, 0.05/6 and 0.10/4; and `K4_A2_B1_C1` `shared_block` greater
+at 0.10.
+
+Sizes between the tested sizes (4, 10 and 40 units; 14, 28 and 56 cycles) are
+admitted on the assumption that the false-positive rate does not rise between
+grid points, and so are sizes above them where the anchor passed. The tested
+sizes support that assumption but do not prove it. The partial-null checks,
+where B has an effect and C has none, used a +2 effect with no carryover, or a
++10 effect with half carried into the next period, at period SD 10 and
+ρ of 0 or 0.5. They hold only at those settings.
+
+**Power (planning guidance).** Power for the `B` comparison: two-sided,
+effect +2, no carryover, sign-aware (a rejection counts only when the estimate
+has the sign of the effect). The table is for `K6_A2_B2_C2`, with two positions
+per arm, at alpha 0.05 and 0.05/6. Power does not refuse a design. The full
+table, for every schedule and alpha level, is in
+`calibration/protocols/switchback_multiple_arms.md`.
+
+| Grain | Units | Cycles | 0.05, ρ = 0 | 0.05, ρ = 0.5 | 0.05/6, ρ = 0 | 0.05/6, ρ = 0.5 |
+| --- | --- | --- | --- | --- | --- | --- |
+| unit_cycle | 4 | 14 | 0.1886 | 0.2316 | 0.0352 | 0.0494 |
+| unit_cycle | 4 | 28 | 0.3210 | 0.4010 | 0.0750 | 0.1028 |
+| unit_cycle | 4 | 56 | 0.5330 | 0.6486 | 0.1574 | 0.2106 |
+| unit_cycle | 10 | 14 | 0.5578 | 0.7006 | 0.2362 | 0.3544 |
+| unit_cycle | 10 | 28 | 0.8478 | 0.9348 | 0.5172 | 0.6848 |
+| unit_cycle | 10 | 56 | 0.9872 | 0.9988 | 0.8752 | 0.9590 |
+| unit_cycle | 40 | 14 | 0.9976 | 1.0000 | 0.9708 | 0.9970 |
+| unit_cycle | 40 | 28 | 1.0000 | 1.0000 | 0.9998 | 1.0000 |
+| unit_cycle | 40 | 56 | 1.0000 | 1.0000 | 1.0000 | 1.0000 |
+| shared_block | 4 | 14 | 0.2748 | 0.3584 | 0.0922 | 0.1324 |
+| shared_block | 4 | 28 | 0.5250 | 0.6594 | 0.2384 | 0.3784 |
+| shared_block | 4 | 56 | 0.8442 | 0.9294 | 0.6092 | 0.7696 |
+| shared_block | 10 | 14 | 0.5980 | 0.7254 | 0.2766 | 0.4100 |
+| shared_block | 10 | 28 | 0.8964 | 0.9632 | 0.6860 | 0.8546 |
+| shared_block | 10 | 56 | 0.9978 | 0.9996 | 0.9736 | 0.9962 |
+| shared_block | 40 | 14 | 0.9920 | 0.9978 | 0.9250 | 0.9816 |
+| shared_block | 40 | 28 | 1.0000 | 1.0000 | 0.9996 | 1.0000 |
+| shared_block | 40 | 56 | 1.0000 | 1.0000 | 1.0000 | 1.0000 |
+
+**Refusals.** Each refusal below is a coded error; the code and reason are the
+contract, not the message text.
+
+| Request with several arms | Code | Reason |
+| --- | --- | --- |
+| Ratio metric, or a forecast-adjusted (CUPED) metric | `source.frame.switchback.identification` | `multi_arm_design_not_evaluated` |
+| Unit-cycle contrast reference | `source.frame.switchback.identification` | `multi_arm_design_not_evaluated` |
+| More than three primary metrics | `source.frame.switchback.identification` | `multi_arm_design_not_evaluated` |
+| Plan alpha outside 0.01, 0.05, 0.10 | `source.frame.switchback.identification` | `multi_arm_design_not_evaluated` |
+| Design or size without an admission row | `source.frame.switchback.identification` | `multi_arm_design_not_evaluated` |
+| Scheme other than fixed count | `source.frame.switchback.identification` | `multi_arm_design_not_evaluated` |
+| Sizing a several-arm design for planning | `source.frame.switchback.identification` | `multi_arm_design_not_evaluated` |
+| Drawing a schedule with per-arm counts | `source.frame.switchback.assignment` | `no_schedule_draw` |
+
+Drawing a schedule for several arms is not yet supported. Supply the arm of
+each unit, cycle and period in the schedule table instead.
+
+Percent lift is not yet available for several-arm designs, and clock-time
+windows are not yet supported with several arms; both are deferred to sibling
+plans. For a refused design, either choose an admitted design from the table
+above, or analyse each treatment arm against control as its own two-arm study.
+
+**Availability per pair.** Each control-versus-arm pair is estimated from the
+positions where only those two arms run. A position where a third arm runs is
+not a gap for the pair. A pair whose positions are unsupported, because a
+response is unobserved or the schedule has a gap, is reported unavailable with
+`source.frame.switchback.response_unobserved` or
+`source.frame.switchback.schedule`. The other pairs keep their estimates.
+
 ### Limits of the warehouse route
 
 - **No live reads.** `run(..., coherence="live")` refuses with
@@ -1276,6 +1544,15 @@ is different: it invalidates the whole study
   without a zone are read as UTC, so a naive feed can fall outside the
   horizon. A step that is not positive refuses with
   `definition.assignment.calendar` and reason `nonpositive_step`.
+- **Several arms outside the admission table?** A design, size or alpha level
+  with no admission row refuses with `source.frame.switchback.identification`
+  and reason `multi_arm_design_not_evaluated`. Use an admitted design from the
+  table in [Compare several treatment arms](#compare-several-treatment-arms),
+  or analyse each treatment arm against control as a separate two-arm study.
+- **Several arms with an allocation that disagrees?** A written allocation
+  that differs from the arms' counts refuses with `unequal_allocation`. Its
+  `expected_weights` gives the exact weights to copy; omitting the allocation
+  derives them. Two-arm designs keep their existing allocation rules.
 
 `increment.workflows.assignment_diagnostic` reports schedule integrity, not
 a sample-ratio test or proof the scheduler drew uniformly. For exact reasons
