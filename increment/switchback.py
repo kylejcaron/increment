@@ -556,7 +556,7 @@ class FrameSwitchbackSource:
                 if stats.aggregation == "any"
                 else SwitchbackTrajectoryBaseline
             )
-            # Only multi-arm schedules leave ``treated`` unset, and they return above.
+            # Multi-arm designs leave ``treated`` unset and raise before this point.
             assert self._treated is not None
             return model.from_pilot(
                 assignment=self.context.study.assignment,
@@ -773,10 +773,7 @@ def _summarize_retained_periods(
 ) -> RetainedPeriodSummaries:
     position = {unit: index for index, unit in enumerate(schedule.units)}
     ordered_units = [position[unit] for unit in blocks.units]
-    shape = (len(blocks.units), len(blocks.cycles), blocks.periods_per_cycle)
-    schedule_rows = np.full(shape, control, dtype=object)
-    for arm, mask in schedule.treated_by_arm.items():
-        schedule_rows[np.asarray(mask)[ordered_units]] = arm
+    schedule_rows = _schedule_arm_labels(schedule, control)[ordered_units]
     arms = tuple(str(arm) for arm in schedule_rows.reshape(-1))
     keys = tuple(
         (unit, int(cycle), period)

@@ -126,7 +126,6 @@ def _fixed_count_draw(
     sequence = cast("FixedCountOrder", assignment.sequence)
     shared = sequence.independence_unit == "shared_block"
     periods = assignment.periods_per_cycle
-    refuse_per_arm_schedule_draw(assignment)
     treated_periods = sequence.single_count
     orders = math.comb(periods, treated_periods)
     if orders > _WORD_SCALE:

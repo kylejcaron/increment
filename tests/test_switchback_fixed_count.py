@@ -165,7 +165,6 @@ def test_fixed_count_requires_interior_count_and_distinct_multi_period_law():
         with pytest.raises(InvalidRequestError) as caught:
             _assignment(k, m, "unit_cycle")
         assert caught.value.code == "definition.assignment.fixed_count"
-        assert caught.value.context["scalar"] is True
 
 
 def test_unequal_allocation_refusal_states_the_expected_weights():
@@ -480,13 +479,6 @@ def test_scalar_fixed_count_still_routes_its_lone_treatment():
         )
         == "B"
     )
-
-
-def test_single_count_exposure_by_arm_is_a_coded_refusal():
-    with pytest.raises(InvalidRequestError) as caught:
-        _assignment(6, 2, "unit_cycle").exposure_by_arm("A")
-    assert caught.value.code == "source.frame.switchback.assignment"
-    assert caught.value.context["reason"] == "single_count"
 
 
 def test_scalar_schedule_with_several_arms_refuses_on_the_frame_route():

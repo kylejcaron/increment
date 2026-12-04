@@ -214,7 +214,6 @@ def window_law_integrity(
     Units the estimate leaves out still count: each window is an independent draw. Accepts the
     readout's contrast stats or a switchback source's assignment diagnostic; both carry the counts.
     """
-
     assert stats.treatment_probability is not None
     treated, control = stats.assigned_treated_windows, stats.assigned_control_windows
     counts = (

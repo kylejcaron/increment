@@ -189,9 +189,8 @@ def _valid_missing_response(
     context: Mapping[str, object], metric: str, control: str, treatment: str
 ) -> bool:
     arm = context.get("arm")
-    return _valid_missing_key(context, metric, "unobserved_response", 4) and arm in (
-        control,
-        treatment,
+    return _valid_missing_key(context, metric, "unobserved_response", 4) and (
+        arm in (control, treatment)
     )
 
 

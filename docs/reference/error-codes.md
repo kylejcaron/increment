@@ -3200,13 +3200,13 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/semantics/assignment.py#L39).
+<p>Cannot choose {treated_periods} treated positions in a fixed-count cycle of {periods_per_cycle} periods: use at least three periods and leave the control arm at least one position.</p>
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
 **Error class:** `InvalidRequestError`
 
-**Context keys:** `periods_per_cycle`, `scalar`, `treated_periods`
+**Context keys:** `periods_per_cycle`, `treated_periods`
 
 **Registering modules:** `increment.semantics.assignment`
 
@@ -25212,7 +25212,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `message`
 
-**Registering modules:** `increment._switchback_draw`, `increment._switchback_refusals`, `increment.semantics.assignment`, `increment.switchback`
+**Registering modules:** `increment._switchback_draw`, `increment._switchback_refusals`, `increment.switchback`
 
 <span id="source.frame.switchback.assignment_unrecorded"></span>
 
@@ -25308,7 +25308,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `message`
 
-**Registering modules:** `increment._study`, `increment._switchback_metric_admission`, `increment._switchback_refusals`, `increment.query.switchback_source`, `increment.semantics.assignment`, `increment.switchback`
+**Registering modules:** `increment._study`, `increment._switchback_metric_admission`, `increment._switchback_refusals`, `increment.query.switchback_source`, `increment.switchback`
 
 <span id="source.frame.switchback.metric"></span>
 

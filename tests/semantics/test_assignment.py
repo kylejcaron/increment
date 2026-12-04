@@ -391,7 +391,6 @@ def test_per_arm_counts_without_control_position_refuse():
     with pytest.raises(InvalidRequestError) as exc_info:
         _fixed_count(4, {"B": 2, "C": 2})
     assert exc_info.value.code == "definition.assignment.fixed_count"
-    assert exc_info.value.context["scalar"] is False
 
 
 def test_envelope_admits_per_arm_mapping():

@@ -111,7 +111,6 @@ def scope_contrast_results(
     effective_modes: Mapping[str, Literal["captured", "live", "provider"]] | None = None,
 ) -> ContrastResults:
     """Stamp every selected contrast, including cells without a decision."""
-
     components = [
         component(
             kind="unit_evidence_rows",
