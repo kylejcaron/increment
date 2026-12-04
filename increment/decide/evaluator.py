@@ -129,6 +129,19 @@ def _validated_plan(
     return cast(_DecisionPlan, plan)
 
 
+def _scope_blocked(result: Any) -> bool:
+    """Whether the unavailable measurements a result's scope record names block its test.
+
+    A metric split by arm is blocked only for the arms its scope record names. Any other
+    unavailable metric blocks each of its rows.
+    """
+    context = result.decision_scope_reason_context or {}
+    arm_missing = {tuple(pair) for pair in context.get("unavailable_comparisons", ())}
+    if any(metric == result.metric for metric, _ in arm_missing):
+        return (result.metric, result.treatment_group) in arm_missing
+    return result.metric in context.get("unavailable_metrics", ())
+
+
 def _contrast_verdict(cell: Any, procedures: Mapping[str, Any]) -> Verdict:
     from importlib import import_module
 
@@ -159,13 +172,12 @@ def _contrast_verdict(cell: Any, procedures: Mapping[str, Any]) -> Verdict:
         )
     contrast = import_module("increment.estimation.contrast")
     available = contrast.contrast_evidence_available(result)
-    # An unavailable measurement on another metric cannot alter this independent test.
-    missing = (result.decision_scope_reason_context or {}).get("unavailable_metrics")
+    # An unavailable measurement on another metric or another arm cannot alter this test.
+    context = result.decision_scope_reason_context or {}
     in_scope = result.decision_scope_complete is not False or (
         result.decision_scope_reason_code == "readout.scope.decision_incomplete"
-        and isinstance(missing, (tuple, list))
-        and bool(missing)
-        and result.metric not in missing
+        and bool(context.get("unavailable_metrics"))
+        and not _scope_blocked(result)
     )
     status: Literal["reject", "retain", "not_evaluated"] = (
         "not_evaluated"

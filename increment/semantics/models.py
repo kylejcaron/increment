@@ -2928,6 +2928,11 @@ class Experiment(AliasMixin, _ExplicitOnlyFields, _Base):
 
     @model_validator(mode="after")
     def _check_allocation(self):
+        if isinstance(self.design, SwitchbackDeclaration) and self.allocation is None:
+            derived = self.design.assignment.derived_allocation(self.control_group, None)
+            if derived is not None:
+                object.__setattr__(self, "allocation", MappingProxyType(derived))
+                self.__pydantic_fields_set__.add("allocation")
         _validate_allocation_semantics(self.control_group, self.allocation)
         if isinstance(self.design, ObservationalDeclaration) and self.allocation_scheme is not None:
             from increment.errors import refuse
@@ -3728,7 +3733,10 @@ class Definitions(_Base):
         declaration = experiment.design
         if not isinstance(declaration, SwitchbackDeclaration):
             return
-        from increment._switchback_metric_admission import validate_switchback_metric_admission
+        from increment._switchback_metric_admission import (
+            treatment_arm_count,
+            validate_switchback_metric_admission,
+        )
         from increment._switchback_refusals import (
             SWITCHBACK_ASSIGNMENT,
             SWITCHBACK_EVENT_COVERAGE,
@@ -3766,6 +3774,7 @@ class Definitions(_Base):
             experiment.plan,
             warehouse_forecasts=declaration.forecasts is not None,
             assignment=declaration.assignment,
+            treatment_arms=treatment_arm_count(declaration.assignment),
             fact_columns=index.fact_to_column.items(),
         )
         declared_metrics = {metric.name for metric in metrics}

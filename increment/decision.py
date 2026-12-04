@@ -90,7 +90,7 @@ from increment._plan_compatibility import (
 from increment._source_types import _BuiltinMomentSource
 from increment._study import ParallelStudyEnvelope, SwitchbackStudyEnvelope
 from increment._switchback_refusals import SWITCHBACK_PLAN as _SWITCHBACK_DECISION
-from increment.compatibility import _conservative_divide
+from increment.compatibility import _primary_arm_level
 from increment.declarations import Method
 from increment.errors import (
     CodedModel,
@@ -428,6 +428,9 @@ class CompiledDecisionPlan(CodedModel, BaseModel):
     q: float = Field(gt=0.0, lt=1.0)
     q_explicit: bool = False
     path: Literal["warehouse", "frame", "frame/contrast"]
+    arm_count: int = Field(default=1, ge=1, exclude_if=lambda value: value == 1)
+    # Left out of source declarations while it holds its default, so two-arm plans keep their identity.
+    _declaration_omits_default: ClassVar[frozenset[str]] = frozenset({"arm_count"})
     inference: AsymptoticMean | AlwaysValid | MixedFamily | FixedInference = FixedInference()
     compliance: SequentialCompliancePolicy | None = None
     procedures: Mapping[str, DecisionProcedure]
@@ -618,6 +621,7 @@ def compile_contrast_procedures(
     contrast_references: Mapping[str, UnitCycleReference] | None = None,
     forecast_columns: Mapping[str, str] | None = None,
     forecasts_from_plan: bool = False,
+    treatment_arms: tuple[str, ...] = (),
 ) -> Mapping[str, ContrastDecisionProcedure]:
     """Compile one fixed, family-free decision rule per metric."""
     references = _copy_references(contrast_references)
@@ -690,7 +694,8 @@ def compile_contrast_procedures(
             inference=plan.inference.kind,
         )
 
-    declaration = _resolve_declaration(plan, metrics, path=path)
+    n_arms = max(len(treatment_arms), 1)
+    declaration = _resolve_declaration(plan, metrics, path=path, n_arms=n_arms)
     family_metrics = [
         procedure.metric for procedure in declaration.procedures.values() if procedure.in_family
     ]
@@ -779,10 +784,13 @@ def _build_inference(plan: AnalysisPlan) -> AsymptoticMean | AlwaysValid | Mixed
     )
 
 
-def _declared_alpha(plan: AnalysisPlan, role: Role, *, n_primaries: int) -> float:
-    """The level one declared metric is tested at, before any arm splitting."""
+def _declared_alpha(plan: AnalysisPlan, role: Role, *, n_primaries: int, n_arms: int) -> float:
+    """The level one declared metric is tested at on one arm.
+
+    A primary is split over its primaries and non-control arms; other roles keep the plan level.
+    """
     if role == "primary":
-        return _conservative_divide(plan.alpha, n_primaries)
+        return _primary_arm_level(plan.alpha, n_primaries, n_arms)
     return plan.alpha
 
 
@@ -792,6 +800,7 @@ def _resolve_declaration(
     *,
     path: Literal["warehouse", "frame", "frame/contrast"],
     margin_route: str = _GUARDRAIL_MARGIN_ROUTE,
+    n_arms: int = 1,
 ) -> _PlanResolution:
     """Resolve declaration roles and nulls before building runtime procedures.
 
@@ -911,7 +920,7 @@ def _resolve_declaration(
             name,
             metric,
             role=role_of[name],
-            alpha=_declared_alpha(plan, role_of[name], n_primaries=n_primaries),
+            alpha=_declared_alpha(plan, role_of[name], n_primaries=n_primaries, n_arms=n_arms),
             alternative=plan.alternative,
             binding=binding_by_name.get(name),
             inference=inference,

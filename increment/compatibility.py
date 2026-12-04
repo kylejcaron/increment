@@ -335,6 +335,11 @@ def _conservative_divide(numerator: float, denominator: int) -> float:
     return _conservative_ratio(numerator, 1, denominator)
 
 
+def _primary_arm_level(plan_alpha: float, n_primaries: int, n_arms: int) -> float:
+    """The level one primary is tested at on one arm: plan alpha split over primaries and arms."""
+    return _conservative_divide(plan_alpha, n_primaries * n_arms)
+
+
 class PowerDesign(CodedModel, BaseModel):
     """Numeric solver controls; policy belongs to ``ArmPlanningProcedure``."""
 

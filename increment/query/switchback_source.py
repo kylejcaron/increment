@@ -16,14 +16,16 @@ from increment._assignment_refusals import refuse_assignment_selection
 from increment._evidence_refusals import refuse_operation
 from increment._fact_resolution_refusals import FACT_DECLARED_ANY
 from increment._frame_switchback_calendar import EventHorizon
+from increment._frame_validation import SwitchbackSchedule
 from increment._metric_specs import MetricSpec
 from increment._source_types import EvidenceCapabilities, refuse_switchback_live_read
-from increment._study import SWITCHBACK_IDENTIFICATION, derive_window_allocation
+from increment._study import derive_window_allocation
 from increment._switchback_refusals import (
     SWITCHBACK_ASSIGNMENT_UNRECORDED,
     SWITCHBACK_COLUMNS,
     SWITCHBACK_DOMAIN,
     SWITCHBACK_FLOAT_FACT,
+    SWITCHBACK_IDENTIFICATION,
     SWITCHBACK_METRIC,
     SWITCHBACK_MISSINGNESS,
     SWITCHBACK_NUMERIC,
@@ -46,31 +48,17 @@ from increment.semantics.design import Encouragement, Observational, Randomized
 from increment.semantics.models import Metric, SwitchbackDeclaration
 from increment.switchback import (
     MissingForecast,
+    MissingSwitchbackResponse,
     RetainedPeriodSummaries,
     SwitchbackAssignmentDiagnostic,
+    _admit_frame_arms,
+    _frame_groups,
     _reduce_switchback_assignment_schedule,
     admit_switchback_assignment,
     classify_forecast_values,
     reduce_switchback_period_summaries,
+    unobserved_arm_comparisons,
 )
-
-
-class _ScheduleState:
-    def __init__(self, units: tuple[object, ...], treated: np.ndarray) -> None:
-        self.units = units
-        self.treated = treated
-
-    @property
-    def control_first(self) -> np.ndarray:
-        return ~self.treated[..., 0]
-
-    @property
-    def ct_cycles(self) -> int:
-        return int(self.control_first.sum())
-
-    @property
-    def tc_cycles(self) -> int:
-        return int(self.control_first.size) - self.ct_cycles
 
 
 def _is_numeric_out_of_range(error: Exception) -> bool:
@@ -108,7 +96,7 @@ class SwitchbackRelations:
     forecasts: Any | None
     period: str
     step: str
-    horizon: EventHorizon | None = None
+    horizon_counts: Any | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -141,6 +129,50 @@ def _fact_names(metric: Metric) -> tuple[str, ...]:
     if metric.type == "ratio":
         return (metric.numerator.fact, metric.denominator.fact)
     return (metric.fact,)
+
+
+def _period_quotas(assignment: Any, sequence: Any, treatments: tuple[str, ...]) -> dict[str, int]:
+    if isinstance(sequence, BernoulliWindowOrder):
+        return {}
+    if assignment.per_arm_fixed_count:
+        assert isinstance(sequence, FixedCountOrder)
+        assert isinstance(sequence.treated_periods, dict)
+        return dict(sequence.treated_periods)
+    return {treatments[0]: sequence.single_count if isinstance(sequence, FixedCountOrder) else 1}
+
+
+def _refuse_unbalanced_periods(
+    quotas: Mapping[str, int],
+    *,
+    per_arm: bool,
+    treated_by_arm: Mapping[str, np.ndarray],
+    assigned: Mapping[tuple[object, int, int], str],
+    units: tuple[Any, ...],
+    cycles: tuple[Any, ...],
+    periods: int,
+    period: str,
+) -> None:
+    for arm, required in quotas.items():
+        invalid = np.flatnonzero(treated_by_arm[arm].sum(axis=2).ravel() != required)
+        if invalid.size:
+            unit_index, cycle_index = np.unravel_index(int(invalid[0]), (len(units), len(cycles)))
+            observed_arms = tuple(
+                assigned[(units[unit_index], cycles[cycle_index], current_period)]
+                for current_period in range(periods)
+            )
+            quota = f"{required} {arm!r} period(s)" if per_arm else f"{required} treated period(s)"
+            refuse(
+                SWITCHBACK_SCHEDULE,
+                message=(
+                    f"switchback schedule requires exactly {quota} "
+                    f"per unit-cycle; got {observed_arms!r}"
+                ),
+                unit=units[unit_index],
+                cycle=cycles[cycle_index],
+                period=period,
+                observed_arms=observed_arms,
+                reason="invalid_period_assignment",
+            )
 
 
 class SwitchbackWarehouseSource:
@@ -239,7 +271,7 @@ class SwitchbackWarehouseSource:
     def declaration_identity(self) -> dict[str, object]:
         return self._declaration.model_dump(mode="json", by_alias=True)
 
-    def _design_metadata(self, control: str, treatment: str) -> dict[str, Any]:
+    def _design_metadata(self, control: str, treatment: str | None) -> dict[str, Any]:
         assert self._diagnostics is not None
         metadata = self._diagnostics.model_dump(
             exclude={
@@ -307,12 +339,13 @@ class SwitchbackWarehouseSource:
             period,
             group,
         )
-        if relations.horizon is not None:
+        if relations.horizon_counts is not None:
             assert self._diagnostics is not None
+            horizon = self._check_horizon(relations.horizon_counts)
             self._diagnostics = self._diagnostics.model_copy(
                 update={
-                    "events_before_start": relations.horizon.before_start,
-                    "events_after_end": relations.horizon.after_end,
+                    "events_before_start": horizon.before_start,
+                    "events_after_end": horizon.after_end,
                 }
             )
         return prepared
@@ -406,10 +439,12 @@ class SwitchbackWarehouseSource:
             cycles,
             periods,
             control,
-            treatment,
+            treatments,
             assigned,
             expected_keys,
         ) = schedule_values
+        per_arm = assignment.per_arm_fixed_count
+        treatment = None if per_arm else treatments[0]
         roster = roster.select(unit)
         schedule = schedule.select(unit, cycle, period, group)
         observations = observations.select(unit, cycle, period, step, *measure_columns)
@@ -420,7 +455,7 @@ class SwitchbackWarehouseSource:
             step_totals,
             observed,
             missing_periods,
-            missing_count,
+            missing_by_key,
             expected_steps,
             retained_start,
             retained_end,
@@ -462,10 +497,16 @@ class SwitchbackWarehouseSource:
                 if current_step not in present or present[current_step] > 0
             )
 
-        if missing_periods and (
+        response_missing = bool(missing_periods) and (
             metric.name not in self._declaration.complete_event_metrics or ratio
-        ):
-            key = missing_periods[0]
+        )
+        unobserved = (
+            missing_periods
+            if response_missing
+            else tuple(key for key in expected_keys if (observed.get(key, (0, 0, 0))[1] or 0) > 0)
+        )
+        if unobserved and not per_arm:
+            key = unobserved[0]
             return UnavailableContrastStats(
                 metric=metric.name,
                 aggregation=aggregation,
@@ -474,47 +515,19 @@ class SwitchbackWarehouseSource:
                 failure_context={
                     "metric": metric.name,
                     "reason": "unobserved_response",
-                    "missing_count": missing_count,
+                    "missing_count": sum(missing_by_key[item] for item in unobserved),
                     "first_missing_key": (*key, first_missing_step(key)),
                     "arm": assigned[key],
                 },
                 **design_metadata,
             )
-        null_keys = tuple(
-            key for key in expected_keys if (observed.get(key, (0, 0, 0))[1] or 0) > 0
-        )
-        if null_keys:
-            key = null_keys[0]
-            return UnavailableContrastStats(
-                metric=metric.name,
-                aggregation=aggregation,
-                forecast_column=forecast_column,
-                failure_code="source.frame.switchback.response_unobserved",
-                failure_context={
-                    "metric": metric.name,
-                    "reason": "unobserved_response",
-                    "missing_count": missing_count,
-                    "first_missing_key": (*key, first_missing_step(key)),
-                    "arm": assigned[key],
-                },
-                **design_metadata,
-            )
-        schedule_values = (
-            units,
-            cycles,
-            periods,
-            assigned,
-            control,
-            treatment,
-            assignment,
-        )
         summaries, spec = self._transfer_period_summaries(
             metric,
             expected_keys,
             observed,
             measure_columns,
             ratio_columns,
-            schedule_values,
+            (units, cycles, periods, assigned, control, treatment, assignment),
             prepared.forecasts,
         )
         stats, _ = reduce_switchback_period_summaries(
@@ -526,7 +539,37 @@ class SwitchbackWarehouseSource:
             design_metadata,
             forecast_columns=forecast_columns,
         )
-        return stats[metric.name]
+        estimated = stats[metric.name]
+        if not unobserved:
+            return estimated
+        by_arm: list[tuple[str, int, tuple[Any, ...]]] = []
+        for arm in dict.fromkeys(assigned[key] for key in unobserved):
+            arm_keys = [key for key in unobserved if assigned[key] == arm]
+            by_arm.append(
+                (
+                    arm,
+                    sum(missing_by_key[key] for key in arm_keys),
+                    (*arm_keys[0], first_missing_step(arm_keys[0])),
+                )
+            )
+        first = unobserved[0]
+        failure = MissingSwitchbackResponse(
+            metric=metric.name,
+            missing_count=sum(missing_by_key[key] for key in unobserved),
+            first_missing_key=(*first, first_missing_step(first)),
+            arm=assigned[first],
+            by_arm=tuple(by_arm),
+        )
+        return unobserved_arm_comparisons(
+            spec,
+            failure,
+            estimated,
+            assignment,
+            control=control,
+            units=len(units),
+            cycles=len(cycles),
+            forecast_column=forecast_column,
+        )
 
     def validate_observations_for_relations(
         self,
@@ -765,20 +808,20 @@ class SwitchbackWarehouseSource:
             or (observed[key][1] or 0) > 0
         )
         complete_event = metric.name in self._declaration.complete_event_metrics and not ratio
-        missing_count = sum(
-            (
+        missing_by_key = {
+            key: (
                 0
                 if complete_event
                 else max(0, expected_steps - int(observed.get(key, (0, 0, 0))[2] or 0))
             )
             + int(observed.get(key, (0, 0, 0))[1] or 0)
             for key in missing_periods
-        )
+        }
         return (
             step_totals,
             observed,
             missing_periods,
-            missing_count,
+            missing_by_key,
             expected_steps,
             retained_start,
             retained_end,
@@ -887,10 +930,13 @@ class SwitchbackWarehouseSource:
         sequence = assignment.sequence
         cycles = tuple(range(self._declaration.cycles))
         periods = assignment.periods_per_cycle
-        control = self.context.study.identification.control_group
-        treatment = next(
-            arm for arm in self.context.study.identification.allocation if arm != control
-        )
+        identification = self.context.study.identification
+        control = identification.control_group
+        if assignment.per_arm_fixed_count:
+            control, treatments = _frame_groups(identification, assignment)
+        else:
+            treatments = (next(arm for arm in identification.allocation if arm != control),)
+        allowed = (control, *treatments)
         assigned: dict[tuple[object, int, int], str] = {}
         rows = schedule.select(unit, cycle, period, group).execute().to_dict("records")
         for row in rows:
@@ -956,9 +1002,7 @@ class SwitchbackWarehouseSource:
                 period=missing[0][2],
                 missing_cells=len(missing),
             )
-        unknown = next(
-            (key for key in expected_keys if assigned[key] not in (control, treatment)), None
-        )
+        unknown = next((key for key in expected_keys if assigned[key] not in allowed), None)
         if unknown is not None:
             refuse(
                 SWITCHBACK_SCHEDULE,
@@ -970,34 +1014,39 @@ class SwitchbackWarehouseSource:
                 reason="third_arm",
             )
 
-        treated = np.asarray(
-            [assigned[key] == treatment for key in expected_keys], dtype=bool
-        ).reshape(len(units), len(cycles), periods)
-        schedule_state = _ScheduleState(units, treated)
-        treated_periods = sequence.treated_periods if isinstance(sequence, FixedCountOrder) else 1
-        invalid = np.flatnonzero(treated.sum(axis=2).ravel() != treated_periods)
-        if invalid.size and not isinstance(sequence, BernoulliWindowOrder):
-            unit_index, cycle_index = np.unravel_index(int(invalid[0]), treated.shape[:2])
-            cycle_assignment = tuple(treated[unit_index, cycle_index].tolist())
-            observed_arms = tuple(treatment if value else control for value in cycle_assignment)
-            refuse(
-                SWITCHBACK_SCHEDULE,
-                message=(
-                    f"switchback schedule requires exactly {treated_periods} treated "
-                    f"period(s) per unit-cycle; got {observed_arms!r}"
-                ),
-                unit=units[unit_index],
-                cycle=cycles[cycle_index],
-                period=period,
-                observed_arms=observed_arms,
-                reason="invalid_period_assignment",
+        treated_by_arm = {
+            arm: np.asarray([assigned[key] == arm for key in expected_keys], dtype=bool).reshape(
+                len(units), len(cycles), periods
             )
+            for arm in treatments
+        }
+        schedule_state = SwitchbackSchedule(units=units, treated_by_arm=treated_by_arm)
+        _refuse_unbalanced_periods(
+            _period_quotas(assignment, sequence, treatments),
+            per_arm=assignment.per_arm_fixed_count,
+            treated_by_arm=treated_by_arm,
+            assigned=assigned,
+            units=units,
+            cycles=cycles,
+            periods=periods,
+            period=period,
+        )
+        if assignment.per_arm_fixed_count:
+            _admit_frame_arms(
+                assignment,
+                control=control,
+                arms=treatments,
+                units=len(units),
+                cycles=len(cycles),
+                procedures=self.context.procedures,
+            )
+        treatment = None if assignment.per_arm_fixed_count else treatments[0]
         self._diagnostics = admit_switchback_assignment(
             schedule_state, assignment, cycles, control, treatment
         )
         self._assignment_evidence, self._order_cycles = _reduce_switchback_assignment_schedule(
             experiment=self.context.study_id,
-            schedule=cast(Any, schedule_state),
+            schedule=schedule_state,
             cycles=cycles,
             assignment=assignment,
             control_arm=control,
@@ -1010,7 +1059,7 @@ class SwitchbackWarehouseSource:
             cycles,
             periods,
             control,
-            treatment,
+            treatments,
             assigned,
             expected_keys,
         )
@@ -1308,9 +1357,9 @@ class SwitchbackWarehouseSource:
                 refuse_switchback_live_read()
             raise
 
-    def _check_horizon(self, pinned: Any) -> EventHorizon:
-        """Read the one horizon counts row from the capture and refuse an unusable horizon."""
-        row = pinned.source_sql("switchback:event_horizon").to_pyarrow().to_pylist()[0]
+    def _check_horizon(self, counts: Any) -> EventHorizon:
+        """Read the one horizon counts row from the captured relation; refuse an unusable horizon."""
+        row = counts.to_pyarrow().to_pylist()[0]
         return horizon_from_counts(
             row,
             timestamp=self._timestamp_column(),
@@ -1323,8 +1372,8 @@ class SwitchbackWarehouseSource:
     ) -> tuple[Any, SwitchbackRelations]:
         """Capture only roles and requested outcomes; assignment checks omit outcomes.
 
-        A calendar's event horizon counts are captured with the outcomes and checked before
-        any caller reads an outcome.
+        A calendar's event horizon counts are captured with the outcomes and checked in
+        prepare_schedule_for_relations, after schedule admission and before any outcome read.
         """
         relations = self.resolve_relations()
         unit, cycle, period, step, group = self._role_columns(relations)
@@ -1398,20 +1447,15 @@ class SwitchbackWarehouseSource:
         def captured(key: str) -> Any:
             return pinned.source_sql(key) if key in projected else None
 
-        try:
-            horizon = self._check_horizon(pinned) if calendar else None
-            return pinned, SwitchbackRelations(
-                roster=captured("switchback:roster"),
-                schedule=captured("switchback:schedule"),
-                observations=captured("switchback:observations"),
-                forecasts=captured("switchback:forecasts"),
-                period=relations.period,
-                step=relations.step,
-                horizon=horizon,
-            )
-        except BaseException:
-            pinned.drop_materialized()
-            raise
+        return pinned, SwitchbackRelations(
+            roster=captured("switchback:roster"),
+            schedule=captured("switchback:schedule"),
+            observations=captured("switchback:observations"),
+            forecasts=captured("switchback:forecasts"),
+            period=relations.period,
+            step=relations.step,
+            horizon_counts=captured("switchback:event_horizon"),
+        )
 
     def contrast_stats(self, metric: Any) -> Any:
         refuse_operation(

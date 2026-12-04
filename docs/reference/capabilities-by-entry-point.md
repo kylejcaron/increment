@@ -8060,7 +8060,7 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 
 **Codes:** `source.frame.switchback.plan`
 
-**Reason:** a switchback contrast tests one absolute difference per metric and supplies no family correction
+**Reason:** a switchback contrast splits a primary's alpha across its arm comparisons, as a randomized experiment does, and supplies no plan-level family correction
 
 **Stage:** declaration
 
@@ -8085,6 +8085,22 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 **Status:** supported
 
 **Reason:** burn-out steps are validated and never retained
+
+**Stage:** request
+
+**Condition:** Several treatment arms
+
+**Status:** supported
+
+**Reason:** each treatment arm is compared with control on an admitted fixed-count design; a design outside the admission table refuses
+
+**Stage:** request
+
+**Condition:** Several treatment arms on a clock-time calendar
+
+**Status:** supported
+
+**Reason:** a calendar three-arm frame with burnout matches the integer-column route
 
 **Stage:** request
 
@@ -8194,7 +8210,7 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 
 **Codes:** `source.frame.switchback.plan`
 
-**Reason:** a switchback contrast tests one absolute difference per metric and supplies no family correction
+**Reason:** a switchback contrast splits a primary's alpha across its arm comparisons, as a randomized experiment does, and supplies no plan-level family correction
 
 **Stage:** declaration
 
@@ -8225,6 +8241,22 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 **Status:** supported
 
 **Reason:** burn-out steps are validated and never retained
+
+**Stage:** request
+
+**Condition:** Several treatment arms
+
+**Status:** supported
+
+**Reason:** each treatment arm is compared with control on an admitted fixed-count design; a design outside the admission table refuses
+
+**Stage:** request
+
+**Condition:** Several treatment arms on a clock-time calendar
+
+**Status:** supported
+
+**Reason:** a calendar three-arm design matches the integer-column route on every pair
 
 **Stage:** request
 

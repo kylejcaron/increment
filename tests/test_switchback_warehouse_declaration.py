@@ -6,6 +6,7 @@ import warnings
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -120,21 +121,21 @@ def _bind(
     primary: str | Sequence[str | dict[str, Any]] | dict[str, Any] | None = None,
     allocation: dict[str, float] | None = None,
     fact_column: str | None = None,
+    omit_allocation: bool = False,
 ):
     import yaml
 
-    path = tmp_path / "definitions.yaml"
-    path.write_text(
-        yaml.safe_dump(
-            _definitions(
-                switchback=declaration,
-                metrics=metrics,
-                primary=primary,
-                allocation=allocation,
-                fact_column=fact_column,
-            )
-        ),
+    definitions: dict[str, Any] = _definitions(
+        switchback=declaration,
+        metrics=metrics,
+        primary=primary,
+        allocation=allocation,
+        fact_column=fact_column,
     )
+    if omit_allocation:
+        del definitions["experiments"][0]["allocation"]
+    path = tmp_path / "definitions.yaml"
+    path.write_text(yaml.safe_dump(definitions), encoding="utf-8")
     return _load(path, con)
 
 
@@ -5144,6 +5145,7 @@ def _warehouse_setup(
     extra_columns: Sequence[str] = (),
     forecast_type: str | None = None,
     stores: Sequence[str] = ("a", "b"),
+    omit_allocation: bool = False,
 ) -> tuple[Any, Any]:
     ibis = pytest.importorskip("ibis")
     con = ibis.duckdb.connect()
@@ -5234,6 +5236,7 @@ def _warehouse_setup(
             else [d["name"] for d in definitions]
         ),
         allocation=_allocation(law),
+        omit_allocation=omit_allocation,
     )
 
 
@@ -5737,3 +5740,640 @@ def test_warehouse_burnout_rows_match_frame_route(tmp_path):
         frame_reader.close()
         warehouse_reader.close()
         con.disconnect()
+
+
+_MEAN_ORDERS = {
+    "type": "mean",
+    "name": "orders",
+    "entity": "store_id",
+    "fact": "purchase",
+    "aggregation": "sum",
+}
+_RATIO_ORDERS = {
+    "type": "ratio",
+    "name": "orders",
+    "entity": "store_id",
+    "numerator": {"fact": "purchase", "aggregation": "sum"},
+    "denominator": {"fact": "session", "aggregation": "sum"},
+}
+# Periods per cycle, treated periods per arm, and the arm pattern repeated over one cycle.
+_THREE_ARM_SCHEDULES = {
+    "A1": (3, {"B": 1, "C": 1}, ("control", "B", "C")),
+    "A2": (6, {"B": 2, "C": 2}, ("control", "control", "B", "B", "C", "C")),
+}
+_THREE_ARM_STORES = ("a", "b", "c", "d")
+_THREE_ARM_CYCLES = 56
+_THREE_ARM_ALLOCATION = {"control": 1 / 3, "B": 1 / 3, "C": 1 / 3}
+
+
+def _three_arm_rows(schedule, independence_unit, cycles):
+    periods, _treated, pattern = _THREE_ARM_SCHEDULES[schedule]
+    effect = {"control": 0, "B": 5, "C": 9}
+    rows = []
+    for index, store in enumerate(_THREE_ARM_STORES):
+        for cycle in range(cycles):
+            # A shared block gives every unit of a cycle the same arm sequence.
+            offset = cycle if independence_unit == "shared_block" else cycle + index
+            for period in range(periods):
+                arm = pattern[(period + offset) % periods]
+                rows.append(
+                    {
+                        "store": store,
+                        "cycle": cycle,
+                        "period": period,
+                        "step": 0,
+                        "arm": arm,
+                        "purchase": 1 + period + 2 * cycle + index + effect[arm],
+                    }
+                )
+    return rows
+
+
+def _three_arm_declaration(schedule, independence_unit, cycles):
+    periods, treated, _pattern = _THREE_ARM_SCHEDULES[schedule]
+    return _switchback(
+        cycles=cycles,
+        assignment={
+            "sequence": {
+                "scheme": "fixed_count",
+                "treated_periods": treated,
+                "independence_unit": independence_unit,
+            },
+            "window": {"washout_steps": 0, "observation_steps": 1},
+            "periods_per_cycle": periods,
+        },
+        columns={
+            "unit": "store",
+            "cycle": "cycle",
+            "period": "period",
+            "step": "step",
+            "group": "arm",
+        },
+    )
+
+
+def _three_arm_calendar_declaration(cycles):
+    periods, treated, _pattern = _THREE_ARM_SCHEDULES["A1"]
+    return _switchback(
+        cycles=cycles,
+        assignment={
+            "sequence": {
+                "scheme": "fixed_count",
+                "treated_periods": treated,
+                "independence_unit": "unit_cycle",
+            },
+            "window": {"washout_steps": 0, "observation_steps": 1},
+            "periods_per_cycle": periods,
+            "calendar": _CALENDAR,
+        },
+        columns={
+            "unit": "store",
+            "cycle": "cycle",
+            "period": "period",
+            "group": "arm",
+            "timestamp": "ordered_at",
+        },
+    )
+
+
+def _create_schedule_tables(con, rows):
+    assignment_rows = sorted({(r["store"], r["cycle"], r["period"], r["arm"]) for r in rows})
+    con.raw_sql("CREATE SCHEMA analytics")
+    con.raw_sql("CREATE TABLE analytics.roster (store VARCHAR)")
+    roster_values = ", ".join(f"('{s}')" for s in _THREE_ARM_STORES)
+    con.raw_sql(f"INSERT INTO analytics.roster VALUES {roster_values}")
+    con.raw_sql(
+        "CREATE TABLE analytics.assignments "
+        "(store VARCHAR, cycle INTEGER, period INTEGER, arm VARCHAR)"
+    )
+    schedule_values = ", ".join(
+        f"('{store}', {cycle}, {period}, '{arm}')" for store, cycle, period, arm in assignment_rows
+    )
+    con.raw_sql(f"INSERT INTO analytics.assignments VALUES {schedule_values}")
+
+
+def _create_outcome_table(con, rows):
+    con.raw_sql(
+        "CREATE TABLE analytics.absent_outcomes "
+        "(store VARCHAR, cycle INTEGER, period INTEGER, step INTEGER, purchase BIGINT)"
+    )
+    if not rows:
+        return
+    outcome_values = ", ".join(
+        f"('{r['store']}', {r['cycle']}, {r['period']}, {r['step']}, {r['purchase']})" for r in rows
+    )
+    con.raw_sql(f"INSERT INTO analytics.absent_outcomes VALUES {outcome_values}")
+
+
+def _three_arm_frame(rows, schedule, independence_unit, cycles, allocation, observed=None):
+    import polars as pl
+
+    from increment import SwitchbackObservationSchedule, from_switchback_frame
+    from increment.estimators import FixedCountOrder, SwitchbackAssignment, SwitchbackWindow
+    from increment.frame import MetricSpec
+    from increment.semantics.design import Randomized
+    from increment.semantics.models import AnalysisPlan
+
+    periods, treated, _pattern = _THREE_ARM_SCHEDULES[schedule]
+    assignment_rows = sorted({(r["store"], r["cycle"], r["period"], r["arm"]) for r in rows})
+    return from_switchback_frame(
+        pl.DataFrame(rows if observed is None else observed),
+        unit="store",
+        cycle="cycle",
+        period="period",
+        step="step",
+        group="arm",
+        metrics=(MetricSpec(name="orders", value_column="purchase"),),
+        plan=AnalysisPlan(primary=("orders",)),
+        identification=Randomized(control_group="control", allocation=allocation),
+        assignment=SwitchbackAssignment(
+            sequence=FixedCountOrder(treated_periods=treated, independence_unit=independence_unit),
+            window=SwitchbackWindow(washout_steps=0, observation_steps=1),
+            periods_per_cycle=periods,
+        ),
+        schedule=SwitchbackObservationSchedule(
+            assignments=pl.DataFrame(
+                [
+                    {"store": store, "cycle": cycle, "period": period, "arm": arm}
+                    for store, cycle, period, arm in assignment_rows
+                ]
+            ),
+            units=_THREE_ARM_STORES,
+            cycles=cycles,
+        ),
+    )
+
+
+@pytest.mark.parametrize("independence_unit", ["unit_cycle", "shared_block"])
+@pytest.mark.parametrize("schedule", ["A1", "A2"])
+def test_warehouse_three_arm_matches_frame_route(tmp_path, independence_unit, schedule):
+    ibis = pytest.importorskip("ibis")
+
+    from tests.analysis_factory import contrast_rows, view_readout
+
+    rows = _three_arm_rows(schedule, independence_unit, _THREE_ARM_CYCLES)
+    frame_experiment, frame_reader = _three_arm_frame(
+        rows, schedule, independence_unit, _THREE_ARM_CYCLES, _THREE_ARM_ALLOCATION
+    )
+    con = ibis.duckdb.connect()
+    warehouse_experiment, warehouse_reader = _bind(
+        tmp_path,
+        con,
+        _three_arm_declaration(schedule, independence_unit, _THREE_ARM_CYCLES),
+        metrics=[_MEAN_ORDERS],
+        primary=["orders"],
+        allocation=_THREE_ARM_ALLOCATION,
+    )
+    _create_schedule_tables(con, rows)
+    _create_outcome_table(con, rows)
+    try:
+        frame_rows = contrast_rows(view_readout(frame_experiment, frame_reader))
+        warehouse_rows = contrast_rows(view_readout(warehouse_experiment, warehouse_reader))
+    finally:
+        frame_reader.close()
+        warehouse_reader.close()
+        con.disconnect()
+    assert [row.treatment_group for row in warehouse_rows] == ["B", "C"]
+    assert len(frame_rows) == len(warehouse_rows) == 2
+    for frame_row, warehouse_row in zip(frame_rows, warehouse_rows, strict=True):
+        assert warehouse_row.treatment_group == frame_row.treatment_group
+        assert warehouse_row.estimate is not None and frame_row.estimate is not None
+        assert warehouse_row.estimate.value == pytest.approx(frame_row.estimate.value, rel=1e-12)
+        assert warehouse_row.standard_error == pytest.approx(frame_row.standard_error, rel=1e-12)
+        assert warehouse_row.dof == pytest.approx(frame_row.dof, rel=1e-12)
+        assert warehouse_row.alpha == frame_row.alpha
+        assert warehouse_row.alpha == 0.025
+        assert warehouse_row.probability_ct == frame_row.probability_ct
+        assert warehouse_row.periods_per_cycle == frame_row.periods_per_cycle
+        assert warehouse_row.treated_periods == frame_row.treated_periods
+        assert warehouse_row.treatment_probability == frame_row.treatment_probability == 0.5
+
+
+def test_warehouse_calendar_three_arm_matches_integer_route(tmp_path):
+    ibis = pytest.importorskip("ibis")
+
+    from tests.analysis_factory import contrast_rows, view_readout
+
+    # The calendar's step is one day, so a row at cycle c and period p sits at day
+    # c * periods + p and reports the same pair estimates as the integer-column route.
+    periods = _THREE_ARM_SCHEDULES["A1"][0]
+    start = datetime(2026, 3, 2)
+
+    def stamp(row):
+        return start + timedelta(days=row["cycle"] * periods + row["period"])
+
+    rows = _three_arm_rows("A1", "unit_cycle", _THREE_ARM_CYCLES)
+    frame_experiment, frame_reader = _three_arm_frame(
+        rows, "A1", "unit_cycle", _THREE_ARM_CYCLES, _THREE_ARM_ALLOCATION
+    )
+    con = ibis.duckdb.connect()
+    warehouse_experiment, warehouse_reader = _bind(
+        tmp_path,
+        con,
+        _three_arm_calendar_declaration(_THREE_ARM_CYCLES),
+        metrics=[_MEAN_ORDERS],
+        primary=["orders"],
+        allocation=_THREE_ARM_ALLOCATION,
+    )
+    _create_schedule_tables(con, rows)
+    outcome_values = ", ".join(
+        f"('{r['store']}', TIMESTAMP '{stamp(r)}', {r['purchase']})" for r in rows
+    )
+    con.raw_sql(
+        "CREATE TABLE analytics.absent_outcomes "
+        "(store VARCHAR, ordered_at TIMESTAMP, purchase BIGINT)"
+    )
+    con.raw_sql(f"INSERT INTO analytics.absent_outcomes VALUES {outcome_values}")
+    try:
+        frame_rows = contrast_rows(view_readout(frame_experiment, frame_reader))
+        warehouse_rows = contrast_rows(view_readout(warehouse_experiment, warehouse_reader))
+    finally:
+        frame_reader.close()
+        warehouse_reader.close()
+        con.disconnect()
+    assert [row.treatment_group for row in warehouse_rows] == ["B", "C"]
+    assert len(frame_rows) == len(warehouse_rows) == 2
+    for frame_row, warehouse_row in zip(frame_rows, warehouse_rows, strict=True):
+        assert warehouse_row.treatment_group == frame_row.treatment_group
+        assert warehouse_row.estimate is not None and frame_row.estimate is not None
+        assert warehouse_row.estimate.value == pytest.approx(frame_row.estimate.value, rel=1e-12)
+        assert warehouse_row.standard_error == pytest.approx(frame_row.standard_error, rel=1e-12)
+        assert warehouse_row.dof == pytest.approx(frame_row.dof, rel=1e-12)
+        assert warehouse_row.alpha == frame_row.alpha
+        assert warehouse_row.alpha == 0.025
+        assert warehouse_row.probability_ct == frame_row.probability_ct
+        assert warehouse_row.periods_per_cycle == frame_row.periods_per_cycle
+        assert warehouse_row.treated_periods == frame_row.treated_periods
+        assert warehouse_row.treatment_probability == frame_row.treatment_probability == 0.5
+
+
+@pytest.mark.parametrize("calendar", [False, True])
+def test_warehouse_unadmitted_multi_arm_design_refuses_before_observation_reads(tmp_path, calendar):
+    ibis = pytest.importorskip("ibis")
+
+    from tests.analysis_factory import view_readout
+
+    # Three cycles is below the admission table's minimum for four units at this alpha.
+    # The calendar case's only outcome row lies before the calendar, so the horizon check would
+    # refuse it. Admission must refuse first, before that check and before any outcome read.
+    cycles = 3
+    rows = _three_arm_rows("A1", "unit_cycle", cycles)
+    declaration = (
+        _three_arm_calendar_declaration(cycles)
+        if calendar
+        else _three_arm_declaration("A1", "unit_cycle", cycles)
+    )
+    con = ibis.duckdb.connect()
+    _create_schedule_tables(con, rows)
+    if calendar:
+        con.raw_sql(
+            "CREATE TABLE analytics.absent_outcomes "
+            "(store VARCHAR, ordered_at TIMESTAMP, purchase BIGINT)"
+        )
+        con.raw_sql(
+            "INSERT INTO analytics.absent_outcomes VALUES ('a', TIMESTAMP '2000-01-01 00:00:00', 1)"
+        )
+    else:
+        # The outcome table exists but is empty, so its name resolves while no row can be read.
+        _create_outcome_table(con, [])
+    experiment, reader = _bind(
+        tmp_path,
+        con,
+        declaration,
+        metrics=[_MEAN_ORDERS],
+        primary=["orders"],
+        allocation=_THREE_ARM_ALLOCATION,
+    )
+    try:
+        with pytest.raises(CodedError) as caught:
+            view_readout(experiment, reader)
+    finally:
+        reader.close()
+        con.disconnect()
+    assert caught.value.code == "source.frame.switchback.identification"
+    assert caught.value.context["reason"] == "multi_arm_design_not_evaluated"
+    assert caught.value.context["metric"] == "orders"
+
+
+def test_warehouse_ratio_metric_on_multi_arm_design_refuses_before_observation_reads(tmp_path):
+    ibis = pytest.importorskip("ibis")
+
+    rows = _three_arm_rows("A1", "unit_cycle", _THREE_ARM_CYCLES)
+    con = ibis.duckdb.connect()
+    _create_schedule_tables(con, rows)
+    try:
+        with pytest.raises(CodedError) as caught:
+            _bind(
+                tmp_path,
+                con,
+                _three_arm_declaration("A1", "unit_cycle", _THREE_ARM_CYCLES),
+                metrics=[_RATIO_ORDERS],
+                primary=["orders"],
+                allocation=_THREE_ARM_ALLOCATION,
+            )
+    finally:
+        con.disconnect()
+    assert caught.value.code == "source.frame.switchback.identification"
+    assert caught.value.context["reason"] == "multi_arm_design_not_evaluated"
+
+
+def test_warehouse_omitted_allocation_one_position_per_arm_runs(tmp_path):
+    ibis = pytest.importorskip("ibis")
+
+    from tests.analysis_factory import contrast_rows, view_readout
+
+    rows = _three_arm_rows("A1", "unit_cycle", _THREE_ARM_CYCLES)
+    frame_experiment, frame_reader = _three_arm_frame(
+        rows, "A1", "unit_cycle", _THREE_ARM_CYCLES, allocation=None
+    )
+    con = ibis.duckdb.connect()
+    warehouse_experiment, warehouse_reader = _bind(
+        tmp_path,
+        con,
+        _three_arm_declaration("A1", "unit_cycle", _THREE_ARM_CYCLES),
+        metrics=[_MEAN_ORDERS],
+        primary=["orders"],
+        omit_allocation=True,
+    )
+    _create_schedule_tables(con, rows)
+    _create_outcome_table(con, rows)
+    try:
+        frame_rows = contrast_rows(view_readout(frame_experiment, frame_reader))
+        warehouse_rows = contrast_rows(view_readout(warehouse_experiment, warehouse_reader))
+    finally:
+        frame_reader.close()
+        warehouse_reader.close()
+        con.disconnect()
+    assert len(warehouse_rows) == 2
+    for frame_row, warehouse_row in zip(frame_rows, warehouse_rows, strict=True):
+        assert warehouse_row.estimate is not None and frame_row.estimate is not None
+        assert warehouse_row.estimate.value == pytest.approx(frame_row.estimate.value, rel=1e-12)
+        assert warehouse_row.treatment_probability == 0.5
+
+
+def test_warehouse_omitted_and_written_allocation_give_identical_experiment_json(tmp_path):
+    ibis = pytest.importorskip("ibis")
+
+    declaration = _three_arm_declaration("A1", "unit_cycle", _THREE_ARM_CYCLES)
+    con = ibis.duckdb.connect()
+    omitted, omitted_reader = _bind(
+        tmp_path,
+        con,
+        declaration,
+        metrics=[_MEAN_ORDERS],
+        primary=["orders"],
+        omit_allocation=True,
+    )
+    written, written_reader = _bind(
+        tmp_path,
+        con,
+        declaration,
+        metrics=[_MEAN_ORDERS],
+        primary=["orders"],
+        allocation=_THREE_ARM_ALLOCATION,
+    )
+    try:
+        assert omitted.to_json() == written.to_json()
+    finally:
+        omitted_reader.close()
+        written_reader.close()
+        con.disconnect()
+
+
+def test_single_key_per_arm_mapping_refuses_in_builders(tmp_path):
+    ibis = pytest.importorskip("ibis")
+    declaration = _switchback(
+        assignment={
+            "periods_per_cycle": 3,
+            "sequence": {
+                "scheme": "fixed_count",
+                "treated_periods": {"B": 1},
+                "independence_unit": "unit_cycle",
+            },
+            "window": {"washout_steps": 0, "observation_steps": 1},
+        }
+    )
+    con = ibis.duckdb.connect()
+    with pytest.raises(CodedError) as caught:
+        _bind(tmp_path, con, declaration, allocation={"control": 2 / 3, "B": 1 / 3})
+    assert caught.value.code == "source.frame.switchback.identification"
+    assert caught.value.context["reason"] == "invalid_allocation"
+
+
+def test_three_arm_allocation_on_single_count_refuses_at_envelope(tmp_path):
+    ibis = pytest.importorskip("ibis")
+    declaration = _switchback(
+        assignment={
+            "periods_per_cycle": 4,
+            "sequence": {
+                "scheme": "fixed_count",
+                "treated_periods": 2,
+                "independence_unit": "unit_cycle",
+            },
+            "window": {"washout_steps": 0, "observation_steps": 1},
+        }
+    )
+    con = ibis.duckdb.connect()
+    with pytest.raises(CodedError) as caught:
+        _bind(tmp_path, con, declaration, allocation={"control": 0.5, "B": 0.25, "C": 0.25})
+    assert caught.value.code == "facade.study.switchback_study.identification_exactly_one"
+
+
+def test_plan_refusal_precedes_allocation_defect_on_a_per_arm_design(tmp_path):
+    import yaml
+
+    ibis = pytest.importorskip("ibis")
+    declaration = _switchback(
+        assignment={
+            "periods_per_cycle": 3,
+            "sequence": {
+                "scheme": "fixed_count",
+                "treated_periods": {"B": 1, "C": 1},
+                "independence_unit": "unit_cycle",
+            },
+            "window": {"washout_steps": 0, "observation_steps": 1},
+        }
+    )
+    # The schedule exposes control and each arm for one period of three; this allocation does not.
+    definitions = _definitions(
+        switchback=declaration, allocation={"control": 0.5, "B": 0.25, "C": 0.25}
+    )
+    _experiment_of(definitions)["plan"]["q"] = 0.05
+    path = tmp_path / "definitions.yaml"
+    path.write_text(yaml.safe_dump(definitions), encoding="utf-8")
+    con = ibis.duckdb.connect()
+    with pytest.raises(CodedError) as caught:
+        _load(path, con)
+    assert (caught.value.code, caught.value.context["reason"]) == (
+        "source.frame.switchback.plan",
+        "multiplicity_q",
+    )
+
+
+def test_two_arm_design_without_allocation_refuses_at_envelope(tmp_path):
+    with pytest.raises(CodedError) as caught:
+        _warehouse_setup(tmp_path, law="fixed_count", events=(), omit_allocation=True)
+    assert caught.value.code == "facade.study.switchback_study.identification_allocation_exactly"
+
+
+def test_two_arm_warehouse_experiment_json_unchanged(tmp_path):
+    fixture = "switchback_warehouse_two_arm_experiment_prechange.json"
+    expected = (Path(__file__).parent / "fixtures" / fixture).read_text(encoding="utf-8")
+    experiment, _reader = _warehouse_setup(
+        tmp_path, law="independent_bernoulli_order", events=_boundary_events()
+    )
+    # The fixture ends with the newline the end-of-file hook requires; to_json() does not.
+    assert experiment.to_json() == expected.removesuffix("\n")
+
+
+def test_warehouse_missing_response_in_one_arm_matches_frame_route(tmp_path):
+    ibis = pytest.importorskip("ibis")
+
+    from tests.analysis_factory import contrast_rows, view_readout
+
+    rows = _three_arm_rows("A1", "unit_cycle", _THREE_ARM_CYCLES)
+    # Store a's cycle-0 period-2 position is arm C; dropping its response leaves only C unobserved.
+    missing_key = ("a", 0, 2)
+    assert (
+        next(r["arm"] for r in rows if (r["store"], r["cycle"], r["period"]) == missing_key) == "C"
+    )
+    observed = [r for r in rows if (r["store"], r["cycle"], r["period"]) != missing_key]
+    frame_experiment, frame_reader = _three_arm_frame(
+        rows,
+        "A1",
+        "unit_cycle",
+        _THREE_ARM_CYCLES,
+        _THREE_ARM_ALLOCATION,
+        observed=observed,
+    )
+    con = ibis.duckdb.connect()
+    warehouse_experiment, warehouse_reader = _bind(
+        tmp_path,
+        con,
+        _three_arm_declaration("A1", "unit_cycle", _THREE_ARM_CYCLES),
+        metrics=[_MEAN_ORDERS],
+        primary=["orders"],
+        allocation=_THREE_ARM_ALLOCATION,
+    )
+    _create_schedule_tables(con, rows)
+    _create_outcome_table(con, observed)
+    try:
+        frame_rows = {
+            row.treatment_group: row
+            for row in contrast_rows(view_readout(frame_experiment, frame_reader))
+        }
+        warehouse_rows = {
+            row.treatment_group: row
+            for row in contrast_rows(view_readout(warehouse_experiment, warehouse_reader))
+        }
+    finally:
+        frame_reader.close()
+        warehouse_reader.close()
+        con.disconnect()
+    assert set(frame_rows) == set(warehouse_rows) == {"B", "C"}
+    # A-versus-B reads no arm-C position, so it stays estimable and equals the frame route.
+    frame_ab, warehouse_ab = frame_rows["B"], warehouse_rows["B"]
+    assert frame_ab.sampling_available and warehouse_ab.sampling_available
+    assert frame_ab.estimate is not None and warehouse_ab.estimate is not None
+    assert warehouse_ab.estimate.value == pytest.approx(frame_ab.estimate.value, rel=1e-12)
+    assert warehouse_ab.standard_error == pytest.approx(frame_ab.standard_error, rel=1e-12)
+    frame_c, warehouse_c = frame_rows["C"], warehouse_rows["C"]
+    for row in (frame_c, warehouse_c):
+        assert not row.sampling_available
+        assert row.sampling_reason_code == "source.frame.switchback.response_unobserved"
+    assert warehouse_c.sampling_reason_context is not None
+    assert warehouse_c.sampling_reason_context["arm"] == "C"
+    assert warehouse_c.sampling_reason_context == frame_c.sampling_reason_context
+
+
+def test_warehouse_missing_response_in_control_makes_every_pair_unavailable(tmp_path):
+    ibis = pytest.importorskip("ibis")
+
+    from tests.analysis_factory import contrast_rows, view_readout
+
+    rows = _three_arm_rows("A1", "unit_cycle", _THREE_ARM_CYCLES)
+    # Store a's cycle-0 period-0 position is the control arm; its missing response unobserves it.
+    missing_key = ("a", 0, 0)
+    missing_arm = next(
+        r["arm"] for r in rows if (r["store"], r["cycle"], r["period"]) == missing_key
+    )
+    assert missing_arm == "control"
+    observed = [r for r in rows if (r["store"], r["cycle"], r["period"]) != missing_key]
+    frame_experiment, frame_reader = _three_arm_frame(
+        rows,
+        "A1",
+        "unit_cycle",
+        _THREE_ARM_CYCLES,
+        _THREE_ARM_ALLOCATION,
+        observed=observed,
+    )
+    con = ibis.duckdb.connect()
+    warehouse_experiment, warehouse_reader = _bind(
+        tmp_path,
+        con,
+        _three_arm_declaration("A1", "unit_cycle", _THREE_ARM_CYCLES),
+        metrics=[_MEAN_ORDERS],
+        primary=["orders"],
+        allocation=_THREE_ARM_ALLOCATION,
+    )
+    _create_schedule_tables(con, rows)
+    _create_outcome_table(con, observed)
+    try:
+        frame_rows = {
+            row.treatment_group: row
+            for row in contrast_rows(view_readout(frame_experiment, frame_reader))
+        }
+        warehouse_rows = {
+            row.treatment_group: row
+            for row in contrast_rows(view_readout(warehouse_experiment, warehouse_reader))
+        }
+    finally:
+        frame_reader.close()
+        warehouse_reader.close()
+        con.disconnect()
+    assert set(frame_rows) == set(warehouse_rows) == {"B", "C"}
+    # Every pair includes the unobserved control, so no pair keeps an estimate on either route.
+    for treatment in ("B", "C"):
+        frame_row, warehouse_row = frame_rows[treatment], warehouse_rows[treatment]
+        for row in (frame_row, warehouse_row):
+            assert not row.sampling_available
+            assert row.sampling_reason_code == "source.frame.switchback.response_unobserved"
+        assert warehouse_row.sampling_reason_context is not None
+        assert warehouse_row.sampling_reason_context["arm"] == "control"
+        assert warehouse_row.sampling_reason_context == frame_row.sampling_reason_context
+
+
+def test_warehouse_per_arm_quota_violation_refuses_before_observation_reads(tmp_path):
+    ibis = pytest.importorskip("ibis")
+
+    from tests.analysis_factory import view_readout
+
+    rows = _three_arm_rows("A1", "unit_cycle", _THREE_ARM_CYCLES)
+    # Relabelling store a's cycle-0 period-2 position from C to B gives that unit-cycle two B periods.
+    schedule = [
+        dict(r, arm="B") if (r["store"], r["cycle"], r["period"]) == ("a", 0, 2) else r
+        for r in rows
+    ]
+    con = ibis.duckdb.connect()
+    experiment, reader = _bind(
+        tmp_path,
+        con,
+        _three_arm_declaration("A1", "unit_cycle", _THREE_ARM_CYCLES),
+        metrics=[_MEAN_ORDERS],
+        primary=["orders"],
+        allocation=_THREE_ARM_ALLOCATION,
+    )
+    _create_schedule_tables(con, schedule)
+    # The outcome table exists but is empty, so the refusal must come from the schedule alone.
+    _create_outcome_table(con, [])
+    try:
+        with pytest.raises(CodedError) as caught:
+            view_readout(experiment, reader)
+    finally:
+        reader.close()
+        con.disconnect()
+    assert caught.value.code == "source.frame.switchback.schedule"
+    assert caught.value.context["reason"] == "invalid_period_assignment"
+    assert caught.value.context["unit"] == "a"
+    assert caught.value.context["cycle"] == 0
+    assert caught.value.context["observed_arms"] == ("control", "B", "B")

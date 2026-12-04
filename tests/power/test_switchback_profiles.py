@@ -625,3 +625,28 @@ def test_shared_conversion_plan_still_counts_every_roster_member():
     assert exc.value.code == "power.switchback.n"
     assert exc.value.context["field"] == "n"
     assert exc.value.context["value"] == 96
+
+
+def test_per_arm_counts_refuse_pilot_planning():
+    with pytest.raises(InvalidRequestError) as caught:
+        SwitchbackTrajectoryBaseline.from_pilot(
+            assignment=assignment(6, {"B": 2, "C": 2}, shared=False),
+            metric="orders",
+            control_group="A",
+            treatment_group="B",
+            roster=("a",),
+            observed=[0.0],
+            treated=[0],
+            delta_ref=0.0,
+        )
+    assert caught.value.code == "power.switchback.baseline"
+    assert caught.value.context["reason"] == "per_arm_counts"
+
+
+def test_per_arm_counts_refuse_profile_planning():
+    a = assignment(6, {"B": 2, "C": 2}, shared=False)
+    b = SwitchbackTrajectoryBaseline(**model_args(a), profiles=(((1, 0, 0, 0, 0, 0),),))
+    with pytest.raises(InvalidRequestError) as caught:
+        switchback_profile_plan(b, procedure(a, metric="other"), sizes=[2], effects=[0])
+    assert caught.value.code == "power.switchback.baseline"
+    assert caught.value.context["reason"] == "per_arm_counts"

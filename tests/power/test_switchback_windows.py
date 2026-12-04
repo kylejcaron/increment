@@ -867,3 +867,15 @@ def test_fixed_count_history_refuses_as_a_non_window_law():
         )
     assert caught.value.code == "power.switchback.baseline"
     assert caught.value.context["reason"] == "non_window_law"
+
+
+def test_per_arm_fixed_count_refuses_the_schedule_planner():
+    assignment = SwitchbackAssignment(
+        periods_per_cycle=6,
+        sequence=FixedCountOrder(treated_periods={"B": 2, "C": 2}, independence_unit="unit_cycle"),
+        window=SwitchbackWindow(washout_steps=0, observation_steps=1),
+    )
+    with pytest.raises(CodedError) as caught:
+        switchback_schedule_refusal_probability(assignment, 4)
+    assert caught.value.code == "power.switchback.baseline"
+    assert caught.value.context["reason"] == "per_arm_counts"

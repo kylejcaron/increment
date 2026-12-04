@@ -9,7 +9,7 @@ from scipy.stats import binom
 
 from increment._unit_cycle import unit_cycle_admission_rule
 from increment.errors import InvalidRequestError
-from increment.power._switchback_guards import _invalid
+from increment.power._switchback_guards import _invalid, planned_treated_count
 from increment.power._validation import _as_count
 from increment.power.switchback import _check_n, _window_law_refusal
 from increment.power.switchback_windows import window_schedule_refusal_probability
@@ -71,7 +71,7 @@ def switchback_schedule_refusal_probability(
     draws = _check_n(n * cycles)
     sequence = assignment.sequence
     if isinstance(sequence, FixedCountOrder):
-        k, m = assignment.periods_per_cycle, sequence.treated_periods
+        k, m = assignment.periods_per_cycle, planned_treated_count(sequence.treated_periods)
         if not 3 <= k <= 512 or not 0 < m < k:
             _invalid(
                 "baseline",

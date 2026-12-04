@@ -2130,3 +2130,98 @@ def test_aggregate_moment_inputs_match_at_practical_tolerance() -> None:
         _assert_outcome_matches(expected, outcome(0.0, 31.80729))
     with pytest.raises(AssertionError):
         _assert_outcome_matches(expected, outcome(1e-6, 31.807265452763186))
+
+
+def test_unavailable_comparison_wire_form_is_pinned() -> None:
+    from increment.estimation.contrast import UnavailableContrastStats
+
+    stats = UnavailableContrastStats(
+        metric="orders",
+        aggregation="sum",
+        probability_ct=None,
+        randomization_law="fixed_count",
+        independence_grain="unit_cycle",
+        periods_per_cycle=4,
+        treated_periods=2,
+        treatment_probability=0.5,
+        washout_steps=1,
+        carryover_order=1,
+        observation_steps=3,
+        retained_steps=2,
+        control_group="A",
+        treatment_group="C",
+        n_units=10,
+        n_cycles=20,
+        mean_slope=1.0,
+        failure_code="source.frame.switchback.schedule",
+        multi_arm_comparison=True,
+        failure_context={
+            "metric": "orders",
+            "treatment_group": "C",
+            "reason": "missing_position_support",
+            "positions": (0,),
+            "order_draws": 20,
+        },
+    )
+    fixture = (
+        Path(__file__).parent
+        / "fixtures"
+        / "evidence_identity"
+        / "switchback_unavailable_comparison.json"
+    )
+    assert stats.model_dump(mode="json") == json.loads(fixture.read_text())
+    assert UnavailableContrastStats.model_validate(stats.model_dump(mode="json")) == stats
+
+
+def test_schedule_coded_unavailable_row_is_refused_without_a_multi_arm_comparison() -> None:
+    from increment.errors import InvalidRequestError
+    from increment.estimation.contrast import UnavailableContrastStats
+
+    fixture = (
+        Path(__file__).parent
+        / "fixtures"
+        / "evidence_identity"
+        / "switchback_unavailable_comparison.json"
+    )
+    data = json.loads(fixture.read_text())
+    del data["multi_arm_comparison"]
+    with pytest.raises(InvalidRequestError) as caught:
+        UnavailableContrastStats.model_validate(data)
+    assert caught.value.code == "estimation.contrast.metric_components"
+
+
+def test_unavailable_result_without_multi_arm_marker_is_refused_at_the_result_level() -> None:
+    from increment.errors import InvalidRequestError
+    from increment.estimation.contrast import (
+        UnavailableContrastStats,
+        estimate_contrast,
+        unavailable_contrast,
+    )
+    from increment.estimation.contrast_results import ContrastResult
+    from increment.estimation.decision_types import ContrastDecisionProcedure
+    from increment.semantics.unit_cycle import UnitCycleTApproximation
+
+    fixture = (
+        Path(__file__).parent
+        / "fixtures"
+        / "evidence_identity"
+        / "switchback_unavailable_comparison.json"
+    )
+    stats = UnavailableContrastStats.model_validate(json.loads(fixture.read_text()))
+    procedure = ContrastDecisionProcedure(
+        metric="orders",
+        reference=UnitCycleTApproximation(),
+        role="primary",
+        alternative="two-sided",
+        null_abs=0.0,
+        alpha=0.0125,
+    )
+    (failure,) = estimate_contrast(stats, procedure).failures.values()
+    result = unavailable_contrast(stats, procedure, failure)
+    assert result.multi_arm_comparison is True
+
+    data = result.model_dump(mode="json")
+    del data["multi_arm_comparison"]
+    with pytest.raises(InvalidRequestError) as caught:
+        ContrastResult.model_validate(data)
+    assert caught.value.code == "estimation.contrast.reference_metadata"

@@ -24,6 +24,7 @@ def register(
     methods: Sequence[Method] | None = None,
     prior: Prior | None = None,
     estimands: Sequence[str] | None = None,
+    treatment_arms: Sequence[str] = (),
 ) -> Registration:
     """Compile and hash decision policy before evidence acquisition."""
     from increment.plan import compile_decision_plan
@@ -37,6 +38,7 @@ def register(
         methods=methods,
         prior=prior,
         estimands=estimands,
+        treatment_arms=treatment_arms,
     )
     return Registration.from_plan(compiled)
 

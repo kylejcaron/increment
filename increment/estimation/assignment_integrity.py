@@ -13,7 +13,7 @@ from increment.estimation.diagnostics import sample_ratio_mismatch
 from increment.semantics.design import Encouragement, Observational, Randomized
 
 if TYPE_CHECKING:
-    from increment.estimation.contrast import ContrastEvidenceStats
+    from increment.estimation.contrast import SingleContrastEvidenceStats
     from increment.estimation.readout_types import IntegrityResult
     from increment.semantics.assignment import BernoulliWindowOrder
     from increment.switchback import SwitchbackAssignmentDiagnostic
@@ -41,10 +41,21 @@ ALLOCATION_MISSING_OR_NONCONSTANT_REFUSAL = RefusalSpec(
 
 
 def fixed_count_integrity(
-    *, periods: int, treated: int, grain: Literal["unit_cycle", "shared_block"], draws: int
+    *,
+    periods: int,
+    treated: int | Mapping[str, int],
+    grain: Literal["unit_cycle", "shared_block"],
+    draws: int,
 ) -> IntegrityResult:
     """Fixed arm counts cannot diagnose bias in how the positions were selected."""
     from increment.estimation.readout_types import IntegrityResult
+
+    if isinstance(treated, int):
+        treated_periods: int | dict[str, int] = treated
+        treatment_probability: float | dict[str, float] = treated / periods
+    else:
+        treated_periods = dict(treated)
+        treatment_probability = {arm: count / periods for arm, count in treated.items()}
 
     return IntegrityResult(
         status="not_applicable",
@@ -57,9 +68,9 @@ def fixed_count_integrity(
         randomization_grain=grain,
         context={
             "randomization_law": "fixed_count",
+            "treated_periods": treated_periods,
+            "treatment_probability": treatment_probability,
             "periods_per_cycle": periods,
-            "treated_periods": treated,
-            "treatment_probability": treated / periods,
             "order_draws": draws,
         },
     )
@@ -196,7 +207,7 @@ def _window_law_integrity(
 
 
 def window_law_integrity(
-    stats: ContrastEvidenceStats | SwitchbackAssignmentDiagnostic,
+    stats: SingleContrastEvidenceStats | SwitchbackAssignmentDiagnostic,
 ) -> IntegrityResult:
     """Check a per-window law's assigned window counts over the whole schedule.
 
@@ -263,7 +274,7 @@ def assignment_integrity(
                 return gated
             return fixed_count_integrity(
                 periods=design.periods_per_cycle,
-                treated=sequence.treated_periods,
+                treated=sequence.single_count,
                 grain=sequence.independence_unit,
                 draws=len(order_draws),
             )

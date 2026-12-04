@@ -88,6 +88,10 @@ tests/test_warehouse_cuped_qr.py 5
 # Warehouse window tests observe that the health check and refusal paths never read outcome
 # tables by patching the source's read methods; the source has no recording seam for those reads.
 tests/test_switchback_warehouse_window.py 5
+# Saved multi-arm registrations must load without re-running admission, including after the
+# admitted table narrows; Experiment.from_json reaches the admission function and table through
+# no injection seam.
+tests/test_switchback_fixed_count.py 2
 # H4: imports of increment private modules or names
 # Narrow allowances for tests of the internal compound evidence-acquisition
 # request boundary. Primitive custom-provider requests and EvidenceProvider
@@ -235,6 +239,9 @@ tests/sequential_cases.py 2
 tests/simulate/test_clustered_cate.py 26
 tests/simulate/test_dgp.py 4
 tests/simulate/test_end_to_end.py 5
+# Shipped-route oracles: exact fixed-count moments, the t-tail and level rounding
+# have no public equivalent; each fixed-count route is compared against them.
+tests/simulate/test_switchback_multiple_arms_campaign.py 3
 tests/simulate/test_unit_cycle_calibration.py 4
 tests/simulate/test_unit_cycle_sizing.py 1
 tests/test_allocation_endpoints.py 1
@@ -341,6 +348,11 @@ tests/test_window_admission_rule.py 1
 tests/test_switchback_bernoulli_window.py 3
 # The warehouse window tests bind experiments through the internal source binder.
 tests/test_switchback_warehouse_window.py 1
+# Multi-arm switchback tests of the admission table, the schedule validator, the fixed-count
+# statistic and the decision-scope predicate exercise internal contracts with no public seam.
+tests/test_switchback_fixed_count.py 14
+tests/test_switchback_multi_arm_admission.py 9
+tests/test_switchback_multi_arm_pairs.py 3
 # H5: literal parameter grids over 12 collected cases
 tests/calibration/test_binomial_oracle.py::TestAgainstExactReferences.test_cdf_and_sf_equal_the_decimal_summation 20
 tests/estimation/test_absorption.py::TestAbsorptionIntervalAtExtremeScales.test_bounds_are_finite_or_refused_never_infinite 16

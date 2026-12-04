@@ -1795,6 +1795,68 @@ def _experiment(**overrides: Any) -> Experiment:
     return Experiment(**kwargs)
 
 
+def _per_arm_switchback_design() -> dict[str, Any]:
+    return {
+        "mechanism": "switchback",
+        "assignment": {
+            "periods_per_cycle": 6,
+            "sequence": {
+                "scheme": "fixed_count",
+                "treated_periods": {"B": 2, "C": 2},
+                "independence_unit": "unit_cycle",
+            },
+            "window": {"washout_steps": 1, "observation_steps": 4, "carryover_order": 1},
+        },
+        "cycles": 2,
+        "roster": "analytics.roster",
+        "schedule": "analytics.assignments",
+        "observations": "analytics.absent_outcomes",
+    }
+
+
+def test_per_arm_switchback_experiment_derives_the_allocation_it_omits():
+    design = _per_arm_switchback_design()
+    omitted = _experiment(control_group="A", design=design)
+    written = _experiment(
+        control_group="A", design=design, allocation={"A": 1 / 3, "B": 1 / 3, "C": 1 / 3}
+    )
+    assert omitted.allocation == written.allocation
+    assert omitted.model_dump(mode="json") == written.model_dump(mode="json")
+    assert "allocation" in omitted.model_fields_set
+
+
+def test_derived_allocation_has_the_same_definitions_digest_as_written():
+    from pathlib import Path
+
+    from increment.builders import _definitions_digest
+    from increment.semantics.models import Exposure, Fact, FactSource
+
+    design = _per_arm_switchback_design()
+    omitted = _experiment(control_group="A", design=design)
+    written = _experiment(
+        control_group="A", design=design, allocation={"A": 1 / 3, "B": 1 / 3, "C": 1 / 3}
+    )
+    assert omitted.model_dump(mode="json", by_alias=True) == written.model_dump(
+        mode="json", by_alias=True
+    )
+    source = FactSource(
+        name="raw",
+        sql="SELECT * FROM raw_events",
+        timestamp_column="event_at",
+        entities=["unit_id"],
+        facts=[Fact(name="signup", column=None)],
+    )
+    exposures = [Exposure(name="x", fact="signup")]
+    digests = [
+        _definitions_digest(
+            Path("definitions"),
+            definitions=Definitions(fact_sources=[source], exposures=exposures, experiments=[exp]),
+        )
+        for exp in (omitted, written)
+    ]
+    assert digests[0] == digests[1]
+
+
 def test_day_boundary_defaults_utc_zero_offset():
     exp = _experiment()
     assert exp.day_boundary == "UTC"
@@ -2757,9 +2819,9 @@ def test_one_hazard_has_one_code_and_context_across_every_layer():
     """A ``finite_sample`` request on a metric that is not a conversion or retention rate, and
     on a CUPED-adjusted method, is refused with the same code and typed context whether a
     definition, a frame metric, an estimator method or a power plan carries it."""
-    from increment._metric_specs import MetricSpec
     from increment.estimation.arm_contract import ArmPlanningProcedure
     from increment.estimation.engine import Method
+    from increment.frame import MetricSpec
 
     metric_code = "conversion_inference.finite_sample.metric_type"
     cuped_code = "conversion_inference.finite_sample.cuped"

@@ -312,6 +312,7 @@ class ContrastStats(_FixedCountMetadata):
 
     model_config = ConfigDict(frozen=True, extra="forbid", revalidate_instances="always")
     metric: str = Field(min_length=1)
+    multi_arm_comparison: bool = Field(default=False, strict=True, exclude_if=lambda x: x is False)
     aggregation: Literal["sum", "any"]
     probability_ct: float | None = Field(gt=0.0, lt=1.0)
     randomization_law: RandomizationLaw
@@ -350,7 +351,11 @@ class ContrastStats(_FixedCountMetadata):
             _raise("estimation.contrast.metric_components", metric=self.metric)
         _validate_retained_window(self.observation_steps, self.retained_steps, self.carryover_order)
         _validate_assignment_metadata(self.randomization_law, self.independence_grain)
-        self._validate_exposure(self.randomization_law, self.probability_ct)
+        self._validate_exposure(
+            self.randomization_law,
+            self.probability_ct,
+            multi_arm_comparison=self.multi_arm_comparison,
+        )
         _validate_replication_counts(
             self.randomization_law,
             self.independence_grain,
@@ -405,6 +410,7 @@ class _MetricDesign(_FixedCountMetadata):
 
     model_config = ConfigDict(frozen=True, extra="forbid", revalidate_instances="always")
     metric: str = Field(min_length=1)
+    multi_arm_comparison: bool = Field(default=False, strict=True, exclude_if=lambda x: x is False)
     aggregation: ContrastAggregation
     forecast_column: str | None = Field(default=None, min_length=1, exclude_if=lambda v: v is None)
     probability_ct: float | None = Field(gt=0, lt=1)
@@ -432,7 +438,11 @@ class _MetricDesign(_FixedCountMetadata):
     def _valid_schedule(self):
         _validate_retained_window(self.observation_steps, self.retained_steps, self.carryover_order)
         _validate_assignment_metadata(self.randomization_law, self.independence_grain)
-        self._validate_exposure(self.randomization_law, self.probability_ct)
+        self._validate_exposure(
+            self.randomization_law,
+            self.probability_ct,
+            multi_arm_comparison=self.multi_arm_comparison,
+        )
         _validate_replication_counts(
             self.randomization_law,
             self.independence_grain,
@@ -525,7 +535,9 @@ class UnavailableContrastStats(_MetricDesign):
     """Complete assignment evidence with missing measurements for this metric only."""
 
     failure_code: Literal[
-        "source.frame.switchback.response_unobserved", "source.frame.switchback.metric"
+        "source.frame.switchback.response_unobserved",
+        "source.frame.switchback.metric",
+        "source.frame.switchback.schedule",
     ]
     failure_context: Mapping[str, object]
 
@@ -533,10 +545,20 @@ class UnavailableContrastStats(_MetricDesign):
     def _missing_measurements(self):
         if self.failure_code == "source.frame.switchback.response_unobserved":
             valid = _valid_missing_response(
-                self.failure_context, self.metric, self.control_group, self.treatment_group
+                self.failure_context,
+                self.metric,
+                self.control_group,
+                self.treatment_group,
             )
-        else:
+        elif self.failure_code == "source.frame.switchback.metric":
             valid = _valid_missing_forecast(self.failure_context, self.metric, self.forecast_column)
+        else:
+            valid = (
+                self.multi_arm_comparison
+                and self.failure_context.get("metric") == self.metric
+                and self.failure_context.get("treatment_group") == self.treatment_group
+                and self.failure_context.get("reason") == "missing_position_support"
+            )
         if not valid:
             _raise("estimation.contrast.metric_components", metric=self.metric)
         object.__setattr__(self, "failure_context", freeze(self.failure_context))
@@ -547,9 +569,61 @@ class UnavailableContrastStats(_MetricDesign):
         return thaw(value)
 
 
-type ContrastEvidenceStats = (
+class SwitchbackArmComparisons(CodedModel, BaseModel):
+    """Per-arm fixed-count contrasts for one multi-arm switchback metric."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", revalidate_instances="always")
+    metric: str = Field(min_length=1)
+    control_group: str = Field(min_length=1)
+    periods_per_cycle: int = Field(ge=3, strict=True)
+    treated_periods: Mapping[str, int]
+    independence_grain: IndependenceGrain
+    draws: int = Field(ge=1, strict=True)
+    comparisons: tuple[ContrastStats | UnavailableContrastStats, ...]
+
+    @field_validator("treated_periods")
+    @classmethod
+    def _freeze_treated_periods(cls, value):
+        return freeze(value)
+
+    @model_validator(mode="after")
+    def _valid_comparisons(self):
+        arms = tuple(sorted(self.treated_periods))
+        rows = tuple(row.treatment_group for row in self.comparisons)
+        control_count = self.periods_per_cycle - sum(self.treated_periods.values())
+        if (
+            not arms
+            or any(type(count) is not int or count <= 0 for count in self.treated_periods.values())
+            or control_count <= 0
+            or rows != arms
+            or any(
+                isinstance(row, UnavailableContrastStats)
+                and row.failure_code == "source.frame.switchback.response_unobserved"
+                and row.failure_context.get("arm") not in (self.control_group, *arms)
+                for row in self.comparisons
+            )
+            or any(
+                row.metric != self.metric
+                or row.control_group != self.control_group
+                or row.periods_per_cycle
+                != control_count + self.treated_periods[row.treatment_group]
+                or row.treated_periods != self.treated_periods[row.treatment_group]
+                or row.independence_grain != self.independence_grain
+                for row in self.comparisons
+            )
+        ):
+            _raise("estimation.contrast.metric_components", metric=self.metric)
+        return self
+
+    @field_serializer("treated_periods")
+    def _dump_treated_periods(self, value):
+        return thaw(value)
+
+
+type SingleContrastEvidenceStats = (
     ContrastStats | SwitchbackMetricStats | WindowContrastStats | UnavailableContrastStats
 )
+type ContrastEvidenceStats = SingleContrastEvidenceStats | SwitchbackArmComparisons
 
 
 def _unit_centered_moments(values: Any) -> tuple[Any, Any, Any]:
@@ -867,6 +941,7 @@ def _envelope_result(
         role=procedure.role,
         estimand="mean_unit_retained_window_difference",
         aggregation=stats.aggregation,
+        multi_arm_comparison=stats.multi_arm_comparison,
         probability_ct=stats.probability_ct,
         randomization_law=stats.randomization_law,
         independence_grain=stats.independence_grain,
@@ -1097,6 +1172,7 @@ def _t_reference_result(
         role=procedure.role,
         estimand=estimand,
         aggregation=stats.aggregation,
+        multi_arm_comparison=stats.multi_arm_comparison,
         probability_ct=stats.probability_ct,
         periods_per_cycle=stats.periods_per_cycle,
         treated_periods=stats.treated_periods,
@@ -1289,6 +1365,7 @@ def estimate_contrast(
     from scipy.stats import t as _t
 
     stats, procedure = _validated_inputs(stats, procedure)
+    assert not isinstance(stats, SwitchbackArmComparisons)
     if not isinstance(stats, ContrastStats):
         return _metric_computation(stats, procedure)
     if isinstance(procedure.reference, UnitCycleVarianceEnvelope):

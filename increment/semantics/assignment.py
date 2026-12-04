@@ -40,12 +40,7 @@ _REFUSALS = refusals(
     {
         "definition.assignment.reject_bool": "expected an int, got a bool",
         "definition.assignment.carryover_order_type": "carryover_order must be a non-boolean int",
-        "definition.assignment.fixed_count": (
-            "Cannot choose {treated_periods} treated positions in a fixed-count cycle of "
-            "{periods_per_cycle} periods: use at least three periods and leave both arms present. "
-            "For two periods use IndependentBernoulliOrder or SharedScheduleOrder "
-            "with probability_ct=0.5."
-        ),
+        "definition.assignment.fixed_count": "Cannot choose {treated_periods} treated positions in a fixed-count cycle of {periods_per_cycle} periods: use at least three periods and leave the control arm at least one position.",
         "definition.assignment.carryover_order_range": "carryover_order={carryover_order} must satisfy 0 <= carryover_order < observation_steps={observation_steps}; an order at or past observation_steps would discard the entire retained window",
         "definition.assignment.bernoulli_window_periods": "a bernoulli_window cycle is one window: use periods_per_cycle=1 (got {periods_per_cycle})",
         "definition.assignment.calendar": ("Invalid switchback calendar: {route}.", ("reason",)),
@@ -103,12 +98,40 @@ class SharedScheduleOrder(_AssignmentModel):
     independence_unit: Literal["shared_block"] = "shared_block"
 
 
+_TreatedCount = Annotated[int, Field(gt=0, strict=True)]
+
+
 class FixedCountOrder(_AssignmentModel):
-    """Uniformly choose a fixed number of treated positions in each cycle."""
+    """Uniformly choose a fixed number of treated positions in each cycle.
+
+    ``treated_periods`` is one treatment arm's count, or a mapping from each non-control
+    arm to its count. The control arm takes the positions the treatments leave.
+    """
 
     scheme: Literal["fixed_count"] = "fixed_count"
-    treated_periods: int = Field(gt=0, strict=True)
+    treated_periods: _TreatedCount | Annotated[dict[str, _TreatedCount], Field(min_length=1)]
     independence_unit: Literal["unit_cycle", "shared_block"]
+
+    @property
+    def treated_total(self) -> int:
+        """Treated positions per cycle, summed over the treatment arms."""
+        if isinstance(self.treated_periods, dict):
+            return sum(self.treated_periods.values())
+        return self.treated_periods
+
+    @property
+    def single_count(self) -> int:
+        """The treated count of a two-arm schedule; per-arm mappings refuse."""
+        from increment._switchback_refusals import SWITCHBACK_ASSIGNMENT
+
+        if isinstance(self.treated_periods, dict):
+            refuse(
+                SWITCHBACK_ASSIGNMENT,
+                message="Per-arm treated counts name one count per arm, so a single treated count is undefined.",
+                reason="per_arm_counts",
+                treated_periods=self.treated_periods,
+            )
+        return self.treated_periods
 
 
 class BernoulliWindowOrder(_AssignmentModel):
@@ -276,12 +299,12 @@ class SwitchbackAssignment(_AssignmentModel):
     @model_validator(mode="after")
     def _interior_count(self) -> SwitchbackAssignment:
         if isinstance(self.sequence, FixedCountOrder) and (
-            self.periods_per_cycle < 3 or self.sequence.treated_periods >= self.periods_per_cycle
+            self.periods_per_cycle < 3 or self.sequence.treated_total >= self.periods_per_cycle
         ):
             _raise(
                 "definition.assignment.fixed_count",
                 periods_per_cycle=self.periods_per_cycle,
-                treated_periods=self.sequence.treated_periods,
+                treated_periods=self.sequence.treated_total,
             )
         if isinstance(self.sequence, BernoulliWindowOrder) and self.periods_per_cycle != 1:
             _raise(
@@ -291,15 +314,73 @@ class SwitchbackAssignment(_AssignmentModel):
         return self
 
     @property
+    def per_arm_fixed_count(self) -> bool:
+        """True when the schedule's treated counts name each treatment arm."""
+        return isinstance(self.sequence, FixedCountOrder) and isinstance(
+            self.sequence.treated_periods, dict
+        )
+
+    @property
     def exposure(self) -> tuple[float, float]:
         """Declared control and treatment probabilities averaged over positions."""
+        from increment._switchback_refusals import SWITCHBACK_ASSIGNMENT
+
         if isinstance(self.sequence, BernoulliWindowOrder):
             p = self.sequence.probability_treated
             return 1 - p, p
         if isinstance(self.sequence, FixedCountOrder):
+            if isinstance(self.sequence.treated_periods, dict):
+                refuse(
+                    SWITCHBACK_ASSIGNMENT,
+                    message=(
+                        "per-arm treated counts give one exposure per arm, so a single "
+                        "two-arm exposure is undefined"
+                    ),
+                    treated_periods=self.sequence.treated_periods,
+                    reason="per_arm_counts",
+                )
             m, k = self.sequence.treated_periods, self.periods_per_cycle
             return (k - m) / k, m / k
         return 0.5, 0.5
+
+    def exposure_by_arm(self, control: str) -> dict[str, float]:
+        """Declared exposure of every arm; the control takes the positions the treatments leave."""
+        from increment._switchback_refusals import SWITCHBACK_ASSIGNMENT, SWITCHBACK_IDENTIFICATION
+
+        sequence = self.sequence
+        if not (
+            isinstance(sequence, FixedCountOrder) and isinstance(sequence.treated_periods, dict)
+        ):
+            refuse(
+                SWITCHBACK_ASSIGNMENT,
+                message="exposure_by_arm needs per-arm treated counts; a two-arm design has exposure()",
+                reason="no_per_arm_counts",
+                scheme=sequence.scheme,
+            )
+        if control in sequence.treated_periods:
+            refuse(
+                SWITCHBACK_IDENTIFICATION,
+                message="the control arm cannot also carry a per-arm treated count",
+                control_group=control,
+                treated_periods=sequence.treated_periods,
+                reason="invalid_allocation",
+            )
+        k = self.periods_per_cycle
+        treatments = {arm: count / k for arm, count in sequence.treated_periods.items()}
+        return {control: (k - sequence.treated_total) / k, **treatments}
+
+    def derived_allocation(
+        self, control: str, allocation: Mapping[str, float] | None
+    ) -> dict[str, float] | None:
+        """Allocation an omitted declaration takes from per-arm counts; None when none applies."""
+        sequence = self.sequence
+        if (
+            allocation is not None
+            or not isinstance(sequence, FixedCountOrder)
+            or not isinstance(sequence.treated_periods, dict)
+        ):
+            return None
+        return self.exposure_by_arm(control)
 
 
 def switchback_calendar_bounds(

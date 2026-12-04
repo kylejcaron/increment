@@ -165,7 +165,7 @@ depends_on = ["increment.semantics", "increment.errors"]
 [[modules]]
 path = "increment._study"
 layer = "core"
-depends_on = ["increment.semantics", "increment.errors"]
+depends_on = ["increment.semantics", "increment.errors", "increment._switchback_refusals"]
 
 [[modules]]
 path = "increment._policy_alpha"
@@ -269,7 +269,7 @@ depends_on = ["increment.errors"]
 [[modules]]
 path = "increment._switchback_metric_admission"
 layer = "core"
-depends_on = ["increment._switchback_refusals", "increment.errors"]
+depends_on = ["increment._switchback_refusals", "increment.compatibility", "increment.errors"]
 [[modules]]
 path = "increment._assignment_ledger_contract"
 layer = "core"
@@ -1369,7 +1369,7 @@ depends_on = [
 [[modules]]
 path = "increment._frame_validation"
 layer = "core"
-depends_on = ["increment._evidence_types", "increment._labels", "increment._metric_specs", "increment.errors", "increment.plan", "increment.semantics", "increment.sources", "increment.estimation.armstats", "increment.estimation._readout_refusals", "increment.estimation.diagnostics"]
+depends_on = ["increment._evidence_types", "increment._labels", "increment._metric_specs", "increment.errors", "increment.plan", "increment.semantics", "increment.sources", "increment.estimation.armstats", "increment.estimation._readout_refusals", "increment.estimation.diagnostics", "increment._switchback_refusals"]
 
 [[modules]]
 path = "increment._frame_sequential"
@@ -1415,7 +1415,7 @@ depends_on = [
   "increment.decision", "increment.errors", "increment.power.switchback", "increment.semantics",
   "increment._unit_cycle", "increment._frame_ledger", "increment.estimation.contrast_results", "increment.estimation.contrast",
   "increment._switchback_refusals", "increment.estimation.switchback_windows",
-  "increment.power.switchback_windows",
+  "increment.power.switchback_windows", "increment.power._switchback_guards",
   "increment._switchback_metric_admission",
 ]
 
@@ -1516,6 +1516,7 @@ depends_on = [
   "increment._evidence_refusals",
   "increment._metric_specs",
   "increment._source_types",
+  "increment._frame_validation",
   "increment._switchback_refusals",
   "increment._frame_switchback_calendar",
   "increment.query._switchback_calendar",
@@ -2168,6 +2169,7 @@ depends_on = ["increment._optional"]
 from = ["increment.compatibility"]
 expose = [
   "ARM_COMPATIBILITY_REFUSALS",
+  "_primary_arm_level",
   "SEQUENTIAL_CUPED_REFUSAL",
   "ClusterFloor",
   "IndependentBlockFloor",
@@ -2444,7 +2446,7 @@ depends_on = [
   "increment._analysis_config", "increment._binding", "increment._cuped_evidence",
   "increment._frame_validation", "increment._study",
   "increment._frame_switchback_observations",
-  "increment.decision", "increment.errors", "increment.frame",
+  "increment.decision", "increment.errors", "increment.frame", "increment._switchback_metric_admission",
   "increment.kernel", "increment.kernel.contracts",
   "increment.plan", "increment.query", "increment.semantics",
   "increment.query.switchback_source",
