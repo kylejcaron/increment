@@ -1343,6 +1343,47 @@ def test_frame_route_keeps_a_supported_arm_pair_when_its_sibling_is_unsupported(
     assert rows["B"].sampling_reason_context["positions"] == (0,)
 
 
+# "ABBABABA" is read from both (A,B,B,AB,AB,A) and (AB,B,A,B,AB,A) under the relabelling below.
+_ORDER_COLLISION_SCHEDULE = (
+    ("A", "C", "C", "B", "B", "A"),
+    ("B", "C", "A", "C", "B", "A"),
+    ("A", "A", "B", "B", "C", "C"),
+    ("C", "B", "A", "A", "B", "C"),
+)
+
+
+def test_multi_arm_order_draws_keep_distinct_arrangements_distinct():
+    from increment.evidence import (
+        AssignmentEvidence,
+        AssignmentRequest,
+        evidence_provider,
+        request_evidence,
+    )
+    from tests.analysis_factory import held_source
+
+    frame = _repeated_three_arm_frame(_ORDER_COLLISION_SCHEDULE).with_columns(
+        pl.col("group").replace({"B": "AB", "C": "B"})
+    )
+    _, resolver = _run_frame(
+        frame, _arm_assignment(6, {"AB": 2, "B": 2}), {"A": 1 / 3, "AB": 1 / 3, "B": 1 / 3}
+    )
+    ledger = request_evidence(
+        evidence_provider(held_source(resolver)),
+        AssignmentRequest(experiment="frame", all_periods=True),
+    )
+    assert isinstance(ledger, AssignmentEvidence)
+    arrangements = (
+        frame.filter(pl.col("step") == 0)
+        .sort("unit", "cycle", "period")
+        .group_by("unit", "cycle")
+        .agg(pl.col("group"))["group"]
+        .to_list()
+    )
+    # Two arrangements that read alike when cells are concatenated must keep separate draws.
+    assert len({tuple(arrangement) for arrangement in arrangements}) == 4
+    assert len({order for _, order in ledger.order_draws}) == 4
+
+
 def _with_unobserved_other(frame: pl.DataFrame, period: int) -> tuple[pl.DataFrame, str]:
     """Null metric ``other`` at unit u0's cycle 3 in one period; return the frame and that arm."""
     missing = (pl.col("unit") == "u0") & (pl.col("cycle") == 3) & (pl.col("period") == period)

@@ -8,6 +8,7 @@ imports a warehouse adapter or a dataframe backend.
 
 from __future__ import annotations
 
+import json
 import math
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -1686,7 +1687,8 @@ def _reduce_switchback_assignment_schedule(
         if isinstance(sequence, FixedCountOrder):
             cells = labels[unit_indices[unit], int(cycle_id)]
             if treatment_arm is None:
-                order = "".join(str(cell) for cell in cells)
+                # Labels may be several characters long, so each cell is a JSON string.
+                order = json.dumps([str(cell) for cell in cells], separators=(",", ":"))
             else:
                 order = "".join("t" if cell == treatment_arm else "c" for cell in cells)
         elif isinstance(sequence, BernoulliWindowOrder):
