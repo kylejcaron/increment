@@ -620,7 +620,7 @@ def test_saved_multi_arm_registration_loads_without_readmission(monkeypatch):
 
 def test_saved_multi_arm_registration_loads_after_table_narrows(monkeypatch):
     monkeypatch.setattr("increment._switchback_metric_admission.MULTI_ARM_ADMISSION", ())
-    with pytest.raises(InvalidRequestError):
+    with pytest.raises(InvalidRequestError) as caught:
         admit_multi_arm_design(
             _arm_assignment(6, {"B": 2, "C": 2}),
             control="A",
@@ -628,6 +628,10 @@ def test_saved_multi_arm_registration_loads_after_table_narrows(monkeypatch):
             cycles=28,
             metric_tests={"orders": ("two-sided", 0.05, "primary")},
         )
+    assert (caught.value.code, caught.value.context["reason"]) == (
+        "source.frame.switchback.identification",
+        "multi_arm_design_not_evaluated",
+    )
     saved = Experiment.from_json(_saved_three_arm_registration())
     assert Experiment.from_json(saved.to_json()) == saved
 
