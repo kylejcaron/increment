@@ -6272,3 +6272,6 @@ def test_warehouse_per_arm_quota_violation_refuses_before_observation_reads(tmp_
         con.disconnect()
     assert caught.value.code == "source.frame.switchback.schedule"
     assert caught.value.context["reason"] == "invalid_period_assignment"
+    assert caught.value.context["unit"] == "a"
+    assert caught.value.context["cycle"] == 0
+    assert caught.value.context["observed_arms"] == ("control", "B", "B")
