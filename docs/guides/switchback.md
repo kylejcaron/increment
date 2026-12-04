@@ -1484,10 +1484,13 @@ contract, not the message text.
 Drawing a schedule for several arms is not yet supported. Supply the arm of
 each unit, cycle and period in the schedule table instead.
 
-Percent lift is not yet available for several-arm designs, and clock-time
-windows are not yet supported with several arms; both are deferred to sibling
-plans. For a refused design, either choose an admitted design from the table
-above, or analyse each treatment arm against control as its own two-arm study.
+A timestamped calendar works with several arms on the frame route, including a
+burn-out step. The test `test_three_arm_calendar_frame_with_burnout_matches_integer_columns`
+checks that such a frame reports the same pair estimates as the integer-column
+frame. On the warehouse route the multi-arm admission runs before the event-horizon
+check, so a design outside the table refuses first. For a refused design, either
+choose an admitted design from the table above, or analyse each treatment arm
+against control as its own two-arm study.
 
 **Availability per pair.** Each control-versus-arm pair is estimated from the
 positions where only those two arms run. A position where a third arm runs is
