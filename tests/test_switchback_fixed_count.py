@@ -1296,6 +1296,19 @@ def test_missing_response_on_a_logged_three_arm_schedule_is_refused_with_its_cod
     assert caught.value.code == "source.frame.switchback.response_unobserved"
 
 
+def test_planning_baseline_refuses_a_multi_arm_frame_with_its_coded_error():
+    _, resolver = _run_frame(
+        _repeated_three_arm_frame(),
+        _arm_assignment(6, {"B": 2, "C": 2}),
+        {"A": 1 / 3, "B": 1 / 3, "C": 1 / 3},
+    )
+    source = bound_source(resolver)
+    with pytest.raises(CodedError) as caught:
+        source.planning_baseline(source.metrics[0])
+    assert caught.value.code == "source.frame.switchback.identification"
+    assert caught.value.context["reason"] == "multi_arm_design_not_evaluated"
+
+
 def test_three_arm_omitted_and_written_allocation_give_identical_experiment_json():
     frame = _three_arm_frame(3)
     assignment = _arm_assignment(6, {"B": 2, "C": 2})
