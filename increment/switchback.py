@@ -2954,6 +2954,9 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
         for spec in specs:
             failure = missing.get(spec.name)
             if failure is not None:
+                if assignment.per_arm_fixed_count:
+                    # The unobserved step names only its first arm; a pair without that arm cannot carry it.
+                    failure.refuse_planning()
                 stats[spec.name] = UnavailableContrastStats(
                     metric=spec.name,
                     forecast_column=forecasts.get(spec.name),

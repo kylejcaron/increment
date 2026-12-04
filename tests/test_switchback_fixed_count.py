@@ -14,7 +14,7 @@ import narwhals as nw
 import polars as pl
 import pytest
 
-from increment import from_switchback_frame
+from increment import SwitchbackObservationSchedule, from_switchback_frame
 from increment._frame_validation import _validate_switchback_schedule
 from increment._study import SwitchbackObservationDesign, SwitchbackStudyEnvelope
 from increment._switchback_metric_admission import (
@@ -1215,19 +1215,22 @@ def test_three_arm_frame_runs_without_a_written_allocation():
     assert {r.treatment_group: r.treatment_probability for r in results} == {"B": 0.5, "C": 0.5}
 
 
-def test_frame_route_keeps_a_supported_arm_pair_when_its_sibling_is_unsupported():
-    schedule = (
-        ("A", "A", "B", "B", "C", "C"),
-        ("C", "A", "B", "C", "B", "A"),
-        ("A", "C", "C", "B", "A", "B"),
-        ("C", "B", "A", "A", "B", "C"),
-    )
+_REPEATED_SCHEDULE = (
+    ("A", "A", "B", "B", "C", "C"),
+    ("C", "A", "B", "C", "B", "A"),
+    ("A", "C", "C", "B", "A", "B"),
+    ("C", "B", "A", "A", "B", "C"),
+)
+
+
+def _repeated_three_arm_frame() -> pl.DataFrame:
+    """Four units repeating a four-row arm schedule, so the design clears admission."""
     rng = random.Random(7)
     shifts = {"A": 0.0, "B": 2.0, "C": -1.0}
     rows = []
     for unit in range(4):
         for cycle in range(14):
-            arms_per_cycle = schedule[cycle % len(schedule)]
+            arms_per_cycle = _REPEATED_SCHEDULE[cycle % len(_REPEATED_SCHEDULE)]
             for period, arm in enumerate(arms_per_cycle):
                 for step in range(4):
                     value = (
@@ -1247,8 +1250,12 @@ def test_frame_route_keeps_a_supported_arm_pair_when_its_sibling_is_unsupported(
                             "value": value,
                         }
                     )
+    return pl.DataFrame(rows)
+
+
+def test_frame_route_keeps_a_supported_arm_pair_when_its_sibling_is_unsupported():
     experiment, resolver = _run_frame(
-        pl.DataFrame(rows),
+        _repeated_three_arm_frame(),
         _arm_assignment(6, {"B": 2, "C": 2}),
         {"A": 1 / 3, "B": 1 / 3, "C": 1 / 3},
     )
@@ -1256,6 +1263,37 @@ def test_frame_route_keeps_a_supported_arm_pair_when_its_sibling_is_unsupported(
         r.treatment_group: r.sampling_available for r in view_readout(experiment, resolver)
     }
     assert available == {"B": False, "C": True}
+
+
+def test_missing_response_on_a_logged_three_arm_schedule_is_refused_with_its_code():
+    frame = _repeated_three_arm_frame().with_columns(
+        pl.when((pl.col("unit") == "u0") & (pl.col("cycle") == 3) & (pl.col("period") == 0))
+        .then(None)
+        .otherwise(pl.col("value"))
+        .alias("value")
+    )
+    schedule = SwitchbackObservationSchedule(
+        assignments=frame.select("unit", "cycle", "period", "group").unique(),
+        units=tuple(f"u{unit}" for unit in range(4)),
+        cycles=14,
+    )
+    with pytest.raises(CodedError) as caught:
+        experiment, resolver = from_switchback_frame(
+            frame,
+            unit="unit",
+            cycle="cycle",
+            period="period",
+            step="step",
+            group="group",
+            metrics={"value": "mean"},
+            identification=Randomized(
+                control_group="A", allocation={"A": 1 / 3, "B": 1 / 3, "C": 1 / 3}
+            ),
+            assignment=_arm_assignment(6, {"B": 2, "C": 2}),
+            schedule=schedule,
+        )
+        view_readout(experiment, resolver)
+    assert caught.value.code == "source.frame.switchback.response_unobserved"
 
 
 def test_three_arm_omitted_and_written_allocation_give_identical_experiment_json():
