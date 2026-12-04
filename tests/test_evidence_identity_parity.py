@@ -2188,3 +2188,40 @@ def test_schedule_coded_unavailable_row_is_refused_without_a_multi_arm_compariso
     with pytest.raises(InvalidRequestError) as caught:
         UnavailableContrastStats.model_validate(data)
     assert caught.value.code == "estimation.contrast.metric_components"
+
+
+def test_unavailable_result_without_multi_arm_marker_is_refused_at_the_result_level() -> None:
+    from increment.errors import InvalidRequestError
+    from increment.estimation.contrast import (
+        UnavailableContrastStats,
+        estimate_contrast,
+        unavailable_contrast,
+    )
+    from increment.estimation.contrast_results import ContrastResult
+    from increment.estimation.decision_types import ContrastDecisionProcedure
+    from increment.semantics.unit_cycle import UnitCycleTApproximation
+
+    fixture = (
+        Path(__file__).parent
+        / "fixtures"
+        / "evidence_identity"
+        / "switchback_unavailable_comparison.json"
+    )
+    stats = UnavailableContrastStats.model_validate(json.loads(fixture.read_text()))
+    procedure = ContrastDecisionProcedure(
+        metric="orders",
+        reference=UnitCycleTApproximation(),
+        role="primary",
+        alternative="two-sided",
+        null_abs=0.0,
+        alpha=0.0125,
+    )
+    (failure,) = estimate_contrast(stats, procedure).failures.values()
+    result = unavailable_contrast(stats, procedure, failure)
+    assert result.multi_arm_comparison is True
+
+    data = result.model_dump(mode="json")
+    del data["multi_arm_comparison"]
+    with pytest.raises(InvalidRequestError) as caught:
+        ContrastResult.model_validate(data)
+    assert caught.value.code == "estimation.contrast.reference_metadata"
