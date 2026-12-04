@@ -339,6 +339,15 @@ assert definition.start_day == date(2025, 1, 14)
 Published artifacts and sequential registrations bind these derived days, so
 state created before this rule existed must be republished or re-registered.
 
+Source capture reads from the boundary-local midnight that opens the calendar
+preperiod: the local day of `start` less the experiment's preperiod days, taken
+at the declared `day_boundary`. At `day_boundary: UTC+12:00` with no preperiod,
+a start of `2025-01-02T23:30:00` opens local day 2025-01-02, so capture begins
+at 2025-01-01T12:00:00Z and keeps that day's 15:00Z and 00:00Z rows. Rows
+before the bound are not read where the source's timestamp column is known. Other
+streams are captured unbounded. Whether an individual row counts after exposure is
+still decided by the metric definitions, not by capture.
+
 ### Per-metric method and prior bindings
 
 Plan entries can name a metric directly or bind `decision_method`,

@@ -42,6 +42,7 @@ from increment.results import LiftEstimate
 from increment.semantics.models import Fact
 from increment.workflows import allocation_history, metrics
 from tests.analysis_factory import bound_source, held_source, view_readout
+from tests.source_conformance import _captured_source_session
 from tests.warning_codes import warning_codes, warning_context
 
 pytestmark = pytest.mark.integration
@@ -1119,5 +1120,151 @@ experiments:
     finally:
         if artifact is not None:
             artifact[1].close()
+        cast(Any, resolver).close()
+        con.disconnect()
+
+
+_ORACLE_RELATIVE_LIFT = 13 / 7.5 - 1
+
+
+def _local_start_day_rows() -> tuple[list[dict], list[dict]]:
+    """Sixteen units enrolled at 12:01Z on Jan 1: control i<8, treatment i>=8.
+
+    Unit i's outcome sum is ``2 + i%8 + i%6 + 5*(i>=8)``, split between a 15:00Z event on
+    Jan 1 and a 00:00Z event on Jan 2. Both are day zero at UTC+12. The oracle lift is
+    mean(treatment) / mean(control) - 1 = 13 / 7.5 - 1, the readout's relative lift.
+    """
+    enrollments: list[dict] = []
+    outcomes: list[dict] = []
+    for i in range(16):
+        unit = f"u{i:02d}"
+        total = float(2 + i % 8 + i % 6 + 5 * (i >= 8))
+        enrollments.append(
+            {
+                "unit_id": unit,
+                "ts": dt.datetime(2025, 1, 1, 12, 1),
+                "group_id": "control" if i < 8 else "treatment",
+            }
+        )
+        outcomes.append(
+            {
+                "unit_id": unit,
+                "ts": dt.datetime(2025, 1, 1, 15, 0),
+                "event": "purchase",
+                "value": total - 1.0,
+            }
+        )
+        outcomes.append(
+            {
+                "unit_id": unit,
+                "ts": dt.datetime(2025, 1, 2, 0, 0),
+                "event": "purchase",
+                "value": 1.0,
+            }
+        )
+    # An unenrolled event on Jan 12 moves the data as-of bound past every enrolled window.
+    outcomes.append(
+        {"unit_id": "late", "ts": dt.datetime(2025, 1, 12), "event": "purchase", "value": 0.0}
+    )
+    return enrollments, outcomes
+
+
+_LOCAL_START_DAY_YAML = """
+fact_sources:
+  - name: outcomes
+    sql: SELECT * FROM outcome_events
+    timestamp_column: ts
+    entities: [unit_id]
+    facts:
+      - name: purchase
+        column: value
+exposures:
+  - name: enrollment
+    sql: SELECT unit_id, ts, group_id FROM enrolled
+metrics:
+  - name: revenue
+    type: mean
+    entity: unit_id
+    fact: purchase
+    aggregation: sum
+    window_days: 7
+experiments:
+  - name: exp
+    exposure: enrollment
+    unit: unit_id
+    start: {start}
+    end: 2025-01-09T00:00:00
+    day_boundary: UTC+12:00
+    control_group: control
+    plan: {{secondaries: [revenue]}}
+"""
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("start", ["2025-01-02", "2025-01-02T00:00:00", "2025-01-02T23:30:00"])
+def test_local_start_day_capture_keeps_day_zero_outcomes_at_positive_offset(tmp_path, start):
+    """At UTC+12 every spelling of Jan 2 is local day Jan 2, whose midnight is Jan 1 12:00Z.
+
+    Capture must not prune from the raw wall clock (Jan 2 23:30Z), which drops the 15:00Z
+    day-zero outcomes. Captured and live readouts both report the oracle lift.
+    """
+    enrollments, outcomes = _local_start_day_rows()
+    con = ibis.duckdb.connect()
+    con.create_table("enrolled", obj=enrollments)
+    con.create_table("outcome_events", obj=outcomes)
+    yaml = _LOCAL_START_DAY_YAML.format(start=start)
+    experiment, resolver = from_definitions(_write_defs(tmp_path, yaml), con, experiment_name="exp")
+    try:
+        captured = view_readout(experiment, resolver)
+        live = view_readout(experiment, resolver, coherence="live")
+        assert captured[0].require_lift().value == pytest.approx(_ORACLE_RELATIVE_LIFT)
+        assert live[0].require_lift().value == pytest.approx(_ORACLE_RELATIVE_LIFT)
+    finally:
+        cast(Any, resolver).close()
+        con.disconnect()
+
+
+@pytest.mark.integration
+def test_local_start_day_capture_opens_at_preperiod_midnight(tmp_path):
+    """Capture opens at the UTC instant of local midnight that starts the experiment's day.
+
+    At UTC+12 the start day Jan 2 opens at Jan 1 12:00Z. The Dec 31 23:00Z row lies before
+    that bound, and the Jan 1 12:00:00Z row sits exactly on it. Captured outcomes must start
+    at 12:00:00Z: an earlier bound keeps the Dec 31 row, a later one drops the 12:00:00 row.
+    Both rows carry large values, but each unit's 12:01Z enrollment makes them ineligible,
+    so the captured and live readouts both report the oracle lift.
+    """
+    enrollments, outcomes = _local_start_day_rows()
+    outcomes += [
+        {
+            "unit_id": "u01",
+            "ts": dt.datetime(2024, 12, 31, 23, 0),
+            "event": "purchase",
+            "value": 1000.0,
+        },
+        {
+            "unit_id": "u02",
+            "ts": dt.datetime(2025, 1, 1, 12, 0),
+            "event": "purchase",
+            "value": 1000.0,
+        },
+    ]
+    con = ibis.duckdb.connect()
+    con.create_table("enrolled", obj=enrollments)
+    con.create_table("outcome_events", obj=outcomes)
+    yaml = _LOCAL_START_DAY_YAML.format(start="2025-01-02")
+    experiment, resolver = from_definitions(_write_defs(tmp_path, yaml), con, experiment_name="exp")
+    try:
+        captured = view_readout(experiment, resolver)
+        live = view_readout(experiment, resolver, coherence="live")
+        assert captured[0].require_lift().value == pytest.approx(_ORACLE_RELATIVE_LIFT)
+        assert live[0].require_lift().value == pytest.approx(_ORACLE_RELATIVE_LIFT)
+        with bound_source(resolver).readout_snapshot(
+            metrics=metrics(experiment, resolver), population="assigned"
+        ) as pinned:
+            session = _captured_source_session(pinned)
+            earliest = session.source_sql("SELECT * FROM outcome_events").ts.min().execute()
+        assert earliest == dt.datetime(2025, 1, 1, 12, 0)
+    finally:
         cast(Any, resolver).close()
         con.disconnect()

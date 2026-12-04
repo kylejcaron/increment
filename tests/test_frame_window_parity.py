@@ -1101,3 +1101,59 @@ def test_natural_day_axis_controls_inferred_maturity() -> None:
         assert inferred_total == explicit_total
         assert inferred_asof == explicit_asof
         assert {group: row["n"] for group, row in inferred_total.items()} == {"c": 3, "t": 3}
+
+
+@pytest.mark.integration
+def test_frame_local_start_day_prebucketed_matches_oracle() -> None:
+    """Caller-bucketed UTC+12 frame days reproduce the native oracle.
+
+    The frame route has no day-boundary lever: the caller buckets ``day`` and
+    ``exposed_on`` at the declared offset. Units i=0..15 enroll at 12:01Z on Jan 1, which
+    is local Jan 2 00:01. Their outcomes at 15:00Z Jan 1 and 00:00Z Jan 2 both fall on
+    local Jan 2. Control is i<8 and treatment i>=8, with unit total
+    2 + i%8 + i%6 + 5*(i>=8). Group means are 7.5 and 13, so the relative lift is
+    13 / 7.5 - 1.
+    """
+    import pandas as pd
+
+    offset = dt.timedelta(hours=12)
+    exposed_on = (dt.datetime(2025, 1, 1, 12, 1) + offset).date()
+    rows: list[dict[str, Any]] = []
+    for i in range(16):
+        total = float(2 + i % 8 + i % 6 + 5 * (i >= 8))
+        outcomes = (
+            (dt.datetime(2025, 1, 1, 15, 0), total - 1.0),
+            (dt.datetime(2025, 1, 2, 0, 0), 1.0),
+        )
+        daily: dict[dt.date, float] = {}
+        for ts, value in outcomes:
+            bucket = (ts + offset).date()
+            daily[bucket] = daily.get(bucket, 0.0) + value
+        for k in range(8):
+            day = exposed_on + dt.timedelta(days=k)
+            rows.append(
+                {
+                    "user_id": f"u{i:02d}",
+                    "variant": "control" if i < 8 else "treatment",
+                    "day": day,
+                    "exposed_on": exposed_on,
+                    "revenue": daily.get(day, 0.0),
+                }
+            )
+    src = from_unit_panel(
+        pd.DataFrame(rows),
+        unit="user_id",
+        group="variant",
+        date="day",
+        control="control",
+        metrics=[MetricSpec(name="revenue", window_days=7)],
+        exposure_date="exposed_on",
+        observation_end=dt.date(2025, 1, 9),
+    )
+    totals = {row["group_id"]: row for row in _moments(src, src.context.metrics[0])}
+    control, treatment = totals["control"], totals["treatment"]
+    assert control["n"] == 8
+    assert treatment["n"] == 8
+    assert _first_moment(control) / 8 == pytest.approx(7.5)
+    assert _first_moment(treatment) / 8 == pytest.approx(13.0)
+    assert _first_moment(treatment) / _first_moment(control) - 1 == pytest.approx(13 / 7.5 - 1)
