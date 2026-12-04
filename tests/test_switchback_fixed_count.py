@@ -1645,6 +1645,44 @@ def test_one_position_per_arm_frame_reports_each_pair_with_one_treated_period():
     } == {("B", 2, 1, 0.5), ("C", 2, 1, 0.5)}
 
 
+def test_one_position_per_arm_reference_deltas_match_hand_computation():
+    from increment.estimation.contrast import ContrastStats
+
+    # Each arm holds one position per cycle; its value is intercept + slope * (unit + cycle).
+    rotations = (("A", "B", "C"), ("B", "C", "A"), ("C", "A", "B"))
+    intercept_slope = {"A": (10.0, 1.0), "B": (13.0, 2.0), "C": (17.0, 3.0)}
+    units, cycles = 4, 14
+    rows = []
+    for unit in range(units):
+        for cycle in range(cycles):
+            for period, arm in enumerate(rotations[cycle % 3]):
+                intercept, slope = intercept_slope[arm]
+                for step in range(4):
+                    rows.append(
+                        {
+                            "unit": f"u{unit}",
+                            "cycle": cycle,
+                            "period": period,
+                            "step": step,
+                            "group": arm,
+                            "value": intercept + slope * (unit + cycle),
+                        }
+                    )
+    frame = pl.DataFrame(rows)
+    _, resolver = _run_frame(
+        frame, _arm_assignment(3, {"B": 1, "C": 1}), {"A": 1 / 3, "B": 1 / 3, "C": 1 / 3}
+    )
+    source = bound_source(resolver)
+    b, c = source.contrast_stats(_source_metric(source, "value")).comparisons
+    assert isinstance(b, ContrastStats)
+    assert isinstance(c, ContrastStats)
+    # The window keeps steps 2 and 3 of each period, and a period's value is their sum: 2 * base.
+    # Each pair's unit-cycle difference is linear in d = unit + cycle: B - A = 3 + d, C - A = 7 + 2d.
+    # Over units 0..3 and cycles 0..13 the mean of d is 1.5 + 6.5 = 8.
+    assert b.reference_delta == pytest.approx(2 * (3 + 8))
+    assert c.reference_delta == pytest.approx(2 * (7 + 2 * 8))
+
+
 def test_pair_is_reported_when_a_third_arm_alone_holds_a_position():
     experiment, resolver = _run_frame(
         _three_arm_frame(3, arms_per_cycle=("A", "B", "C"), pinned_first="C"),
