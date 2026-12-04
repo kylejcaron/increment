@@ -101,10 +101,8 @@ def scope_contrast_results(
     results: Sequence[ContrastResult],
     *,
     metrics: Sequence[Metric],
-    stats: Mapping[
-        str,
-        ContrastStats | SwitchbackArmComparisons | SwitchbackMetricStats | UnavailableContrastStats,
-    ],
+    stats: Mapping[str, ContrastStats | SwitchbackMetricStats | UnavailableContrastStats],
+    arm_comparisons: Mapping[str, SwitchbackArmComparisons],
     procedures: Mapping[str, Any],
     component_source: str | None = None,
     dimension: str | None = None,
@@ -113,7 +111,6 @@ def scope_contrast_results(
     effective_modes: Mapping[str, Literal["captured", "live", "provider"]] | None = None,
 ) -> ContrastResults:
     """Stamp every selected contrast, including cells without a decision."""
-    from increment.estimation.contrast import SwitchbackArmComparisons
 
     components = [
         component(
@@ -126,7 +123,7 @@ def scope_contrast_results(
             source=component_source,
             dimension=dimension,
         )
-        for metric, value in stats.items()
+        for metric, value in {**stats, **arm_comparisons}.items()
     ]
     source = composite_source(components)
     construction_fields = {
@@ -183,9 +180,7 @@ def scope_contrast_results(
 
     metric_types = declared_metric_types(metrics)
     unavailable = tuple(sorted(row.metric for row in results if not row.sampling_available))
-    arm_metrics = {
-        metric for metric, value in stats.items() if isinstance(value, SwitchbackArmComparisons)
-    }
+    arm_metrics = set(arm_comparisons)
     unavailable_comparisons = tuple(
         sorted(
             (row.metric, row.treatment_group)
@@ -222,12 +217,13 @@ def scope_contrast_results(
         sorted({group for row in results for group in (row.control_group, row.treatment_group)})
     )
     design = next(iter(stats.values()), None)
-    if isinstance(design, SwitchbackArmComparisons):
+    arm = next(iter(arm_comparisons.values()), None)
+    if arm is not None:
         integrity = fixed_count_integrity(
-            periods=design.periods_per_cycle,
-            treated=design.treated_periods,
-            grain=design.independence_grain,
-            draws=design.draws,
+            periods=arm.periods_per_cycle,
+            treated=arm.treated_periods,
+            grain=arm.independence_grain,
+            draws=arm.draws,
         )
     elif design is not None and design.randomization_law == "fixed_count":
         assert design.periods_per_cycle is not None and design.treated_periods is not None

@@ -528,6 +528,7 @@ def scope_contrast_records(
         results,
         metrics=metrics,
         stats=statistics,
+        arm_comparisons={},
         procedures=procedures,
         source_identity_record=source_identity_record,
         coherence=coherence,

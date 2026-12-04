@@ -211,7 +211,8 @@ def test_scope_names_each_unavailable_arm_and_integrity_counts_each_arm():
     rows = scope_contrast_results(
         results,
         metrics=source.metrics,
-        stats={"response": comparisons},
+        stats={},
+        arm_comparisons={"response": comparisons},
         procedures={"response": procedure},
     )
     assert rows.metadata is not None

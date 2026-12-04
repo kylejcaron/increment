@@ -158,6 +158,7 @@ class ContrastHandler:
         self.preflight(source, request)
         results = []
         stats = {}
+        arm_comparisons = {}
         for metric in request.metrics:
             procedure = request.procedures[metric.name]
             evidence = load_contrast_stats(
@@ -165,7 +166,10 @@ class ContrastHandler:
                 ContrastStatsRequest(metric),
                 execution_context=execution_context,
             )
-            stats[metric.name] = evidence
+            if isinstance(evidence, SwitchbackArmComparisons):
+                arm_comparisons[metric.name] = evidence
+            else:
+                stats[metric.name] = evidence
             items = (
                 evidence.comparisons
                 if isinstance(evidence, SwitchbackArmComparisons)
@@ -185,6 +189,7 @@ class ContrastHandler:
             results,
             metrics=request.metrics,
             stats=stats,
+            arm_comparisons=arm_comparisons,
             procedures=request.procedures,
             source_identity_record=source_identity(source),
             coherence=(
