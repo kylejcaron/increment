@@ -186,11 +186,11 @@ def _valid_missing_key(
 
 
 def _valid_missing_response(
-    context: Mapping[str, object], metric: str, control: str, treatment: str
+    context: Mapping[str, object], metric: str, control: str, treatment: str, *, multi_arm: bool
 ) -> bool:
-    return _valid_missing_key(context, metric, "unobserved_response", 4) and context.get("arm") in (
-        control,
-        treatment,
+    arm = context.get("arm")
+    return _valid_missing_key(context, metric, "unobserved_response", 4) and (
+        arm in (control, treatment) or (multi_arm and isinstance(arm, str))
     )
 
 
@@ -607,7 +607,11 @@ class ContrastResult(_FixedCountMetadata):
                 self.failure_code == "source.frame.switchback.response_unobserved"
                 and estimate is None
                 and _valid_missing_response(
-                    self.failure_context, self.metric, self.control_group, self.treatment_group
+                    self.failure_context,
+                    self.metric,
+                    self.control_group,
+                    self.treatment_group,
+                    multi_arm=self.multi_arm_comparison,
                 )
             )
         if reason == "missing_forecast":

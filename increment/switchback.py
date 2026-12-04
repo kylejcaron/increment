@@ -2120,6 +2120,50 @@ def _arm_contrasts(
     return stats
 
 
+def _unavailable_pair(
+    spec: MetricSpec,
+    *,
+    sequence: FixedCountOrder,
+    window: SwitchbackWindow,
+    control: str,
+    treatment: str,
+    treated: int,
+    pair_k: int,
+    units: int,
+    cycles: int,
+    failure_code: Literal[
+        "source.frame.switchback.response_unobserved", "source.frame.switchback.schedule"
+    ],
+    failure_context: Mapping[str, object],
+    forecast_column: str | None = None,
+) -> UnavailableContrastStats:
+    """One control-versus-treatment pair of a multi-arm metric that cannot be estimated."""
+    return UnavailableContrastStats(
+        metric=spec.name,
+        forecast_column=forecast_column,
+        aggregation="any" if spec.type == "conversion" else "sum",
+        probability_ct=None,
+        randomization_law="fixed_count",
+        independence_grain=sequence.independence_unit,
+        periods_per_cycle=pair_k,
+        multi_arm_comparison=True,
+        treated_periods=treated,
+        treatment_probability=treated / pair_k,
+        washout_steps=window.washout_steps,
+        carryover_order=window.carryover_order,
+        observation_steps=window.observation_steps,
+        retained_steps=window.observation_steps - window.carryover_order,
+        control_group=control,
+        treatment_group=treatment,
+        n_units=units,
+        n_cycles=units * cycles,
+        n_blocks=cycles if sequence.independence_unit == "shared_block" else None,
+        mean_slope=1.0,
+        failure_code=failure_code,
+        failure_context=failure_context,
+    )
+
+
 def _multi_arm_fixed_count_stats(
     assignment: SwitchbackAssignment,
     specs: Sequence[MetricSpec],
@@ -2154,35 +2198,25 @@ def _multi_arm_fixed_count_stats(
         m = counts[treatment]
         pair_k = control_count + m
         if unsupported.size:
+            positions = tuple(int(position) for position in unsupported)
             for spec in specs:
                 comparisons_by_metric[spec.name].append(
-                    UnavailableContrastStats(
-                        metric=spec.name,
-                        aggregation="any" if spec.type == "conversion" else "sum",
-                        probability_ct=None,
-                        randomization_law="fixed_count",
-                        independence_grain=sequence.independence_unit,
-                        periods_per_cycle=pair_k,
-                        multi_arm_comparison=True,
-                        treated_periods=m,
-                        treatment_probability=m / pair_k,
-                        washout_steps=summaries.window.washout_steps,
-                        carryover_order=summaries.window.carryover_order,
-                        observation_steps=summaries.window.observation_steps,
-                        retained_steps=summaries.window.observation_steps
-                        - summaries.window.carryover_order,
-                        control_group=summaries.control_group,
-                        treatment_group=treatment,
-                        n_units=units,
-                        n_cycles=units * cycles,
-                        n_blocks=cycles if shared else None,
-                        mean_slope=1.0,
+                    _unavailable_pair(
+                        spec,
+                        sequence=sequence,
+                        window=summaries.window,
+                        control=summaries.control_group,
+                        treatment=treatment,
+                        treated=m,
+                        pair_k=pair_k,
+                        units=units,
+                        cycles=cycles,
                         failure_code="source.frame.switchback.schedule",
                         failure_context={
                             "metric": spec.name,
                             "treatment_group": treatment,
                             "reason": "missing_position_support",
-                            "positions": tuple(int(position) for position in unsupported),
+                            "positions": positions,
                             "order_draws": len(draws),
                         },
                     )
@@ -2533,15 +2567,31 @@ def _record_unobserved_metrics(
     forecasts: Mapping[str, str],
     assignment: SwitchbackAssignment,
     metadata: Mapping[str, Any],
+    *,
+    control: str,
+    units: int,
+    cycles: int,
 ) -> None:
-    """Record each metric whose response was unobserved as an unavailable contrast."""
+    """Record each metric whose response was unobserved as unavailable contrasts.
+
+    The unobserved step names only its first arm, so on a multi-arm frame every pair of
+    that metric is unavailable with the same failure; the other metrics still report.
+    """
     for spec in specs:
         failure = missing.get(spec.name)
         if failure is None:
             continue
         if assignment.per_arm_fixed_count:
-            # The unobserved step names only its first arm; a pair without that arm cannot carry it.
-            failure.refuse_planning()
+            stats[spec.name] = _unobserved_arm_comparisons(
+                spec,
+                failure,
+                assignment,
+                control=control,
+                units=units,
+                cycles=cycles,
+                forecast_column=forecasts.get(spec.name),
+            )
+            continue
         stats[spec.name] = UnavailableContrastStats(
             metric=spec.name,
             forecast_column=forecasts.get(spec.name),
@@ -2554,6 +2604,50 @@ def _record_unobserved_metrics(
             failure_context=failure.context(),
             **metadata,
         )
+
+
+def _unobserved_arm_comparisons(
+    spec: MetricSpec,
+    failure: MissingSwitchbackResponse,
+    assignment: SwitchbackAssignment,
+    *,
+    control: str,
+    units: int,
+    cycles: int,
+    forecast_column: str | None,
+) -> SwitchbackArmComparisons:
+    sequence = assignment.sequence
+    assert isinstance(sequence, FixedCountOrder)
+    assert isinstance(sequence.treated_periods, dict)
+    counts = sequence.treated_periods
+    k = assignment.periods_per_cycle
+    control_count = k - sum(counts.values())
+    rows = tuple(
+        _unavailable_pair(
+            spec,
+            sequence=sequence,
+            window=assignment.window,
+            control=control,
+            treatment=treatment,
+            treated=m,
+            pair_k=control_count + m,
+            units=units,
+            cycles=cycles,
+            failure_code=failure.code,
+            failure_context=failure.context(),
+            forecast_column=forecast_column,
+        )
+        for treatment, m in sorted(counts.items())
+    )
+    return SwitchbackArmComparisons(
+        metric=spec.name,
+        control_group=control,
+        periods_per_cycle=k,
+        treated_periods=counts,
+        independence_grain=sequence.independence_unit,
+        draws=cycles if sequence.independence_unit == "shared_block" else units * cycles,
+        comparisons=rows,
+    )
 
 
 def _with_horizon_counts(
@@ -2991,7 +3085,17 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
                     metadata=metadata,
                 )
             )
-        _record_unobserved_metrics(stats, specs, missing, forecasts, assignment, metadata)
+        _record_unobserved_metrics(
+            stats,
+            specs,
+            missing,
+            forecasts,
+            assignment,
+            metadata,
+            control=control,
+            units=len(units),
+            cycles=len(cycles),
+        )
     inputs: dict[str, object] = {}
     outcome_aliases = tuple(
         sorted(

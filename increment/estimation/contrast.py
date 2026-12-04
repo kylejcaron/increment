@@ -545,7 +545,11 @@ class UnavailableContrastStats(_MetricDesign):
     def _missing_measurements(self):
         if self.failure_code == "source.frame.switchback.response_unobserved":
             valid = _valid_missing_response(
-                self.failure_context, self.metric, self.control_group, self.treatment_group
+                self.failure_context,
+                self.metric,
+                self.control_group,
+                self.treatment_group,
+                multi_arm=self.multi_arm_comparison,
             )
         elif self.failure_code == "source.frame.switchback.metric":
             valid = _valid_missing_forecast(self.failure_context, self.metric, self.forecast_column)
@@ -592,6 +596,12 @@ class SwitchbackArmComparisons(CodedModel, BaseModel):
             or any(type(count) is not int or count <= 0 for count in self.treated_periods.values())
             or control_count <= 0
             or rows != arms
+            or any(
+                isinstance(row, UnavailableContrastStats)
+                and row.failure_code == "source.frame.switchback.response_unobserved"
+                and row.failure_context.get("arm") not in (self.control_group, *arms)
+                for row in self.comparisons
+            )
             or any(
                 row.metric != self.metric
                 or row.control_group != self.control_group

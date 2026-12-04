@@ -1333,35 +1333,50 @@ def test_frame_route_keeps_a_supported_arm_pair_when_its_sibling_is_unsupported(
     assert rows["B"].sampling_reason_context["positions"] == (0,)
 
 
-def test_missing_response_on_a_logged_three_arm_schedule_is_refused_with_its_code():
-    frame = _repeated_three_arm_frame().with_columns(
-        pl.when((pl.col("unit") == "u0") & (pl.col("cycle") == 3) & (pl.col("period") == 0))
-        .then(None)
-        .otherwise(pl.col("value"))
-        .alias("value")
+def test_missing_response_makes_only_its_metric_unavailable_on_every_pair():
+    from increment.estimation.contrast import ContrastStats, UnavailableContrastStats
+
+    frame = _repeated_three_arm_frame().with_columns(pl.col("value").alias("other"))
+    missing = (pl.col("unit") == "u0") & (pl.col("cycle") == 3) & (pl.col("period") == 0)
+    arm = frame.filter(missing)["group"].unique().item()
+    frame = frame.with_columns(
+        pl.when(missing).then(None).otherwise(pl.col("other")).alias("other")
     )
     schedule = SwitchbackObservationSchedule(
         assignments=frame.select("unit", "cycle", "period", "group").unique(),
         units=tuple(f"u{unit}" for unit in range(4)),
         cycles=14,
     )
-    with pytest.raises(CodedError) as caught:
-        experiment, resolver = from_switchback_frame(
-            frame,
-            unit="unit",
-            cycle="cycle",
-            period="period",
-            step="step",
-            group="group",
-            metrics={"value": "mean"},
-            identification=Randomized(
-                control_group="A", allocation={"A": 1 / 3, "B": 1 / 3, "C": 1 / 3}
-            ),
-            assignment=_arm_assignment(6, {"B": 2, "C": 2}),
-            schedule=schedule,
+    experiment, resolver = from_switchback_frame(
+        frame,
+        unit="unit",
+        cycle="cycle",
+        period="period",
+        step="step",
+        group="group",
+        metrics={"value": "mean", "other": "mean"},
+        identification=Randomized(
+            control_group="A", allocation={"A": 1 / 3, "B": 1 / 3, "C": 1 / 3}
+        ),
+        assignment=_arm_assignment(6, {"B": 2, "C": 2}),
+        schedule=schedule,
+    )
+    source = bound_source(resolver)
+    metrics = {metric.name: metric for metric in source.metrics}
+    value = source.contrast_stats(metrics["value"])
+    other = source.contrast_stats(metrics["other"])
+    assert [row.treatment_group for row in value.comparisons] == ["B", "C"]
+    # B is unsupported by this fixture's schedule; the other metric's failure does not reach C.
+    assert isinstance(value.comparisons[1], ContrastStats)
+    assert [row.treatment_group for row in other.comparisons] == ["B", "C"]
+    for row in other.comparisons:
+        assert isinstance(row, UnavailableContrastStats)
+        assert (row.failure_code, row.failure_context["reason"], row.failure_context["arm"]) == (
+            "source.frame.switchback.response_unobserved",
+            "unobserved_response",
+            arm,
         )
-        view_readout(experiment, resolver)
-    assert caught.value.code == "source.frame.switchback.response_unobserved"
+    assert other.comparisons[0].failure_context == other.comparisons[1].failure_context
 
 
 def test_planning_baseline_refuses_a_multi_arm_frame_with_its_coded_error():
