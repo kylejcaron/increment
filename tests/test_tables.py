@@ -4512,3 +4512,138 @@ def test_restored_collection_keeps_recorded_query_failure_in_table_and_csv():
     assert json.loads(exported["posterior_queries"]) == [query]
     assert pd.isna(exported["posterior_query_0_value"])
     assert json.loads(exported["posterior_query_0_context"]) == query["context"]
+
+
+def test_daily_metric_arm_means_are_not_reported_as_lift_or_decisions():
+    pytest.importorskip("coeftable")
+    from increment.breakout.estimates import DailyMetricValue, DailyMetricValues
+
+    # Equal arms: each arm mean is 4 with an interval of [3, 5]. Nothing is a contrast.
+    values = DailyMetricValues(
+        [
+            DailyMetricValue(
+                ds=date(2025, 1, 1),
+                metric="revenue",
+                group_id=group_id,
+                value=Estimate(value=4.0, lb=3.0, ub=5.0, level=0.95),
+                n=3,
+            )
+            for group_id in ("control", "treatment")
+        ]
+    )
+
+    rows = estimates_to_readout(values)
+
+    for row in rows:
+        assert row["lift"] is None
+        assert row["decision_available"] is False
+        assert row["decision_scale"] is None
+        assert row["lower"] == 3.0
+        assert row["higher"] == 5.0
+        assert row["arm_mean"] == 4.0
+        assert row["sampling_available"] is True
+    html = readout_table(values).gt().as_raw_html()
+    assert "Lift" not in html
+
+
+def test_arm_mean_rows_report_an_arm_mean_result_and_unavailable_arms_stay_unavailable():
+    pytest.importorskip("coeftable")
+    from increment.breakout.estimates import DailyMetricValue, DailyMetricValues
+
+    values = DailyMetricValues(
+        [
+            DailyMetricValue(
+                ds=date(2025, 1, 1),
+                metric="revenue",
+                group_id="control",
+                value=Estimate(value=4.0, lb=3.0, ub=5.0, level=0.95),
+                n=3,
+            ),
+            DailyMetricValue(
+                ds=date(2025, 1, 1),
+                metric="revenue",
+                group_id="treatment",
+                value=None,
+                unavailable="few_units",
+                n=1,
+            ),
+        ]
+    )
+
+    results = _rendered_column(readout_table(values), "Result")
+
+    assert results[0] == "Arm mean"
+    assert results[1].startswith("Unavailable")
+
+
+def test_unavailable_daily_arm_does_not_bring_back_lift_columns():
+    pytest.importorskip("coeftable")
+    from increment.breakout.estimates import DailyMetricValue, DailyMetricValues
+
+    # One arm has too few units to estimate a mean; the other is a plain arm mean.
+    values = DailyMetricValues(
+        [
+            DailyMetricValue(
+                ds=date(2025, 1, 1),
+                metric="revenue",
+                group_id="control",
+                value=Estimate(value=4.0, lb=3.0, ub=5.0, level=0.95),
+                n=3,
+            ),
+            DailyMetricValue(
+                ds=date(2025, 1, 1),
+                metric="revenue",
+                group_id="treatment",
+                value=None,
+                unavailable="few_units",
+                n=1,
+            ),
+        ]
+    )
+
+    rows = estimates_to_readout(values)
+
+    unavailable = next(row for row in rows if row["group_id"] == "treatment")
+    assert unavailable["lift"] is None
+    assert unavailable["decision_available"] is False
+    assert unavailable["decision_scale"] is None
+    assert unavailable["arm_mean"] is None
+    html = readout_table(values).gt().as_raw_html()
+    assert "Lift" not in html
+
+
+def test_mixed_readout_keeps_lift_and_arm_mean_columns_when_a_row_omits_the_flag():
+    pytest.importorskip("coeftable")
+    from increment.breakout.estimates import DailyMetricValue, DailyMetricValues
+
+    # A lift row never carries the descriptive key, so mixing it with arm-mean rows
+    # leaves a NaN that pandas fills into the frame.
+    lift = _estimate("revenue", "treatment", "unadjusted", 2.0, lb=1.0, ub=3.0)
+    lift_row = estimates_to_readout([lift])[0]
+    values = DailyMetricValues(
+        [
+            DailyMetricValue(
+                ds=date(2025, 1, 1),
+                metric="revenue",
+                group_id="control",
+                value=Estimate(value=4.0, lb=3.0, ub=5.0, level=0.95),
+                n=3,
+            ),
+        ]
+    )
+    rows = [lift_row, *estimates_to_readout(values)]
+
+    html = readout_table(rows).gt().as_raw_html()
+
+    assert "Lift %" in html
+    assert "Arm mean" in html
+
+
+def test_genuine_zero_contrast_keeps_its_lift_and_decision():
+    estimate = _estimate("revenue", "treatment", "unadjusted", 0.0, lb=-1.0, ub=1.0)
+
+    (row,) = estimates_to_readout([estimate])
+
+    assert row["lift"] == 0.0
+    assert row["decision_available"] is True
+    assert row["decision_scale"] == "relative"

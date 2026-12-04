@@ -687,6 +687,17 @@ def render_brief_qualification(row, family=None, *, alpha=None) -> str | None:
     return "; ".join(labels) if labels else None
 
 
+_VIEW_NAMES = {"asof": "as-of"}
+
+
+def _cell_view(cell) -> str | None:
+    """Name the view a cell was read from, for the view qualifier on its readout line."""
+    scope = cell.identity.scope
+    if scope is None:
+        return None
+    return _VIEW_NAMES.get(scope.view, scope.view)
+
+
 def _readout_cell_labels(cells, interpretation: ReadoutInterpretation) -> tuple[str, ...]:
     source_ids = {cell.source_snapshot_id for cell in cells if cell.source_snapshot_id is not None}
     comparisons = {
@@ -698,10 +709,18 @@ def _readout_cell_labels(cells, interpretation: ReadoutInterpretation) -> tuple[
         for row in group.visible_rows
     }
     varying = _varying_fields(cell.identity.key for cell in cells)
+    coordinates = [_cell_coordinates(cell.identity.key, varying) for cell in cells]
+    views_by_coordinate: dict[str, set[str]] = {}
+    for coordinate, cell in zip(coordinates, cells, strict=True):
+        view = _cell_view(cell)
+        if view is not None:
+            views_by_coordinate.setdefault(coordinate, set()).add(view)
     labels = []
-    for cell in cells:
+    for cell, label in zip(cells, coordinates, strict=True):
         key = cell.identity.key
-        label = _cell_coordinates(key, varying)
+        view = _cell_view(cell)
+        if view is not None and len(views_by_coordinate[label]) > 1:
+            label += f" / view={view}"
         comparison = comparisons.get((cell.source_snapshot_id, key))
         if comparison is not None and all(comparison):
             label += f", comparison={comparison[1]} vs {comparison[0]}"
