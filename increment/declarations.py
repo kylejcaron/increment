@@ -93,6 +93,7 @@ _REFUSALS = refusals(
         "estimation.estimator.ref.invalid_id": "Estimator id {estimator_id!r} must be a qualified identifier.",
         "estimation.estimator.ref.observational_needs": "Observational estimator {estimator_id!r} needs a route with total moments and design rows.",
         "estimation.estimator.ref.raw_rows_unsupported": "Observational estimator {estimator_id!r} declares raw unit rows, but observational estimators receive transformed rows; declare UnitRowsSpec(outcome_stage='transformed').",
+        "estimation.estimator.ref.estimand_unsupported": "Observational estimator {estimator_id!r} declares estimand {estimand!r}; observational estimators report 'ate', 'plr_slope' or 'overlap_subpopulation_ate'.",
         "estimation.estimator.ref.already_registered": "Estimator {estimator_id!r} is already registered with a different declaration.",
         "estimation.estimator.implementation.missing_ref": "Implementation for estimator {estimator_id!r} has no declared estimator ref.",
         "estimation.estimator.adjustment.callback_contract": "Adjustment callback for {estimator_id!r} must accept AdjustmentInputs, Metric and Design, plus the shared adjustment keyword arguments.",
@@ -498,6 +499,9 @@ _ESTIMATORS: dict[str, EstimatorRef] = {ref.estimator_id: ref for ref in BUILTIN
 _IMPLEMENTATIONS: dict[str, Callable[..., Any]] = {}
 
 
+_OBSERVATIONAL_ESTIMANDS = ("ate", "plr_slope", "overlap_subpopulation_ate")
+
+
 def register(ref: EstimatorRef) -> None:
     if not ref.estimator_id or "." not in ref.estimator_id:
         _refuse("estimation.estimator.ref.invalid_id", estimator_id=ref.estimator_id)
@@ -508,6 +512,12 @@ def register(ref: EstimatorRef) -> None:
         for spec in route
     ):
         _refuse("estimation.estimator.ref.raw_rows_unsupported", estimator_id=ref.estimator_id)
+    if observational and ref.estimand not in _OBSERVATIONAL_ESTIMANDS:
+        _refuse(
+            "estimation.estimator.ref.estimand_unsupported",
+            estimator_id=ref.estimator_id,
+            estimand=ref.estimand,
+        )
     if observational and not any(
         any(isinstance(spec, MomentsSpec) and spec.grain == "total" for spec in route)
         and any(isinstance(spec, UnitRowsSpec) and spec.covariates == "design" for spec in route)
@@ -607,6 +617,15 @@ def estimator_id_for_selector(name: str) -> str | None:
         ),
         None,
     )
+
+
+def estimand_for_selector(name: str) -> str:
+    """The estimand the registered observational selector declares."""
+    estimator_id = estimator_id_for_selector(name)
+    if estimator_id is None:
+        ADJUSTMENTS.get(name)
+        raise AssertionError("unreachable")
+    return _ESTIMATORS[estimator_id].estimand
 
 
 def is_observational_name(name: str) -> bool:

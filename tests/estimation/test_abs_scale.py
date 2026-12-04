@@ -1254,3 +1254,43 @@ def test_informative_prior_denominator_guard_includes_four_se_boundary(sign, off
         assert raised.value.code == "estimation.adjust_common.statistically_indistinguishable_from"
     else:
         _refuse_near_zero_adjustment_denominator(request, sign * magnitude, 1.0, label="control")
+
+
+def _heterogeneous_propensity_src():
+    """Two equal strata: effect 8 at propensity .15 and effect 0 at propensity .5.
+
+    The ATE is 4. The partially-linear slope weights each stratum by p(1-p), so it
+    is 8 * .1275 / (.1275 + .25), about 2.702.
+    """
+    rng = np.random.default_rng(20260812)
+    n = 4000
+    x = np.repeat([0.0, 1.0], n)
+    d = np.concatenate([np.zeros(n, dtype=int), np.zeros(n, dtype=int)])
+    d[:600] = 1
+    d[n : n + 2000] = 1
+    rng.shuffle(d[:n])
+    rng.shuffle(d[n:])
+    y = 8.0 * d * (x == 0.0) + rng.normal(size=2 * n)
+    table = pa.table(
+        {
+            "user_id": [f"u{i}" for i in range(2 * n)],
+            "variant": np.where(d == 1, "T", "C"),
+            "revenue": y,
+            "x": x,
+        }
+    )
+    return _src(table)
+
+
+def test_absolute_dml_note_describes_the_slope_not_an_ate():
+    src = _heterogeneous_propensity_src()
+    dml = _absolute(src, "dml")
+    iptw = _absolute(src, "iptw")
+    assert dml.estimand == "plr_slope"
+    assert dml.require_lift().value == pytest.approx(8 * 0.1275 / (0.1275 + 0.25), abs=0.25)
+    assert dml.note is not None
+    assert "additive partially-linear slope" in dml.note
+    assert "additive ATE" not in dml.note
+    assert iptw.estimand == "ate"
+    assert iptw.require_lift().value == pytest.approx(4.0, abs=0.25)
+    assert iptw.note is not None and "additive ATE" in iptw.note

@@ -1089,7 +1089,7 @@ def test_unsupported_adjusted_ratio_retains_stable_failure_metadata():
         failure.code == "estimation.adjust_common.supported_ratio_metric" for failure in failures
     )
     assert all(failure.context["metric"] == "rps" for failure in failures)
-    assert all(failure.context["method"] == "IPTW" for failure in failures)
+    assert all(failure.context["method"] == "iptw" for failure in failures)
 
 
 # Clustered rows without persisted posterior state withhold posterior probabilities; the

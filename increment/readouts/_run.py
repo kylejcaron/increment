@@ -9,6 +9,7 @@ from increment._literals import ValueScale
 from increment._readout_request import _raise as _raise_readout_request
 from increment.breakout.estimates import EstimateList, LiftEstimates, reject_quantile_metrics
 from increment.declarations import Method
+from increment.estimation.engine import _is_unadjusted_method
 from increment.estimation.results import LiftEstimate
 from increment.estimation.sequential import (
     SEQUENTIAL_POLICIES,
@@ -109,7 +110,8 @@ def run(
     nonempty by= (per-segment IPTW) raises NotImplementedError. Only the
     absolute axis (a declared/plan-bound margin_abs) and value_scale are
     supported there; a relative-axis margin is refused. value_scale
-    switches a metric to reporting the additive ATE in its own units, for
+    switches a metric to reporting its effect in its own units (the additive
+    ATE, or the partially-linear slope under dml), for
     when relative lift is unidentified because the control mean sits
     within 4 SEs of 0. This path applies the same role machinery the
     randomized path does: a primary's alpha is Bonferroni-split across its
@@ -338,7 +340,7 @@ def _observational_adjustment_identity(src, selected, configs, design, rows, uni
         (config.metric.name, method.name)
         for config in configs
         for method in effective_methods(config, design=design)
-        if method.name in {"iptw", "dml", "aipw"}
+        if method.is_observational and not _is_unadjusted_method(method)
     }
     used = {
         (row.metric, row.method)
