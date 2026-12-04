@@ -1377,6 +1377,17 @@ def test_missing_response_makes_only_its_metric_unavailable_on_every_pair():
             arm,
         )
     assert other.comparisons[0].failure_context == other.comparisons[1].failure_context
+    readout = {
+        row.treatment_group: row
+        for row in contrast_rows(view_readout(experiment, resolver))
+        if row.metric == "other"
+    }
+    assert set(readout) == {"B", "C"}
+    for row in readout.values():
+        assert not row.sampling_available
+        assert row.sampling_reason_code == "source.frame.switchback.response_unobserved"
+        assert row.sampling_reason_context is not None
+        assert row.sampling_reason_context["arm"] == arm
 
 
 def test_planning_baseline_refuses_a_multi_arm_frame_with_its_coded_error():
