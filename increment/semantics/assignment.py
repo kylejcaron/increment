@@ -18,7 +18,6 @@ from pydantic import (
     model_validator,
 )
 
-from increment._switchback_refusals import SWITCHBACK_ASSIGNMENT, SWITCHBACK_IDENTIFICATION
 from increment.errors import CodedModel, InvalidRequestError, RefusalSpec, raiser, refusals, refuse
 
 
@@ -140,6 +139,8 @@ class FixedCountOrder(_AssignmentModel):
     @property
     def single_count(self) -> int:
         """The treated count of a two-arm schedule; per-arm mappings refuse."""
+        from increment._switchback_refusals import SWITCHBACK_ASSIGNMENT
+
         if isinstance(self.treated_periods, dict):
             refuse(
                 SWITCHBACK_ASSIGNMENT,
@@ -340,6 +341,8 @@ class SwitchbackAssignment(_AssignmentModel):
     @property
     def exposure(self) -> tuple[float, float]:
         """Declared control and treatment probabilities averaged over positions."""
+        from increment._switchback_refusals import SWITCHBACK_ASSIGNMENT
+
         if isinstance(self.sequence, BernoulliWindowOrder):
             p = self.sequence.probability_treated
             return 1 - p, p
@@ -360,6 +363,8 @@ class SwitchbackAssignment(_AssignmentModel):
 
     def exposure_by_arm(self, control: str) -> dict[str, float]:
         """Declared exposure of every arm; the control takes the positions the treatments leave."""
+        from increment._switchback_refusals import SWITCHBACK_ASSIGNMENT, SWITCHBACK_IDENTIFICATION
+
         sequence = self.sequence
         if not isinstance(sequence, FixedCountOrder) or not isinstance(
             sequence.treated_periods, dict

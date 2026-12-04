@@ -429,6 +429,8 @@ class CompiledDecisionPlan(CodedModel, BaseModel):
     q_explicit: bool = False
     path: Literal["warehouse", "frame", "frame/contrast"]
     arm_count: int = Field(default=1, ge=1, exclude_if=lambda value: value == 1)
+    # Left out of source declarations while it holds its default, so two-arm plans keep their identity.
+    _declaration_omits_default: ClassVar[frozenset[str]] = frozenset({"arm_count"})
     inference: AsymptoticMean | AlwaysValid | MixedFamily | FixedInference = FixedInference()
     compliance: SequentialCompliancePolicy | None = None
     procedures: Mapping[str, DecisionProcedure]

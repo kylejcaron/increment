@@ -1388,7 +1388,9 @@ with TemporaryDirectory() as directory:
     with reader:
         warehouse_results = run(experiment, reader).readout().to_frame(backend="polars")
 arm_warehouse.disconnect()
-for row in warehouse_results.select("treatment_group", "estimate", "standard_error", "alpha").to_dicts():
+for row in warehouse_results.select(
+    "treatment_group", "estimate", "standard_error", "alpha"
+).to_dicts():
     print(row)
 ```
 
