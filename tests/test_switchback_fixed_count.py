@@ -28,6 +28,7 @@ from increment.compatibility import _conservative_divide
 from increment.decision import compile_contrast_procedures
 from increment.decision_wire import compiled_plan_from_dict, compiled_plan_to_dict
 from increment.errors import CodedError, InvalidRequestError
+from increment.estimation.contrast import ContrastStats, UnavailableContrastStats
 from increment.estimation.contrast_results import ContrastResult
 from increment.estimation.decision_types import ContrastDecisionProcedure, PValueEvidence
 from increment.estimation.results import contrast_p_value, contrast_rejection_side
@@ -1291,14 +1292,24 @@ _REPEATED_SCHEDULE = (
 )
 
 
-def _repeated_three_arm_frame() -> pl.DataFrame:
+_SUPPORTED_SCHEDULE = (
+    ("A", "A", "B", "B", "C", "C"),
+    ("B", "A", "C", "C", "B", "A"),
+    ("A", "C", "C", "B", "A", "B"),
+    ("C", "B", "A", "A", "B", "C"),
+)
+
+
+def _repeated_three_arm_frame(
+    schedule: tuple[tuple[str, ...], ...] = _REPEATED_SCHEDULE,
+) -> pl.DataFrame:
     """Four units repeating a four-row arm schedule, so the design clears admission."""
     rng = random.Random(7)
     shifts = {"A": 0.0, "B": 2.0, "C": -1.0}
     rows = []
     for unit in range(4):
         for cycle in range(14):
-            arms_per_cycle = _REPEATED_SCHEDULE[cycle % len(_REPEATED_SCHEDULE)]
+            arms_per_cycle = schedule[cycle % len(schedule)]
             for period, arm in enumerate(arms_per_cycle):
                 for step in range(4):
                     value = (
@@ -1333,21 +1344,23 @@ def test_frame_route_keeps_a_supported_arm_pair_when_its_sibling_is_unsupported(
     assert rows["B"].sampling_reason_context["positions"] == (0,)
 
 
-def test_missing_response_makes_only_its_metric_unavailable_on_every_pair():
-    from increment.estimation.contrast import ContrastStats, UnavailableContrastStats
-
-    frame = _repeated_three_arm_frame().with_columns(pl.col("value").alias("other"))
-    missing = (pl.col("unit") == "u0") & (pl.col("cycle") == 3) & (pl.col("period") == 0)
+def _with_unobserved_other(frame: pl.DataFrame, period: int) -> tuple[pl.DataFrame, str]:
+    """Null metric ``other`` at unit u0's cycle 3 in one period; return the frame and that arm."""
+    missing = (pl.col("unit") == "u0") & (pl.col("cycle") == 3) & (pl.col("period") == period)
     arm = frame.filter(missing)["group"].unique().item()
-    frame = frame.with_columns(
+    nulled = frame.with_columns(
         pl.when(missing).then(None).otherwise(pl.col("other")).alias("other")
     )
+    return nulled, arm
+
+
+def _three_arm_experiment(frame: pl.DataFrame):
     schedule = SwitchbackObservationSchedule(
         assignments=frame.select("unit", "cycle", "period", "group").unique(),
         units=tuple(f"u{unit}" for unit in range(4)),
         cycles=14,
     )
-    experiment, resolver = from_switchback_frame(
+    return from_switchback_frame(
         frame,
         unit="unit",
         cycle="cycle",
@@ -1361,33 +1374,68 @@ def test_missing_response_makes_only_its_metric_unavailable_on_every_pair():
         assignment=_arm_assignment(6, {"B": 2, "C": 2}),
         schedule=schedule,
     )
+
+
+def _source_metric(source, name: str):
+    return next(metric for metric in source.metrics if metric.name == name)
+
+
+def test_missing_response_in_one_arm_leaves_the_pair_without_it_estimable():
+    complete = _repeated_three_arm_frame(_SUPPORTED_SCHEDULE).with_columns(
+        pl.col("value").alias("other")
+    )
+    frame, arm = _with_unobserved_other(complete, period=0)
+    assert arm == "C"
+    _, oracle_resolver = _three_arm_experiment(complete)
+    oracle = bound_source(oracle_resolver)
+    oracle_ab = oracle.contrast_stats(_source_metric(oracle, "other")).comparisons[0]
+
+    experiment, resolver = _three_arm_experiment(frame)
     source = bound_source(resolver)
-    metrics = {metric.name: metric for metric in source.metrics}
-    value = source.contrast_stats(metrics["value"])
-    other = source.contrast_stats(metrics["other"])
-    assert [row.treatment_group for row in value.comparisons] == ["B", "C"]
-    # B is unsupported by this fixture's schedule; the other metric's failure does not reach C.
-    assert isinstance(value.comparisons[1], ContrastStats)
+    value = source.contrast_stats(_source_metric(source, "value"))
+    other = source.contrast_stats(_source_metric(source, "other"))
+    assert [row.treatment_group for row in other.comparisons] == ["B", "C"]
+    assert all(isinstance(row, ContrastStats) for row in value.comparisons)
+    # A-versus-B reads no C position, so it equals the complete-data estimate.
+    ab, ac = other.comparisons
+    assert isinstance(ab, ContrastStats)
+    assert ab == oracle_ab
+    assert isinstance(ac, UnavailableContrastStats)
+    assert (ac.failure_code, ac.failure_context["reason"], ac.failure_context["arm"]) == (
+        "source.frame.switchback.response_unobserved",
+        "unobserved_response",
+        arm,
+    )
+    readout = {
+        row.treatment_group: row
+        for row in contrast_rows(view_readout(experiment, resolver))
+        if row.metric == "other"
+    }
+    assert readout["B"].sampling_available
+    assert not readout["C"].sampling_available
+    assert readout["C"].sampling_reason_code == "source.frame.switchback.response_unobserved"
+    context = readout["C"].sampling_reason_context
+    assert context is not None
+    assert context["arm"] == arm
+
+
+def test_missing_response_in_the_control_arm_makes_every_pair_unavailable():
+    complete = _repeated_three_arm_frame(_SUPPORTED_SCHEDULE).with_columns(
+        pl.col("value").alias("other")
+    )
+    frame, arm = _with_unobserved_other(complete, period=2)
+    assert arm == "A"
+    _, resolver = _three_arm_experiment(frame)
+    source = bound_source(resolver)
+    other = source.contrast_stats(_source_metric(source, "other"))
     assert [row.treatment_group for row in other.comparisons] == ["B", "C"]
     for row in other.comparisons:
         assert isinstance(row, UnavailableContrastStats)
         assert (row.failure_code, row.failure_context["reason"], row.failure_context["arm"]) == (
             "source.frame.switchback.response_unobserved",
             "unobserved_response",
-            arm,
+            "A",
         )
-    assert other.comparisons[0].failure_context == other.comparisons[1].failure_context
-    readout = {
-        row.treatment_group: row
-        for row in contrast_rows(view_readout(experiment, resolver))
-        if row.metric == "other"
-    }
-    assert set(readout) == {"B", "C"}
-    for row in readout.values():
-        assert not row.sampling_available
-        assert row.sampling_reason_code == "source.frame.switchback.response_unobserved"
-        assert row.sampling_reason_context is not None
-        assert row.sampling_reason_context["arm"] == arm
 
 
 def test_planning_baseline_refuses_a_multi_arm_frame_with_its_coded_error():

@@ -33,6 +33,7 @@ from increment._frame_validation import (
     MissingForecast as MissingForecast,
 )
 from increment._frame_validation import (
+    _is_missing,
     _missing_count,
 )
 from increment._frame_validation import (
@@ -2298,6 +2299,28 @@ def _validate_metric_declarations(
     )
 
 
+def _placeholder_unobserved(
+    frame: nw.DataFrame[Any], specs: Sequence[MetricSpec]
+) -> nw.DataFrame[Any]:
+    """Give each unobserved multi-arm response a placeholder so its metric stays numeric.
+
+    Only pairs that include the unobserved arm read these positions, and those pairs are
+    replaced by unavailable comparisons, so no placeholder is ever reported.
+    """
+    columns = dict.fromkeys(spec.y_column for spec in specs)
+    if not columns:
+        return frame
+    return frame.with_columns(
+        *(
+            nw.when(_is_missing(frame, col))
+            .then(nw.lit(False if frame.schema[col] == nw.Boolean else 0))
+            .otherwise(nw.col(col))
+            .alias(col)
+            for col in columns
+        )
+    )
+
+
 def _read_switchback_observations(
     frame: IntoDataFrame,
     *,
@@ -2574,17 +2597,20 @@ def _record_unobserved_metrics(
 ) -> None:
     """Record each metric whose response was unobserved as unavailable contrasts.
 
-    The unobserved step names only its first arm, so on a multi-arm frame every pair of
-    that metric is unavailable with the same failure; the other metrics still report.
+    On a two-arm frame the metric is unavailable as a whole. On a per-arm frame only the pairs
+    that include an unobserved arm are unavailable; the other pairs keep their own estimates.
     """
     for spec in specs:
         failure = missing.get(spec.name)
         if failure is None:
             continue
         if assignment.per_arm_fixed_count:
+            estimated = stats[spec.name]
+            assert isinstance(estimated, SwitchbackArmComparisons)
             stats[spec.name] = _unobserved_arm_comparisons(
                 spec,
                 failure,
+                estimated,
                 assignment,
                 control=control,
                 units=units,
@@ -2609,6 +2635,7 @@ def _record_unobserved_metrics(
 def _unobserved_arm_comparisons(
     spec: MetricSpec,
     failure: MissingSwitchbackResponse,
+    estimated: SwitchbackArmComparisons,
     assignment: SwitchbackAssignment,
     *,
     control: str,
@@ -2616,12 +2643,14 @@ def _unobserved_arm_comparisons(
     cycles: int,
     forecast_column: str | None,
 ) -> SwitchbackArmComparisons:
+    """Replace each pair that includes an unobserved arm; the other pairs keep their estimates."""
     sequence = assignment.sequence
     assert isinstance(sequence, FixedCountOrder)
     assert isinstance(sequence.treated_periods, dict)
     counts = sequence.treated_periods
     k = assignment.periods_per_cycle
     control_count = k - sum(counts.values())
+    observed = {row.treatment_group: row for row in estimated.comparisons}
     rows = tuple(
         _unavailable_pair(
             spec,
@@ -2634,20 +2663,14 @@ def _unobserved_arm_comparisons(
             units=units,
             cycles=cycles,
             failure_code=failure.code,
-            failure_context=failure.context(),
+            failure_context=failure.pair_context(control=control, treatment=treatment),
             forecast_column=forecast_column,
         )
+        if control in failure.arms or treatment in failure.arms
+        else observed[treatment]
         for treatment, m in sorted(counts.items())
     )
-    return SwitchbackArmComparisons(
-        metric=spec.name,
-        control_group=control,
-        periods_per_cycle=k,
-        treated_periods=counts,
-        independence_grain=sequence.independence_unit,
-        draws=cycles if sequence.independence_unit == "shared_block" else units * cycles,
-        comparisons=rows,
-    )
+    return estimated.model_copy(update={"comparisons": rows})
 
 
 def _with_horizon_counts(
@@ -2817,6 +2840,8 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
         timestamp=timestamp,
         axes=axes,
     )
+    if assignment.per_arm_fixed_count:
+        nwf = _placeholder_unobserved(nwf, [spec for spec in reading if spec.name in missing])
     context = ContrastContext(
         study_id=experiment_id,
         study=study,
@@ -2861,7 +2886,10 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
         procedures=procedures,
     )
 
-    available = [spec for spec in reading if spec.name not in missing]
+    # A per-arm frame keeps its unobserved metrics: pairs without the unobserved arm still estimate.
+    available = [
+        spec for spec in reading if spec.name not in missing or assignment.per_arm_fixed_count
+    ]
     ordinary = [spec for spec in available if spec.type != "ratio" and spec.name not in forecasts]
     joint = [spec for spec in available if spec.type == "ratio" or spec.name in forecasts]
     _validate_switchback_metric_values(

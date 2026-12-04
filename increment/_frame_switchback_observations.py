@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+from collections import Counter
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field
 from numbers import Integral
@@ -175,12 +176,16 @@ type _Reject = Callable[..., NoReturn]
 
 @dataclass(frozen=True, slots=True)
 class MissingSwitchbackResponse:
-    """One metric's unmeasured scheduled steps, before any no-event zeros are filled."""
+    """One metric's unmeasured scheduled steps, before any no-event zeros are filled.
+
+    ``arm`` names the arm of the first unmeasured step; ``arms`` is every arm with one.
+    """
 
     metric: str
     missing_count: int
     first_missing_key: _Step
     arm: str
+    arms: tuple[str, ...]
 
     @property
     def code(self) -> Literal["source.frame.switchback.response_unobserved"]:
@@ -194,6 +199,10 @@ class MissingSwitchbackResponse:
             "first_missing_key": self.first_missing_key,
             "arm": self.arm,
         }
+
+    def pair_context(self, *, control: str, treatment: str) -> dict[str, object]:
+        """The failure of one pair, naming its control arm when that arm is unobserved."""
+        return {**self.context(), "arm": control if control in self.arms else treatment}
 
     def refuse_planning(self) -> NoReturn:
         refuse(_RESPONSE_UNOBSERVED, **self.context())
@@ -371,8 +380,9 @@ def _missing_responses(
     indices: dict[_Step, int],
     retained: range,
 ) -> dict[str, MissingSwitchbackResponse]:
-    n_retained = sum(retained.start <= key[3] < retained.stop for key in indices)
-    n_absent = len(arms) * (retained.stop - retained.start) - n_retained
+    present = Counter((u, c, p) for u, c, p, s in indices if retained.start <= s < retained.stop)
+    n_absent = len(arms) * (retained.stop - retained.start) - sum(present.values())
+    absent_arms = {arm for period, arm in arms.items() if present[period] < len(retained)}
     first_absent = (
         next(
             (u, c, p, s)
@@ -390,19 +400,23 @@ def _missing_responses(
         absent_unknown = spec.missing != "zero" or spec.denominator is not None
         count = n_absent if absent_unknown else 0
         key = first_absent if absent_unknown else None
+        unobserved = set(absent_arms) if absent_unknown else set()
         unknown = _is_missing(recorded, spec.y_column)
         if spec.denominator is not None:
             unknown |= _is_missing(recorded, spec.denominator)
         nulls = recorded.filter(unknown).select(*axes.keys)
         if not nulls.is_empty():
             count += len(nulls)
+            unobserved.update(arms[u, c, p] for u, c, p, _ in nulls.iter_rows())
             u, c, p, s = min(nulls.iter_rows())
             null_key = (u, c, p, s)
             if key is None or null_key < key:
                 key = null_key
         if key is not None:
             u, c, p, _ = key
-            missing[spec.name] = MissingSwitchbackResponse(spec.name, count, key, arms[u, c, p])
+            missing[spec.name] = MissingSwitchbackResponse(
+                spec.name, count, key, arms[u, c, p], tuple(sorted(unobserved))
+            )
     return missing
 
 
