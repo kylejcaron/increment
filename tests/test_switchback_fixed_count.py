@@ -31,10 +31,11 @@ from increment.estimation.contrast_results import ContrastResult
 from increment.estimation.decision_types import ContrastDecisionProcedure, PValueEvidence
 from increment.estimation.results import contrast_p_value, contrast_rejection_side
 from increment.estimators import FixedCountOrder, SwitchbackAssignment, SwitchbackWindow
+from increment.frame import MetricSpec
 from increment.kernel.experiment import Experiment
 from increment.plan import compile_decision_plan
 from increment.semantics.design import Randomized
-from increment.semantics.models import AnalysisPlan, ExperimentMetric, MeanMetric
+from increment.semantics.models import AnalysisPlan, ExperimentMetric, MeanMetric, MethodSpec
 from increment.semantics.unit_cycle import UnitCycleTApproximation
 from increment.switchback import _single_treatment, _switchback_groups
 from increment.workflows import assignment_diagnostic
@@ -1307,6 +1308,67 @@ def test_planning_baseline_refuses_a_multi_arm_frame_with_its_coded_error():
         source.planning_baseline(source.metrics[0])
     assert caught.value.code == "source.frame.switchback.identification"
     assert caught.value.context["reason"] == "multi_arm_design_not_evaluated"
+
+
+_IDENTIFICATION = "source.frame.switchback.identification"
+_REASON = "multi_arm_design_not_evaluated"
+
+
+def _multi_arm_frame_refusal(frame=None, *, metrics=None, plan=None, references=None):
+    """Bind the repeated three-arm frame with one declaration and return the coded refusal."""
+    with pytest.raises(CodedError) as caught:
+        from_switchback_frame(
+            _repeated_three_arm_frame() if frame is None else frame,
+            unit="unit",
+            cycle="cycle",
+            period="period",
+            step="step",
+            group="group",
+            metrics=metrics or {"value": "mean"},
+            identification=Randomized(
+                control_group="A", allocation={"A": 1 / 3, "B": 1 / 3, "C": 1 / 3}
+            ),
+            assignment=_arm_assignment(6, {"B": 2, "C": 2}),
+            plan=plan,
+            contrast_references=references,
+        )
+    return caught.value
+
+
+def test_multi_arm_frame_refuses_a_ratio_metric_with_its_coded_error():
+    frame = _repeated_three_arm_frame().with_columns(num=pl.col("value"), den=pl.lit(1.0))
+    refusal = _multi_arm_frame_refusal(
+        frame,
+        metrics=[MetricSpec(name="y", type="ratio", numerator="num", denominator="den")],
+    )
+    assert (refusal.code, refusal.context["reason"]) == (_IDENTIFICATION, _REASON)
+
+
+def test_multi_arm_frame_refuses_contrast_references_with_its_coded_error():
+    refusal = _multi_arm_frame_refusal(references={"value": UnitCycleTApproximation()})
+    assert (refusal.code, refusal.context["reason"]) == (_IDENTIFICATION, _REASON)
+
+
+def test_multi_arm_frame_refuses_secondary_family_inference_with_its_coded_error():
+    refusal = _multi_arm_frame_refusal(plan=AnalysisPlan(secondaries=["value"]))
+    assert (refusal.code, refusal.context["reason"]) == (
+        "source.frame.switchback.plan",
+        "family_inference",
+    )
+
+
+def test_multi_arm_frame_refuses_plan_cuped_with_its_coded_error():
+    plan = AnalysisPlan(
+        primary=ExperimentMetric(
+            metric="value",
+            decision_method=MethodSpec(name="cuped", variance_reduction="cuped"),
+        )
+    )
+    refusal = _multi_arm_frame_refusal(plan=plan)
+    assert (refusal.code, refusal.context["reason"]) == (
+        "source.frame.switchback.plan",
+        "unsupported_plan_override",
+    )
 
 
 def test_three_arm_omitted_and_written_allocation_give_identical_experiment_json():
