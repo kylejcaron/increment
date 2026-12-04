@@ -48,6 +48,7 @@ from increment._switchback_metric_admission import (
 from increment.errors import InvalidRequestError, RefusalSpec, raiser, refusals
 from increment.kernel.contracts import _refuse
 from increment.kernel.experiment import Experiment
+from increment.semantics.assignment import FixedCountOrder
 
 _BINDING_REFUSALS = refusals(
     InvalidRequestError,
@@ -270,8 +271,6 @@ def _bind_definitions(
         per_arm = experiment.design.assignment.per_arm_fixed_count
         treatment_arms: tuple[str, ...] = ()
         if per_arm:
-            from increment.semantics.assignment import FixedCountOrder
-
             sequence = cast(FixedCountOrder, experiment.design.assignment.sequence)
             treated = cast(dict[str, int], sequence.treated_periods)
             treatment_arms = tuple(str(arm) for arm in treated)
