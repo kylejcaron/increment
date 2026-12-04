@@ -5956,8 +5956,8 @@ def test_warehouse_unadmitted_multi_arm_design_refuses_before_observation_reads(
     from tests.analysis_factory import view_readout
 
     # Three cycles is below the admission table's minimum for four units at this alpha.
-    # A calendar design with no outcome table rows has no events in its horizon, so only
-    # admission can refuse it before the horizon check.
+    # The calendar case's only outcome row lies before the calendar, so the horizon check would
+    # refuse it. Admission must refuse first, before that check and before any outcome read.
     cycles = 3
     rows = _three_arm_rows("A1", "unit_cycle", cycles)
     declaration = (
@@ -5967,13 +5967,16 @@ def test_warehouse_unadmitted_multi_arm_design_refuses_before_observation_reads(
     )
     con = ibis.duckdb.connect()
     _create_schedule_tables(con, rows)
-    # The outcome table exists but is empty, so its name resolves while no row can be read.
     if calendar:
         con.raw_sql(
             "CREATE TABLE analytics.absent_outcomes "
             "(store VARCHAR, ordered_at TIMESTAMP, purchase BIGINT)"
         )
+        con.raw_sql(
+            "INSERT INTO analytics.absent_outcomes VALUES ('a', TIMESTAMP '2000-01-01 00:00:00', 1)"
+        )
     else:
+        # The outcome table exists but is empty, so its name resolves while no row can be read.
         _create_outcome_table(con, [])
     experiment, reader = _bind(
         tmp_path,
