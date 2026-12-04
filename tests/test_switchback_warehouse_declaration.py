@@ -5801,6 +5801,37 @@ def test_three_arm_allocation_on_single_count_refuses_at_envelope(tmp_path):
     assert caught.value.code == "facade.study.switchback_study.identification_exactly_one"
 
 
+def test_plan_refusal_precedes_allocation_defect_on_a_per_arm_design(tmp_path):
+    import yaml
+
+    ibis = pytest.importorskip("ibis")
+    declaration = _switchback(
+        assignment={
+            "periods_per_cycle": 3,
+            "sequence": {
+                "scheme": "fixed_count",
+                "treated_periods": {"B": 1, "C": 1},
+                "independence_unit": "unit_cycle",
+            },
+            "window": {"washout_steps": 0, "observation_steps": 1},
+        }
+    )
+    # The schedule exposes control and each arm for one period of three; this allocation does not.
+    definitions = _definitions(
+        switchback=declaration, allocation={"control": 0.5, "B": 0.25, "C": 0.25}
+    )
+    _experiment_of(definitions)["plan"]["q"] = 0.05
+    path = tmp_path / "definitions.yaml"
+    path.write_text(yaml.safe_dump(definitions), encoding="utf-8")
+    con = ibis.duckdb.connect()
+    with pytest.raises(CodedError) as caught:
+        _load(path, con)
+    assert (caught.value.code, caught.value.context["reason"]) == (
+        "source.frame.switchback.plan",
+        "multiplicity_q",
+    )
+
+
 def test_two_arm_design_without_allocation_refuses_at_envelope(tmp_path):
     with pytest.raises(CodedError) as caught:
         _warehouse_setup(tmp_path, law="fixed_count", events=(), omit_allocation=True)
