@@ -123,6 +123,7 @@ from increment.estimation.contrast_results import (
     _validate_retained_window,
 )
 from increment.estimation.switchback_windows import series_moments, zero_denominator
+from increment.power._switchback_guards import planned_treated_count
 from increment.power.switchback_profiles import (
     SwitchbackConversionBaseline,
     SwitchbackTrajectoryBaseline,
@@ -492,7 +493,6 @@ class FrameSwitchbackSource:
         | SwitchbackWindowBaseline
     ):
         """Fit the planning model corresponding to the observed metric and schedule."""
-        from increment.power._switchback_guards import planned_treated_count
         from increment.power.switchback import SwitchbackBaseline
 
         stats = self.contrast_stats(metric)
