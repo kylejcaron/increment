@@ -5994,10 +5994,17 @@ def test_warehouse_calendar_three_arm_matches_integer_route(tmp_path):
     assert [row.treatment_group for row in warehouse_rows] == ["B", "C"]
     assert len(frame_rows) == len(warehouse_rows) == 2
     for frame_row, warehouse_row in zip(frame_rows, warehouse_rows, strict=True):
+        assert warehouse_row.treatment_group == frame_row.treatment_group
         assert warehouse_row.estimate is not None and frame_row.estimate is not None
         assert warehouse_row.estimate.value == pytest.approx(frame_row.estimate.value, rel=1e-12)
         assert warehouse_row.standard_error == pytest.approx(frame_row.standard_error, rel=1e-12)
-        assert warehouse_row.alpha == frame_row.alpha == 0.025
+        assert warehouse_row.dof == pytest.approx(frame_row.dof, rel=1e-12)
+        assert warehouse_row.alpha == frame_row.alpha
+        assert warehouse_row.alpha == 0.025
+        assert warehouse_row.probability_ct == frame_row.probability_ct
+        assert warehouse_row.periods_per_cycle == frame_row.periods_per_cycle
+        assert warehouse_row.treated_periods == frame_row.treated_periods
+        assert warehouse_row.treatment_probability == frame_row.treatment_probability == 0.5
 
 
 @pytest.mark.parametrize("calendar", [False, True])

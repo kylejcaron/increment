@@ -345,12 +345,18 @@ class SwitchbackAssignment(_AssignmentModel):
 
     def exposure_by_arm(self, control: str) -> dict[str, float]:
         """Declared exposure of every arm; the control takes the positions the treatments leave."""
-        from increment._switchback_refusals import SWITCHBACK_IDENTIFICATION
+        from increment._switchback_refusals import SWITCHBACK_ASSIGNMENT, SWITCHBACK_IDENTIFICATION
 
         sequence = self.sequence
-        assert isinstance(sequence, FixedCountOrder) and isinstance(
-            sequence.treated_periods, dict
-        ), "exposure_by_arm is reached only for per-arm fixed-count designs"
+        if not (
+            isinstance(sequence, FixedCountOrder) and isinstance(sequence.treated_periods, dict)
+        ):
+            refuse(
+                SWITCHBACK_ASSIGNMENT,
+                message="exposure_by_arm needs per-arm treated counts; a two-arm design has exposure()",
+                reason="no_per_arm_counts",
+                scheme=sequence.scheme,
+            )
         if control in sequence.treated_periods:
             refuse(
                 SWITCHBACK_IDENTIFICATION,

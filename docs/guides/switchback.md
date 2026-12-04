@@ -1494,9 +1494,11 @@ each unit, cycle and period in the schedule table instead.
 
 A timestamped calendar works with several arms on the frame route, including a
 burn-out step, and reports the same pair estimates as the integer-column frame. On the
-warehouse route the multi-arm admission runs before the check that events fall inside the declared horizon, so a design
-outside the table refuses first. A scheme other than fixed count refuses on the warehouse
-route with `facade.study.switchback_study.identification_exactly_one`. For a refused
+warehouse route the multi-arm admission runs before the check that events fall inside the
+declared horizon, so a design outside the table refuses first. With a declared allocation, a
+scheme other than fixed count refuses on the warehouse route with
+`facade.study.switchback_study.identification_exactly_one`; without one, it refuses with
+`source.frame.switchback.identification` and `invalid_allocation`. For a refused
 design, either choose an admitted design from the table above, or analyse each treatment
 arm against control as its own two-arm study.
 

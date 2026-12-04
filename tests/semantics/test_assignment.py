@@ -387,6 +387,13 @@ def test_two_arm_exposure_refuses_on_per_arm_counts():
     assert "treated_periods" in exc_info.value.context
 
 
+def test_exposure_by_arm_refuses_without_per_arm_counts():
+    with pytest.raises(InvalidRequestError) as exc_info:
+        _fixed_count(6, 2).exposure_by_arm("A")
+    assert exc_info.value.code == "source.frame.switchback.assignment"
+    assert exc_info.value.context["reason"] == "no_per_arm_counts"
+
+
 def test_per_arm_counts_without_control_position_refuse():
     with pytest.raises(InvalidRequestError) as exc_info:
         _fixed_count(4, {"B": 2, "C": 2})
