@@ -5841,7 +5841,7 @@ def _create_outcome_table(con, rows):
     con.raw_sql(f"INSERT INTO analytics.absent_outcomes VALUES {outcome_values}")
 
 
-def _three_arm_frame(rows, schedule, independence_unit, cycles, allocation):
+def _three_arm_frame(rows, schedule, independence_unit, cycles, allocation, observed=None):
     import polars as pl
 
     from increment import SwitchbackObservationSchedule, from_switchback_frame
@@ -5853,7 +5853,7 @@ def _three_arm_frame(rows, schedule, independence_unit, cycles, allocation):
     periods, treated, _pattern = _THREE_ARM_SCHEDULES[schedule]
     assignment_rows = sorted({(r["store"], r["cycle"], r["period"], r["arm"]) for r in rows})
     return from_switchback_frame(
-        pl.DataFrame(rows),
+        pl.DataFrame(rows if observed is None else observed),
         unit="store",
         cycle="cycle",
         period="period",
@@ -5951,6 +5951,7 @@ def test_warehouse_unadmitted_multi_arm_design_refuses_before_observation_reads(
         reader.close()
         con.disconnect()
     assert caught.value.code == "source.frame.switchback.identification"
+    assert caught.value.context["reason"] == "multi_arm_design_not_evaluated"
 
 
 def test_warehouse_ratio_metric_on_multi_arm_design_refuses_before_observation_reads(tmp_path):
@@ -6122,3 +6123,152 @@ def test_two_arm_warehouse_experiment_json_unchanged(tmp_path):
     )
     # The fixture ends with the newline the end-of-file hook requires; to_json() does not.
     assert experiment.to_json() == expected.removesuffix("\n")
+
+
+def test_warehouse_missing_response_in_one_arm_matches_frame_route(tmp_path):
+    ibis = pytest.importorskip("ibis")
+
+    from tests.analysis_factory import contrast_rows, view_readout
+
+    rows = _three_arm_rows("A1", "unit_cycle", _THREE_ARM_CYCLES)
+    # Store a's cycle-0 period-2 position is arm C; dropping its response leaves only C unobserved.
+    missing_key = ("a", 0, 2)
+    assert (
+        next(r["arm"] for r in rows if (r["store"], r["cycle"], r["period"]) == missing_key) == "C"
+    )
+    observed = [r for r in rows if (r["store"], r["cycle"], r["period"]) != missing_key]
+    frame_experiment, frame_reader = _three_arm_frame(
+        rows,
+        "A1",
+        "unit_cycle",
+        _THREE_ARM_CYCLES,
+        _THREE_ARM_ALLOCATION,
+        observed=observed,
+    )
+    con = ibis.duckdb.connect()
+    warehouse_experiment, warehouse_reader = _bind(
+        tmp_path,
+        con,
+        _three_arm_declaration("A1", "unit_cycle", _THREE_ARM_CYCLES),
+        metrics=[_MEAN_ORDERS],
+        primary=["orders"],
+        allocation=_THREE_ARM_ALLOCATION,
+    )
+    _create_schedule_tables(con, rows)
+    _create_outcome_table(con, observed)
+    try:
+        frame_rows = {
+            row.treatment_group: row
+            for row in contrast_rows(view_readout(frame_experiment, frame_reader))
+        }
+        warehouse_rows = {
+            row.treatment_group: row
+            for row in contrast_rows(view_readout(warehouse_experiment, warehouse_reader))
+        }
+    finally:
+        frame_reader.close()
+        warehouse_reader.close()
+        con.disconnect()
+    assert set(frame_rows) == set(warehouse_rows) == {"B", "C"}
+    # A-versus-B reads no arm-C position, so it stays estimable and equals the frame route.
+    frame_ab, warehouse_ab = frame_rows["B"], warehouse_rows["B"]
+    assert frame_ab.sampling_available and warehouse_ab.sampling_available
+    assert frame_ab.estimate is not None and warehouse_ab.estimate is not None
+    assert warehouse_ab.estimate.value == pytest.approx(frame_ab.estimate.value, rel=1e-12)
+    assert warehouse_ab.standard_error == pytest.approx(frame_ab.standard_error, rel=1e-12)
+    for readout in (frame_rows, warehouse_rows):
+        assert not readout["C"].sampling_available
+        assert readout["C"].sampling_reason_code == "source.frame.switchback.response_unobserved"
+        context = readout["C"].sampling_reason_context
+        assert context is not None
+        assert context["arm"] == "C"
+
+
+def test_warehouse_missing_response_in_control_makes_every_pair_unavailable(tmp_path):
+    ibis = pytest.importorskip("ibis")
+
+    from tests.analysis_factory import contrast_rows, view_readout
+
+    rows = _three_arm_rows("A1", "unit_cycle", _THREE_ARM_CYCLES)
+    # Store a's cycle-0 period-0 position is the control arm; its missing response unobserves it.
+    missing_key = ("a", 0, 0)
+    missing_arm = next(
+        r["arm"] for r in rows if (r["store"], r["cycle"], r["period"]) == missing_key
+    )
+    assert missing_arm == "control"
+    observed = [r for r in rows if (r["store"], r["cycle"], r["period"]) != missing_key]
+    frame_experiment, frame_reader = _three_arm_frame(
+        rows,
+        "A1",
+        "unit_cycle",
+        _THREE_ARM_CYCLES,
+        _THREE_ARM_ALLOCATION,
+        observed=observed,
+    )
+    con = ibis.duckdb.connect()
+    warehouse_experiment, warehouse_reader = _bind(
+        tmp_path,
+        con,
+        _three_arm_declaration("A1", "unit_cycle", _THREE_ARM_CYCLES),
+        metrics=[_MEAN_ORDERS],
+        primary=["orders"],
+        allocation=_THREE_ARM_ALLOCATION,
+    )
+    _create_schedule_tables(con, rows)
+    _create_outcome_table(con, observed)
+    try:
+        frame_rows = {
+            row.treatment_group: row
+            for row in contrast_rows(view_readout(frame_experiment, frame_reader))
+        }
+        warehouse_rows = {
+            row.treatment_group: row
+            for row in contrast_rows(view_readout(warehouse_experiment, warehouse_reader))
+        }
+    finally:
+        frame_reader.close()
+        warehouse_reader.close()
+        con.disconnect()
+    assert set(frame_rows) == set(warehouse_rows) == {"B", "C"}
+    # Every pair includes the unobserved control, so no pair keeps an estimate on either route.
+    for readout in (frame_rows, warehouse_rows):
+        for treatment in ("B", "C"):
+            row = readout[treatment]
+            assert not row.sampling_available
+            assert row.sampling_reason_code == "source.frame.switchback.response_unobserved"
+            context = row.sampling_reason_context
+            assert context is not None
+            assert context["arm"] == "control"
+
+
+def test_warehouse_per_arm_quota_violation_refuses_before_observation_reads(tmp_path):
+    ibis = pytest.importorskip("ibis")
+
+    from tests.analysis_factory import view_readout
+
+    rows = _three_arm_rows("A1", "unit_cycle", _THREE_ARM_CYCLES)
+    # Relabelling store a's cycle-0 period-2 position from C to B gives that unit-cycle two B periods.
+    schedule = [
+        dict(r, arm="B") if (r["store"], r["cycle"], r["period"]) == ("a", 0, 2) else r
+        for r in rows
+    ]
+    con = ibis.duckdb.connect()
+    experiment, reader = _bind(
+        tmp_path,
+        con,
+        _three_arm_declaration("A1", "unit_cycle", _THREE_ARM_CYCLES),
+        metrics=[_MEAN_ORDERS],
+        primary=["orders"],
+        allocation=_THREE_ARM_ALLOCATION,
+    )
+    _create_schedule_tables(con, schedule)
+    # The outcome table exists but is empty, so the refusal must come from the schedule alone.
+    _create_outcome_table(con, [])
+    try:
+        with pytest.raises(CodedError) as caught:
+            view_readout(experiment, reader)
+    finally:
+        reader.close()
+        con.disconnect()
+    assert caught.value.code == "source.frame.switchback.schedule"
+    assert caught.value.context["reason"] == "invalid_period_assignment"
