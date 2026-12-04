@@ -186,11 +186,12 @@ def _valid_missing_key(
 
 
 def _valid_missing_response(
-    context: Mapping[str, object], metric: str, control: str, treatment: str, *, multi_arm: bool
+    context: Mapping[str, object], metric: str, control: str, treatment: str
 ) -> bool:
     arm = context.get("arm")
-    return _valid_missing_key(context, metric, "unobserved_response", 4) and (
-        arm in (control, treatment) or (multi_arm and isinstance(arm, str))
+    return _valid_missing_key(context, metric, "unobserved_response", 4) and arm in (
+        control,
+        treatment,
     )
 
 
@@ -611,7 +612,6 @@ class ContrastResult(_FixedCountMetadata):
                     self.metric,
                     self.control_group,
                     self.treatment_group,
-                    multi_arm=self.multi_arm_comparison,
                 )
             )
         if reason == "missing_forecast":

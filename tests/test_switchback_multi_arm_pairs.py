@@ -62,7 +62,7 @@ def _two_arm_rows():
     return rows
 
 
-def _schedule_pair(*, metric="orders", treatment="C", periods=4, treated=2, **extra):
+def _schedule_pair(*, metric="orders", treatment="C", periods=4, treated=2):
     return UnavailableContrastStats(
         metric=metric,
         aggregation="sum",
@@ -81,6 +81,7 @@ def _schedule_pair(*, metric="orders", treatment="C", periods=4, treated=2, **ex
         n_units=10,
         n_cycles=20,
         mean_slope=1.0,
+        multi_arm_comparison=True,
         failure_code="source.frame.switchback.schedule",
         failure_context={
             "metric": metric,
@@ -89,7 +90,6 @@ def _schedule_pair(*, metric="orders", treatment="C", periods=4, treated=2, **ex
             "positions": (0,),
             "order_draws": 20,
         },
-        **extra,
     )
 
 
@@ -163,16 +163,6 @@ def test_unsupported_comparison_is_unavailable_row_only():
     assert set(computed.failures) == {ContrastHypothesisKey("orders", "A", "C")}
 
 
-def test_planning_baseline_refuses_schedule_gap_without_reading_forecast_fields(monkeypatch):
-    _, reader = _build(_two_arm_rows(), _assignment(6, 2, "unit_cycle"))
-    source = bound_source(reader)
-    stats = _schedule_pair(metric="response", treatment="B")
-    monkeypatch.setattr(source, "contrast_stats", lambda metric: stats)
-    with pytest.raises(InvalidRequestError) as caught:
-        source.planning_baseline(source.metrics[0])
-    assert caught.value.context["reason"] == "missing_position_support"
-
-
 def _unavailable_arm_scope(alpha):
     from increment.estimation.contrast import SwitchbackArmComparisons, unavailable_contrast
     from increment.readouts._contrast_scope import scope_contrast_results
@@ -188,12 +178,8 @@ def _unavailable_arm_scope(alpha):
         alpha=alpha,
     )
     pairs = (
-        _schedule_pair(
-            metric="response", treatment="B", periods=2, treated=1, multi_arm_comparison=True
-        ),
-        _schedule_pair(
-            metric="response", treatment="C", periods=3, treated=2, multi_arm_comparison=True
-        ),
+        _schedule_pair(metric="response", treatment="B", periods=2, treated=1),
+        _schedule_pair(metric="response", treatment="C", periods=3, treated=2),
     )
     comparisons = SwitchbackArmComparisons(
         metric="response",

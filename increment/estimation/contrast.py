@@ -549,7 +549,6 @@ class UnavailableContrastStats(_MetricDesign):
                 self.metric,
                 self.control_group,
                 self.treatment_group,
-                multi_arm=self.multi_arm_comparison,
             )
         elif self.failure_code == "source.frame.switchback.metric":
             valid = _valid_missing_forecast(self.failure_context, self.metric, self.forecast_column)

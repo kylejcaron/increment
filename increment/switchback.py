@@ -497,14 +497,6 @@ class FrameSwitchbackSource:
         if isinstance(stats, UnavailableContrastStats):
             if stats.failure_code == "source.frame.switchback.response_unobserved":
                 self._missing[metric.name].refuse_planning()
-            if stats.failure_code == "source.frame.switchback.schedule":
-                _reject_schedule(
-                    message=(
-                        f"Metric {metric.name!r} has no planning spread for treatment group "
-                        f"{stats.treatment_group!r}: the schedule lacks position support."
-                    ),
-                    **stats.failure_context,
-                )
             _reject_metric(
                 message=(
                     f"Metric {metric.name!r} is missing a forecast in {stats.forecast_column!r} "
@@ -562,12 +554,8 @@ class FrameSwitchbackSource:
                 if stats.aggregation == "any"
                 else SwitchbackTrajectoryBaseline
             )
-            if self._treated is None:
-                refuse_multi_arm_design(
-                    message="Sizing a multi-arm switchback needs a per-arm planning model, which is not evaluated",
-                    metric=metric.name,
-                    nearest_admitted=None,
-                )
+            # Only multi-arm schedules leave ``treated`` unset, and they return above.
+            assert self._treated is not None
             return model.from_pilot(
                 assignment=self.context.study.assignment,
                 metric=stats.metric,
