@@ -1340,6 +1340,7 @@ def test_frame_route_keeps_a_supported_arm_pair_when_its_sibling_is_unsupported(
     assert {group: row.sampling_available for group, row in rows.items()} == {"B": False, "C": True}
     assert rows["B"].sampling_reason_context["reason"] == "missing_position_support"
     assert rows["B"].sampling_reason_context["positions"] == (0,)
+    assert rows["B"].sampling_reason_code == "source.frame.switchback.schedule"
 
 
 # "ABBABABA" is read from both (A,B,B,AB,AB,A) and (AB,B,A,B,AB,A) under the relabelling below.
