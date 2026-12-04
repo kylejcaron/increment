@@ -26,6 +26,9 @@ from increment._frame_switchback_metrics import (
     validate_metric_columns,
 )
 from increment._frame_switchback_observations import (
+    MissingSwitchbackResponse as MissingSwitchbackResponse,
+)
+from increment._frame_switchback_observations import (
     _validate_response_columns,
     carry_draw_fields,
     reconcile_switchback_observations,
@@ -146,10 +149,7 @@ from increment.semantics.unit_cycle import (
 if TYPE_CHECKING:
     from narwhals.typing import IntoDataFrame
 
-    from increment._frame_switchback_observations import (
-        MissingSwitchbackResponse,
-        SwitchbackObservationSchedule,
-    )
+    from increment._frame_switchback_observations import SwitchbackObservationSchedule
     from increment._frame_validation import SwitchbackSchedule
     from increment._metric_specs import MetricsArg, MetricSpec
     from increment._source_types import EvidenceCapabilities
@@ -982,7 +982,7 @@ def _single_treatment(
     control: str,
     treatments: tuple[str, ...],
 ) -> str:
-    """The lone treatment arm. Several-arm analysis is not routed yet, so a per-arm mapping refuses here."""
+    """The lone treatment arm. A per-arm mapping refuses here; several arms route via _frame_treatments."""
     if assignment.per_arm_fixed_count or len(treatments) != 1:
         _reject_identification(
             message=(
@@ -2598,7 +2598,7 @@ def _record_unobserved_metrics(
         if assignment.per_arm_fixed_count:
             estimated = stats[spec.name]
             assert isinstance(estimated, SwitchbackArmComparisons)
-            stats[spec.name] = _unobserved_arm_comparisons(
+            stats[spec.name] = unobserved_arm_comparisons(
                 spec,
                 failure,
                 estimated,
@@ -2623,7 +2623,7 @@ def _record_unobserved_metrics(
         )
 
 
-def _unobserved_arm_comparisons(
+def unobserved_arm_comparisons(
     spec: MetricSpec,
     failure: MissingSwitchbackResponse,
     estimated: SwitchbackArmComparisons,

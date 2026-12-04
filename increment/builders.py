@@ -203,8 +203,7 @@ def _bind_definitions(
         )
         from increment.semantics.design import Randomized
         from increment.switchback import (
-            _single_treatment,
-            _switchback_groups,
+            _frame_groups,
             default_unit_cycle_references,
             treatment_arm_count,
             validate_switchback_metric_admission,
@@ -240,15 +239,12 @@ def _bind_definitions(
             treatment_arms=treatment_arms,
         )
         if per_arm:
-            # Several-arm analysis is not routed yet: admission runs, then the per-arm mapping
-            # refuses before any read.
-            control, treatments = _switchback_groups(
+            control, treatments = _frame_groups(
                 cast(Randomized, design), experiment.design.assignment
             )
-            randomized = cast(Randomized, design)
             _admit_multi_arm_registration(
                 SwitchbackStudyEnvelope(
-                    identification=randomized,
+                    identification=cast(Randomized, design),
                     assignment=experiment.design.assignment,
                     observation_design=SwitchbackObservationDesign(
                         units=None,
@@ -261,7 +257,6 @@ def _bind_definitions(
                 treatments=treatments,
                 plan=experiment.plan,
             )
-            _single_treatment(randomized, experiment.design.assignment, control, treatments)
         session = WarehouseSession(con, defs, source_snapshot_evidence=source_snapshot_evidence)
         verify_sql_admission_matches_execution(defs, con)
         # The run re-validates these labels against the pinned schedule before any read.
