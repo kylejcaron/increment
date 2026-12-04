@@ -492,7 +492,8 @@ class FrameSwitchbackSource:
         | SwitchbackWindowBaseline
     ):
         """Fit the planning model corresponding to the observed metric and schedule."""
-        from increment.power.switchback import SwitchbackBaseline, planned_treated_count
+        from increment.power._switchback_guards import planned_treated_count
+        from increment.power.switchback import SwitchbackBaseline
 
         stats = self.contrast_stats(metric)
         if isinstance(stats, UnavailableContrastStats):

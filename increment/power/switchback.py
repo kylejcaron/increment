@@ -40,7 +40,6 @@ from increment.power._switchback_guards import (
     _invalid,
     _require_null_reasons,
     _search_sign,
-    planned_treated_count,
 )
 from increment.power._validation import _as_count
 from increment.power.switchback_windows import (
@@ -1071,7 +1070,6 @@ def switchback_required_blocks_or_units(
 __all__ = [
     "SwitchbackBaseline",
     "SwitchbackPowerResult",
-    "planned_treated_count",
     "switchback_achieved_power",
     "switchback_minimum_detectable_effect",
     "switchback_required_blocks_or_units",
