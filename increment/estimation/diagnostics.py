@@ -598,6 +598,14 @@ def multicovariate_balance(
     )
 
 
+def null_nonfinite(context: Mapping[str, object]) -> dict[str, object]:
+    """*context* with each float past the float range (infinite) or undefined as ``None``."""
+    return {
+        key: None if isinstance(value, float) and not math.isfinite(value) else value
+        for key, value in context.items()
+    }
+
+
 def covariate_balance_boundary(count: int, rho: Fraction) -> Fraction:
     """``K_N = count_boundary(count, 1/1000, rho)``, the squared-statistic threshold of
     a sequential look's covariate balance at ``COVARIATE_BALANCE_ALPHA``."""

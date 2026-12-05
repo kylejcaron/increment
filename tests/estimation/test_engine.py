@@ -3004,11 +3004,23 @@ def test_flagged_balance_past_the_float_range_keeps_its_advisory():
         )
 
     shifted = advisory(8e307)
-    assert shifted is not None
     assert shifted.code == "estimation.cuped.covariate_imbalance"
     assert shifted.context["adjustment_shift"] is None and shifted.message
     wide = advisory(1e308)
-    assert wide is not None and wide.context["difference"] is None and wide.message
+    assert wide.context["difference"] is None and wide.message
+    infinite_mean = _imbalance_advisory(
+        {
+            "metric_name": "rev",
+            "control_group": "control",
+            "treatment_group": "treatment",
+            "covariate": "pre_revenue",
+            "mean_control": 1.0,
+            "mean_treatment": math.inf,
+            "statistic": 40.0,
+            "alpha": 0.001,
+        }
+    )
+    assert infinite_mean.context["mean_treatment"] is None and infinite_mean.message
 
     joint = _imbalance_advisory(
         {
@@ -3024,4 +3036,4 @@ def test_flagged_balance_past_the_float_range_keeps_its_advisory():
             "alpha": 0.001,
         }
     )
-    assert joint is not None and joint.context["statistic"] is None and joint.message
+    assert joint.context["statistic"] is None and joint.message

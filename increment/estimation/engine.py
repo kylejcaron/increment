@@ -112,6 +112,7 @@ from increment.estimation.diagnostics import (
     COVARIATE_IMBALANCE,
     CovariateBalance,
     covariate_balance,
+    null_nonfinite,
 )
 from increment.estimation.inference import (
     LiftGuardError,
@@ -1279,10 +1280,7 @@ def _covariate_imbalance_advisory(
 def _imbalance_advisory(context: dict[str, object]) -> ReadoutAdvisory:
     """Warn of, and return, the covariate-imbalance advisory with *context*; a number
     past the float range is reported as a null."""
-    context = {
-        key: None if isinstance(value, float) and not math.isfinite(value) else value
-        for key, value in context.items()
-    }
+    context = null_nonfinite(context)
     spec = _WARNINGS["estimation.cuped.covariate_imbalance"]
     warn(spec, skip_file_prefixes=PACKAGE_FRAMES, context=context)
     return ReadoutAdvisory(code=spec.code, context=context, message=spec.render(**context))

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from typing import Annotated, Literal, Self
+from typing import Annotated, Final, Literal, Self
 
 from pydantic import Field, model_validator
 
@@ -29,6 +29,7 @@ from increment.estimation.replication_prediction import predict_new_effect
 
 __all__ = ["Member", "Replication", "ReplicationSet", "SynthesisResult", "capture", "synthesize"]
 
+_QUALIFICATION_VERSION: Final = "replication_v1"
 _Finite = Annotated[float, Field(allow_inf_nan=False)]
 _Component = Literal["common", "exchangeable", "prediction"]
 # Frozen qualification of version one, not selected by outcomes or heterogeneity.
@@ -106,7 +107,7 @@ class SynthesisResult(_WireRecord):
     qualifications: tuple[EvidenceReason, ...]
     method: Literal["common_inverse_variance", "exchangeable_equal_weight"]
     guarantee: Literal["descriptive", "approximate"] = "descriptive"
-    qualification_version: Literal["replication_v1"] = "replication_v1"
+    qualification_version: Literal["replication_v1"] = _QUALIFICATION_VERSION
     alpha: float = Field(default=0.05, ge=0.05, le=0.05)
 
     @property
@@ -445,7 +446,7 @@ def synthesize(roster: ReplicationSet, records: Sequence[Replication]) -> Synthe
     """Combine a complete roster without dropping missing or unfavorable experiments."""
     ordered = admit(roster, records)
     qualifications = _integrity_qualifications(ordered) + _native_interval_reasons(ordered)
-    version = "replication_v1"
+    version = _QUALIFICATION_VERSION
     blocked = _aggregate_reason(ordered)
     if blocked is not None:
         mean = _Mean(interval_reason=blocked)
