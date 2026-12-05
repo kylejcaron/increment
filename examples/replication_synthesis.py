@@ -501,7 +501,10 @@ def _(combined, experiment_ids, mo, pl, synthesis_table, true_effect):
                 combined,
                 title="New checkout: 28-day revenue per account, new minus current",
             ),
-            mo.md("Each country's own result next to its simulated true effect:"),
+            mo.md(
+                "Each country's own 95% interval (not adjusted for multiple comparisons) "
+                "next to its simulated true effect:"
+            ),
             own_results,
         ]
     )

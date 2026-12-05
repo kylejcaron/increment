@@ -109,8 +109,9 @@ The commands below run from this repository.
   Combining while one country is still running shows that country listed as
   missing and the combined result withheld; once it reports, the notebook
   shows each country's own estimate, the combined effect and the range
-  expected in a new country, with a forest plot. Uses `ExperimentArchive` and
-  `synthesize`; needs the `tables` extra:
+  expected in a new country, with a forest plot. Uses
+  `ExperimentArchive.combine` and `increment.tables.synthesis_table`; needs
+  the `tables` extra:
 
   ```bash
   uv run --extra tables marimo edit examples/replication_synthesis.py

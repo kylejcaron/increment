@@ -508,5 +508,7 @@ def test_replication_synthesis_export_renders_withheld_then_full_result(tmp_path
     table = _rendered_table_title_index(
         html, "New checkout: 28-day revenue per account, new minus current"
     )
-    for row in ("United States", "Brazil", "Combined", "A new setting"):
+    for row in ("United States", "Brazil", "A new setting"):
         assert f"\\u003E{row}\\u003C" in html[table:]
+    # The "Combined" group heading and the combined row's own label.
+    assert html[table:].count("\\u003ECombined\\u003C") >= 2

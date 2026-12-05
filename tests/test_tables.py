@@ -4425,7 +4425,16 @@ def test_synthesis_table_shows_every_row_and_no_codes(replication_runs):
 @pytest.mark.integration
 @pytest.mark.parametrize(
     "case",
-    ["never_added", "removed", "removed_punctuated", "not_archived", "run_failed", "no_estimate"],
+    [
+        "never_added",
+        "removed",
+        "removed_punctuated",
+        "removed_trailing_space",
+        "removed_blank_note",
+        "not_archived",
+        "run_failed",
+        "no_estimate",
+    ],
 )
 def test_note_follows_the_reason_and_the_row_status(case):
     pytest.importorskip("coeftable")
@@ -4457,6 +4466,17 @@ def test_note_follows_the_reason_and_the_row_status(case):
                 run_not_added_reason("2026-03-01T00:00:00+00:00", "was the window wrong?"),
             ),
             "Run removed on 2026-03-01: was the window wrong?",
+        ),
+        "removed_trailing_space": (
+            record(
+                "missing",
+                run_not_added_reason("2026-03-01T00:00:00+00:00", "window misconfigured "),
+            ),
+            "Run removed on 2026-03-01: window misconfigured.",
+        ),
+        "removed_blank_note": (
+            record("missing", run_not_added_reason("2026-03-01T00:00:00+00:00", "   ")),
+            "Run removed on 2026-03-01.",
         ),
         "not_archived": (
             Replication.missing(b, scale="difference", reason="report.not_archived"),
