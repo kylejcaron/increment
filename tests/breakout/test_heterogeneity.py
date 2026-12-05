@@ -1024,9 +1024,9 @@ def _het_estimate(
 
 
 def _late_estimate(dimension_value: str, value: float, se: float) -> BreakoutEstimate:
-    """Encouragement LATE-shaped row: additive effect in `lift` itself, with no
-    log-scale moments and no abs_diff/abs_se (matching the Wald rows
-    estimate_encouragement emits)."""
+    """Encouragement LATE-shaped row: additive effect in `lift` itself, with its raw
+    Wald moments saved in log_mean/log_se and no abs_diff/abs_se (matching the
+    Wald rows estimate_encouragement emits)."""
     return BreakoutEstimate(
         metric="rev",
         group_id="treatment",
@@ -1037,7 +1037,14 @@ def _late_estimate(dimension_value: str, value: float, se: float) -> BreakoutEst
         source=None,
         estimand="late",
         value_scale="absolute",
-        lift=Estimate(value=value, lb=value - _Z95 * se, ub=value + _Z95 * se, level=0.95),
+        lift=Estimate(
+            value=value,
+            lb=value - _Z95 * se,
+            ub=value + _Z95 * se,
+            level=0.95,
+            log_mean=value,
+            log_se=se,
+        ),
     )
 
 
@@ -1126,6 +1133,31 @@ def test_absolute_point_only_segment_does_not_block_available_segments():
     assert summary[0].pooled.value == pytest.approx(0.5)
     unavailable = next(row for row in segments if row.dimension_value == "point-only")
     assert unavailable.excluded == "zero_variance"
+
+
+def test_absolute_late_segment_without_saved_moments_is_left_out_of_heterogeneity():
+    """A saved LATE row's displayed interval may be shrunken, so without its saved
+    sampling moments it is excluded rather than pooled from that interval."""
+    stripped = _absolute_breakout_estimate("legacy", 0.5, 0.05)
+    lift = stripped.lift
+    assert lift is not None
+    stripped = stripped.model_copy(
+        update={"lift": lift.model_copy(update={"log_mean": None, "log_se": None})}
+    )
+    rows = BreakoutEstimates(
+        [
+            _absolute_breakout_estimate("US", 0.4, 0.05),
+            _absolute_breakout_estimate("CA", 0.6, 0.05),
+            stripped,
+        ]
+    )
+
+    summary, segments = segment_heterogeneity(rows)
+
+    assert len(summary) == 1
+    assert summary[0].k == 2
+    excluded = next(row for row in segments if row.dimension_value == "legacy")
+    assert excluded.excluded == "zero_variance"
 
 
 @pytest.mark.parametrize("alpha", [0.05, 0.1])
