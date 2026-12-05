@@ -27936,13 +27936,13 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-<p>Cannot bind replication {experiment_id}: {reason}.</p>
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/_replication_evidence.py#L133).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
 **Error class:** `InvalidRequestError`
 
-**Context keys:** `experiment_id`, `reason`
+**Context keys:** `covariate`, `declared`, `experiment_id`, `metric`, `reason`, `run_method`
 
 **Registering modules:** `increment._replication_evidence`, `increment.historical_prior`, `increment.historical_prior_evidence`
 
@@ -28032,13 +28032,13 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-<p>Replication {experiment_id} does not match the declared comparison: {reason}.</p>
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/_replication_evidence.py#L146).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
 **Error class:** `InvalidRequestError`
 
-**Context keys:** `experiment_id`, `reason`
+**Context keys:** `covariate`, `declared`, `experiment_id`, `metric`, `reason`, `run_method`
 
 **Registering modules:** `increment._replication_evidence`, `increment.historical_prior`, `increment.historical_prior_evidence`, `increment.portfolio.archive`
 
@@ -28048,13 +28048,13 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-<p>Replication {experiment_id} is not a supported terminal comparison: {reason}.</p>
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/_replication_evidence.py#L159).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
 **Error class:** `CapabilityError`
 
-**Context keys:** `experiment_id`, `reason`
+**Context keys:** `covariate`, `declared`, `experiment_id`, `metric`, `reason`, `run_method`
 
 **Registering modules:** `increment._replication_evidence`, `increment.historical_prior`
 

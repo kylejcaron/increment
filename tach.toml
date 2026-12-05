@@ -279,6 +279,7 @@ depends_on = [
   "increment.errors",
   "increment.estimation.advisory",
   "increment.kernel.contracts",
+  "increment.semantics",
 ]
 
 [[modules]]
