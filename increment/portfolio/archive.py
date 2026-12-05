@@ -25,6 +25,7 @@ from pydantic import (
 from pydantic_core import PydanticCustomError
 
 from increment._canonical import canonical_json_loads
+from increment._pin_refusals import RUN_MISMATCH
 from increment._replication_evidence import _TARGET
 from increment.errors import (
     MODEL_FIELD_REFUSALS,
@@ -36,7 +37,7 @@ from increment.errors import (
     refuse,
 )
 from increment.kernel.ports import RunRecord
-from increment.portfolio.corpus import _RUN, EvidenceCorpus, TrialEvidence, TrialRegistration
+from increment.portfolio.corpus import EvidenceCorpus, TrialEvidence, TrialRegistration
 from increment.portfolio.joint import _REPLAY, JointCapture
 from increment.store import ResultsStore, RunHandle, SavedRun
 from increment.synthesis import Member, Replication, ReplicationSet, capture
@@ -523,7 +524,7 @@ class ExperimentArchive:
         reopened = handle.run
         if isinstance(run, SavedRun) and reopened.manifest_hash != run.manifest_hash:
             refuse(
-                _RUN,
+                RUN_MISMATCH,
                 experiment_id=experiment_id,
                 reason=(
                     f"the run stored at this key has manifest hash {reopened.manifest_hash}, "
@@ -537,7 +538,7 @@ class ExperimentArchive:
                 if paired is None
                 else "the run was saved without paired outcomes; omit paired="
             )
-            refuse(_RUN, experiment_id=experiment_id, reason=reason)
+            refuse(RUN_MISMATCH, experiment_id=experiment_id, reason=reason)
         payload = None if paired is None else paired.to_payload()
         joint = None if payload is None else JointCapture.replay(payload, run=handle)
         registration = self._registration(experiment_id, reopened.manifest_hash)
@@ -961,7 +962,7 @@ class ExperimentArchive:
         handle = store.open_run(experiment_id, row.analysis_spec_hash, row.run_id)
         if handle.run.manifest_hash != row.manifest_hash:
             refuse(
-                _RUN,
+                RUN_MISMATCH,
                 experiment_id=experiment_id,
                 reason=(
                     "the stored run no longer has the manifest hash the archive recorded; "

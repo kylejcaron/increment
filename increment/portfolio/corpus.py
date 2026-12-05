@@ -9,7 +9,8 @@ import numpy as np
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from increment._canonical import canonical_json_bytes, canonical_json_loads
-from increment.errors import CodedModel, InvalidRequestError, RefusalSpec, WireFormatError, refuse
+from increment._pin_refusals import RUN_MISMATCH
+from increment.errors import CodedModel, RefusalSpec, WireFormatError, refuse
 from increment.kernel.contracts import CellIdentity
 from increment.portfolio.joint import _SENSITIVE, JointCapture
 from increment.result_envelope import ResultCell, _restore_typed_report_row
@@ -26,11 +27,6 @@ _INVALID = RefusalSpec(
     "portfolio.corpus.invalid_evidence",
     WireFormatError,
     template="The experiment evidence cannot be used: {reason}.",
-)
-_RUN = RefusalSpec(
-    "portfolio.corpus.run_mismatch",
-    InvalidRequestError,
-    template="Experiment {experiment_id!r} does not match its archived run: {reason}.",
 )
 
 
@@ -212,16 +208,22 @@ class TrialEvidence(_Record):
             or registration.expected_manifest is None
             or run.manifest_hash != registration.expected_manifest
         ):
-            refuse(_RUN, experiment_id=eid, reason="supply the run with the expected manifest hash")
+            refuse(
+                RUN_MISMATCH,
+                experiment_id=eid,
+                reason="supply the run with the expected manifest hash",
+            )
         if not _matches_comparison(registration, run):
             refuse(
-                _RUN,
+                RUN_MISMATCH,
                 experiment_id=eid,
                 reason="registered treatment or control does not match the run",
             )
         if joint is not None:
             if not isinstance(joint, JointCapture) or joint.run.manifest_hash != run.manifest_hash:
-                refuse(_RUN, experiment_id=eid, reason="pairing must come from this exact run")
+                refuse(
+                    RUN_MISMATCH, experiment_id=eid, reason="pairing must come from this exact run"
+                )
             # Preserve the paired export restriction even though this format stores only covariance.
             joint.to_payload()
             if (
@@ -229,7 +231,9 @@ class TrialEvidence(_Record):
                 or registration.treatment not in joint.arms[1:]
             ):
                 refuse(
-                    _RUN, experiment_id=eid, reason="paired evidence does not cover the comparison"
+                    RUN_MISMATCH,
+                    experiment_id=eid,
+                    reason="paired evidence does not cover the comparison",
                 )
         return cls(
             registration=registration,

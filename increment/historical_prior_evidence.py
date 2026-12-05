@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Literal
 
+from increment._pin_refusals import INVALID_CHRONOLOGY, RUN_MISMATCH, on_or_after, utc_iso
 from increment._replication_evidence import (
     _DEPENDENT,
     _IDENTITY,
@@ -175,18 +176,35 @@ class _Admission:
 def _check_pinned_run(member: Member, receipt: PinnedRun, deadline: datetime) -> None:
     eid, run = member.experiment_id, receipt.run
     if run.experiment_id != eid or run.manifest_hash != receipt.expected_manifest:
-        refuse(_IDENTITY, experiment_id=eid, reason="terminal run does not match the archive pin")
-    available = _aware(receipt.available_at, eid)
-    if (
-        _aware(run.captured_at, eid) < _aware(member.enrollment_start, eid)
-        or not _aware(run.committed_at, eid) <= available <= deadline
-        or (
-            member.evidence_available_at is not None
-            and _aware(member.evidence_available_at, eid) != available
+        refuse(
+            RUN_MISMATCH, experiment_id=eid, reason="the saved run does not match the archive pin"
         )
+    available = _aware(receipt.available_at, eid)
+    if _aware(run.captured_at, eid) < _aware(member.enrollment_start, eid):
+        refuse(_CHRONOLOGY, experiment_id=eid, reason="run captured before enrollment began")
+    committed = _aware(run.committed_at, eid)
+    if available < committed:
+        refuse(
+            INVALID_CHRONOLOGY,
+            event="archive availability",
+            occurred_at=utc_iso(available),
+            experiment_id=eid,
+            limit=on_or_after(committed, "when the run was saved"),
+        )
+    if available > deadline:
+        refuse(
+            _CHRONOLOGY,
+            experiment_id=eid,
+            reason=f"available at {utc_iso(available)}, after the phase deadline {utc_iso(deadline)}",
+        )
+    if (
+        member.evidence_available_at is not None
+        and _aware(member.evidence_available_at, eid) != available
     ):
         refuse(
-            _CHRONOLOGY, experiment_id=eid, reason="terminal evidence not available by its deadline"
+            _CHRONOLOGY,
+            experiment_id=eid,
+            reason="evidence_available_at differs from the archive pin",
         )
 
 

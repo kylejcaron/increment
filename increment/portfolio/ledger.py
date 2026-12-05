@@ -18,6 +18,13 @@ from pydantic import (
 )
 from pydantic_core import PydanticCustomError
 
+from increment._pin_refusals import (
+    INVALID_CHRONOLOGY,
+    NEEDS_TIME_ZONE,
+    on_or_after,
+    on_or_before,
+    utc_iso,
+)
 from increment.errors import InvalidRequestError, raiser, refusals
 
 _REFUSALS = refusals(
@@ -34,10 +41,7 @@ _REFUSALS = refusals(
             "The terminal declaration for {experiment_id!r} uses rule {actual_rule!r},"
             " not its registered rule {registered_rule!r}."
         ),
-        "portfolio.event.invalid_chronology": (
-            "The {event} time {occurred_at} for {experiment_id!r} must include a time zone"
-            " and respect registration and availability times."
-        ),
+        INVALID_CHRONOLOGY.code: INVALID_CHRONOLOGY,
         "portfolio.decision.evidence_unavailable_at_decision": (
             "Evidence {digest!r} for {experiment_id!r} was not available at the decision time."
             " Use the reference the decision actually relied on."
@@ -205,14 +209,18 @@ def _visible[T: _TimedEvent](
     for event in events:
         if event.available_at > cutoff:
             continue
-        if not entry.registered_at <= event.occurred_at <= event.available_at:
-            _raise(
-                "portfolio.event.invalid_chronology",
-                event=kind,
-                occurred_at=event.occurred_at.isoformat(),
-                experiment_id=entry.experiment_id,
-            )
-        yield event
+        if entry.registered_at <= event.occurred_at <= event.available_at:
+            yield event
+            continue
+        _raise(
+            INVALID_CHRONOLOGY.code,
+            event=kind,
+            occurred_at=utc_iso(event.occurred_at),
+            experiment_id=entry.experiment_id,
+            limit=on_or_after(entry.registered_at, "when the experiment was registered")
+            if event.occurred_at < entry.registered_at
+            else on_or_before(event.available_at, "when it became available"),
+        )
 
 
 def _terminal(entry: PortfolioExperiment, cutoff: datetime) -> TerminalDecision | None:
@@ -226,10 +234,13 @@ def _terminal(entry: PortfolioExperiment, cutoff: datetime) -> TerminalDecision 
         return None
     if decision.occurred_at < entry.registration_available_at:
         _raise(
-            "portfolio.event.invalid_chronology",
+            INVALID_CHRONOLOGY.code,
             event="decision",
-            occurred_at=decision.occurred_at.isoformat(),
+            occurred_at=utc_iso(decision.occurred_at),
             experiment_id=entry.experiment_id,
+            limit=on_or_after(
+                entry.registration_available_at, "when the registration became available"
+            ),
         )
     actual_rule = (decision.rule_id, decision.rule_version)
     if actual_rule != registered_rule:
@@ -335,10 +346,11 @@ def summarize_decisions(
     """
     if as_of.tzinfo is None or as_of.utcoffset() is None:
         _raise(
-            "portfolio.event.invalid_chronology",
+            INVALID_CHRONOLOGY.code,
             event="cutoff",
             occurred_at=as_of.isoformat(),
             experiment_id="the report",
+            limit=NEEDS_TIME_ZONE,
         )
     cutoff = _in_utc(as_of)
     by_id: dict[str, DecisionRow] = {}
@@ -347,10 +359,13 @@ def summarize_decisions(
             continue
         if entry.registered_at > entry.registration_available_at:
             _raise(
-                "portfolio.event.invalid_chronology",
+                INVALID_CHRONOLOGY.code,
                 event="registration",
-                occurred_at=entry.registered_at.isoformat(),
+                occurred_at=utc_iso(entry.registered_at),
                 experiment_id=entry.experiment_id,
+                limit=on_or_before(
+                    entry.registration_available_at, "when the registration became available"
+                ),
             )
         if entry.experiment_id in by_id:
             _raise("portfolio.roster.duplicate_experiment", experiment_id=entry.experiment_id)

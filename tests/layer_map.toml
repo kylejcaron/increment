@@ -6,6 +6,7 @@ core = [
   "increment._warehouse_namespace",
   "increment._compile_gaps",
   "increment._posterior_projection",
+  "increment._pin_refusals",
   "increment.historical_prior",
   "increment.historical_prior_evidence",
   "increment.semantics*",
