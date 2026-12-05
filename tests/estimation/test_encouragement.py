@@ -6,6 +6,7 @@ from typing import cast
 
 import numpy as np
 import pytest
+from scipy.stats import norm
 
 from increment import from_frame
 from increment.errors import (
@@ -588,6 +589,52 @@ def test_prior_keeps_compliance_and_late_sampling_rows_and_stores_posteriors():
     assert all(row.posterior_estimate is not None for row in supported)
 
 
+def _witness_rows(scale: float):
+    """160 units per arm, treatment uptake 1/2, Y = 50 + 8 * D + a balanced
+    +/-1 term, all multiplied by ``scale``: the raw LATE is exactly ``8 * scale``."""
+    i = np.arange(160)
+    noise = np.where(i % 2 == 0, 1.0, -1.0)
+    rows = []
+    for gid, encouraged in (("control", False), ("treat", True)):
+        d = (i < 80).astype(float) if encouraged else np.zeros(160)
+        y = (50.0 + 8.0 * d + noise) * scale
+        rows.append(
+            centered_row_from_raw_sums(
+                {
+                    "experiment_id": "s",
+                    "metric": "rev",
+                    "group_id": gid,
+                    "n": 160,
+                    "sum_y": float(y.sum()),
+                    "sum_y2": float((y**2).sum()),
+                    "sum_d": float(d.sum()),
+                    "sum_yd": float((y * d).sum()),
+                    "sum_y2d": float((y**2 * d).sum()),
+                }
+            )
+        )
+    return rows
+
+
+def test_late_interval_is_centred_on_the_raw_wald_estimate_at_large_scale():
+    """At a 1e9 outcome scale the prior-free LATE row reports the raw Wald point
+    with a Normal interval centred on it. The shrunken point this replaces left
+    the interval covering zero, at a p-value of about 1e-278."""
+    scale = 1e9
+    results = estimate_encouragement([METRIC], _witness_rows(scale), _design()).results
+    (late,) = [r for r in results if r.estimand == "late" and r.value_scale == "absolute"]
+    lift = late.require_lift()
+    point = 8.0 * scale
+    se = scale * math.sqrt(2.0 / 159.0) / 0.5
+    z = norm.isf(0.025)
+    assert lift.value == pytest.approx(point, rel=1e-9)
+    assert lift.log_mean == pytest.approx(point, rel=1e-9)
+    assert lift.log_se == pytest.approx(se, rel=1e-4)
+    assert lift.lb == pytest.approx(point - z * se, rel=1e-4)
+    assert lift.ub == pytest.approx(point + z * se, rel=1e-4)
+    assert 2.0 * norm.sf(point / se) < 1e-200
+
+
 def test_relative_compliance_fallback_keeps_prior_free_sampling_fields():
     rows = []
     for gid, sum_d in (("control", 1.0), ("treat", 3.0)):
@@ -1124,7 +1171,7 @@ def test_ratio_late_refusal_has_stable_code_and_context():
 def test_zero_variance_late_returns_typed_point_estimate_not_a_crash():
     """An exactly-zero additive LATE with a well-estimated first
     stage has se=0 from ``_late_additive``'s delta-method formula.
-    ``normal_posterior``'s ``Normal`` requires sigma > 0, so this must
+    a zero-width Wald interval has no sampling interval, so this must
     degenerate to a point-only estimate instead of raising."""
     rows = [
         centered_row_from_raw_sums(

@@ -1966,13 +1966,29 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Registering modules:** `increment.breakout.heterogeneity`
 
+<span id="breakout.segment_contrast_raw_evidence_unavailable"></span>
+
+### `breakout.segment_contrast_raw_evidence_unavailable`
+
+**Cause and message:**
+
+<p>segment_contrast needs the sampling estimate and standard error saved with each LATE or absolute uptake segment, and this saved segment does not have them; re-run the breakout view (run(experiment, reader) with View.breakout(...)) to save them, or exclude this segment</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** —
+
+**Registering modules:** `increment.breakout.heterogeneity`
+
 <span id="breakout.segment_contrast_reference_fixed_horizon"></span>
 
 ### `breakout.segment_contrast_reference_fixed_horizon`
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/breakout/heterogeneity.py#L115).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/breakout/heterogeneity.py#L116).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 

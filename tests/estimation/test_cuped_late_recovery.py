@@ -106,8 +106,7 @@ def _late_row(rows, *, cuped):
         ).results
         if r.estimand == "late" and r.value_scale == "absolute"
     ]
-    # Default near-flat prior makes the conjugate posterior the raw
-    # delta-method interval to ~1e-15 relative, so half-width recovers the SE.
+    # The LATE row carries the raw Wald interval, so half-width recovers the SE.
     lift = row.require_lift()
     assert lift.lb is not None and lift.ub is not None
     return row, (lift.ub - lift.lb) / (2 * _Z)

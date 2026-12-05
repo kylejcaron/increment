@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import math
 import warnings
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
+from pathlib import Path
 from typing import Any, Literal
 
 import numpy as np
@@ -36,6 +38,7 @@ from increment.estimation.cuped import cuped_adjust
 from increment.estimation.engine import Method
 from increment.estimation.inference import Normal, normal_posterior
 from increment.estimation.results import Estimate
+from increment.results import ReadoutResults
 from increment.semantics.models import ConversionMetric, MeanMetric
 from tests.mc import replicate
 from tests.oracles.test_meta_oracle import assert_segment_intervals_match, segment_posterior
@@ -115,7 +118,14 @@ def _absolute_breakout_estimate(
         dimension_value=dimension_value,
         estimand=estimand,
         value_scale="absolute",
-        lift=Estimate(value=value, lb=value - z * se, ub=value + z * se, level=level),
+        lift=Estimate(
+            value=value,
+            lb=value - z * se,
+            ub=value + z * se,
+            level=level,
+            log_mean=value,
+            log_se=se,
+        ),
     )
 
 
@@ -478,16 +488,25 @@ def _open_breakout_estimate(
     alpha: float,
     *,
     value_scale: Literal["relative", "absolute"],
+    estimand: str = "itt",
 ) -> BreakoutEstimate:
-    """Build the fixed open interval emitted by the prior-free constructor."""
-    posterior = normal_posterior(raw_center, raw_se)
+    """Build the fixed open interval the prior-free constructor emits.
+
+    A LATE row stores its raw Wald moments as its displayed center and endpoint.
+    An ITT row is updated through the ordinary near-flat posterior instead.
+    """
+    if estimand == "late":
+        center, sigma = raw_center, raw_se
+    else:
+        posterior = normal_posterior(raw_center, raw_se)
+        center, sigma = posterior.mu, posterior.sigma
     z = norm.isf(alpha)
     if value_scale == "relative":
-        value = math.expm1(posterior.mu)
-        calibrated = math.expm1(posterior.mu - z * posterior.sigma)
+        value = math.expm1(center)
+        calibrated = math.expm1(center - z * sigma)
     else:
-        value = posterior.mu
-        calibrated = posterior.mu - z * posterior.sigma
+        value = center
+        calibrated = center - z * sigma
     return BreakoutEstimate(
         metric="rev",
         group_id="treatment",
@@ -496,7 +515,7 @@ def _open_breakout_estimate(
         alternative="greater",
         dimension="country",
         dimension_value=dimension_value,
-        estimand="late" if value_scale == "absolute" else "itt",
+        estimand=estimand,
         value_scale=value_scale,
         lift=Estimate(
             value=value,
@@ -512,13 +531,14 @@ def _open_breakout_estimate(
 
 
 @pytest.mark.parametrize("alpha", [0.5, math.nextafter(0.5, 0.0), math.nextafter(0.5, 1.0)])
-@pytest.mark.parametrize("value_scale", ["relative", "absolute"])
+@pytest.mark.parametrize("value_scale", ["absolute", "relative"])
 def test_segment_contrast_uses_persisted_moments_near_half_tail(
     alpha: float, value_scale: Literal["relative", "absolute"]
 ):
-    """A zero or tiny endpoint critical value cannot erase the stored variance."""
-    row_a = _open_breakout_estimate("A", 0.2, 0.05, alpha, value_scale=value_scale)
-    row_b = _open_breakout_estimate("B", 0.1, 0.04, alpha, value_scale=value_scale)
+    """A zero or tiny endpoint critical value cannot erase the stored variance.
+    ITT rows contrast their posterior."""
+    row_a = _open_breakout_estimate("A", 0.2, 0.05, alpha, value_scale=value_scale, estimand="itt")
+    row_b = _open_breakout_estimate("B", 0.1, 0.04, alpha, value_scale=value_scale, estimand="itt")
 
     result = segment_contrast(BreakoutEstimates([row_a, row_b]), "A", "B")
 
@@ -534,6 +554,181 @@ def test_segment_contrast_uses_persisted_moments_near_half_tail(
         assert result.value == pytest.approx(diff)
         assert result.lb == pytest.approx(diff - _Z95 * se)
         assert result.ub == pytest.approx(diff + _Z95 * se)
+
+
+_N09_FIXTURE = (
+    Path(__file__).resolve().parents[1] / "fixtures" / "breakout_open_late_n09_prechange.json"
+)
+
+
+def test_saved_open_late_contrast_uses_raw_wald_moments_not_the_shrunken_display():
+    """A saved open LATE pair keeps its shrunken display and raw Wald moments.
+    The contrast must use the raw moments, match fresh rows built from them,
+    and leave the legacy display as saved."""
+    text = _N09_FIXTURE.read_text()
+    display = {row["dimension_value"]: row["lift"]["value"] for row in json.loads(text)["rows"]}
+    restored = ReadoutResults.model_validate_json(text)
+    row_a = next(r for r in restored if r.dimension_value == "A")
+    row_b = next(r for r in restored if r.dimension_value == "B")
+    lift_a, lift_b = row_a.lift, row_b.lift
+    assert lift_a.value == pytest.approx(display["A"], rel=1e-12)
+    assert lift_b.value == pytest.approx(display["B"], rel=1e-12)
+    assert lift_a.log_mean == pytest.approx(8e9, rel=1e-9)
+    assert lift_b.log_mean == pytest.approx(4e9, rel=1e-9)
+    assert lift_a.log_se == pytest.approx(1e9 * math.sqrt(2.0 / 159.0) / 0.5, rel=1e-4)
+
+    result = segment_contrast(restored, "A", "B")
+    se = math.sqrt(lift_a.log_se**2 + lift_b.log_se**2)
+    assert result.value == pytest.approx(4e9, rel=1e-9)
+    assert result.lb == pytest.approx(4e9 - _Z95 * se, rel=1e-9)
+    assert result.ub == pytest.approx(4e9 + _Z95 * se, rel=1e-9)
+
+    fresh = segment_contrast(
+        BreakoutEstimates(
+            [
+                _open_breakout_estimate(
+                    "A", 8e9, lift_a.log_se, 0.05, value_scale="absolute", estimand="late"
+                ),
+                _open_breakout_estimate(
+                    "B", 4e9, lift_b.log_se, 0.05, value_scale="absolute", estimand="late"
+                ),
+            ]
+        ),
+        "A",
+        "B",
+    )
+    assert fresh.value == pytest.approx(result.value, rel=1e-12)
+    assert fresh.lb == pytest.approx(result.lb, rel=1e-9)
+    assert fresh.ub == pytest.approx(result.ub, rel=1e-9)
+
+
+def test_relative_open_late_contrast_is_expm1_of_the_raw_wald_difference():
+    """Relative open LATE rows contrast their raw Wald moments on the log scale:
+    the value and endpoints are expm1 of the log-scale difference and its interval."""
+    row_a = _open_breakout_estimate("A", 0.2, 0.05, 0.05, value_scale="relative", estimand="late")
+    row_b = _open_breakout_estimate("B", 0.1, 0.04, 0.05, value_scale="relative", estimand="late")
+
+    result = segment_contrast(BreakoutEstimates([row_a, row_b]), "A", "B")
+
+    diff = 0.2 - 0.1
+    se = math.sqrt(0.05**2 + 0.04**2)
+    assert result.value == pytest.approx(math.expm1(diff), rel=1e-12)
+    assert result.lb == pytest.approx(math.expm1(diff - _Z95 * se), rel=1e-9)
+    assert result.ub == pytest.approx(math.expm1(diff + _Z95 * se), rel=1e-9)
+
+
+def _legacy_closed_late_estimate(
+    dimension_value: str,
+    raw_center: float,
+    raw_se: float,
+    value_scale: Literal["relative", "absolute"],
+    estimand: str = "late",
+) -> BreakoutEstimate:
+    """A saved closed LATE or absolute compliance row: the display is the shrunken
+    posterior interval, while log_mean/log_se hold the raw Wald moments."""
+    display_center, display_sigma = raw_center * 0.1, raw_se * 0.1
+    lo = display_center - _Z95 * display_sigma
+    hi = display_center + _Z95 * display_sigma
+    if value_scale == "relative":
+        value, lb, ub = math.expm1(display_center), math.expm1(lo), math.expm1(hi)
+    else:
+        value, lb, ub = display_center, lo, hi
+    lift = Estimate(
+        value=value,
+        lb=lb,
+        ub=ub,
+        level=0.95,
+        alpha=0.05,
+        log_mean=raw_center,
+        log_se=raw_se,
+    )
+    return BreakoutEstimate(
+        metric="rev",
+        group_id="treatment",
+        method="unadjusted",
+        method_role="decision",
+        alternative="greater",
+        dimension="country",
+        dimension_value=dimension_value,
+        estimand=estimand,
+        value_scale=value_scale,
+        lift=lift,
+    )
+
+
+@pytest.mark.parametrize(
+    ("value_scale", "estimand", "unit"),
+    [("absolute", "late", 1e8), ("absolute", "compliance", 1e8), ("relative", "late", 0.1)],
+)
+def test_segment_contrast_uses_raw_moments_for_saved_closed_late_rows(
+    value_scale: Literal["relative", "absolute"], estimand: str, unit: float
+):
+    """A saved closed LATE or compliance pair contrasts its raw Wald moments, not
+    the shrunken posterior interval it displays."""
+    row_a = _legacy_closed_late_estimate("A", 2 * unit, 0.5 * unit, value_scale, estimand=estimand)
+    row_b = _legacy_closed_late_estimate("B", unit, 0.4 * unit, value_scale, estimand=estimand)
+    result = segment_contrast(BreakoutEstimates([row_a, row_b]), "A", "B")
+    se = math.sqrt((0.5 * unit) ** 2 + (0.4 * unit) ** 2)
+    link = math.expm1 if value_scale == "relative" else (lambda x: x)
+    assert result.value == pytest.approx(link(unit), rel=1e-9)
+    assert result.lb == pytest.approx(link(unit - _Z95 * se), rel=1e-9)
+    assert result.ub == pytest.approx(link(unit + _Z95 * se), rel=1e-9)
+
+
+@pytest.mark.parametrize(
+    ("value_scale", "estimand", "unit"),
+    [("absolute", "late", 1e8), ("absolute", "compliance", 1e8), ("relative", "late", 0.1)],
+)
+def test_segment_contrast_refuses_closed_raw_row_without_raw_moments(
+    value_scale: Literal["relative", "absolute"], estimand: str, unit: float
+):
+    """A saved closed LATE or compliance row with no raw Wald moments cannot be
+    contrasted from its shrunken display, so it is refused as an open row is."""
+    row_a = _legacy_closed_late_estimate("A", 2 * unit, 0.5 * unit, value_scale, estimand=estimand)
+    lift_a = row_a.lift
+    assert lift_a is not None
+    row_a = row_a.model_copy(
+        update={"lift": lift_a.model_copy(update={"log_mean": None, "log_se": None})}
+    )
+    row_b = _legacy_closed_late_estimate("B", unit, 0.4 * unit, value_scale, estimand=estimand)
+    with pytest.raises(InvalidRequestError) as exc_info:
+        segment_contrast(BreakoutEstimates([row_a, row_b]), "A", "B")
+    assert exc_info.value.code == "breakout.segment_contrast_raw_evidence_unavailable"
+
+
+@pytest.mark.parametrize(
+    ("value_scale", "estimand", "center_a", "se_a", "center_b", "se_b"),
+    [
+        ("absolute", "late", 8e9, 2.0e8, 4e9, 1.0e8),
+        ("absolute", "compliance", 8e9, 2.0e8, 4e9, 1.0e8),
+        ("relative", "late", 0.2, 0.05, 0.1, 0.04),
+    ],
+)
+def test_segment_contrast_refuses_affected_open_row_without_raw_moments(
+    value_scale: Literal["relative", "absolute"],
+    estimand: str,
+    center_a: float,
+    se_a: float,
+    center_b: float,
+    se_b: float,
+):
+    """An open LATE or compliance row with no persisted raw moments has no
+    identifiable sampling variance; its calibrated endpoint must not be inverted
+    into one."""
+    row_a = _open_breakout_estimate(
+        "A", center_a, se_a, 0.05, value_scale=value_scale, estimand=estimand
+    )
+    lift_a = row_a.lift
+    assert lift_a is not None
+    row_a = row_a.model_copy(
+        update={"lift": lift_a.model_copy(update={"log_mean": None, "log_se": None})}
+    )
+    row_b = _open_breakout_estimate(
+        "B", center_b, se_b, 0.05, value_scale=value_scale, estimand=estimand
+    )
+    with pytest.raises(InvalidRequestError) as exc_info:
+        segment_contrast(BreakoutEstimates([row_a, row_b]), "A", "B")
+    assert exc_info.value.code == "breakout.segment_contrast_raw_evidence_unavailable"
 
 
 @pytest.mark.parametrize("alpha", [0.5, math.nextafter(0.5, 0.0), math.nextafter(0.5, 1.0)])
@@ -571,7 +766,7 @@ def _malformed_open_estimate(
         alternative="greater",
         dimension="country",
         dimension_value=dimension_value,
-        estimand="late" if value_scale == "absolute" else "itt",
+        estimand="itt",
         value_scale=value_scale,
         lift=Estimate(value=0.1, lb=calibrated, ub=None, open_side="upper", level=0.95, alpha=0.05),
     )
@@ -829,9 +1024,9 @@ def _het_estimate(
 
 
 def _late_estimate(dimension_value: str, value: float, se: float) -> BreakoutEstimate:
-    """Encouragement LATE-shaped row: additive effect in `lift` itself, with no
-    log-scale moments and no abs_diff/abs_se (matching the Wald rows
-    estimate_encouragement emits)."""
+    """Encouragement LATE-shaped row: additive effect in `lift` itself, with its raw
+    Wald moments saved in log_mean/log_se and no abs_diff/abs_se (matching the
+    Wald rows estimate_encouragement emits)."""
     return BreakoutEstimate(
         metric="rev",
         group_id="treatment",
@@ -842,7 +1037,14 @@ def _late_estimate(dimension_value: str, value: float, se: float) -> BreakoutEst
         source=None,
         estimand="late",
         value_scale="absolute",
-        lift=Estimate(value=value, lb=value - _Z95 * se, ub=value + _Z95 * se, level=0.95),
+        lift=Estimate(
+            value=value,
+            lb=value - _Z95 * se,
+            ub=value + _Z95 * se,
+            level=0.95,
+            log_mean=value,
+            log_se=se,
+        ),
     )
 
 
@@ -931,6 +1133,31 @@ def test_absolute_point_only_segment_does_not_block_available_segments():
     assert summary[0].pooled.value == pytest.approx(0.5)
     unavailable = next(row for row in segments if row.dimension_value == "point-only")
     assert unavailable.excluded == "zero_variance"
+
+
+def test_absolute_late_segment_without_saved_moments_is_left_out_of_heterogeneity():
+    """A saved LATE row's displayed interval may be shrunken, so without its saved
+    sampling moments it is excluded rather than pooled from that interval."""
+    stripped = _absolute_breakout_estimate("legacy", 0.5, 0.05)
+    lift = stripped.lift
+    assert lift is not None
+    stripped = stripped.model_copy(
+        update={"lift": lift.model_copy(update={"log_mean": None, "log_se": None})}
+    )
+    rows = BreakoutEstimates(
+        [
+            _absolute_breakout_estimate("US", 0.4, 0.05),
+            _absolute_breakout_estimate("CA", 0.6, 0.05),
+            stripped,
+        ]
+    )
+
+    summary, segments = segment_heterogeneity(rows)
+
+    assert len(summary) == 1
+    assert summary[0].k == 2
+    excluded = next(row for row in segments if row.dimension_value == "legacy")
+    assert excluded.excluded == "zero_variance"
 
 
 @pytest.mark.parametrize("alpha", [0.05, 0.1])
@@ -1070,7 +1297,7 @@ def _assert_shrunken_rows_match_quadrature(
 class TestMixedEstimandGrouping:
     def test_late_rows_do_not_blank_itt_family_absolute_variance_decomposition(self):
         """ITT and LATE rows share metric/method/group_id but are different
-        estimands: LATE rows (no abs_diff, no log_mean) must not count as
+        estimands: LATE rows (saved Wald moments in log_mean/log_se, no abs_diff) must not count as
         outcome exclusions inside the ITT family. 5 segments (not the
         minimal 2) so ``i2`` clears cochran_q's k>=5 reporting floor."""
         estimates = BreakoutEstimates(
@@ -2301,6 +2528,9 @@ class TestSegmentContrastRefusesEveryMisrepresentedRow:
                 ub=value + z * se,
                 level=math.fsum((1.0, -alpha)),
                 alpha=alpha,
+                # Only a normal row carries the Wald moments its interval was cut from.
+                log_mean=value if dof is None else None,
+                log_se=se if dof is None else None,
             ),
         )
 
