@@ -291,8 +291,9 @@ paired payload with `JointCapture.replay`, then add the run.
 Give each run the dates your catalog recorded. Per experiment, oldest run first,
 add each run with `pinned_at=` set to when the catalog pinned it, and remove every
 run but the last with `remove_run` at the catalog's removal date and note. A pin you
-leave undated is dated today, which says the result was not known before
-today, so a report at any earlier cutoff would leave it out. A pin falls on
+leave undated is dated today, or at the run's save time if that is a few minutes
+later; it says the result was not known before then, so a report at any earlier
+cutoff would leave it out. A pin falls on
 or after the run's `committed_at`, the experiment's `registered_at` and the
 previous run's removal; a removal falls on or after its pin; no date is in the
 future. A date out of order refuses `portfolio.event.invalid_chronology`, whose

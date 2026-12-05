@@ -8,7 +8,7 @@ import os
 import secrets
 import stat
 from collections.abc import Mapping, Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Literal, NoReturn, Self, cast
 
@@ -100,6 +100,7 @@ _SEEN_EXCLUSION = RefusalSpec(
     ),
 )
 _REPLACE_WITH_RUN = "it has a recorded run; remove the run with remove_run first"
+_CLOCK_SKEW = timedelta(minutes=5)  # tolerated lead of a run's save time over this clock
 _EXCLUDED = "excluded experiment"
 _SAME_ARMS = "same treatment and control"
 _OWNER_ONLY = 0o600
@@ -532,7 +533,8 @@ class ExperimentArchive:
 
         ``pinned_at`` declares when the run's result became available to decisions, as
         an existing catalog recorded it; leave it unset to pin the run now, or at its
-        ``committed_at`` if the saving machine's clock ran ahead. A run from a
+        ``committed_at`` if the saving machine's clock ran slightly ahead (a run saved
+        more than a few minutes ahead of the current time is refused). A run from a
         catalog takes the catalog's pin, never the run's ``committed_at``, which is only
         when the run was saved. The pin must have a time zone and fall on or after the
         run's ``committed_at``, the experiment's ``registered_at`` and its latest run
@@ -576,6 +578,18 @@ class ExperimentArchive:
                 ),
             )
         if pinned_at is None:
+            now = _now()
+            if reopened.committed_at - now > _CLOCK_SKEW:
+                refuse(
+                    MODEL_FIELD_REFUSALS["model.field.range"],
+                    model="ExperimentArchive.add_run",
+                    field="pinned_at",
+                    value=reopened.committed_at,
+                    constraint=(
+                        f"on or before {utc_iso(now + _CLOCK_SKEW)}, the current time "
+                        "plus the clock difference allowed; the run was saved later than that"
+                    ),
+                )
             pin = max(pin, reopened.committed_at)
         elif pin < reopened.committed_at:
             saved = on_or_after(reopened.committed_at, "when the run was saved")

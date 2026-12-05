@@ -993,6 +993,27 @@ def test_default_pin_follows_a_run_saved_on_a_clock_that_runs_ahead(saved, monke
 
 
 @pytest.mark.integration
+def test_default_pin_refuses_a_run_saved_a_day_ahead_of_the_archiving_clock(saved, monkeypatch):
+    path = saved.root / "archive.json"
+    east = saved.runs["east"]
+    archive = _archive(saved)
+    archive.save()
+    written = path.read_bytes()
+    monkeypatch.setattr(archive_module, "_now", lambda: east.committed_at - DAY)
+    with pytest.raises(InvalidRequestError) as excinfo:
+        archive.add_run(saved.store, east, paired=saved.paired["east"])
+    context = excinfo.value.context
+    assert (_code(excinfo), context["model"], context["field"]) == (
+        "model.field.range",
+        "ExperimentArchive.add_run",
+        "pinned_at",
+    )
+    assert not _summary_path(saved, east).exists()
+    archive.save()
+    assert path.read_bytes() == written
+
+
+@pytest.mark.integration
 def test_dates_in_the_future_refuse(saved):
     path = saved.root / "archive.json"
     archive = _archive(saved)
