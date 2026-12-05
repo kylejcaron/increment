@@ -54,7 +54,7 @@ from increment.dashboard._format import (
     levels_by_metric,
     missing_html,
     monitoring_sentence,
-    null_text,
+    null_html,
     outcome_label,
     percent_text,
     population_label,
@@ -1065,7 +1065,7 @@ def report_explanation(
     decisions = (
         _table(
             ["Result", "Individual test and group selection", "Test boundary"],
-            [[esc(name(row)), esc(outcome_label(row)), esc(null_text(row))] for row in rows],
+            [[esc(name(row)), esc(outcome_label(row)), null_html(row)] for row in rows],
         )
         if rows
         else ""

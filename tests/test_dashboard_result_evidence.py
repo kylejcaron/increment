@@ -1098,12 +1098,48 @@ def test_report_only_absolute_row_states_no_tested_boundary():
     assert "Tested boundary" not in _reading_evidence(row)
 
 
-def test_report_only_row_has_no_test_boundary_text():
-    """A projected row that ran no test must not read as a boundary of +0 absolute."""
-    from increment.dashboard._format import null_text
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("alternative", "null_lift"),
+    [("greater", None), ("greater", float("nan")), (None, None)],
+    ids=["missing-lift", "nan-lift", "no-test"],
+)
+def test_unavailable_tested_boundary_renders_the_marker_not_escaped_markup(
+    storefront, alternative, null_lift
+):
+    """An unavailable boundary is one missing marker, never escaped markup or a +0 boundary."""
+    rows = tuple(
+        {
+            **row,
+            "alternative": alternative,
+            "decision_scale": "relative",
+            "null_lift": null_lift,
+            "null_abs": None,
+        }
+        if row["metric"] == GUARDRAIL
+        else row
+        for row in storefront.readout_rows
+    )
+    snapshot = dataclasses.replace(storefront, readout_rows=rows)
+    rendered = render_metric_details(snapshot, metric=GUARDRAIL).text
+    boundaries = re.findall(r"<dt>Test boundary</dt><dd>(.*?)</dd>", rendered, re.S)
+    assert boundaries and all("inc-dashboard-missing" in value for value in boundaries)
+    assert "&lt;span" not in rendered
+    assert "+0 absolute" not in rendered
+    assert "None test" not in rendered
 
-    row = {"metric": "revenue", "value_scale": "absolute", "decision_scale": "absolute"}
-    assert "+0 absolute" not in null_text(row)
+
+def test_guardrail_text_states_the_scale_of_the_boundary_it_tests():
+    """A non-finite absolute margin falls back to the relative boundary; the sentence must say so."""
+    from increment.dashboard._format import guardrail_text
+
+    row = {
+        "role": "guardrail",
+        "alternative": "greater",
+        "null_lift": -0.10,
+        "null_abs": float("inf"),
+    }
+    assert guardrail_text(row) == "Guardrail: no more than a 10% relative decrease"
 
 
 def test_dashboard_details_do_not_repeat_the_test_rows():

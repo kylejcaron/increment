@@ -137,7 +137,10 @@ def inference_word(inference: str) -> str:
 
 
 def tail_word(row: Mapping[str, Any]) -> str:
-    alternative = str(row.get("alternative", "two-sided"))
+    alternative = row.get("alternative", "two-sided")
+    if alternative is None:
+        return "no test recorded"
+    alternative = str(alternative)
     if alternative not in ("greater", "less"):
         return {"two-sided": "two-sided test"}.get(alternative, f"{alternative} test")
     boundary, scale = tested_boundary(row)
@@ -300,35 +303,34 @@ def interval_html(row: Mapping[str, Any]) -> str:
     return interval_text(headline_endpoint(lower, row), headline_endpoint(higher, row))
 
 
-def decision_scale(row: Mapping[str, Any]) -> str:
-    """The scale the row's own decision is made on, as the readout adapter persisted it
-    (``decision_scale`` from ``increment.estimation.results.row_decision_scale``); a row
-    without the column decides on its declared absolute margin when one is set."""
-    scale = row.get("decision_scale")
-    if not is_missing(scale):
-        return str(scale)
-    return "relative" if is_missing(row.get("null_abs")) else "absolute"
-
-
-def null_text(row: Mapping[str, Any]) -> str:
-    """The tested null on the row's own decision scale; a row that ran no test has none."""
+def null_text(row: Mapping[str, Any]) -> str | None:
+    """The tested null as plain text on the row's own decision scale; None when there is none."""
     if row.get("alternative") is None:
-        return missing_html("no test recorded")
+        return None
     boundary, scale = tested_boundary(row)
-    if boundary is None:
-        return missing_html("no null boundary reported")
-    return format_boundary(boundary, scale)
+    return None if boundary is None else format_boundary(boundary, scale)
+
+
+def null_reason(row: Mapping[str, Any]) -> str:
+    """Why the row has no tested null."""
+    return "no test recorded" if row.get("alternative") is None else "no null boundary reported"
+
+
+def null_html(row: Mapping[str, Any]) -> str:
+    """The tested null as escaped markup, or the missing marker with its reason."""
+    text = null_text(row)
+    return esc(text) if text is not None else missing_html(null_reason(row))
 
 
 def guardrail_text(row: Mapping[str, Any]) -> str:
     """Describe the declared guardrail boundary, not the observed outcome."""
     if row.get("role") != "guardrail":
         return ""
-    absolute = decision_scale(row) == "absolute"
-    boundary, _ = tested_boundary(row)
+    boundary, scale = tested_boundary(row)
     if boundary is None:
         return "Guardrail: threshold unavailable"
     boundary = float(boundary)
+    absolute = scale == "absolute"
     amount = (
         f"{abs(boundary):.4g} absolute units of"
         if absolute
@@ -347,7 +349,8 @@ def guardrail_text(row: Mapping[str, Any]) -> str:
             if boundary >= 0
             else f"Guardrail: at least {amount} decrease"
         )
-    return f"Guardrail threshold: {null_text(row)}"
+    text = null_text(row)
+    return f"Guardrail threshold: {null_reason(row) if text is None else text}"
 
 
 @dataclass(frozen=True)

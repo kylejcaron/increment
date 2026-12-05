@@ -1351,7 +1351,7 @@ def _result_presentation(row: Mapping[str, Any]) -> tuple[_ResultTone, str]:
     role = row.get("role")
     is_guardrail = not _is_missing(role) and role == "guardrail"
     # A declared primary or secondary is labelled by its threshold below, never as a guardrail.
-    infer_guardrail = _is_missing(role)
+    infer_guardrail = _is_missing(role) or role not in ("primary", "secondary")
     if alternative == favorable_alternative and (
         is_guardrail
         or (
