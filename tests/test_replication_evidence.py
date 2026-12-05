@@ -51,12 +51,10 @@ def _member(
     metric: str = "rev",
     method: Method | None = None,
 ):
-    # Member accepts a Method and stores the combinable declaration.
-    declared: dict[str, Any] = {} if method is None else {"method": method}
     return Member(
         experiment_id=experiment_id,
         metric=metric,
-        **declared,
+        method=method,
         treatment="treatment",
         control="control",
         setting=experiment_id,
@@ -635,6 +633,17 @@ def test_reference_decision_cell_ignores_daily_and_segment_rows():
         with pytest.raises(InvalidRequestError) as exc:
             capture(_revenue_member(), replace(envelope, cells=cells), scale="difference")
         assert exc.value.code == "synthesis.target_mismatch"
+
+
+def test_any_whole_window_decision_cell_counts_as_a_reference():
+    envelope = _revenue_run()
+    decision, sensitivity = _role_cell(envelope, "decision"), _role_cell(envelope, "sensitivity")
+    other_kind = replace(decision, row_kind="switchback_block_t")
+    cells = (decision, other_kind, sensitivity)
+    with pytest.raises(InvalidRequestError) as exc:
+        capture(_revenue_member(), replace(envelope, cells=cells), scale="difference")
+    assert exc.value.code == "synthesis.identity_conflict"
+    assert exc.value.context["reason"] == "several_reference_decision_cells"
 
 
 def test_member_method_accepts_only_combinable_declarations():

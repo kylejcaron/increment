@@ -651,11 +651,7 @@ def _ordinary_mean(cell: ResultCell) -> bool:
 
 
 def _is_reference_decision(cell: ResultCell) -> bool:
-    return (
-        cell.row_kind == "lift_estimate"
-        and cell.identity.key.method_role == "decision"
-        and _whole_window_arm_cell(cell.identity)
-    )
+    return cell.identity.key.method_role == "decision" and _whole_window_arm_cell(cell.identity)
 
 
 def select_declared(member: Member, envelope: AnalysisEnvelope) -> tuple[ResultCell, str | None]:
