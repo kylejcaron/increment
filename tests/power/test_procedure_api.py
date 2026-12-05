@@ -907,23 +907,29 @@ def test_percentile_segment_refusal_keeps_its_code_for_a_triggered_sequential_pl
 
 
 @pytest.mark.parametrize(
-    "baseline",
+    ("baseline", "sequential", "offers_fixed_threshold"),
     [
-        POWER_BASELINE,
-        Baseline(mean=12.5, var=26.3990563, cluster_icc=0.1, avg_cluster_size=3.0),
-        Baseline(mean=1.0, var=1.0, cuped_rho=0.4),
+        # CUPED makes the plan adjusted, which percentile planning refuses everywhere, but a
+        # fixed threshold with CUPED is a plan the segment solver sizes.
+        (Baseline(mean=1.0, var=1.0, cuped_rho=0.4), False, True),
+        # The segment solvers refuse partial compliance whatever the winsorization.
+        (Baseline(mean=1.0, var=1.0, compliance=0.5), False, False),
+        # The segment solvers are fixed-horizon only.
+        (Baseline(mean=1.0, var=1.0, cuped_rho=0.4), True, False),
     ],
 )
-def test_percentile_segment_fixed_threshold_route_is_one_the_segment_solver_plans(
-    baseline: Baseline,
+def test_percentile_segment_offers_a_fixed_threshold_only_when_the_segment_solver_plans_it(
+    baseline: Baseline, sequential: bool, offers_fixed_threshold: bool
 ) -> None:
-    procedure = _randomized_percentile_procedure("two-sided")
-    sequential = procedure.model_copy(update={"inference": GaussianScoreMixture()})
-    for plan in (procedure, sequential):
-        with pytest.raises(CapabilityError) as raised:
-            segment_pairwise_achieved_power(40, 0.1, 0.0, 0.5, 0.5, baseline, plan)
-        if "fixed value" not in str(raised.value.context.get("route", "")):
-            continue
+    plan = _randomized_percentile_procedure("two-sided")
+    if sequential:
+        plan = plan.model_copy(update={"inference": GaussianScoreMixture()})
+    with pytest.raises(CapabilityError) as raised:
+        segment_pairwise_achieved_power(40, 0.1, 0.0, 0.5, 0.5, baseline, plan)
+    assert raised.value.code == PERCENTILE_REFUSAL
+    offered = "fixed value" in str(raised.value.context.get("route", ""))
+    assert offered is offers_fixed_threshold
+    if offered:
         fixed = plan.model_copy(
             update={"metric": plan.metric.model_copy(update={"winsorization": "fixed"})}
         )

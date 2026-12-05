@@ -199,14 +199,12 @@ def _percentile_segment_route(procedure: ArmPlanningProcedure, baseline: Baselin
 
 
 def _fixed_threshold_plannable(procedure: ArmPlanningProcedure, baseline: Baseline) -> bool:
-    # The segment solvers admit fixed-horizon plans only, then prepare each baseline;
-    # the fixed-threshold copy earns the route only if it passes both.
-    if not isinstance(procedure.inference, FixedInference):
-        return False
+    # The fixed-threshold copy earns the route only if the segment solvers' own preamble
+    # admits it; it is not percentile-winsorized, so this does not re-enter the route.
     metric = procedure.metric.model_copy(update={"winsorization": "fixed"})
     fixed = procedure.model_copy(update={"metric": metric})
     try:
-        _prepare_pairwise_baseline(fixed, baseline, "segment_pairwise")
+        _prepare_pairwise(fixed, baseline, None, None, q_a=0.5, q_b=0.5, caller="segment_pairwise")
     except CodedError:
         return False
     return True
