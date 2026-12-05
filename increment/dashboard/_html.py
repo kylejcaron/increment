@@ -70,7 +70,7 @@ from increment.dashboard._format import (
     levels_by_metric,
     missing_html,
     monitoring_sentence,
-    null_text,
+    null_html,
     number_text,
     outcome_label,
     percent_text,
@@ -2352,7 +2352,7 @@ def _role_disclosure(
         values.extend(
             [
                 esc(tail_word(row)),
-                esc(null_text(row)),
+                null_html(row),
                 percent_text(*coverage) if coverage is not None else missing_html("no interval"),
             ]
         )
@@ -2566,12 +2566,12 @@ def render_result_reference(
             _kv(
                 [
                     ("Test", esc(tail_word(row))),
-                    ("Test boundary", esc(null_text(row))),
+                    ("Test boundary", null_html(row)),
                     ("Test outcome", esc(outcome_label(row))),
                     ("Inference", esc(inference_word(str(row.get("inference") or "not recorded")))),
                 ]
             )
-            + _reading_evidence(row),
+            + _reading_evidence(row, with_test_rows=False),
         )
     sources = {row.source_snapshot_id for row in snapshot.estimates}
     group_data = (
@@ -2883,8 +2883,13 @@ def _metric_detail_entries(
             + (f" at {percent_text(*coverage)}" if coverage is not None else ""),
         ),
         ("Favorable direction", direction_text),
-        ("Tested alternative", f"{esc(row.get('alternative'))} ({tail_word(row)})"),
-        ("Test boundary", esc(null_text(row))),
+        (
+            "Tested alternative",
+            esc(tail_word(row))
+            if row.get("alternative") is None
+            else f"{esc(row.get('alternative'))} ({tail_word(row)})",
+        ),
+        ("Test boundary", null_html(row)),
         ("Result", _result_detail(row)),
         ("Test outcome", esc(outcome_label(row))),
         ("Inference", esc(inference_word(str(row.get("inference", "fixed"))))),
@@ -3584,7 +3589,7 @@ def _trajectory_table(
         point = (
             f"{esc(str(reading['ds']))}: <strong>{effect_html(reading)}</strong>; "
             f"{interval_html(reading)} · {primary_method(reading)} · "
-            f"Tested null: {esc(null_text(reading))}"
+            f"Tested null: {null_html(reading)}"
         )
         latest.setdefault(point, []).append(name)
         entries = _latest_lift_qualifications(reading)

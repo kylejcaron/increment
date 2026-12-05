@@ -39,7 +39,7 @@ from increment.estimation.results import (
     JointContrastReference,
     relative_confidence_set,
 )
-from increment.tables import estimates_to_readout
+from increment.tables import estimates_to_readout, readout_table
 from tests import test_dashboard as dashboard_tests
 from tests.dashboard_snapshots import binomial_region, experiment_for
 
@@ -1033,3 +1033,163 @@ def test_selected_early_result_retains_its_low_reliability_caution(storefront):
     (identity,) = references["views"][json.dumps(["explore", *key], separators=(",", ":"))]
     reading = references["results"][identity]["readingHtml"]
     assert re.search(r"low reliability|small.sample", reading.split("<details", 1)[0], re.I)
+
+
+def test_standalone_details_state_the_registered_absolute_boundary_and_alternative():
+    """Equal arms under two different absolute margins must not read alike."""
+    from increment.estimation.inference import infer_lift
+
+    def evidence(null_abs: float) -> str:
+        estimate = infer_lift(
+            metric="revenue",
+            group_id="T",
+            method="unadjusted",
+            method_role="decision",
+            log_rr=0.0,
+            se_t=0.01,
+            se_c=0.01,
+            alternative="greater",
+            abs_diff=0.0,
+            abs_se=1.0,
+            null_abs=null_abs,
+        )
+        return readout_table(estimates_to_readout([estimate])).gt().as_raw_html()
+
+    tight, loose = evidence(-3.0), evidence(-30.0)
+    assert "<dt>Tested boundary</dt><dd>-3 absolute</dd>" in tight
+    assert "<dt>Tested boundary</dt><dd>-30 absolute</dd>" in loose
+    assert "<dt>Tested alternative</dt><dd>greater</dd>" in tight
+    assert "<dt>Tested alternative</dt><dd>greater</dd>" in loose
+
+
+def test_one_sided_label_names_the_tested_boundary_not_a_direction_from_zero():
+    from increment.dashboard._format import tail_word
+
+    row = {
+        "alternative": "less",
+        "decision_scale": "relative",
+        "null_lift": 0.02,
+        "lift": 0.005,
+        "higher": 0.014,
+    }
+    assert tail_word(row) == "one-sided test for an effect below +2% relative"
+    assert tail_word({**row, "null_lift": 0.0}) == "one-sided test for a decrease"
+    assert tail_word({**row, "alternative": "two-sided"}) == "two-sided test"
+    assert tail_word({**row, "alternative": "greater", "null_lift": -0.10}) == (
+        "one-sided test for an effect above -10% relative"
+    )
+
+
+def test_null_text_and_test_label_state_the_boundary_in_one_format():
+    """The details panel and the test label print the same boundary digits."""
+    from increment.dashboard._format import null_text, tail_word
+
+    row = {"alternative": "less", "decision_scale": "relative", "null_lift": 0.15, "lift": 0.1}
+    assert null_text(row) == "+15% relative"
+    assert tail_word(row) == "one-sided test for an effect below +15% relative"
+
+
+_STANDALONE_ROW = {
+    "metric": "revenue",
+    "method": "unadjusted",
+    "method_role": "decision",
+    "group_id": "T",
+    "lift": 0.1,
+    "lower": 0.0,
+    "higher": 0.2,
+    "stat_sig": True,
+}
+
+
+def _standalone_card(*rows: dict[str, Any]) -> str:
+    """The evidence the standalone readout table renders for these rows."""
+    return readout_table(list(rows)).gt().as_raw_html()
+
+
+def test_tested_boundary_is_stated_as_absent_or_unavailable():
+    """A row that ran no test prints no boundary; a one-sided test without one says why."""
+    row = {**_STANDALONE_ROW, "decision_scale": "absolute", "value_scale": "absolute"}
+    assert "Tested boundary" not in _standalone_card(row)
+    one_sided = {
+        **_STANDALONE_ROW,
+        "alternative": "greater",
+        "decision_scale": "relative",
+        "null_lift": None,
+        "null_abs": None,
+    }
+    assert "<dt>Tested boundary</dt><dd>no null boundary reported</dd>" in _standalone_card(
+        one_sided
+    )
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("alternative", "null_lift"),
+    [("greater", None), ("greater", float("nan")), (None, None), ("absent", None)],
+    ids=["missing-lift", "nan-lift", "no-test", "absent-key"],
+)
+def test_unavailable_tested_boundary_renders_the_marker_not_escaped_markup(
+    storefront, alternative, null_lift
+):
+    """An unavailable boundary is one missing marker, never escaped markup or a +0 boundary."""
+
+    def with_alternative(row):
+        changed = {**row, "decision_scale": "relative", "null_lift": null_lift, "null_abs": None}
+        if alternative == "absent":
+            changed.pop("alternative", None)
+        else:
+            changed["alternative"] = alternative
+        return changed
+
+    rows = tuple(
+        with_alternative(row) if row["metric"] == GUARDRAIL else row
+        for row in storefront.readout_rows
+    )
+    snapshot = dataclasses.replace(storefront, readout_rows=rows)
+    rendered = render_metric_details(snapshot, metric=GUARDRAIL).text
+    boundaries = re.findall(r"<dt>Test boundary</dt><dd>(.*?)</dd>", rendered, re.S)
+    assert boundaries and all("inc-dashboard-missing" in value for value in boundaries)
+    assert "&lt;span" not in rendered
+    assert "+0 absolute" not in rendered
+    alternatives = re.findall(r"<dt>Tested alternative</dt><dd>(.*?)</dd>", rendered, re.S)
+    assert alternatives and all("None" not in value for value in alternatives)
+    if alternative in (None, "absent"):
+        outcomes = re.findall(r"<dt>Test outcome</dt><dd>(.*?)</dd>", rendered, re.S)
+        assert outcomes and all(value.startswith("no test recorded;") for value in outcomes)
+
+
+def test_guardrail_text_states_the_scale_of_the_boundary_it_tests():
+    """A non-finite absolute margin falls back to the relative boundary; the sentence must say so."""
+    from increment.dashboard._format import guardrail_text
+
+    row = {
+        "role": "guardrail",
+        "alternative": "greater",
+        "null_lift": -0.10,
+        "null_abs": float("inf"),
+    }
+    assert guardrail_text(row) == "Guardrail: no more than a 10% relative decrease"
+
+
+@pytest.mark.integration
+def test_dashboard_details_do_not_repeat_the_test_rows(storefront):
+    """The details panel already shows the test line and boundary, so the evidence omits them."""
+    row = {
+        **_STANDALONE_ROW,
+        "alternative": "less",
+        "decision_scale": "relative",
+        "null_lift": 0.15,
+    }
+    assert "<dt>Tested boundary</dt><dd>+15% relative</dd>" in _standalone_card(row)
+
+    snapshot = _with(storefront, GUARDRAIL, alternative="less", null_lift=0.15, null_abs=None)
+    collection = snapshot.readout_collection
+    assert collection is not None
+    snapshot = dataclasses.replace(
+        snapshot,
+        readout_collection=type(collection)(snapshot.estimates, metadata=collection.metadata),
+    )
+    reading = _selected_reading(snapshot, GUARDRAIL)
+    assert "<dt>Test boundary</dt><dd>+15% relative</dd>" in reading
+    assert "Tested boundary" not in reading
+    assert "Tested alternative" not in reading

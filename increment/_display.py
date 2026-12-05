@@ -204,3 +204,41 @@ def _readout_interval(row: Mapping[str, Any], *, absolute: bool = False) -> _Rea
         "upper" if greater else "lower",
         one_sided=True,
     )
+
+
+def _finite_number(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    number = float(value)
+    return number if math.isfinite(number) else None
+
+
+def tested_boundary(row: Mapping[str, Any]) -> tuple[float | None, str]:
+    """The tested null and the scale it is stated on, decided by the row's ``decision_scale``.
+
+    An absolute decision tests a declared ``null_abs``; without one, a native absolute row tests
+    ``null_lift`` in its own units, and any other absolute row tests zero. A relative decision
+    tests ``null_lift``. A row without ``decision_scale`` keeps the legacy reading: a declared
+    additive margin, else the relative lift.
+    """
+    null_abs = _finite_number(row.get("null_abs"))
+    null_lift = _finite_number(row.get("null_lift"))
+    scale = row.get("decision_scale")
+    if scale == "absolute":
+        if null_abs is not None:
+            return null_abs, "absolute"
+        if row.get("value_scale") == "absolute" and null_lift is not None:
+            return null_lift, "absolute"
+        return 0.0, "absolute"
+    if scale == "relative":
+        return null_lift, "relative"
+    if null_abs is not None:
+        return null_abs, "absolute"
+    return null_lift, "relative"
+
+
+def format_boundary(value: float, scale: str) -> str:
+    """A tested null with its sign, stated in the units of its own decision scale."""
+    if scale == "absolute":
+        return f"{value:+,.4g} absolute"
+    return f"{value * 100:+.4g}% relative"

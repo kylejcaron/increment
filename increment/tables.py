@@ -1350,10 +1350,13 @@ def _result_presentation(row: Mapping[str, Any]) -> tuple[_ResultTone, str]:
         decision_margin = row.get("null_lift", 0.0)
     role = row.get("role")
     is_guardrail = not _is_missing(role) and role == "guardrail"
+    # A declared primary or secondary is labelled by its threshold below, never as a guardrail.
+    infer_guardrail = _is_missing(role) or role not in ("primary", "secondary")
     if alternative == favorable_alternative and (
         is_guardrail
         or (
-            not _is_missing(decision_margin)
+            infer_guardrail
+            and not _is_missing(decision_margin)
             and (
                 cast(float, decision_margin) < 0.0
                 if preferred == "increase"

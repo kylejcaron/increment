@@ -3089,6 +3089,37 @@ def test_result_presentation(row, expected):
     assert _result_presentation(row) == expected
 
 
+def test_declared_primary_adverse_margin_is_a_threshold_not_a_guardrail_pass():
+    primary = {
+        "role": "primary",
+        "stat_sig": True,
+        "decision_available": True,
+        "alternative": "greater",
+        "preferred_direction": "increase",
+        "null_lift": -0.10,
+        "lift": -0.01,
+    }
+    assert _result_presentation(primary) == ("favorable", "Above threshold")
+    assert _result_presentation({**primary, "role": "guardrail"}) == (
+        "favorable",
+        "Guardrail passed",
+    )
+
+
+@pytest.mark.parametrize("role", [None, "exploratory"])
+def test_undeclared_adverse_margin_is_still_inferred_as_a_guardrail_pass(role):
+    row = {
+        "role": role,
+        "stat_sig": True,
+        "decision_available": True,
+        "alternative": "greater",
+        "preferred_direction": "increase",
+        "null_lift": -0.10,
+        "lift": -0.01,
+    }
+    assert _result_presentation(row) == ("favorable", "Guardrail passed")
+
+
 @pytest.mark.parametrize(
     ("extra", "expected"),
     [

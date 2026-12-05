@@ -14,7 +14,13 @@ from html import escape
 from math import inf
 from typing import TYPE_CHECKING, Any, Literal
 
-from increment._display import _readout_interval, format_coverage, interval_text
+from increment._display import (
+    _readout_interval,
+    format_boundary,
+    format_coverage,
+    interval_text,
+    tested_boundary,
+)
 from increment.tables import (
     _decision_available,
     _display_confidence_set,
@@ -131,12 +137,21 @@ def inference_word(inference: str) -> str:
 
 
 def tail_word(row: Mapping[str, Any]) -> str:
-    alternative = str(row.get("alternative", "two-sided"))
-    return {
-        "two-sided": "two-sided test",
-        "greater": "one-sided test for an increase",
-        "less": "one-sided test for a decrease",
-    }.get(alternative, f"{alternative} test")
+    alternative = row.get("alternative")
+    if alternative is None:
+        return "no test recorded"
+    alternative = str(alternative)
+    if alternative not in ("greater", "less"):
+        return {"two-sided": "two-sided test"}.get(alternative, f"{alternative} test")
+    boundary, scale = tested_boundary(row)
+    if boundary is None or boundary == 0.0:
+        return (
+            "one-sided test for an increase"
+            if alternative == "greater"
+            else "one-sided test for a decrease"
+        )
+    side = "above" if alternative == "greater" else "below"
+    return f"one-sided test for an effect {side} {format_boundary(boundary, scale)}"
 
 
 def population_label(snapshot: DashboardSnapshot) -> str:
@@ -288,44 +303,34 @@ def interval_html(row: Mapping[str, Any]) -> str:
     return interval_text(headline_endpoint(lower, row), headline_endpoint(higher, row))
 
 
-def decision_scale(row: Mapping[str, Any]) -> str:
-    """The scale the row's own decision is made on, as the readout adapter persisted it
-    (``decision_scale`` from ``increment.estimation.results.row_decision_scale``); a row
-    without the column decides on its declared absolute margin when one is set."""
-    scale = row.get("decision_scale")
-    if not is_missing(scale):
-        return str(scale)
-    return "relative" if is_missing(row.get("null_abs")) else "absolute"
+def null_text(row: Mapping[str, Any]) -> str | None:
+    """The tested null as plain text on the row's own decision scale; None when there is none."""
+    if row.get("alternative") is None:
+        return None
+    boundary, scale = tested_boundary(row)
+    return None if boundary is None else format_boundary(boundary, scale)
 
 
-def _absolute_null(row: Mapping[str, Any]) -> Any:
-    null = row.get("null_abs")
-    if not is_missing(null):
-        return null
-    if row.get("value_scale") == "absolute":
-        return row.get("null_lift") or 0.0
-    return 0.0
+def null_reason(row: Mapping[str, Any]) -> str:
+    """Why the row has no tested null."""
+    return "no test recorded" if row.get("alternative") is None else "no null boundary reported"
 
 
-def null_text(row: Mapping[str, Any]) -> str:
-    """The tested null on the row's own decision scale."""
-    if decision_scale(row) == "absolute":
-        return f"{_absolute_null(row):+,.4g} absolute"
-    null_lift = row.get("null_lift")
-    if null_lift is None:
-        return missing_html("no null boundary reported")
-    return f"{float(null_lift):+.1%} relative"
+def null_html(row: Mapping[str, Any]) -> str:
+    """The tested null as escaped markup, or the missing marker with its reason."""
+    text = null_text(row)
+    return esc(text) if text is not None else missing_html(null_reason(row))
 
 
 def guardrail_text(row: Mapping[str, Any]) -> str:
     """Describe the declared guardrail boundary, not the observed outcome."""
     if row.get("role") != "guardrail":
         return ""
-    absolute = decision_scale(row) == "absolute"
-    boundary = _absolute_null(row) if absolute else row.get("null_lift")
-    if boundary is None or is_missing(boundary):
+    boundary, scale = tested_boundary(row)
+    if boundary is None:
         return "Guardrail: threshold unavailable"
     boundary = float(boundary)
+    absolute = scale == "absolute"
     amount = (
         f"{abs(boundary):.4g} absolute units of"
         if absolute
@@ -344,7 +349,8 @@ def guardrail_text(row: Mapping[str, Any]) -> str:
             if boundary >= 0
             else f"Guardrail: at least {amount} decrease"
         )
-    return f"Guardrail threshold: {null_text(row)}"
+    text = null_text(row)
+    return f"Guardrail threshold: {null_reason(row) if text is None else text}"
 
 
 @dataclass(frozen=True)
@@ -368,11 +374,6 @@ def result_outcome(row: Mapping[str, Any]) -> ResultOutcome:
 
 def outcome_label(row: Mapping[str, Any]) -> str:
     """Format emitted decision and family fields; do not infer either from effect geometry."""
-    verdict = {
-        "reject": "rejects the declared null",
-        "not_reject": "does not reject the declared null",
-        "unavailable": "inference unavailable",
-    }[result_outcome(row).verdict]
     discovery = row.get("discovery")
     selection = (
         "selected by the family procedure"
@@ -381,6 +382,13 @@ def outcome_label(row: Mapping[str, Any]) -> str:
         if discovery is False
         else "family selection not applied"
     )
+    if row.get("alternative") is None:
+        return f"{tail_word(row)}; {selection}"
+    verdict = {
+        "reject": "rejects the declared null",
+        "not_reject": "does not reject the declared null",
+        "unavailable": "inference unavailable",
+    }[result_outcome(row).verdict]
     return f"{tail_word(row)} {verdict}; {selection}"
 
 
