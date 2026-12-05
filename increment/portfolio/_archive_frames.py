@@ -83,11 +83,11 @@ def _nanoseconds(table: nw.DataFrame) -> list[dict[str, int]]:
     times = [name for name, dtype in table.schema.items() if dtype == nw.Datetime]
     if not times:
         return [{}] * len(table)
-    remainders = table.select(
-        (nw.col(name).dt.nanosecond() % 1000).fill_null(0).alias(name) for name in times
-    )
+    remainders = table.select(nw.col(name).dt.nanosecond().fill_null(0) for name in times)
+    # The remainder is taken in Python: pandas' pyarrow-backed columns do not implement ``%``.
     return [
-        {name: int(value) for name, value in row.items()} for row in remainders.rows(named=True)
+        {name: int(value) % 1000 for name, value in row.items()}
+        for row in remainders.rows(named=True)
     ]
 
 

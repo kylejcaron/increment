@@ -528,6 +528,9 @@ class ExperimentArchive:
                 for name in _REGISTER_REQUIRED:
                     if name != "experiment_id" and name not in fields:
                         refuse(MODEL_FIELD_REFUSALS["model.field.missing"], model=model, field=name)
+                for name, _ in row.finer_times:
+                    # A time with no zone is told so before it is told to round.
+                    _require_aware(model, name, fields.get(name))
                 require_whole_microseconds(row, model)
                 self._register(
                     cast(str, experiment_id),

@@ -2313,6 +2313,29 @@ NORTH = f"{REGISTER_FRAME}[row 2, 'north']"
             id="polars-time-with-nanoseconds",
         ),
         pytest.param(
+            lambda rows: pd.DataFrame(rows).astype(
+                {"registered_at": "timestamp[ns, tz=UTC][pyarrow]"}
+            ),
+            {"registered_at": pd.Timestamp("2026-01-05T00:00:00.000000001Z")},
+            "model.field.range",
+            {"model": NORTH, "field": "registered_at"},
+            id="pyarrow-backed-time-with-nanoseconds",
+        ),
+        pytest.param(
+            lambda rows: pd.DataFrame(rows).astype({"registered_at": object}),
+            {"registered_at": pd.Timestamp("2026-01-05T00:00:00.000000001Z")},
+            "model.field.range",
+            {"model": NORTH, "field": "registered_at"},
+            id="object-column-time-with-nanoseconds",
+        ),
+        pytest.param(
+            pd.DataFrame,
+            {"registered_at": pd.Timestamp("2026-01-05T00:00:00.000000001")},
+            "model.field.type",
+            {"model": NORTH, "field": "registered_at"},
+            id="time-without-zone-and-with-nanoseconds",
+        ),
+        pytest.param(
             pl.DataFrame,
             {"experiment_id": "south"},
             "portfolio.archive.duplicate_entry",
@@ -2330,6 +2353,24 @@ def test_register_frame_changes_nothing_when_a_row_refuses(tmp_path, backend, no
     assert {key: excinfo.value.context[key] for key in context} == context
     archive.save()
     assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    "dtype", ["timestamp[us, tz=UTC][pyarrow]", "timestamp[ns, tz=UTC][pyarrow]"]
+)
+def test_register_frame_reads_pyarrow_backed_whole_microsecond_times(tmp_path, dtype):
+    rows = [_registry_row("east"), _registry_row("west", enrollment_start=REGISTERED + DAY)]
+    frame = pd.DataFrame(rows).astype({"registered_at": dtype, "enrollment_start": dtype})
+    by_frame = ExperimentArchive.create(tmp_path / "by-frame.json")
+    by_hand = ExperimentArchive.create(tmp_path / "by-hand.json")
+    for archive in (by_frame, by_hand):
+        _add_program(archive)
+    by_frame.register_frame(frame)
+    for row in rows:
+        _register_row(by_hand, row)
+    by_frame.save()
+    by_hand.save()
+    assert (tmp_path / "by-frame.json").read_bytes() == (tmp_path / "by-hand.json").read_bytes()
 
 
 @pytest.mark.parametrize("repeated", ["east", "south"])
