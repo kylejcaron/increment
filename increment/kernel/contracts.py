@@ -362,12 +362,9 @@ def metric_hash(metric: BaseModel) -> str:
     return contract_hash("metric", metric.model_dump(mode="json"))
 
 
-def scalar_cuped_config_hash(covariate: CupedCovariate | CupedCovariateBinding | None) -> str:
-    """Hash a scalar CUPED method from its covariate alone.
-
-    The payload names its fields, so a field added to ``Method`` cannot move it;
-    ``None`` is the implicit covariate of ``Method.cuped()``.
-    """
+def _scalar_cuped_payload(
+    covariate: CupedCovariate | CupedCovariateBinding | None,
+) -> dict[str, object]:
     described: dict[str, object] | None = None
     if covariate is not None:
         described = {"name": covariate.name, "kind": covariate.kind, "missing": covariate.missing}
@@ -376,9 +373,46 @@ def scalar_cuped_config_hash(covariate: CupedCovariate | CupedCovariateBinding |
             described["property"] = covariate.property
             described["source"] = covariate.source
             described["measure"] = None if measure is None else measure.model_dump(mode="json")
-    return contract_hash(
-        "method_config_v2", {"variance_reduction": "cuped", "covariate": described}
-    )
+    return {"variance_reduction": "cuped", "covariate": described}
+
+
+def scalar_cuped_config_hash(covariate: CupedCovariate | CupedCovariateBinding | None) -> str:
+    """Hash a scalar CUPED method whose other fields hold their defaults.
+
+    ``None`` is the implicit covariate of ``Method.cuped()``.
+    """
+    return contract_hash("method_config_v2", _scalar_cuped_payload(covariate))
+
+
+_SCALAR_CUPED_NAMED_FIELDS = frozenset({"name", "variance_reduction", "covariates"})
+
+
+def _hashed_field_value(
+    method: Method,
+    name: str,
+    implementations: Mapping[str, ImplementationRef],
+    method_instance_id: str,
+) -> object:
+    value = getattr(method, name)
+    if name in {"propensity_learner", "outcome_learner"}:
+        if value is None:
+            return None
+        ref = implementations.get(name)
+        if ref is None:
+            _refuse("kernel.method.implementation_ref_missing", field=name)
+        return {
+            "method_instance_id": method_instance_id,
+            "learner_role": name,
+            "import_path": ref.import_path,
+            "config_digest": ref.config_digest,
+        }
+    if isinstance(value, BaseModel):
+        return value.model_dump(mode="json")
+    if isinstance(value, tuple):
+        return [
+            item.model_dump(mode="json") if isinstance(item, BaseModel) else item for item in value
+        ]
+    return value
 
 
 def method_config_hash(
@@ -387,37 +421,34 @@ def method_config_hash(
     *,
     method_instance_id: str,
 ) -> str:
-    if method.variance_reduction == "cuped":
-        return scalar_cuped_config_hash(None if method.covariates is None else method.covariates[0])
-    payload: dict[str, object] = {}
+    """Hash every field of ``method`` except its name.
+
+    Scalar randomized CUPED hashes its covariate, plus only the fields set away
+    from their defaults, so a field added to ``Method`` at its default leaves
+    the hash unchanged.
+    """
     implementations = implementations or {}
-    for name in type(method).model_fields:
-        if name == "name":
-            continue
-        value = getattr(method, name)
-        if name in {"propensity_learner", "outcome_learner"}:
-            if value is not None:
-                ref = implementations.get(name)
-                if ref is None:
-                    _refuse("kernel.method.implementation_ref_missing", field=name)
-                payload[name] = {
-                    "method_instance_id": method_instance_id,
-                    "learner_role": name,
-                    "import_path": ref.import_path,
-                    "config_digest": ref.config_digest,
-                }
-            else:
-                payload[name] = None
-        else:
-            if isinstance(value, BaseModel):
-                value = value.model_dump(mode="json")
-            elif isinstance(value, tuple):
-                value = [
-                    item.model_dump(mode="json") if isinstance(item, BaseModel) else item
-                    for item in value
-                ]
-            payload[name] = value
-    return contract_hash("method_config", payload)
+    fields = type(method).model_fields
+    if method_estimator_id(method) == "randomized.cuped":
+        payload = _scalar_cuped_payload(None if method.covariates is None else method.covariates[0])
+        non_default = {
+            name: _hashed_field_value(method, name, implementations, method_instance_id)
+            for name in sorted(fields)
+            if name not in _SCALAR_CUPED_NAMED_FIELDS
+            and getattr(method, name)
+            != fields[name].get_default(call_default_factory=True, validated_data={})
+        }
+        if non_default:
+            payload["non_default_fields"] = non_default
+        return contract_hash("method_config_v2", payload)
+    return contract_hash(
+        "method_config",
+        {
+            name: _hashed_field_value(method, name, implementations, method_instance_id)
+            for name in fields
+            if name != "name"
+        },
+    )
 
 
 class MethodIdentity(_ContractModel):
