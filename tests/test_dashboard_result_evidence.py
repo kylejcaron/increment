@@ -1126,7 +1126,8 @@ def test_unavailable_tested_boundary_renders_the_marker_not_escaped_markup(
     assert boundaries and all("inc-dashboard-missing" in value for value in boundaries)
     assert "&lt;span" not in rendered
     assert "+0 absolute" not in rendered
-    assert "None test" not in rendered
+    alternatives = re.findall(r"<dt>Tested alternative</dt><dd>(.*?)</dd>", rendered, re.S)
+    assert alternatives and all("None" not in value for value in alternatives)
 
 
 def test_guardrail_text_states_the_scale_of_the_boundary_it_tests():

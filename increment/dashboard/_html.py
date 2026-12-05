@@ -2883,7 +2883,12 @@ def _metric_detail_entries(
             + (f" at {percent_text(*coverage)}" if coverage is not None else ""),
         ),
         ("Favorable direction", direction_text),
-        ("Tested alternative", f"{esc(row.get('alternative'))} ({tail_word(row)})"),
+        (
+            "Tested alternative",
+            esc(tail_word(row))
+            if row.get("alternative") is None
+            else f"{esc(row.get('alternative'))} ({tail_word(row)})",
+        ),
         ("Test boundary", null_html(row)),
         ("Result", _result_detail(row)),
         ("Test outcome", esc(outcome_label(row))),
