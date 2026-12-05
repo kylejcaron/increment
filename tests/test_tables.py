@@ -13,7 +13,7 @@ import warnings
 from datetime import date
 from fractions import Fraction
 from html.parser import HTMLParser
-from typing import Any, TypedDict, cast, get_args
+from typing import Any, TypedDict, get_args
 
 import pytest
 
@@ -4286,12 +4286,12 @@ def replication_runs():
 
 @pytest.fixture(scope="module")
 def planned_runs():
-    """Runs of 200 per arm; ``br-1`` (Brazil) was planned at 100 per arm."""
+    """Runs of 200 per arm; ``br-1`` (setting ``Brazil_*x*_``) was planned at 100 per arm."""
     from increment.synthesis import capture as capture_replication
     from tests.test_replication_evidence import _member, _terminal
 
     brazil = _member("br-1").model_copy(
-        update={"setting": "Brazil", "planned_n_control": 100, "planned_n_treat": 100}
+        update={"setting": "Brazil_*x*_", "planned_n_control": 100, "planned_n_treat": 100}
     )
     members = (_member("checkout-a"), _member("checkout-b"), brazil)
     return tuple(
@@ -4581,6 +4581,20 @@ def test_repeated_setting_labels_stay_distinct():
 
 
 @pytest.mark.integration
+def test_two_experiment_table_does_not_call_the_experiments_uncombined(replication_runs):
+    pytest.importorskip("coeftable")
+    result = _synthesis(replication_runs[:2], model="exchangeable")
+    assert result.mean.point is not None
+    rows = _body_rows(synthesis_table(result).gt().as_raw_html())
+    assert rows["Combined"][1][1].startswith(("+", "−", "-"))
+    for member in (record.member for record in replication_runs[:2]):
+        cells = rows[member.setting][1]
+        assert cells[-3] == "\u2014"
+        assert cells[-1]
+        assert _REASON_TEXT["synthesis.too_few"] not in cells[-1]
+
+
+@pytest.mark.integration
 def test_common_difference_table_shows_estimate_without_interval(planned_runs):
     pytest.importorskip("coeftable")
     result = _synthesis(planned_runs[:2])
@@ -4600,21 +4614,24 @@ def test_member_check_note_names_the_experiments(planned_runs):
     reason = result.mean.interval_reason
     assert reason is not None and reason.context["reason"] == "member_checks_not_met"
     html = synthesis_table(result).gt().as_raw_html()
-    assert _body_rows(html)["Combined"][1][-1] == _QUALIFICATION_TEXT["member_checks_not_met"]
+    rows = _body_rows(html)
+    assert rows["Combined"][1][-1] == _QUALIFICATION_TEXT["member_checks_not_met"]
+    assert "Brazil_*x*_" in rows
     notes = _source_notes(html)
     (named,) = [note for note in notes if "Brazil" in note]
+    assert "Brazil_*x*_" in named
     assert "checkout-b" not in named
     assert not any("planned_arm_below_200" in note for note in notes)
 
 
 @pytest.mark.integration
-def test_log_ratio_table_shows_percent_change_and_withholds_overflow(monkeypatch):
+def test_log_ratio_table_shows_percent_change_and_withholds_overflow():
     pytest.importorskip("coeftable")
     import math
 
     import coeftable as ct
 
-    from increment.synthesis import SynthesisResult, capture
+    from increment.synthesis import capture
     from tests.test_replication_evidence import _member, _terminal
 
     members = tuple(_member(f"checkout-{market}") for market in "abc")
@@ -4635,15 +4652,14 @@ def test_log_ratio_table_shows_percent_change_and_withholds_overflow(monkeypatch
         assert cells[-3] == percent(math.expm1(raw))
         assert _REASON_TEXT["synthesis.transformation_range"] not in cells[-1]
 
-    original = SynthesisResult.to_frame
-
-    def huge(self, *args, **kwargs):
-        out = cast("Any", original(self, *args, **kwargs))
-        out.loc[out["row_kind"] == "experiment", "without_this_experiment_estimate"] = 1000.0
-        return out
-
-    monkeypatch.setattr(SynthesisResult, "to_frame", huge)
-    rows = _body_rows(synthesis_table(result).gt().as_raw_html())
+    overflowing = result.model_copy(
+        update={
+            "studies": tuple(
+                study.model_copy(update={"omission_point": 1000.0}) for study in result.studies
+            )
+        }
+    )
+    rows = _body_rows(synthesis_table(overflowing).gt().as_raw_html())
     for member in members:
         cells = rows[member.setting][1]
         assert cells[-3] == "\u2014"

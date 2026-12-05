@@ -139,11 +139,9 @@ mean interval is about `[−$4.13, +$3.46]`; the wider new-effect interval is
 about `[−$25.18, +$24.51]`. Removing the assumption about the new setting
 withholds prediction without changing the mean.
 
-`result.heterogeneity` also reports **I²**: the share of the variation among
-the experiments' estimates that comes from real differences between settings
-rather than sampling noise. Its point value (`i2`) is withheld below five
-experiments because it is too unstable to read; its 95% range
-(`i2_lb`, `i2_ub`, Higgins–Thompson) is reported from three experiments.
+`result.heterogeneity` also reports **I²**; see
+[See every experiment next to the combined effect](#see-every-experiment-next-to-the-combined-effect)
+for how to read it and when it is withheld.
 
 See [reuse saved experiments](reuse-experiment-history.md) to use the same original runs for other history analyses.
 
@@ -615,11 +613,13 @@ sampling inputs, so you can re-run or check the combination in another tool
 row's `*_reason_code` and `*_reason_context` columns say why; the table's Note
 column says the same in words.
 
-Each experiment's interval is its own 95% interval on the set's scale, not
-adjusted for multiple comparisons. It can be narrower than the interval in a
-readout that adjusted across several metrics or arms. The note "The combined
-intervals are approximate", or "Descriptive: no combined interval qualified",
-describes the combined rows only.
+Each experiment's interval is its own unadjusted 95% interval on the set's
+scale, computed from its saved estimate and standard error. It matches the
+interval in the experiment's readout only when that readout used alpha 0.05
+with no multiple-comparison adjustment; a readout that adjusted across several
+metrics or arms shows a wider one. The note "The combined intervals are
+approximate", or "Descriptive: no combined interval qualified", describes the
+combined rows only.
 
 A combined interval needs, from every experiment, planned and observed arms of
 at least 200 units each, `finite_variance=True`, `positive_ratio_scale=True` on

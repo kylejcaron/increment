@@ -43,6 +43,7 @@ from increment._replication_evidence import RUN_NOT_ADDED, EvidenceReason, remov
 from increment.breakout.estimates import BreakoutEstimate, DailyLiftEstimate, DailyMetricValue
 from increment.breakout.projection import to_frame
 from increment.errors import InvalidRequestError, RefusalSpec, raiser, refusals
+from increment.estimation._tails import resolvable_expm1
 from increment.estimation.contrast import contrast_stat_sig
 from increment.estimation.contrast_results import ContrastResult
 from increment.estimation.results import (
@@ -2458,6 +2459,7 @@ _QUALIFICATION_TEXT: dict[_ComponentQualification, str] = {
     ),
 }
 _NO_RESULT = "No result is recorded for this experiment."
+_LEAVE_ONE_OUT_TOO_FEW = "Not shown: leaving this experiment out leaves only one."
 _RUN_REASON = (
     "This experiment's run gave no estimate for this comparison; its own readout states why."
 )
@@ -2516,8 +2518,12 @@ def _experiment_reason_sentence(reason: EvidenceReason, status: str) -> str:
     return _NO_RESULT if status == "missing" else _RUN_REASON
 
 
-def _row_sentences(row: Mapping[str, Any]) -> list[str]:
-    """The distinct sentences of a ``to_frame`` row's filled reasons, in column order."""
+def _row_sentences(row: Mapping[str, Any], *, combined: bool) -> list[str]:
+    """The distinct sentences of a ``to_frame`` row's filled reasons, in column order.
+
+    With a combined estimate, ``synthesis.too_few`` on the leave-one-out column means only
+    that column is withheld, so it gets its own sentence.
+    """
     sentences: list[str] = []
     for name in _NOTE_REASONS:
         code = row[f"{name}_code"]
@@ -2526,6 +2532,8 @@ def _row_sentences(row: Mapping[str, Any]) -> list[str]:
         reason = EvidenceReason(code=code, context=json.loads(row[f"{name}_context"]))
         if name == "reason" and row["row_kind"] == "experiment":
             sentence = _experiment_reason_sentence(reason, row["status"])
+        elif name == "without_this_experiment_reason" and combined and code == "synthesis.too_few":
+            sentence = _LEAVE_ONE_OUT_TOO_FEW
         else:
             sentence = _reason_sentence(reason)
         if sentence not in sentences:
@@ -2534,12 +2542,11 @@ def _row_sentences(row: Mapping[str, Any]) -> list[str]:
 
 
 def _ratio_change(log_ratio: float) -> float | None:
-    """``exp(x) - 1``, or ``None`` where it overflows or rounds to a total loss."""
+    """The percent-change display of ``log_ratio``, or ``None`` where it cannot be shown."""
     try:
-        change = math.expm1(log_ratio)
-    except OverflowError:
+        return resolvable_expm1(log_ratio, what="fractional lift")
+    except InvalidRequestError:
         return None
-    return None if change == -1.0 else change
 
 
 def _synthesis_labels(rows: Sequence[Mapping[str, Any]]) -> list[str]:
@@ -2630,7 +2637,7 @@ def synthesis_table(
 
     without, weights, notes = [], [], []
     for row in rows:
-        sentences = _row_sentences(row)
+        sentences = _row_sentences(row, combined=result.mean.point is not None)
         value, weight = row["without_this_experiment_estimate"], row["weight"]
         shown = None if _is_missing(value) else _ratio_change(value) if log_ratio else value
         if row["row_kind"] != "experiment":
@@ -2652,7 +2659,7 @@ def synthesis_table(
             "__group": [
                 "Each experiment" if row["row_kind"] == "experiment" else "Combined" for row in rows
             ],
-            "Setting": labels,
+            "Setting": [_markdown_literal(label) for label in labels],
             "__effect": pd.Series(numbers("display_estimate"), dtype="float64"),
             "__lower": pd.Series(lower, dtype="float64"),
             "__upper": pd.Series(upper, dtype="float64"),

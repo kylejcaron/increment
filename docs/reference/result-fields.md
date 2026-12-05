@@ -1238,9 +1238,11 @@ pyarrow they are `String`, `Float64` and `Int64`.
   estimate at once. A context is JSON text: a run removed from the archive
   keeps its `removed_at` and `note`.
 - **Experiment intervals.** An experiment row's `lower` and `upper` are that
-  experiment's own 95% interval on the set's scale, the interval its readout
-  reports, not adjusted for multiple comparisons. Read them as each
-  experiment's result, not as a test across the set.
+  experiment's own unadjusted 95% interval on the set's scale, computed from
+  its saved estimate and standard error. They match the interval in its
+  readout only when that readout used alpha 0.05 with no multiple-comparison
+  adjustment. Read them as each experiment's result, not as a test across the
+  set.
 - **Weights.** `weight` is null only when the combined estimate is withheld,
   and then on every experiment row, with the reason for both nulls in
   `without_this_experiment_reason_code`. With two experiments, leaving one out

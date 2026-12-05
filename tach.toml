@@ -1929,7 +1929,7 @@ depends_on = [
   "increment._canonical", "increment._display", "increment._readout_html",
   "increment._replication_evidence",
   "increment._posterior_projection",
-  "increment.breakout.estimates", "increment.errors",
+  "increment.breakout.estimates", "increment.errors", "increment.estimation._tails",
   "increment.estimation.sequential_result", "increment.breakout.projection", "increment._interpretation",
   "increment._optional", "increment.estimation.contrast_results", "increment.estimation.results", "increment.estimation.contrast",
 ]

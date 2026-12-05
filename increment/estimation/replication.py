@@ -71,7 +71,9 @@ def study_interval(
     reference_df: float | None,
     alpha: float,
 ) -> StudyInterval:
-    """One experiment's own two-sided Wald interval, as its readout reports it."""
+    """One experiment's unadjusted two-sided Wald interval at ``alpha``, from its saved
+    estimate and standard error; it matches the experiment's readout only when that readout
+    used the same alpha with no multiple-comparison adjustment."""
     what = "experiment interval"
     if not 0.0 < alpha < 1.0:
         refuse(_INVALID_FIT_INPUT, reason="alpha must lie strictly between 0 and 1")
