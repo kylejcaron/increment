@@ -937,7 +937,7 @@ class ExperimentArchive:
             new_setting_independent_draw=new_setting_independent_draw,
         )
         admit_roster(roster)
-        return synthesize(roster, self.records(store, roster))
+        return synthesize(roster, self._records(store, roster, method="ExperimentArchive.combine"))
 
     def replication_set(  # noqa: PLR0913
         self,
@@ -1057,7 +1057,11 @@ class ExperimentArchive:
         context names the latest removed run's ``removed_at`` and ``note``. Paired
         summaries are not read.
         """
-        method = "ExperimentArchive.records"
+        return self._records(store, replications, method="ExperimentArchive.records")
+
+    def _records(
+        self, store: ResultsStore, replications: ReplicationSet, *, method: str
+    ) -> tuple[Replication, ...]:
         members = replications.members
         programs: set[str] = set()
         for member in members:
@@ -1098,7 +1102,9 @@ class ExperimentArchive:
             if member != built:
                 reason = f"member {member.experiment_id!r} differs from its registration"
                 refuse(_SET_MISMATCH, reason=reason)
-        return tuple(self._record(store, member, replications.scale) for member in members)
+        return tuple(
+            self._record(store, member, replications.scale, method=method) for member in members
+        )
 
     def _exclusions(self, program: str) -> str:
         """The text each set of ``program`` appends for its excluded experiments."""
@@ -1167,7 +1173,12 @@ class ExperimentArchive:
             refuse(_SEEN_EXCLUSION, experiments=seen)
 
     def _record(
-        self, store: ResultsStore, member: Member, scale: Literal["difference", "log_ratio"]
+        self,
+        store: ResultsStore,
+        member: Member,
+        scale: Literal["difference", "log_ratio"],
+        *,
+        method: str,
     ) -> Replication:
         entry = self._entries[member.experiment_id]
         if entry.run is None:
@@ -1177,9 +1188,7 @@ class ExperimentArchive:
                 latest = entry.removed_runs[-1].model_dump(mode="json")
                 reason = run_not_added_reason(latest["removed_at"], latest["note"])
             return Replication(member=member, scale=scale, status="missing", reason=reason)
-        handle, _ = self._open_checked(
-            store, member.experiment_id, paired=False, method="ExperimentArchive.records"
-        )
+        handle, _ = self._open_checked(store, member.experiment_id, paired=False, method=method)
         return capture(member, handle.envelope(), scale=scale)
 
     def _leaves_out_registered(self, program: str, included: set[str]) -> bool:

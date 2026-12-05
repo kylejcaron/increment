@@ -1561,6 +1561,15 @@ def test_metric_defaults_to_the_programs_only_metric(saved):
 
 
 @pytest.mark.integration
+def test_combine_with_a_run_missing_from_the_store_refuses(saved):
+    archive = _with_runs(saved)
+    shutil.rmtree(saved.root / "runs")
+    with pytest.raises(CodedError) as excinfo:
+        archive.combine(saved.store, "checkout-v1", **JUDGMENTS)
+    assert _code(excinfo) == "store.run.not_found"
+
+
+@pytest.mark.integration
 def test_combine_refusal_names_combine(saved):
     archive = _archive(saved)
     with pytest.raises(InvalidRequestError) as excinfo:

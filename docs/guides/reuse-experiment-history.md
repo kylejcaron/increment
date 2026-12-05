@@ -299,10 +299,11 @@ without them; a pandas integer column with a missing value, which pandas holds a
 decimals, imports as whole numbers.
 
 `register_frame` checks every row before it keeps any, so when a row refuses,
-nothing is registered. The refusal names only the first row that refuses: its
-`model` names the row, counted from 0, and its experiment ID, as in
-`ExperimentArchive.register_frame[row 2, 'north']`, and its `field` names the
-column. Correct that row and import the table again. `register_frame` has no
+nothing is registered. The refusal names only the first row that refuses. Most
+refusals name the row in `model`, counted from 0 with its experiment ID, as in
+`ExperimentArchive.register_frame[row 2, 'north']`, and the column in `field`. A
+repeated ID refuses `portfolio.archive.duplicate_entry` and names the experiment
+ID, not the row. Correct that row and import the table again. `register_frame` has no
 `replace` column, so an import that was accepted but is wrong throughout, such as
 times shifted by a time zone or a column read into the wrong keyword, is corrected
 by importing the corrected table into a new archive file started with
@@ -370,7 +371,15 @@ import pandas as pd
 
 from increment.portfolio import JointCapture
 
-text_columns = ("experiment_id", "program", "setting", "independence_group", "protocol_id")
+text_columns = (
+    "experiment_id",
+    "program",
+    "setting",
+    "independence_group",
+    "protocol_id",
+    "control",
+    "treatment",
+)
 registry = pd.read_csv("registry.csv", dtype=dict.fromkeys(text_columns, str))
 registry["registered_at"] = pd.to_datetime(registry["registered_at"], utc=True)
 # ID: runs oldest first, each [spec hash, run ID, manifest, pinned, removed, note]
