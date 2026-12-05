@@ -324,8 +324,9 @@ the run's decision method and a `reason`, and its message gives the route:
 
 - `synthesis.target_mismatch`: rerun with the declared method bound to the
   metric, or, for an unadjusted declaration, add `Method.unadjusted()` as a
-  sensitivity method. For `covariate_not_named`, name the covariate as above
-  first; for `recorded_before_cuped_hash_format`, rerun with this release.
+  sensitivity method. For `covariate_not_named`, name the covariate as above,
+  or, for an unadjusted declaration, add `Method.unadjusted()` as a sensitivity
+  method; for `recorded_before_cuped_hash_format`, rerun with this release.
 - `synthesis.unsupported_evidence`: declare `Method.unadjusted()` or CUPED with a
   named covariate; rerun a ratio, clustered, sequential or winsorized analysis as
   an ordinary fixed-horizon mean.
