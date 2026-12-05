@@ -1,6 +1,7 @@
 """The experiment archive file: programs, registrations, runs, saving and synthesis."""
 
 import copy
+import hashlib
 import inspect
 import json
 import os
@@ -60,6 +61,7 @@ from increment.workflows import export_moments
 from tests._unit_boundary import backend_fixture
 
 FIXTURE = Path(__file__).parents[1] / "fixtures" / "experiment_archive_v1.json"
+FIXTURE_V2 = FIXTURE.with_name("experiment_archive_v2.json")
 MARKETS = ("east", "north", "south", "west")
 REGISTERED = datetime(2026, 1, 5, tzinfo=UTC)
 # The archive's clock reads NOW, after every saved run; BASE dates pins and removals before it.
@@ -67,6 +69,20 @@ NOW = datetime.now(UTC).replace(microsecond=0) + timedelta(days=30)
 BASE = NOW - timedelta(days=20)
 DAY = timedelta(days=1)
 SECOND = timedelta(seconds=1)
+RULE = {"rule_id": "checkout-ship", "rule_version": "1", "rule_available_at": REGISTERED}
+# The version 2 fields every program and experiment written today carries, at their defaults.
+PROGRAM_RULE_DEFAULTS = {"rule_id": None, "rule_version": None, "rule_available_at": None}
+ENTRY_V2_DEFAULTS = {
+    "registration_available_at": None,
+    "rule_id": None,
+    "rule_version": None,
+    "rule_available_at": None,
+    "backfilled": False,
+    "decision": None,
+    "stops": [],
+    "deployments": [],
+    "integrity_findings": [],
+}
 PROGRAM_FILE = {
     "intervention_class": "checkout",
     "intervention": "new checkout",
@@ -87,7 +103,7 @@ PROGRAM_FILE = {
             "positive_ratio_scale": True,
         }
     },
-}
+} | PROGRAM_RULE_DEFAULTS
 
 
 def _canonical(data):
@@ -155,7 +171,7 @@ def _entry_file(eid, **changes):
         "treatment": None,
         "run": None,
         "removed_runs": [],
-    }
+    } | ENTRY_V2_DEFAULTS
     return entry | changes
 
 
@@ -202,7 +218,7 @@ def test_saved_archive_reopens_equal_from_another_directory(tmp_path, monkeypatc
         treatment="fast",
     )
     expected = {
-        "schema_version": 1,
+        "schema_version": 2,
         "programs": {"checkout-v1": PROGRAM_FILE},
         "experiments": {eid: _entry_file(eid) for eid in MARKETS[:3]} | {"west": west},
     }
@@ -292,7 +308,7 @@ def test_unusable_program_name_or_experiment_id_refuses_before_recording(tmp_pat
     archive.save()
     assert path.read_text() == _canonical(
         {
-            "schema_version": 1,
+            "schema_version": 2,
             "programs": {"checkout-v1": PROGRAM_FILE},
             "experiments": {"east": _entry_file("east")},
         }
@@ -321,6 +337,79 @@ def test_bad_field_refusal_names_the_public_method(tmp_path):
     )
 
 
+def test_rule_is_declared_whole(tmp_path):
+    path = tmp_path / "archive.json"
+    archive = ExperimentArchive.create(path)
+    _add_program(archive)
+    archive.save()
+    before = path.read_bytes()
+    attempts = (
+        (lambda: _add_program(archive, "checkout-v2", rule_id="checkout-ship"), "add_program"),
+        (lambda: _register(archive, "east", rule_version="1"), "register"),
+        (lambda: _add_program(archive, "checkout-v2", rule_available_at=REGISTERED), "add_program"),
+        (
+            lambda: _add_program(
+                archive, "checkout-v2", **RULE | {"rule_available_at": NOW + SECOND}
+            ),
+            "add_program",
+        ),
+        (lambda: _register(archive, "east", registration_available_at=NOW + SECOND), "register"),
+        (lambda: _register(archive, "east", registered_at=NOW + SECOND), "register"),
+    )
+    expected = (
+        ("model.field.missing", "rule_version"),
+        ("model.field.missing", "rule_id"),
+        ("model.field.missing", "rule_id"),
+        ("model.field.range", "rule_available_at"),
+        ("model.field.range", "registration_available_at"),
+        ("model.field.range", "registered_at"),
+    )
+    for (attempt, method), (code, field) in zip(attempts, expected, strict=True):
+        with pytest.raises(InvalidRequestError) as excinfo:
+            attempt()
+        context = excinfo.value.context
+        assert (_code(excinfo), context["model"], context["field"]) == (
+            code,
+            f"ExperimentArchive.{method}",
+            field,
+        )
+    with pytest.raises(InvalidRequestError) as excinfo:
+        archive.register_frame(pl.DataFrame([_registry_row("east", registered_at=NOW + SECOND)]))
+    context = excinfo.value.context
+    assert (_code(excinfo), context["model"], context["field"]) == (
+        "model.field.range",
+        "ExperimentArchive.register_frame[row 0, 'east']",
+        "registered_at",
+    )
+    archive.save()
+    assert path.read_bytes() == before
+
+
+# The digest of the canonical JSON of the four markets' set, written before a protocol
+# reference could be omitted.
+FOUR_MARKET_SET_SHA256 = "f2100668df626d4d0155bad6835c0914b9275bae2845cdb20c71feeeb5e414a7"
+
+
+def test_protocol_id_is_optional(tmp_path):
+    path = tmp_path / "archive.json"
+    archive = ExperimentArchive.create(path)
+    _add_program(archive)
+    for eid in MARKETS:
+        _register(archive, eid)
+    with_protocols = _replication_set(archive)
+    digest = hashlib.sha256(with_protocols.to_json().encode()).hexdigest()
+    assert digest == FOUR_MARKET_SET_SHA256
+
+    fields = _registration_fields("central")
+    del fields["protocol_id"]
+    archive.register("central", **fields)
+    archive.save()
+    assert json.loads(path.read_text())["experiments"]["central"]["protocol_id"] is None
+    central = _replication_set(archive, experiments=["central"], inclusion_rule="central only")
+    assert central.members[0].protocol_id is None
+    assert ReplicationSet.from_json(central.to_json()) == central
+
+
 def test_equal_arms_refuse_before_recording(tmp_path):
     path = tmp_path / "archive.json"
     archive = ExperimentArchive.create(path)
@@ -340,7 +429,7 @@ def test_equal_arms_refuse_before_recording(tmp_path):
     archive.save()
     assert path.read_text() == _canonical(
         {
-            "schema_version": 1,
+            "schema_version": 2,
             "programs": {"checkout-v1": PROGRAM_FILE},
             "experiments": {
                 "east": _entry_file("east"),
@@ -447,29 +536,74 @@ def _excluded_with_run(data):
     return json.dumps(data)
 
 
+def _rule_without_time(data):
+    data["programs"]["checkout-v1"] |= RULE | {"rule_available_at": None}
+    return json.dumps(data)
+
+
+STOP_FILE = {
+    "occurred_at": "2026-01-10T00:00:00Z",
+    "available_at": "2026-01-11T00:00:00Z",
+    "reason": "paused for a pricing incident",
+}
+
+
+def _duplicate_stop(data):
+    data["experiments"]["north"]["stops"] = [STOP_FILE, dict(STOP_FILE)]
+    return json.dumps(data)
+
+
+def _duplicate_evidence(data):
+    evidence = {
+        "experiment_id": "east",
+        "digest": "sha256:" + "c4" * 32,
+        "family_id": None,
+        "run_id": None,
+        "occurred_at": "2026-01-21T00:00:00Z",
+        "available_at": "2026-01-22T00:00:00Z",
+    }
+    data["experiments"]["east"]["decision"] = {
+        "outcome": "win",
+        "rule_id": "checkout-ship",
+        "rule_version": "1",
+        "occurred_at": "2026-01-22T00:00:00Z",
+        "available_at": "2026-01-23T00:00:00Z",
+        "reason": None,
+        "validation_link": None,
+        "evidence": [evidence, dict(evidence)],
+    }
+    return json.dumps(data)
+
+
 @pytest.mark.parametrize(
     "change",
     [
         _with_version(0),
         _with_version(True),
-        _with_version(2),
+        _with_version(3),
         _extra_key,
         _short_manifest,
         _duplicate_id,
         _duplicate_removal,
         _unknown_program,
         _excluded_with_run,
+        _rule_without_time,
+        _duplicate_stop,
+        _duplicate_evidence,
     ],
     ids=[
         "version-0",
         "version-true",
-        "version-2",
+        "version-3",
         "extra-key",
         "short-manifest",
         "duplicate-id",
         "duplicate-removal",
         "unknown-program",
         "excluded-with-run",
+        "rule-without-time",
+        "duplicate-stop",
+        "duplicate-evidence",
     ],
 )
 def test_unreadable_versions_fields_and_hashes_refuse(tmp_path, change):
@@ -480,11 +614,37 @@ def test_unreadable_versions_fields_and_hashes_refuse(tmp_path, change):
     assert _code(excinfo) == "portfolio.archive.unsupported_schema"
 
 
-def test_version_one_fixture_opens(tmp_path):
+def test_version_one_fixture_saves_as_version_two(tmp_path):
+    written = json.loads(FIXTURE.read_text())
+    expected = copy.deepcopy(written)
+    expected["schema_version"] = 2
+    for program in expected["programs"].values():
+        program |= {"rule_id": None, "rule_version": None, "rule_available_at": None}
+    for entry in expected["experiments"].values():
+        entry |= {
+            "registration_available_at": None,
+            "rule_id": None,
+            "rule_version": None,
+            "rule_available_at": None,
+            "backfilled": False,
+            "decision": None,
+            "stops": [],
+            "deployments": [],
+            "integrity_findings": [],
+        }
+    # A version 2 file saved before these fields existed reads them at the same defaults.
+    for version in (1, 2):
+        path = tmp_path / f"archive-{version}.json"
+        path.write_text(_canonical(written | {"schema_version": version}))
+        ExperimentArchive.open(path).save()
+        assert path.read_text() == _canonical(expected)
+
+
+def test_version_two_fixture_opens(tmp_path):
     path = tmp_path / "archive.json"
-    shutil.copyfile(FIXTURE, path)
+    shutil.copyfile(FIXTURE_V2, path)
     ExperimentArchive.open(path).save()
-    assert path.read_bytes() == FIXTURE.read_bytes()
+    assert path.read_bytes() == FIXTURE_V2.read_bytes()
 
 
 def test_save_after_another_save_refuses_and_keeps_theirs(tmp_path):
@@ -520,7 +680,7 @@ def test_archive_refusals_survive_pickle_and_deepcopy(tmp_path):
     stale = ExperimentArchive.create(path)
     archive.save()
     path_bad = tmp_path / "bad.json"
-    path_bad.write_text('{"schema_version": 2, "programs": {}, "experiments": {}}')
+    path_bad.write_text('{"schema_version": 3, "programs": {}, "experiments": {}}')
     attempts = (
         lambda: ExperimentArchive.create(path),
         lambda: _register(archive, "east"),
@@ -557,14 +717,33 @@ def _reordered(value):
 
 
 def test_hand_merged_file_opens_in_any_order(tmp_path):
-    data = json.loads(FIXTURE.read_text())
-    first = data["experiments"]["east"]["removed_runs"][0]
+    data = json.loads(FIXTURE_V2.read_text())
+    east = data["experiments"]["east"]
+    first = east["removed_runs"][0]
     later = "2026-01-22T08:00:00Z"
-    data["experiments"]["east"]["removed_runs"] = [
+    east["removed_runs"] = [
         first,
         dict(first, run_id="run-0", removed_at=later, note="merged from a branch"),
         dict(first, run_id="run-3", removed_at=later, note="merged from main"),
     ]
+    east["stops"].append(
+        {
+            "occurred_at": "2026-01-17T00:00:00Z",
+            "available_at": "2026-01-18T00:00:00Z",
+            "reason": "paused for a data outage",
+        }
+    )
+    east["decision"]["evidence"].insert(
+        0,
+        {
+            "experiment_id": "east",
+            "digest": "sha256:" + "d5" * 32,
+            "family_id": None,
+            "run_id": None,
+            "occurred_at": "2026-01-20T00:00:00Z",
+            "available_at": "2026-01-21T00:00:00Z",
+        },
+    )
     data["experiments"]["south"] = _entry_file("south")
     sorted_path, merged_path = tmp_path / "sorted.json", tmp_path / "merged.json"
     sorted_path.write_text(_canonical(data))
@@ -1072,6 +1251,47 @@ def test_dates_in_the_future_refuse(saved):
             f"ExperimentArchive.{method}",
             field,
         )
+    archive.save()
+    assert path.read_bytes() == written
+
+
+@pytest.mark.integration
+def test_registration_with_a_run_accepts_only_availability_and_rule_changes(saved):
+    path = saved.root / "archive.json"
+    archive = _archive(saved)
+    archive.add_run(saved.store, saved.runs["east"], paired=saved.paired["east"], pinned_at=BASE)
+    archive.save()
+    run_row = _saved_experiments(saved)["east"]["run"]
+
+    _register(
+        archive,
+        "east",
+        replace=True,
+        registration_available_at=REGISTERED + DAY,
+        rule_id="checkout-ship",
+        rule_version="2",
+        rule_available_at=REGISTERED,
+    )
+    archive.save()
+    east = _saved_experiments(saved)["east"]
+    assert east["run"] == run_row
+    fields = ("registration_available_at", "rule_id", "rule_version", "rule_available_at")
+    assert [east[field] for field in fields] == [
+        "2026-01-06T00:00:00Z",
+        "checkout-ship",
+        "2",
+        "2026-01-05T00:00:00Z",
+    ]
+    with pytest.raises(InvalidRequestError) as excinfo:
+        _register(archive, "east", setting="East", replace=True)
+    assert _code(excinfo) == "portfolio.archive.duplicate_entry"
+
+    _add_program(archive, replace=True, **RULE)
+    archive.save()
+    written = path.read_bytes()
+    with pytest.raises(InvalidRequestError) as excinfo:
+        _add_program(archive, replace=True, comparator="old checkout")
+    assert _code(excinfo) == "portfolio.archive.duplicate_entry"
     archive.save()
     assert path.read_bytes() == written
 
@@ -2696,6 +2916,11 @@ def test_register_frame_accepts_every_register_keyword(tmp_path):
         "enrollment_start": REGISTERED + DAY,
         "control": "legacy",
         "treatment": "fast",
+        "registration_available_at": REGISTERED + DAY,
+        "rule_id": "checkout-ship",
+        "rule_version": "2",
+        "rule_available_at": REGISTERED,
+        "backfilled": True,
     }
     keywords = [
         parameter.name

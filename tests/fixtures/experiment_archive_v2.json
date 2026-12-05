@@ -1,0 +1,161 @@
+{
+  "experiments": {
+    "east": {
+      "backfilled": false,
+      "control": null,
+      "decision": {
+        "available_at": "2026-01-23T00:00:00Z",
+        "evidence": [
+          {
+            "available_at": "2026-01-22T00:00:00Z",
+            "digest": "sha256:c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4",
+            "experiment_id": "east",
+            "family_id": "3f2a3f2a3f2a3f2a3f2a3f2a3f2a3f2a3f2a3f2a3f2a3f2a3f2a3f2a3f2a3f2a",
+            "occurred_at": "2026-01-21T00:00:00Z",
+            "run_id": "run-2"
+          }
+        ],
+        "occurred_at": "2026-01-22T00:00:00Z",
+        "outcome": "win",
+        "reason": "revenue improved and every guardrail held",
+        "rule_id": "checkout-ship",
+        "rule_version": "3",
+        "validation_link": "https://reviews.example.com/checkout/east"
+      },
+      "deployments": [
+        {
+          "available_at": "2026-01-25T00:00:00Z",
+          "launched": true,
+          "occurred_at": "2026-01-25T00:00:00Z"
+        }
+      ],
+      "enrollment_start": "2026-01-06T00:00:00Z",
+      "excluded": null,
+      "independence_group": "east",
+      "integrity_findings": [
+        {
+          "available_at": "2026-01-13T00:00:00Z",
+          "occurred_at": "2026-01-12T00:00:00Z",
+          "reason": "assignment logs missing for one day"
+        }
+      ],
+      "planned_control": 200,
+      "planned_treatment": 200,
+      "program": "checkout-v1",
+      "protocol_id": "registry/east/v1",
+      "registered_at": "2026-01-05T00:00:00Z",
+      "registration_available_at": "2026-01-06T00:00:00Z",
+      "removed_runs": [
+        {
+          "analysis_spec_hash": "3f2a3f2a3f2a3f2a3f2a3f2a3f2a3f2a3f2a3f2a3f2a3f2a3f2a3f2a3f2a3f2a",
+          "manifest_hash": "sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "note": "saved with the wrong control arm",
+          "pinned_at": "2026-01-14T09:30:00Z",
+          "removed_at": "2026-01-20T12:00:00Z",
+          "run_id": "run-1"
+        }
+      ],
+      "rule_available_at": "2026-01-07T00:00:00Z",
+      "rule_id": "checkout-ship",
+      "rule_version": "3",
+      "run": {
+        "analysis_spec_hash": "3f2a3f2a3f2a3f2a3f2a3f2a3f2a3f2a3f2a3f2a3f2a3f2a3f2a3f2a3f2a3f2a",
+        "manifest_hash": "sha256:b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7",
+        "pinned_at": "2026-01-21T09:30:00.120000Z",
+        "run_id": "run-2"
+      },
+      "setting": "east",
+      "stops": [
+        {
+          "available_at": "2026-01-11T00:00:00Z",
+          "occurred_at": "2026-01-10T00:00:00Z",
+          "reason": "paused for a pricing incident"
+        },
+        {
+          "available_at": "2026-01-16T00:00:00Z",
+          "occurred_at": "2026-01-15T00:00:00Z",
+          "reason": "paused for a holiday code freeze"
+        }
+      ],
+      "treatment": null
+    },
+    "north": {
+      "backfilled": true,
+      "control": "legacy",
+      "decision": null,
+      "deployments": [],
+      "enrollment_start": null,
+      "excluded": null,
+      "independence_group": "north",
+      "integrity_findings": [],
+      "planned_control": null,
+      "planned_treatment": null,
+      "program": "checkout-v1",
+      "protocol_id": null,
+      "registered_at": "2026-01-05T00:00:00Z",
+      "registration_available_at": null,
+      "removed_runs": [],
+      "rule_available_at": null,
+      "rule_id": null,
+      "rule_version": null,
+      "run": null,
+      "setting": "north",
+      "stops": [],
+      "treatment": "new"
+    },
+    "west": {
+      "backfilled": false,
+      "control": null,
+      "decision": null,
+      "deployments": [],
+      "enrollment_start": null,
+      "excluded": {
+        "at": "2026-01-09T15:00:00Z",
+        "reason": "canceled before launch"
+      },
+      "independence_group": "west",
+      "integrity_findings": [],
+      "planned_control": 200,
+      "planned_treatment": 200,
+      "program": "checkout-v1",
+      "protocol_id": "registry/west/v1",
+      "registered_at": "2026-01-05T00:00:00Z",
+      "registration_available_at": null,
+      "removed_runs": [],
+      "rule_available_at": null,
+      "rule_id": null,
+      "rule_version": null,
+      "run": null,
+      "setting": "west",
+      "stops": [],
+      "treatment": null
+    }
+  },
+  "programs": {
+    "checkout-v1": {
+      "comparator": "current checkout",
+      "control": "current",
+      "independent_units": true,
+      "intervention": "new checkout",
+      "intervention_class": "checkout",
+      "metrics": {
+        "revenue": {
+          "definition": "seven-day revenue per assigned account v1",
+          "finite_variance": true,
+          "positive_ratio_scale": true,
+          "unit": "USD",
+          "untransformed": true
+        }
+      },
+      "observation_window": "first seven days after assignment",
+      "one_fixed_look": true,
+      "population": "eligible checkout accounts",
+      "randomization_unit": "account",
+      "rule_available_at": "2026-01-05T00:00:00Z",
+      "rule_id": "checkout-ship",
+      "rule_version": "1",
+      "treatment": "new"
+    }
+  },
+  "schema_version": 2
+}

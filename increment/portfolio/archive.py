@@ -8,7 +8,7 @@ import json
 import os
 import secrets
 import stat
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, Literal, NoReturn, Self, cast
@@ -25,7 +25,7 @@ from pydantic import (
 )
 from pydantic_core import PydanticCustomError
 
-from increment._canonical import canonical_json_loads
+from increment._canonical import canonical_json_bytes, canonical_json_loads
 from increment._pin_refusals import (
     INVALID_CHRONOLOGY,
     RUN_MISMATCH,
@@ -72,7 +72,7 @@ from increment.synthesis import (
 if TYPE_CHECKING:
     from narwhals.typing import IntoDataFrame
 
-_VERSION = 1
+_VERSION = 2
 
 _Name = Annotated[str, StringConstraints(strict=True, min_length=1)]
 _Hash = Annotated[str, StringConstraints(strict=True, pattern=r"^sha256:[0-9a-f]{64}$")]
@@ -144,7 +144,20 @@ _PLACEHOLDER = RefusalSpec(
 )
 # The IDs dataframe and moments builders assign when given none.
 _DEFAULT_EXPERIMENT_IDS = frozenset({"frame", "moments"})
-_REPLACE_WITH_RUN = "it has a recorded run; remove the run with remove_run first"
+_REPLACE_WITH_RUN = (
+    "it has a recorded run; only registration_available_at and the decision rule can change, "
+    "so remove the run with remove_run first"
+)
+# Facts recorded on an experiment after it was registered, kept when it is corrected.
+_RECORDED = (
+    "run",
+    "removed_runs",
+    "excluded",
+    "decision",
+    "stops",
+    "deployments",
+    "integrity_findings",
+)
 _CLOCK_SKEW = timedelta(minutes=5)  # tolerated lead of a run's save time over this clock
 _EXCLUDED = "excluded experiment"
 _SAME_ARMS = "same treatment and control"
@@ -183,6 +196,15 @@ class ArchivedMetric(_Record):
         )
 
 
+def _require_whole_rule(rule_id: str | None, version: str | None, at: datetime | None) -> None:
+    """Refuse a decision rule missing its ID, version or adoption time."""
+    parts = (rule_id, version, at)
+    if any(part is None for part in parts) and any(part is not None for part in parts):
+        raise PydanticCustomError(
+            "rule_triple", "rule_id, rule_version and rule_available_at are set together"
+        )
+
+
 class _Program(_Record):
     intervention_class: _Name
     intervention: _Name
@@ -195,6 +217,14 @@ class _Program(_Record):
     one_fixed_look: bool
     independent_units: bool
     metrics: dict[_Name, ArchivedMetric]
+    rule_id: _Name | None = None
+    rule_version: _Name | None = None
+    rule_available_at: _Time | None = None
+
+    @model_validator(mode="after")
+    def _whole_rule(self) -> Self:
+        _require_whole_rule(self.rule_id, self.rule_version, self.rule_available_at)
+        return self
 
 
 class _RunRow(_Record):
@@ -214,23 +244,96 @@ class _Exclusion(_Record):
     reason: _Name
 
 
+class _TimedRecord(_Record):
+    occurred_at: _Time
+    available_at: _Time
+
+
+class _EvidenceRecord(_TimedRecord):
+    experiment_id: _Name
+    digest: _Hash
+    family_id: _Name | None = None
+    run_id: _Name | None = None
+
+
+class _DecisionRecord(_TimedRecord):
+    outcome: Literal["win", "loss", "inconclusive"]
+    rule_id: _Name
+    rule_version: _Name
+    reason: _Name | None = None
+    validation_link: _Name | None = None
+    evidence: tuple[_EvidenceRecord, ...] = ()
+
+    @model_validator(mode="after")
+    def _sorted_evidence(self) -> Self:
+        # The order ``TerminalDecision`` gives its evidence.
+        evidence = _sorted_once(
+            self.evidence,
+            lambda item: (
+                item.occurred_at,
+                item.available_at,
+                item.digest,
+                item.experiment_id,
+                item.family_id or "",
+                item.run_id or "",
+            ),
+        )
+        object.__setattr__(self, "evidence", evidence)
+        return self
+
+
+class _StopRecord(_TimedRecord):
+    reason: _Name
+
+
+class _FindingRecord(_TimedRecord):
+    reason: _Name
+
+
+class _DeploymentRecord(_TimedRecord):
+    launched: bool
+
+
+def _sorted_once[RowT: _Record](
+    rows: tuple[RowT, ...], key: Callable[[RowT], tuple[object, ...]]
+) -> tuple[RowT, ...]:
+    """Sort recorded rows by ``key``, refusing two equal rows."""
+    ordered = tuple(sorted(rows, key=key))
+    if len(set(ordered)) != len(ordered):
+        raise PydanticCustomError("duplicate_event", "the same fact is recorded twice")
+    return ordered
+
+
+def _event_key(row: _TimedRecord) -> tuple[datetime, datetime, bytes]:
+    return row.occurred_at, row.available_at, canonical_json_bytes(row.model_dump(mode="json"))
+
+
 class _Entry(_Record):
     program: _Name
     setting: _Name
     independence_group: _Name
-    protocol_id: _Name
+    protocol_id: _Name | None = None
     registered_at: _Time
+    registration_available_at: _Time | None = None
     planned_control: _Count | None = None
     planned_treatment: _Count | None = None
     enrollment_start: _Time | None = None
     control: _Name | None = None
     treatment: _Name | None = None
+    rule_id: _Name | None = None
+    rule_version: _Name | None = None
+    rule_available_at: _Time | None = None
+    backfilled: bool = False
     run: _RunRow | None = None
     removed_runs: tuple[_RemovedRun, ...] = ()
     excluded: _Exclusion | None = None
+    decision: _DecisionRecord | None = None
+    stops: tuple[_StopRecord, ...] = ()
+    deployments: tuple[_DeploymentRecord, ...] = ()
+    integrity_findings: tuple[_FindingRecord, ...] = ()
 
     @model_validator(mode="after")
-    def _sorted_removals_and_no_run_when_excluded(self) -> Self:
+    def _sorted_records_and_no_run_when_excluded(self) -> Self:
         removed = tuple(sorted(self.removed_runs, key=lambda row: (row.removed_at, row.run_id)))
         keys = {(row.removed_at, row.run_id) for row in removed}
         if len(keys) != len(removed):
@@ -238,8 +341,11 @@ class _Entry(_Record):
                 "duplicate_removal", "a run is removed twice at the same time"
             )
         object.__setattr__(self, "removed_runs", removed)
+        for field in ("stops", "deployments", "integrity_findings"):
+            object.__setattr__(self, field, _sorted_once(getattr(self, field), _event_key))
         if self.excluded is not None and self.run is not None:
             raise PydanticCustomError("excluded_with_run", "an excluded experiment has a run")
+        _require_whole_rule(self.rule_id, self.rule_version, self.rule_available_at)
         return self
 
 
@@ -323,6 +429,46 @@ def _require_past(model: str, field: str, value: datetime) -> None:
         )
 
 
+type _Rule = tuple[str | None, str | None, datetime | None]
+_NO_RULE: _Rule = (None, None, None)
+
+
+def _declared_rule(
+    method: str,
+    current: _Rule,
+    rule_id: str | None,
+    rule_version: str | None,
+    rule_available_at: datetime | None,
+) -> _Rule:
+    """The decision rule a call declares: ``(rule_id, rule_version, rule_available_at)``.
+
+    Omitted arguments keep ``current``. A rule restated equal keeps its adoption time
+    unless ``rule_available_at`` re-dates it; a new or changed rule is adopted at
+    ``rule_available_at``, else now.
+    """
+    if (rule_id is None) != (rule_version is None):
+        missing = "rule_id" if rule_id is None else "rule_version"
+        refuse(MODEL_FIELD_REFUSALS["model.field.missing"], model=method, field=missing)
+    if rule_available_at is not None:
+        require_aware(method, "rule_available_at", rule_available_at)
+        _require_past(method, "rule_available_at", rule_available_at)
+    if rule_id is None:
+        kept_id, kept_version, kept_at = current
+        if kept_id is None:
+            if rule_available_at is not None:
+                refuse(MODEL_FIELD_REFUSALS["model.field.missing"], model=method, field="rule_id")
+            return _NO_RULE
+        return kept_id, kept_version, kept_at if rule_available_at is None else rule_available_at
+    if rule_available_at is None:
+        restated = (rule_id, rule_version) == current[:2]
+        rule_available_at = current[2] if restated else _now()
+    return rule_id, rule_version, rule_available_at
+
+
+def _rule_of(record: _Program | _Entry) -> _Rule:
+    return record.rule_id, record.rule_version, record.rule_available_at
+
+
 def _out_of_order(experiment_id: str, event: str, occurred_at: datetime, limit: str) -> NoReturn:
     refuse(
         INVALID_CHRONOLOGY,
@@ -336,10 +482,11 @@ def _out_of_order(experiment_id: str, event: str, occurred_at: datetime, limit: 
 class ExperimentArchive:
     """Programs and experiments recorded once, saved as deterministic JSON.
 
-    Start one with ``create`` or load one with ``open``. The file holds declarations
-    and run references, never outcomes, so it can be committed. ``paired_dir``
-    (default ``paired/`` beside the file) is where paired outcome summaries are kept;
-    it is never written into the file.
+    Start one with ``create`` or load one with ``open``. The file holds declarations,
+    run references and final decisions, no measured outcomes; final decisions are
+    declarations, so it can be committed. ``paired_dir`` (default ``paired/`` beside
+    the file) is where paired outcome summaries are kept; it is never written into the
+    file.
     """
 
     __slots__ = ("_digest", "_entries", "_paired_dir", "_path", "_programs")
@@ -380,7 +527,7 @@ class ExperimentArchive:
 
     @classmethod
     def open(cls, path: Path | str, *, paired_dir: Path | str | None = None) -> ExperimentArchive:
-        """Load a saved archive; files any earlier version wrote open unchanged."""
+        """Load a saved archive; files any earlier version wrote open, and save as the current one."""
         resolved, paired = cls._paths(path, paired_dir)
         try:
             archive, digest = _read(resolved)
@@ -415,18 +562,37 @@ class ExperimentArchive:
         one_fixed_look: bool,
         independent_units: bool,
         metrics: Mapping[str, ArchivedMetric],
+        rule_id: str | None = None,
+        rule_version: str | None = None,
+        rule_available_at: datetime | None = None,
         replace: bool = False,
     ) -> None:
         """Record the facts every experiment of one program shares.
 
         ``name`` is the definition version; ``intervention_class`` groups its revisions.
+        ``rule_id`` and ``rule_version`` name the decision rule its experiments are
+        decided under, both or neither; ``rule_available_at`` is when the rule was
+        adopted, now when unset, and cannot be in the future.
+
         ``replace=True`` corrects a program none of whose experiments has a run; with a
-        run recorded, it may only add metrics.
+        run recorded, it may only add metrics or set the rule. Omitted rule arguments
+        keep the current rule and its adoption time; restating the same rule with a
+        different ``rule_available_at`` re-dates it. Every other argument restates the
+        program.
         """
-        _require_name("ExperimentArchive.add_program", "name", name)
+        method = "ExperimentArchive.add_program"
+        _require_name(method, "name", name)
+        current = self._programs.get(name)
+        rule = _declared_rule(
+            method,
+            _NO_RULE if current is None else _rule_of(current),
+            rule_id,
+            rule_version,
+            rule_available_at,
+        )
         program = _build(
             _Program,
-            "ExperimentArchive.add_program",
+            method,
             intervention_class=intervention_class,
             intervention=intervention,
             comparator=comparator,
@@ -438,6 +604,9 @@ class ExperimentArchive:
             one_fixed_look=one_fixed_look,
             independent_units=independent_units,
             metrics=dict(metrics),
+            rule_id=rule[0],
+            rule_version=rule[1],
+            rule_available_at=rule[2],
         )
         if control == treatment:
             refuse(
@@ -445,7 +614,6 @@ class ExperimentArchive:
                 experiment_id=name,
                 reason=f"program {name} declares the same treatment and control",
             )
-        current = self._programs.get(name)
         if current is not None:
             if not replace:
                 refuse(
@@ -457,14 +625,15 @@ class ExperimentArchive:
             has_run = any(
                 entry.run is not None for entry in self._entries.values() if entry.program == name
             )
-            if has_run and not _only_adds_metrics(current, program):
+            if has_run and not _only_adds_metrics_or_rule(current, program):
                 refuse(
                     _DUPLICATE,
                     kind="program",
                     name=name,
                     action=(
                         "an experiment of it has a recorded run; remove that run with "
-                        "remove_run first, or change only by adding metrics"
+                        "remove_run first, or change only by adding metrics or setting "
+                        "its decision rule"
                     ),
                 )
         for experiment_id, entry in self._entries.items():
@@ -472,20 +641,25 @@ class ExperimentArchive:
                 refuse(_TARGET, experiment_id=experiment_id, reason=_SAME_ARMS)
         self._programs[name] = program
 
-    def register(
+    def register(  # noqa: PLR0913
         self,
         experiment: str | Experiment,
         *,
         program: str,
         setting: str,
         independence_group: str,
-        protocol_id: str,
+        protocol_id: str | None = None,
         registered_at: datetime,
         planned_control: int | None = None,
         planned_treatment: int | None = None,
         enrollment_start: datetime | None = None,
         control: str | None = None,
         treatment: str | None = None,
+        registration_available_at: datetime | None = None,
+        rule_id: str | None = None,
+        rule_version: str | None = None,
+        rule_available_at: datetime | None = None,
+        backfilled: bool = False,
         replace: bool = False,
     ) -> None:
         """Record one experiment of a program, without a run.
@@ -493,9 +667,26 @@ class ExperimentArchive:
         ``experiment`` is an experiment ID or the ``Experiment`` a builder returned. From an
         ``Experiment``, its ID and the arms it declares are read from it and stored with the
         entry; otherwise arms come from ``control=`` and ``treatment=``, else the program's.
-        ``replace=True`` corrects an experiment that has no recorded run and keeps its
-        removed runs and exclusion; ``registered_at`` then cannot fall after a removed
-        run's pin or the exclusion.
+        ``protocol_id`` names the document that states the experiment's protocol, when
+        there is one.
+
+        ``registered_at`` is when the experiment was registered and
+        ``registration_available_at`` when the registration became available to the
+        team, ``registered_at`` when unset; neither can be in the future. ``rule_id`` and
+        ``rule_version`` override the program's decision rule for this experiment, both or
+        neither, and ``rule_available_at`` is when the override was adopted, now when
+        unset; an override equal to the program's rule is stored as none.
+        ``backfilled=True`` declares a registration entered after the experiment's
+        results, from a catalog whose registration dates are unknown, with
+        ``registered_at`` the time it is entered: facts dated before the registration are
+        then accepted, and the bounds against ``registered_at`` are not checked.
+
+        ``replace=True`` corrects an experiment and keeps its runs, exclusion and
+        recorded facts; ``registered_at`` then cannot fall after a removed run's pin or
+        the exclusion. Omitted ``registration_available_at`` and rule arguments keep their
+        current values (pass ``registration_available_at=registered_at`` or the program's
+        rule to return to the default); every other argument restates the registration.
+        With a run recorded, only ``registration_available_at`` and the rule can change.
         """
         self._register(
             experiment,
@@ -510,6 +701,11 @@ class ExperimentArchive:
             enrollment_start=enrollment_start,
             control=control,
             treatment=treatment,
+            registration_available_at=registration_available_at,
+            rule_id=rule_id,
+            rule_version=rule_version,
+            rule_available_at=rule_available_at,
+            backfilled=backfilled,
             replace=replace,
         )
 
@@ -571,17 +767,22 @@ class ExperimentArchive:
         program: str,
         setting: str,
         independence_group: str,
-        protocol_id: str,
+        protocol_id: str | None = None,
         registered_at: datetime,
         planned_control: int | None = None,
         planned_treatment: int | None = None,
         enrollment_start: datetime | None = None,
         control: str | None = None,
         treatment: str | None = None,
+        registration_available_at: datetime | None = None,
+        rule_id: str | None = None,
+        rule_version: str | None = None,
+        rule_available_at: datetime | None = None,
+        backfilled: bool = False,
         replace: bool = False,
         table_row: bool = False,
     ) -> None:
-        """Record one experiment; a field refusal names ``method`` as its model."""
+        """Record one experiment; every refusal of a field names ``method`` as its model."""
         self._require_program(method, program)
         if not isinstance(experiment, str | Experiment):
             refuse(
@@ -617,9 +818,31 @@ class ExperimentArchive:
                 treatment=treatment,
             )
         require_aware(method, "registered_at", registered_at)
-        if enrollment_start is not None:
-            require_aware(method, "enrollment_start", enrollment_start)
+        for field, value in (
+            ("enrollment_start", enrollment_start),
+            ("registration_available_at", registration_available_at),
+        ):
+            if value is not None:
+                require_aware(method, field, value)
+        _require_past(method, "registered_at", registered_at)
+        if registration_available_at is not None:
+            _require_past(method, "registration_available_at", registration_available_at)
         current = self._entries.get(experiment_id)
+        declared = self._programs[program]
+        override = _declared_rule(
+            method,
+            _NO_RULE if current is None else _rule_of(current),
+            rule_id,
+            rule_version,
+            rule_available_at,
+        )
+        if override[:2] == (declared.rule_id, declared.rule_version):
+            override = _NO_RULE
+        if registration_available_at is None and current is not None:
+            registration_available_at = current.registration_available_at
+        recorded = (
+            {} if current is None else {field: getattr(current, field) for field in _RECORDED}
+        )
         entry = _build(
             _Entry,
             method,
@@ -628,15 +851,19 @@ class ExperimentArchive:
             independence_group=independence_group,
             protocol_id=protocol_id,
             registered_at=registered_at,
+            registration_available_at=registration_available_at,
             planned_control=planned_control,
             planned_treatment=planned_treatment,
             enrollment_start=enrollment_start,
             control=control,
             treatment=treatment,
-            removed_runs=() if current is None else current.removed_runs,
-            excluded=None if current is None else current.excluded,
+            rule_id=override[0],
+            rule_version=override[1],
+            rule_available_at=override[2],
+            backfilled=backfilled,
+            **recorded,
         )
-        if len(set(_arms(self._programs[program], entry))) == 1:
+        if len(set(_arms(declared, entry))) == 1:
             refuse(_TARGET, experiment_id=experiment_id, reason=_SAME_ARMS)
         if current is not None:
             if not replace:
@@ -647,7 +874,7 @@ class ExperimentArchive:
                     action=_FRAME_DUPLICATE if table_row else _REGISTER_DUPLICATE,
                 )
             self._check_entry_order(experiment_id, entry, registration_moved=True)
-            if current.run is not None:
+            if current.run is not None and not _only_corrects_availability_or_rule(current, entry):
                 refuse(_DUPLICATE, kind="experiment", name=experiment_id, action=_REPLACE_WITH_RUN)
             if program != current.program and (current.excluded or current.removed_runs):
                 # Its exclusion or removed runs belong to the original program's record.
@@ -1481,14 +1708,22 @@ def _experiment_arms(
     )
 
 
-def _only_adds_metrics(current: _Program, proposed: _Program) -> bool:
-    unchanged_fields = current.model_dump(exclude={"metrics"}) == proposed.model_dump(
-        exclude={"metrics"}
+def _only_adds_metrics_or_rule(current: _Program, proposed: _Program) -> bool:
+    """Whether ``proposed`` keeps every declared fact of ``current`` but its rule and new metrics."""
+    changeable = {"metrics", "rule_id", "rule_version", "rule_available_at"}
+    unchanged_fields = current.model_dump(exclude=changeable) == proposed.model_dump(
+        exclude=changeable
     )
     kept_metrics = all(
         proposed.metrics.get(name) == metric for name, metric in current.metrics.items()
     )
     return unchanged_fields and kept_metrics
+
+
+def _only_corrects_availability_or_rule(current: _Entry, proposed: _Entry) -> bool:
+    """Whether ``proposed`` changes only the registration's availability and decision rule."""
+    correctable = {"registration_available_at", "rule_id", "rule_version", "rule_available_at"}
+    return current.model_dump(exclude=correctable) == proposed.model_dump(exclude=correctable)
 
 
 def _write_atomic(path: Path, payload: bytes, *, mode: int | None) -> None:

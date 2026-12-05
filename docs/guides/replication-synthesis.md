@@ -182,8 +182,9 @@ See [what Increment checks and what you declare](reuse-experiment-history.md#wha
 
 An experiment archive records the facts a program's experiments share once, and
 each experiment once, in one file you commit with your analysis code. It holds
-declarations and run references, not outcomes. Register each experiment before
-reading its results; save each run to a results store and add it to the archive.
+declarations, run references and final decisions, no measured outcomes; final
+decisions are declarations. Register each experiment before reading its results;
+save each run to a results store and add it to the archive.
 
 ```python
 from datetime import UTC, datetime

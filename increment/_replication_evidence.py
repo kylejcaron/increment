@@ -104,7 +104,7 @@ class Member(_WireRecord):
     control: _Text
     setting: _Text
     independence_group: _Text
-    protocol_id: _Text
+    protocol_id: _Text | None = None
     intervention: _Text
     comparator: _Text
     metric_definition: _Text
