@@ -288,8 +288,8 @@ tests/test_dashboard_group_laws.py 1
 tests/test_dashboard_group_source.py 2
 tests/test_dashboard_overview.py 8
 tests/test_dashboard_population.py 6
-# Dashboard formatter, overview and reading-evidence helpers pinned directly; no public route renders these fragments.
-tests/test_dashboard_result_evidence.py 18
+# Dashboard _format helpers pinned directly; no public route renders these fragments.
+tests/test_dashboard_result_evidence.py 15
 tests/test_errors.py 1
 tests/test_evidence_identity_parity.py 4
 # The health snapshot test injects allocation and trigger-rate results into one binding's
