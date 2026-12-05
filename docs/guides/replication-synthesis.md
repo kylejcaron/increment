@@ -434,12 +434,17 @@ If the archive refuses a request:
   experiment compared, or correct that experiment with `register(..., replace=True)`.
   (A program change while one of its experiments has a recorded run refuses
   `duplicate_entry` first, as above.)
-- `model.field.range` from `remove_run`: `at` is earlier than when the run was
-  added to the archive (its `pinned_at`). Pass the date you actually removed it.
-  From `exclude`: `at` is earlier than the experiment's `registered_at` or its
-  latest run's removal. Pass the date you actually excluded it. From `register`
-  with `replace=True`: `registered_at` is later than the experiment's exclusion;
-  pass the date it was actually registered.
+- `portfolio.event.invalid_chronology` from `register`, `add_run`, `remove_run` or
+  `exclude`: two dates are out of order. The refusal's `event` names the date and
+  `limit` the bound it broke. From `add_run`, the pin is
+  earlier than the run's `committed_at`, the experiment's `registered_at` or its
+  latest run removal. From `remove_run`, `at` is earlier than when the run was
+  pinned. From `exclude`, `at` is earlier than the experiment's `registered_at` or
+  its latest run removal. From `register` with `replace=True`, `registered_at` is
+  later than a removed run's pin or the exclusion. Pass the date the event
+  actually happened.
+- `model.field.range` from `add_run`, `remove_run` or `exclude`: `pinned_at` or
+  `at` is in the future. Date it now or earlier.
 - `model.field.type` or `model.field.length` from `exclude`: pass `at` as a
   timezone-aware datetime and a non-empty `reason`.
 - `portfolio.archive.outcome_dependent_exclusion` from `replication_set` or

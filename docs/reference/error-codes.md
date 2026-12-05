@@ -20356,7 +20356,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `event`, `experiment_id`, `limit`, `occurred_at`
 
-**Registering modules:** `increment._pin_refusals`, `increment.historical_prior_evidence`, `increment.portfolio.ledger`, `increment.portfolio.program_report`
+**Registering modules:** `increment._pin_refusals`, `increment.historical_prior_evidence`, `increment.portfolio.archive`, `increment.portfolio.ledger`, `increment.portfolio.program_report`
 
 <span id="portfolio.frontier.cells_unmatched"></span>
 

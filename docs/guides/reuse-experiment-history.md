@@ -288,6 +288,16 @@ one your catalog kept; this is the one moment that manifest is still needed, and
 a mismatch means the store no longer holds the catalogued run. Replay its saved
 paired payload with `JointCapture.replay`, then add the run.
 
+Give each run the dates your catalog recorded. Per experiment, oldest run first,
+add each run with `pinned_at=` set to when the catalog pinned it, and remove every
+run but the last with `remove_run` at the catalog's removal date and note. A pin or
+removal you leave undated is dated today, which says the result was not known
+before today, so a report at any earlier cutoff would leave it out. A pin falls on
+or after the run's `committed_at`, the experiment's `registered_at` and the
+previous run's removal; a removal falls on or after its pin; no date is in the
+future. A date out of order refuses `portfolio.event.invalid_chronology`, whose
+`limit` names the bound it broke; a future date refuses `model.field.range`.
+
 `saved_runs` finds runs nobody catalogued, and new work pins runs with
 `saved_runs` and `ExperimentArchive`, choosing the run its protocol names. The
 archive keeps a run's manifest hash outside the store from the moment `add_run`
@@ -296,17 +306,23 @@ records it, and `records` and `corpus` reopen the run against it. A listed item'
 kept the hash since the run was reported, compare `item.manifest_hash` with the
 catalog's before `add_run`, as the code below compares `opened.run.manifest_hash`;
 `add_run` then refuses `portfolio.corpus.run_mismatch` if the store changes in
-between. A kept payload, such as the `old/{eid}.json` files below, matches a listed
-run when `payload["run_manifest_hash"] == item.manifest_hash`, whatever its file
-name.
+between. A listed run brought in from a catalog takes the catalog's pin as
+`pinned_at=`, never `item.committed_at`: `committed_at` is when the run was saved,
+not when its result became available to decisions, and is only the earliest pin
+`add_run` accepts. A kept payload, such as the `old/{eid}.json` files below, matches
+a listed run when `payload["run_manifest_hash"] == item.manifest_hash`, whatever its
+file name.
 
 <!-- invisible-code-block: python
 import json
 from pathlib import Path
 
 kept = json.loads(Path("archive.json").read_text())
-fields = ("analysis_spec_hash", "run_id", "manifest_hash")
-catalog = {eid: [row["run"][key] for key in fields] for eid, row in kept["experiments"].items()}
+fields = ("analysis_spec_hash", "run_id", "manifest_hash", "pinned_at")
+catalog = {
+    eid: [[*(row["run"][key] for key in fields), None, None]]
+    for eid, row in kept["experiments"].items()
+}
 Path("catalog.json").write_text(json.dumps(catalog))
 registry = {
     eid: {"protocol_id": f"registry/{eid}/v1", "registered_at": "2026-01-05T00:00:00+00:00"}
@@ -327,9 +343,12 @@ from pathlib import Path
 from increment.portfolio import JointCapture
 
 registry = json.loads(Path("registry.json").read_text())
-catalog = json.loads(Path("catalog.json").read_text())  # ID: [spec hash, run ID, manifest]
+# ID: runs oldest first, each [spec hash, run ID, manifest, pinned, removed, note]
+catalog = json.loads(Path("catalog.json").read_text())
+payloads = [json.loads(path.read_text()) for path in Path("old").glob("*.json")]
+by_manifest = {payload["run_manifest_hash"]: payload for payload in payloads}
 migrated = ExperimentArchive.open("history/archive.json")
-for eid, (spec, run_id, manifest) in catalog.items():
+for eid, runs in catalog.items():
     migrated.register(
         eid,
         program="checkout-v1",
@@ -340,20 +359,22 @@ for eid, (spec, run_id, manifest) in catalog.items():
         planned_control=200,
         planned_treatment=200,
     )
-    opened = store.open_run(eid, spec, run_id)
-    if opened.run.manifest_hash != manifest:
-        raise ValueError(f"the store no longer holds the catalogued run for {eid}")
-    payload = json.loads(Path(f"old/{eid}.json").read_text())
-    migrated.add_run(store, opened.run, paired=JointCapture.replay(payload, run=opened))
+    for spec, run_id, manifest, pinned, removed, note in runs:
+        opened = store.open_run(eid, spec, run_id)
+        if opened.run.manifest_hash != manifest:
+            raise ValueError(f"the store no longer holds the catalogued run {run_id}")
+        paired = JointCapture.replay(by_manifest[manifest], run=opened)
+        pinned_at = datetime.fromisoformat(pinned)
+        migrated.add_run(store, opened.run, paired=paired, pinned_at=pinned_at)
+        if removed is not None:
+            migrated.remove_run(eid, at=datetime.fromisoformat(removed), note=note)
 migrated.save()
 moved = migrated.corpus(store, "checkout-v1", selection="outcome_independent")
 assert moved.to_json() == corpus.to_json()
 ```
 
-`add_run` sets each run's `pinned_at` to the migration time, not the time your
-catalog pinned it. The archive does not record availability dates, so keep the
-dated availability and pin records that
-[`summarize_program`](learn-across-experiments.md) needs.
+[`summarize_program`](learn-across-experiments.md) takes its dated availability
+and pin records from you, not from the archive, so keep them.
 
 ## Choose the next question
 

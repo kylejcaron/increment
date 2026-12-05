@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from math import sqrt
 from typing import TYPE_CHECKING, Literal
 from zoneinfo import ZoneInfo
@@ -463,7 +463,8 @@ def test_archive_times_out_of_order_name_their_bound(tmp_path: Path) -> None:
     opened = _saved(ParquetResultsStore(tmp_path), "early", 2, 0.1)
     archive = _archive(opened)
     corpus = EvidenceCorpus(trials=(_trial("early", opened),), selection="outcome_independent")
-    before_saved = opened.committed_at - timedelta(seconds=1)
+    minus_five = timezone(timedelta(hours=-5))
+    before_saved = (opened.committed_at - timedelta(seconds=1)).astimezone(minus_five)
     naive = archive.available_at.replace(tzinfo=None)
     for available, occurred_at in (
         (before_saved, before_saved.astimezone(UTC).isoformat()),

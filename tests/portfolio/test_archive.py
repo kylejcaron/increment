@@ -15,6 +15,7 @@ import numpy as np
 import polars as pl
 import pytest
 
+import increment.portfolio.archive as archive_module
 from increment import MetricSpec, Randomized, from_frame, run
 from increment.errors import CodedError, InvalidRequestError
 from increment.portfolio import (
@@ -42,8 +43,11 @@ from increment.synthesis import (
 FIXTURE = Path(__file__).parents[1] / "fixtures" / "experiment_archive_v1.json"
 MARKETS = ("east", "north", "south", "west")
 REGISTERED = datetime(2026, 1, 5, tzinfo=UTC)
-# Removal times fall after every run the tests pin, which add_run pins at the current time.
-LATER = datetime.now(UTC).replace(microsecond=0) + timedelta(days=1)
+# The archive's clock reads NOW, after every saved run; BASE dates pins and removals before it.
+NOW = datetime.now(UTC).replace(microsecond=0) + timedelta(days=30)
+BASE = NOW - timedelta(days=20)
+DAY = timedelta(days=1)
+SECOND = timedelta(seconds=1)
 PROGRAM_FILE = {
     "intervention_class": "checkout",
     "intervention": "new checkout",
@@ -135,6 +139,11 @@ def _code(excinfo):
 
 def _utc(moment):
     return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+@pytest.fixture(autouse=True)
+def _frozen_clock(monkeypatch):
+    monkeypatch.setattr(archive_module, "_now", lambda: NOW)
 
 
 def test_saved_archive_reopens_equal_from_another_directory(tmp_path, monkeypatch):
@@ -345,9 +354,9 @@ def test_remove_run_refusals_leave_the_archive_unchanged(tmp_path):
     archive.save()
     written = path.read_bytes()
     attempts = (
-        (LATER, "no run was added", "portfolio.archive.missing_entry"),
+        (BASE, "no run was added", "portfolio.archive.missing_entry"),
         (datetime(2026, 2, 1), "naive time", "model.field.type"),
-        (LATER, "", "model.field.length"),
+        (BASE, "", "model.field.length"),
     )
     for at, note, code in attempts:
         with pytest.raises(InvalidRequestError) as excinfo:
@@ -639,15 +648,13 @@ def _saved_experiments(saved):
 def test_add_run_records_the_run_and_writes_its_paired_summary(saved):
     archive = _archive(saved)
     east, paired = saved.runs["east"], saved.paired["east"]
-    before = datetime.now(UTC)
     archive.add_run(saved.store, east, paired=paired)
-    after = datetime.now(UTC)
     archive.save()
 
     row = _saved_experiments(saved)["east"]["run"]
     pinned_at = datetime.fromisoformat(row.pop("pinned_at"))
     assert row == _row(east)
-    assert pinned_at.tzinfo is not None and before <= pinned_at <= after
+    assert pinned_at == NOW
 
     payload = json.loads(_summary_path(saved, east).read_text())
     assert payload == paired.to_payload()
@@ -682,9 +689,12 @@ def test_add_run_takes_a_listed_run(saved):
 def test_add_run_refuses_a_listed_run_whose_stored_manifest_differs(saved):
     archive = _archive(saved)
     stale = replace(_east_item(saved), manifest_hash=saved.runs["north"].manifest_hash)
-    for paired in (None, saved.paired["east"]):
+    # A pin before the new save still names the changed run, not the order of times.
+    before_saved = stale.committed_at - SECOND
+    attempts = ((None, None), (saved.paired["east"], None), (None, before_saved))
+    for paired, pinned_at in attempts:
         with pytest.raises(CodedError) as excinfo:
-            archive.add_run(saved.store, stale, paired=paired)
+            archive.add_run(saved.store, stale, paired=paired, pinned_at=pinned_at)
         assert _code(excinfo) == "portfolio.corpus.run_mismatch"
     assert not (saved.root / "paired").exists()
     archive.save()
@@ -731,18 +741,15 @@ def test_add_run_refuses_a_run_with_other_arms(saved):
 @pytest.mark.integration
 def test_remove_run_refuses_a_time_before_the_run_was_pinned(saved):
     archive = _archive(saved)
-    before = datetime.now(UTC)
     archive.add_run(saved.store, saved.runs["east"], paired=saved.paired["east"])
     archive.save()
     path = saved.root / "archive.json"
     written = path.read_bytes()
     with pytest.raises(InvalidRequestError) as excinfo:
-        archive.remove_run("east", at=before - timedelta(seconds=1), note="removed too early")
-    context = excinfo.value.context
-    assert (_code(excinfo), context["model"], context["field"]) == (
-        "model.field.range",
-        "ExperimentArchive.remove_run",
-        "at",
+        archive.remove_run("east", at=NOW - SECOND, note="removed too early")
+    assert (_code(excinfo), excinfo.value.context["event"]) == (
+        "portfolio.event.invalid_chronology",
+        "run removal",
     )
     archive.save()
     assert path.read_bytes() == written
@@ -801,16 +808,16 @@ def test_add_run_replaces_a_truncated_paired_summary(saved):
 def test_second_run_refuses_until_removed(saved):
     archive = _archive(saved)
     east, rerun = saved.runs["east"], saved.runs["east-rerun"]
-    archive.add_run(saved.store, east, paired=saved.paired["east"])
+    archive.add_run(saved.store, east, paired=saved.paired["east"], pinned_at=BASE)
     with pytest.raises(CodedError) as excinfo:
         archive.add_run(saved.store, rerun)
     assert _code(excinfo) == "portfolio.archive.duplicate_entry"
 
-    first, mistake, again = (LATER + timedelta(days=day) for day in (0, 1, 2))
+    first, mistake, again = (BASE + day * DAY for day in (1, 3, 5))
     archive.remove_run("east", at=first, note="window was misconfigured")
-    archive.add_run(saved.store, rerun)
+    archive.add_run(saved.store, rerun, pinned_at=BASE + 2 * DAY)
     archive.remove_run("east", at=mistake, note="removed by mistake")
-    archive.add_run(saved.store, rerun)
+    archive.add_run(saved.store, rerun, pinned_at=BASE + 4 * DAY)
     archive.remove_run("east", at=again, note="superseded")
     archive.add_run(saved.store, rerun)
     archive.save()
@@ -839,11 +846,178 @@ def test_second_run_refuses_until_removed(saved):
     assert path.read_bytes() == written
 
 
+MINUS_FIVE = timezone(timedelta(hours=-5))
+LOCAL_BASE = BASE.astimezone(MINUS_FIVE)
+
+
+def _pin(archive, saved, name, pinned_at):
+    paired = saved.paired.get(name)
+    archive.add_run(saved.store, saved.runs[name], paired=paired, pinned_at=pinned_at)
+
+
+def _remove(archive, at):
+    archive.remove_run("east", at=at, note="window misconfigured")
+
+
+def _exclude(archive, eid, at):
+    archive.exclude(eid, reason="canceled before launch", at=at)
+
+
+def _reregister(archive, eid, registered_at):
+    _register(archive, eid, registered_at=registered_at, replace=True)
+
+
+def _before_saved(saved):
+    return saved.runs["east"].committed_at.astimezone(MINUS_FIVE) - SECOND
+
+
+def _local(days, seconds=0):
+    moment = LOCAL_BASE + days * DAY + seconds * SECOND
+    return lambda _saved: moment
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("act", "event", "eid", "at"),
+    [
+        pytest.param(
+            lambda a, s: _pin(a, s, "east", _before_saved(s)),
+            "archive pin",
+            "east",
+            _before_saved,
+            id="pin-before-saved",
+        ),
+        pytest.param(
+            lambda a, s: (
+                _reregister(a, "east", LOCAL_BASE + 2 * DAY),
+                _pin(a, s, "east", LOCAL_BASE + DAY),
+            ),
+            "archive pin",
+            "east",
+            _local(1),
+            id="pin-before-registration",
+        ),
+        pytest.param(
+            lambda a, s: (
+                _pin(a, s, "east", LOCAL_BASE + DAY),
+                _remove(a, LOCAL_BASE + 3 * DAY),
+                _pin(a, s, "east-rerun", LOCAL_BASE + 2 * DAY),
+            ),
+            "archive pin",
+            "east",
+            _local(2),
+            id="pin-before-removal",
+        ),
+        pytest.param(
+            lambda a, s: (
+                _pin(a, s, "east", LOCAL_BASE + 2 * DAY),
+                _remove(a, LOCAL_BASE + DAY),
+            ),
+            "run removal",
+            "east",
+            _local(1),
+            id="removal-before-pin",
+        ),
+        pytest.param(
+            lambda a, s: _exclude(a, "north", REGISTERED.astimezone(MINUS_FIVE) - DAY),
+            "exclusion",
+            "north",
+            lambda _saved: REGISTERED - DAY,
+            id="exclusion-before-registration",
+        ),
+        pytest.param(
+            lambda a, s: (
+                _pin(a, s, "east", LOCAL_BASE + DAY),
+                _remove(a, LOCAL_BASE + 3 * DAY),
+                _exclude(a, "east", LOCAL_BASE + 2 * DAY),
+            ),
+            "exclusion",
+            "east",
+            _local(2),
+            id="exclusion-before-removal",
+        ),
+        pytest.param(
+            lambda a, s: (
+                _exclude(a, "west", LOCAL_BASE + DAY),
+                _reregister(a, "west", LOCAL_BASE + 2 * DAY),
+            ),
+            "registration",
+            "west",
+            _local(2),
+            id="registration-after-exclusion",
+        ),
+        pytest.param(
+            lambda a, s: (
+                _pin(a, s, "east", LOCAL_BASE + DAY),
+                _remove(a, LOCAL_BASE + 2 * DAY),
+                _reregister(a, "east", LOCAL_BASE + DAY + SECOND),
+            ),
+            "registration",
+            "east",
+            _local(1, seconds=1),
+            id="registration-after-removed-pin",
+        ),
+    ],
+)
+def test_every_ordering_hazard_raises_one_code_naming_its_bound(saved, act, event, eid, at):
+    archive = _archive(saved)
+    with pytest.raises(InvalidRequestError) as excinfo:
+        act(archive, saved)
+    context = excinfo.value.context
+    assert _code(excinfo) == "portfolio.event.invalid_chronology"
+    assert set(context) == {"event", "occurred_at", "experiment_id", "limit"}
+    assert (context["event"], context["experiment_id"]) == (event, eid)
+    assert context["occurred_at"] == at(saved).astimezone(UTC).isoformat()
+
+
+@pytest.mark.integration
+def test_dates_in_the_future_refuse(saved):
+    path = saved.root / "archive.json"
+    archive = _archive(saved)
+    archive.add_run(saved.store, saved.runs["east"], paired=saved.paired["east"], pinned_at=BASE)
+    archive.save()
+    written = path.read_bytes()
+    future = NOW + SECOND
+    attempts = (
+        (lambda: _pin(archive, saved, "north", future), "add_run", "pinned_at"),
+        (lambda: _remove(archive, future), "remove_run", "at"),
+        (lambda: _exclude(archive, "north", future), "exclude", "at"),
+    )
+    for attempt, method, field in attempts:
+        with pytest.raises(InvalidRequestError) as excinfo:
+            attempt()
+        context = excinfo.value.context
+        assert (_code(excinfo), context["model"], context["field"]) == (
+            "model.field.range",
+            f"ExperimentArchive.{method}",
+            field,
+        )
+    archive.save()
+    assert path.read_bytes() == written
+
+
+@pytest.mark.integration
+def test_backfilled_runs_keep_their_catalog_dates(saved):
+    path = saved.root / "archive.json"
+    archive = _archive(saved)
+    _pin(archive, saved, "east", BASE + DAY)
+    archive.remove_run("east", at=BASE + 2 * DAY, note="wrong window")
+    _pin(archive, saved, "east-rerun", BASE + 3 * DAY)
+    archive.save()
+    ExperimentArchive.open(path).save()
+
+    entry = _saved_experiments(saved)["east"]
+    assert [(row["pinned_at"], row["removed_at"]) for row in entry["removed_runs"]] == [
+        (_utc(BASE + DAY), _utc(BASE + 2 * DAY))
+    ]
+    assert entry["run"]["pinned_at"] == _utc(BASE + 3 * DAY)
+
+
 @pytest.mark.integration
 def test_replace_refuses_while_a_run_is_recorded(saved):
     archive = _archive(saved)
     east = saved.runs["east"]
-    archive.add_run(saved.store, east, paired=saved.paired["east"])
+    archive.add_run(saved.store, east, paired=saved.paired["east"], pinned_at=BASE)
     euros = ArchivedMetric(REVENUE.definition, "EUR", untransformed=True)
     corrections = (
         lambda: _register(archive, "east", setting="east coast", replace=True),
@@ -855,7 +1029,7 @@ def test_replace_refuses_while_a_run_is_recorded(saved):
             correct()
         assert _code(excinfo) == "portfolio.archive.duplicate_entry"
 
-    archive.remove_run("east", at=LATER, note="wrong setting")
+    archive.remove_run("east", at=BASE + DAY, note="wrong setting")
     for correct in corrections:
         correct()
     archive.save()
@@ -868,8 +1042,8 @@ def test_replace_refuses_while_a_run_is_recorded(saved):
 def test_adding_a_metric_keeps_recorded_runs(saved):
     archive = _archive(saved)
     for eid in MARKETS:
-        archive.add_run(saved.store, saved.runs[eid], paired=saved.paired[eid])
-    archive.remove_run("east", at=LATER, note="window was misconfigured")
+        archive.add_run(saved.store, saved.runs[eid], paired=saved.paired[eid], pinned_at=BASE)
+    archive.remove_run("east", at=BASE + DAY, note="window was misconfigured")
     archive.add_run(saved.store, saved.runs["east-rerun"])
     archive.save()
     recorded = _saved_experiments(saved)
@@ -943,10 +1117,10 @@ def _expected(saved, roster):
     return tuple(_captured(member, saved.runs[member.experiment_id]) for member in roster.members)
 
 
-def _with_runs(saved, markets=MARKETS):
+def _with_runs(saved, markets=MARKETS, pinned_at=None):
     archive = _archive(saved)
     for eid in markets:
-        archive.add_run(saved.store, saved.runs[eid], paired=saved.paired[eid])
+        archive.add_run(saved.store, saved.runs[eid], paired=saved.paired[eid], pinned_at=pinned_at)
     return archive
 
 
@@ -985,7 +1159,10 @@ def test_correcting_an_excluded_registration_cannot_date_it_after_the_exclusion(
     archive.exclude("west", reason="canceled before launch", at=excluded_at)
     with pytest.raises(InvalidRequestError) as excinfo:
         _register(archive, "west", registered_at=datetime(2026, 1, 11, tzinfo=UTC), replace=True)
-    assert _code(excinfo) == "model.field.range"
+    assert (_code(excinfo), excinfo.value.context["event"]) == (
+        "portfolio.event.invalid_chronology",
+        "registration",
+    )
     _register(archive, "west", setting="West", replace=True)
 
 
@@ -1026,17 +1203,17 @@ def test_excluded_experiments_leave_the_set_and_are_named_in_its_inclusion_rule(
 
     # A set built before a later exclusion cannot pass its old note off as a reason.
     _register(archive, "zz")
-    archive.exclude("zz", reason="registered by mistake", at=LATER)
+    archive.exclude("zz", reason="registered by mistake", at=BASE)
     with pytest.raises(CodedError) as excinfo:
         archive.records(ParquetResultsStore(tmp_path / "runs"), generated_only)
     assert _code(excinfo) == "portfolio.archive.replication_set_mismatch"
 
     # Even when every left-out experiment is excluded, an outdated note refuses.
-    archive.exclude("central", reason="registered by mistake", at=LATER)
+    archive.exclude("central", reason="registered by mistake", at=BASE)
     current = _replication_set(archive, inclusion_rule=None)
     archive.records(ParquetResultsStore(tmp_path / "runs"), current)
     _register(archive, "zzz")
-    archive.exclude("zzz", reason="registered by mistake", at=LATER)
+    archive.exclude("zzz", reason="registered by mistake", at=BASE)
     with pytest.raises(CodedError) as excinfo:
         archive.records(ParquetResultsStore(tmp_path / "runs"), current)
     assert _code(excinfo) == "portfolio.archive.replication_set_mismatch"
@@ -1087,12 +1264,14 @@ def test_pooled_estimate_is_withheld_with_one_market_without_a_run(saved):
 
 @pytest.mark.integration
 def test_removed_run_note_survives_synthesis(saved):
-    archive = _with_runs(saved)
+    archive = _with_runs(saved, pinned_at=BASE)
     plus_two = timezone(timedelta(hours=2))
-    latest = LATER + timedelta(days=2)
+    latest = BASE + 3 * DAY
+    archive.remove_run("west", at=BASE + DAY, note="window misconfigured")
+    archive.add_run(
+        saved.store, saved.runs["west"], paired=saved.paired["west"], pinned_at=BASE + 2 * DAY
+    )
     archive.remove_run("west", at=latest.astimezone(plus_two), note="arms were swapped")
-    archive.add_run(saved.store, saved.runs["west"], paired=saved.paired["west"])
-    archive.remove_run("west", at=LATER, note="window misconfigured")
     replications = _replication_set(archive)
     records = archive.records(saved.store, replications)
 
@@ -1111,10 +1290,10 @@ def test_set_from_registration_works_after_runs_are_added(saved):
     archive = _archive(saved)
     before = _replication_set(archive)
     for eid in MARKETS:
-        archive.add_run(saved.store, saved.runs[eid], paired=saved.paired[eid])
+        archive.add_run(saved.store, saved.runs[eid], paired=saved.paired[eid], pinned_at=BASE)
     assert _replication_set(archive) == before
     assert archive.records(saved.store, before) == _expected(saved, before)
-    archive.remove_run("east", at=LATER, note="window misconfigured")
+    archive.remove_run("east", at=BASE + DAY, note="window misconfigured")
     assert _replication_set(archive) == before
 
 
@@ -1293,22 +1472,23 @@ def test_corpus_marks_an_experiment_without_a_run_unavailable(saved):
 def test_exclude_and_add_run_refusals_leave_the_archive_unchanged(saved):
     path = saved.root / "archive.json"
     archive = _archive(saved)
-    archive.add_run(saved.store, saved.runs["east"], paired=saved.paired["east"])
-    archive.exclude("west", reason="canceled before launch", at=LATER)
+    archive.add_run(saved.store, saved.runs["east"], paired=saved.paired["east"], pinned_at=BASE)
+    archive.exclude("west", reason="canceled before launch", at=BASE)
     archive.save()
     written = path.read_bytes()
     attempts = (
-        ("central", LATER, "never registered", "portfolio.archive.missing_entry"),
-        ("east", LATER, "its result looked wrong", "portfolio.archive.duplicate_entry"),
-        ("west", LATER, "excluded twice", "portfolio.archive.duplicate_entry"),
+        ("central", BASE, "never registered", "portfolio.archive.missing_entry"),
+        ("east", BASE, "its result looked wrong", "portfolio.archive.duplicate_entry"),
+        ("west", BASE, "excluded twice", "portfolio.archive.duplicate_entry"),
         ("north", datetime(2026, 2, 1), "naive time", "model.field.type"),
-        ("north", LATER, "", "model.field.length"),
-        ("north", REGISTERED - timedelta(days=1), "before registration", "model.field.range"),
+        ("north", BASE, "", "model.field.length"),
+        ("north", REGISTERED - DAY, "before registration", "portfolio.event.invalid_chronology"),
     )
     for eid, at, reason, code in attempts:
         with pytest.raises(InvalidRequestError) as excinfo:
             archive.exclude(eid, reason=reason, at=at)
         assert _code(excinfo) == code
+    assert excinfo.value.context["event"] == "exclusion"
     with pytest.raises(InvalidRequestError) as excinfo:
         archive.add_run(saved.store, saved.runs["west"], paired=saved.paired["west"])
     assert _code(excinfo) == "portfolio.archive.duplicate_entry"
@@ -1316,18 +1496,21 @@ def test_exclude_and_add_run_refusals_leave_the_archive_unchanged(saved):
     archive.save()
     assert path.read_bytes() == written
 
-    archive.remove_run("east", at=LATER, note="window misconfigured")
+    archive.remove_run("east", at=BASE + DAY, note="window misconfigured")
     with pytest.raises(InvalidRequestError) as excinfo:
-        archive.exclude("east", reason="not rerun", at=LATER - timedelta(seconds=1))
-    assert (_code(excinfo), excinfo.value.context["field"]) == ("model.field.range", "at")
+        archive.exclude("east", reason="not rerun", at=BASE + DAY - SECOND)
+    assert (_code(excinfo), excinfo.value.context["event"]) == (
+        "portfolio.event.invalid_chronology",
+        "exclusion",
+    )
 
 
 @pytest.mark.integration
 def test_excluding_a_seen_result_refuses_an_outcome_independent_set_or_corpus(saved):
-    archive = _with_runs(saved)
+    archive = _with_runs(saved, pinned_at=BASE)
     before = _replication_set(archive, experiments=MARKETS[1:], inclusion_rule="launched")
-    archive.remove_run("east", at=LATER, note="window misconfigured")
-    archive.exclude("east", reason="window misconfigured; not rerun", at=LATER)
+    archive.remove_run("east", at=BASE + DAY, note="window misconfigured")
+    archive.exclude("east", reason="window misconfigured; not rerun", at=BASE + DAY)
     _add_program(archive, name="checkout-v2")
     with pytest.raises(InvalidRequestError) as excinfo:
         _register(archive, "east", program="checkout-v2", replace=True)
@@ -1365,7 +1548,7 @@ def test_excluding_a_never_run_experiment_lets_synthesis_and_relationships_run(s
         estimate_trial_relationship(_corpus(archive, saved.store), metrics=METRICS)
     assert _code(excinfo) == "portfolio.relationship.trial_ineligible"
 
-    archive.exclude("west", reason="canceled before launch", at=LATER)
+    archive.exclude("west", reason="canceled before launch", at=BASE)
     replications = _replication_set(archive, inclusion_rule=None)
     records = archive.records(saved.store, replications)
     assert records == _expected(saved, _roster(_roster().members[:3]))
@@ -1400,10 +1583,10 @@ def test_corpus_refuses_a_missing_unreadable_or_foreign_paired_summary(saved):
 
 @pytest.mark.integration
 def test_corpus_replays_after_a_run_is_replaced(saved):
-    archive = _with_runs(saved)
+    archive = _with_runs(saved, pinned_at=BASE)
     east, rerun = saved.runs["east"], saved.runs["east-paired-rerun"]
     assert rerun.manifest_hash != east.manifest_hash
-    archive.remove_run("east", at=LATER, note="window misconfigured")
+    archive.remove_run("east", at=BASE + DAY, note="window misconfigured")
     archive.add_run(saved.store, rerun, paired=saved.paired["east-paired-rerun"])
     _summary_path(saved, east).unlink()
     east_trial = _corpus(archive, saved.store).trials[0]

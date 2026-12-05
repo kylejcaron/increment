@@ -73,7 +73,8 @@ The file is JSON indented by two spaces, with sorted keys and a trailing
 newline, so each experiment sits on its own lines and a merge conflict is
 line-level. `programs` is keyed by program name and `experiments` by experiment
 ID. Times are UTC. An experiment's `run` is `null` or holds `analysis_spec_hash`,
-`run_id`, `manifest_hash` and `pinned_at` (when the run was recorded in the
+`run_id`, `manifest_hash` and `pinned_at` (when the run's result became available,
+as `add_run(..., pinned_at=)` declared it, or when `add_run` recorded it in the
 archive). `removed_runs` lists each removed run with its `removed_at` and `note`,
 sorted by `removed_at`, then `run_id`. `excluded` is `null` or holds `at` and
 `reason` from `exclude`; an excluded experiment has a `null` `run`. `open()`
