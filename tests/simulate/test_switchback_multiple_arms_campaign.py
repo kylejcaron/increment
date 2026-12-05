@@ -7,6 +7,7 @@ freedom and p-value, to a relative tolerance of 1e-9.
 
 from __future__ import annotations
 
+import json
 import math
 from fractions import Fraction
 
@@ -22,6 +23,8 @@ from calibration.switchback_multiple_arms import (
     GRID,
     NULL_REPS,
     arm_contrast,
+    arm_contrasts,
+    arm_effects,
     clopper_pearson,
     counted_rejections,
     detectable_inflation,
@@ -220,6 +223,34 @@ def test_familywise_error_counts_any_null_arm_rejection():
     rejected = np.array([[True, False], [False, True], [False, False]])
     assert familywise_error(rejected, np.array([True, False])).tolist() == [True, False, False]
     assert familywise_error(rejected, np.array([False, True])).tolist() == [False, True, False]
+
+
+def test_arm_effects_assigns_each_label_its_declared_effect():
+    labels = np.array([[[["A", "B"], ["B", "A"]]]])
+    effects = arm_effects(labels, {"A": 0.0, "B": 2.0})
+    assert effects.shape == labels.shape
+    assert np.array_equal(effects, np.array([[[[0.0, 2.0], [2.0, 0.0]]]]))
+
+
+def test_arm_effects_refuses_an_undeclared_label():
+    labels = np.array([[[["A", "C"]]]])
+    with pytest.raises(KeyError):
+        arm_effects(labels, {"A": 0.0, "B": 2.0})
+
+
+@pytest.mark.parametrize("shared", [False, True])
+@pytest.mark.parametrize("alternative", ["two-sided", "greater", "less"])
+def test_arm_contrasts_match_the_per_arm_contrast_exactly(shared, alternative):
+    counts = SCHEDULES["K6_A2_B2_C2"]
+    rng = np.random.default_rng(23)
+    labels = draw_schedule(rng, reps=3, units=4, cycles=5, counts=counts, shared=shared)
+    totals = rng.standard_normal(labels.shape)
+    both = arm_contrasts(labels, totals, ("B", "C"), "A", shared=shared, alternative=alternative)
+    assert set(both) == {"B", "C"}
+    for arm in ("B", "C"):
+        single = arm_contrast(labels, totals, arm, "A", shared=shared, alternative=alternative)
+        for field in ("point", "se", "dof", "p", "available"):
+            assert np.array_equal(getattr(both[arm], field), getattr(single, field)), (arm, field)
 
 
 def _mean_point(*, carryover, reps, seed):
@@ -463,6 +494,35 @@ def test_campaign_refuses_to_overwrite_existing_records(tmp_path):
     with pytest.raises(FileExistsError):
         main(["--out", str(tmp_path), "--cells", "null K3 U4 C14 unit two-sided rho=0.5"])
     assert (tmp_path / "records.jsonl").read_text() == "kept\n"
+
+
+def _records_without_wall_seconds(out):
+    records = [json.loads(line) for line in (out / "records.jsonl").read_text().splitlines()]
+    for record in records:
+        del record["wall_seconds"]
+    return records
+
+
+@pytest.mark.integration
+def test_worker_records_match_serial_run_in_cell_order(tmp_path):
+    # the first cell draws 20,000 replicates and the second 5,000, so with two workers
+    # the second finishes first; the output must still lead with the first
+    selector = ",".join(
+        [
+            "null K3 U4 C14 unit two-sided rho=0.0",
+            "alternative K3 U4 C14 unit two-sided rho=0.5 carry=0.5",
+            "null K3 U4 C14 shared two-sided rho=0.5",
+        ]
+    )
+    assert main(["--out", str(tmp_path / "serial"), "--cells", selector, "--workers", "1"]) == 0
+    assert main(["--out", str(tmp_path / "parallel"), "--cells", selector, "--workers", "2"]) == 0
+    serial = _records_without_wall_seconds(tmp_path / "serial")
+    assert [record["cell"] for record in serial] == [
+        "null/K3_A1_B1_C1/U4/C14/unit_cycle/two-sided/rho0.0/carry0.0",
+        "alternative/K3_A1_B1_C1/U4/C14/unit_cycle/two-sided/rho0.5/carry0.5",
+        "null/K3_A1_B1_C1/U4/C14/shared_block/two-sided/rho0.5/carry0.0",
+    ]
+    assert _records_without_wall_seconds(tmp_path / "parallel") == serial
 
 
 def test_wrong_sign_rejection_of_a_non_null_arm_is_not_power():
