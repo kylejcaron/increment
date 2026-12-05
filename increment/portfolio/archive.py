@@ -538,7 +538,8 @@ class ExperimentArchive:
         catalog takes the catalog's pin, never the run's ``committed_at``, which is only
         when the run was saved. The pin must have a time zone and fall on or after the
         run's ``committed_at``, the experiment's ``registered_at`` and its latest run
-        removal, and not in the future.
+        removal, and not in the future (an undated pin set to ``committed_at`` may sit
+        up to a few minutes ahead).
         """
         experiment_id = run.experiment_id
         entry = self._entries.get(experiment_id)

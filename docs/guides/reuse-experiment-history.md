@@ -295,8 +295,8 @@ leave undated is dated today, or at the run's save time if that is a few minutes
 later; it says the result was not known before then, so a report at any earlier
 cutoff would leave it out. A pin falls on
 or after the run's `committed_at`, the experiment's `registered_at` and the
-previous run's removal; a removal falls on or after its pin; no date is in the
-future. A date out of order refuses `portfolio.event.invalid_chronology`, whose
+previous run's removal; a removal falls on or after its pin; no date you give is
+in the future. A date out of order refuses `portfolio.event.invalid_chronology`, whose
 `limit` names the bound it broke; a future date refuses `model.field.range`.
 
 `saved_runs` finds runs nobody catalogued, and new work pins runs with
