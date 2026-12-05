@@ -906,26 +906,34 @@ def test_percentile_segment_refusal_keeps_its_code_for_a_triggered_sequential_pl
     assert "fixed value" not in str(raised.value.context.get("route", ""))
 
 
+_CUPED_BASELINE = Baseline(mean=1.0, var=1.0, cuped_rho=0.4)
+
+
 @pytest.mark.parametrize(
-    ("baseline", "sequential", "offers_fixed_threshold"),
+    ("baseline", "baseline_b", "sequential", "offers_fixed_threshold"),
     [
         # CUPED makes the plan adjusted, which percentile planning refuses everywhere, but a
         # fixed threshold with CUPED is a plan the segment solver sizes.
-        (Baseline(mean=1.0, var=1.0, cuped_rho=0.4), False, True),
+        (_CUPED_BASELINE, None, False, True),
         # The segment solvers refuse partial compliance whatever the winsorization.
-        (Baseline(mean=1.0, var=1.0, compliance=0.5), False, False),
+        (Baseline(mean=1.0, var=1.0, compliance=0.5), None, False, False),
+        # ...including when only the second segment's baseline has it.
+        (_CUPED_BASELINE, Baseline(mean=1.0, var=1.0, compliance=0.5), False, False),
         # The segment solvers are fixed-horizon only.
-        (Baseline(mean=1.0, var=1.0, cuped_rho=0.4), True, False),
+        (_CUPED_BASELINE, None, True, False),
     ],
 )
 def test_percentile_segment_offers_a_fixed_threshold_only_when_the_segment_solver_plans_it(
-    baseline: Baseline, sequential: bool, offers_fixed_threshold: bool
+    baseline: Baseline,
+    baseline_b: Baseline | None,
+    sequential: bool,
+    offers_fixed_threshold: bool,
 ) -> None:
     plan = _randomized_percentile_procedure("two-sided")
     if sequential:
         plan = plan.model_copy(update={"inference": GaussianScoreMixture()})
     with pytest.raises(CapabilityError) as raised:
-        segment_pairwise_achieved_power(40, 0.1, 0.0, 0.5, 0.5, baseline, plan)
+        segment_pairwise_achieved_power(40, 0.1, 0.0, 0.5, 0.5, baseline, plan, baseline_b)
     assert raised.value.code == PERCENTILE_REFUSAL
     offered = "fixed value" in str(raised.value.context.get("route", ""))
     assert offered is offers_fixed_threshold
@@ -933,5 +941,7 @@ def test_percentile_segment_offers_a_fixed_threshold_only_when_the_segment_solve
         fixed = plan.model_copy(
             update={"metric": plan.metric.model_copy(update={"winsorization": "fixed"})}
         )
-        result = segment_pairwise_achieved_power(40, 0.1, 0.0, 0.5, 0.5, baseline, fixed)
+        result = segment_pairwise_achieved_power(
+            40, 0.1, 0.0, 0.5, 0.5, baseline, fixed, baseline_b
+        )
         assert 0.0 < result.power < 1.0
