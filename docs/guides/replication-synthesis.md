@@ -154,7 +154,30 @@ from increment.errors import InvalidRequestError
 
 cuped = Method.cuped(covariates=CupedCovariate(name="pre_revenue", kind="continuous"))
 cuped_members = tuple(
-    Member(**member.model_dump(exclude={"schema_version"}), method=cuped) for member in members
+    Member(
+        experiment_id=f"checkout-{market}",
+        metric="revenue",
+        treatment="new",
+        control="current",
+        setting=market,
+        independence_group=market,
+        protocol_id=f"checkout/{market}/28-day-v1",
+        intervention="new checkout v1",
+        comparator="current checkout v1",
+        metric_definition="28-day revenue per assigned account, v1",
+        metric_unit="USD per account",
+        observation_window="first 28 days after assignment",
+        randomization_unit="account",
+        fixed_terminal=True,
+        independent_units=True,
+        untransformed=True,
+        finite_variance=True,
+        positive_ratio_scale=True,
+        planned_n_control=200,
+        planned_n_treat=200,
+        method=cuped,
+    )
+    for market in ("north", "south", "west")
 )
 cuped_roster = roster.model_copy(update={"members": cuped_members})
 
@@ -277,10 +300,11 @@ records. A bare name does not match a run that read an alias binding, because
 the binding is part of what the run recorded. A covariate the run did not name
 cannot be checked: the implicit `n_pre_periods` total (bind the pre-period
 measure with `missing="zero"` instead), and a moments file exported with one
-CUPED method per metric, which holds the covariate without its name (combine
-from the data it was exported from). CUPED runs saved before this release must
-be rerun before their estimates can be combined; their refusal's reason is
-`recorded_before_cuped_hash_format`.
+scalar CUPED method per metric, which does not yet record the covariate's name
+(combine from the data it was exported from, or export with a second scalar
+CUPED method on the metric, whose evidence names each covariate). CUPED runs
+saved before this release must be rerun before their estimates can be
+combined; their refusal's reason is `recorded_before_cuped_hash_format`.
 
 | Member declares | The run's estimates for the metric | `capture` takes |
 |---|---|---|

@@ -1746,7 +1746,8 @@ CONSUMER_CONTRACTS: tuple[ConsumerContract, ...] = (
                 ingress,
                 "Member(method=Method.cuped(...)) → capture() → synthesize()",
                 ingress,
-                "the cube carries per-method CUPED evidence, which names the covariate"
+                "the export carries more than one scalar CUPED method on the metric, whose "
+                "per-method evidence names the covariate"
                 if ingress == "from_moments"
                 else "the member declares the run's scalar CUPED covariate by name",
                 "supported",
@@ -1838,14 +1839,17 @@ CONSUMER_CONTRACTS: tuple[ConsumerContract, ...] = (
                 "from_moments_unnamed_covariate",
                 "Member(method=Method.cuped(covariates=CupedCovariate(...))) → capture()",
                 "from_moments",
-                "the cube holds the covariate without its name, as an export with one CUPED "
-                "method per metric does",
-                "source_limited",
+                "an export with one scalar CUPED method per metric holds the covariate without "
+                "its name",
+                "unfinished",
                 "tests.test_synthesis::test_cuped_run_without_a_covariate_name_refuses_a_named_declaration",
-                reason="The cube does not record which covariate it holds, so capture refuses "
-                "synthesis.target_mismatch with reason covariate_not_named. Combine from the "
-                "unit-level input instead.",
+                reason="The export does not yet record which covariate the cube holds, so "
+                "capture refuses synthesis.target_mismatch with reason covariate_not_named. "
+                "Until it does, combine from the unit-level input, or export with a second "
+                "scalar CUPED method on the metric, whose per-method evidence names each "
+                "covariate.",
                 stage="capture",
+                tracker="kjr3",
             ),
         ),
     ),

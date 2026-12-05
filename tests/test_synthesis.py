@@ -660,8 +660,10 @@ def test_cuped_run_without_a_covariate_name_refuses_a_named_declaration(ingress)
     from increment.errors import InvalidRequestError
     from tests.capability_consumers_auxiliary import assert_expected
 
-    method = Method.cuped() if ingress == "from_definitions" else _CUPED
-    envelope = _cuped_envelope(ingress, "cuped-a", method=method, anonymous_moments=True)
+    if ingress == "from_definitions":
+        envelope = _cuped_envelope(ingress, "cuped-a", method=Method.cuped())
+    else:
+        envelope = _cuped_envelope(ingress, "cuped-a", method=_CUPED, anonymous_moments=True)
     with pytest.raises(InvalidRequestError) as caught:
         _cuped_capture(envelope, "cuped-a", _CUPED)
     assert caught.value.code == "synthesis.target_mismatch"

@@ -30,7 +30,7 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 | Capability | Unit summary | Unit panel | Switchback panel | Definitions | Unit-day artifact | Portable moments |
 |---|---|---|---|---|---|---|
 | Synthesis across independent experiment replications | [supported (conditional)](#capability-ingresses-independent-replication-synthesis-from_unit_summary) | [supported (conditional)](#capability-ingresses-independent-replication-synthesis-from_unit_panel) | [refused (conditional)](#capability-ingresses-independent-replication-synthesis-from_switchback_panel) | [supported (conditional)](#capability-ingresses-independent-replication-synthesis-from_definitions) | [supported (conditional)](#capability-ingresses-independent-replication-synthesis-from_unit_day_artifact) | [supported (conditional)](#capability-ingresses-independent-replication-synthesis-from_moments) |
-| Synthesis of CUPED estimates across independent experiment replications | [supported (conditional)](#capability-ingresses-cuped-replication-synthesis-from_unit_summary) | [supported (conditional)](#capability-ingresses-cuped-replication-synthesis-from_unit_panel) | [refused (conditional)](#capability-ingresses-cuped-replication-synthesis-from_switchback_panel) | [supported / refused / unfinished (conditional)](#capability-ingresses-cuped-replication-synthesis-from_definitions) | [supported / refused (conditional)](#capability-ingresses-cuped-replication-synthesis-from_unit_day_artifact) | [supported / source limited (conditional)](#capability-ingresses-cuped-replication-synthesis-from_moments) |
+| Synthesis of CUPED estimates across independent experiment replications | [supported (conditional)](#capability-ingresses-cuped-replication-synthesis-from_unit_summary) | [supported (conditional)](#capability-ingresses-cuped-replication-synthesis-from_unit_panel) | [refused (conditional)](#capability-ingresses-cuped-replication-synthesis-from_switchback_panel) | [supported / refused / unfinished (conditional)](#capability-ingresses-cuped-replication-synthesis-from_definitions) | [supported / refused (conditional)](#capability-ingresses-cuped-replication-synthesis-from_unit_day_artifact) | [supported / unfinished (conditional)](#capability-ingresses-cuped-replication-synthesis-from_moments) |
 | Capture and verify uncertainty between two paired mean effects | [supported (conditional)](#capability-ingresses-paired-effect-capture-from_unit_summary) | [not measured](#capability-ingresses-paired-effect-capture-from_unit_panel) | [not measured](#capability-ingresses-paired-effect-capture-from_switchback_panel) | [supported (conditional)](#capability-ingresses-paired-effect-capture-from_definitions) | [not measured](#capability-ingresses-paired-effect-capture-from_unit_day_artifact) | [not measured](#capability-ingresses-paired-effect-capture-from_moments) |
 | Observed trade-offs between two mean effects | [supported (conditional)](#capability-ingresses-observed-frontier-from_unit_summary) | [supported (conditional)](#capability-ingresses-observed-frontier-from_unit_panel) | [refused (conditional)](#capability-ingresses-observed-frontier-from_switchback_panel) | [supported (conditional)](#capability-ingresses-observed-frontier-from_definitions) | [supported (conditional)](#capability-ingresses-observed-frontier-from_unit_day_artifact) | [supported (conditional)](#capability-ingresses-observed-frontier-from_moments) |
 | Declared + exploratory metrics in one physical capture | [refused (conditional)](#capability-ingresses-shared-capture-exploratory-from_unit_summary) | [refused (conditional)](#capability-ingresses-shared-capture-exploratory-from_unit_panel) | [refused (conditional)](#capability-ingresses-shared-capture-exploratory-from_switchback_panel) | [supported (conditional)](#capability-ingresses-shared-capture-exploratory-from_definitions) | [refused (conditional)](#capability-ingresses-shared-capture-exploratory-from_unit_day_artifact) | [refused (conditional)](#capability-ingresses-shared-capture-exploratory-from_moments) |
@@ -427,7 +427,7 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 
 **Recorded path:** `from_moments`
 
-**Condition:** the cube carries per-method CUPED evidence, which names the covariate
+**Condition:** the export carries more than one scalar CUPED method on the metric, whose per-method evidence names the covariate
 
 **Status:** supported
 
@@ -447,17 +447,19 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 
 **Stage:** capture
 
-**Condition:** the cube holds the covariate without its name, as an export with one CUPED method per metric does
+**Condition:** an export with one scalar CUPED method per metric holds the covariate without its name
 
-**Status:** source limited
+**Status:** unfinished
 
-**Classification:** SOURCE
+**Classification:** UNFINISHED
 
-**Reason:** The cube does not record which covariate it holds, so capture refuses synthesis.target_mismatch with reason covariate_not_named. Combine from the unit-level input instead.
+**Reason:** The export does not yet record which covariate the cube holds, so capture refuses synthesis.target_mismatch with reason covariate_not_named. Until it does, combine from the unit-level input, or export with a second scalar CUPED method on the metric, whose per-method evidence names each covariate.
 
 **Operation:** `Member(method=Method.cuped(covariates=CupedCovariate(...))) → capture()`
 
 **Stage:** capture
+
+**Tracked issue:** `kjr3`
 
 
 <span id="capability-ingresses-paired-effect-capture"></span>

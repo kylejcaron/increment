@@ -69,14 +69,10 @@ _DECLARATION_REASONS: Mapping[str, tuple[str, str]] = {
     ),
     "covariate_not_named": (
         "the run's CUPED estimate does not name its covariate",
-        "Name the covariate in the metric's CUPED method (a measure binding with "
-        "missing='zero' replaces n_pre_periods; export moments with covariate names), rerun, "
-        "and declare that method if it is not declared yet: Member(method=...), or "
-        "register(experiment, replace=True) for an archive experiment that has had no run. An "
-        "archive experiment declared unadjusted that has had a run keeps that declaration: "
-        "rerun with Method.unadjusted() as a sensitivity method instead, or register the rerun "
-        "under a new experiment ID and leave this ID out of sets with experiments=. In an "
-        "archive, remove_run any recorded run, then add_run.",
+        "Analyze with a named covariate in the metric's CUPED method (a measure binding with "
+        "missing='zero' replaces n_pre_periods; for a moments file, analyze the data it was "
+        "exported from) and declare that method on Member(method=...). In an archive, "
+        "remove_run any recorded run, then add_run.",
     ),
     "method_not_combinable": (
         "this method cannot be combined across experiments",
