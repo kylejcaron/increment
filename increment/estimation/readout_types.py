@@ -93,9 +93,11 @@ class CellMethods:
     def merge(self, other: CellMethods) -> CellMethods:
         """The union of two records; one key never names two methods or metrics."""
         for key, method in other.methods.items():
-            assert self.methods.get(key, method) == method, key
+            if self.methods.get(key, method) != method:
+                raise AssertionError(key)
         for name, metric in other.metrics.items():
-            assert self.metrics.get(name, metric) == metric, name
+            if self.metrics.get(name, metric) != metric:
+                raise AssertionError(name)
         return CellMethods({**self.methods, **other.methods}, {**self.metrics, **other.metrics})
 
 

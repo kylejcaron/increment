@@ -39,7 +39,15 @@ _ROLE_LABELS = {"decision": "decision", "sensitivity": "sensitivity analysis"}
 
 
 def _render_working_likelihood(
-    *, experiment_id: str, run_method: str, method_role: str, **_: object
+    *,
+    experiment_id: str,
+    run_method: str,
+    method_role: str,
+    profile: str | None = None,
+    scale: str | None = None,
+    n_control: int | None = None,
+    n_treat: int | None = None,
+    sampling_basis_declared: bool | None = None,
 ) -> str:
     role = _ROLE_LABELS.get(method_role, method_role)
     return (

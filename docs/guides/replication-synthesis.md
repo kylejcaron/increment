@@ -301,10 +301,9 @@ the binding is part of what the run recorded. A covariate the run did not name
 cannot be checked: the implicit `n_pre_periods` total (bind the pre-period
 measure with `missing="zero"` instead), and a moments file exported with one
 scalar CUPED method per metric, which does not yet record the covariate's name
-(combine from the data it was exported from, or export with a second scalar
-CUPED method on the metric, whose evidence names each covariate). CUPED runs
-saved before this release must be rerun before their estimates can be
-combined; their refusal's reason is `recorded_before_cuped_hash_format`.
+(combine from the data it was exported from). CUPED runs saved before this
+release must be rerun before their estimates can be combined; their refusal's
+reason is `recorded_before_cuped_hash_format`.
 
 | Member declares | The run's estimates for the metric | `capture` takes |
 |---|---|---|

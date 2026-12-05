@@ -427,7 +427,7 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 
 **Recorded path:** `from_moments`
 
-**Condition:** the export carries more than one scalar CUPED method on the metric, whose per-method evidence names the covariate
+**Condition:** the export carries more than one scalar CUPED method on the metric, which records each covariate's name
 
 **Status:** supported
 
@@ -453,7 +453,7 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 
 **Classification:** UNFINISHED
 
-**Reason:** The export does not yet record which covariate the cube holds, so capture refuses synthesis.target_mismatch with reason covariate_not_named. Until it does, combine from the unit-level input, or export with a second scalar CUPED method on the metric, whose per-method evidence names each covariate.
+**Reason:** The export does not yet record which covariate the cube holds, so capture refuses synthesis.target_mismatch with reason covariate_not_named. Until it does, combine from the unit-level input.
 
 **Operation:** `Member(method=Method.cuped(covariates=CupedCovariate(...))) → capture()`
 

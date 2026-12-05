@@ -575,7 +575,9 @@ def _mismatch_reason(member: Member, identities: Iterable[CellIdentity]) -> str:
         if identity.estimator_id == "randomized.cuped" and identity.key.method_role == "decision"
     }
     declared = member.method
-    if declared is not None and _pre_fix_scalar_cuped_hash(declared.covariate) in hashes:
+    if declared is None:
+        return "declared_method_not_in_run"
+    if _pre_fix_scalar_cuped_hash(declared.covariate) in hashes:
         return "recorded_before_cuped_hash_format"
     if scalar_cuped_config_hash(None) in hashes:
         return "covariate_not_named"

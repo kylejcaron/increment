@@ -20530,7 +20530,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Error class:** `CapabilityError`
 
-**Context keys:** `experiment_id`, `method_role`, `run_method`
+**Context keys:** `experiment_id`, `method_role`, `n_control`, `n_treat`, `profile`, `run_method`, `sampling_basis_declared`, `scale`
 
 **Registering modules:** `increment.historical_prior_evidence`
 

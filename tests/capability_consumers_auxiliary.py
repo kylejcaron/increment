@@ -1746,8 +1746,8 @@ CONSUMER_CONTRACTS: tuple[ConsumerContract, ...] = (
                 ingress,
                 "Member(method=Method.cuped(...)) → capture() → synthesize()",
                 ingress,
-                "the export carries more than one scalar CUPED method on the metric, whose "
-                "per-method evidence names the covariate"
+                "the export carries more than one scalar CUPED method on the metric, which "
+                "records each covariate's name"
                 if ingress == "from_moments"
                 else "the member declares the run's scalar CUPED covariate by name",
                 "supported",
@@ -1845,9 +1845,7 @@ CONSUMER_CONTRACTS: tuple[ConsumerContract, ...] = (
                 "tests.test_synthesis::test_cuped_run_without_a_covariate_name_refuses_a_named_declaration",
                 reason="The export does not yet record which covariate the cube holds, so "
                 "capture refuses synthesis.target_mismatch with reason covariate_not_named. "
-                "Until it does, combine from the unit-level input, or export with a second "
-                "scalar CUPED method on the metric, whose per-method evidence names each "
-                "covariate.",
+                "Until it does, combine from the unit-level input.",
                 stage="capture",
                 tracker="kjr3",
             ),
