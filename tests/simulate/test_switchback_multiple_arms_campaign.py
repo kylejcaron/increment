@@ -7,6 +7,7 @@ freedom and p-value, to a relative tolerance of 1e-9.
 
 from __future__ import annotations
 
+import json
 import math
 from fractions import Fraction
 
@@ -463,6 +464,35 @@ def test_campaign_refuses_to_overwrite_existing_records(tmp_path):
     with pytest.raises(FileExistsError):
         main(["--out", str(tmp_path), "--cells", "null K3 U4 C14 unit two-sided rho=0.5"])
     assert (tmp_path / "records.jsonl").read_text() == "kept\n"
+
+
+def _records_without_wall_seconds(out):
+    records = [json.loads(line) for line in (out / "records.jsonl").read_text().splitlines()]
+    for record in records:
+        del record["wall_seconds"]
+    return records
+
+
+@pytest.mark.integration
+def test_worker_records_match_serial_run_in_cell_order(tmp_path):
+    # listed first but cheapest, so it is submitted last and finishes after the nulls;
+    # the output must still lead with it
+    selector = ",".join(
+        [
+            "alternative K3 U4 C14 unit two-sided rho=0.5 carry=0.5",
+            "null K3 U4 C14 unit two-sided rho=0.0",
+            "null K3 U4 C14 shared two-sided rho=0.5",
+        ]
+    )
+    assert main(["--out", str(tmp_path / "serial"), "--cells", selector, "--workers", "1"]) == 0
+    assert main(["--out", str(tmp_path / "parallel"), "--cells", selector, "--workers", "2"]) == 0
+    serial = _records_without_wall_seconds(tmp_path / "serial")
+    assert [record["cell"] for record in serial] == [
+        "alternative/K3_A1_B1_C1/U4/C14/unit_cycle/two-sided/rho0.5/carry0.5",
+        "null/K3_A1_B1_C1/U4/C14/unit_cycle/two-sided/rho0.0/carry0.0",
+        "null/K3_A1_B1_C1/U4/C14/shared_block/two-sided/rho0.5/carry0.0",
+    ]
+    assert _records_without_wall_seconds(tmp_path / "parallel") == serial
 
 
 def test_wrong_sign_rejection_of_a_non_null_arm_is_not_power():
