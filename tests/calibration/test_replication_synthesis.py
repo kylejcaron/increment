@@ -194,8 +194,9 @@ def test_batched_cuped_first_stage_matches_native_runs():
         for scale in ("difference", "log_ratio"):
             y_batch, se_batch = cuped_first_stage(*arm_moments, scale=scale)
             record = capture(member, envelope, scale=scale)
-            assert record.y == pytest.approx(y_batch[0], rel=1e-12)
-            assert record.se == pytest.approx(se_batch[0], rel=1e-12)
+            case = f"seed={seed} missing={missing} scale={scale}"
+            assert record.y == pytest.approx(y_batch[0], rel=1e-12), case
+            assert record.se == pytest.approx(se_batch[0], rel=1e-12), case
 
 
 def test_batched_imbalance_test_matches_covariate_balance():
@@ -227,8 +228,62 @@ def test_batched_imbalance_test_matches_covariate_balance():
     ]
     p_values = covariate_balance_p(control, treat)
     flags = imbalance_flags(control, treat)
+    outcomes = set()
     for i, balance in enumerate(expected):
         assert balance is not None
         assert p_values[i] == pytest.approx(balance.p_value, rel=1e-12)
         assert bool(flags[i]) is balance.flagged
-    assert {balance.flagged for balance in expected if balance is not None} == {True, False}
+        outcomes.add(balance.flagged)
+    assert outcomes == {True, False}
+
+
+def test_unit_moments_match_direct_subgroup_moments():
+    from calibration.replication_synthesis import _Law, _rho, _unit_moments
+
+    def units(sd, zx, zy):
+        return 3 + sd * zx, 5 + zy, 4.0
+
+    total, rho_control, rho_treat = 7, 0.6, -0.4
+    # Subgroup order on the leading axis: control observed, control filled, treatment
+    # observed, treatment filled; then (replicate, study). Includes empty and one-unit groups.
+    sizes = np.array(
+        [
+            [[3, 1], [0, 4]],
+            [[0, 2], [1, 0]],
+            [[3, 0], [5, 1]],
+            [[1, 4], [1, 2]],
+        ]
+    )
+    sd = np.array([1.0, 2.0])
+    law = _Law("log_ratio", total, 0.5, True, 0.3, "scale", 1.0, units)
+    moments = _unit_moments(np.random.default_rng(7), sizes, _rho(rho_control, rho_treat), law, sd)
+
+    normals = np.random.default_rng(7).standard_normal((2, 2, total, 2))
+    for i, j in np.ndindex(2, 2):
+        observed_c, filled_c, observed_t, filled_t = sizes[:, i, j]
+        n_control = observed_c + filled_c
+        corr = np.where(np.arange(total) < n_control, rho_control, rho_treat)
+        zx, other = normals[i, j, :, 0], normals[i, j, :, 1]
+        x = 3 + sd[j] * zx
+        y = 5 + corr * zx + np.sqrt(1 - corr**2) * other
+        # Each arm's first units are the filled ones.
+        bounds = {
+            0: (filled_c, n_control),
+            1: (0, filled_c),
+            2: (n_control + filled_t, total),
+            3: (n_control, n_control + filled_t),
+        }
+        for group, (start, stop) in bounds.items():
+            gx, gy = x[start:stop], y[start:stop]
+            case = f"replicate={i} study={j} subgroup={group}"
+            assert moments.n[group, i, j] == stop - start, case
+            if stop > start:
+                assert moments.x_bar[group, i, j] == pytest.approx(gx.mean(), rel=1e-12), case
+                assert moments.y_bar[group, i, j] == pytest.approx(gy.mean(), rel=1e-12), case
+            dx, dy = (gx - gx.mean(), gy - gy.mean()) if stop > start else (gx, gy)
+            for got, want in (
+                (moments.s_xx, dx @ dx),
+                (moments.s_xy, dx @ dy),
+                (moments.s_yy, dy @ dy),
+            ):
+                assert got[group, i, j] == pytest.approx(want, rel=1e-12, abs=1e-12), case

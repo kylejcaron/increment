@@ -547,6 +547,8 @@ class _Law:
     scale: Scale
     total: int
     p_control: float
+    # Binomial realized arm sizes; otherwise each arm has exactly its planned share.
+    random_arms: bool
     share: float
     effect: Effect
     typical: float
@@ -559,7 +561,10 @@ class _Law:
 
 def _arm_sizes(rng: Generator, law: _Law, size: int, studies: int) -> IntArray:
     """Subgroup sizes, stacked in subgroup order: arm sizes first, then ``m_a``."""
-    n_control = rng.binomial(law.total, law.p_control, (size, studies))
+    if law.random_arms:
+        n_control = rng.binomial(law.total, law.p_control, (size, studies))
+    else:
+        n_control = np.full((size, studies), round(law.total * law.p_control))
     n_treat = law.total - n_control
     m_control = rng.binomial(n_control, law.share)
     m_treat = rng.binomial(n_treat, law.share)
@@ -659,9 +664,10 @@ _SKEW_SD = float(np.sqrt(np.expm1(2.25) * np.exp(2.25)))
 def _skewed_units(
     sd: FloatArray, zx: FloatArray, zy: FloatArray
 ) -> tuple[FloatArray, FloatArray, float]:
+    """v1's variance-one lognormal of log SD 1.5 plus 10, scaled to SD *sd*."""
     return (
-        np.exp(1.5 * zx) / _SKEW_SD + 10,
-        np.exp(1.5 * zy) / _SKEW_SD + 10,
+        sd * np.exp(1.5 * zx) / _SKEW_SD + 10,
+        sd * np.exp(1.5 * zy) / _SKEW_SD + 10,
         float(np.exp(1.125)) / _SKEW_SD + 10,
     )
 
@@ -669,7 +675,7 @@ def _skewed_units(
 def _near_zero_units(
     sd: FloatArray, zx: FloatArray, zy: FloatArray
 ) -> tuple[FloatArray, FloatArray, float]:
-    return 0.1 + zx, 0.1 + zy, 0.1
+    return 0.1 + sd * zx, 0.1 + sd * zy, 0.1
 
 
 def _rho(rho_c: float | FloatArray, rho_t: float | FloatArray) -> FloatArray:
@@ -752,8 +758,11 @@ class _Tally:
         self.retained = np.zeros(cells, np.int64)
         self.unavailable = np.zeros(cells, np.int64)
         self.numeric = np.zeros(cells, np.int64)
-        self.point_sum = np.zeros(cells)
-        self.point_count = np.zeros(cells, np.int64)
+        # Count, mean and centered square sum of the per-replicate mean of the K estimates.
+        self.points = np.zeros((3, cells))
+        self.common_sum = np.zeros(cells)
+        self.scale_sum = np.zeros(cells)
+        self.scale_count = np.zeros(cells, np.int64)
         self.covered = {name: np.zeros(cells, np.int64) for name in _COMPONENTS}
         self.covered_all = {name: np.zeros(cells, np.int64) for name in _COMPONENTS}
         self.widths = {name: np.full((cells, reps), np.nan, np.float32) for name in _COMPONENTS}
@@ -767,8 +776,10 @@ class _Tally:
         kept = ~flagged
         self.retained += kept.sum(axis=1)
         self.unavailable += (~valid).sum(axis=1)
-        self.point_sum += np.where(valid, y.mean(axis=-1), 0.0).sum(axis=1)
-        self.point_count += valid.sum(axis=1)
+        self._merge_points(y.mean(axis=-1), valid)
+        common = np.full(valid.shape, np.nan)
+        common[valid] = _weighted(y[valid], se[valid] ** 2)[0]
+        self.common_sum += np.where(valid, common, 0.0).sum(axis=1)
         bounds = candidate_bounds(y[valid], se[valid])
         for name in _COMPONENTS:
             lower = np.full(valid.shape, np.nan)
@@ -780,10 +791,28 @@ class _Tally:
             hit = finite & (lower <= aim) & (aim <= upper)
             self.covered[name] += (hit & kept).sum(axis=1)
             self.covered_all[name] += hit.sum(axis=1)
+            if name == "exchangeable":
+                scale = (upper - lower) / (-2 * stdtrit(self.k - 1, 0.025))
+                self.scale_sum += np.where(finite, scale, 0.0).sum(axis=1)
+                self.scale_count += finite.sum(axis=1)
             self.widths[name][:, self.done : self.done + size] = np.where(
                 finite & kept, upper - lower, np.nan
             )
         self.done += size
+
+    def _merge_points(self, points: FloatArray, valid: NDArray[np.bool_]) -> None:
+        """Merge one block's valid ``(cells, size)`` points into the running moments."""
+        count, mean, square = self.points
+        batch = valid.sum(axis=1)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            batch_mean = np.where(valid, points, 0.0).sum(axis=1) / batch
+            batch_square = np.where(valid, (points - batch_mean[:, None]) ** 2, 0.0).sum(axis=1)
+        total = count + batch
+        share = np.divide(batch, total, out=np.zeros_like(total), where=total > 0)
+        delta = np.where(batch > 0, batch_mean - mean, 0.0)
+        self.points = np.stack(
+            (total, mean + share * delta, square + batch_square + count * share * delta * delta)
+        )
 
     def report(self, cell: int, *, tau: float, tail: float | None) -> dict[str, object]:
         retained = int(self.retained[cell])
@@ -802,14 +831,18 @@ class _Tally:
                 "unconditional_coverage": int(self.covered_all[name][cell]) / self.reps,
                 **_width_summary(self.widths[name][cell]),
             }
-        count = int(self.point_count[cell])
+        count, mean, square = self.points[:, cell]
+        scales = int(self.scale_count[cell])
         return {
             "reps": self.reps,
             "k": self.k,
             "tau_ratio": tau,
             "retained": retained,
             "flag_rate": 1 - retained / self.reps,
-            "mean_bias": float(self.point_sum[cell] / count) if count else None,
+            "mean_bias": float(mean) if count else None,
+            "common_bias": float(self.common_sum[cell] / count) if count else None,
+            "empirical_mean_sd": float(np.sqrt(square / count)) if count else None,
+            "fitted_interval_scale": float(self.scale_sum[cell] / scales) if scales else None,
             "first_stage_unavailable": int(self.unavailable[cell]),
             "numeric_failures": int(self.numeric[cell]),
             "intervals": intervals,
@@ -825,11 +858,14 @@ def _stream(entropy: list[int], batches: int) -> list[Generator]:
 
 
 def _family_law(scale: Scale, n: int) -> _Law:
+    # Production withholds every interval when an observed arm has fewer than 200 units,
+    # so the n = 200 families keep exactly n per arm; larger families draw realized arms.
+    random_arms = n > 200
     if scale == "difference":
-        return _Law("difference", 2 * n, 0.5, FILL_SHARE, "shift", float(np.sqrt(2 / n)), None)
-    return _Law(
-        "log_ratio", 2 * n, 0.5, FILL_SHARE, "scale", 0.25 * float(np.sqrt(2 / n)), _lognormal_units
-    )
+        typical = float(np.sqrt(2 / n))
+        return _Law(scale, 2 * n, 0.5, random_arms, FILL_SHARE, "shift", typical, None)
+    typical = 0.25 * float(np.sqrt(2 / n))
+    return _Law(scale, 2 * n, 0.5, random_arms, FILL_SHARE, "scale", typical, _lognormal_units)
 
 
 class _FirstStageSpread:
@@ -937,15 +973,22 @@ def _adjusted_family(
 
 
 def _stress_law(name: str) -> tuple[_Law, FloatArray, str]:
+    # n = 200 per planned arm, so arm sizes are fixed as in the n = 200 families.
     n = 200
     typical = float(np.sqrt(2 / n))
-    gaussian = _Law("difference", 2 * n, 0.5, 0.0, "shift", typical, None)
+    gaussian = _Law("difference", 2 * n, 0.5, False, 0.0, "shift", typical, None)
     if name == "unequal_allocation":
         return replace(gaussian, total=5 * n, p_control=0.8), _rho(0.9, 0.45), "refuse"
     if name == "skew_additive":
         return replace(gaussian, units=_skewed_units), _rho(0.5, 0.5), "refuse"
     if name == "near_zero_log":
-        law = _Law("log_ratio", 2 * n, 0.5, 0.0, "near_zero", typical / 0.1, _near_zero_units)
+        law = replace(
+            gaussian,
+            scale="log_ratio",
+            effect="near_zero",
+            typical=typical / 0.1,
+            units=_near_zero_units,
+        )
         return law, _rho(0.5, 0.5), "refuse"
     if name.startswith("fill_08_"):
         return replace(gaussian, share=0.8), _rho(0.5, 0.5), name.removeprefix("fill_08_")
