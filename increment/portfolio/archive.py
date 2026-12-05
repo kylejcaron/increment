@@ -72,6 +72,10 @@ _DUPLICATE = RefusalSpec(
     InvalidRequestError,
     template="The experiment archive already has {kind} {name!r}; {action}.",
 )
+_REGISTER_DUPLICATE = "pass replace=True to correct its declared fields"
+_FRAME_DUPLICATE = (
+    "remove the repeated row, or correct that experiment with register(..., replace=True)"
+)
 _SET_MISMATCH = RefusalSpec(
     "portfolio.archive.replication_set_mismatch",
     InvalidRequestError,
@@ -508,10 +512,6 @@ class ExperimentArchive:
         rows = frame_rows(
             frame, method=method, columns=_REGISTER_COLUMNS, required=_REGISTER_REQUIRED
         )
-        for position, row in enumerate(rows):
-            if "program" in row:
-                model = row_model(method, position, row.get("experiment_id"))
-                self._require_program(model, row["program"])
         before = dict(self._entries)
         try:
             for position, row in enumerate(rows):
@@ -529,7 +529,10 @@ class ExperimentArchive:
                     if name != "experiment_id" and name not in fields:
                         refuse(MODEL_FIELD_REFUSALS["model.field.missing"], model=model, field=name)
                 self._register(
-                    cast(str, experiment_id), method=model, **cast(dict[str, Any], fields)
+                    cast(str, experiment_id),
+                    method=model,
+                    duplicate_action=_FRAME_DUPLICATE,
+                    **cast(dict[str, Any], fields),
                 )
         except BaseException:
             # ``_register`` changes only the experiments, so this restores the archive.
@@ -544,6 +547,7 @@ class ExperimentArchive:
                 kind="program",
                 name=program,
                 action="add it with add_program first",
+                model=model,
             )
 
     def _register(  # noqa: PLR0913
@@ -562,6 +566,7 @@ class ExperimentArchive:
         control: str | None = None,
         treatment: str | None = None,
         replace: bool = False,
+        duplicate_action: str = _REGISTER_DUPLICATE,
     ) -> None:
         """Record one experiment; a field refusal names ``method`` as its model."""
         self._require_program(method, program)
@@ -621,7 +626,7 @@ class ExperimentArchive:
                     _DUPLICATE,
                     kind="experiment",
                     name=experiment_id,
-                    action="pass replace=True to correct its declared fields",
+                    action=duplicate_action,
                 )
             self._check_entry_order(experiment_id, entry, registration_moved=True)
             if current.run is not None:

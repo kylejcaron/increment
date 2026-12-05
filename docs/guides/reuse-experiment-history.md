@@ -402,12 +402,19 @@ If `register_frame` refuses:
   export's times are UTC, and otherwise with
   `pd.to_datetime(column).dt.tz_localize(zone)`, naming the export's zone. Naming a
   column that holds several values per cell (a struct, list or array column): give
-  one value per cell, or hold a mapping in an object column. Naming any other column:
-  the cell's value does not fit the keyword, such as a fractional count; correct it.
-- Any other code is the refusal `register` gives for that row's values, naming the
-  row's experiment ID; see [results in a store](replication-synthesis.md#results-in-a-store).
-  An experiment ID the table repeats, or one the archive already holds, refuses
-  `portfolio.archive.duplicate_entry`, since the import never replaces an experiment.
+  one value per cell. Naming any other column: the cell's value does not fit the
+  keyword, such as a fractional count; correct it.
+- `model.field.range` naming `registered_at` or `enrollment_start`: the time has
+  digits finer than a microsecond; round it, for example with `column.dt.round("us")`.
+- `portfolio.archive.duplicate_entry`: the table repeats an experiment ID or the
+  archive already holds it, and the import never replaces an experiment. Remove the
+  repeated row, or correct the existing experiment with
+  `register(..., replace=True)`.
+- `portfolio.archive.missing_entry` naming a `program`: `model` names the row that
+  uses it. Declare the program with `add_program` first, or correct its name.
+- Any other code is the refusal `register` gives for that row's values; see
+  [results in a store](replication-synthesis.md#results-in-a-store). Its `model` or
+  `experiment_id` names the row's experiment.
 
 [`summarize_program`](learn-across-experiments.md) takes its dated availability
 and pin records from you, not from the archive, so keep them.

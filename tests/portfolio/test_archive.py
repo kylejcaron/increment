@@ -2282,6 +2282,34 @@ NORTH = f"{REGISTER_FRAME}[row 2, 'north']"
             {"experiment_id": "north"},
             id="control-equals-treatment",
         ),
+        pytest.param(
+            pd.DataFrame,
+            {"experiment_id": None},
+            "model.field.missing",
+            {"model": f"{REGISTER_FRAME}[row 2]", "field": "experiment_id"},
+            id="blank-experiment-id",
+        ),
+        pytest.param(
+            pd.DataFrame,
+            {"experiment_id": 7},
+            "model.field.type",
+            {"model": f"{REGISTER_FRAME}[row 2]", "field": "experiment_id"},
+            id="integer-experiment-id",
+        ),
+        pytest.param(
+            pd.DataFrame,
+            {"registered_at": pd.Timestamp("2026-01-05T00:00:00.000000001Z")},
+            "model.field.range",
+            {"model": NORTH, "field": "registered_at"},
+            id="time-with-nanoseconds",
+        ),
+        pytest.param(
+            pl.DataFrame,
+            {"experiment_id": "south"},
+            "portfolio.archive.duplicate_entry",
+            {"name": "south"},
+            id="id-already-in-archive",
+        ),
     ],
 )
 def test_register_frame_changes_nothing_when_a_row_refuses(tmp_path, backend, north, code, context):
@@ -2293,6 +2321,32 @@ def test_register_frame_changes_nothing_when_a_row_refuses(tmp_path, backend, no
     assert {key: excinfo.value.context[key] for key in context} == context
     archive.save()
     assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize("repeated", ["east", "south"])
+def test_register_frame_duplicate_advice_is_something_register_frame_can_do(tmp_path, repeated):
+    archive, _, _ = _saved_with_south(tmp_path)
+    frame = pl.DataFrame([_registry_row("east"), _registry_row("west", experiment_id=repeated)])
+    with pytest.raises(InvalidRequestError) as excinfo:
+        archive.register_frame(frame)
+    assert _code(excinfo) == "portfolio.archive.duplicate_entry"
+    # register_frame has no replace argument.
+    assert not str(excinfo.value.context["action"]).startswith("pass replace=True")
+
+
+def test_register_frame_refuses_the_first_failing_row_in_row_order(tmp_path):
+    archive, _, _ = _saved_with_south(tmp_path)
+    frame = pd.DataFrame(
+        [
+            _registry_row("east"),
+            _registry_row("west", setting=None),
+            _registry_row("north", program="nope"),
+        ]
+    )
+    with pytest.raises(InvalidRequestError) as excinfo:
+        archive.register_frame(frame)
+    assert _code(excinfo) == "model.field.missing"
+    assert excinfo.value.context["model"] == f"{REGISTER_FRAME}[row 1, 'west']"
 
 
 def _two_rows(**west):
@@ -2323,7 +2377,7 @@ def _ibis_table():
         pytest.param(
             lambda: _two_rows(program="nope"),
             "portfolio.archive.missing_entry",
-            {"kind": "program", "name": "nope"},
+            {"kind": "program", "name": "nope", "model": f"{REGISTER_FRAME}[row 1, 'west']"},
             id="unknown-program",
         ),
         pytest.param(

@@ -13,7 +13,8 @@ from increment.errors import MODEL_FIELD_REFUSALS, refuse
 _MISSING_TYPES = frozenset({"NaTType", "NAType"})
 # Polars and pyarrow fill a struct's absent keys with None while pandas keeps each
 # mapping as written, so a nested column would read differently per backend.
-_NESTED = "a column of single values; put a mapping in an object column"
+_NESTED = "a column holding one value per cell"
+_MICROSECONDS = "a time in whole microseconds"
 
 
 def frame_rows(
@@ -39,8 +40,12 @@ def frame_rows(
                 constraint=_NESTED,
             )
     return tuple(
-        {name: _value(cell) for name, cell in row.items() if not _is_null(cell)}
-        for row in table.rows(named=True)
+        {
+            name: _value(cell, method, position, row.get("experiment_id"), name)
+            for name, cell in row.items()
+            if not _is_null(cell)
+        }
+        for position, row in enumerate(table.rows(named=True))
     )
 
 
@@ -59,13 +64,22 @@ def _is_null(cell: object) -> bool:
     )
 
 
-def _value(cell: object) -> object:
+def _value(cell: object, method: str, position: int, experiment_id: object, name: str) -> object:
     """Read a pandas timestamp as its datetime and an integral float as its integer.
 
-    pandas stores an integer column holding a missing value as floats.
+    pandas stores an integer column holding a missing value as floats. A timestamp finer
+    than a microsecond has no datetime, so it refuses rather than lose its last digits.
     """
     convert = getattr(cell, "to_pydatetime", None)
     if isinstance(cell, datetime) and callable(convert):
+        if getattr(cell, "nanosecond", 0):
+            refuse(
+                MODEL_FIELD_REFUSALS["model.field.range"],
+                model=row_model(method, position, experiment_id),
+                field=name,
+                value=cell,
+                constraint=_MICROSECONDS,
+            )
         return convert()
     if isinstance(cell, float) and math.isfinite(cell) and cell.is_integer():
         return int(cell)
