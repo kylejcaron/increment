@@ -18,6 +18,7 @@ from increment._replication_evidence import (
     ReplicationSet,
     Scale,
     _check_protocol,
+    _method_label,
     capture,
     is_unadjusted_decision,
 )
@@ -34,13 +35,21 @@ _CHRONOLOGY = RefusalSpec(
     InvalidRequestError,
     template="Historical evidence for {experiment_id} violates the declared timing: {reason}.",
 )
+_ROLE_LABELS = {"decision": "decision", "sensitivity": "sensitivity analysis"}
+
+
+def _render_working_likelihood(*, experiment_id: str, run_method: str, method_role: str) -> str:
+    role = _ROLE_LABELS.get(method_role, method_role)
+    return (
+        f"The reported effect for {experiment_id} does not match a checked sampling design"
+        f" (its estimator is {_method_label(run_method)}, used as a {role})."
+    )
+
+
 _WORKING_LIKELIHOOD = RefusalSpec(
     "portfolio.historical_prior.sampling_profile_unsupported",
     CapabilityError,
-    template=(
-        "The reported effect for {experiment_id} does not match a checked sampling design"
-        " (its estimator is {run_method}, as a {method_role} cell)."
-    ),
+    render=_render_working_likelihood,
 )
 _PROFILE = "historical_independent_difference_400_v1"
 

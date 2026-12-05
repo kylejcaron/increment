@@ -20524,7 +20524,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-<p>The reported effect for {experiment_id} does not match a checked sampling design (its estimator is {run_method}, as a {method_role} cell).</p>
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/historical_prior_evidence.py#L41).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 

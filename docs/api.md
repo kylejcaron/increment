@@ -163,7 +163,7 @@ values.
   - Moments inputs that hold a metric without its covariate name, analyzed with a named scalar CUPED covariate: the hash names `Method.cuped()` without a covariate, because the input records no covariate name.
   - Exploratory metrics whose declared method differed from the default method of the same name: the hash names the declared method. For a method other than scalar CUPED, the series starts again for this reason alone.
 
-  For scalar CUPED cells the series starts again once, with the first bullet. Multicovariate and observational cells move only under the alias bullet.
+  For scalar CUPED cells the series starts again once, with the first bullet. Multicovariate and observational cells move only under the alias bullet and the exploratory declared-method bullet.
 
 - Correct small relative mean effects that rounded to zero, paired effects that
   depended on row order, delayed-outcome differences that lost small gaps, and
