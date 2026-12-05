@@ -38,7 +38,9 @@ _CHRONOLOGY = RefusalSpec(
 _ROLE_LABELS = {"decision": "decision", "sensitivity": "sensitivity analysis"}
 
 
-def _render_working_likelihood(*, experiment_id: str, run_method: str, method_role: str) -> str:
+def _render_working_likelihood(
+    *, experiment_id: str, run_method: str, method_role: str, **_: object
+) -> str:
     role = _ROLE_LABELS.get(method_role, method_role)
     return (
         f"The reported effect for {experiment_id} does not match a checked sampling design"

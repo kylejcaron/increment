@@ -372,3 +372,11 @@ def test_prior_does_not_admit_a_captured_cuped_record():
     assert row.reason.code == _WORKING_LIKELIHOOD.code
     assert row.reason.context["run_method"] == "randomized.cuped"
     assert row.reason.context["method_role"] == "decision"
+
+
+def test_non_admission_reason_context_renders_through_its_own_spec():
+    terminal = _terminal((200, 200), decision=_CUPED)
+    history, member = _history(terminal, method=_CUPED)
+    (row,) = capture_phase(history, "training", {member.experiment_id: _pin(terminal)})
+    assert row.reason is not None
+    assert isinstance(_WORKING_LIKELIHOOD.render(**row.reason.context), str)
