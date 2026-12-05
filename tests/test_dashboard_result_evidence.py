@@ -1090,12 +1090,23 @@ def test_null_text_and_test_label_state_the_boundary_in_one_format():
     assert tail_word(row) == "one-sided test for below +15% relative"
 
 
-def test_report_only_absolute_row_states_no_tested_boundary():
-    """A row that ran no test must not print a boundary as if one had been tested."""
+def test_tested_boundary_is_stated_as_absent_or_unavailable():
+    """A row that ran no test prints no boundary; a one-sided test without one says why."""
     from increment._readout_html import _reading_evidence
 
     row = {"metric": "revenue", "value_scale": "absolute", "decision_scale": "absolute"}
     assert "Tested boundary" not in _reading_evidence(row)
+    one_sided = {
+        "metric": "revenue",
+        "alternative": "greater",
+        "decision_scale": "relative",
+        "null_lift": None,
+        "null_abs": None,
+        "lift": 0.1,
+    }
+    assert "<dt>Tested boundary</dt><dd>no null boundary reported</dd>" in _reading_evidence(
+        one_sided
+    )
 
 
 @pytest.mark.integration
