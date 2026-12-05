@@ -1101,23 +1101,24 @@ def test_report_only_absolute_row_states_no_tested_boundary():
 @pytest.mark.integration
 @pytest.mark.parametrize(
     ("alternative", "null_lift"),
-    [("greater", None), ("greater", float("nan")), (None, None)],
-    ids=["missing-lift", "nan-lift", "no-test"],
+    [("greater", None), ("greater", float("nan")), (None, None), ("absent", None)],
+    ids=["missing-lift", "nan-lift", "no-test", "absent-key"],
 )
 def test_unavailable_tested_boundary_renders_the_marker_not_escaped_markup(
     storefront, alternative, null_lift
 ):
     """An unavailable boundary is one missing marker, never escaped markup or a +0 boundary."""
+
+    def with_alternative(row):
+        changed = {**row, "decision_scale": "relative", "null_lift": null_lift, "null_abs": None}
+        if alternative == "absent":
+            changed.pop("alternative", None)
+        else:
+            changed["alternative"] = alternative
+        return changed
+
     rows = tuple(
-        {
-            **row,
-            "alternative": alternative,
-            "decision_scale": "relative",
-            "null_lift": null_lift,
-            "null_abs": None,
-        }
-        if row["metric"] == GUARDRAIL
-        else row
+        with_alternative(row) if row["metric"] == GUARDRAIL else row
         for row in storefront.readout_rows
     )
     snapshot = dataclasses.replace(storefront, readout_rows=rows)
@@ -1128,7 +1129,7 @@ def test_unavailable_tested_boundary_renders_the_marker_not_escaped_markup(
     assert "+0 absolute" not in rendered
     alternatives = re.findall(r"<dt>Tested alternative</dt><dd>(.*?)</dd>", rendered, re.S)
     assert alternatives and all("None" not in value for value in alternatives)
-    if alternative is None:
+    if alternative in (None, "absent"):
         outcomes = re.findall(r"<dt>Test outcome</dt><dd>(.*?)</dd>", rendered, re.S)
         assert outcomes and all(value.startswith("no test recorded;") for value in outcomes)
 

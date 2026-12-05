@@ -137,7 +137,7 @@ def inference_word(inference: str) -> str:
 
 
 def tail_word(row: Mapping[str, Any]) -> str:
-    alternative = row.get("alternative", "two-sided")
+    alternative = row.get("alternative")
     if alternative is None:
         return "no test recorded"
     alternative = str(alternative)
