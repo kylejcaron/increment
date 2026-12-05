@@ -16,10 +16,11 @@ from increment._finite_sample_refusals import refuse_finite_sample_metric_type
 from increment.compatibility import Unsupported, refuse_unsupported
 from increment.decision import FixedInference
 from increment.errors import CodedError, InvalidRequestError, RefusalSpec, raiser, refusals, refuse
-from increment.estimation._readout_refusals import READOUT_REFUSALS
+from increment.estimation._readout_refusals import READOUT_REFUSALS, refuse_percentile_winsorization
 from increment.estimation.arm_contract import (
     ArmPlanningProcedure,
     RelativeDecisionPolicy,
+    arm_percentile_winsor_refused,
     arm_planning_support,
 )
 from increment.estimation.conversion_route import (
@@ -173,13 +174,46 @@ def _validate_pairwise_baselines(baseline_a: Baseline, baseline_b: Baseline) -> 
         _raise("power.segment_pairwise_solvers", unsupported=unsupported)
 
 
+def _percentile_segment_route(procedure: ArmPlanningProcedure, baseline: Baseline) -> str | None:
+    """Name the whole-population plan the solvers accept for this percentile metric, if any.
+
+    Segment comparisons are breakouts, which percentile winsorization never supports.
+    The route is the plan itself, its two-sided copy, or no route at all: a candidate
+    earns a route only when the whole-population planning support accepts it.
+    """
+    whole_population = (
+        "plan the whole-population lift with required_sample_size, "
+        "achieved_power or minimum_detectable_effect"
+    )
+    if _whole_population_plannable(procedure, baseline):
+        return whole_population
+    two_sided = procedure.model_copy(
+        update={"decision": procedure.decision.model_copy(update={"alternative": "two-sided"})}
+    )
+    if _whole_population_plannable(two_sided, baseline):
+        return f"switch to alternative='two-sided', then {whole_population}"
+    return None
+
+
+def _whole_population_plannable(procedure: ArmPlanningProcedure, baseline: Baseline) -> bool:
+    # The percentile rule runs first: planning support raises the sequential refusal for a
+    # triggered sequential plan, which the percentile refusal must precede.
+    if arm_percentile_winsor_refused(procedure):
+        return False
+    return not isinstance(arm_planning_support(procedure, baseline=baseline), Unsupported)
+
+
 def _prepare_pairwise_baseline(
-    procedure: ArmPlanningProcedure, baseline: Baseline
+    procedure: ArmPlanningProcedure, baseline: Baseline, caller: str
 ) -> tuple[ArmPlanningProcedure, Baseline]:
     procedure = derive_axes_from_baseline(procedure, baseline)
     _refuse_cuped_linear_planning(procedure)
     if procedure.decision_method.variance_reduction == "none" and baseline.cuped_rho != 0.0:
         baseline = baseline.model_copy(update={"cuped_rho": 0.0})
+    if procedure.metric.winsorization == "percentile":
+        refuse_percentile_winsorization(
+            caller, route=_percentile_segment_route(procedure, baseline)
+        )
     support = arm_planning_support(procedure, baseline=baseline)
     if isinstance(support, Unsupported):
         refuse_unsupported(support)
@@ -283,11 +317,11 @@ def _prepare_pairwise(
         )
     if not isinstance(procedure.decision, RelativeDecisionPolicy):
         _raise("power.power_solvers_relative")
-    procedure, baseline_a = _prepare_pairwise_baseline(procedure, baseline_a)
+    procedure, baseline_a = _prepare_pairwise_baseline(procedure, baseline_a, caller)
     if baseline_b is None:
         baseline_b = baseline_a
     else:
-        procedure, baseline_b = _prepare_pairwise_baseline(procedure, baseline_b)
+        procedure, baseline_b = _prepare_pairwise_baseline(procedure, baseline_b, caller)
     _validate_pairwise_baselines(baseline_a, baseline_b)
 
     if design is None:

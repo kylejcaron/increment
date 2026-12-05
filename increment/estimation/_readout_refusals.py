@@ -6,11 +6,12 @@ one spec object per code.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from types import MappingProxyType
 from typing import Any, NoReturn
 
 from increment.errors import (
+    PERCENTILE_WINSOR_SPEC,
     CapabilityError,
     InvalidRequestError,
     RefusalSpec,
@@ -35,15 +36,7 @@ _REFUSALS: dict[str, RefusalSpec] = refusals(
     InvalidRequestError,
     {
         "readout.design.required": "{view}() requires a source with a declared design; this source was constructed without one (design=None). Pass design= at construction (or control=/control_group= to derive Randomized).",
-        "readout.metric.percentile_winsorization": RefusalSpec(
-            "readout.metric.percentile_winsorization",
-            CapabilityError,
-            lambda *, view, names: (
-                f"{view}() does not support inference for percentile-winsorized metrics "
-                f"({', '.join(names)}) for this design; the supported fixed-horizon path "
-                "requires raw independent units and a supported two-sided winsor inference specification"
-            ),
-        ),
+        "readout.metric.percentile_winsorization": PERCENTILE_WINSOR_SPEC,
         # The code predates its shared home: day-axis callers catch it by name.
         "breakout.retention.unbounded": RefusalSpec(
             "breakout.retention.unbounded",
@@ -205,3 +198,20 @@ def refuse_observational_quantile(
     if authenticate is not None:
         authenticate(metric)
     refuse(READOUT_REFUSALS["readout.observational.quantile"], metric=getattr(metric, "name", None))
+
+
+def refuse_percentile_winsorization(
+    view: str, names: Sequence[str] = (), route: str | None = None
+) -> NoReturn:
+    """Refuse percentile-winsorized inference outside the supported scope.
+
+    ``route`` replaces the default fixed-horizon guidance when the caller can
+    name a different route forward.
+    """
+    extra = {} if route is None else {"route": route}
+    refuse(
+        READOUT_REFUSALS["readout.metric.percentile_winsorization"],
+        view=view,
+        names=tuple(names),
+        **extra,
+    )

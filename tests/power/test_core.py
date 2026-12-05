@@ -5054,7 +5054,7 @@ def _planned_power(baseline: QuantileBaseline, procedure: Any, relative_lift: fl
     companion effect search, so a scan over thousands of sizes is
     affordable; ``None`` where the projected bracket reaches a non-positive
     value and the projection refuses, as the readout would."""
-    prepared, plan_baseline = _prepare_solver(procedure, baseline)
+    prepared, plan_baseline = _prepare_solver(procedure, baseline, solver="achieved_power")
     theta, distance = _supplied_effect(prepared, plan_baseline, relative_lift, bounded=False)
 
     def power(n: int) -> float | None:
@@ -5273,7 +5273,9 @@ def _plan_at_pilot_size(pilot: np.ndarray) -> tuple[Any, float]:
     """The median plan with both arms at the pilot's own size, where the
     projection is the readout's SE on the pilot, and its treatment quantile."""
     procedure, baseline = _prepare_solver(
-        ArmPlanningProcedure.standard("quantile"), _quantile_baseline("latency", 0.5, pilot)
+        ArmPlanningProcedure.standard("quantile"),
+        _quantile_baseline("latency", 0.5, pilot),
+        solver="planned_enclosure",
     )
     return _ArmPlan(procedure, baseline, pilot.size, pilot.size, None, False), baseline.mean
 

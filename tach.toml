@@ -2193,6 +2193,8 @@ expose = [
   "refusals",
   "refuse",
   "MODEL_FIELD_REFUSALS",
+  "PERCENTILE_WINSOR_SPEC",
+  "SHARED_REFUSALS",
   "unwrap_coded",
   "warn",
 ]

@@ -632,8 +632,55 @@ def _arm_support(
     )
 
 
+PERCENTILE_WINSOR_REFUSAL = "readout.metric.percentile_winsorization"
+
+
+def percentile_winsor_outside_scope(
+    *,
+    winsorization: str,
+    view: str,
+    segmented: bool,
+    identification: str | None,
+    dependence: str,
+    inference: object,
+    alternative: str,
+    adjusted: bool,
+    prior_present: bool,
+) -> bool:
+    """Whether a percentile-winsorized metric lies outside its inference scope.
+
+    Percentile winsorization is inferred only for the unadjusted, unsegmented
+    total of a randomized, iid, fixed-horizon test with no prior and a
+    two-sided alternative. Every other request refuses before any numerics.
+    """
+    if winsorization != "percentile":
+        return False
+    return (
+        view != "total"
+        or segmented
+        or identification != "randomized"
+        or dependence != "iid"
+        or not isinstance(inference, FixedInference)
+        or adjusted
+        or prior_present
+        or alternative != "two-sided"
+    )
+
+
 def arm_runtime_support(request: ArmCompatibilityRequest) -> Support:
     """Return support without touching source rows or numerical moments."""
+    if percentile_winsor_outside_scope(
+        winsorization=request.metric.winsorization,
+        view=request.analysis.view,
+        segmented=request.analysis.segmented,
+        identification=request.analysis.identification,
+        dependence=request.dependence,
+        inference=request.inference,
+        alternative=request.decision.alternative,
+        adjusted=any(method.variance_reduction != "none" for method in request.methods),
+        prior_present=request.prior_present,
+    ):
+        return Unsupported(PERCENTILE_WINSOR_REFUSAL)
     sequential = not isinstance(request.inference, FixedInference)
     cuped, admissible = _cuped_axes(
         request.methods, asymptotic=isinstance(request.inference, ASYMPTOTIC_PROCEDURE_POLICIES)
@@ -657,6 +704,9 @@ def arm_cuped_advisory_support(
     prior_present: bool,
 ) -> Support:
     """Return shared admission for a proposed CUPED adjustment."""
+    if metric.winsorization == "percentile":
+        # CUPED is always an adjusted request, which percentile winsorization refuses.
+        return Unsupported(PERCENTILE_WINSOR_REFUSAL)
     asymptotic = isinstance(inference, ASYMPTOTIC_PROCEDURE_POLICIES)
     flavour = f"{adjustment}_cuped" if adjustment is not None else "cuped"
     cuped, admissible = _cuped_axes((_PlanningMethodFlavour(flavour),), asymptotic=asymptotic)
@@ -751,6 +801,30 @@ def _baseline_support(request: ArmPlanningProcedure, baseline: object) -> Suppor
     return None
 
 
+def arm_percentile_winsor_refused(request: ArmPlanningProcedure) -> bool:
+    """Whether a planning request is percentile-winsorized outside its inference scope.
+
+    Whole-population planning and the segment comparisons decide this through one
+    rule. The check never raises, so callers may ask it without changing which code
+    a request raises.
+    """
+    return percentile_winsor_outside_scope(
+        winsorization=request.metric.winsorization,
+        view=request.analysis.view,
+        segmented=request.analysis.segmented,
+        identification=request.analysis.identification,
+        dependence=request.dependence,
+        inference=request.inference,
+        alternative=request.decision.alternative,
+        adjusted=request.analysis.variance_adjustment != "none"
+        or any(
+            method.variance_reduction != "none"
+            for method in (request.decision_method, *request.sensitivity_methods)
+        ),
+        prior_present=request.prior_present,
+    )
+
+
 def arm_planning_support(
     request: ArmPlanningProcedure,
     *,
@@ -768,6 +842,8 @@ def arm_planning_support(
             "assigned ITT, or use asymptotic_mean without a trigger_rate "
             "Baseline",
         )
+    if arm_percentile_winsor_refused(request):
+        return Unsupported(PERCENTILE_WINSOR_REFUSAL)
     if baseline is not None:
         refusal = _baseline_support(request, baseline)
         if refusal is not None:
@@ -875,6 +951,7 @@ __all__ = [
     "UnitFloor",
     "Unsupported",
     "arm_planning_support",
+    "arm_percentile_winsor_refused",
     "arm_runtime_support",
     "cuped_capability",
 ]

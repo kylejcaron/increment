@@ -23,7 +23,7 @@ from increment.power.sequential import _SequentialMde, _SequentialMdeSearch
 def sequential_search(
     n_per_arm, baseline, procedure, design, planned_looks
 ) -> _SequentialMdeSearch:
-    procedure, baseline = _prepare_solver(procedure, baseline)
+    procedure, baseline = _prepare_solver(procedure, baseline, solver="minimum_detectable_effect")
     decision = cast("RelativeDecisionPolicy", procedure.decision)
     looks = _planned_looks(procedure, planned_looks)
     assert looks is not None

@@ -103,6 +103,14 @@ to `power_upper`, rather than just a single number:
   and `power_upper` set to `None`. Dense eligible binary plans can also
   use a closed-form model when their count lattice is too large to enumerate.
 
+Percentile-winsorized metrics are plannable only as two-sided,
+fixed-horizon, randomized, unsegmented total-view plans on raw independent
+units with no variance adjustment or prior. A directional alternative
+(`greater` or `less`) refuses with `readout.metric.percentile_winsorization`
+before any sample-size, power, minimum-detectable-effect, or power-curve
+calculation, matching the runtime refusal. Segment comparisons refuse for
+every alternative.
+
 !!! warning "Power is conditional on the decision rule and planning model"
     Every result depends on the selected decision rule and planning
     assumptions. A model-based result estimates power; it does not bound the
