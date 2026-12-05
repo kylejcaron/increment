@@ -819,24 +819,37 @@ def test_warehouse_latest_history_and_listing_reject_unreadable_committed_record
 
 
 @pytest.mark.integration
-def test_warehouse_listing_propagates_backend_read_errors_unchanged():
+@pytest.mark.parametrize(
+    ("operation", "reads_before_failure"),
+    [("saved_runs", 0), ("open_run_by_id", 0), ("open_run_latest", 1), ("history", 1)],
+)
+def test_warehouse_read_errors_propagate_unchanged(operation, reads_before_failure):
     class _FailingTable:
         def to_pyarrow(self):
             raise error
 
     class _FlakyBackend:
-        def __init__(self, backend, failing):
+        def __init__(self, backend, failing, reads_before_failure):
             self._backend = backend
             self._failing = failing
+            self._remaining = reads_before_failure
 
         def table(self, name, *args, **kwargs):
             if name == self._failing:
-                return _FailingTable()
+                if self._remaining == 0:
+                    return _FailingTable()
+                self._remaining -= 1
             return self._backend.table(name, *args, **kwargs)
 
         def __getattr__(self, attribute):
             return getattr(self._backend, attribute)
 
+    operations = {
+        "saved_runs": lambda store: store.saved_runs("exp"),
+        "open_run_by_id": lambda store: store.open_run("exp", "spec", "one"),
+        "open_run_latest": lambda store: store.open_run("exp", "spec"),
+        "history": lambda store: store.history("exp", _history_selector()),
+    }
     error = ConnectionError("warehouse unreachable")
     backend = ibis.duckdb.connect()
     backend.create_database("analytics")
@@ -845,10 +858,11 @@ def test_warehouse_listing_propagates_backend_read_errors_unchanged():
         rows = view_readout(experiment, resolver)
         WarehouseResultsStore(backend, schema="analytics").put(_warehouse_run(rows, run_id="one"))
         table_name, _ = _payloads_by_run_id(backend)["one"]
-        store = WarehouseResultsStore(_FlakyBackend(backend, table_name), schema="analytics")
+        flaky = _FlakyBackend(backend, table_name, reads_before_failure)
+        store = WarehouseResultsStore(flaky, schema="analytics")
 
         with pytest.raises(ConnectionError) as raised:
-            store.saved_runs("exp")
+            operations[operation](store)
         assert raised.value is error
     finally:
         resolver.close()

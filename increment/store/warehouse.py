@@ -140,10 +140,9 @@ class WarehouseResultsStore:
                 )
             raise
 
-    def _load_name(self, name: str) -> Run:
-        payloads = (
-            self.backend.table(name, database=self.schema).to_pyarrow()["payload"].to_pylist()
-        )
+    @staticmethod
+    def _decode_run(name: str, table: pa.Table) -> Run:
+        payloads = table["payload"].to_pylist()
         if len(payloads) != 1:
             refuse_store("store.run.corrupt", "Warehouse run record is corrupt", table=name)
         fd, temporary = tempfile.mkstemp(suffix=".parquet")
@@ -219,8 +218,9 @@ class WarehouseResultsStore:
         return manifest
 
     def _load_committed_name(self, name: str) -> Run:
+        table = self.backend.table(name, database=self.schema).to_pyarrow()
         try:
-            return self._load_name(name)
+            return self._decode_run(name, table)
         except Exception as exc:
             _raise_unsupported_format(exc)
             refuse_store(
