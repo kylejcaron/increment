@@ -1,9 +1,9 @@
-"""Read a table of archive records as one mapping of non-null cells per row."""
+"""Read a table of archive records as one mapping of non-null cells per row; check its times."""
 
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -56,9 +56,28 @@ def frame_rows(
     )
 
 
-def require_whole_microseconds(row: FrameRow, model: str) -> None:
-    """Refuse the row's first time finer than a microsecond, which no datetime can hold."""
-    for name, text in row.finer_times:
+def require_aware(model: str, field: str, value: object) -> None:
+    """Refuse a value that is not a datetime with a time zone; every archive time has one."""
+    if not isinstance(value, datetime) or value.utcoffset() is None:
+        refuse(
+            MODEL_FIELD_REFUSALS["model.field.type"],
+            model=model,
+            field=field,
+            value=value,
+            constraint="a timezone-aware datetime",
+        )
+
+
+def require_row_times(row: FrameRow, model: str, times: Collection[str]) -> None:
+    """Refuse a time column's cell finer than a microsecond, which no datetime can hold.
+
+    A time with no zone is told so before it is told to round. Only ``times`` are
+    checked: another column's time is the wrong type, which the row's own check reports.
+    """
+    finer = [(name, text) for name, text in row.finer_times if name in times]
+    for name, _ in finer:
+        require_aware(model, name, row.cells[name])
+    for name, text in finer:
         refuse(
             MODEL_FIELD_REFUSALS["model.field.range"],
             model=model,

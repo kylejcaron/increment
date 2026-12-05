@@ -77,6 +77,8 @@ def test_declared_arms_ignores_fields_it_does_not_read():
         {"control_group": "c", "allocation": ["c", "t"]},
         {"control_group": "c", "allocation": {1: 0.5}},
         {"kind": "switchback", "identification": "c"},
+        ("c", "t"),
+        None,
     ],
     ids=[
         "int-control",
@@ -84,6 +86,8 @@ def test_declared_arms_ignores_fields_it_does_not_read():
         "list-allocation",
         "int-key",
         "non-mapping-identification",
+        "non-mapping-design",
+        "no-design",
     ],
 )
 def test_declared_arms_returns_none_for_unreadable_arms(design):

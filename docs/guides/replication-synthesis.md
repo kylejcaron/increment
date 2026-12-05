@@ -569,10 +569,11 @@ If the archive refuses a request:
   `independence_group`; or the program does not declare one final look on
   independent units, or the metric is transformed. Experiments that share
   assigned units or controls cannot be combined as independent replications; if
-  a group was entered by mistake, correct it with `register(..., replace=True)`,
-  calling `remove_run` first while the experiment has a run. A program declared
-  with repeated looks, dependent units or a transformed metric cannot be
-  combined.
+  a group was entered by mistake, correct it with `register(..., replace=True)`.
+  While the experiment has a run, call `remove_run` first and `add_run` again
+  after the correction; without its run the experiment is missing and the
+  combined estimate is withheld. A program declared with repeated looks,
+  dependent units or a transformed metric cannot be combined.
 - A `synthesis.*` code from `records` on a run `add_run` accepted, such as a run
   with more than two arms: `remove_run` it and add a run analyzed with the
   registered two arms. Excluding it instead makes the program's selection

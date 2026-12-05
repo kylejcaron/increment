@@ -228,7 +228,10 @@ def test_open_refuses_a_missing_path(tmp_path):
     path = tmp_path / "archive.json"
     with pytest.raises(CodedError) as excinfo:
         ExperimentArchive.open(path)
-    assert _code(excinfo) == "portfolio.archive.missing_entry"
+    assert (_code(excinfo), excinfo.value.context["model"]) == (
+        "portfolio.archive.missing_entry",
+        "ExperimentArchive.open",
+    )
     assert not path.exists()
 
 
@@ -237,7 +240,10 @@ def test_register_refuses_unknown_program_and_duplicate_id(tmp_path):
     archive = ExperimentArchive.create(path)
     with pytest.raises(CodedError) as excinfo:
         _register(archive, "east", registered_at=datetime(2026, 1, 5), planned_control=-1)
-    assert _code(excinfo) == "portfolio.archive.missing_entry"
+    assert (_code(excinfo), excinfo.value.context["model"]) == (
+        "portfolio.archive.missing_entry",
+        "ExperimentArchive.register",
+    )
 
     _add_program(archive)
     _register(archive, "east")
@@ -1435,7 +1441,10 @@ def test_records_refuse_a_set_the_archive_did_not_build(tmp_path):
     for request in refused_requests:
         with pytest.raises(CodedError) as excinfo:
             request()
-        assert _code(excinfo) == "portfolio.archive.missing_entry"
+        assert (_code(excinfo), excinfo.value.context["model"]) == (
+            "portfolio.archive.missing_entry",
+            "ExperimentArchive.replication_set",
+        )
 
 
 def test_replication_set_passes_setting_effect_judgments_through(tmp_path):
@@ -2069,8 +2078,6 @@ def test_register_checks_the_program_before_reading_arms(tmp_path):
     with pytest.raises(InvalidRequestError) as excinfo:
         _register_experiment(archive, _experiment("east"), program="nope")
     assert _code(excinfo) == "portfolio.archive.missing_entry"
-    # register names no row, so its refusal context is unchanged by register_frame's.
-    assert "model" not in excinfo.value.context
     archive.save()
     assert path.read_bytes() == before
 
@@ -2555,6 +2562,16 @@ def test_register_frame_duplicate_advice_is_something_register_frame_can_do(tmp_
     assert _code(excinfo) == "portfolio.archive.duplicate_entry"
     # register_frame has no replace argument.
     assert not str(excinfo.value.context["action"]).startswith("pass replace=True")
+
+
+def test_register_frame_leaves_a_fine_time_in_a_text_column_to_the_type_check(tmp_path):
+    archive, _, _ = _saved_with_south(tmp_path)
+    fine = pd.Timestamp("2026-01-05T00:00:00.000000001Z")
+    frame = pd.DataFrame([_registry_row("east"), _registry_row("west", setting=fine)])
+    with pytest.raises(InvalidRequestError) as excinfo:
+        archive.register_frame(frame)
+    # setting is not a time, so the cell is the wrong type, not a time to round.
+    assert (_code(excinfo), excinfo.value.context["field"]) == ("model.field.type", "setting")
 
 
 @pytest.mark.parametrize(

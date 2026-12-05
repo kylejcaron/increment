@@ -156,13 +156,16 @@ class DeclaredArms:
     allocation: tuple[str, ...] | None
 
 
-def declared_arms(design: Mapping[str, object]) -> DeclaredArms | None:
+def declared_arms(design: object) -> DeclaredArms | None:
     """Read the control and allocation keys of a design payload, validating nothing else.
 
     A payload with ``kind`` is a study envelope and is read at its ``identification``;
     any other payload is checked for a supported mechanism, then read at its top level.
-    Returns ``None`` when a non-empty design lacks a readable control or its arm fields are unreadable.
+    Returns ``None`` when the design is not a mapping, or a non-empty design lacks a
+    readable control or its arm fields are unreadable.
     """
+    if not isinstance(design, Mapping):
+        return None
     if not design:
         return DeclaredArms(None, None)
     fields: Mapping[Any, object]

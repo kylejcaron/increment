@@ -291,9 +291,12 @@ registered: your protocol registry, or `PortfolioExperiment.registered_at` if yo
 follow the [decisions guide](portfolio-decisions.md). Never use the migration time.
 A CSV file holds times as text, which `register_frame` does not parse, so convert
 the column to timezone-aware times first, as the code below does with
-`pd.to_datetime(..., utc=True)`. A blank cell is an omitted keyword, so a row
-without planned counts registers without them; a pandas integer column with a
-missing value, which pandas holds as decimals, imports as whole numbers.
+`pd.to_datetime(..., utc=True)`. Read the ID and label columns as text, as the
+code below does with `dtype=str`: otherwise pandas reads an ID such as `1042` or
+a setting such as `2024` as a number, and that row refuses `model.field.type`. A
+blank cell is an omitted keyword, so a row without planned counts registers
+without them; a pandas integer column with a missing value, which pandas holds as
+decimals, imports as whole numbers.
 
 `register_frame` checks every row before it keeps any, so when a row refuses,
 nothing is registered. The refusal names only the first row that refuses: its
@@ -367,7 +370,8 @@ import pandas as pd
 
 from increment.portfolio import JointCapture
 
-registry = pd.read_csv("registry.csv")
+text_columns = ("experiment_id", "program", "setting", "independence_group", "protocol_id")
+registry = pd.read_csv("registry.csv", dtype=dict.fromkeys(text_columns, str))
 registry["registered_at"] = pd.to_datetime(registry["registered_at"], utc=True)
 # ID: runs oldest first, each [spec hash, run ID, manifest, pinned, removed, note]
 catalog = json.loads(Path("catalog.json").read_text())

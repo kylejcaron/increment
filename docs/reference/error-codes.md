@@ -20178,7 +20178,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Error class:** `InvalidRequestError`
 
-**Context keys:** `action`, `kind`, `name`
+**Context keys:** `action`, `kind`, `model`, `name`
 
 **Registering modules:** `increment.portfolio.archive`
 

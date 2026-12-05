@@ -51,7 +51,12 @@ from increment.errors import (
 )
 from increment.kernel.experiment import Experiment
 from increment.kernel.ports import RunRecord
-from increment.portfolio._archive_frames import frame_rows, require_whole_microseconds, row_model
+from increment.portfolio._archive_frames import (
+    frame_rows,
+    require_aware,
+    require_row_times,
+    row_model,
+)
 from increment.portfolio.corpus import EvidenceCorpus, TrialEvidence, TrialRegistration
 from increment.portfolio.joint import _REPLAY, JointCapture
 from increment.store import ResultsStore, RunHandle, SavedRun
@@ -78,6 +83,8 @@ _MISSING = RefusalSpec(
     "portfolio.archive.missing_entry",
     InvalidRequestError,
     template="The experiment archive has no {kind} {name!r}; {action}.",
+    # The public method refused; from register_frame, the table row.
+    keys=frozenset({"model"}),
 )
 _DUPLICATE = RefusalSpec(
     "portfolio.archive.duplicate_entry",
@@ -299,17 +306,6 @@ def _build[RecordT: _Record](record: type[RecordT], method: str, **fields: objec
         refuse(MODEL_FIELD_REFUSALS[exc.code], **(dict(exc.context) | {"model": method}))
 
 
-def _require_aware(model: str, field: str, value: object) -> None:
-    if not isinstance(value, datetime) or value.utcoffset() is None:
-        refuse(
-            MODEL_FIELD_REFUSALS["model.field.type"],
-            model=model,
-            field=field,
-            value=value,
-            constraint="a timezone-aware datetime",
-        )
-
-
 def _now() -> datetime:
     return datetime.now(UTC)
 
@@ -391,6 +387,7 @@ class ExperimentArchive:
         except FileNotFoundError:
             refuse(
                 _MISSING,
+                model="ExperimentArchive.open",
                 kind="file",
                 name=str(resolved),
                 action="start it with ExperimentArchive.create",
@@ -543,10 +540,7 @@ class ExperimentArchive:
                 for name in _REGISTER_REQUIRED:
                     if name != "experiment_id" and name not in fields:
                         refuse(MODEL_FIELD_REFUSALS["model.field.missing"], model=model, field=name)
-                for name, _ in row.finer_times:
-                    # A time with no zone is told so before it is told to round.
-                    _require_aware(model, name, fields.get(name))
-                require_whole_microseconds(row, model)
+                require_row_times(row, model, _REGISTER_TIMES)
                 self._register(
                     cast(str, experiment_id),
                     method=model,
@@ -558,17 +552,15 @@ class ExperimentArchive:
             self._entries = before
             raise
 
-    def _require_program(self, model: str, program: object, *, table_row: bool) -> None:
+    def _require_program(self, model: str, program: object) -> None:
         _require_name(model, "program", program)
         if program not in self._programs:
-            # A table import names the row that uses the program.
-            row = {"model": model} if table_row else {}
             refuse(
                 _MISSING,
+                model=model,
                 kind="program",
                 name=program,
                 action="add it with add_program first",
-                **row,
             )
 
     def _register(  # noqa: PLR0913
@@ -590,7 +582,7 @@ class ExperimentArchive:
         table_row: bool = False,
     ) -> None:
         """Record one experiment; a field refusal names ``method`` as its model."""
-        self._require_program(method, program, table_row=table_row)
+        self._require_program(method, program)
         if not isinstance(experiment, str | Experiment):
             refuse(
                 MODEL_FIELD_REFUSALS["model.field.type"],
@@ -617,11 +609,16 @@ class ExperimentArchive:
                     ),
                 )
             control, treatment = _experiment_arms(
-                self._programs[program], arms, experiment_id, control=control, treatment=treatment
+                self._programs[program],
+                arms,
+                experiment_id,
+                method=method,
+                control=control,
+                treatment=treatment,
             )
-        _require_aware(method, "registered_at", registered_at)
+        require_aware(method, "registered_at", registered_at)
         if enrollment_start is not None:
-            _require_aware(method, "enrollment_start", enrollment_start)
+            require_aware(method, "enrollment_start", enrollment_start)
         current = self._entries.get(experiment_id)
         entry = _build(
             _Entry,
@@ -695,7 +692,13 @@ class ExperimentArchive:
         experiment_id = run.experiment_id
         entry = self._entries.get(experiment_id)
         if entry is None:
-            refuse(_MISSING, kind="experiment", name=experiment_id, action="register it first")
+            refuse(
+                _MISSING,
+                model="ExperimentArchive.add_run",
+                kind="experiment",
+                name=experiment_id,
+                action="register it first",
+            )
         if entry.excluded is not None:
             refuse(
                 _DUPLICATE,
@@ -711,7 +714,7 @@ class ExperimentArchive:
                 action="remove it with remove_run before adding another",
             )
         if pinned_at is not None:
-            _require_aware("ExperimentArchive.add_run", "pinned_at", pinned_at)
+            require_aware("ExperimentArchive.add_run", "pinned_at", pinned_at)
             _require_past("ExperimentArchive.add_run", "pinned_at", pinned_at)
         pin = _now() if pinned_at is None else pinned_at
         if entry.removed_runs and pin < entry.removed_runs[-1].removed_at:
@@ -777,15 +780,22 @@ class ExperimentArchive:
         was pinned or be in the future. A run removed by mistake can be added again and
         removed later; the same run cannot be removed twice at one ``at``.
         """
-        _require_aware("ExperimentArchive.remove_run", "at", at)
+        require_aware("ExperimentArchive.remove_run", "at", at)
         _require_past("ExperimentArchive.remove_run", "at", at)
         _require_name("ExperimentArchive.remove_run", "note", note)
         entry = self._entries.get(experiment_id)
         if entry is None:
-            refuse(_MISSING, kind="experiment", name=experiment_id, action="register it first")
+            refuse(
+                _MISSING,
+                model="ExperimentArchive.remove_run",
+                kind="experiment",
+                name=experiment_id,
+                action="register it first",
+            )
         if entry.run is None:
             refuse(
                 _MISSING,
+                model="ExperimentArchive.remove_run",
                 kind="run for experiment",
                 name=experiment_id,
                 action="add it with add_run first",
@@ -816,12 +826,18 @@ class ExperimentArchive:
         removed run exists its result was seen, so the program's sets and corpus can no
         longer claim ``selection="outcome_independent"``. An exclusion cannot be undone.
         """
-        _require_aware("ExperimentArchive.exclude", "at", at)
+        require_aware("ExperimentArchive.exclude", "at", at)
         _require_past("ExperimentArchive.exclude", "at", at)
         _require_name("ExperimentArchive.exclude", "reason", reason)
         entry = self._entries.get(experiment_id)
         if entry is None:
-            refuse(_MISSING, kind="experiment", name=experiment_id, action="register it first")
+            refuse(
+                _MISSING,
+                model="ExperimentArchive.exclude",
+                kind="experiment",
+                name=experiment_id,
+                action="register it first",
+            )
         if entry.run is not None:
             refuse(
                 _DUPLICATE,
@@ -986,7 +1002,7 @@ class ExperimentArchive:
         new_setting_independent_draw: bool,
     ) -> ReplicationSet:
         """Build a program's set; ``method`` is the public method its refusals name."""
-        declared, entries = self._select(program, experiments)
+        declared, entries = self._select(program, experiments, method)
         metric = self._program_metric(program, metric, method)
         if selection == "outcome_independent":
             self._refuse_seen_exclusions(program)
@@ -1010,7 +1026,7 @@ class ExperimentArchive:
             stated = "" if inclusion_rule is None else f"{inclusion_rule}; "
             inclusion_rule = stated + exclusions
         return ReplicationSet(
-            members=self._members(program, entries, metric),
+            members=self._members(program, entries, metric, method),
             model=model,
             scale=scale,
             target_settings=declared.population,
@@ -1041,6 +1057,7 @@ class ExperimentArchive:
         context names the latest removed run's ``removed_at`` and ``note``. Paired
         summaries are not read.
         """
+        method = "ExperimentArchive.records"
         members = replications.members
         programs: set[str] = set()
         for member in members:
@@ -1048,6 +1065,7 @@ class ExperimentArchive:
             if entry is None:
                 refuse(
                     _MISSING,
+                    model=method,
                     kind="experiment",
                     name=member.experiment_id,
                     action="register it first",
@@ -1070,12 +1088,12 @@ class ExperimentArchive:
                 _SET_MISMATCH,
                 reason="it leaves out a registered experiment without an inclusion_rule",
             )
-        _, entries = self._select(program, [member.experiment_id for member in members])
+        _, entries = self._select(program, [member.experiment_id for member in members], method)
         for experiment_id, entry in entries:
             if entry.excluded is not None:
                 refuse(_SET_MISMATCH, reason=f"member {experiment_id!r} is excluded")
         for member, built in zip(
-            members, self._members(program, entries, members[0].metric), strict=True
+            members, self._members(program, entries, members[0].metric, method), strict=True
         ):
             if member != built:
                 reason = f"member {member.experiment_id!r} differs from its registration"
@@ -1121,7 +1139,8 @@ class ExperimentArchive:
         ``selection="outcome_independent"`` refuses once an experiment was excluded after
         a run was removed, because its result was seen.
         """
-        _, entries = self._select(program, None)
+        method = "ExperimentArchive.corpus"
+        _, entries = self._select(program, None, method)
         # Refuse an unsupported or contradicted selection before any run is read.
         EvidenceCorpus(trials=(), selection=selection)
         if selection == "outcome_independent":
@@ -1132,7 +1151,7 @@ class ExperimentArchive:
                 unavailable_reason=RUN_NOT_ADDED,
             )
             if entry.run is None
-            else self._open_checked(store, experiment_id, paired=True)[1]
+            else self._open_checked(store, experiment_id, paired=True, method=method)[1]
             for experiment_id, entry in entries
         )
         return EvidenceCorpus(trials=trials, selection=selection)
@@ -1158,7 +1177,9 @@ class ExperimentArchive:
                 latest = entry.removed_runs[-1].model_dump(mode="json")
                 reason = run_not_added_reason(latest["removed_at"], latest["note"])
             return Replication(member=member, scale=scale, status="missing", reason=reason)
-        handle, _ = self._open_checked(store, member.experiment_id, paired=False)
+        handle, _ = self._open_checked(
+            store, member.experiment_id, paired=False, method="ExperimentArchive.records"
+        )
         return capture(member, handle.envelope(), scale=scale)
 
     def _leaves_out_registered(self, program: str, included: set[str]) -> bool:
@@ -1169,7 +1190,7 @@ class ExperimentArchive:
         )
 
     def _select(
-        self, program: str, experiments: Sequence[str] | None
+        self, program: str, experiments: Sequence[str] | None, method: str
     ) -> tuple[_Program, tuple[tuple[str, _Entry], ...]]:
         """Return a program and its experiments, or the listed ones, refusing any it lacks.
 
@@ -1178,7 +1199,13 @@ class ExperimentArchive:
         """
         declared = self._programs.get(program)
         if declared is None:
-            refuse(_MISSING, kind="program", name=program, action="add it with add_program first")
+            refuse(
+                _MISSING,
+                model=method,
+                kind="program",
+                name=program,
+                action="add it with add_program first",
+            )
         if experiments is None:
             owned = (
                 item
@@ -1189,7 +1216,7 @@ class ExperimentArchive:
         if isinstance(experiments, str):
             refuse(
                 MODEL_FIELD_REFUSALS["model.field.type"],
-                model="ExperimentArchive",
+                model=method,
                 field="experiments",
                 value=experiments,
                 constraint="a sequence of experiment IDs, not one string",
@@ -1200,6 +1227,7 @@ class ExperimentArchive:
             if entry is None or entry.program != program:
                 refuse(
                     _MISSING,
+                    model=method,
                     kind=f"experiment in program {program!r} named",
                     name=experiment_id,
                     action="register it in that program, or leave it out of experiments=",
@@ -1215,13 +1243,14 @@ class ExperimentArchive:
         return declared, tuple(selected.items())
 
     def _members(
-        self, program: str, entries: Sequence[tuple[str, _Entry]], metric: str
+        self, program: str, entries: Sequence[tuple[str, _Entry]], metric: str, method: str
     ) -> tuple[Member, ...]:
         declared = self._programs[program]
         measure = declared.metrics.get(metric)
         if measure is None:
             refuse(
                 _MISSING,
+                model=method,
                 kind=f"metric in program {program!r} named",
                 name=metric,
                 action="declare it with add_program(..., replace=True), adding it to metrics",
@@ -1274,7 +1303,7 @@ class ExperimentArchive:
         )
 
     def _open_checked(
-        self, store: ResultsStore, experiment_id: str, *, paired: bool
+        self, store: ResultsStore, experiment_id: str, *, paired: bool, method: str
     ) -> tuple[RunHandle, TrialEvidence]:
         """Open an experiment's recorded run and check it as ``TrialEvidence.capture`` does.
 
@@ -1284,6 +1313,7 @@ class ExperimentArchive:
         if row is None:
             refuse(
                 _MISSING,
+                model=method,
                 kind="run for experiment",
                 name=experiment_id,
                 action="add it with add_run first",
@@ -1306,6 +1336,7 @@ class ExperimentArchive:
             except FileNotFoundError:
                 refuse(
                     _MISSING,
+                    model=method,
                     kind="paired summary for experiment",
                     name=experiment_id,
                     action=f"restore {path} from backup, or capture it again and replace the run",
@@ -1343,6 +1374,7 @@ class ExperimentArchive:
         if not self._path.parent.is_dir():
             refuse(
                 _MISSING,
+                model="ExperimentArchive.save",
                 kind="directory",
                 name=str(self._path.parent),
                 action="create the directory first, then save again",
@@ -1357,16 +1389,24 @@ class ExperimentArchive:
         self._digest = _digest(payload)
 
 
-# The table register_frame reads: an ID column and register's keywords, read once here.
+# The table register_frame reads: an ID column and register's keywords, read once here,
+# and the keywords that take a time.
 _REGISTER_KEYWORDS = tuple(
     parameter
-    for parameter in inspect.signature(ExperimentArchive.register).parameters.values()
+    for parameter in inspect.signature(
+        ExperimentArchive.register, eval_str=True
+    ).parameters.values()
     if parameter.kind is parameter.KEYWORD_ONLY and parameter.name != "replace"
 )
 _REGISTER_COLUMNS = ("experiment_id", *(parameter.name for parameter in _REGISTER_KEYWORDS))
 _REGISTER_REQUIRED = (
     "experiment_id",
     *(parameter.name for parameter in _REGISTER_KEYWORDS if parameter.default is parameter.empty),
+)
+_REGISTER_TIMES = tuple(
+    parameter.name
+    for parameter in _REGISTER_KEYWORDS
+    if parameter.annotation in (datetime, datetime | None)
 )
 
 
@@ -1395,6 +1435,7 @@ def _experiment_arms(
     arms: DeclaredArms,
     experiment_id: str,
     *,
+    method: str,
     control: str | None,
     treatment: str | None,
 ) -> tuple[str | None, str | None]:
@@ -1426,7 +1467,7 @@ def _experiment_arms(
         return stored_control, program.treatment
     refuse(
         MODEL_FIELD_REFUSALS["model.field.missing"],
-        model="ExperimentArchive.register",
+        model=method,
         field="treatment",
     )
 

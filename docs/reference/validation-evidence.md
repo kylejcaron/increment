@@ -239,7 +239,7 @@ These records compare the named estimator and assumptions, not every use of the 
 
 ### EV-REPLICATION-SYNTHESIS
 
-**Public workflow:** `increment.portfolio.ExperimentArchive.combine`, then
+**Public workflow:** `increment.portfolio.ExperimentArchive.combine`, or
 `increment.synthesis.capture` and `synthesize`. The separate segment estimator
 above is unchanged.
 
