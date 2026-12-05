@@ -23,7 +23,7 @@ from increment.declarations import (
     estimator_id_for_selector,
 )
 from increment.errors import CodedModel, InvalidRequestError, raiser, refusals
-from increment.semantics.models import Metric
+from increment.semantics.models import CupedCovariate, CupedCovariateBinding, Metric
 
 CONTRACTS_SCHEMA_VERSION: int = 1
 
@@ -362,12 +362,33 @@ def metric_hash(metric: BaseModel) -> str:
     return contract_hash("metric", metric.model_dump(mode="json"))
 
 
+def scalar_cuped_config_hash(covariate: CupedCovariate | CupedCovariateBinding | None) -> str:
+    """Hash a scalar CUPED method from its covariate alone.
+
+    The payload names its fields, so a field added to ``Method`` cannot move it;
+    ``None`` is the implicit covariate of ``Method.cuped()``.
+    """
+    described: dict[str, object] | None = None
+    if covariate is not None:
+        described = {"name": covariate.name, "kind": covariate.kind, "missing": covariate.missing}
+        if isinstance(covariate, CupedCovariateBinding):
+            measure = covariate.measure
+            described["property"] = covariate.property
+            described["source"] = covariate.source
+            described["measure"] = None if measure is None else measure.model_dump(mode="json")
+    return contract_hash(
+        "method_config_v2", {"variance_reduction": "cuped", "covariate": described}
+    )
+
+
 def method_config_hash(
     method: Method,
     implementations: Mapping[str, ImplementationRef] | None = None,
     *,
     method_instance_id: str,
 ) -> str:
+    if method.variance_reduction == "cuped":
+        return scalar_cuped_config_hash(None if method.covariates is None else method.covariates[0])
     payload: dict[str, object] = {}
     implementations = implementations or {}
     for name in type(method).model_fields:
