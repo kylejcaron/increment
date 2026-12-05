@@ -7,10 +7,11 @@ from zoneinfo import ZoneInfo
 import polars as pl
 import pytest
 
-from increment import from_frame, run
+from increment import CupedCovariate, Method, from_frame, run
 from increment.errors import CapabilityError, InvalidRequestError
 from increment.frame import MetricSpec
 from increment.historical_prior_evidence import (
+    _WORKING_LIKELIHOOD,
     Cohort,
     History,
     PinnedRun,
@@ -28,20 +29,34 @@ def terminal():
     return _terminal()
 
 
-def _terminal(counts=(197, 203), *, scheme="independent"):
+_CUPED = Method.cuped(covariates=CupedCovariate(name="pre_rev", kind="continuous"))
+_MULTICOVARIATE = Method.cuped_multicovariate(covariates=["pre_rev", "pre_sessions"])
+
+
+def _terminal(counts=(197, 203), *, scheme="independent", decision=None, sensitivity=()):
+    total = sum(counts)
     experiment, reader = from_frame(
         pl.DataFrame(
             {
-                "unit": range(sum(counts)),
+                "unit": range(total),
                 "arm": ["control"] * counts[0] + ["treatment"] * counts[1],
-                "rev": [10 + (i % 17) / 10 + (i >= counts[0]) * 0.1 for i in range(sum(counts))],
+                "rev": [10 + (i % 17) / 10 + (i >= counts[0]) * 0.1 for i in range(total)],
+                "pre_rev": [float(i % 7) + (i % 3) / 5 for i in range(total)],
+                "pre_sessions": [float(i % 5) + (i % 11) / 7 for i in range(total)],
             }
         ),
         shape="summary",
         unit="unit",
         group="arm",
         experiment_id="signed-terminal",
-        metrics=[MetricSpec(name="rev", type="mean")],
+        metrics=[
+            MetricSpec(
+                name="rev",
+                type="mean",
+                decision_method=decision,
+                sensitivity_methods=sensitivity,
+            )
+        ],
         design=Randomized(
             control_group="control",
             allocation={"control": 0.5, "treatment": 0.5},
@@ -51,11 +66,11 @@ def _terminal(counts=(197, 203), *, scheme="independent"):
     return run(experiment, reader, run_id="original-terminal")
 
 
-def _history(terminal, *, phase="training", committed_at=None):
+def _history(terminal, *, phase="training", committed_at=None, method=None):
     t = terminal.run.committed_at if committed_at is None else committed_at
     day = timedelta(days=1)
     entered = t - day
-    actual = _member(terminal.run.experiment_id).model_copy(
+    actual = _member(terminal.run.experiment_id, method=method).model_copy(
         update={
             "intervention_class": "checkout",
             "intervention": "new-v2",
@@ -299,3 +314,72 @@ def test_sampling_basis_selected_after_first_enrollment_is_refused(terminal):
             ),
         )
     assert error.value.code == "portfolio.historical_prior.chronology"
+
+
+def test_prior_returns_a_captured_sensitivity_estimate_as_working_likelihood():
+    terminal = _terminal((200, 200), decision=_CUPED, sensitivity=(Method.unadjusted(),))
+    history, member = _history(terminal)
+    record = capture(member, terminal.envelope, scale="difference")
+    assert record.binding is not None
+    assert record.binding.identity.key.method_role == "sensitivity"
+    (row,) = capture_phase(history, "training", {member.experiment_id: _pin(terminal)})
+    assert row.record is None and row.reason is not None
+    assert row.reason.code == _WORKING_LIKELIHOOD.code
+
+
+def test_prior_refusal_codes_for_cuped_runs():
+    unadjusted = Method.unadjusted()
+    second = Method.cuped_multicovariate(covariates=["pre_rev", "pre_sessions"], name="again")
+    cases = [
+        (_CUPED, (), "synthesis.target_mismatch"),
+        (_CUPED, (Method.cuped(covariates="pre_rev", name="second"),), "synthesis.target_mismatch"),
+        (_MULTICOVARIATE, (unadjusted,), "synthesis.target_mismatch"),
+        (_MULTICOVARIATE, (second,), "synthesis.unsupported_evidence"),
+    ]
+    for decision, sensitivity, code in cases:
+        terminal = _terminal((200, 200), decision=decision, sensitivity=sensitivity)
+        history, member = _history(terminal)
+        with pytest.raises((InvalidRequestError, CapabilityError)) as error:
+            capture_phase(history, "training", {member.experiment_id: _pin(terminal)})
+        assert error.value.code == code
+
+
+def test_prior_does_not_admit_a_captured_cuped_record():
+    terminal = _terminal((200, 200), decision=_CUPED)
+    history, member = _history(terminal, method=_CUPED)
+    record = capture(member, terminal.envelope, scale="difference")
+    assert record.binding is not None and record.y is not None
+    assert record.binding.identity.estimator_id == "randomized.cuped"
+    (row,) = capture_phase(history, "training", {member.experiment_id: _pin(terminal)})
+    assert row.record is None and row.reason is not None
+    assert row.reason.code == _WORKING_LIKELIHOOD.code
+
+
+def _forged_admission(monkeypatch, terminal, *, member, record_of):
+    """Admit a record whose declaration and cell disagree, as capture itself never returns."""
+    history, actual = _history(terminal)
+    record = capture(record_of, terminal.envelope, scale="difference")
+    forged = record.model_copy(update={"member": member})
+    monkeypatch.setattr(
+        "increment.historical_prior_evidence.capture", lambda *args, **kwargs: forged
+    )
+    (row,) = capture_phase(history, "training", {actual.experiment_id: _pin(terminal)})
+    return row
+
+
+def test_prior_refuses_a_cuped_cell_whose_member_is_declared_unadjusted(monkeypatch):
+    terminal = _terminal((200, 200), decision=_CUPED)
+    cuped_member = _history(terminal, method=_CUPED)[1]
+    unadjusted_member = _history(terminal)[1]
+    row = _forged_admission(monkeypatch, terminal, member=unadjusted_member, record_of=cuped_member)
+    assert row.record is None and row.reason is not None
+    assert row.reason.code == _WORKING_LIKELIHOOD.code
+
+
+def test_prior_refuses_an_unadjusted_cell_whose_member_declares_cuped(monkeypatch):
+    terminal = _terminal((200, 200))
+    cuped_member = _history(terminal, method=_CUPED)[1]
+    unadjusted_member = _history(terminal)[1]
+    row = _forged_admission(monkeypatch, terminal, member=cuped_member, record_of=unadjusted_member)
+    assert row.record is None and row.reason is not None
+    assert row.reason.code == _WORKING_LIKELIHOOD.code

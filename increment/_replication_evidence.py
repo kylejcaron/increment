@@ -523,6 +523,13 @@ def supported_identity(identity: CellIdentity) -> bool:
     return _whole_window_arm_cell(identity) and identity.estimator_id in _SUPPORTED_ESTIMATORS
 
 
+def is_unadjusted_decision(identity: CellIdentity) -> bool:
+    """Whether a cell is an unadjusted decision estimate."""
+    return (
+        identity.estimator_id == "randomized.unadjusted" and identity.key.method_role == "decision"
+    )
+
+
 def admits(member: Member, identity: CellIdentity, decision_estimator_id: str | None) -> bool:
     """Whether a cell is the member's declared method.
 

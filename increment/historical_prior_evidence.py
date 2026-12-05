@@ -19,6 +19,7 @@ from increment._replication_evidence import (
     Scale,
     _check_protocol,
     capture,
+    is_unadjusted_decision,
 )
 from increment.errors import CapabilityError, InvalidRequestError, RefusalSpec, refuse
 from increment.result_envelope import AnalysisEnvelope
@@ -194,8 +195,12 @@ def _matches_sampling_profile(record: Replication, basis: SamplingBasis | None) 
     member = record.member
     nc, nt = record.n_control, record.n_treat
     check = record.integrity
+    binding = record.binding
     return (
-        basis is not None
+        member.method is None
+        and binding is not None
+        and is_unadjusted_decision(binding.identity)
+        and basis is not None
         and bool(basis.rationale.strip())
         and record.scale == "difference"
         and member.finite_variance is True
