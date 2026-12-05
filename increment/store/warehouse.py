@@ -145,14 +145,7 @@ class WarehouseResultsStore:
         payloads = table["payload"].to_pylist()
         if len(payloads) != 1:
             refuse_store("store.run.corrupt", "Warehouse run record is corrupt", table=name)
-        fd, temporary = tempfile.mkstemp(suffix=".parquet")
-        try:
-            with os.fdopen(fd, "wb") as stream:
-                stream.write(payloads[0])
-            return ParquetResultsStore(Path(temporary).parent)._load(Path(temporary))
-        finally:
-            if os.path.exists(temporary):
-                os.unlink(temporary)
+        return ParquetResultsStore._load(pq.read_table(pa.BufferReader(payloads[0])), run_id=name)
 
     @staticmethod
     def _is_committed_name(name: str) -> bool:

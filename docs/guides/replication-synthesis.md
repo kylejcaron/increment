@@ -349,7 +349,7 @@ archive.save()
 `metrics` and `methods` narrow the candidates, but two analyses that differ only in
 their plan, such as alpha, list equal `metrics` and `methods`; choose among those
 by the `run_id` your protocol names (their `analysis_spec_hash` differs). A rerun
-does not replace an earlier run: the store deletes no run, so every rerun stays
+does not replace an earlier run: no store method deletes a run, so every rerun stays
 listed and `run_id` tells them apart. `add_run` refuses a listed run that changed
 in the store after you listed it.
 
@@ -361,10 +361,15 @@ its `run_manifest_hash`, replay it against the opened run and pass that capture:
 <!-- skip: next "requires a paired run saved in an earlier session with its payload kept" -->
 
 ```python
+import json
+from pathlib import Path
+
+from increment.portfolio import JointCapture
+
 kept = [json.loads(path.read_text()) for path in Path("payloads").glob("*.json")]
-payload = {p["run_manifest_hash"]: p for p in kept}[item.manifest_hash]
-opened = store.open_run(item.experiment_id, item.analysis_spec_hash, item.run_id)
-archive.add_run(store, item, paired=JointCapture.replay(payload, run=opened))
+payload = {p["run_manifest_hash"]: p for p in kept}[final.manifest_hash]
+opened = later.open_run(final.experiment_id, final.analysis_spec_hash, final.run_id)
+archive.add_run(later, final, paired=JointCapture.replay(payload, run=opened))
 ```
 
 [Reuse saved experiments](reuse-experiment-history.md#bring-existing-saved-runs-into-an-archive)
@@ -416,10 +421,10 @@ If the archive refuses a request:
 - `portfolio.archive.unsupported_schema`: a file from a newer version needs a
   newer Increment; restore a damaged file from version control.
 - `store.run.not_found` from `add_run`: the run may not have been saved, or was
-  deleted after you listed it. List the store's runs again; if it is gone, rerun
+  removed from the store after you listed it (for example, a damaged record moved aside). List the store's runs again; if it is gone, rerun
   with `results_store=store` (or `paired.save(store)`) and add that run. From
   `records`, either the store is another one (open the right store) or the run
-  was deleted: `remove_run` it, so the experiment becomes `run_not_added`, then
+  was removed: `remove_run` it, so the experiment becomes `run_not_added`, then
   add a rerun. Excluding it instead makes the program's selection
   `outcome_selected`, as below.
 - `synthesis.target_mismatch` from `add_program` or `register`: the treatment

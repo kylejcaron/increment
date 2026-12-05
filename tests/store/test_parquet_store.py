@@ -1,5 +1,6 @@
 import copy
 import json
+import os
 import pickle
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
@@ -1139,6 +1140,48 @@ def _save(store, rows, *, run_id, experiment_id="exp", analysis_spec_hash="spec"
     )
     store.put(run)
     return run
+
+
+def test_listing_a_bad_manifest_digest_names_the_runs_id_and_path(tmp_path):
+    experiment, resolver = _analysis()
+    try:
+        rows = view_readout(experiment, resolver)
+        store = ParquetResultsStore(tmp_path)
+        _save(store, rows, run_id="run-1")
+        (path,) = tmp_path.glob("*.parquet")
+        _rewrite_manifest(path, manifest_hash="sha256:abc")
+
+        with pytest.raises(CodedError) as error:
+            store.saved_runs("exp")
+
+        assert error.value.code == "store.run.corrupt"
+        assert error.value.context["run_id"] == path.stem
+        assert Path(str(error.value.context["path"])) == path
+    finally:
+        resolver.close()
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads files whatever their mode")
+def test_a_run_file_that_cannot_be_read_raises_the_operating_system_error(tmp_path):
+    experiment, resolver = _analysis()
+    try:
+        rows = view_readout(experiment, resolver)
+        store = ParquetResultsStore(tmp_path)
+        _save(store, rows, run_id="run-1")
+        (path,) = tmp_path.glob("*.parquet")
+        path.chmod(0)
+        try:
+            for operation in (
+                lambda: store.saved_runs("exp"),
+                lambda: store.open_run("exp", "spec"),
+                lambda: store.open_run("exp", "spec", "run-1"),
+            ):
+                with pytest.raises(PermissionError):
+                    operation()
+        finally:
+            path.chmod(0o600)
+    finally:
+        resolver.close()
 
 
 def test_saved_runs_lists_one_experiments_runs_from_their_manifests(tmp_path):

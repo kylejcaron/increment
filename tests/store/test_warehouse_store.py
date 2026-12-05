@@ -617,7 +617,6 @@ def _analysis(*, control="control", treatment="treatment"):
 
 
 def _payloads_by_run_id(backend):
-
     result = {}
     for name in backend.list_tables(database="analytics"):
         if not name.startswith("increment_run_"):
@@ -676,7 +675,6 @@ def test_reopen_rejects_a_foreign_run_behind_a_short_name(reopen):
 
 @pytest.mark.integration
 def test_warehouse_discovery_ignores_corrupt_payloads_for_other_experiments():
-
     backend = ibis.duckdb.connect()
     backend.create_database("analytics")
     experiment, resolver = _analysis()
@@ -729,7 +727,6 @@ def test_warehouse_discovery_ignores_corrupt_payloads_for_other_experiments():
 
 
 def _payload_with_manifest(payload: bytes, **changes) -> bytes:
-
     table = pq.read_table(pa.BufferReader(payload))
     metadata = dict(table.schema.metadata or {})
     manifest = json.loads(metadata.pop(b"increment.run_manifest.v2"))
@@ -935,7 +932,6 @@ def test_parquet_and_warehouse_list_equal_runs(tmp_path):
 
 @pytest.mark.integration
 def test_warehouse_reopen_of_an_unknown_manifest_version_refuses_with_code():
-
     backend = ibis.duckdb.connect()
     backend.create_database("analytics")
     experiment, resolver = _analysis()
@@ -994,7 +990,6 @@ def test_warehouse_reopens_joint_manifest_with_same_commitment():
 
 @pytest.mark.integration
 def test_warehouse_reopen_of_a_legacy_envelope_refuses_with_the_contrast_code():
-
     from tests.estimation.test_unit_cycle_envelope import envelope
     from tests.test_readouts_switchback import _assignment, _switchback_analysis
 

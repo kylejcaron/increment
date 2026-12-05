@@ -138,7 +138,7 @@ with TemporaryDirectory() as directory:
 
 Each item holds the run's key, save time, manifest hash, metric names, method
 names and whether it was saved with paired outcomes. A rerun does not replace an
-earlier run: the store deletes no run, so both stay listed and `run_id` tells
+earlier run: no store method deletes a run, so both stay listed and `run_id` tells
 them apart. `manifest_hash` is what the store holds now; compare it with a hash
 recorded when the run was reported, such as an archive row or a catalog, to
 show the run has not changed since.
@@ -149,8 +149,8 @@ it checks no run's contents; opening a run does. A damaged record refuses with
 (warehouse) names the record. Restore it from a backup if one exists. Otherwise
 move it out of the store, a file out of the directory or a table to another
 schema, then list again. Drop nothing until the record is confirmed unreadable.
-An error from the warehouse read itself, such as a timeout or a missing grant,
-is raised unchanged and says nothing about the record.
+An error from reading the file or table itself, such as a denied file permission,
+a timeout or a missing grant, is raised unchanged and says nothing about the record.
 
 ## Save selected segments with the complete decision
 

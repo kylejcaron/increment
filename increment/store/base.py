@@ -25,5 +25,7 @@ class ResultsStore(Protocol):
         ``store.run.corrupt``: the context's ``path`` (directory) or ``table``
         (warehouse) names it. Restore it from a backup if one exists; otherwise move it
         out of the store (a file out of the directory, a table to another schema) and
-        list again. Drop nothing until the record is confirmed unreadable.
+        list again. Drop nothing until the record is confirmed unreadable. An error
+        from reading the file or table itself (permission, timeout, grant) is raised
+        unchanged.
         """

@@ -10,6 +10,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, NoReturn
 
+import pyarrow as pa
 import pyarrow.parquet as pq
 
 from increment._canonical import canonical_json_bytes
@@ -144,10 +145,11 @@ def _read_manifest(
 
 
 def _read_routed_manifest(path: Path) -> dict[str, Any]:
-    try:
-        metadata = pq.read_schema(path).metadata
-    except Exception as exc:
-        _refuse_unreadable(path.stem, exc, path=path)
+    with path.open("rb") as handle:  # an OS error says nothing about the record
+        try:
+            metadata = pq.read_schema(handle).metadata
+        except Exception as exc:
+            _refuse_unreadable(path.stem, exc, path=path)
     manifest = _read_manifest(metadata, run_id=path.stem, path=path)
     if path.stem != run_record_key(
         manifest["experiment_id"], manifest["analysis_spec_hash"], manifest["run_id"]
@@ -228,9 +230,9 @@ class ParquetResultsStore:
             if os.path.exists(temporary):
                 os.unlink(temporary)
 
-    def _load(self, path: Path) -> Run:
-        table = pq.read_table(path)
-        manifest = _read_manifest(table.schema.metadata, run_id=path.stem)
+    @staticmethod
+    def _load(table: pa.Table, *, run_id: str) -> Run:
+        manifest = _read_manifest(table.schema.metadata, run_id=run_id)
         encoded_metadata = (table.schema.metadata or {}).get(b"increment.readout_metadata")
         stored_metadata_sha256 = (
             None
@@ -289,8 +291,13 @@ class ParquetResultsStore:
         return path.suffix == ".parquet" and re.fullmatch(r"[0-9a-f]{64}", path.stem) is not None
 
     def _load_committed(self, path: Path) -> Run:
+        with path.open("rb") as handle:  # an OS error says nothing about the record
+            try:
+                table = pq.read_table(handle)
+            except Exception as exc:
+                _refuse_unreadable(path.stem, exc, path=path)
         try:
-            return self._load(path)
+            return self._load(table, run_id=path.stem)
         except Exception as exc:
             _refuse_unreadable(path.stem, exc, path=path)
 
@@ -304,7 +311,7 @@ class ParquetResultsStore:
             manifest = _read_routed_manifest(path)
             if manifest["experiment_id"] != experiment_id:
                 continue
-            listed.append(_saved_run(manifest, record={"path": str(path)}))
+            listed.append(_saved_run(manifest, record={"run_id": path.stem, "path": str(path)}))
         return tuple(sorted(listed, key=_listing_key))
 
     def open_run(
