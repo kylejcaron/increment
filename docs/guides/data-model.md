@@ -246,6 +246,8 @@ reduction. `densified_cells` counts the cells that needed zero fill inside each
 unit's eligible days, from its exposure date (or the first panel day) through the
 observation end (or the last panel day), not physical rows.
 
+A conversion is a per-unit flag, so a unit's total must be 0 or 1. Summing a flag over days gives a day count, and the total-grain moments and `unit_frame()` refuse it with `frame.moments.metric_type_conversion` instead of reporting counts as conversions. Declare a `mean` metric for per-unit counts. When an outcome column is also the encouragement uptake column, the outcome adds up every day from the unit's exposure (every observed day when no exposure date is declared), and only uptake is limited to the uptake window.
+
 For example, if assignments contain 100 units per arm but activity contains
 only 50 control and 60 treatment units, joining activity to assignments retains
 the absent units as zero-valued panel rows:
