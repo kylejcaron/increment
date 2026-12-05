@@ -36,6 +36,13 @@ def _effective_rule(entry: _Entry, program: _Program) -> tuple[str, str, datetim
     return None
 
 
+def _declared_availability(entry: _Entry) -> datetime:
+    """The declared ``registration_available_at``, else ``registered_at``."""
+    if entry.registration_available_at is None:
+        return entry.registered_at
+    return entry.registration_available_at
+
+
 def _ledger_events(
     entry: _Entry,
 ) -> tuple[
@@ -67,11 +74,7 @@ def _timeline(experiment_id: str, entry: _Entry, program: _Program) -> _Timeline
     The registration counts as available once it was declared available and its
     decision rule was adopted.
     """
-    available_at = (
-        entry.registered_at
-        if entry.registration_available_at is None
-        else entry.registration_available_at
-    )
+    available_at = _declared_availability(entry)
     rule = _effective_rule(entry, program)
     if rule is not None:
         available_at = max(available_at, rule[2])

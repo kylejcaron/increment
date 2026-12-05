@@ -3265,9 +3265,24 @@ def test_rule_declared_after_the_decision_refuses(tmp_path):
 
     redate(REGISTERED + 2 * DAY)
     archive.record("east", decision)
-    with pytest.raises(InvalidRequestError) as excinfo:
-        redate(REGISTERED + DAY)
-    assert _code(excinfo) == "portfolio.archive.duplicate_entry"
+    override = {"rule_id": "checkout-ship", "rule_version": "3"}
+    _register(archive, "south", replace=True, **override, rule_available_at=REGISTERED)
+    archive.record("south", _decision(REGISTERED + 3 * DAY, **override))
+    for attempt, blocked_by in (
+        (lambda: redate(REGISTERED + DAY), "east"),
+        (
+            lambda: _register(
+                archive, "south", replace=True, **override, rule_available_at=REGISTERED + DAY
+            ),
+            "south",
+        ),
+    ):
+        with pytest.raises(InvalidRequestError) as excinfo:
+            attempt()
+        assert (_code(excinfo), excinfo.value.context["name"]) == (
+            "portfolio.archive.duplicate_entry",
+            blocked_by,
+        )
     assert _roster_entry(archive, "east").registration_available_at == REGISTERED + 2 * DAY
 
     assert "north" in visible_at_day_4()
@@ -3447,6 +3462,38 @@ def test_remove_event_then_record_moves_a_stop(tmp_path):
     with pytest.raises(InvalidRequestError) as excinfo:
         archive.remove_event("east", _stop(REGISTERED + DAY))
     assert _code(excinfo) == "portfolio.archive.missing_entry"
+
+
+def test_no_launch_confirmed_after_the_first_launch_refuses_like_the_ledger(tmp_path):
+    def deployment(day, *, launched):
+        at = REGISTERED + day * DAY
+        return DeploymentEvent(occurred_at=at, available_at=at, launched=launched)
+
+    archive = _rule_archive(tmp_path)
+    accepted = (deployment(1, launched=False), deployment(2, launched=True))
+    accepted += (deployment(5, launched=True),)
+    for event in accepted:
+        archive.record("east", event)
+    conflicting = deployment(3, launched=False)
+    with pytest.raises(InvalidRequestError) as recorded:
+        archive.record("east", conflicting)
+    by_hand = PortfolioExperiment(
+        experiment_id="east",
+        intervention_class="checkout",
+        registered_at=REGISTERED,
+        registration_available_at=REGISTERED,
+        rule_id="checkout-ship",
+        rule_version="1",
+        deployments=(*accepted, conflicting),
+    )
+    with pytest.raises(InvalidRequestError) as summarized:
+        summarize_decisions((by_hand,), as_of=REGISTERED + 5 * DAY)
+    for excinfo in (recorded, summarized):
+        assert (_code(excinfo), excinfo.value.context["experiment_id"]) == (
+            "portfolio.deployment.conflicting_history",
+            "east",
+        )
+    assert archive.recorded_events("east") == accepted
 
 
 def test_excluded_experiment_is_stopped_from_its_exclusion(tmp_path):

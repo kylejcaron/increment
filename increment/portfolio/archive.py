@@ -58,6 +58,7 @@ from increment.portfolio._archive_frames import (
     row_model,
 )
 from increment.portfolio._archive_history import (
+    _declared_availability,
     _effective_rule,
     _portfolio_experiment,
     _recorded_events,
@@ -536,6 +537,7 @@ def _required_rule(
 
 
 def _refuse_redating(
+    experiment_id: str,
     entry: _Entry,
     before: tuple[str, str, datetime] | None,
     after: tuple[str, str, datetime] | None,
@@ -546,12 +548,9 @@ def _refuse_redating(
     if before != after and before[:2] == after[:2]:
         refuse(
             _DUPLICATE,
-            kind="decision rule",
-            name=after[0],
-            action=(
-                "a decision was recorded under it; remove the decision with remove_event, "
-                "re-date the rule, then record the decision again"
-            ),
+            kind=f"a decision recorded under rule {after[0]!r} for experiment",
+            name=experiment_id,
+            action=("remove that decision with remove_event, or keep the rule's rule_available_at"),
         )
 
 
@@ -746,9 +745,12 @@ class ExperimentArchive:
             if len(set(_arms(program, entry))) == 1:
                 refuse(_TARGET, experiment_id=experiment_id, reason=_SAME_ARMS)
         if current is not None:
-            for _, entry in experiments:
+            for experiment_id, entry in experiments:
                 _refuse_redating(
-                    entry, _effective_rule(entry, current), _effective_rule(entry, program)
+                    experiment_id,
+                    entry,
+                    _effective_rule(entry, current),
+                    _effective_rule(entry, program),
                 )
             for experiment_id, entry in experiments:
                 if entry.rule_id is None:
@@ -1007,6 +1009,7 @@ class ExperimentArchive:
                     action=_FRAME_DUPLICATE if table_row else _REGISTER_DUPLICATE,
                 )
             _refuse_redating(
+                experiment_id,
                 current,
                 _effective_rule(current, self._programs[current.program]),
                 _effective_rule(entry, declared),
@@ -1200,10 +1203,11 @@ class ExperimentArchive:
 
         ``reason`` and ``at`` record why and when; each set states them in its
         ``inclusion_rule``. ``at`` cannot precede the registration, unless it is
-        backfilled, or the latest run removal, or be in the future. From ``at`` the
-        decision roster shows the experiment as stopped with ``reason``. A recorded run
-        must be removed first; once a removed run exists its result was seen, so the
-        program's sets and corpus can no longer claim ``selection="outcome_independent"``.
+        backfilled, or the latest run removal, or be in the future. The decision roster
+        adds the exclusion as a stop at ``at`` with ``reason``; a recorded decision or an
+        earlier stop takes precedence. A recorded run must be removed first; once a
+        removed run exists its result was seen, so the program's sets and corpus can no
+        longer claim ``selection="outcome_independent"``.
         An exclusion cannot be undone.
         """
         require_aware("ExperimentArchive.exclude", "at", at)
@@ -1312,11 +1316,7 @@ class ExperimentArchive:
         rule_id, rule_version, adopted_at = _required_rule(
             experiment_id, candidate, program, method
         )
-        declared = (
-            candidate.registered_at
-            if candidate.registration_available_at is None
-            else candidate.registration_available_at
-        )
+        declared = _declared_availability(candidate)
         if (
             (decision.rule_id, decision.rule_version) == (rule_id, rule_version)
             and decision.occurred_at < adopted_at
@@ -1368,7 +1368,7 @@ class ExperimentArchive:
         if repeated:
             refuse(
                 _DUPLICATE,
-                kind=f"a {label} for experiment",
+                kind=f"{label} recorded for experiment",
                 name=experiment_id,
                 action="remove it with remove_event first",
             )
