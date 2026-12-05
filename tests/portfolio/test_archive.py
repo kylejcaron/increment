@@ -6,7 +6,7 @@ import os
 import pickle
 import shutil
 import stat
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -657,6 +657,65 @@ def test_add_run_records_the_run_and_writes_its_paired_summary(saved):
     written = path.read_bytes()
     ExperimentArchive.open(path).save()
     assert path.read_bytes() == written
+
+
+def _east_item(saved):
+    return next(
+        item for item in saved.store.saved_runs("east") if item.run_id == saved.runs["east"].run_id
+    )
+
+
+@pytest.mark.integration
+def test_add_run_takes_a_listed_run(saved):
+    archive = _archive(saved)
+    east = saved.runs["east"]
+    archive.add_run(saved.store, _east_item(saved), paired=saved.paired["east"])
+    archive.save()
+
+    row = _saved_experiments(saved)["east"]["run"]
+    row.pop("pinned_at")
+    assert row == _row(east)
+    assert json.loads(_summary_path(saved, east).read_text()) == saved.paired["east"].to_payload()
+
+
+@pytest.mark.integration
+def test_add_run_refuses_a_listed_run_whose_stored_manifest_differs(saved):
+    archive = _archive(saved)
+    stale = replace(_east_item(saved), manifest_hash=saved.runs["north"].manifest_hash)
+    for paired in (None, saved.paired["east"]):
+        with pytest.raises(CodedError) as excinfo:
+            archive.add_run(saved.store, stale, paired=paired)
+        assert _code(excinfo) == "portfolio.corpus.run_mismatch"
+    assert not (saved.root / "paired").exists()
+    archive.save()
+    assert _saved_experiments(saved)["east"]["run"] is None
+
+
+@pytest.mark.integration
+def test_paired_run_listed_later_is_added_by_replaying_its_kept_payload(saved):
+    archive = _archive(saved)
+    east = saved.runs["east"]
+    item = _east_item(saved)
+    with pytest.raises(CodedError) as excinfo:
+        archive.add_run(saved.store, item, paired=saved.paired["north"])
+    assert _code(excinfo) == "portfolio.joint.replay_mismatch"
+    assert not (saved.root / "paired").exists()
+    archive.save()
+    assert _saved_experiments(saved)["east"]["run"] is None
+
+    kept = [
+        json.loads((saved.root / f"{name}.json").read_text())
+        for name in (*MARKETS, "east-paired-rerun")
+    ]
+    payload = {p["run_manifest_hash"]: p for p in kept}[item.manifest_hash]
+    opened = saved.store.open_run(item.experiment_id, item.analysis_spec_hash, item.run_id)
+    archive.add_run(saved.store, item, paired=JointCapture.replay(payload, run=opened))
+    archive.save()
+
+    row = _saved_experiments(saved)["east"]["run"]
+    row.pop("pinned_at")
+    assert row == _row(east)
+    assert json.loads(_summary_path(saved, east).read_text()) == saved.paired["east"].to_payload()
 
 
 @pytest.mark.integration

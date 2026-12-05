@@ -360,6 +360,16 @@ class SavedRun:
         Whether the run was saved with paired outcomes.
 
     A listing reads no cells, so its contents are checked only when the run is opened.
+
+    Pass an item to ``ExperimentArchive.add_run``. A run with ``paired=True`` also needs
+    ``paired=`` there. In the session that saved it, pass the ``JointCapture`` it was
+    saved from. In a later session, keep ``capture.to_payload()`` when saving, match the
+    payload to the item by ``payload["run_manifest_hash"] == item.manifest_hash``, replay
+    it with ``JointCapture.replay(payload, run=store.open_run(item.experiment_id,
+    item.analysis_spec_hash, item.run_id))`` and pass that capture. A paired run whose
+    payload was not kept can be added only in the session that saved it. A paired run
+    with an arm of two units cannot be added with its pairing in any session, the saving
+    one included, because the export refuses ``portfolio.joint.payload_sensitive``.
     """
 
     experiment_id: str

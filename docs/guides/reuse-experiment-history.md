@@ -288,6 +288,18 @@ one your catalog kept; this is the one moment that manifest is still needed, and
 a mismatch means the store no longer holds the catalogued run. Replay its saved
 paired payload with `JointCapture.replay`, then add the run.
 
+`saved_runs` finds runs nobody catalogued, and new work pins runs with
+`saved_runs` and `ExperimentArchive`, choosing the run its protocol names. The
+archive keeps a run's manifest hash outside the store from the moment `add_run`
+records it, and `records` and `corpus` reopen the run against it. A listed item's
+`manifest_hash` is what the store holds when you list it, so when a catalog has
+kept the hash since the run was reported, compare `item.manifest_hash` with the
+catalog's before `add_run`, as the code below compares `opened.run.manifest_hash`;
+`add_run` then refuses `portfolio.corpus.run_mismatch` if the store changes in
+between. A kept payload, such as the `old/{eid}.json` files below, matches a listed
+run when `payload["run_manifest_hash"] == item.manifest_hash`, whatever its file
+name.
+
 <!-- invisible-code-block: python
 import json
 from pathlib import Path

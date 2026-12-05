@@ -38,7 +38,7 @@ from increment.errors import (
 from increment.kernel.ports import RunRecord
 from increment.portfolio.corpus import _RUN, EvidenceCorpus, TrialEvidence, TrialRegistration
 from increment.portfolio.joint import _REPLAY, JointCapture
-from increment.store import ResultsStore, RunHandle
+from increment.store import ResultsStore, RunHandle, SavedRun
 from increment.synthesis import Member, Replication, ReplicationSet, capture
 
 _VERSION = 1
@@ -483,13 +483,23 @@ class ExperimentArchive:
         self._entries[experiment_id] = entry
 
     def add_run(
-        self, store: ResultsStore, run: RunRecord, *, paired: JointCapture | None = None
+        self,
+        store: ResultsStore,
+        run: RunRecord | SavedRun,
+        *,
+        paired: JointCapture | None = None,
     ) -> None:
         """Check a saved run against its experiment and record it, pinned now.
 
-        The run is reopened from ``store`` by its key, so it must be saved there; the
-        reopened run is the one checked and recorded. Pass ``paired`` exactly when the
-        run was saved from a ``JointCapture``; its summary is written to ``paired_dir``.
+        ``run`` is a run record or an item from ``store.saved_runs``. The run is
+        reopened from ``store`` by its key, so it must be saved there; the reopened run
+        is the one checked and recorded. A listed item whose stored run changed since it
+        was listed is refused; list the store's runs again.
+
+        Pass ``paired`` exactly when the run was saved with paired outcomes: the
+        ``JointCapture`` it was saved from, or one replayed from the payload that
+        ``capture.to_payload()`` exported when it was saved. Its summary is written to
+        ``paired_dir``.
         """
         experiment_id = run.experiment_id
         entry = self._entries.get(experiment_id)
@@ -511,10 +521,19 @@ class ExperimentArchive:
             )
         handle = store.open_run(experiment_id, run.analysis_spec_hash, run.run_id)
         reopened = handle.run
+        if isinstance(run, SavedRun) and reopened.manifest_hash != run.manifest_hash:
+            refuse(
+                _RUN,
+                experiment_id=experiment_id,
+                reason=(
+                    f"the run stored at this key has manifest hash {reopened.manifest_hash}, "
+                    f"not the listed {run.manifest_hash}; list the store's runs again"
+                ),
+            )
         if (paired is None) != (reopened.joint_evidence_sha256 is None):
             reason = (
                 "the run was saved with paired outcomes; pass the JointCapture it was saved "
-                "from as paired="
+                "from, or one replayed from the payload it exported, as paired="
                 if paired is None
                 else "the run was saved without paired outcomes; omit paired="
             )

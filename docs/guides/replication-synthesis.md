@@ -302,6 +302,75 @@ Those files hold per-arm outcome summaries and are the only copy: keep them unde
 the same access controls and backups as your outcomes, and out of version control
 by adding `paired/` to `.gitignore`. Synthesis never reads them.
 
+### Add a run saved in an earlier session
+
+A later session can add a run without copying its analysis hash and run ID from
+anywhere. List the experiment's saved runs, oldest first, and choose the run your
+protocol names, ideally by its `run_id`; never take the latest or the best-looking
+run.
+
+<!-- invisible-code-block: python
+archive.register(
+    "checkout-east",
+    program="checkout-v1",
+    setting="east",
+    independence_group="east",
+    protocol_id="checkout/east/28-day-v1",
+    registered_at=datetime(2026, 1, 5, tzinfo=UTC),
+    planned_control=200,
+    planned_treatment=200,
+)
+observed = pl.DataFrame(
+    {
+        "account": [f"east-{i}" for i in range(400)],
+        "arm": ["current"] * 200 + ["new"] * 200,
+        "revenue": [10.0 + i % 4 + (0.5 if i >= 200 else 0) for i in range(400)],
+    }
+)
+experiment, reader = from_frame(
+    observed,
+    shape="summary",
+    unit="account",
+    group="arm",
+    experiment_id="checkout-east",
+    design=design,
+    metrics=[MetricSpec(name="revenue", type="mean")],
+)
+run(experiment, reader, results_store=store, run_id="final-readout")
+-->
+
+```python
+later = ParquetResultsStore("runs")
+final = next(item for item in later.saved_runs("checkout-east") if item.run_id == "final-readout")
+archive.add_run(later, final)
+archive.save()
+```
+
+`metrics` and `methods` narrow the candidates, but two analyses that differ only in
+their plan, such as alpha, list equal `metrics` and `methods`; choose among those
+by the `run_id` your protocol names (their `analysis_spec_hash` differs). A rerun
+does not replace an earlier run: the store deletes no run, so every rerun stays
+listed and `run_id` tells them apart. `add_run` refuses a listed run that changed
+in the store after you listed it.
+
+A listed run with `paired=True` was saved from a `JointCapture` and needs
+`paired=` too. Keep each `capture.to_payload()` as a JSON file when you save the
+run, under any name. In a later session, match the payload to the listed run by
+its `run_manifest_hash`, replay it against the opened run and pass that capture:
+
+<!-- skip: next "requires a paired run saved in an earlier session with its payload kept" -->
+
+```python
+kept = [json.loads(path.read_text()) for path in Path("payloads").glob("*.json")]
+payload = {p["run_manifest_hash"]: p for p in kept}[item.manifest_hash]
+opened = store.open_run(item.experiment_id, item.analysis_spec_hash, item.run_id)
+archive.add_run(store, item, paired=JointCapture.replay(payload, run=opened))
+```
+
+[Reuse saved experiments](reuse-experiment-history.md#bring-existing-saved-runs-into-an-archive)
+replays a kept payload the same way. A paired run whose payload was not kept can
+be added only in the session that saved it, with the capture it was saved from.
+
 If the archive refuses a request:
 
 - `portfolio.archive.changed_on_disk`: someone saved the file after you opened
@@ -323,13 +392,21 @@ If the archive refuses a request:
   correct it with `register(..., replace=True)`. For a run analyzed with other
   arms, rerun the analysis with the registered arms and add that run; relabeling
   the registration does not repair a reversed comparison, and until then the
-  experiment is `run_not_added`. For a `paired=` that disagrees with the run,
-  pass the run's own paired capture, or none for a run saved without one.
+  experiment is `run_not_added`. For a listed run that changed in the store since
+  you listed it, list the store's runs again and choose the run your protocol
+  names. For a `paired=` that disagrees with the run, pass the run's own paired
+  capture, or one replayed from the payload kept for it, or none for a run saved
+  without one.
 - `portfolio.corpus.run_mismatch` from `records`: the archive's row no longer
   names the stored run. Restore `archive.json` from version control, or call
   `remove_run` and `add_run` with the right run.
-- `portfolio.joint.replay_mismatch` from `add_run`: the paired capture belongs to
-  another run; pass this run's capture.
+- `portfolio.joint.replay_mismatch` from `add_run`, or from `JointCapture.replay`:
+  the paired capture or the kept payload belongs to another run; pass this run's
+  capture, or replay the payload whose `run_manifest_hash` equals the listed run's
+  `manifest_hash`.
+- `portfolio.joint.payload_sensitive` from `add_run`: a paired run with an arm of
+  two units cannot be added with its pairing in any session, the one that saved it
+  included. Recapture with more assigned units.
 - `portfolio.archive.replication_set_mismatch`: the set was edited or built
   elsewhere, or the program changed after it was built (one of the program's
   experiments was excluded, or another was registered); build it again with
@@ -338,7 +415,8 @@ If the archive refuses a request:
   newly registered experiment is left out if it should not count.
 - `portfolio.archive.unsupported_schema`: a file from a newer version needs a
   newer Increment; restore a damaged file from version control.
-- `store.run.not_found` from `add_run`: the run may not have been saved. Rerun
+- `store.run.not_found` from `add_run`: the run may not have been saved, or was
+  deleted after you listed it. List the store's runs again; if it is gone, rerun
   with `results_store=store` (or `paired.save(store)`) and add that run. From
   `records`, either the store is another one (open the right store) or the run
   was deleted: `remove_run` it, so the experiment becomes `run_not_added`, then
