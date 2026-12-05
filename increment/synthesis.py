@@ -359,6 +359,7 @@ def _native_interval_reasons(records: Sequence[Replication]) -> tuple[EvidenceRe
                 cuped and member.planned_n_control != member.planned_n_treat,
                 "allocation_not_qualified",
             ),
+            # Fail-closed guard for policies added later; every scalar CUPED accepts is qualified.
             (
                 cuped and missing not in _QUALIFIED_MISSING_POLICIES,
                 "covariate_missing_not_qualified",

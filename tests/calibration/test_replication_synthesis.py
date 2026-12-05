@@ -356,3 +356,17 @@ def test_no_qualified_class_leaves_only_refuse_as_a_qualified_policy():
     check = PrimaryCheck("difference", 200, 0.5, 0.5, "balanced", "zero", 0, 5, 0.0, "exchangeable")
     classes, policies = qualified({check: 0.5})
     assert classes == frozenset() and policies == frozenset({"refuse"})
+
+
+def test_qualified_class_whose_zero_fill_check_fails_keeps_impute_only():
+    from calibration.replication_synthesis import PrimaryCheck, qualified
+
+    def check(fill):
+        return PrimaryCheck(
+            "difference", 200, 0.5, 0.5, "balanced", fill, 0, 5, 0.0, "exchangeable"
+        )
+
+    bounds = {check("refuse"): 0.95, check("zero"): 0.93, check("impute"): 0.95}
+    classes, policies = qualified(bounds)
+    assert classes == frozenset({("difference", "exchangeable")})
+    assert policies == frozenset({"refuse", "impute"})
