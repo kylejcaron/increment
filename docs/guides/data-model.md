@@ -117,10 +117,11 @@ shows how to join dimension tables.
     analysis arms; see [Multiplicity](multiplicity.md) for populations and
     statuses.
 
-    With `completed_windows_only=True`, an as-of result counts a unit only when
+    With `View.asof(completion_policy=True)`, an as-of result counts a unit only when
     the metric's window has elapsed and that metric's own data runs through the
     window end. Each metric is judged on its own data, so a sibling metric with
-    later data does not complete it.
+    later data does not complete it. Custom providers receive the same rule as
+    `completed_windows_only` on `MomentsRequest`.
 
 ## Metrics
 
