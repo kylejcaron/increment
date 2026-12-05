@@ -109,3 +109,43 @@ def test_q_upper_bounds_crossing_in_variance_units():
     assert all(
         0.0008 / (0.0001 + root) <= c for root, c in zip(roots, (4.0, 2.0, 1.0), strict=True)
     )
+
+
+def test_study_interval_normal_reference_is_the_wald_interval():
+    from scipy.stats import norm
+
+    from increment.estimation.replication import study_interval
+
+    interval = study_interval(1.0, 0.5, reference="normal", reference_df=None, alpha=0.05)
+    half = float(norm.isf(0.025)) * 0.5
+    assert interval.reason is None
+    assert interval.lower == pytest.approx(1.0 - half, rel=1e-12)
+    assert interval.upper == pytest.approx(1.0 + half, rel=1e-12)
+
+
+def test_study_interval_t_reference_uses_the_student_quantile():
+    from scipy.stats import t
+
+    from increment.estimation.replication import study_interval
+
+    interval = study_interval(1.0, 0.5, reference="t", reference_df=10.0, alpha=0.05)
+    half = float(t.isf(0.025, 10)) * 0.5
+    assert interval.lower == pytest.approx(1.0 - half, rel=1e-12)
+    assert interval.upper == pytest.approx(1.0 + half, rel=1e-12)
+
+
+def test_study_interval_t_at_huge_df_matches_normal():
+    from increment.estimation.replication import study_interval
+
+    normal = study_interval(1.0, 0.5, reference="normal", reference_df=None, alpha=0.05)
+    huge = study_interval(1.0, 0.5, reference="t", reference_df=1e12, alpha=0.05)
+    assert huge.lower == pytest.approx(normal.lower, rel=1e-9)
+    assert huge.upper == pytest.approx(normal.upper, rel=1e-9)
+
+
+def test_study_interval_with_unrepresentable_width_has_no_bounds():
+    from increment.estimation.replication import StudyInterval, study_interval
+
+    assert study_interval(
+        0.0, 1e308, reference="normal", reference_df=None, alpha=0.05
+    ) == StudyInterval(None, None, "estimation.tails.unresolvable")

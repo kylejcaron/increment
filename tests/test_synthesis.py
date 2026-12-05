@@ -401,3 +401,54 @@ def test_differing_saved_metric_definitions_are_named_without_changing_the_estim
     blocked = synthesize(roster, [records[0], missing, result.records[2]])
     assert blocked.mean.point is None
     assert blocked.cautions[0].context["experiment_groups"] == (("checkout-a",), ("checkout-c",))
+
+
+def _native_synthesis(effects):
+    from increment.synthesis import capture, synthesize
+
+    members = tuple(_member(f"checkout-{index}") for index in range(len(effects)))
+    roster = _roster(*members).model_copy(update={"model": "exchangeable"})
+    records = tuple(
+        capture(member, AnalysisEnvelope.from_arrow(native.to_arrow()), scale="difference")
+        for member, effect in zip(members, effects, strict=True)
+        for native in [_terminal(member.experiment_id, effect=effect)]
+    )
+    return synthesize(roster, records)
+
+
+def test_heterogeneity_i2_follows_the_breakout_rule_without_changing_the_saved_result():
+    from increment.estimation.meta import cochran_q
+    from increment.synthesis import SynthesisResult
+
+    for effects in ((1.0, 0.0, -2.0), (1.0, 0.0, -2.0, 3.0, 0.5)):
+        result = _native_synthesis(effects)
+        y = [record.y for record in result.records]
+        se = [record.se for record in result.records]
+        ref = cochran_q(y, [s * s for s in se])
+        assert result.heterogeneity.q == pytest.approx(ref.q, rel=1e-12)
+        if len(effects) == 3:
+            assert result.heterogeneity.i2 is None
+        else:
+            assert result.heterogeneity.i2 is not None
+            assert result.heterogeneity.i2 == pytest.approx(ref.i2, rel=1e-12)
+        assert (result.heterogeneity.i2_lb, result.heterogeneity.i2_ub) == pytest.approx(
+            (ref.i2_lb, ref.i2_ub), rel=1e-12
+        )
+        saved = json.loads(result.to_json())["heterogeneity"]
+        assert not {"i2", "i2_lb", "i2_ub"} & saved.keys()
+        replay = SynthesisResult.from_json(result.to_json()).heterogeneity
+        assert (replay.i2, replay.i2_lb, replay.i2_ub) == (
+            result.heterogeneity.i2,
+            result.heterogeneity.i2_lb,
+            result.heterogeneity.i2_ub,
+        )
+
+
+def test_blocked_synthesis_has_no_i2():
+    from increment.synthesis import Replication, capture, synthesize
+
+    a, b = _member("checkout-a"), _member("checkout-b")
+    observed = capture(a, _terminal(a.experiment_id), scale="difference")
+    missing = Replication.missing(b, scale="difference", reason="report.not_archived")
+    heterogeneity = synthesize(_roster(a, b), (observed, missing)).heterogeneity
+    assert (heterogeneity.i2, heterogeneity.i2_lb, heterogeneity.i2_ub) == (None, None, None)

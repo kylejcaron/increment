@@ -22,6 +22,7 @@ from increment._replication_evidence import (
 from increment.declarations import _ReadoutModel, thaw
 from increment.errors import InvalidRequestError, refuse
 from increment.estimation._tails import resolvable_expm1
+from increment.estimation.meta import ISquared, i_squared
 from increment.estimation.replication import MeanFit, fit_mean, leave_one_out
 from increment.estimation.replication_prediction import predict_new_effect
 
@@ -62,6 +63,26 @@ class _Heterogeneity(_ReadoutModel):
     tau2: _Finite | None = None
     tau: _Finite | None = None
     reason: EvidenceReason | None = None
+
+    def _i_squared(self) -> ISquared:
+        if self.q is None or self.df is None:
+            return ISquared(None, None, None)
+        return i_squared(self.q, self.df + 1)
+
+    @property
+    def i2(self) -> float | None:
+        """I^2 point, withheld below five experiments."""
+        return self._i_squared().point
+
+    @property
+    def i2_lb(self) -> float | None:
+        """Lower end of the Higgins-Thompson 95% range for I^2."""
+        return self._i_squared().lower
+
+    @property
+    def i2_ub(self) -> float | None:
+        """Upper end of the Higgins-Thompson 95% range for I^2."""
+        return self._i_squared().upper
 
 
 class _Prediction(_ReadoutModel):

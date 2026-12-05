@@ -162,14 +162,26 @@ def cochran_q(
     # DerSimonian-Laird: tau^2 = max(0, (Q - df) / (sum(w) - sum(w^2)/sum(w))).
     tau2 = max(0.0, (q - df) / (w_sum - (w**2).sum() / w_sum))
 
-    i2_point = max(0.0, (q - df) / q) if q > 0 else 0.0
-    i2 = i2_point if k >= 5 else None
-
-    i2_lb, i2_ub = _higgins_thompson_i2_ci(q, k, alpha)
+    i2, i2_lb, i2_ub = i_squared(q, k, alpha)
 
     return HeterogeneityResult(
         k=k, q=q, df=df, p_value=p_value, tau2=tau2, i2=i2, i2_lb=i2_lb, i2_ub=i2_ub
     )
+
+
+class ISquared(NamedTuple):
+    """I^2 point (withheld below five experiments) and its Higgins-Thompson range."""
+
+    point: float | None
+    lower: float | None
+    upper: float | None
+
+
+def i_squared(q: float, k: int, alpha: float = 0.05) -> ISquared:
+    """I^2 for Cochran's ``q`` over ``k`` experiments, as :class:`HeterogeneityResult` reports it."""
+    point = max(0.0, (q - (k - 1)) / q) if q > 0 else 0.0
+    lower, upper = _higgins_thompson_i2_ci(q, k, alpha)
+    return ISquared(point if k >= 5 else None, lower, upper)
 
 
 def _higgins_thompson_i2_ci(q: float, k: int, alpha: float) -> tuple[float | None, float | None]:

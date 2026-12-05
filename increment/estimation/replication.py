@@ -1,4 +1,9 @@
-"""Mean, spread and omission estimates for independent replications."""
+"""Mean, spread and omission estimates for independent replications.
+
+``study_interval`` reproduces a readout's Wald interval for one experiment;
+``_bounds`` builds the combined and prediction intervals, widened by one ulp
+so a bound never rounds onto its point.
+"""
 
 from __future__ import annotations
 
@@ -14,9 +19,10 @@ from typing import Literal
 from scipy.special import gammaincc, ndtri
 
 from increment.errors import InvalidRequestError, RefusalSpec, refuse
-from increment.estimation._tails import student_t_isf
+from increment.estimation._tails import student_t_isf, two_sided_critical_value, wald_bounds
 
 _Model = Literal["common", "exchangeable"]
+_Reference = Literal["normal", "t"]
 _INVALID_FIT_INPUT = RefusalSpec(
     "synthesis.invalid_fit_input",
     InvalidRequestError,
@@ -48,6 +54,38 @@ class MeanFit:
     tau: float | None
     heterogeneity_reason: str | None
     weights: tuple[float, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class StudyInterval:
+    lower: float | None
+    upper: float | None
+    reason: Literal["estimation.tails.unresolvable"] | None
+
+
+def study_interval(
+    y: float,
+    se: float,
+    *,
+    reference: _Reference,
+    reference_df: float | None,
+    alpha: float,
+) -> StudyInterval:
+    """One experiment's own two-sided Wald interval, as its readout reports it."""
+    what = "experiment interval"
+    try:
+        if reference == "t" and reference_df is not None:
+            critical = two_sided_critical_value(student_t_isf, alpha, reference_df, what=what)
+        else:
+            from scipy.stats import norm
+
+            critical = two_sided_critical_value(norm.isf, alpha, what=what)
+        lower, upper = wald_bounds(y, critical, se, what=what)
+    except InvalidRequestError as error:
+        if error.code != "estimation.tails.unresolvable":
+            raise
+        return StudyInterval(None, None, "estimation.tails.unresolvable")
+    return StudyInterval(lower, upper, None)
 
 
 def _validate(y: Sequence[float], se: Sequence[float]) -> None:

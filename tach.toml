@@ -313,6 +313,7 @@ depends_on = [
   "increment.declarations",
   "increment.errors",
   "increment.estimation._tails",
+  "increment.estimation.meta",
   "increment.estimation.replication",
   "increment.estimation.replication_prediction",
 ]
