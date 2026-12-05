@@ -181,8 +181,9 @@ def _percentile_segment_route(
 
     Segment comparisons are breakouts, which percentile winsorization never supports.
     The route is the plan itself or its two-sided copy, when whole-population planning
-    support accepts one, else a fixed winsorization threshold when planning support
-    accepts that copy; otherwise the refusal keeps its default guidance.
+    support accepts one, else a fixed winsorization threshold when the segment solvers'
+    preamble admits that copy with both segment baselines; otherwise the refusal keeps
+    its default guidance.
     """
     whole_population = (
         "plan the whole-population lift with required_sample_size, "
