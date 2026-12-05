@@ -625,7 +625,8 @@ A combined interval needs, from every experiment, planned and observed arms of
 at least 200 units each, `finite_variance=True`, `positive_ratio_scale=True` on
 the `log_ratio` scale, and an assignment check on its run that found no
 imbalance. When an experiment misses one of these, the combined row's Note says
-so and a note below the table names the experiments.
+so; when these checks are the reason the interval is withheld, a note below the
+table also names the experiments.
 
 The notes below the table also report the spread between experiments, one
 statistic at a time, each followed by how to read it:

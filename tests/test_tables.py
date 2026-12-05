@@ -13,7 +13,7 @@ import warnings
 from datetime import date
 from fractions import Fraction
 from html.parser import HTMLParser
-from typing import Any, TypedDict, get_args
+from typing import Any, TypedDict, cast, get_args
 
 import pytest
 
@@ -4424,7 +4424,8 @@ def test_synthesis_table_shows_every_row_and_no_codes(replication_runs):
 
 @pytest.mark.integration
 @pytest.mark.parametrize(
-    "case", ["never_added", "removed", "not_archived", "run_failed", "no_estimate"]
+    "case",
+    ["never_added", "removed", "removed_punctuated", "not_archived", "run_failed", "no_estimate"],
 )
 def test_note_follows_the_reason_and_the_row_status(case):
     pytest.importorskip("coeftable")
@@ -4448,7 +4449,14 @@ def test_note_follows_the_reason_and_the_row_status(case):
                 "missing",
                 run_not_added_reason("2026-03-01T00:00:00+00:00", "window misconfigured"),
             ),
-            "Run removed on 2026-03-01: window misconfigured",
+            "Run removed on 2026-03-01: window misconfigured.",
+        ),
+        "removed_punctuated": (
+            record(
+                "missing",
+                run_not_added_reason("2026-03-01T00:00:00+00:00", "was the window wrong?"),
+            ),
+            "Run removed on 2026-03-01: was the window wrong?",
         ),
         "not_archived": (
             Replication.missing(b, scale="difference", reason="report.not_archived"),
@@ -4513,7 +4521,7 @@ def test_spread_note_by_case(case, replication_runs):
         assert "I² = " in text and "95% range" in text
         for sentence in (_SPREAD_TEXT["q"], _SPREAD_TEXT["i2"]):
             assert sentence in text
-        assert _REASON_TEXT["synthesis.not_applicable"] in text
+        assert f"τ: {_REASON_TEXT['synthesis.not_applicable']}" in text
         assert "τ =" not in text and not any(s in text for s in tau_sentences)
     elif case == "tau":
         tau = result.heterogeneity.tau
@@ -4522,7 +4530,7 @@ def test_spread_note_by_case(case, replication_runs):
         assert "I² not shown below 5 experiments (95% range" in text
         assert _SPREAD_TEXT["i2_withheld"] in text
     elif case == "tau_withheld":
-        assert _REASON_TEXT["synthesis.numeric_range"] in text
+        assert f"τ: {_REASON_TEXT['synthesis.numeric_range']}" in text
         assert "τ =" not in text and not any(s in text for s in tau_sentences)
     elif case == "blocked":
         reason = _REASON_TEXT["synthesis.incomplete_roster"]
@@ -4560,7 +4568,7 @@ def test_common_difference_table_shows_estimate_without_interval(planned_runs):
     assert reason is not None and reason.context["reason"] == "estimated_se_not_qualified"
     assert result.mean.point == pytest.approx(1.0)
     html_row, cells = _body_rows(synthesis_table(result).gt().as_raw_html())["Combined"]
-    assert "1.00" in cells[1]
+    assert cells[1].startswith("+1.00")
     assert "<svg" not in html_row
     assert cells[-1] == _QUALIFICATION_TEXT["estimated_se_not_qualified"]
 
@@ -4577,3 +4585,46 @@ def test_member_check_note_names_the_experiments(planned_runs):
     (named,) = [note for note in notes if "Brazil" in note]
     assert "checkout-b" not in named
     assert not any("planned_arm_below_200" in note for note in notes)
+
+
+@pytest.mark.integration
+def test_log_ratio_table_shows_percent_change_and_withholds_overflow(monkeypatch):
+    pytest.importorskip("coeftable")
+    import math
+
+    import coeftable as ct
+
+    from increment.synthesis import SynthesisResult, capture
+    from tests.test_replication_evidence import _member, _terminal
+
+    members = tuple(_member(f"checkout-{market}") for market in "abc")
+    records = tuple(
+        capture(member, _terminal(member.experiment_id, effect=effect), scale="log_ratio")
+        for member, effect in zip(members, (0.2, 0.1, -0.3), strict=True)
+    )
+    result = _synthesis(records, scale="log_ratio")
+    percent = ct.Percent(scale=100.0, decimals=1)
+    frame = {row["experiment_id"]: row for row in result.to_frame(backend="polars").to_dicts()}
+    html = synthesis_table(result).gt().as_raw_html()
+    assert "Lift (ratio − 1)" in " ".join(_Dom(html)._text)
+    rows = _body_rows(html)
+    for member in members:
+        raw = frame[member.experiment_id]["without_this_experiment_estimate"]
+        assert raw is not None
+        cells = rows[member.setting][1]
+        assert cells[-3] == percent(math.expm1(raw))
+        assert _REASON_TEXT["synthesis.transformation_range"] not in cells[-1]
+
+    original = SynthesisResult.to_frame
+
+    def huge(self, *args, **kwargs):
+        out = cast("Any", original(self, *args, **kwargs))
+        out.loc[out["row_kind"] == "experiment", "without_this_experiment_estimate"] = 1000.0
+        return out
+
+    monkeypatch.setattr(SynthesisResult, "to_frame", huge)
+    rows = _body_rows(synthesis_table(result).gt().as_raw_html())
+    for member in members:
+        cells = rows[member.setting][1]
+        assert cells[-3] == "\u2014"
+        assert _REASON_TEXT["synthesis.transformation_range"] in cells[-1]

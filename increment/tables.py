@@ -2506,7 +2506,10 @@ def _experiment_reason_sentence(reason: EvidenceReason, status: str) -> str:
     if (removed := removed_run_of(reason)) is not None:
         removed_at, note = removed
         day = datetime.fromisoformat(removed_at).date().isoformat()
-        return f"Run removed on {day}." if note is None else f"Run removed on {day}: {note}"
+        if note is None:
+            return f"Run removed on {day}."
+        stop = "" if note.rstrip().endswith((".", "?", "!")) else "."
+        return f"Run removed on {day}: {note}{stop}"
     if reason.code in _REASON_TEXT:
         return _REASON_TEXT[reason.code]
     return _NO_RESULT if status == "missing" else _RUN_REASON
@@ -2580,7 +2583,7 @@ def _spread_notes(result: SynthesisResult, unit: str) -> list[str]:
         lines.append(f"{i2} {reading}")
     if spread.tau is None:
         if spread.reason is not None:
-            lines.append(_reason_sentence(spread.reason))
+            lines.append(f"τ: {_reason_sentence(spread.reason)}")
     elif result.roster.scale == "log_ratio":
         lines.append(
             f"τ = {spread.tau:.3g} on the log-ratio scale. {_SPREAD_TEXT['tau_log_ratio']}"
