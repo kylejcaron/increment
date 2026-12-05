@@ -316,10 +316,13 @@ depends_on = [
 path = "increment.synthesis"
 layer = "core"
 depends_on = [
+  "increment._canonical",
+  "increment._literals",
   "increment._replication_evidence",
   "increment.declarations",
   "increment.errors",
   "increment.estimation._tails",
+  "increment.estimation.meta",
   "increment.estimation.replication",
   "increment.estimation.replication_prediction",
 ]

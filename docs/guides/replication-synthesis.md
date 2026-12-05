@@ -139,6 +139,12 @@ mean interval is about `[−$4.13, +$3.46]`; the wider new-effect interval is
 about `[−$25.18, +$24.51]`. Removing the assumption about the new setting
 withholds prediction without changing the mean.
 
+`result.heterogeneity` also reports **I²**: the share of the variation among
+the experiments' estimates that comes from real differences between settings
+rather than sampling noise. Its point value (`i2`) is withheld below five
+experiments because it is too unstable to read; its 95% range
+(`i2_lb`, `i2_ub`, Higgins–Thompson) is reported from three experiments.
+
 See [reuse saved experiments](reuse-experiment-history.md) to use the same original runs for other history analyses.
 
 ## Read the reasons before drawing a conclusion
