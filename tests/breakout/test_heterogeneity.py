@@ -1297,7 +1297,7 @@ def _assert_shrunken_rows_match_quadrature(
 class TestMixedEstimandGrouping:
     def test_late_rows_do_not_blank_itt_family_absolute_variance_decomposition(self):
         """ITT and LATE rows share metric/method/group_id but are different
-        estimands: LATE rows (no abs_diff, no log_mean) must not count as
+        estimands: LATE rows (saved Wald moments in log_mean/log_se, no abs_diff) must not count as
         outcome exclusions inside the ITT family. 5 segments (not the
         minimal 2) so ``i2`` clears cochran_q's k>=5 reporting floor."""
         estimates = BreakoutEstimates(
