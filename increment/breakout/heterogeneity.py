@@ -107,7 +107,7 @@ _REFUSALS = refusals(
     {
         "breakout.segment_contrast_absolute_interval": "segment_contrast requires an interval on each segment's lift (lb/ub/level all set) to recover its variance",
         "breakout.segment_contrast_open_interval_variance": "segment_contrast could not recover a positive, finite standard error from the open interval's calibrated endpoint",
-        "breakout.segment_contrast_raw_evidence_unavailable": "segment_contrast needs the sampling estimate and standard error saved with each LATE or absolute uptake segment, and this saved segment does not have them; re-run run_breakout to save them, or exclude this segment",
+        "breakout.segment_contrast_raw_evidence_unavailable": "segment_contrast needs the sampling estimate and standard error saved with each LATE or absolute uptake segment, and this saved segment does not have them; re-run the breakout view (run(experiment, reader) with View.breakout(...)) to save them, or exclude this segment",
         "breakout.segment_contrast_expected": "segment_contrast: expected exactly 1 row for dimension_value={label!r}, got {row_count}. Scope `estimates` to a single (metric, method, group_id, dimension, source, estimand, value_scale) combination before calling segment_contrast.",
         "breakout.segment_contrast_dimension": "segment_contrast: dimension_value={dimension_value_a!r} and {dimension_value_b!r} do not share the same (metric, method, group_id, dimension, source, estimand, value_scale) grouping ({key_a!r} vs {key_b!r}). Scope `estimates` to a single grouping before calling segment_contrast.",
         "breakout.segment_contrast_reference_fixed_horizon": RefusalSpec(

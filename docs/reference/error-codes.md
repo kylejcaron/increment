@@ -1972,7 +1972,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-<p>segment_contrast needs the sampling estimate and standard error saved with each LATE or absolute uptake segment, and this saved segment does not have them; re-run run_breakout to save them, or exclude this segment</p>
+<p>segment_contrast needs the sampling estimate and standard error saved with each LATE or absolute uptake segment, and this saved segment does not have them; re-run the breakout view (run(experiment, reader) with View.breakout(...)) to save them, or exclude this segment</p>
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
