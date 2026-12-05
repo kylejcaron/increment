@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import Annotated, Literal, Self
+from typing import Annotated, Literal, Self, get_args
 
+import narwhals as nw
+from narwhals.typing import IntoDataFrame
 from pydantic import Field, model_validator
 
+from increment._canonical import canonical_json_bytes
+from increment._literals import Backend, default_frame_backend
 from increment._replication_evidence import (
     _INCOMPLETE_ASSIGNED_OUTCOMES,
     _WIRE,
@@ -23,7 +27,7 @@ from increment.declarations import _ReadoutModel, thaw
 from increment.errors import InvalidRequestError, refuse
 from increment.estimation._tails import resolvable_expm1
 from increment.estimation.meta import ISquared, i_squared
-from increment.estimation.replication import MeanFit, fit_mean, leave_one_out
+from increment.estimation.replication import MeanFit, fit_mean, leave_one_out, study_interval
 from increment.estimation.replication_prediction import predict_new_effect
 
 __all__ = ["Member", "Replication", "ReplicationSet", "SynthesisResult", "capture", "synthesize"]
@@ -40,6 +44,72 @@ _QUALIFIED_INTERVALS = frozenset(
         ("log_ratio", "prediction"),
     }
 )
+_ReasonLabel = Literal[
+    "assignment_integrity_failed",
+    "assignment_integrity_missing",
+    "incomplete_roster",
+    "too_few",
+    "interval_not_qualified",
+    "transformation_range",
+    "not_applicable",
+    "numeric_range",
+    "metric_definitions_differ",
+]
+_ComponentQualification = Literal[
+    "study_count_outside_2_to_30",
+    "setting_effect_distribution_unspecified",
+    "new_setting_not_an_independent_draw",
+    "member_checks_not_met",
+    "estimated_se_not_qualified",
+]
+_SYNTHESIS_REASON_CODES = frozenset(
+    {f"synthesis.{label}" for label in get_args(_ReasonLabel)} | {_INCOMPLETE_ASSIGNED_OUTCOMES}
+)
+_FRAME_COLUMNS = (
+    "row_kind",
+    "experiment_id",
+    "setting",
+    "scale",
+    "status",
+    "estimate",
+    "lower",
+    "upper",
+    "display_estimate",
+    "display_lower",
+    "display_upper",
+    "reason_code",
+    "reason_context",
+    "interval_reason_code",
+    "interval_reason_context",
+    "display_reason_code",
+    "display_reason_context",
+    "display_interval_reason_code",
+    "display_interval_reason_context",
+    "weight",
+    "without_this_experiment_estimate",
+    "without_this_experiment_reason_code",
+    "without_this_experiment_reason_context",
+    "n_control",
+    "n_treat",
+    "se",
+    "reference",
+    "reference_df",
+)
+_FLOAT_COLUMNS = frozenset(
+    {
+        "estimate",
+        "lower",
+        "upper",
+        "display_estimate",
+        "display_lower",
+        "display_upper",
+        "weight",
+        "without_this_experiment_estimate",
+        "se",
+        "reference_df",
+    }
+)
+_COUNT_COLUMNS = frozenset({"n_control", "n_treat"})
 
 
 class _Mean(_ReadoutModel):
@@ -137,6 +207,49 @@ class SynthesisResult(_WireRecord):
         experiment_groups = tuple(tuple(ids) for ids in groups.values())
         return (_reason("metric_definitions_differ", experiment_groups=experiment_groups),)
 
+    def to_frame(self, *, backend: Backend | None = None) -> IntoDataFrame:
+        """Return one row per experiment, then the combined estimate and new-setting rows.
+
+        Experiment rows follow ``records``; a ``new_setting`` row follows only an
+        exchangeable set. An experiment's ``lower`` and ``upper`` are its own 95%
+        interval on the set's scale, not adjusted for multiple comparisons. Each
+        ``*_reason_code`` and ``*_reason_context`` pair explains its own null value.
+        """
+        rows = [
+            _experiment_row(self.roster, record, study, self.alpha)
+            for record, study in zip(self.records, self.studies, strict=True)
+        ]
+        mean, prediction = self.mean, self.prediction
+        rows.append(
+            _summary_row(
+                "combined",
+                self.roster,
+                (mean.point, mean.lower, mean.upper),
+                (mean.display_point, mean.display_lower, mean.display_upper),
+                (mean.interval_reason, mean.display_reason, mean.display_interval_reason),
+            )
+        )
+        if self.roster.model == "exchangeable":
+            display, display_reason = (
+                (None, None)
+                if prediction.center is None
+                else _display(self.roster, prediction.center)
+            )
+            rows.append(
+                _summary_row(
+                    "new_setting",
+                    self.roster,
+                    (prediction.center, prediction.lower, prediction.upper),
+                    (display, prediction.display_lower, prediction.display_upper),
+                    (
+                        prediction.interval_reason,
+                        display_reason,
+                        prediction.display_interval_reason,
+                    ),
+                )
+            )
+        return _native_frame(rows, default_frame_backend(backend))
+
     @model_validator(mode="after")
     def _validate_alignment(self) -> Self:
         if (
@@ -158,7 +271,7 @@ def _method(
     return "common_inverse_variance" if roster.model == "common" else "exchangeable_equal_weight"
 
 
-def _reason(label: str, **context: object) -> EvidenceReason:
+def _reason(label: _ReasonLabel, **context: object) -> EvidenceReason:
     return EvidenceReason(code=f"synthesis.{label}", context=context)
 
 
@@ -327,6 +440,7 @@ def _qualification_reason(
     qualifications: tuple[EvidenceReason, ...],
     component: _Component,
 ) -> EvidenceReason | None:
+    reason: _ComponentQualification
     if not (2 <= len(roster.members) <= 30):
         reason = "study_count_outside_2_to_30"
     elif roster.model == "exchangeable" and roster.setting_effects != "approximately_normal":
@@ -368,6 +482,151 @@ def _display_bounds(
     if lo_reason or hi_reason:
         return None, None, lo_reason or hi_reason
     return lo, hi, None
+
+
+_Triple = tuple[float | None, float | None, float | None]
+_Reasons = tuple[
+    EvidenceReason | None, EvidenceReason | None, EvidenceReason | None, EvidenceReason | None
+]
+_EXPERIMENT_ONLY = (
+    "weight",
+    "without_this_experiment_estimate",
+    "without_this_experiment_reason_code",
+    "without_this_experiment_reason_context",
+    "n_control",
+    "n_treat",
+    "se",
+    "reference",
+    "reference_df",
+)
+
+
+def _pair(name: str, reason: EvidenceReason | None) -> dict[str, str | None]:
+    if reason is None:
+        return {f"{name}_code": None, f"{name}_context": None}
+    return {
+        f"{name}_code": reason.code,
+        f"{name}_context": canonical_json_bytes(reason.context).decode(),
+    }
+
+
+def _values(values: _Triple, display: _Triple, reasons: _Reasons) -> dict[str, object]:
+    # Each reason fills only when its own value is null and the value it derives from is not.
+    (estimate, lower, upper), (shown, shown_lower, shown_upper) = values, display
+    point_reason, interval_reason, display_reason, display_interval_reason = reasons
+    return {
+        "estimate": estimate,
+        "lower": lower,
+        "upper": upper,
+        "display_estimate": shown,
+        "display_lower": shown_lower,
+        "display_upper": shown_upper,
+        **_pair("reason", point_reason if estimate is None else None),
+        **_pair(
+            "interval_reason",
+            interval_reason if estimate is not None and lower is None else None,
+        ),
+        **_pair(
+            "display_reason",
+            display_reason if estimate is not None and shown is None else None,
+        ),
+        **_pair(
+            "display_interval_reason",
+            display_interval_reason if lower is not None and shown_lower is None else None,
+        ),
+    }
+
+
+def _experiment_row(
+    roster: ReplicationSet,
+    record: Replication,
+    study: _Study,
+    alpha: float,
+) -> dict[str, object]:
+    member, y = record.member, record.y
+    lower = upper = shown = None
+    interval_reason = display_reason = None
+    if y is not None and record.se is not None and record.reference is not None:
+        interval = study_interval(
+            y,
+            record.se,
+            reference=record.reference,
+            reference_df=record.reference_df,
+            alpha=alpha,
+        )
+        lower, upper = interval.lower, interval.upper
+        if interval.reason is not None:
+            interval_reason = EvidenceReason(
+                code=interval.reason, context={"experiment_id": member.experiment_id}
+            )
+        shown, display_reason = _display(roster, y)
+    shown_lower, shown_upper, display_interval_reason = _display_bounds(roster, lower, upper)
+    omission_reason = study.omission_reason if study.omission_point is None else None
+    return {
+        "row_kind": "experiment",
+        "experiment_id": member.experiment_id,
+        "setting": member.setting,
+        "scale": roster.scale,
+        "status": record.status,
+        **_values(
+            (y, lower, upper),
+            (shown, shown_lower, shown_upper),
+            (record.reason, interval_reason, display_reason, display_interval_reason),
+        ),
+        "weight": study.weight,
+        "without_this_experiment_estimate": study.omission_point,
+        **_pair("without_this_experiment_reason", omission_reason),
+        "n_control": record.n_control,
+        "n_treat": record.n_treat,
+        "se": record.se,
+        "reference": record.reference,
+        "reference_df": record.reference_df,
+    }
+
+
+def _summary_row(
+    kind: Literal["combined", "new_setting"],
+    roster: ReplicationSet,
+    values: _Triple,
+    display: _Triple,
+    reasons: tuple[EvidenceReason | None, EvidenceReason | None, EvidenceReason | None],
+) -> dict[str, object]:
+    # One interval reason explains a withheld point or, with a point, a withheld interval.
+    interval_reason, display_reason, display_interval_reason = reasons
+    return {
+        "row_kind": kind,
+        "experiment_id": None,
+        "setting": None,
+        "scale": roster.scale,
+        "status": "unavailable" if values[0] is None else "available",
+        **_values(
+            values,
+            display,
+            (interval_reason, interval_reason, display_reason, display_interval_reason),
+        ),
+        **dict.fromkeys(_EXPERIMENT_ONLY),
+    }
+
+
+def _native_frame(rows: Sequence[dict[str, object]], backend: Backend) -> IntoDataFrame:
+    data = {name: [row[name] for row in rows] for name in _FRAME_COLUMNS}
+    kinds = {
+        name: "float" if name in _FLOAT_COLUMNS else "count" if name in _COUNT_COLUMNS else "string"
+        for name in _FRAME_COLUMNS
+    }
+    if backend == "pandas":
+        import pandas as pd
+
+        # Extension dtypes hold a null as <NA>: numpy int64 cannot hold one and float64 shows NaN.
+        dtypes = {"float": "Float64", "count": "Int64", "string": "string"}
+        return pd.DataFrame(
+            {name: pd.array(values, dtype=dtypes[kinds[name]]) for name, values in data.items()}
+        )
+    schema = {
+        name: {"float": nw.Float64(), "count": nw.Int64(), "string": nw.String()}[kind]
+        for name, kind in kinds.items()
+    }
+    return nw.from_dict(data, schema=schema, backend=backend).to_native()
 
 
 def _mean_result(

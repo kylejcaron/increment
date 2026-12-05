@@ -46,13 +46,13 @@ class MeanFit:
     interval_scale: float | None
     lower: float | None
     upper: float | None
-    interval_reason: str | None
+    interval_reason: Literal["numeric_range"] | None
     q: float | None
     q_p_value: float | None
     df: int
     tau2: float | None
     tau: float | None
-    heterogeneity_reason: str | None
+    heterogeneity_reason: Literal["not_applicable", "numeric_range"] | None
     weights: tuple[float, ...]
 
 
