@@ -13,10 +13,22 @@ from typing import Any
 
 import numpy as np
 import polars as pl
+import pyarrow.parquet as pq
 import pytest
 
+import increment
 import increment.portfolio.archive as archive_module
-from increment import MetricSpec, Randomized, from_frame, run
+from increment import (
+    Experiment,
+    MetricSpec,
+    Randomized,
+    from_definitions,
+    from_frame,
+    from_moments,
+    from_switchback_frame,
+    from_unit_day_artifact,
+    run,
+)
 from increment.errors import CodedError, InvalidRequestError
 from increment.portfolio import (
     ArchivedMetric,
@@ -30,6 +42,7 @@ from increment.portfolio import (
     estimate_trial_relationship,
 )
 from increment.results import AnalysisEnvelope
+from increment.semantics.design import Encouragement, ExclusionRestriction, UptakeSpec
 from increment.store import ParquetResultsStore, Run
 from increment.synthesis import (
     Member,
@@ -39,6 +52,8 @@ from increment.synthesis import (
     capture,
     synthesize,
 )
+from increment.workflows import export_moments
+from tests._unit_boundary import backend_fixture
 
 FIXTURE = Path(__file__).parents[1] / "fixtures" / "experiment_archive_v1.json"
 MARKETS = ("east", "north", "south", "west")
@@ -101,8 +116,8 @@ def _add_program(archive, name="checkout-v1", **changes):
     archive.add_program(name, **(fields | changes))
 
 
-def _register(archive, eid, **changes):
-    fields = {
+def _registration_fields(eid):
+    return {
         "program": "checkout-v1",
         "setting": eid,
         "independence_group": eid,
@@ -111,7 +126,14 @@ def _register(archive, eid, **changes):
         "planned_control": 200,
         "planned_treatment": 200,
     }
-    archive.register(eid, **(fields | changes))
+
+
+def _register(archive, eid, **changes):
+    archive.register(eid, **(_registration_fields(eid) | changes))
+
+
+def _register_experiment(archive, experiment, **changes):
+    archive.register(experiment, **(_registration_fields(experiment.experiment_id) | changes))
 
 
 def _entry_file(eid, **changes):
@@ -1721,3 +1743,430 @@ def test_corpus_reads_a_run_saved_without_paired_evidence(saved):
     east = _corpus(archive, saved.store).trials[0]
     assert east == _trial("east", rerun)
     assert east.covariance is None
+
+
+ENCOURAGEMENT = Encouragement(
+    control_group="current",
+    uptake=UptakeSpec(fact="clicked"),
+    exclusion_restriction=ExclusionRestriction(justification="assignment moves revenue by uptake"),
+)
+
+
+def _built(experiment_id=None, arms=("current", "new"), *, shape="summary", **builder: Any):
+    """A dataframe experiment over two arms, declaring both in a Randomized allocation by default."""
+    control, treatment = arms
+    units = pl.DataFrame(
+        {
+            "unit": [f"u{i}" for i in range(8)],
+            "arm": [control] * 4 + [treatment] * 4,
+            "revenue": [10.0, 11.0, 12.0, 13.0, 11.0, 12.0, 13.0, 14.0],
+            "clicked": [0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0],
+            "day": ["2026-01-01"] * 8,
+        }
+    )
+    if not builder:
+        allocation = {control: 1, treatment: 1}
+        builder["design"] = Randomized(control_group=control, allocation=allocation)
+    if experiment_id is not None:
+        builder["experiment_id"] = experiment_id
+    if shape == "panel":
+        builder["date"] = "day"
+    return from_frame(
+        units, shape=shape, unit="unit", group="arm", metrics={"revenue": "mean"}, **builder
+    )
+
+
+def _experiment(experiment_id=None, arms=("current", "new"), **builder):
+    experiment, reader = _built(experiment_id, arms, **builder)
+    reader.close()
+    return experiment
+
+
+def _moment_rows(directory, experiment_id=None, arms=("current", "new"), **builder):
+    experiment, reader = _built(experiment_id, arms, **builder)
+    path = directory / f"{experiment.experiment_id}.parquet"
+    with reader:
+        export_moments(experiment, reader, path)
+    return pq.read_table(path).to_pylist()
+
+
+def _switchback_experiment(experiment_id=None):
+    from tests.test_readouts_switchback import _assignment, _frame
+
+    frame = _frame().replace({"group": {"control": "off", "treatment": "on"}})
+    named = {} if experiment_id is None else {"experiment_id": experiment_id}
+    experiment, reader = from_switchback_frame(
+        frame,
+        unit="unit",
+        cycle="cycle",
+        period="period",
+        step="step",
+        group="group",
+        metrics={"value": "mean"},
+        identification=Randomized(control_group="off", allocation={"off": 0.5, "on": 0.5}),
+        assignment=_assignment(),
+        **named,
+    )
+    reader.close()
+    return experiment
+
+
+@backend_fixture(scope="module")
+def published_artifact():
+    from tests.test_unit_day_artifact_facade import _published
+
+    con, native, context, store, ref = _published()
+    yield store, ref, context
+    native[1].close()
+    con.disconnect()
+
+
+def _definitions_experiment(request):
+    experiment, reader = from_definitions(
+        request.getfixturevalue("example_definitions"),
+        request.getfixturevalue("con"),
+        experiment_name="new_onboarding_v2",
+    )
+    reader.close()
+    return experiment
+
+
+def _artifact_experiment(request):
+    store, ref, context = request.getfixturevalue("published_artifact")
+    experiment, reader = from_unit_day_artifact(store, ref, expected_context=context)
+    reader.close()
+    return experiment
+
+
+def _set_members(archive):
+    replications = _replication_set(archive, inclusion_rule=None)
+    return {member.experiment_id: member for member in replications.members}
+
+
+def test_register_reads_arms_from_experiments_not_built_by_a_builder(tmp_path):
+    path = tmp_path / "archive.json"
+    archive = ExperimentArchive.create(path)
+    _add_program(archive)
+    built = _experiment("east")
+    payload = json.loads(built.to_json())
+    payload["experiment_id"] = "saved-earlier"
+    payload["design"]["retired_option"] = True  # a field Randomized forbids
+    _register_experiment(archive, Experiment.from_json(json.dumps(payload)))
+    hand_built = replace(built, experiment_id="hand-built", design={"control_group": "current"})
+    _register_experiment(archive, hand_built)
+    arms = {
+        eid: (member.control, member.treatment) for eid, member in _set_members(archive).items()
+    }
+    assert arms == {"saved-earlier": ("current", "new"), "hand-built": ("current", "new")}
+    archive.save()
+    before = path.read_bytes()
+
+    unreadable = replace(built, experiment_id="unreadable", design={"control_group": 7})
+    with pytest.raises(InvalidRequestError) as excinfo:
+        _register_experiment(archive, unreadable)
+    context = excinfo.value.context
+    assert (_code(excinfo), context["field"], context["value"]) == (
+        "model.field.type",
+        "experiment",
+        "unreadable",
+    )
+    bandit = replace(
+        built, experiment_id="bandit", design={"mechanism": "bandit", "control_group": "current"}
+    )
+    with pytest.raises(InvalidRequestError) as excinfo:
+        _register_experiment(archive, bandit)
+    assert _code(excinfo) == "design.mechanism_unsupported"
+    archive.save()
+    assert path.read_bytes() == before
+
+
+def test_register_checks_the_program_before_reading_arms(tmp_path):
+    path = tmp_path / "archive.json"
+    archive = ExperimentArchive.create(path)
+    _add_program(archive)
+    archive.save()
+    before = path.read_bytes()
+    with pytest.raises(InvalidRequestError) as excinfo:
+        _register_experiment(archive, _experiment("east"), program="nope")
+    assert _code(excinfo) == "portfolio.archive.missing_entry"
+    archive.save()
+    assert path.read_bytes() == before
+
+
+def _member_by_experiment_and_by_id(tmp_path, experiment):
+    by_experiment = ExperimentArchive.create(tmp_path / "by-experiment.json")
+    by_id = ExperimentArchive.create(tmp_path / "by-id.json")
+    for archive in (by_experiment, by_id):
+        _add_program(archive)
+    _register_experiment(by_experiment, experiment)
+    _register(by_id, experiment.experiment_id)
+    return _set_members(by_experiment), _set_members(by_id)
+
+
+def test_two_arm_experiment_gives_the_same_member_as_its_id(tmp_path):
+    from_experiment, from_id = _member_by_experiment_and_by_id(tmp_path, _experiment("east"))
+    assert from_experiment == from_id
+
+
+def test_experiment_with_only_a_control_takes_the_program_treatment(tmp_path):
+    experiment = _experiment("east", control="current")
+    from_experiment, from_id = _member_by_experiment_and_by_id(tmp_path, experiment)
+    assert from_experiment == from_id
+    assert from_experiment["east"].treatment == "new"
+
+
+def test_experiment_with_its_own_control_overrides_the_program(tmp_path):
+    archive = ExperimentArchive.create(tmp_path / "archive.json")
+    _add_program(archive)
+    _register_experiment(archive, _experiment("east", ("legacy", "new")))
+    east = _set_members(archive)["east"]
+    assert (east.control, east.treatment) == ("legacy", "new")
+
+
+def test_experiment_arms_survive_a_program_correction(tmp_path):
+    archive = ExperimentArchive.create(tmp_path / "archive.json")
+    _add_program(archive)
+    _register_experiment(archive, _experiment("east"))
+    _register(archive, "west")
+    _add_program(archive, control="legacy", replace=True)
+    members = _set_members(archive)
+    assert (members["east"].control, members["east"].treatment) == ("current", "new")
+    assert members["west"].control == "legacy"
+
+
+def _allocated(*arms):
+    return {
+        "mechanism": "randomized",
+        "control_group": "current",
+        "allocation": dict.fromkeys(arms, 1),
+    }
+
+
+@pytest.mark.parametrize(
+    ("design", "arguments", "code"),
+    [
+        pytest.param(
+            _allocated("current", "new", "other"), {}, None, id="program-treatment-of-several"
+        ),
+        pytest.param(
+            _allocated("current", "a", "b"), {}, "model.field.missing", id="several-unchosen"
+        ),
+        pytest.param(
+            _allocated("current", "new"),
+            {"treatment": "zzz"},
+            "synthesis.target_mismatch",
+            id="treatment-not-allocated",
+        ),
+        pytest.param(
+            _allocated("current", "new"),
+            {"control": "legacy"},
+            "synthesis.target_mismatch",
+            id="control-contradicts-the-experiment",
+        ),
+        pytest.param(
+            {"control_group": "current", "allocation": {"current": 1.0}},
+            {},
+            "synthesis.target_mismatch",
+            id="no-treatment-arm",
+        ),
+        pytest.param(
+            {"mechanism": "randomized", "control_group": "new"},
+            {},
+            "synthesis.target_mismatch",
+            id="control-is-the-program-treatment",
+        ),
+    ],
+)
+def test_register_resolves_or_refuses_the_treatment_arm(tmp_path, design, arguments, code):
+    path = tmp_path / "archive.json"
+    archive = ExperimentArchive.create(path)
+    _add_program(archive)
+    archive.save()
+    before = path.read_bytes()
+    experiment = replace(_experiment("east"), design=design)
+    if code is None:
+        _register_experiment(archive, experiment, **arguments)
+        assert _set_members(archive)["east"].treatment == "new"
+        return
+    with pytest.raises(InvalidRequestError) as excinfo:
+        _register_experiment(archive, experiment, **arguments)
+    assert _code(excinfo) == code
+    if code == "model.field.missing":
+        assert excinfo.value.context["field"] == "treatment"
+    archive.save()
+    assert path.read_bytes() == before
+
+
+@pytest.mark.integration
+def test_register_refuses_a_builder_default_id_only_on_an_experiment(tmp_path):
+    path = tmp_path / "archive.json"
+    archive = ExperimentArchive.create(path)
+    _add_program(archive)
+    archive.save()
+    before = path.read_bytes()
+    store = ParquetResultsStore(tmp_path / "runs")
+    frame_experiment, reader = _built()
+    with reader:
+        saved_run = run(frame_experiment, reader, results_store=store).run
+    rows = _moment_rows(tmp_path)
+    moments_experiment, moments_reader = from_moments(
+        rows, metrics={"revenue": "mean"}, control="current"
+    )
+    moments_reader.close()
+    for experiment, default in ((frame_experiment, "frame"), (moments_experiment, "moments")):
+        with pytest.raises(InvalidRequestError) as excinfo:
+            _register_experiment(archive, experiment)
+        assert (_code(excinfo), excinfo.value.context["experiment_id"]) == (
+            "portfolio.archive.placeholder_experiment_id",
+            default,
+        )
+    archive.save()
+    assert path.read_bytes() == before
+
+    _register(archive, "frame")
+    archive.add_run(store, saved_run)
+    archive.save()
+    assert json.loads(path.read_text())["experiments"]["frame"]["run"]["run_id"] == saved_run.run_id
+
+
+def _summary_default(request):
+    return _experiment(), None
+
+
+def _panel_default(request):
+    return _experiment(shape="panel"), None
+
+
+def _switchback_default(request):
+    return _switchback_experiment(), None
+
+
+def _moments_default(request):
+    rows = _moment_rows(request.getfixturevalue("tmp_path"))
+    experiment, reader = from_moments(rows, metrics={"revenue": "mean"}, control="current")
+    reader.close()
+    return experiment, None
+
+
+def _moments_rows_without_an_id(request):
+    rows = _moment_rows(
+        request.getfixturevalue("tmp_path"), "east", design=ENCOURAGEMENT, uptake="clicked"
+    )
+    # Without the ID column the rows cannot carry a compliance summary tied to one.
+    stripped = [
+        {
+            key: value
+            for key, value in row.items()
+            if key not in ("experiment_id", "compliance_summary")
+        }
+        for row in rows
+    ]
+    experiment, reader = from_moments(stripped, metrics={"revenue": "mean"}, design=ENCOURAGEMENT)
+    reader.close()
+    return experiment, None
+
+
+def _moments_rows_with_an_id(request):
+    rows = _moment_rows(
+        request.getfixturevalue("tmp_path"), "east", design=ENCOURAGEMENT, uptake="clicked"
+    )
+    experiment, reader = from_moments(rows, metrics={"revenue": "mean"}, design=ENCOURAGEMENT)
+    reader.close()
+    return experiment, "east"
+
+
+def _definitions_default(request):
+    return _definitions_experiment(request), "new_onboarding_v2"
+
+
+def _artifact_default(request):
+    return _artifact_experiment(request), "new_onboarding_v2"
+
+
+DEFAULT_ID_CASES = [
+    pytest.param("from_frame", _summary_default, id="frame-summary"),
+    pytest.param("from_frame", _panel_default, id="frame-panel"),
+    pytest.param("from_switchback_frame", _switchback_default, id="switchback-frame"),
+    pytest.param("from_moments", _moments_default, id="moments"),
+    pytest.param("from_moments", _moments_rows_without_an_id, id="moments-encouragement-no-id"),
+    pytest.param("from_moments", _moments_rows_with_an_id, id="moments-encouragement-rows-id"),
+    pytest.param(
+        "from_definitions",
+        _definitions_default,
+        id="definitions",
+        marks=pytest.mark.integration,
+    ),
+    pytest.param(
+        "from_unit_day_artifact",
+        _artifact_default,
+        id="unit-day-artifact",
+        marks=pytest.mark.integration,
+    ),
+]
+
+
+def test_builder_default_id_cases_cover_every_builder():
+    builders = {name for name in increment.__all__ if name.startswith("from_")}
+    assert builders == {case.values[0] for case in DEFAULT_ID_CASES}
+
+
+@pytest.mark.parametrize(("builder", "build"), DEFAULT_ID_CASES)
+def test_every_builder_default_id_is_known_to_the_archive(request, builder, build):
+    experiment, declared = build(request)
+    identifier = experiment.experiment_id
+    known = identifier in archive_module._DEFAULT_EXPERIMENT_IDS or identifier == declared
+    assert known, (builder, identifier)
+
+
+def test_switchback_experiment_registers_its_envelope_arms(tmp_path):
+    archive = ExperimentArchive.create(tmp_path / "archive.json")
+    _add_program(archive)
+    _register_experiment(archive, _switchback_experiment("east"))
+    east = _set_members(archive)["east"]
+    assert (east.control, east.treatment) == ("off", "on")
+
+
+def _moments_experiment(request):
+    rows = _moment_rows(request.getfixturevalue("tmp_path"), arms=("control", "treatment"))
+    experiment, reader = from_moments(
+        rows, metrics={"revenue": "mean"}, control="control", experiment_id="east"
+    )
+    reader.close()
+    return experiment
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "build",
+    [_definitions_experiment, _artifact_experiment, _moments_experiment],
+    ids=["definitions", "unit-day-artifact", "moments"],
+)
+def test_register_reads_arms_from_definitions_artifact_and_moments_experiments(
+    request, tmp_path, build
+):
+    experiment = build(request)
+    by_experiment = ExperimentArchive.create(tmp_path / "by-experiment.json")
+    by_id = ExperimentArchive.create(tmp_path / "by-id.json")
+    for archive in (by_experiment, by_id):
+        _add_program(archive, control="control", treatment="treatment")
+    _register_experiment(by_experiment, experiment)
+    eid = experiment.experiment_id
+    _register(by_id, eid, control="control", treatment="treatment")
+    assert _set_members(by_experiment) == _set_members(by_id)
+
+
+def test_register_replace_with_an_experiment_rederives_arms(tmp_path):
+    path = tmp_path / "archive.json"
+    archive = ExperimentArchive.create(path)
+    _add_program(archive)
+    _register(archive, "east")
+    _register(archive, "frame")
+    _register_experiment(archive, _experiment("east", ("legacy", "new")), replace=True)
+    assert _set_members(archive)["east"].control == "legacy"
+    archive.save()
+    before = path.read_bytes()
+    with pytest.raises(InvalidRequestError) as excinfo:
+        _register_experiment(archive, _experiment(arms=("legacy", "new")), replace=True)
+    assert _code(excinfo) == "portfolio.archive.placeholder_experiment_id"
+    archive.save()
+    assert path.read_bytes() == before

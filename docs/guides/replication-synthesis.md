@@ -268,6 +268,41 @@ to `register` when one experiment used other labels. Give experiments that share
 assigned units or controls the same `independence_group`. `registered_at` is the
 date you registered the experiment; the archive never takes it from the clock.
 
+An experiment built from definitions exists before any result is read, so you
+can register the experiment itself. Its ID and the arms it declares come from
+the experiment, checked against the program; build it, register it, save the
+archive, then run:
+
+<!-- skip: next "requires a warehouse connection and checkout definitions" -->
+
+```python
+from increment import from_definitions
+
+experiment, reader = from_definitions("definitions", con, experiment_name="checkout-east")
+archive.register(
+    experiment,
+    program="checkout-v1",
+    setting="east",
+    independence_group="east",
+    protocol_id="checkout/east/28-day-v1",
+    registered_at=datetime(2026, 1, 5, tzinfo=UTC),
+)
+archive.save()
+result = run(experiment, reader, results_store=store)
+archive.add_run(store, result.run)
+archive.save()
+```
+
+The dataframe and moments builders take the outcome data itself, so register
+those experiments by ID when you plan them and add each run with `add_run`
+later. A switchback, encouragement or observational experiment registers, but
+synthesis refuses its run; see
+[which entry points synthesis supports](../reference/capabilities-by-entry-point.md#capability-ingresses-independent-replication-synthesis).
+Registering every planned experiment by ID up front is what lets the archive
+notice one that never reports. Arms read from an experiment stay with it, while
+arms an ID registration inherits from the program follow a correction to the
+program.
+
 `replication_set` builds one member per registered experiment, and is the same
 before and after runs are added. `records` reads each recorded run from the
 store. An experiment without a run stays in the set as missing, with reason
@@ -393,6 +428,10 @@ If the archive refuses a request:
   it with `ExperimentArchive.create`. From `save`, the file's directory does not
   exist; create it and save again. Otherwise register the program or experiment, or
   declare the metric by calling `add_program(..., replace=True)` with it added.
+- `portfolio.archive.placeholder_experiment_id` from `register`: the experiment
+  carries `frame` or `moments`, the ID a dataframe or moments builder uses when
+  none is given. Pass `experiment_id=` to the builder; a run already saved under
+  that ID registers when you pass the ID as a string.
 - `portfolio.corpus.run_mismatch` from `add_run`: for a typo in the registration,
   correct it with `register(..., replace=True)`. For a run analyzed with other
   arms, rerun the analysis with the registered arms and add that run; relabeling
@@ -434,6 +473,20 @@ If the archive refuses a request:
   experiment compared, or correct that experiment with `register(..., replace=True)`.
   (A program change while one of its experiments has a recorded run refuses
   `duplicate_entry` first, as above.)
+  From `register(experiment)`, `control=` or `treatment=` contradicts the
+  experiment, the treatment is not an arm its allocation declares, or the
+  allocation declares no arm besides the control. Pass the arm the experiment
+  compared, or leave the argument out.
+- `model.field.missing` from `register` naming `treatment`: the experiment's
+  allocation declares several arms besides the control and none is the program's
+  treatment. Pass `treatment=`.
+- `model.field.type` from `register` naming `experiment`: pass an experiment ID or
+  an `Experiment`. For an `Experiment` whose design does not name its control arm
+  as text or keys its allocation by something other than arm names, rebuild it with
+  a builder, or register it by ID.
+- `design.mechanism_unsupported` from `register`: the experiment's design names a
+  mechanism Increment does not support. Rebuild the experiment with a supported
+  design.
 - `portfolio.event.invalid_chronology` from `register`, `add_run`, `remove_run` or
   `exclude`: two dates are out of order. The refusal's `event` names the date and
   `limit` the bound it broke. From `add_run`, the pin is

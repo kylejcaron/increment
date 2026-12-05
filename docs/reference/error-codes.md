@@ -20198,6 +20198,22 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Registering modules:** `increment.portfolio.archive`
 
+<span id="portfolio.archive.placeholder_experiment_id"></span>
+
+### `portfolio.archive.placeholder_experiment_id`
+
+**Cause and message:**
+
+<p>{experiment_id!r} is the ID a dataframe or moments builder uses when none is given, so it cannot tell this experiment apart from others in the archive; pass experiment_id= to the builder. A run already saved under this ID can be registered by passing the ID as a string.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `experiment_id`
+
+**Registering modules:** `increment.portfolio.archive`
+
 <span id="portfolio.archive.replication_set_mismatch"></span>
 
 ### `portfolio.archive.replication_set_mismatch`
@@ -27064,7 +27080,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/_study.py#L36).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/_study.py#L38).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 

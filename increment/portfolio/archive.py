@@ -33,6 +33,7 @@ from increment._pin_refusals import (
     utc_iso,
 )
 from increment._replication_evidence import _TARGET
+from increment._study import DeclaredArms, declared_arms
 from increment.errors import (
     MODEL_FIELD_REFUSALS,
     CodedError,
@@ -42,6 +43,7 @@ from increment.errors import (
     WireFormatError,
     refuse,
 )
+from increment.kernel.experiment import Experiment
 from increment.kernel.ports import RunRecord
 from increment.portfolio.corpus import EvidenceCorpus, TrialEvidence, TrialRegistration
 from increment.portfolio.joint import _REPLAY, JointCapture
@@ -99,6 +101,18 @@ _SEEN_EXCLUSION = RefusalSpec(
         "a new experiment ID and add its run; the selection stays outcome_selected."
     ),
 )
+_PLACEHOLDER = RefusalSpec(
+    "portfolio.archive.placeholder_experiment_id",
+    InvalidRequestError,
+    template=(
+        "{experiment_id!r} is the ID a dataframe or moments builder uses when none is given, "
+        "so it cannot tell this experiment apart from others in the archive; pass "
+        "experiment_id= to the builder. A run already saved under this ID can be registered "
+        "by passing the ID as a string."
+    ),
+)
+# The IDs dataframe and moments builders assign when given none.
+_DEFAULT_EXPERIMENT_IDS = frozenset({"frame", "moments"})
 _REPLACE_WITH_RUN = "it has a recorded run; remove the run with remove_run first"
 _CLOCK_SKEW = timedelta(minutes=5)  # tolerated lead of a run's save time over this clock
 _EXCLUDED = "excluded experiment"
@@ -439,7 +453,7 @@ class ExperimentArchive:
 
     def register(
         self,
-        experiment_id: str,
+        experiment: str | Experiment,
         *,
         program: str,
         setting: str,
@@ -455,11 +469,15 @@ class ExperimentArchive:
     ) -> None:
         """Record one experiment of a program, without a run.
 
-        Arms default to the program's. ``replace=True`` corrects an experiment that has
-        no recorded run and keeps its removed runs and exclusion; ``registered_at`` then
-        cannot fall after a removed run's pin or the exclusion.
+        ``experiment`` is an experiment ID or the ``Experiment`` a builder returned. From an
+        ``Experiment``, its ID and the arms it declares are read from it and stored with the
+        entry; otherwise arms come from ``control=`` and ``treatment=``, else the program's.
+        ``replace=True`` corrects an experiment that has no recorded run and keeps its
+        removed runs and exclusion; ``registered_at`` then cannot fall after a removed
+        run's pin or the exclusion.
         """
-        _require_name("ExperimentArchive.register", "program", program)
+        method = "ExperimentArchive.register"
+        _require_name(method, "program", program)
         if program not in self._programs:
             refuse(
                 _MISSING,
@@ -467,14 +485,41 @@ class ExperimentArchive:
                 name=program,
                 action="add it with add_program first",
             )
-        _require_name("ExperimentArchive.register", "experiment_id", experiment_id)
-        _require_aware("ExperimentArchive.register", "registered_at", registered_at)
+        if not isinstance(experiment, str | Experiment):
+            refuse(
+                MODEL_FIELD_REFUSALS["model.field.type"],
+                model=method,
+                field="experiment",
+                value=experiment,
+                constraint="an experiment ID or an Experiment",
+            )
+        experiment_id = experiment if isinstance(experiment, str) else experiment.experiment_id
+        _require_name(method, "experiment", experiment_id)
+        if isinstance(experiment, Experiment):
+            if experiment_id in _DEFAULT_EXPERIMENT_IDS:
+                refuse(_PLACEHOLDER, experiment_id=experiment_id)
+            arms = declared_arms(experiment.design)
+            if arms is None:
+                refuse(
+                    MODEL_FIELD_REFUSALS["model.field.type"],
+                    model=method,
+                    field="experiment",
+                    value=experiment_id,
+                    constraint=(
+                        "a design naming its control arm as a non-empty string and any "
+                        "allocation as a mapping keyed by arm name"
+                    ),
+                )
+            control, treatment = _experiment_arms(
+                self._programs[program], arms, experiment_id, control=control, treatment=treatment
+            )
+        _require_aware(method, "registered_at", registered_at)
         if enrollment_start is not None:
-            _require_aware("ExperimentArchive.register", "enrollment_start", enrollment_start)
+            _require_aware(method, "enrollment_start", enrollment_start)
         current = self._entries.get(experiment_id)
         entry = _build(
             _Entry,
-            "ExperimentArchive.register",
+            method,
             program=program,
             setting=setting,
             independence_group=independence_group,
@@ -1135,6 +1180,47 @@ def _arms(program: _Program, entry: _Entry) -> tuple[str, str]:
     control = program.control if entry.control is None else entry.control
     treatment = program.treatment if entry.treatment is None else entry.treatment
     return control, treatment
+
+
+def _experiment_arms(
+    program: _Program,
+    arms: DeclaredArms,
+    experiment_id: str,
+    *,
+    control: str | None,
+    treatment: str | None,
+) -> tuple[str | None, str | None]:
+    """Return the control and treatment to store for an experiment registered from its object.
+
+    An arm the experiment declares, or a treatment chosen among its allocation, is stored
+    even when it equals the program's, so a program correction cannot re-point it. An arm
+    it does not declare is stored as given, so when unset it follows the program.
+    """
+    if arms.control is not None and control is not None and control != arms.control:
+        reason = f"control={control!r} is not the experiment's control {arms.control!r}"
+        refuse(_TARGET, experiment_id=experiment_id, reason=reason)
+    stored_control = control if arms.control is None else arms.control
+    if arms.allocation is None:
+        return stored_control, treatment
+    compared = program.control if stored_control is None else stored_control
+    candidates = [arm for arm in arms.allocation if arm != compared]
+    if not candidates:
+        reason = "its allocation declares no arm besides the control"
+        refuse(_TARGET, experiment_id=experiment_id, reason=reason)
+    if treatment is not None:
+        if treatment not in candidates:
+            reason = f"treatment={treatment!r} is not an arm its allocation declares"
+            refuse(_TARGET, experiment_id=experiment_id, reason=reason)
+        return stored_control, treatment
+    if len(candidates) == 1:
+        return stored_control, candidates[0]
+    if program.treatment in candidates:
+        return stored_control, program.treatment
+    refuse(
+        MODEL_FIELD_REFUSALS["model.field.missing"],
+        model="ExperimentArchive.register",
+        field="treatment",
+    )
 
 
 def _only_adds_metrics(current: _Program, proposed: _Program) -> bool:

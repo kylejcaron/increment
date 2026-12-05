@@ -150,7 +150,7 @@ StudyEnvelope = Annotated[
 
 @dataclass(frozen=True, slots=True)
 class DeclaredArms:
-    """The arms an experiment's design declares; ``None`` where it declares none."""
+    """The arms a design declares; a field is ``None`` only where the payload declares nothing."""
 
     control: str | None
     allocation: tuple[str, ...] | None
@@ -161,7 +161,7 @@ def declared_arms(design: Mapping[str, object]) -> DeclaredArms | None:
 
     A payload with ``kind`` is a study envelope and is read at its ``identification``;
     any other payload is checked for a supported mechanism, then read at its top level.
-    Returns ``None`` when the arm fields are present but unreadable.
+    Returns ``None`` when the control is missing or the arm fields are unreadable.
     """
     if not design:
         return DeclaredArms(None, None)
