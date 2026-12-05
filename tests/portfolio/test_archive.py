@@ -971,6 +971,28 @@ def test_every_ordering_hazard_raises_one_code_naming_its_bound(saved, act, even
 
 
 @pytest.mark.integration
+def test_pin_before_registration_leaves_no_paired_summary(saved):
+    archive = _archive(saved)
+    _reregister(archive, "east", LOCAL_BASE + 2 * DAY)
+    with pytest.raises(InvalidRequestError) as excinfo:
+        _pin(archive, saved, "east", LOCAL_BASE + DAY)
+    assert _code(excinfo) == "portfolio.event.invalid_chronology"
+    assert not _summary_path(saved, saved.runs["east"]).exists()
+
+
+@pytest.mark.integration
+def test_default_pin_follows_a_run_saved_on_a_clock_that_runs_ahead(saved, monkeypatch):
+    east = saved.runs["east"]
+    monkeypatch.setattr(archive_module, "_now", lambda: east.committed_at - SECOND)
+    archive = _archive(saved)
+    archive.add_run(saved.store, east, paired=saved.paired["east"])
+    archive.save()
+
+    row = _saved_experiments(saved)["east"]["run"]
+    assert datetime.fromisoformat(row["pinned_at"]) == east.committed_at
+
+
+@pytest.mark.integration
 def test_dates_in_the_future_refuse(saved):
     path = saved.root / "archive.json"
     archive = _archive(saved)

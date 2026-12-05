@@ -531,7 +531,8 @@ class ExperimentArchive:
         ``paired_dir``.
 
         ``pinned_at`` declares when the run's result became available to decisions, as
-        an existing catalog recorded it; leave it unset to pin the run now. A run from a
+        an existing catalog recorded it; leave it unset to pin the run now, or at its
+        ``committed_at`` if the saving machine's clock ran ahead. A run from a
         catalog takes the catalog's pin, never the run's ``committed_at``, which is only
         when the run was saved. The pin must have a time zone and fall on or after the
         run's ``committed_at``, the experiment's ``registered_at`` and its latest run
@@ -574,7 +575,9 @@ class ExperimentArchive:
                     f"not the listed {run.manifest_hash}; list the store's runs again"
                 ),
             )
-        if pin < reopened.committed_at:
+        if pinned_at is None:
+            pin = max(pin, reopened.committed_at)
+        elif pin < reopened.committed_at:
             saved = on_or_after(reopened.committed_at, "when the run was saved")
             _out_of_order(experiment_id, "archive pin", pin, saved)
         if (paired is None) != (reopened.joint_evidence_sha256 is None):
