@@ -85,8 +85,9 @@ from increment.errors import (
     refuse,
     warn,
 )
-from increment.estimation._readout_refusals import READOUT_REFUSALS
+from increment.estimation._readout_refusals import READOUT_REFUSALS, refuse_percentile_winsorization
 from increment.estimation.arm_contract import (
+    PERCENTILE_WINSOR_REFUSAL,
     ArmPlanningProcedure,
     RelativeDecisionPolicy,
     arm_planning_support,
@@ -1612,6 +1613,8 @@ def _refuse_cuped_linear_planning(procedure: ArmPlanningProcedure) -> None:
 def _prepare_solver(
     procedure: ArmPlanningProcedure,
     baseline: Baseline,
+    *,
+    solver: str,
 ) -> tuple[ArmPlanningProcedure, Baseline]:
     """Revalidate planning policy, derive undeclared axes from the
     baseline, and refuse unsupported baseline combinations."""
@@ -1633,6 +1636,8 @@ def _prepare_solver(
         baseline = baseline.model_copy(update={"cuped_rho": 0.0})
     support = arm_planning_support(procedure, baseline=baseline)
     if isinstance(support, Unsupported):
+        if support.refusal_code == PERCENTILE_WINSOR_REFUSAL:
+            refuse_percentile_winsorization(solver)
         refuse_unsupported(support)
     if procedure.metric.metric_type == "quantile":
         if not isinstance(baseline, QuantileBaseline):
@@ -4244,7 +4249,7 @@ def required_sample_size(  # noqa: PLR0915
     when ``inference`` is fixed.
     """
     procedure = default_procedure(baseline) if procedure is None else procedure
-    procedure, baseline = _prepare_solver(procedure, baseline)
+    procedure, baseline = _prepare_solver(procedure, baseline, solver="required_sample_size")
     decision = cast("RelativeDecisionPolicy", procedure.decision)
     if design is None:
         design = PowerDesign()
@@ -4541,7 +4546,7 @@ def planned_enclosure(
     Calibration may retain ``power`` with its bounds even when ``reported`` refuses.
     """
     procedure = default_procedure(baseline) if procedure is None else procedure
-    procedure, baseline = _prepare_solver(procedure, baseline)
+    procedure, baseline = _prepare_solver(procedure, baseline, solver="planned_enclosure")
     decision = cast("RelativeDecisionPolicy", procedure.decision)
     design = PowerDesign() if design is None else PowerDesign.model_validate(design)
     bounded = _bounded_preflight(procedure, baseline, null_lift=decision.null_lift)
@@ -4567,7 +4572,7 @@ def _achieved_power(
     *,
     cache: _GeometryCache,
 ) -> PowerResult:
-    procedure, baseline = _prepare_solver(procedure, baseline)
+    procedure, baseline = _prepare_solver(procedure, baseline, solver="achieved_power")
     decision = cast("RelativeDecisionPolicy", procedure.decision)
     if design is None:
         design = PowerDesign()
@@ -4711,7 +4716,7 @@ def _minimum_detectable_effect(
     *,
     cache: _GeometryCache,
 ) -> PowerResult:
-    procedure, baseline = _prepare_solver(procedure, baseline)
+    procedure, baseline = _prepare_solver(procedure, baseline, solver="minimum_detectable_effect")
     decision = cast("RelativeDecisionPolicy", procedure.decision)
     if design is None:
         design = PowerDesign()

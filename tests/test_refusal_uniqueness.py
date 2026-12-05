@@ -213,6 +213,7 @@ def test_every_arm_contract_unsupported_code_is_registered_in_compatibility() ->
     not by grepping the module's source text for string literals, so a new
     branch added later is covered automatically."""
     from increment.compatibility import ARM_COMPATIBILITY_REFUSALS
+    from increment.errors import SHARED_REFUSALS
     from increment.estimation.arm_contract import (
         AbsoluteDecisionPolicy,
         ArmCompatibilityRequest,
@@ -285,6 +286,33 @@ def test_every_arm_contract_unsupported_code_is_registered_in_compatibility() ->
                                 )
                             )
                         )
+
+    # Percentile winsorization outside its scope (a prior, asymptotic inference) reaches
+    # the readout code under both dispatchers.
+    _record(
+        arm_runtime_support(
+            ArmCompatibilityRequest(
+                assignment=ParallelAssignment(),
+                analysis=_axes(),
+                dependence="iid",
+                inference=FixedInference(),
+                estimand="itt",
+                metric=_metric_capabilities(winsorization="percentile"),
+                decision=_decision(),
+                methods=(
+                    MethodCapability(
+                        role="decision", estimator="unadjusted", variance_reduction="none"
+                    ),
+                ),
+                prior_present=True,
+            )
+        )
+    )
+    percentile_plan = ArmPlanningProcedure.standard(
+        "mean", inference=InferenceSpec(kind="asymptotic_mean")
+    )
+    percentile_metric = percentile_plan.metric.model_copy(update={"winsorization": "percentile"})
+    _record(arm_planning_support(percentile_plan.model_copy(update={"metric": percentile_metric})))
 
     # arm_planning_support: the plans the public constructor builds, then the
     # planning-only baseline knobs -- a real Baseline, so its own validation and
@@ -367,10 +395,11 @@ def test_every_arm_contract_unsupported_code_is_registered_in_compatibility() ->
     _record(contract.planning_support(ratio))
 
     assert codes, "the axis sweep above must produce at least one Unsupported code"
-    missing = codes - set(ARM_COMPATIBILITY_REFUSALS)
+    missing = codes - set(ARM_COMPATIBILITY_REFUSALS) - set(SHARED_REFUSALS)
     assert missing == set(), (
-        f"{len(missing)} arm-contract code(s) are unregistered in "
-        f"compatibility.ARM_COMPATIBILITY_REFUSALS and would KeyError on refuse: {missing}"
+        f"{len(missing)} arm-contract code(s) are in neither "
+        f"compatibility.ARM_COMPATIBILITY_REFUSALS nor errors.SHARED_REFUSALS "
+        f"and would KeyError on refuse: {missing}"
     )
     # arm.metric.unsupported is the bh/e_bh branch of arm_planning_support,
     # which no valid ArmPlanningProcedure reaches: its own validator refuses

@@ -377,6 +377,43 @@ _BUILTIN_PROVIDER_UNAVAILABLE = RefusalSpec(
 )
 
 
+def _names_suffix(names: Sequence[str]) -> str:
+    return f" ({', '.join(names)})" if names else ""
+
+
+_PERCENTILE_WINSOR_SUPPORTED_PATH = (
+    "the supported fixed-horizon path requires raw independent units and a supported "
+    "two-sided winsor inference specification"
+)
+
+
+def _percentile_winsor_message(
+    *,
+    view: str | None = None,
+    names: Sequence[str] = (),
+    route: str = _PERCENTILE_WINSOR_SUPPORTED_PATH,
+) -> str:
+    subject = "this analysis" if view is None else f"{view}()"
+    return (
+        f"{subject} does not support inference for percentile-winsorized metrics"
+        f"{_names_suffix(names)} for this design; {route}"
+    )
+
+
+# Raised by the readout engine and by the arm contract; one spec object keeps the two identical.
+PERCENTILE_WINSOR_SPEC = RefusalSpec(
+    "readout.metric.percentile_winsorization",
+    CapabilityError,
+    _percentile_winsor_message,
+)
+
+# Codes raised by more than one module. A module without its own registry entry
+# for one of these reads it from here, so each code keeps a single spec object.
+SHARED_REFUSALS: Mapping[str, RefusalSpec] = MappingProxyType(
+    {PERCENTILE_WINSOR_SPEC.code: PERCENTILE_WINSOR_SPEC}
+)
+
+
 def refuse(spec: RefusalSpec, /, **context: object) -> NoReturn:
     """Render one refusal and raise its declared coded error type."""
     message = spec.render(**context)

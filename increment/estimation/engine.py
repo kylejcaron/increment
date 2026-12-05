@@ -89,7 +89,12 @@ from increment.estimation._fixed_horizon import (
     _joint_additive_bounds,
     binomial_abs_interval,
 )
-from increment.estimation._readout_refusals import READOUT_REFUSALS as _READOUT_REFUSALS
+from increment.estimation._readout_refusals import (
+    READOUT_REFUSALS as _READOUT_REFUSALS,
+)
+from increment.estimation._readout_refusals import (
+    refuse_percentile_winsorization,
+)
 from increment.estimation._tails import (
     resolvable_expm1,
 )
@@ -893,29 +898,31 @@ def _validate_percentile_winsor_readout(
 ) -> None:
     if not names:
         return
-    from increment.estimation.decision_types import FixedInference
+    from increment.estimation.arm_contract import percentile_winsor_outside_scope
     from increment.estimation.winsor import validate_winsor_metric
 
     selected = set(names)
-    methods = tuple(
-        method
+    scoped = tuple(
+        (config, metric_methods)
         for config, metric_methods in zip(configs, method_catalog, strict=True)
         if config.metric.name in selected
-        for method in metric_methods
     )
-    configs = tuple(config for config in configs if config.metric.name in selected)
-    unsupported = (
-        request.view != "run"
-        or bool(request.by)
-        or request.cluster is not None
-        or getattr(request.design, "mechanism", None) != "randomized"
-        or not isinstance(request.plan.inference, FixedInference)
-        or any(config.prior is not None for config in configs)
-        or any(method.variance_reduction == "cuped" for method in methods)
-        or any(request.plan.procedures[name].alternative != "two-sided" for name in names)
+    unsupported = any(
+        percentile_winsor_outside_scope(
+            winsorization="percentile",
+            view="total" if request.view == "run" else request.view,
+            segmented=bool(request.by),
+            identification=getattr(request.design, "mechanism", None),
+            dependence="cluster" if request.cluster is not None else "iid",
+            inference=request.plan.inference,
+            alternative=request.plan.procedures[config.metric.name].alternative,
+            adjusted=any(method.variance_reduction != "none" for method in metric_methods),
+            prior_present=config.prior is not None,
+        )
+        for config, metric_methods in scoped
     )
     if unsupported:
-        _refuse("readout.metric.percentile_winsorization", view=request.view, names=names)
+        refuse_percentile_winsorization(request.view, names)
     for metric in metrics:
         if metric.name in selected:
             validate_winsor_metric(metric)
