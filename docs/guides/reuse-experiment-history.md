@@ -404,8 +404,10 @@ If `register_frame` refuses:
   column that holds several values per cell (a struct, list or array column): give
   one value per cell. Naming any other column: the cell's value does not fit the
   keyword, such as a fractional count; correct it.
-- `model.field.range` naming `registered_at` or `enrollment_start`: the time has
-  digits finer than a microsecond; round it, for example with `column.dt.round("us")`.
+- `model.field.range` naming `planned_control` or `planned_treatment`: the planned
+  count is negative; correct it. Naming `registered_at` or `enrollment_start`: the
+  time has digits finer than a microsecond; round it, for example with
+  `column.dt.round("us")`.
 - `portfolio.archive.duplicate_entry`: the table repeats an experiment ID or the
   archive already holds it, and the import never replaces an experiment. Remove the
   repeated row, or correct the existing experiment with

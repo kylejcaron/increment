@@ -1896,6 +1896,8 @@ def test_register_checks_the_program_before_reading_arms(tmp_path):
     with pytest.raises(InvalidRequestError) as excinfo:
         _register_experiment(archive, _experiment("east"), program="nope")
     assert _code(excinfo) == "portfolio.archive.missing_entry"
+    # register names no row, so its refusal context is unchanged by register_frame's.
+    assert "model" not in excinfo.value.context
     archive.save()
     assert path.read_bytes() == before
 
@@ -2304,6 +2306,13 @@ NORTH = f"{REGISTER_FRAME}[row 2, 'north']"
             id="time-with-nanoseconds",
         ),
         pytest.param(
+            lambda rows: pl.from_pandas(pd.DataFrame(rows)),
+            {"registered_at": pd.Timestamp("2026-01-05T00:00:00.000000001Z")},
+            "model.field.range",
+            {"model": NORTH, "field": "registered_at"},
+            id="polars-time-with-nanoseconds",
+        ),
+        pytest.param(
             pl.DataFrame,
             {"experiment_id": "south"},
             "portfolio.archive.duplicate_entry",
@@ -2334,19 +2343,37 @@ def test_register_frame_duplicate_advice_is_something_register_frame_can_do(tmp_
     assert not str(excinfo.value.context["action"]).startswith("pass replace=True")
 
 
-def test_register_frame_refuses_the_first_failing_row_in_row_order(tmp_path):
+@pytest.mark.parametrize(
+    ("rows", "model"),
+    [
+        pytest.param(
+            [
+                _registry_row("east"),
+                _registry_row("west", setting=None),
+                _registry_row("north", program="nope"),
+            ],
+            f"{REGISTER_FRAME}[row 1, 'west']",
+            id="blank-cell-before-unknown-program",
+        ),
+        pytest.param(
+            [
+                _registry_row("east", setting=None),
+                _registry_row("west"),
+                _registry_row(
+                    "north", registered_at=pd.Timestamp("2026-01-05T00:00:00.000000001Z")
+                ),
+            ],
+            f"{REGISTER_FRAME}[row 0, 'east']",
+            id="blank-cell-before-nanoseconds",
+        ),
+    ],
+)
+def test_register_frame_refuses_the_first_failing_row_in_row_order(tmp_path, rows, model):
     archive, _, _ = _saved_with_south(tmp_path)
-    frame = pd.DataFrame(
-        [
-            _registry_row("east"),
-            _registry_row("west", setting=None),
-            _registry_row("north", program="nope"),
-        ]
-    )
     with pytest.raises(InvalidRequestError) as excinfo:
-        archive.register_frame(frame)
+        archive.register_frame(pd.DataFrame(rows))
     assert _code(excinfo) == "model.field.missing"
-    assert excinfo.value.context["model"] == f"{REGISTER_FRAME}[row 1, 'west']"
+    assert excinfo.value.context["model"] == model
 
 
 def _two_rows(**west):

@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import datetime
+
+import narwhals as nw
 
 from increment._frame_validation import eager_frame, require_eager_frame
 from increment.errors import MODEL_FIELD_REFUSALS, refuse
@@ -17,10 +20,18 @@ _NESTED = "a column holding one value per cell"
 _MICROSECONDS = "a time in whole microseconds"
 
 
+@dataclass(frozen=True, slots=True)
+class FrameRow:
+    """A row's non-null cells, and each of its times finer than a microsecond as ISO text."""
+
+    cells: dict[str, object]
+    finer_times: tuple[tuple[str, str], ...]
+
+
 def frame_rows(
     frame: object, *, method: str, columns: Sequence[str], required: Sequence[str]
-) -> tuple[dict[str, object], ...]:
-    """Check a table's kind and columns, then return each row's non-null cells by column."""
+) -> tuple[FrameRow, ...]:
+    """Check a table's kind and columns, then read each row."""
     require_eager_frame(frame, constructor=method)
     table = eager_frame(frame)
     names = table.columns
@@ -40,13 +51,21 @@ def frame_rows(
                 constraint=_NESTED,
             )
     return tuple(
-        {
-            name: _value(cell, method, position, row.get("experiment_id"), name)
-            for name, cell in row.items()
-            if not _is_null(cell)
-        }
-        for position, row in enumerate(table.rows(named=True))
+        _row(row, nanoseconds)
+        for row, nanoseconds in zip(table.rows(named=True), _nanoseconds(table), strict=True)
     )
+
+
+def require_whole_microseconds(row: FrameRow, model: str) -> None:
+    """Refuse the row's first time finer than a microsecond, which no datetime can hold."""
+    for name, text in row.finer_times:
+        refuse(
+            MODEL_FIELD_REFUSALS["model.field.range"],
+            model=model,
+            field=name,
+            value=text,
+            constraint=_MICROSECONDS,
+        )
 
 
 def row_model(method: str, position: int, experiment_id: object) -> str:
@@ -54,6 +73,38 @@ def row_model(method: str, position: int, experiment_id: object) -> str:
     if isinstance(experiment_id, str) and experiment_id:
         return f"{method}[row {position}, {experiment_id!r}]"
     return f"{method}[row {position}]"
+
+
+def _nanoseconds(table: nw.DataFrame) -> list[dict[str, int]]:
+    """Each row's nanoseconds past the microsecond, by datetime column.
+
+    Read from the column because Polars yields its cells already cut to microseconds.
+    """
+    times = [name for name, dtype in table.schema.items() if dtype == nw.Datetime]
+    if not times:
+        return [{}] * len(table)
+    remainders = table.select(
+        (nw.col(name).dt.nanosecond() % 1000).fill_null(0).alias(name) for name in times
+    )
+    return [
+        {name: int(value) for name, value in row.items()} for row in remainders.rows(named=True)
+    ]
+
+
+def _row(row: dict[str, object], nanoseconds: dict[str, int]) -> FrameRow:
+    cells: dict[str, object] = {}
+    finer: list[tuple[str, str]] = []
+    for name, cell in row.items():
+        if _is_null(cell):
+            continue
+        # A pandas timestamp in an object column carries its own nanoseconds.
+        extra = nanoseconds.get(name, getattr(cell, "nanosecond", 0))
+        if isinstance(cell, datetime) and extra:
+            text = datetime.isoformat(cell, timespec="microseconds")
+            # The microsecond digits end at index 26, ahead of any zone offset.
+            finer.append((name, f"{text[:26]}{extra:03d}{text[26:]}"))
+        cells[name] = _value(cell)
+    return FrameRow(cells, tuple(finer))
 
 
 def _is_null(cell: object) -> bool:
@@ -64,23 +115,14 @@ def _is_null(cell: object) -> bool:
     )
 
 
-def _value(cell: object, method: str, position: int, experiment_id: object, name: str) -> object:
+def _value(cell: object) -> object:
     """Read a pandas timestamp as its datetime and an integral float as its integer.
 
-    pandas stores an integer column holding a missing value as floats. A timestamp finer
-    than a microsecond has no datetime, so it refuses rather than lose its last digits.
+    pandas stores an integer column holding a missing value as floats.
     """
     convert = getattr(cell, "to_pydatetime", None)
     if isinstance(cell, datetime) and callable(convert):
-        if getattr(cell, "nanosecond", 0):
-            refuse(
-                MODEL_FIELD_REFUSALS["model.field.range"],
-                model=row_model(method, position, experiment_id),
-                field=name,
-                value=cell,
-                constraint=_MICROSECONDS,
-            )
-        return convert()
+        return convert(warn=False)
     if isinstance(cell, float) and math.isfinite(cell) and cell.is_integer():
         return int(cell)
     return cell

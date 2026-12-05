@@ -46,7 +46,7 @@ from increment.errors import (
 )
 from increment.kernel.experiment import Experiment
 from increment.kernel.ports import RunRecord
-from increment.portfolio._archive_frames import frame_rows, row_model
+from increment.portfolio._archive_frames import frame_rows, require_whole_microseconds, row_model
 from increment.portfolio.corpus import EvidenceCorpus, TrialEvidence, TrialRegistration
 from increment.portfolio.joint import _REPLAY, JointCapture
 from increment.store import ResultsStore, RunHandle, SavedRun
@@ -515,7 +515,7 @@ class ExperimentArchive:
         before = dict(self._entries)
         try:
             for position, row in enumerate(rows):
-                fields = dict(row)
+                fields = dict(row.cells)
                 model = row_model(method, position, fields.get("experiment_id"))
                 if "experiment_id" not in fields:
                     refuse(
@@ -528,10 +528,11 @@ class ExperimentArchive:
                 for name in _REGISTER_REQUIRED:
                     if name != "experiment_id" and name not in fields:
                         refuse(MODEL_FIELD_REFUSALS["model.field.missing"], model=model, field=name)
+                require_whole_microseconds(row, model)
                 self._register(
                     cast(str, experiment_id),
                     method=model,
-                    duplicate_action=_FRAME_DUPLICATE,
+                    table_row=True,
                     **cast(dict[str, Any], fields),
                 )
         except BaseException:
@@ -539,15 +540,17 @@ class ExperimentArchive:
             self._entries = before
             raise
 
-    def _require_program(self, model: str, program: object) -> None:
+    def _require_program(self, model: str, program: object, *, table_row: bool) -> None:
         _require_name(model, "program", program)
         if program not in self._programs:
+            # A table import names the row that uses the program.
+            row = {"model": model} if table_row else {}
             refuse(
                 _MISSING,
                 kind="program",
                 name=program,
                 action="add it with add_program first",
-                model=model,
+                **row,
             )
 
     def _register(  # noqa: PLR0913
@@ -566,10 +569,10 @@ class ExperimentArchive:
         control: str | None = None,
         treatment: str | None = None,
         replace: bool = False,
-        duplicate_action: str = _REGISTER_DUPLICATE,
+        table_row: bool = False,
     ) -> None:
         """Record one experiment; a field refusal names ``method`` as its model."""
-        self._require_program(method, program)
+        self._require_program(method, program, table_row=table_row)
         if not isinstance(experiment, str | Experiment):
             refuse(
                 MODEL_FIELD_REFUSALS["model.field.type"],
@@ -626,7 +629,7 @@ class ExperimentArchive:
                     _DUPLICATE,
                     kind="experiment",
                     name=experiment_id,
-                    action=duplicate_action,
+                    action=_FRAME_DUPLICATE if table_row else _REGISTER_DUPLICATE,
                 )
             self._check_entry_order(experiment_id, entry, registration_moved=True)
             if current.run is not None:
