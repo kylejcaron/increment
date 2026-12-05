@@ -2508,7 +2508,8 @@ def _experiment_reason_sentence(reason: EvidenceReason, status: str) -> str:
         day = datetime.fromisoformat(removed_at).date().isoformat()
         if note is None:
             return f"Run removed on {day}."
-        stop = "" if note.rstrip().endswith((".", "?", "!")) else "."
+        note = note.rstrip()
+        stop = "" if note.endswith((".", "?", "!")) else "."
         return f"Run removed on {day}: {note}{stop}"
     if reason.code in _REASON_TEXT:
         return _REASON_TEXT[reason.code]
