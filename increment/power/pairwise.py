@@ -174,12 +174,13 @@ def _validate_pairwise_baselines(baseline_a: Baseline, baseline_b: Baseline) -> 
         _raise("power.segment_pairwise_solvers", unsupported=unsupported)
 
 
-def _percentile_segment_route(procedure: ArmPlanningProcedure, baseline: Baseline) -> str:
-    """Name the next step for a segment comparison on a percentile-winsorized metric.
+def _percentile_segment_route(procedure: ArmPlanningProcedure, baseline: Baseline) -> str | None:
+    """Name the next step for a segment comparison on a percentile-winsorized metric, if any.
 
     Segment comparisons are breakouts, which percentile winsorization never supports.
     The route is the plan itself or its two-sided copy, when whole-population planning
-    support accepts one; otherwise a fixed winsorization threshold is the only route.
+    support accepts one, else a fixed winsorization threshold when planning support
+    accepts that copy; otherwise the refusal keeps its default guidance.
     """
     whole_population = (
         "plan the whole-population lift with required_sample_size, "
@@ -192,10 +193,23 @@ def _percentile_segment_route(procedure: ArmPlanningProcedure, baseline: Baselin
     )
     if _whole_population_plannable(two_sided, baseline):
         return f"switch to alternative='two-sided', then {whole_population}"
-    return (
-        "segment comparisons do not support percentile-winsorized metrics; "
-        "winsorize at a fixed value instead"
-    )
+    if _fixed_threshold_plannable(procedure, baseline):
+        return "winsorize at a fixed value instead"
+    return None
+
+
+def _fixed_threshold_plannable(procedure: ArmPlanningProcedure, baseline: Baseline) -> bool:
+    # The segment solvers admit fixed-horizon plans only, then prepare each baseline;
+    # the fixed-threshold copy earns the route only if it passes both.
+    if not isinstance(procedure.inference, FixedInference):
+        return False
+    metric = procedure.metric.model_copy(update={"winsorization": "fixed"})
+    fixed = procedure.model_copy(update={"metric": metric})
+    try:
+        _prepare_pairwise_baseline(fixed, baseline, "segment_pairwise")
+    except CodedError:
+        return False
+    return True
 
 
 def _whole_population_plannable(procedure: ArmPlanningProcedure, baseline: Baseline) -> bool:

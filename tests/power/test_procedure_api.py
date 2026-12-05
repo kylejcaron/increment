@@ -857,7 +857,7 @@ def test_percentile_segment_refusal_offers_no_route_for_a_sequential_plan() -> N
     assert raised.value.code == PERCENTILE_REFUSAL
     # The whole-population solvers refuse this sequential plan with the same code, and so
     # does its two-sided copy, so the refusal must not route to them.
-    assert "required_sample_size" not in str(raised.value.context["route"])
+    assert "required_sample_size" not in str(raised.value.context.get("route", ""))
 
 
 def test_percentile_segment_refusal_offers_no_route_to_a_refusing_whole_population_plan() -> None:
@@ -871,7 +871,7 @@ def test_percentile_segment_refusal_offers_no_route_to_a_refusing_whole_populati
     with pytest.raises(CapabilityError) as raised:
         segment_pairwise_achieved_power(40, 0.1, 0.0, 0.5, 0.5, clustered, procedure)
     assert raised.value.code == PERCENTILE_REFUSAL
-    assert "required_sample_size" not in str(raised.value.context["route"])
+    assert "required_sample_size" not in str(raised.value.context.get("route", ""))
 
 
 def test_percentile_segment_refusal_judges_the_plan_after_baseline_derivation() -> None:
@@ -885,7 +885,7 @@ def test_percentile_segment_refusal_judges_the_plan_after_baseline_derivation() 
     with pytest.raises(CapabilityError) as raised:
         segment_pairwise_achieved_power(40, 0.1, 0.0, 0.5, 0.5, baseline, procedure)
     assert raised.value.code == PERCENTILE_REFUSAL
-    assert "required_sample_size" not in str(raised.value.context["route"])
+    assert "required_sample_size" not in str(raised.value.context.get("route", ""))
 
 
 def test_percentile_segment_refusal_keeps_its_code_for_a_triggered_sequential_plan() -> None:
@@ -902,3 +902,30 @@ def test_percentile_segment_refusal_keeps_its_code_for_a_triggered_sequential_pl
     with pytest.raises(CapabilityError) as raised:
         segment_pairwise_achieved_power(40, 0.1, 0.0, 0.5, 0.5, POWER_BASELINE, procedure)
     assert raised.value.code == PERCENTILE_REFUSAL
+    # A fixed threshold does not rescue a triggered sequential plan, so none is offered.
+    assert "fixed value" not in str(raised.value.context.get("route", ""))
+
+
+@pytest.mark.parametrize(
+    "baseline",
+    [
+        POWER_BASELINE,
+        Baseline(mean=12.5, var=26.3990563, cluster_icc=0.1, avg_cluster_size=3.0),
+        Baseline(mean=1.0, var=1.0, cuped_rho=0.4),
+    ],
+)
+def test_percentile_segment_fixed_threshold_route_is_one_the_segment_solver_plans(
+    baseline: Baseline,
+) -> None:
+    procedure = _randomized_percentile_procedure("two-sided")
+    sequential = procedure.model_copy(update={"inference": GaussianScoreMixture()})
+    for plan in (procedure, sequential):
+        with pytest.raises(CapabilityError) as raised:
+            segment_pairwise_achieved_power(40, 0.1, 0.0, 0.5, 0.5, baseline, plan)
+        if "fixed value" not in str(raised.value.context.get("route", "")):
+            continue
+        fixed = plan.model_copy(
+            update={"metric": plan.metric.model_copy(update={"winsorization": "fixed"})}
+        )
+        result = segment_pairwise_achieved_power(40, 0.1, 0.0, 0.5, 0.5, baseline, fixed)
+        assert 0.0 < result.power < 1.0
