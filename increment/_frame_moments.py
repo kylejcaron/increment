@@ -1616,7 +1616,7 @@ def _asof_metric_identity(
     """Extract metric-specific identity filter per completion policy and maturity."""
     metric_identity = settings.identity
     maturity = _final_maturity_day(metric)
-    if settings.completed_windows_only and spec.denominator is not None and maturity is not None:
+    if settings.completed_windows_only and maturity is not None:
         panel_order = _day_axis_label_order(labels)
         panel_ds_max = max(labels, key=panel_order.__getitem__)
         observable_end = _effective_observable_end(

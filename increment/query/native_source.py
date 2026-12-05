@@ -4366,7 +4366,6 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
                     rows = rows.filter(
                         rows.ds >= rows.first_exposure_date + ibis.interval(days=days)
                     )
-                if days is not None and isinstance(item, RatioMetric):
                     rows = _censor_to_observable_window(
                         rows, item, self._experiment, data_as_of, warn_on_censoring=False
                     )

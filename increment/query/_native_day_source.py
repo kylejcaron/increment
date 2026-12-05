@@ -342,11 +342,7 @@ class _DaySource:
                 exposures, metric, horizon, include_covariate, include_uptake_horizon
             )
             self._asof_panel_cache[key] = cached
-        if (
-            completed_windows_only
-            and (isinstance(metric, RatioMetric) or isinstance(self._context.design, Encouragement))
-            and _final_maturity_day(metric) is not None
-        ):
+        if completed_windows_only and _final_maturity_day(metric) is not None:
             panel, den_panel, uptake_panel, uptake_window_days, outcome_edge, uptake_edge = cached
             data_as_of = self._build_panel(exposures, metric, horizon)[-1]
             panel = _censor_to_observable_window(
