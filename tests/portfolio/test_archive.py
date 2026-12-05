@@ -1,6 +1,7 @@
 """The experiment archive file: programs, registrations, runs, saving and synthesis."""
 
 import copy
+import inspect
 import json
 import os
 import pickle
@@ -12,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+import pandas as pd
 import polars as pl
 import pyarrow.parquet as pq
 import pytest
@@ -272,7 +274,12 @@ def test_unusable_program_name_or_experiment_id_refuses_before_recording(tmp_pat
     )
     with pytest.raises(InvalidRequestError) as excinfo:
         _register(archive, name, setting="east", independence_group="east")
-    assert (_code(excinfo), excinfo.value.context["model"]) == (code, "ExperimentArchive.register")
+    context = excinfo.value.context
+    assert (_code(excinfo), context["model"], context["field"]) == (
+        code,
+        "ExperimentArchive.register",
+        "experiment",
+    )
 
     archive.save()
     assert path.read_text() == _canonical(
@@ -1949,6 +1956,9 @@ def _allocated(*arms):
             _allocated("current", "new", "other"), {}, None, id="program-treatment-of-several"
         ),
         pytest.param(
+            _allocated("current", "a", "b"), {"treatment": "b"}, None, id="chosen-of-several"
+        ),
+        pytest.param(
             _allocated("current", "a", "b"), {}, "model.field.missing", id="several-unchosen"
         ),
         pytest.param(
@@ -1986,7 +1996,7 @@ def test_register_resolves_or_refuses_the_treatment_arm(tmp_path, design, argume
     experiment = replace(_experiment("east"), design=design)
     if code is None:
         _register_experiment(archive, experiment, **arguments)
-        assert _set_members(archive)["east"].treatment == "new"
+        assert _set_members(archive)["east"].treatment == arguments.get("treatment", "new")
         return
     with pytest.raises(InvalidRequestError) as excinfo:
         _register_experiment(archive, experiment, **arguments)
@@ -2170,3 +2180,214 @@ def test_register_replace_with_an_experiment_rederives_arms(tmp_path):
     assert _code(excinfo) == "portfolio.archive.placeholder_experiment_id"
     archive.save()
     assert path.read_bytes() == before
+
+
+REGISTER_FRAME = "ExperimentArchive.register_frame"
+
+
+def _registry_row(eid, **changes):
+    row = {
+        "experiment_id": eid,
+        "program": "checkout-v1",
+        "setting": eid,
+        "independence_group": eid,
+        "protocol_id": f"registry/{eid}/v1",
+        "registered_at": REGISTERED,
+    }
+    return row | changes
+
+
+def _register_row(archive, row):
+    """Register one table row by hand, a null cell left out as its keyword."""
+    fields = {name: value for name, value in row.items() if value is not None}
+    archive.register(fields.pop("experiment_id"), **fields)
+
+
+def _saved_with_south(tmp_path):
+    path = tmp_path / "archive.json"
+    archive = ExperimentArchive.create(path)
+    _add_program(archive)
+    _register(archive, "south")
+    archive.save()
+    return archive, path, path.read_bytes()
+
+
+@pytest.mark.parametrize("backend", ["pandas", "polars"])
+def test_register_frame_registers_like_register_per_row(tmp_path, backend):
+    filled = {
+        "planned_control": 200,
+        "planned_treatment": 200,
+        "enrollment_start": REGISTERED + DAY,
+        "control": "current",
+        "treatment": "new",
+    }
+    rows = [_registry_row("east", **filled), _registry_row("west", **dict.fromkeys(filled))]
+    if backend == "pandas":
+        frame = pd.DataFrame(rows)
+        # Counts with a missing value are floats holding NaN; the missing time is NaT.
+        assert frame["planned_control"].dtype == np.float64
+        assert frame["enrollment_start"].iloc[1] is pd.NaT
+    else:
+        frame = pl.DataFrame(rows)
+    by_frame = ExperimentArchive.create(tmp_path / "by-frame.json")
+    by_hand = ExperimentArchive.create(tmp_path / "by-hand.json")
+    for archive in (by_frame, by_hand):
+        _add_program(archive)
+    by_frame.register_frame(frame)
+    for row in rows:
+        _register_row(by_hand, row)
+    by_frame.save()
+    by_hand.save()
+    assert (tmp_path / "by-frame.json").read_bytes() == (tmp_path / "by-hand.json").read_bytes()
+
+
+NORTH = f"{REGISTER_FRAME}[row 2, 'north']"
+
+
+@pytest.mark.parametrize(
+    ("backend", "north", "code", "context"),
+    [
+        pytest.param(
+            pd.DataFrame,
+            {"registered_at": datetime(2026, 1, 5)},
+            "model.field.type",
+            {"model": NORTH, "field": "registered_at"},
+            id="time-without-zone",
+        ),
+        pytest.param(
+            pd.DataFrame,
+            {"setting": None},
+            "model.field.missing",
+            {"model": NORTH, "field": "setting"},
+            id="blank-required-cell",
+        ),
+        pytest.param(
+            pl.DataFrame,
+            {"planned_control": 200.5},
+            "model.field.type",
+            {"model": NORTH, "field": "planned_control"},
+            id="fractional-count",
+        ),
+        pytest.param(
+            pl.DataFrame,
+            {"experiment_id": "east"},
+            "portfolio.archive.duplicate_entry",
+            {"name": "east"},
+            id="repeated-id",
+        ),
+        pytest.param(
+            pl.DataFrame,
+            {"control": "new"},
+            "synthesis.target_mismatch",
+            {"experiment_id": "north"},
+            id="control-equals-treatment",
+        ),
+    ],
+)
+def test_register_frame_changes_nothing_when_a_row_refuses(tmp_path, backend, north, code, context):
+    archive, path, before = _saved_with_south(tmp_path)
+    frame = backend([_registry_row("east"), _registry_row("west"), _registry_row("north", **north)])
+    with pytest.raises(InvalidRequestError) as excinfo:
+        archive.register_frame(frame)
+    assert _code(excinfo) == code
+    assert {key: excinfo.value.context[key] for key in context} == context
+    archive.save()
+    assert path.read_bytes() == before
+
+
+def _two_rows(**west):
+    return pl.DataFrame([_registry_row("east"), _registry_row("west", **west)])
+
+
+def _ibis_table():
+    import ibis
+
+    return ibis.memtable(_two_rows().to_arrow())
+
+
+@pytest.mark.parametrize(
+    ("build", "code", "context"),
+    [
+        pytest.param(
+            lambda: _two_rows().rename({"registered_at": "registerd_at"}),
+            "model.field.unknown",
+            {"model": REGISTER_FRAME, "field": "registerd_at"},
+            id="unknown-column",
+        ),
+        pytest.param(
+            lambda: _two_rows().drop("setting"),
+            "model.field.missing",
+            {"model": REGISTER_FRAME, "field": "setting"},
+            id="missing-column",
+        ),
+        pytest.param(
+            lambda: _two_rows(program="nope"),
+            "portfolio.archive.missing_entry",
+            {"kind": "program", "name": "nope"},
+            id="unknown-program",
+        ),
+        pytest.param(
+            lambda: _two_rows().to_dicts(),
+            "source.frame.input_type",
+            {"constructor": REGISTER_FRAME},
+            id="list",
+        ),
+        pytest.param(
+            lambda: _two_rows().lazy(),
+            "source.frame.input_type",
+            {"constructor": REGISTER_FRAME},
+            id="lazy",
+        ),
+        pytest.param(
+            _ibis_table,
+            "source.frame.input_type",
+            {"constructor": REGISTER_FRAME, "route": "table.to_pyarrow()"},
+            id="ibis-table",
+            marks=pytest.mark.integration,
+        ),
+        pytest.param(
+            lambda: _two_rows().with_columns(control=pl.struct(arm=pl.lit("current"))),
+            "model.field.type",
+            {"model": REGISTER_FRAME, "field": "control"},
+            id="nested-column",
+        ),
+    ],
+)
+def test_register_frame_refuses_an_unusable_frame_before_any_row(tmp_path, build, code, context):
+    archive, path, before = _saved_with_south(tmp_path)
+    with pytest.raises(InvalidRequestError) as excinfo:
+        archive.register_frame(build())
+    assert _code(excinfo) == code
+    assert {key: excinfo.value.context[key] for key in context} == context
+    archive.save()
+    assert path.read_bytes() == before
+
+
+def test_register_frame_accepts_every_register_keyword(tmp_path):
+    values = {
+        "program": "checkout-v1",
+        "setting": "east",
+        "independence_group": "east",
+        "protocol_id": "registry/east/v1",
+        "registered_at": REGISTERED,
+        "planned_control": 200,
+        "planned_treatment": 210,
+        "enrollment_start": REGISTERED + DAY,
+        "control": "legacy",
+        "treatment": "fast",
+    }
+    keywords = [
+        parameter.name
+        for parameter in inspect.signature(ExperimentArchive.register).parameters.values()
+        if parameter.kind is parameter.KEYWORD_ONLY and parameter.name != "replace"
+    ]
+    row = {"experiment_id": "east"} | {name: values[name] for name in keywords}
+    by_frame = ExperimentArchive.create(tmp_path / "by-frame.json")
+    by_hand = ExperimentArchive.create(tmp_path / "by-hand.json")
+    for archive in (by_frame, by_hand):
+        _add_program(archive)
+    by_frame.register_frame(pl.DataFrame([row]))
+    _register_row(by_hand, row)
+    by_frame.save()
+    by_hand.save()
+    assert (tmp_path / "by-frame.json").read_bytes() == (tmp_path / "by-hand.json").read_bytes()

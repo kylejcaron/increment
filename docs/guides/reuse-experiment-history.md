@@ -280,12 +280,35 @@ did, bring each run into an archive once. First create the `history/` directory
 and the archive in it with `ExperimentArchive.create("history/archive.json")`,
 declare the program with `add_program` as in the first example, and save it; the
 code below opens that file.
-Register each experiment with the `registered_at` recorded where
-it was registered: your protocol registry, or `PortfolioExperiment.registered_at`
-if you follow the [decisions guide](portfolio-decisions.md). Never use the
-migration time. Open each catalogued run and check its manifest hash against the
-one your catalog kept; this is the one moment that manifest is still needed, and
-a mismatch means the store no longer holds the catalogued run. Replay its saved
+
+Register every experiment at once with `register_frame`, from a table your protocol
+registry exports with one row per experiment: an `experiment_id` column and one
+column per `register` keyword, named as the keyword (`program`, `setting`,
+`independence_group`, `protocol_id`, `registered_at`, and any of
+`planned_control`, `planned_treatment`, `enrollment_start`, `control` and
+`treatment`). Each `registered_at` is the time recorded where the experiment was
+registered: your protocol registry, or `PortfolioExperiment.registered_at` if you
+follow the [decisions guide](portfolio-decisions.md). Never use the migration time.
+A CSV file holds times as text, which `register_frame` does not parse, so convert
+the column to timezone-aware times first, as the code below does with
+`pd.to_datetime(..., utc=True)`. A blank cell is an omitted keyword, so a row
+without planned counts registers without them; a pandas integer column with a
+missing value, which pandas holds as decimals, imports as whole numbers.
+
+`register_frame` checks every row before it keeps any, so when a row refuses,
+nothing is registered. The refusal names only the first row that refuses: its
+`model` names the row, counted from 0, and its experiment ID, as in
+`ExperimentArchive.register_frame[row 2, 'north']`, and its `field` names the
+column. Correct that row and import the table again. `register_frame` has no
+`replace` column, so an import that was accepted but is wrong throughout, such as
+times shifted by a time zone or a column read into the wrong keyword, is corrected
+by importing the corrected table into a new archive file started with
+`ExperimentArchive.create`.
+
+Then add the runs, one call per run, because each run is checked and replayed on
+its own. Open each catalogued run and check its manifest hash against the one
+your catalog kept; this is the one moment that manifest is still needed, and a
+mismatch means the store no longer holds the catalogued run. Replay its saved
 paired payload with `JointCapture.replay`, then add the run.
 
 Give each run the dates your catalog recorded. Per experiment, oldest run first,
@@ -325,11 +348,10 @@ catalog = {
     for eid, row in kept["experiments"].items()
 }
 Path("catalog.json").write_text(json.dumps(catalog))
-registry = {
-    eid: {"protocol_id": f"registry/{eid}/v1", "registered_at": "2026-01-05T00:00:00+00:00"}
-    for eid in markets
-}
-Path("registry.json").write_text(json.dumps(registry))
+registry_csv = "experiment_id,program,setting,independence_group,protocol_id,registered_at,planned_control,planned_treatment\n"
+for eid in markets:
+    registry_csv += f"{eid},checkout-v1,{eid},{eid},registry/{eid}/v1,2026-01-05T00:00:00Z,200,200\n"
+Path("registry.csv").write_text(registry_csv)
 Path("old").mkdir()
 for eid in markets:
     Path(f"old/{eid}.json").write_text(json.dumps(captures[eid].to_payload()))
@@ -341,25 +363,19 @@ Path("history/archive.json").write_text(json.dumps(kept | {"experiments": {}}))
 import json
 from pathlib import Path
 
+import pandas as pd
+
 from increment.portfolio import JointCapture
 
-registry = json.loads(Path("registry.json").read_text())
+registry = pd.read_csv("registry.csv")
+registry["registered_at"] = pd.to_datetime(registry["registered_at"], utc=True)
 # ID: runs oldest first, each [spec hash, run ID, manifest, pinned, removed, note]
 catalog = json.loads(Path("catalog.json").read_text())
 payloads = [json.loads(path.read_text()) for path in Path("old").glob("*.json")]
 by_manifest = {payload["run_manifest_hash"]: payload for payload in payloads}
 migrated = ExperimentArchive.open("history/archive.json")
+migrated.register_frame(registry)
 for eid, runs in catalog.items():
-    migrated.register(
-        eid,
-        program="checkout-v1",
-        setting=eid,
-        independence_group=eid,
-        protocol_id=registry[eid]["protocol_id"],
-        registered_at=datetime.fromisoformat(registry[eid]["registered_at"]),
-        planned_control=200,
-        planned_treatment=200,
-    )
     for spec, run_id, manifest, pinned, removed, note in runs:
         opened = store.open_run(eid, spec, run_id)
         if opened.run.manifest_hash != manifest:
@@ -373,6 +389,25 @@ migrated.save()
 moved = migrated.corpus(store, "checkout-v1", selection="outcome_independent")
 assert moved.to_json() == corpus.to_json()
 ```
+
+If `register_frame` refuses:
+
+- `model.field.unknown`: a column is neither `experiment_id` nor a `register`
+  keyword. Rename a misspelled column, or drop a column the archive does not keep.
+- `model.field.missing`: when `model` is `ExperimentArchive.register_frame`, a
+  required column is absent; add it. When `model` names a row, that row's cell in
+  the `field` column is blank; fill it.
+- `model.field.type` naming `registered_at` or `enrollment_start`: the time has no
+  time zone. Convert the column with `pd.to_datetime(column, utc=True)` when the
+  export's times are UTC, and otherwise with
+  `pd.to_datetime(column).dt.tz_localize(zone)`, naming the export's zone. Naming a
+  column that holds several values per cell (a struct, list or array column): give
+  one value per cell, or hold a mapping in an object column. Naming any other column:
+  the cell's value does not fit the keyword, such as a fractional count; correct it.
+- Any other code is the refusal `register` gives for that row's values, naming the
+  row's experiment ID; see [results in a store](replication-synthesis.md#results-in-a-store).
+  An experiment ID the table repeats, or one the archive already holds, refuses
+  `portfolio.archive.duplicate_entry`, since the import never replaces an experiment.
 
 [`summarize_program`](learn-across-experiments.md) takes its dated availability
 and pin records from you, not from the archive, so keep them.

@@ -105,6 +105,7 @@ observational = [
 program = [
   "increment.program*",
   "increment.portfolio*",
+  "increment.portfolio._archive_frames",
   "increment.portfolio._frontier_calibration",
   "increment.portfolio._joint_capture",
   "increment.portfolio.archive",

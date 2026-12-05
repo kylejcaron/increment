@@ -301,7 +301,10 @@ synthesis refuses its run; see
 Registering every planned experiment by ID up front is what lets the archive
 notice one that never reports. Arms read from an experiment stay with it, while
 arms an ID registration inherits from the program follow a correction to the
-program.
+program. To register many experiments by ID at once, such as a registry's
+catalog of past experiments, pass a table with one row per experiment to
+`register_frame`; see
+[bring existing saved runs into an archive](reuse-experiment-history.md#bring-existing-saved-runs-into-an-archive).
 
 `replication_set` builds one member per registered experiment, and is the same
 before and after runs are added. `records` reads each recorded run from the

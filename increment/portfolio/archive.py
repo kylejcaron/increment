@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
 import os
 import secrets
@@ -10,7 +11,7 @@ import stat
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Annotated, Literal, NoReturn, Self, cast
+from typing import TYPE_CHECKING, Annotated, Any, Literal, NoReturn, Self, cast
 
 from pydantic import (
     AfterValidator,
@@ -45,10 +46,14 @@ from increment.errors import (
 )
 from increment.kernel.experiment import Experiment
 from increment.kernel.ports import RunRecord
+from increment.portfolio._archive_frames import frame_rows, row_model
 from increment.portfolio.corpus import EvidenceCorpus, TrialEvidence, TrialRegistration
 from increment.portfolio.joint import _REPLAY, JointCapture
 from increment.store import ResultsStore, RunHandle, SavedRun
 from increment.synthesis import Member, Replication, ReplicationSet, capture
+
+if TYPE_CHECKING:
+    from narwhals.typing import IntoDataFrame
 
 _VERSION = 1
 
@@ -476,8 +481,63 @@ class ExperimentArchive:
         removed runs and exclusion; ``registered_at`` then cannot fall after a removed
         run's pin or the exclusion.
         """
-        method = "ExperimentArchive.register"
-        _require_name(method, "program", program)
+        self._register(
+            experiment,
+            method="ExperimentArchive.register",
+            program=program,
+            setting=setting,
+            independence_group=independence_group,
+            protocol_id=protocol_id,
+            registered_at=registered_at,
+            planned_control=planned_control,
+            planned_treatment=planned_treatment,
+            enrollment_start=enrollment_start,
+            control=control,
+            treatment=treatment,
+            replace=replace,
+        )
+
+    def register_frame(self, frame: IntoDataFrame) -> None:
+        """Register every experiment in a table, one row per experiment, or none when a row refuses.
+
+        Columns are ``experiment_id`` and ``register``'s keywords but ``replace``; a null
+        cell is an omitted keyword. A row registers as ``register`` would register it by ID,
+        and the first refusing row is named in the refusal.
+        """
+        method = "ExperimentArchive.register_frame"
+        rows = frame_rows(
+            frame, method=method, columns=_REGISTER_COLUMNS, required=_REGISTER_REQUIRED
+        )
+        for position, row in enumerate(rows):
+            if "program" in row:
+                model = row_model(method, position, row.get("experiment_id"))
+                self._require_program(model, row["program"])
+        before = dict(self._entries)
+        try:
+            for position, row in enumerate(rows):
+                fields = dict(row)
+                model = row_model(method, position, fields.get("experiment_id"))
+                if "experiment_id" not in fields:
+                    refuse(
+                        MODEL_FIELD_REFUSALS["model.field.missing"],
+                        model=model,
+                        field="experiment_id",
+                    )
+                experiment_id = fields.pop("experiment_id")
+                _require_name(model, "experiment_id", experiment_id)
+                for name in _REGISTER_REQUIRED:
+                    if name != "experiment_id" and name not in fields:
+                        refuse(MODEL_FIELD_REFUSALS["model.field.missing"], model=model, field=name)
+                self._register(
+                    cast(str, experiment_id), method=model, **cast(dict[str, Any], fields)
+                )
+        except BaseException:
+            # ``_register`` changes only the experiments, so this restores the archive.
+            self._entries = before
+            raise
+
+    def _require_program(self, model: str, program: object) -> None:
+        _require_name(model, "program", program)
         if program not in self._programs:
             refuse(
                 _MISSING,
@@ -485,6 +545,26 @@ class ExperimentArchive:
                 name=program,
                 action="add it with add_program first",
             )
+
+    def _register(  # noqa: PLR0913
+        self,
+        experiment: str | Experiment,
+        *,
+        method: str,
+        program: str,
+        setting: str,
+        independence_group: str,
+        protocol_id: str,
+        registered_at: datetime,
+        planned_control: int | None = None,
+        planned_treatment: int | None = None,
+        enrollment_start: datetime | None = None,
+        control: str | None = None,
+        treatment: str | None = None,
+        replace: bool = False,
+    ) -> None:
+        """Record one experiment; a field refusal names ``method`` as its model."""
+        self._require_program(method, program)
         if not isinstance(experiment, str | Experiment):
             refuse(
                 MODEL_FIELD_REFUSALS["model.field.type"],
@@ -1160,6 +1240,19 @@ class ExperimentArchive:
         ).encode("utf-8")
         _write_atomic(self._path, payload, mode=mode)
         self._digest = _digest(payload)
+
+
+# The table register_frame reads: an ID column and register's keywords, read once here.
+_REGISTER_KEYWORDS = tuple(
+    parameter
+    for parameter in inspect.signature(ExperimentArchive.register).parameters.values()
+    if parameter.kind is parameter.KEYWORD_ONLY and parameter.name != "replace"
+)
+_REGISTER_COLUMNS = ("experiment_id", *(parameter.name for parameter in _REGISTER_KEYWORDS))
+_REGISTER_REQUIRED = (
+    "experiment_id",
+    *(parameter.name for parameter in _REGISTER_KEYWORDS if parameter.default is parameter.empty),
+)
 
 
 def _exclusion_text(experiment_id: str, entry: _Entry) -> str:

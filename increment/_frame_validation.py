@@ -404,9 +404,11 @@ def require_eager_frame(frame: object, *, constructor: str) -> None:
     module = frame_type.__module__
     input_type = frame_type.__name__
     if module.startswith("ibis"):
-        # A switchback panel has no definitions route; materialize the table instead.
+        # Only the dataframe builders have a definitions route; materialize the table otherwise.
         route = (
-            "table.to_pyarrow()" if constructor == "from_switchback_panel" else "from_definitions"
+            "from_definitions"
+            if constructor in ("from_unit_summary", "from_unit_panel")
+            else "table.to_pyarrow()"
         )
         refuse(
             _UNSUPPORTED_FRAME_INPUT, constructor=constructor, input_type=input_type, route=route

@@ -161,7 +161,7 @@ def declared_arms(design: Mapping[str, object]) -> DeclaredArms | None:
 
     A payload with ``kind`` is a study envelope and is read at its ``identification``;
     any other payload is checked for a supported mechanism, then read at its top level.
-    Returns ``None`` when the control is missing or the arm fields are unreadable.
+    Returns ``None`` when a non-empty design lacks a readable control or its arm fields are unreadable.
     """
     if not design:
         return DeclaredArms(None, None)
