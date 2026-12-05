@@ -18,7 +18,7 @@ from increment.estimation.readout_types import ReadoutResults
 from increment.kernel.contracts import View
 from increment.result_envelope import ResultCell
 from increment.store import HistorySelector, ParquetResultsStore, Run
-from increment.store.types import history_table
+from increment.store.types import history_table, run_record_key
 from tests.analysis_factory import view_readout
 
 _FRAME = {
@@ -841,6 +841,11 @@ def test_open_run_scan_with_an_unknown_manifest_version_refuses_with_code(tmp_pa
     assert error.value.code == "store.run.manifest_unsupported"
     assert dict(error.value.context) == _UNSUPPORTED_MANIFEST_CONTEXT
 
+    with pytest.raises(CodedError) as listing_error:
+        ParquetResultsStore(tmp_path).saved_runs("exp")
+    assert listing_error.value.code == "store.run.manifest_unsupported"
+    assert dict(listing_error.value.context) == _UNSUPPORTED_MANIFEST_CONTEXT
+
 
 def test_open_run_with_a_future_result_kind_refuses_with_the_results_code(tmp_path):
     path = _saved_run_path(tmp_path)
@@ -1032,11 +1037,21 @@ def test_explicit_open_rejects_a_different_valid_run_at_requested_path(tmp_path)
         resolver.close()
 
 
-def test_latest_and_history_reject_unreadable_committed_parquet_records(tmp_path):
-    import json
+def _rewrite_manifest(path: Path, **changes) -> None:
+    table = pq.read_table(path)
+    metadata = dict(table.schema.metadata or {})
+    manifest = json.loads(metadata.pop(b"increment.run_manifest.v2"))
+    manifest.update(changes)
+    key = (
+        b"increment.run_manifest.v4"
+        if manifest["manifest_version"] == 4
+        else b"increment.run_manifest.v2"
+    )
+    metadata[key] = json.dumps(manifest).encode()
+    pq.write_table(table.replace_schema_metadata(metadata), path)
 
-    import pyarrow.parquet as pq
 
+def test_latest_history_and_listing_reject_unreadable_committed_parquet_records(tmp_path):
     experiment, resolver = _analysis()
     try:
         rows = view_readout(experiment, resolver)
@@ -1056,26 +1071,273 @@ def test_latest_and_history_reject_unreadable_committed_parquet_records(tmp_path
             json.loads(pq.read_schema(path).metadata[b"increment.run_manifest.v2"])["run_id"]: path
             for path in tmp_path.glob("*.parquet")
         }
-        records["newer"].write_bytes(b"unreadable committed record")
-
-        for operation in (
-            lambda: store.open_run("exp", "spec"),
-            lambda: store.history(
-                "exp",
-                HistorySelector(
-                    metric_hash="metric",
-                    estimator_id="t",
-                    method_config_hash="config",
-                    method_instance_id="instance",
-                    scope_hash=scope.hash(),
-                ),
+        original = records["newer"].read_bytes()
+        variants = {
+            "whole file": lambda path: path.write_bytes(b"unreadable committed record"),
+            "naive time": lambda path: _rewrite_manifest(path, committed_at="2026-01-03T00:00:00"),
+            "null digest": lambda path: _rewrite_manifest(
+                path, manifest_version=4, joint_evidence_sha256=None
             ),
-        ):
-            with pytest.raises(CodedError) as error:
-                operation()
-            assert error.value.code == "store.run.corrupt"
+            "malformed digest": lambda path: _rewrite_manifest(
+                path, manifest_version=4, joint_evidence_sha256="sha256:abc"
+            ),
+            "malformed manifest hash": lambda path: _rewrite_manifest(
+                path, manifest_hash="sha256:abc"
+            ),
+        }
+        selector = HistorySelector(
+            metric_hash="metric",
+            estimator_id="t",
+            method_config_hash="config",
+            method_instance_id="instance",
+            scope_hash=scope.hash(),
+        )
+
+        for name, damage in variants.items():
+            records["newer"].write_bytes(original)
+            damage(records["newer"])
+            for operation in (
+                lambda: store.open_run("exp", "spec"),
+                lambda: store.history("exp", selector),
+                lambda: store.saved_runs("exp"),
+            ):
+                with pytest.raises(CodedError) as error:
+                    operation()
+                assert error.value.code == "store.run.corrupt", name
+                assert Path(str(error.value.context["path"])) == records["newer"], name
+            if name == "whole file":
+                with pytest.raises(CodedError) as other:
+                    store.saved_runs("another")
+                assert other.value.code == "store.run.corrupt"
+            else:
+                assert store.saved_runs("another") == (), name
+
+        records["newer"].write_bytes(original)
+        variants["whole file"](records["newer"])
+        with pytest.raises(CodedError) as error:
+            store.saved_runs("exp")
+        set_aside = tmp_path / "set-aside"
+        set_aside.mkdir()
+        Path(str(error.value.context["path"])).rename(set_aside / "damaged.parquet")
+        assert [item.run_id for item in store.saved_runs("exp")] == ["older"]
     finally:
         resolver.close()
+
+
+def _save(store, rows, *, run_id, experiment_id="exp", analysis_spec_hash="spec", committed_day=2):
+    cells, scope = _cells(
+        rows, run_id=run_id, experiment_id=experiment_id, analysis_spec_hash=analysis_spec_hash
+    )
+    run = _run(
+        rows,
+        cells,
+        scope,
+        run_id=run_id,
+        experiment_id=experiment_id,
+        analysis_spec_hash=analysis_spec_hash,
+        committed_day=committed_day,
+    )
+    store.put(run)
+    return run
+
+
+def test_saved_runs_lists_one_experiments_runs_from_their_manifests(tmp_path):
+    experiment, resolver = _analysis()
+    try:
+        rows = view_readout(experiment, resolver)
+        store = ParquetResultsStore(tmp_path)
+        first = _save(store, rows, run_id="run-1", analysis_spec_hash="aaa", committed_day=2)
+        second = _save(store, rows, run_id="run-1", analysis_spec_hash="bbb", committed_day=3)
+        _save(store, rows, run_id="damaged", analysis_spec_hash="aaa", committed_day=4)
+        v3_cells, v3_scope = _cells(rows, run_id="v3", analysis_spec_hash="aaa")
+        v3 = replace(
+            _run(rows, v3_cells, v3_scope, run_id="v3", analysis_spec_hash="aaa", committed_day=5),
+            manifest_version=3,
+        )
+        store.put(v3)
+        _save(store, rows, run_id="run-1", experiment_id="exp-b", analysis_spec_hash="aaa")
+        damaged = tmp_path / f"{run_record_key('exp', 'aaa', 'damaged')}.parquet"
+        table = pq.read_table(damaged)
+        footer = table.schema.metadata
+        index = table.schema.get_field_index("identity")
+        table = table.set_column(
+            index, table.schema.field(index), pa.array(["not json"] * table.num_rows)
+        )
+        pq.write_table(table.replace_schema_metadata(footer), damaged)
+        pq.write_table(pa.table({"x": [1]}), tmp_path / "export.parquet")
+
+        listed = store.saved_runs("exp")
+    finally:
+        resolver.close()
+    assert [(i.analysis_spec_hash, i.run_id) for i in listed] == [
+        ("aaa", "run-1"),
+        ("bbb", "run-1"),
+        ("aaa", "damaged"),
+        ("aaa", "v3"),
+    ]
+    assert all(i.experiment_id == "exp" and i.metrics == ("value",) for i in listed)
+    assert all(i.paired is False for i in listed)
+    assert listed[0].committed_at == first.committed_at
+    assert listed[0].manifest_hash == first.manifest_hash
+    assert listed[1].committed_at == second.committed_at
+    assert listed[1].manifest_hash == second.manifest_hash
+    assert listed[3].committed_at == v3.committed_at
+    assert listed[3].manifest_hash == v3.manifest_hash
+    for item in listed:
+        if item.run_id == "damaged":
+            continue
+        reopened = store.open_run(item.experiment_id, item.analysis_spec_hash, item.run_id).run
+        assert reopened.committed_at == item.committed_at
+        assert reopened.manifest_hash == item.manifest_hash
+    with pytest.raises(CodedError) as error:
+        store.open_run("exp", "aaa", "damaged")
+    assert error.value.code == "store.run.corrupt"
+    assert store.saved_runs("absent") == ()
+    assert ParquetResultsStore(tmp_path / "empty").saved_runs("exp-a") == ()
+
+
+def test_saved_runs_and_latest_break_save_time_ties_by_run_id_then_analysis(tmp_path):
+    experiment, resolver = _analysis()
+    try:
+        rows = view_readout(experiment, resolver)
+        store = ParquetResultsStore(tmp_path)
+        for experiment_id, analysis, run_id in (
+            ("exp-a", "aaa", "run-1"),
+            ("exp-a", "aaa", "run-2"),
+            ("exp-a", "bbb", "run-1"),
+            ("exp-b", "aaa", "run-1"),
+            ("exp-b", "aaa", "run-2"),
+            *(("exp-c", f"hash-{n}", "run-1") for n in range(6)),
+        ):
+            _save(
+                store,
+                rows,
+                run_id=run_id,
+                experiment_id=experiment_id,
+                analysis_spec_hash=analysis,
+                committed_day=2,
+            )
+        # File names sort against the listing order in each case, so a store that
+        # kept directory order would return the wrong run.
+        assert run_record_key("exp-a", "aaa", "run-1") < run_record_key("exp-a", "aaa", "run-2")
+        assert run_record_key("exp-b", "aaa", "run-1") > run_record_key("exp-b", "aaa", "run-2")
+        assert run_record_key("exp-a", "aaa", "run-1") > run_record_key("exp-a", "bbb", "run-1")
+
+        assert [(i.analysis_spec_hash, i.run_id) for i in store.saved_runs("exp-a")] == [
+            ("aaa", "run-1"),
+            ("bbb", "run-1"),
+            ("aaa", "run-2"),
+        ]
+        assert [(i.analysis_spec_hash, i.run_id) for i in store.saved_runs("exp-b")] == [
+            ("aaa", "run-1"),
+            ("aaa", "run-2"),
+        ]
+        assert store.open_run("exp-a", "aaa").run.run_id == "run-2"
+        assert store.open_run("exp-b", "aaa").run.run_id == "run-2"
+        # One run ID under many analyses leaves only the analysis hash to order them.
+        assert [i.analysis_spec_hash for i in store.saved_runs("exp-c")] == [
+            f"hash-{n}" for n in range(6)
+        ]
+    finally:
+        resolver.close()
+
+
+@pytest.mark.integration
+def test_saved_runs_name_metrics_methods_and_paired_outcomes(tmp_path):
+    import numpy as np
+
+    from increment import CupedCovariate, Method, MetricSpec, Randomized
+    from increment.evidence import BreakoutIdentity
+    from increment.portfolio import JointProtocol, capture_joint
+
+    rng = np.random.default_rng(7)
+    frame = pd.DataFrame(
+        {
+            "unit": [f"u{index}" for index in range(80)],
+            "arm": ["control"] * 40 + ["treatment"] * 40,
+            "country": ["us", "ca"] * 40,
+            "revenue": rng.normal(10, 2, 80),
+            "orders": rng.normal(3, 1, 80),
+            "pre_revenue": rng.normal(10, 2, 80),
+        }
+    )
+    unadjusted = Method.unadjusted(name="unadjusted")
+    cuped = Method.cuped(
+        covariates=CupedCovariate(name="pre_revenue", kind="continuous", missing="impute"),
+        name="cuped",
+    )
+
+    def build(metrics, **options):
+        return from_frame(
+            frame,
+            shape="summary",
+            unit="unit",
+            group="arm",
+            experiment_id="checkout",
+            design=Randomized(
+                control_group="control",
+                allocation={"control": 1, "treatment": 1},
+                allocation_scheme="independent",
+            ),
+            metrics=metrics,
+            **options,
+        )
+
+    store = ParquetResultsStore(tmp_path)
+    for run_id, metrics, options in (
+        ("plain", [MetricSpec(name="revenue", decision_method=unadjusted)], {}),
+        ("cuped", [MetricSpec(name="revenue", decision_method=cuped)], {}),
+        (
+            "segments",
+            [
+                MetricSpec(
+                    name="revenue", decision_method=unadjusted, sensitivity_methods=(cuped,)
+                ),
+                MetricSpec(name="orders"),
+            ],
+            {"breakouts": ["country"]},
+        ),
+    ):
+        experiment, reader = build(metrics, **options)
+        if run_id == "segments":
+            experiment = experiment.with_views(
+                View.breakout((BreakoutIdentity("country", source=None),))
+            )
+        try:
+            run_views(experiment, reader, results_store=store, run_id=run_id)
+        finally:
+            reader.close()
+    experiment, reader = build([MetricSpec(name="revenue"), MetricSpec(name="orders")])
+    with reader:
+        joint = capture_joint(
+            experiment, reader, protocol=JointProtocol(metrics=("orders", "revenue"))
+        )
+    joint.save(store)
+
+    listed = {item.run_id: item for item in store.saved_runs("checkout")}
+    assert {
+        run_id: (item.metrics, item.methods, item.paired)
+        for run_id, item in listed.items()
+        if run_id != joint.run.run_id
+    } == {
+        "plain": (("revenue",), ("unadjusted",), False),
+        "cuped": (("revenue",), ("cuped",), False),
+        "segments": (("orders", "revenue"), ("cuped", "unadjusted"), False),
+    }
+    assert listed[joint.run.run_id].metrics == ("orders", "revenue")
+    assert listed[joint.run.run_id].paired is True
+
+
+def test_saved_runs_refuses_a_blank_experiment_id(tmp_path):
+    store = ParquetResultsStore(tmp_path)
+    for call in (
+        lambda: store.saved_runs(""),
+        lambda: store.saved_runs(None),  # ty: ignore[invalid-argument-type]
+    ):
+        with pytest.raises(CodedError) as error:
+            call()
+        assert error.value.code == "store.run.identity_incomplete"
+        assert error.value.context["field"] == "experiment_id"
 
 
 def test_contrast_selector_matches_control_labels_containing_colons(tmp_path):

@@ -21,8 +21,13 @@ from increment.store.types import (
     HistorySelector,
     Run,
     RunHandle,
+    SavedRun,
+    _is_sha256_digest,
+    _listing_key,
     _matches_contrast,
+    _require_identity,
     history_table,
+    latest_run,
     pinned_run,
     run_record_key,
 )
@@ -47,13 +52,15 @@ def _raise_unsupported_format(exc: Exception) -> None:
         raise exc
 
 
-def _refuse_unreadable(run_id: str, exc: Exception) -> NoReturn:
+def _refuse_unreadable(run_id: str, exc: Exception, *, path: Path | None = None) -> NoReturn:
     _raise_unsupported_format(exc)
+    context = {} if path is None else {"path": str(path)}
     refuse_store(
         "store.run.corrupt",
         "Committed run record is unreadable or inconsistent",
         run_id=run_id,
         error=type(exc).__name__,
+        **context,
     )
 
 
@@ -113,21 +120,25 @@ def _encode_manifest(run: Run) -> tuple[bytes, bytes]:
     return key, json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()
 
 
-def _read_manifest(metadata: Mapping[bytes, bytes] | None, *, run_id: str) -> dict[str, Any]:
+def _read_manifest(
+    metadata: Mapping[bytes, bytes] | None, *, run_id: str, path: Path | None = None
+) -> dict[str, Any]:
     """A saved run's manifest with its routing coordinates; anything else refuses."""
     try:
         manifest = _decode_manifest(metadata or {})
     except Exception as exc:
-        _refuse_unreadable(run_id, exc)
+        _refuse_unreadable(run_id, exc, path=path)
     if manifest is None or any(
         not isinstance(manifest.get(field), str) or not manifest[field]
         for field in ("experiment_id", "analysis_spec_hash", "run_id")
     ):
+        context = {} if path is None else {"path": str(path)}
         refuse_store(
             "store.run.corrupt",
             "Committed run record is unreadable or inconsistent",
             run_id=run_id,
             error="ValueError",
+            **context,
         )
     return manifest
 
@@ -136,8 +147,8 @@ def _read_routed_manifest(path: Path) -> dict[str, Any]:
     try:
         metadata = pq.read_schema(path).metadata
     except Exception as exc:
-        _refuse_unreadable(path.stem, exc)
-    manifest = _read_manifest(metadata, run_id=path.stem)
+        _refuse_unreadable(path.stem, exc, path=path)
+    manifest = _read_manifest(metadata, run_id=path.stem, path=path)
     if path.stem != run_record_key(
         manifest["experiment_id"], manifest["analysis_spec_hash"], manifest["run_id"]
     ):
@@ -145,8 +156,39 @@ def _read_routed_manifest(path: Path) -> dict[str, Any]:
             "store.run.corrupt",
             "Committed run routing coordinates do not match its record key",
             run_id=path.stem,
+            path=str(path),
         )
     return manifest
+
+
+def _saved_run(manifest: Mapping[str, Any], *, record: Mapping[str, str]) -> SavedRun:
+    """A listing item from a routed manifest; ``record`` names the record in a refusal."""
+    try:
+        roster = tuple(CellIdentity.from_payload(item) for item in manifest["expected_roster"])
+        if "joint_evidence_sha256" in manifest and not _is_sha256_digest(
+            manifest["joint_evidence_sha256"]
+        ):
+            raise ValueError("paired evidence digest is not a sha256 digest")
+        return SavedRun(
+            experiment_id=manifest["experiment_id"],
+            analysis_spec_hash=manifest["analysis_spec_hash"],
+            run_id=manifest["run_id"],
+            committed_at=datetime.fromisoformat(manifest["committed_at"]),
+            manifest_hash=manifest["manifest_hash"],
+            metrics=tuple(sorted({item.key.metric for item in roster})),
+            methods=tuple(
+                sorted({item.key.method for item in roster if item.key.method is not None})
+            ),
+            paired=manifest["manifest_version"] == 4,
+        )
+    except Exception as exc:
+        _raise_unsupported_format(exc)
+        refuse_store(
+            "store.run.corrupt",
+            "Committed run record is unreadable or inconsistent",
+            **record,
+            error=type(exc).__name__,
+        )
 
 
 class ParquetResultsStore:
@@ -250,7 +292,20 @@ class ParquetResultsStore:
         try:
             return self._load(path)
         except Exception as exc:
-            _refuse_unreadable(path.stem, exc)
+            _refuse_unreadable(path.stem, exc, path=path)
+
+    def saved_runs(self, experiment_id: str) -> tuple[SavedRun, ...]:
+        """List an experiment's saved runs, oldest first, from their manifests alone."""
+        _require_identity({"experiment_id": experiment_id})
+        listed = []
+        for path in self.path.glob("*.parquet"):
+            if not self._is_committed_path(path):
+                continue
+            manifest = _read_routed_manifest(path)
+            if manifest["experiment_id"] != experiment_id:
+                continue
+            listed.append(_saved_run(manifest, record={"path": str(path)}))
+        return tuple(sorted(listed, key=_listing_key))
 
     def open_run(
         self, experiment_id: str, analysis_spec_hash: str, run_id: str | None = None
@@ -292,7 +347,7 @@ class ParquetResultsStore:
                 analysis_spec_hash=analysis_spec_hash,
                 run_id=run_id,
             )
-        return pinned_run(max(matches, key=lambda run: run.committed_at))
+        return pinned_run(latest_run(matches))
 
     def query(self, experiment_id: str, analysis_spec_hash: str, run_id: str | None = None):
         return self.open_run(experiment_id, analysis_spec_hash, run_id).envelope().to_arrow()
