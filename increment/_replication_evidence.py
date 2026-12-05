@@ -613,14 +613,19 @@ def capture(member: Member, envelope: AnalysisEnvelope, *, scale: Scale) -> Repl
     )
 
 
-def admit(roster: ReplicationSet, records: Sequence[Replication]) -> tuple[Replication, ...]:
-    """Validate the complete outcome-blind roster and return records in slot order."""
+def admit_roster(roster: ReplicationSet) -> None:
+    """Refuse a set whose own declarations cannot be pooled, before any record is read."""
     if roster.selection != "outcome_independent":
         refuse(_SELECTION, selection=roster.selection)
     if roster.dependence != "independent":
         refuse(_DEPENDENT, experiment_id="roster", reason=roster.dependence)
-    registered = {member.experiment_id: member for member in roster.members}
     _check_roster_targets(roster)
+
+
+def admit(roster: ReplicationSet, records: Sequence[Replication]) -> tuple[Replication, ...]:
+    """Validate the complete outcome-blind roster and return records in slot order."""
+    admit_roster(roster)
+    registered = {member.experiment_id: member for member in roster.members}
     by_id: dict[str, Replication] = {}
     runs: set[tuple[str, str]] = set()
     cells: set[tuple[str, str, str]] = set()

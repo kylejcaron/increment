@@ -13,6 +13,7 @@ import polars as pl
 import pytest
 
 from increment import from_frame, run
+from increment._replication_evidence import admit_roster
 from increment.errors import CapabilityError, IncrementWarning, InvalidRequestError, WireFormatError
 from increment.estimation.priors import Normal
 from increment.frame import MetricSpec
@@ -192,6 +193,32 @@ def test_set_not_declared_independent_refuses_synthesis(dependence):
     with pytest.raises(CapabilityError) as exc:
         synthesize(roster, records)
     assert exc.value.code == "synthesis.dependent"
+
+
+@pytest.mark.parametrize(
+    ("roster_update", "member_update", "code"),
+    [
+        ({"selection": "outcome_selected"}, None, "synthesis.outcome_selected"),
+        ({"dependence": "dependent"}, None, "synthesis.dependent"),
+        (None, "shared_group", "synthesis.dependent"),
+        (None, {"fixed_terminal": False}, "synthesis.unsupported_evidence"),
+        (None, {"metric_unit": "EUR"}, "synthesis.target_mismatch"),
+    ],
+    ids=["selected", "dependent", "shared-group", "repeated-looks", "mixed-units"],
+)
+def test_admit_roster_refuses_each_set_hazard_without_records(roster_update, member_update, code):
+    a = _member("checkout-a")
+    b = _member("checkout-b")
+    if member_update == "shared_group":
+        b = _member("checkout-b", group=a.independence_group)
+    elif member_update is not None:
+        b = b.model_copy(update=member_update)
+    roster = _roster(a, b)
+    if roster_update is not None:
+        roster = roster.model_copy(update=roster_update)
+    with pytest.raises((CapabilityError, InvalidRequestError)) as exc:
+        admit_roster(roster)
+    assert exc.value.code == code
 
 
 def test_terminal_selector_refuses_wrong_experiment_ambiguity_and_source_pin():
