@@ -7,11 +7,16 @@ import json
 import polars as pl
 import pytest
 
-from increment import CupedCovariate, Method, from_frame, run
+from increment import CupedCovariate, CupedCovariateBinding, Method, from_frame, run
 from increment.frame import MetricSpec
 from increment.result_envelope import AnalysisEnvelope
 from increment.semantics.design import Randomized
-from tests.parity_harness.matrix import REPLICATION_INGRESSES
+from tests._override_warnings import allow_declared_overrides
+from tests.parity_harness.matrix import (
+    CUPED_REPLICATION_ALIAS_INGRESSES,
+    CUPED_REPLICATION_UNNAMED_COVARIATES,
+    REPLICATION_INGRESSES,
+)
 from tests.test_replication_evidence import _CUPED, _member, _roster, _terminal
 from tests.warning_codes import allow_warning_codes
 
@@ -509,6 +514,164 @@ def _assert_numeric_parity(reference, other):
         assert actual.omission_reason == expected.omission_reason
         assert actual.weight == pytest.approx(expected.weight)
         assert actual.omission_point == pytest.approx(expected.omission_point, abs=1e-12)
+
+
+_HISTORY = CupedCovariateBinding(
+    name="history", property="pre_revenue", source="events", kind="continuous"
+)
+_CUPED_HISTORY = Method.cuped(covariates=_HISTORY)
+_BARE_HISTORY = Method.cuped(covariates=CupedCovariate(name="history", kind="continuous"))
+
+
+def _cuped_envelope(ingress, experiment_id, *, method, run_options=None, **options):
+    """Run one replication source whose revenue decision method is *method*."""
+    from tests.parity_harness.cases import _close_parity_binding, build_replication_source
+
+    bound = build_replication_source(ingress, experiment_id, shift=1.0, method=method, **options)
+    try:
+        return run(*bound, **(run_options or {})).envelope
+    finally:
+        _close_parity_binding(bound)
+
+
+def _cuped_capture(envelope, experiment_id, method):
+    from increment.synthesis import capture
+
+    member = _member(experiment_id, metric="revenue", method=method)
+    return capture(member, envelope, scale="difference")
+
+
+@pytest.mark.integration
+def test_named_covariate_cuped_capture_matches_across_ingresses():
+    from increment.kernel.contracts import scalar_cuped_config_hash
+    from tests.capability_consumers_auxiliary import assert_expected
+
+    records = {
+        ingress: _cuped_capture(
+            _cuped_envelope(ingress, "cuped-a", method=_CUPED), "cuped-a", _CUPED
+        )
+        for ingress in REPLICATION_INGRESSES
+    }
+    reference = records["from_unit_summary"]
+    for ingress, record in records.items():
+        assert record.binding is not None
+        identity = record.binding.identity
+        assert (identity.estimator_id, identity.key.method_role) == ("randomized.cuped", "decision")
+        assert identity.method_config_hash == scalar_cuped_config_hash(
+            CupedCovariate(name="pre_revenue", kind="continuous")
+        )
+        assert (record.n_control, record.n_treat) == (200, 200)
+        assert [record.y, record.se] == pytest.approx([reference.y, reference.se], rel=1e-9)
+        assert_expected("cuped_replication_synthesis", ingress, kind="supported", stage="capture")
+
+
+@pytest.mark.integration
+@allow_warning_codes(_IMBALANCE)
+def test_flagged_covariate_balance_withholds_that_members_interval_on_every_ingress():
+    from increment.synthesis import synthesize
+    from tests.capability_consumers_auxiliary import assert_expected
+
+    balanced = _cuped_capture(
+        _cuped_envelope("from_unit_summary", "cuped-b", method=_CUPED), "cuped-b", _CUPED
+    )
+    for ingress in REPLICATION_INGRESSES:
+        envelope = _cuped_envelope(ingress, "cuped-a", method=_CUPED, pre_shift=1.0)
+        shifted = _cuped_capture(envelope, "cuped-a", _CUPED)
+        assert _IMBALANCE in {advisory.code for advisory in shifted.advisories}, ingress
+        records = (shifted, balanced)
+        result = synthesize(_exchangeable(records), records)
+        assert [(item.code, dict(item.context)) for item in result.qualifications] == [
+            (
+                "synthesis.interval_not_qualified",
+                {"reason": "covariate_imbalance", "experiment_id": "cuped-a"},
+            )
+        ], ingress
+        assert_expected(
+            "cuped_replication_synthesis",
+            f"{ingress}_imbalance",
+            kind="supported",
+            code=_IMBALANCE,
+            stage="capture",
+        )
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("ingress", CUPED_REPLICATION_ALIAS_INGRESSES)
+def test_alias_bound_cuped_captures_under_its_binding_and_refuses_a_bare_declaration(ingress):
+    from increment.errors import InvalidRequestError
+    from increment.kernel.contracts import scalar_cuped_config_hash
+    from tests.capability_consumers_auxiliary import assert_expected, assert_refusal
+
+    envelope = _cuped_envelope(ingress, "cuped-a", method=_CUPED_HISTORY)
+    record = _cuped_capture(envelope, "cuped-a", _CUPED_HISTORY)
+    assert record.binding is not None
+    assert record.binding.identity.method_config_hash == scalar_cuped_config_hash(_HISTORY)
+    assert_expected("cuped_replication_synthesis", f"{ingress}_alias", kind="supported")
+    with pytest.raises(InvalidRequestError) as caught:
+        _cuped_capture(envelope, "cuped-a", _BARE_HISTORY)
+    assert_refusal(
+        "cuped_replication_synthesis", f"{ingress}_alias_bare", caught.value, stage="capture"
+    )
+
+
+@pytest.mark.integration
+@allow_declared_overrides
+def test_bare_call_wide_override_of_an_alias_runs_with_the_binding_on_definitions():
+    from increment.kernel.contracts import scalar_cuped_config_hash
+    from tests.capability_consumers_auxiliary import assert_expected
+
+    envelope = _cuped_envelope(
+        "from_definitions",
+        "cuped-a",
+        method=_CUPED_HISTORY,
+        run_options={"decision_method": _BARE_HISTORY},
+    )
+    record = _cuped_capture(envelope, "cuped-a", _CUPED_HISTORY)
+    assert record.binding is not None
+    assert record.binding.identity.method_config_hash == scalar_cuped_config_hash(_HISTORY)
+    assert_expected(
+        "cuped_replication_synthesis", "from_definitions_alias_override", kind="supported"
+    )
+
+
+@pytest.mark.integration
+def test_bare_call_wide_override_of_an_alias_refuses_on_artifacts():
+    from increment.errors import CodedError
+    from tests.capability_consumers_auxiliary import assert_refusal
+
+    with pytest.raises(CodedError) as caught:
+        _cuped_envelope(
+            "from_unit_day_artifact",
+            "cuped-a",
+            method=_CUPED_HISTORY,
+            run_options={"decision_method": _BARE_HISTORY},
+        )
+    assert_refusal(
+        "cuped_replication_synthesis",
+        "from_unit_day_artifact_alias_override",
+        caught.value,
+        stage="read",
+    )
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("ingress", sorted(CUPED_REPLICATION_UNNAMED_COVARIATES))
+def test_cuped_run_without_a_covariate_name_refuses_a_named_declaration(ingress):
+    from increment.errors import InvalidRequestError
+    from tests.capability_consumers_auxiliary import assert_expected
+
+    method = Method.cuped() if ingress == "from_definitions" else _CUPED
+    envelope = _cuped_envelope(ingress, "cuped-a", method=method, anonymous_moments=True)
+    with pytest.raises(InvalidRequestError) as caught:
+        _cuped_capture(envelope, "cuped-a", _CUPED)
+    assert caught.value.code == "synthesis.target_mismatch"
+    assert caught.value.context["reason"] == "covariate_not_named"
+    assert_expected(
+        "cuped_replication_synthesis",
+        f"{ingress}_unnamed_covariate",
+        kind=CUPED_REPLICATION_UNNAMED_COVARIATES[ingress],
+        stage="capture",
+    )
 
 
 def test_differing_saved_metric_definitions_are_named_without_changing_the_estimate():

@@ -93,6 +93,7 @@ manifest: Artifact manifest describing source contents.
 max_workers: Maximum parallel workers to use.
 model: Declared inference model or the original trained prediction bundle.
 member: The registered experiment and comparison to capture.
+method: The estimate this experiment contributes: Method.unadjusted() or scalar CUPED with a named covariate.
 n: Sample size or number of units.
 n_folds: Number of folds for honest validation.
 n_groups: Number of groups to evaluate.

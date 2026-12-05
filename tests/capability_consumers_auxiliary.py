@@ -13,7 +13,11 @@ from tests.capability_contracts import (
     OutcomeKind,
     ParityDeclaration,
 )
-from tests.parity_harness.matrix import REPLICATION_INGRESSES, REPLICATION_SWITCHBACK_REFUSAL
+from tests.parity_harness.matrix import (
+    CUPED_REPLICATION_ALIAS_INGRESSES,
+    REPLICATION_INGRESSES,
+    REPLICATION_SWITCHBACK_REFUSAL,
+)
 
 
 def _expectation(
@@ -27,13 +31,14 @@ def _expectation(
     codes: tuple[str, ...] = (),
     reason: str = "",
     stage: str = "read",
+    tracker: str = "",
 ) -> ConsumerExpectation:
     return ConsumerExpectation(
         id=id,
         operation=operation,
         ingress=ingress,
         condition=condition,
-        expected=ConsumerOutcome(kind, codes, reason, stage),
+        expected=ConsumerOutcome(kind, codes, reason, stage, tracker),
         evidence=(
             f"tests/{evidence.split('::', 1)[0][6:].replace('.', '/')}.py::{evidence.split('::', 1)[1]}",
         ),
@@ -1731,6 +1736,116 @@ CONSUMER_CONTRACTS: tuple[ConsumerContract, ...] = (
                 "supported",
                 "tests.test_synthesis::test_replication_ingress_parity_matches_standalone_replay",
                 stage="replay",
+            ),
+        ),
+    ),
+    ConsumerContract(
+        "cuped_replication_synthesis",
+        tuple(
+            _expectation(
+                ingress,
+                "Member(method=Method.cuped(...)) → capture() → synthesize()",
+                ingress,
+                "the cube carries per-method CUPED evidence, which names the covariate"
+                if ingress == "from_moments"
+                else "the member declares the run's scalar CUPED covariate by name",
+                "supported",
+                "tests.test_synthesis::test_named_covariate_cuped_capture_matches_across_ingresses",
+                stage="capture",
+            )
+            for ingress in REPLICATION_INGRESSES
+        )
+        + tuple(
+            _expectation(
+                f"{ingress}_imbalance",
+                "capture() → synthesize()",
+                ingress,
+                "the covariate differs between arms enough to raise the balance warning",
+                "supported",
+                "tests.test_synthesis::test_flagged_covariate_balance_withholds_that_members_interval_on_every_ingress",
+                codes=("estimation.cuped.covariate_imbalance",),
+                reason="The record keeps the warning, and synthesis withholds the combined "
+                "intervals with that experiment's reason covariate_imbalance.",
+                stage="capture",
+            )
+            for ingress in REPLICATION_INGRESSES
+        )
+        + tuple(
+            outcome
+            for ingress in CUPED_REPLICATION_ALIAS_INGRESSES
+            for outcome in (
+                _expectation(
+                    f"{ingress}_alias",
+                    "Member(method=Method.cuped(covariates=CupedCovariateBinding(...))) → capture()",
+                    ingress,
+                    "the CUPED covariate is an alias bound to a property or pre-period measure, "
+                    "and the member declares that binding",
+                    "supported",
+                    "tests.test_synthesis::test_alias_bound_cuped_captures_under_its_binding_and_refuses_a_bare_declaration",
+                    stage="capture",
+                ),
+                _expectation(
+                    f"{ingress}_alias_bare",
+                    "Member(method=Method.cuped(covariates=CupedCovariate(...))) → capture()",
+                    ingress,
+                    "the member declares a bare covariate with the alias's name",
+                    "refused",
+                    "tests.test_synthesis::test_alias_bound_cuped_captures_under_its_binding_and_refuses_a_bare_declaration",
+                    codes=("synthesis.target_mismatch",),
+                    reason="The run's estimate names the binding it read; declare that binding.",
+                    stage="capture",
+                ),
+            )
+        )
+        + (
+            _expectation(
+                "from_definitions_alias_override",
+                "run(decision_method=Method.cuped(covariates=CupedCovariate(...))) → capture()",
+                "from_definitions",
+                "a bare call-wide CUPED covariate has the name of the metric's alias",
+                "supported",
+                "tests.test_synthesis::test_bare_call_wide_override_of_an_alias_runs_with_the_binding_on_definitions",
+                reason="The run reads the alias's binding, and its estimate names that binding.",
+                stage="capture",
+            ),
+            _expectation(
+                "from_unit_day_artifact_alias_override",
+                "run(decision_method=Method.cuped(covariates=CupedCovariate(...)))",
+                "from_unit_day_artifact",
+                "a bare call-wide CUPED covariate has the name of the published alias",
+                "refused",
+                "tests.test_synthesis::test_bare_call_wide_override_of_an_alias_refuses_on_artifacts",
+                codes=("readout.scalar_method_evidence",),
+                reason="An artifact override must match the published binding, not only its "
+                "name; pass the binding or bind the method per metric.",
+                stage="read",
+            ),
+            _expectation(
+                "from_definitions_unnamed_covariate",
+                "Member(method=Method.cuped(covariates=CupedCovariate(...))) → capture()",
+                "from_definitions",
+                "the run's CUPED covariate is the implicit n_pre_periods total",
+                "unfinished",
+                "tests.test_synthesis::test_cuped_run_without_a_covariate_name_refuses_a_named_declaration",
+                reason="The estimate names no covariate, so capture refuses "
+                "synthesis.target_mismatch with reason covariate_not_named. Until the implicit "
+                "covariate is combined as its pre-period measure, bind that measure with "
+                "missing='zero' and declare the binding.",
+                stage="capture",
+                tracker="8f7a",
+            ),
+            _expectation(
+                "from_moments_unnamed_covariate",
+                "Member(method=Method.cuped(covariates=CupedCovariate(...))) → capture()",
+                "from_moments",
+                "the cube holds the covariate without its name, as an export with one CUPED "
+                "method per metric does",
+                "source_limited",
+                "tests.test_synthesis::test_cuped_run_without_a_covariate_name_refuses_a_named_declaration",
+                reason="The cube does not record which covariate it holds, so capture refuses "
+                "synthesis.target_mismatch with reason covariate_not_named. Combine from the "
+                "unit-level input instead.",
+                stage="capture",
             ),
         ),
     ),

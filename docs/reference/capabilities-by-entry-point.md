@@ -30,6 +30,7 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 | Capability | Unit summary | Unit panel | Switchback panel | Definitions | Unit-day artifact | Portable moments |
 |---|---|---|---|---|---|---|
 | Synthesis across independent experiment replications | [supported (conditional)](#capability-ingresses-independent-replication-synthesis-from_unit_summary) | [supported (conditional)](#capability-ingresses-independent-replication-synthesis-from_unit_panel) | [refused (conditional)](#capability-ingresses-independent-replication-synthesis-from_switchback_panel) | [supported (conditional)](#capability-ingresses-independent-replication-synthesis-from_definitions) | [supported (conditional)](#capability-ingresses-independent-replication-synthesis-from_unit_day_artifact) | [supported (conditional)](#capability-ingresses-independent-replication-synthesis-from_moments) |
+| Synthesis of CUPED estimates across independent experiment replications | [supported (conditional)](#capability-ingresses-cuped-replication-synthesis-from_unit_summary) | [supported (conditional)](#capability-ingresses-cuped-replication-synthesis-from_unit_panel) | [refused (conditional)](#capability-ingresses-cuped-replication-synthesis-from_switchback_panel) | [supported / refused / unfinished (conditional)](#capability-ingresses-cuped-replication-synthesis-from_definitions) | [supported / refused (conditional)](#capability-ingresses-cuped-replication-synthesis-from_unit_day_artifact) | [supported / source limited (conditional)](#capability-ingresses-cuped-replication-synthesis-from_moments) |
 | Capture and verify uncertainty between two paired mean effects | [supported (conditional)](#capability-ingresses-paired-effect-capture-from_unit_summary) | [not measured](#capability-ingresses-paired-effect-capture-from_unit_panel) | [not measured](#capability-ingresses-paired-effect-capture-from_switchback_panel) | [supported (conditional)](#capability-ingresses-paired-effect-capture-from_definitions) | [not measured](#capability-ingresses-paired-effect-capture-from_unit_day_artifact) | [not measured](#capability-ingresses-paired-effect-capture-from_moments) |
 | Observed trade-offs between two mean effects | [supported (conditional)](#capability-ingresses-observed-frontier-from_unit_summary) | [supported (conditional)](#capability-ingresses-observed-frontier-from_unit_panel) | [refused (conditional)](#capability-ingresses-observed-frontier-from_switchback_panel) | [supported (conditional)](#capability-ingresses-observed-frontier-from_definitions) | [supported (conditional)](#capability-ingresses-observed-frontier-from_unit_day_artifact) | [supported (conditional)](#capability-ingresses-observed-frontier-from_moments) |
 | Declared + exploratory metrics in one physical capture | [refused (conditional)](#capability-ingresses-shared-capture-exploratory-from_unit_summary) | [refused (conditional)](#capability-ingresses-shared-capture-exploratory-from_unit_panel) | [refused (conditional)](#capability-ingresses-shared-capture-exploratory-from_switchback_panel) | [supported (conditional)](#capability-ingresses-shared-capture-exploratory-from_definitions) | [refused (conditional)](#capability-ingresses-shared-capture-exploratory-from_unit_day_artifact) | [refused (conditional)](#capability-ingresses-shared-capture-exploratory-from_moments) |
@@ -216,6 +217,247 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 **Operation:** `Replication.from_json() → synthesize()`
 
 **Stage:** replay
+
+
+<span id="capability-ingresses-cuped-replication-synthesis"></span>
+
+### Synthesis of CUPED estimates across independent experiment replications
+
+<span id="capability-ingresses-cuped-replication-synthesis-from_unit_summary"></span>
+
+#### Synthesis of CUPED estimates across independent experiment replications — Unit summary
+
+**Recorded path:** `from_unit_summary`
+
+**Condition:** the member declares the run's scalar CUPED covariate by name
+
+**Status:** supported
+
+**Operation:** `Member(method=Method.cuped(...)) → capture() → synthesize()`
+
+**Stage:** capture
+
+**Condition:** the covariate differs between arms enough to raise the balance warning
+
+**Status:** supported
+
+**Codes:** `estimation.cuped.covariate_imbalance`
+
+**Reason:** The record keeps the warning, and synthesis withholds the combined intervals with that experiment's reason covariate_imbalance.
+
+**Operation:** `capture() → synthesize()`
+
+**Stage:** capture
+
+<span id="capability-ingresses-cuped-replication-synthesis-from_unit_panel"></span>
+
+#### Synthesis of CUPED estimates across independent experiment replications — Unit panel
+
+**Recorded path:** `from_unit_panel`
+
+**Condition:** the member declares the run's scalar CUPED covariate by name
+
+**Status:** supported
+
+**Operation:** `Member(method=Method.cuped(...)) → capture() → synthesize()`
+
+**Stage:** capture
+
+**Condition:** the covariate differs between arms enough to raise the balance warning
+
+**Status:** supported
+
+**Codes:** `estimation.cuped.covariate_imbalance`
+
+**Reason:** The record keeps the warning, and synthesis withholds the combined intervals with that experiment's reason covariate_imbalance.
+
+**Operation:** `capture() → synthesize()`
+
+**Stage:** capture
+
+<span id="capability-ingresses-cuped-replication-synthesis-from_switchback_panel"></span>
+
+#### Synthesis of CUPED estimates across independent experiment replications — Switchback panel
+
+**Recorded path:** `from_switchback_panel`
+
+**Condition:** the matching terminal result is a switchback contrast
+
+**Status:** refused
+
+**Codes:** `synthesis.unsupported_evidence`
+
+**Reason:** This workflow requires individually randomized fixed-horizon comparisons.
+
+**Operation:** `capture()`
+
+**Stage:** capture
+
+<span id="capability-ingresses-cuped-replication-synthesis-from_definitions"></span>
+
+#### Synthesis of CUPED estimates across independent experiment replications — Definitions
+
+**Recorded path:** `from_definitions`
+
+**Condition:** the member declares the run's scalar CUPED covariate by name
+
+**Status:** supported
+
+**Operation:** `Member(method=Method.cuped(...)) → capture() → synthesize()`
+
+**Stage:** capture
+
+**Condition:** the covariate differs between arms enough to raise the balance warning
+
+**Status:** supported
+
+**Codes:** `estimation.cuped.covariate_imbalance`
+
+**Reason:** The record keeps the warning, and synthesis withholds the combined intervals with that experiment's reason covariate_imbalance.
+
+**Operation:** `capture() → synthesize()`
+
+**Stage:** capture
+
+**Condition:** the CUPED covariate is an alias bound to a property or pre-period measure, and the member declares that binding
+
+**Status:** supported
+
+**Operation:** `Member(method=Method.cuped(covariates=CupedCovariateBinding(...))) → capture()`
+
+**Stage:** capture
+
+**Condition:** the member declares a bare covariate with the alias's name
+
+**Status:** refused
+
+**Codes:** `synthesis.target_mismatch`
+
+**Reason:** The run's estimate names the binding it read; declare that binding.
+
+**Operation:** `Member(method=Method.cuped(covariates=CupedCovariate(...))) → capture()`
+
+**Stage:** capture
+
+**Condition:** a bare call-wide CUPED covariate has the name of the metric's alias
+
+**Status:** supported
+
+**Reason:** The run reads the alias's binding, and its estimate names that binding.
+
+**Operation:** `run(decision_method=Method.cuped(covariates=CupedCovariate(...))) → capture()`
+
+**Stage:** capture
+
+**Condition:** the run's CUPED covariate is the implicit n_pre_periods total
+
+**Status:** unfinished
+
+**Classification:** UNFINISHED
+
+**Reason:** The estimate names no covariate, so capture refuses synthesis.target_mismatch with reason covariate_not_named. Until the implicit covariate is combined as its pre-period measure, bind that measure with missing='zero' and declare the binding.
+
+**Operation:** `Member(method=Method.cuped(covariates=CupedCovariate(...))) → capture()`
+
+**Stage:** capture
+
+**Tracked issue:** `8f7a`
+
+<span id="capability-ingresses-cuped-replication-synthesis-from_unit_day_artifact"></span>
+
+#### Synthesis of CUPED estimates across independent experiment replications — Unit-day artifact
+
+**Recorded path:** `from_unit_day_artifact`
+
+**Condition:** the member declares the run's scalar CUPED covariate by name
+
+**Status:** supported
+
+**Operation:** `Member(method=Method.cuped(...)) → capture() → synthesize()`
+
+**Stage:** capture
+
+**Condition:** the covariate differs between arms enough to raise the balance warning
+
+**Status:** supported
+
+**Codes:** `estimation.cuped.covariate_imbalance`
+
+**Reason:** The record keeps the warning, and synthesis withholds the combined intervals with that experiment's reason covariate_imbalance.
+
+**Operation:** `capture() → synthesize()`
+
+**Stage:** capture
+
+**Condition:** the CUPED covariate is an alias bound to a property or pre-period measure, and the member declares that binding
+
+**Status:** supported
+
+**Operation:** `Member(method=Method.cuped(covariates=CupedCovariateBinding(...))) → capture()`
+
+**Stage:** capture
+
+**Condition:** the member declares a bare covariate with the alias's name
+
+**Status:** refused
+
+**Codes:** `synthesis.target_mismatch`
+
+**Reason:** The run's estimate names the binding it read; declare that binding.
+
+**Operation:** `Member(method=Method.cuped(covariates=CupedCovariate(...))) → capture()`
+
+**Stage:** capture
+
+**Condition:** a bare call-wide CUPED covariate has the name of the published alias
+
+**Status:** refused
+
+**Codes:** `readout.scalar_method_evidence`
+
+**Reason:** An artifact override must match the published binding, not only its name; pass the binding or bind the method per metric.
+
+**Operation:** `run(decision_method=Method.cuped(covariates=CupedCovariate(...)))`
+
+**Stage:** read
+
+<span id="capability-ingresses-cuped-replication-synthesis-from_moments"></span>
+
+#### Synthesis of CUPED estimates across independent experiment replications — Portable moments
+
+**Recorded path:** `from_moments`
+
+**Condition:** the cube carries per-method CUPED evidence, which names the covariate
+
+**Status:** supported
+
+**Operation:** `Member(method=Method.cuped(...)) → capture() → synthesize()`
+
+**Stage:** capture
+
+**Condition:** the covariate differs between arms enough to raise the balance warning
+
+**Status:** supported
+
+**Codes:** `estimation.cuped.covariate_imbalance`
+
+**Reason:** The record keeps the warning, and synthesis withholds the combined intervals with that experiment's reason covariate_imbalance.
+
+**Operation:** `capture() → synthesize()`
+
+**Stage:** capture
+
+**Condition:** the cube holds the covariate without its name, as an export with one CUPED method per metric does
+
+**Status:** source limited
+
+**Classification:** SOURCE
+
+**Reason:** The cube does not record which covariate it holds, so capture refuses synthesis.target_mismatch with reason covariate_not_named. Combine from the unit-level input instead.
+
+**Operation:** `Member(method=Method.cuped(covariates=CupedCovariate(...))) → capture()`
+
+**Stage:** capture
 
 
 <span id="capability-ingresses-paired-effect-capture"></span>

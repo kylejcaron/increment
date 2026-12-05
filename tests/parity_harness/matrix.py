@@ -153,6 +153,14 @@ REPLICATION_INGRESSES = (
     "from_moments",
 )
 REPLICATION_SWITCHBACK_REFUSAL = "synthesis.unsupported_evidence"
+# Scalar CUPED replication: an alias binding is declared only where a fact source binds
+# it; a covariate without a recorded name is unfinished on definitions (implicit
+# n_pre_periods) and source-limited on a moments cube that holds it anonymously.
+CUPED_REPLICATION_ALIAS_INGRESSES = ("from_definitions", "from_unit_day_artifact")
+CUPED_REPLICATION_UNNAMED_COVARIATES = {
+    "from_definitions": "unfinished",
+    "from_moments": "source_limited",
+}
 
 
 @dataclass(frozen=True)
