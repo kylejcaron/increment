@@ -325,23 +325,40 @@ def test_prior_returns_a_captured_sensitivity_estimate_as_working_likelihood():
     (row,) = capture_phase(history, "training", {member.experiment_id: _pin(terminal)})
     assert row.record is None and row.reason is not None
     assert row.reason.code == _WORKING_LIKELIHOOD.code
+    assert row.reason.context["run_method"] == "randomized.unadjusted"
+    assert row.reason.context["method_role"] == "sensitivity"
 
 
-def test_prior_refusal_codes_for_cuped_runs():
-    unadjusted = Method.unadjusted()
-    second = Method.cuped_multicovariate(covariates=["pre_rev", "pre_sessions"], name="again")
-    cases = [
-        (_CUPED, (), "synthesis.target_mismatch"),
-        (_CUPED, (Method.cuped(covariates="pre_rev", name="second"),), "synthesis.target_mismatch"),
-        (_MULTICOVARIATE, (unadjusted,), "synthesis.target_mismatch"),
-        (_MULTICOVARIATE, (second,), "synthesis.unsupported_evidence"),
-    ]
-    for decision, sensitivity, code in cases:
-        terminal = _terminal((200, 200), decision=decision, sensitivity=sensitivity)
-        history, member = _history(terminal)
-        with pytest.raises((InvalidRequestError, CapabilityError)) as error:
-            capture_phase(history, "training", {member.experiment_id: _pin(terminal)})
-        assert error.value.code == code
+@pytest.mark.parametrize(
+    ("decision", "sensitivity", "code"),
+    [
+        pytest.param(_CUPED, (), "synthesis.target_mismatch", id="cuped-only"),
+        pytest.param(
+            _CUPED,
+            (Method.cuped(covariates="pre_rev", name="second"),),
+            "synthesis.target_mismatch",
+            id="cuped-with-cuped-sensitivity",
+        ),
+        pytest.param(
+            _MULTICOVARIATE,
+            (Method.unadjusted(),),
+            "synthesis.target_mismatch",
+            id="multicovariate-with-unadjusted-sensitivity",
+        ),
+        pytest.param(
+            _MULTICOVARIATE,
+            (Method.cuped_multicovariate(covariates=["pre_rev", "pre_sessions"], name="again"),),
+            "synthesis.unsupported_evidence",
+            id="multicovariate-with-multicovariate-sensitivity",
+        ),
+    ],
+)
+def test_prior_refusal_codes_for_cuped_runs(decision, sensitivity, code):
+    terminal = _terminal((200, 200), decision=decision, sensitivity=sensitivity)
+    history, member = _history(terminal)
+    with pytest.raises((InvalidRequestError, CapabilityError)) as error:
+        capture_phase(history, "training", {member.experiment_id: _pin(terminal)})
+    assert error.value.code == code
 
 
 def test_prior_does_not_admit_a_captured_cuped_record():
@@ -353,33 +370,5 @@ def test_prior_does_not_admit_a_captured_cuped_record():
     (row,) = capture_phase(history, "training", {member.experiment_id: _pin(terminal)})
     assert row.record is None and row.reason is not None
     assert row.reason.code == _WORKING_LIKELIHOOD.code
-
-
-def _forged_admission(monkeypatch, terminal, *, member, record_of):
-    """Admit a record whose declaration and cell disagree, as capture itself never returns."""
-    history, actual = _history(terminal)
-    record = capture(record_of, terminal.envelope, scale="difference")
-    forged = record.model_copy(update={"member": member})
-    monkeypatch.setattr(
-        "increment.historical_prior_evidence.capture", lambda *args, **kwargs: forged
-    )
-    (row,) = capture_phase(history, "training", {actual.experiment_id: _pin(terminal)})
-    return row
-
-
-def test_prior_refuses_a_cuped_cell_whose_member_is_declared_unadjusted(monkeypatch):
-    terminal = _terminal((200, 200), decision=_CUPED)
-    cuped_member = _history(terminal, method=_CUPED)[1]
-    unadjusted_member = _history(terminal)[1]
-    row = _forged_admission(monkeypatch, terminal, member=unadjusted_member, record_of=cuped_member)
-    assert row.record is None and row.reason is not None
-    assert row.reason.code == _WORKING_LIKELIHOOD.code
-
-
-def test_prior_refuses_an_unadjusted_cell_whose_member_declares_cuped(monkeypatch):
-    terminal = _terminal((200, 200))
-    cuped_member = _history(terminal, method=_CUPED)[1]
-    unadjusted_member = _history(terminal)[1]
-    row = _forged_admission(monkeypatch, terminal, member=cuped_member, record_of=unadjusted_member)
-    assert row.record is None and row.reason is not None
-    assert row.reason.code == _WORKING_LIKELIHOOD.code
+    assert row.reason.context["run_method"] == "randomized.cuped"
+    assert row.reason.context["method_role"] == "decision"

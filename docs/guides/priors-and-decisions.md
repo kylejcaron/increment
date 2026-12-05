@@ -184,6 +184,13 @@ This check currently supports native fixed-horizon, two-arm differences
 in means with independent equal-probability assignment, 400 units total
 (at least 160 in either arm), no prior-adjusted results, and a recorded
 pre-enrollment basis for independent, equal-variance Normal outcomes.
+The learned prior uses each experiment's unadjusted decision estimate. A run
+whose decision method is CUPED, or any other adjusted method, is not used, even
+though its estimate targets the same effect, because the checked sampling design
+was reviewed for the unadjusted estimate. An unadjusted sensitivity cell does not
+help: it is a sensitivity estimate, not the decision. To use the experiment,
+declare the metric unadjusted and rerun it with the unadjusted decision method.
+The reason for the exclusion names the run's estimator and cell role.
 It checks receipt consistency and time order, not whether the archive or
 scientific assumptions are trustworthy.
 

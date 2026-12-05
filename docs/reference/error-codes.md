@@ -20524,13 +20524,13 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-<p>The reported effect for {experiment_id} does not match a checked sampling design.</p>
+<p>The reported effect for {experiment_id} does not match a checked sampling design (its estimator is {run_method}, as a {method_role} cell).</p>
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
 **Error class:** `CapabilityError`
 
-**Context keys:** `experiment_id`
+**Context keys:** `experiment_id`, `method_role`, `run_method`
 
 **Registering modules:** `increment.historical_prior_evidence`
 

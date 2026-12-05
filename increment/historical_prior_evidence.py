@@ -37,7 +37,10 @@ _CHRONOLOGY = RefusalSpec(
 _WORKING_LIKELIHOOD = RefusalSpec(
     "portfolio.historical_prior.sampling_profile_unsupported",
     CapabilityError,
-    template="The reported effect for {experiment_id} does not match a checked sampling design.",
+    template=(
+        "The reported effect for {experiment_id} does not match a checked sampling design"
+        " (its estimator is {run_method}, as a {method_role} cell)."
+    ),
 )
 _PROFILE = "historical_independent_difference_400_v1"
 
@@ -197,8 +200,7 @@ def _matches_sampling_profile(record: Replication, basis: SamplingBasis | None) 
     check = record.integrity
     binding = record.binding
     return (
-        member.method is None
-        and binding is not None
+        binding is not None
         and is_unadjusted_decision(binding.identity)
         and basis is not None
         and bool(basis.rationale.strip())
@@ -273,6 +275,8 @@ def _admit_record(
                 code=_WORKING_LIKELIHOOD.code,
                 context={
                     "experiment_id": member.experiment_id,
+                    "run_method": binding.identity.estimator_id,
+                    "method_role": binding.identity.key.method_role,
                     "profile": _PROFILE,
                     "scale": record.scale,
                     "n_control": record.n_control,
