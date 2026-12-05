@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
+from typing import Literal
 
 import polars as pl
 import pytest
@@ -21,6 +23,33 @@ from tests.test_replication_evidence import _CUPED, _member, _roster, _terminal
 from tests.warning_codes import allow_warning_codes
 
 _IMBALANCE = "estimation.cuped.covariate_imbalance"
+# Interval classes v1 qualified, and those the adjusted campaign qualified for sets with a
+# CUPED estimate (calibration/reports/replication_synthesis_v2.json.xz): the log-ratio
+# common-effect interval missed its gate there, in two cells at 200 units per arm.
+_V1_CLASSES = (
+    ("difference", "exchangeable"),
+    ("difference", "prediction"),
+    ("log_ratio", "common"),
+    ("log_ratio", "exchangeable"),
+    ("log_ratio", "prediction"),
+)
+_V2_CLASSES = frozenset(
+    {
+        ("difference", "exchangeable"),
+        ("difference", "prediction"),
+        ("log_ratio", "exchangeable"),
+        ("log_ratio", "prediction"),
+    }
+)
+# Results saved by the build before sets with a CUPED estimate could carry intervals:
+# an unadjusted exchangeable set and the mixed set of ``_mixed_records``.
+_PRECHANGE_RESULTS = (
+    Path(__file__).parent / "fixtures" / "synthesis_replication_v1_355078f1_prechange.json"
+)
+
+
+def _prechange_result(kind: Literal["unadjusted", "cuped"]) -> str:
+    return json.loads(_PRECHANGE_RESULTS.read_text())[kind]
 
 
 def _revenue_record(
@@ -30,6 +59,7 @@ def _revenue_record(
     planned: tuple[int, int] = (2000, 2000),
     effect: float = 1.0,
     pre_shift: float = 0.0,
+    scale: Literal["difference", "log_ratio"] = "difference",
 ):
     """Capture one 200-per-arm run; ``pre_shift`` moves the treatment arm's covariate."""
     from increment.synthesis import capture
@@ -71,7 +101,7 @@ def _revenue_record(
         update={"planned_n_control": planned[0], "planned_n_treat": planned[1]}
     )
     envelope = run(experiment, reader, run_id=f"run-{experiment_id}").envelope
-    return capture(member, envelope, scale="difference")
+    return capture(member, envelope, scale=scale)
 
 
 def _exchangeable(records):
@@ -93,7 +123,7 @@ def _mixed_records():
     )
 
 
-def test_mixed_set_points_match_the_constructions_and_intervals_are_withheld():
+def test_mixed_set_points_match_the_constructions_and_additive_common_stays_unqualified():
     from increment.estimation.replication import fit_mean, leave_one_out
     from increment.synthesis import synthesize
 
@@ -111,12 +141,6 @@ def test_mixed_set_points_match_the_constructions_and_intervals_are_withheld():
     assert [study.omission_point for study in result.studies] == pytest.approx(
         leave_one_out(y, se, model="exchangeable"), rel=1e-12
     )
-    for interval in (result.mean, result.prediction):
-        assert interval.lower is None and interval.upper is None
-        assert interval.interval_reason is not None
-        assert interval.interval_reason.code == "synthesis.interval_not_qualified"
-        assert interval.interval_reason.context["reason"] == "adjusted_estimate_not_qualified"
-
     common = synthesize(_roster(*roster.members), records)
     assert common.mean.interval_reason is not None
     assert common.mean.interval_reason.context["reason"] == "estimated_se_not_qualified"
@@ -126,13 +150,9 @@ def test_mixed_set_points_match_the_constructions_and_intervals_are_withheld():
 def test_cuped_member_checks_report_one_reason_each():
     from increment.synthesis import synthesize
 
-    imputed = Method.cuped(
-        covariates=CupedCovariate(name="pre_revenue", kind="continuous", missing="impute")
-    )
     records = (
         _revenue_record("checkout-a", pre_shift=2.0),
         _revenue_record("checkout-b", planned=(3000, 1000)),
-        _revenue_record("checkout-c", method=imputed),
         _revenue_record("checkout-d", pre_shift=2.0, planned=(3000, 1000)),
         _revenue_record("checkout-e", method=None, planned=(3000, 1000)),
     )
@@ -146,7 +166,6 @@ def test_cuped_member_checks_report_one_reason_each():
         for experiment_id, reason in (
             ("checkout-a", "covariate_imbalance"),
             ("checkout-b", "allocation_not_qualified"),
-            ("checkout-c", "covariate_missing_not_qualified"),
             ("checkout-d", "covariate_imbalance"),
         )
     ]
@@ -154,14 +173,84 @@ def test_cuped_member_checks_report_one_reason_each():
     assert result.mean.interval_reason.context["reason"] == "member_checks_not_met"
 
 
+def _filled(policy: Literal["zero", "impute"]) -> Method:
+    return Method.cuped(
+        covariates=CupedCovariate(name="pre_revenue", kind="continuous", missing=policy)
+    )
+
+
+def _class_set(records, scale: str, component: str):
+    """A set that meets every interval check other than the class ``(scale, component)``."""
+    if component == "common":
+        roster = _roster(*(record.member for record in records))
+    else:
+        roster = _exchangeable(records)
+    return roster.model_copy(update={"scale": scale})
+
+
+def _interval(result, component: str):
+    return result.prediction if component == "prediction" else result.mean
+
+
+def test_cuped_set_gets_a_qualified_interval_under_v2():
+    from increment.synthesis import synthesize
+
+    for scale in ("difference", "log_ratio"):
+        cuped = (
+            _revenue_record("checkout-a", scale=scale),
+            _revenue_record("checkout-b", effect=0.0, scale=scale),
+        )
+        mixed = (*cuped, _revenue_record("checkout-c", method=None, effect=-2.0, scale=scale))
+        for records in (cuped, mixed):
+            for scale_class, component in _V1_CLASSES:
+                if scale_class != scale:
+                    continue
+                result = synthesize(_class_set(records, scale, component), records)
+                assert result.qualification_version == "replication_v2"
+                interval = _interval(result, component)
+                if (scale, component) in _V2_CLASSES:
+                    assert interval.lower is not None and interval.interval_reason is None
+                else:
+                    assert interval.lower is None and interval.interval_reason is not None
+                    reason = interval.interval_reason.context["reason"]
+                    assert reason == "adjusted_estimate_not_qualified"
+
+    for policy in ("zero", "impute"):
+        records = (
+            _revenue_record("checkout-a", method=_filled(policy)),
+            _revenue_record("checkout-b", effect=0.0),
+        )
+        result = synthesize(_class_set(records, "difference", "exchangeable"), records)
+        assert result.qualifications == ()
+        assert result.mean.lower is not None and result.mean.interval_reason is None
+
+
+def test_filled_covariate_interval_carries_a_share_caution():
+    from increment.synthesis import synthesize
+
+    observed = _revenue_record("checkout-b", effect=0.0)
+    for policy in ("zero", "impute"):
+        records = (_revenue_record("checkout-a", method=_filled(policy)), observed)
+        result = synthesize(_class_set(records, "difference", "exchangeable"), records)
+        assert result.mean.lower is not None
+        (caution,) = result.cautions
+        assert caution.code == "synthesis.covariate_fill_share_unmeasured"
+        assert caution.context["experiment_ids"] == ("checkout-a",)
+        assert caution.context["measured_share"] == 0.3
+
+        # The additive common-effect interval is withheld, so nothing rests on the share.
+        unqualified = synthesize(_class_set(records, "difference", "common"), records)
+        assert unqualified.mean.lower is None and unqualified.cautions == ()
+
+    records = (_revenue_record("checkout-a"), observed)
+    assert synthesize(_class_set(records, "difference", "exchangeable"), records).cautions == ()
+
+
 def test_saved_v1_result_with_a_cuped_interval_refuses():
     from increment.errors import WireFormatError
-    from increment.synthesis import SynthesisResult, synthesize
+    from increment.synthesis import SynthesisResult
 
-    records = _mixed_records()
-    result = synthesize(_exchangeable(records), records)
-    assert SynthesisResult.from_json(result.to_json()) == result
-    payload = json.loads(result.to_json())
+    payload = json.loads(_prechange_result("cuped"))
     point = payload["mean"]["point"]
     payload["mean"].update(
         {
@@ -176,6 +265,39 @@ def test_saved_v1_result_with_a_cuped_interval_refuses():
     with pytest.raises(WireFormatError) as error:
         SynthesisResult.from_json(json.dumps(payload))
     assert error.value.code == "synthesis.invalid_wire"
+
+
+def test_saved_v1_cuped_result_without_intervals_still_reads():
+    from increment.synthesis import SynthesisResult
+
+    saved = _prechange_result("cuped")
+    result = SynthesisResult.from_json(saved)
+    assert result.qualification_version == "replication_v1"
+    assert result.mean.lower is None and result.mean.interval_reason is not None
+    assert result.mean.interval_reason.context["reason"] == "adjusted_estimate_not_qualified"
+    assert result.to_json() == saved
+
+
+def test_v2_result_without_a_cuped_record_refuses_on_reading():
+    from increment.errors import WireFormatError
+    from increment.synthesis import SynthesisResult
+
+    payload = json.loads(_prechange_result("unadjusted"))
+    payload["qualification_version"] = "replication_v2"
+    with pytest.raises(WireFormatError) as error:
+        SynthesisResult.from_json(json.dumps(payload))
+    assert error.value.code == "synthesis.invalid_wire"
+
+
+def test_unadjusted_set_keeps_its_v1_bytes():
+    from increment.synthesis import SynthesisResult, synthesize
+
+    saved = _prechange_result("unadjusted")
+    reopened = SynthesisResult.from_json(saved)
+    result = synthesize(reopened.roster, reopened.records)
+    assert result.qualification_version == "replication_v1"
+    assert result.mean.lower is not None
+    assert result.to_json() == saved
 
 
 def test_three_native_runs_keep_losses_and_omission_points_on_replay():

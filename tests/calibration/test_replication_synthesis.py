@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import contextlib
+import json
+import lzma
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -320,3 +323,28 @@ def test_tally_merged_moments_match_one_pass_over_valid_replicates():
         report = tally.report(cell, tau=0.0, tail=None)
         assert report["mean_bias"] == pytest.approx(values.mean(), rel=1e-13)
         assert report["empirical_mean_sd"] == pytest.approx(values.std(), rel=1e-9)
+
+
+_COMPACT_REPORT = (
+    Path(__file__).parents[2] / "calibration" / "reports" / "replication_synthesis_v2.json.xz"
+)
+
+
+def _compact_cells() -> dict:
+    return json.loads(lzma.decompress(_COMPACT_REPORT.read_bytes()))["cells"]
+
+
+@pytest.mark.integration
+def test_compact_report_qualifies_exactly_the_shipped_classes_and_policies():
+    from calibration.replication_synthesis import (
+        ADJUSTED_CHECKS,
+        primary_lower_bounds,
+        qualified,
+    )
+    from increment.synthesis import _ADJUSTED_INTERVALS, _QUALIFIED_MISSING_POLICIES
+
+    bounds = primary_lower_bounds(_compact_cells())
+    assert len(bounds) == ADJUSTED_CHECKS
+    classes, policies = qualified(bounds)
+    assert classes == _ADJUSTED_INTERVALS["replication_v2"]
+    assert policies == _QUALIFIED_MISSING_POLICIES

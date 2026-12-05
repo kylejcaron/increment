@@ -8,11 +8,11 @@ import json
 import platform
 import subprocess
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from hashlib import sha256
 from pathlib import Path
-from typing import Literal, NamedTuple
+from typing import Any, Literal, NamedTuple
 
 import numpy as np
 import scipy
@@ -24,6 +24,7 @@ from scipy.stats import t as t_dist
 from increment.estimation.diagnostics import COVARIATE_BALANCE_ALPHA
 from increment.estimation.inference import LOG_DELTA_METHOD_MAX_SE
 from increment.estimation.replication_prediction import _PREDICTION_CRITICAL, _lower_q_critical
+from increment.synthesis import _QUALIFIED_INTERVALS
 
 FloatArray = NDArray[np.float64]
 Scale = Literal["difference", "log_ratio"]
@@ -1021,6 +1022,99 @@ def _adjusted_stress(reps: int) -> Iterator[dict[str, object]]:
         yield {"stress": name, "fill": fill, **tally.report(0, tau=1.0, tail=None)}
 
 
+# A compact report stores cells as columns: identifying keys, integer counts, and
+# diagnostics to six significant digits. Coverages, flag rates and lower bounds are
+# exact functions of the counts, ``reps`` and ``primary_checks``, so they are not stored.
+_CELL_KEYS = ("family", "n", "rho_control", "rho_treatment", "pattern", "fill", "unadjusted", "k")
+_CELL_COUNTS = ("retained", "first_stage_unavailable", "numeric_failures")
+_CELL_DIAGNOSTICS = ("mean_bias", "common_bias", "empirical_mean_sd", "fitted_interval_scale")
+_INTERVAL_COUNTS = ("available", "covered", "unconditional_covered")
+_INTERVAL_DIAGNOSTICS = ("width_mean", "width_median", "width_p95")
+_GATE = 0.94
+
+
+def _significant(value: object) -> float | None:
+    return None if value is None else float(f"{value:.5e}")
+
+
+def compact_cells(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Columns of the cells' keys, counts and six-significant-digit diagnostics."""
+    columns: dict[str, Any] = {
+        name: [row[name] for row in rows] for name in (*_CELL_KEYS, "tau_ratio", *_CELL_COUNTS)
+    }
+    columns |= {name: [_significant(row[name]) for row in rows] for name in _CELL_DIAGNOSTICS}
+    columns["intervals"] = {
+        component: {
+            **{
+                name: [row["intervals"][component][name] for row in rows]
+                for name in _INTERVAL_COUNTS
+            },
+            **{
+                name: [_significant(row["intervals"][component][name]) for row in rows]
+                for name in _INTERVAL_DIAGNOSTICS
+            },
+        }
+        for component in _COMPONENTS
+    }
+    return columns
+
+
+class PrimaryCheck(NamedTuple):
+    """One adjusted primary check: a cell's identity and the interval component."""
+
+    family: str
+    n: int
+    rho_control: float
+    rho_treatment: float
+    pattern: str
+    fill: str
+    unadjusted: int
+    k: int
+    tau_ratio: float
+    component: str
+
+
+def primary_lower_bounds(cells: Mapping[str, Any]) -> dict[PrimaryCheck, float | None]:
+    """Exact one-sided lower bound of each primary check from compact cells' counts.
+
+    The bound is on conditional coverage, covered over retained replicates; a cell with
+    no retained replicate has none.
+    """
+    tail = 0.05 / ADJUSTED_CHECKS
+    keys = list(zip(*(cells[name] for name in (*_CELL_KEYS, "tau_ratio")), strict=True))
+    return {
+        PrimaryCheck._make((*key, component)): _lower_bound(covered, retained, tail)
+        for component in _COMPONENTS
+        for key, covered, retained in zip(
+            keys, cells["intervals"][component]["covered"], cells["retained"], strict=True
+        )
+        if component != "common" or key[-1] == 0
+    }
+
+
+def qualified(
+    bounds: Mapping[PrimaryCheck, float | None],
+) -> tuple[frozenset[tuple[str, str]], frozenset[str]]:
+    """Interval classes and missing policies that pass the adjusted protocol's criteria.
+
+    A class needs v1's qualification and every fully observed check at or above the
+    gate; a fill policy needs every qualified class to pass all of its checks.
+    """
+    passed: dict[tuple[str, str, str], bool] = {}
+    for check, bound in bounds.items():
+        group = (check.family, check.component, check.fill)
+        passed[group] = passed.get(group, True) and bound is not None and bound >= _GATE
+    classes = frozenset(
+        (family, component)
+        for (family, component, fill), ok in passed.items()
+        if ok and fill == "refuse" and (family, component) in _QUALIFIED_INTERVALS
+    )
+    policies = {"refuse"} | {
+        fill for fill in FILLS[1:] if all(passed[(*cls, fill)] for cls in classes)
+    }
+    return classes, frozenset(policies)
+
+
 def _versions() -> dict[str, str]:
     return {
         "python": platform.python_version(),
@@ -1048,7 +1142,7 @@ def _adjusted_report(profile: str, reps: int) -> dict[str, object]:
         "reps": reps,
         "seed": ADJUSTED_SEED,
         "primary_checks": ADJUSTED_CHECKS,
-        "cells": cells,
+        "cells": compact_cells(cells),
         "first_stage": first_stage,
         "stress": stress,
         "runtime_seconds": time.perf_counter() - started,
@@ -1066,8 +1160,12 @@ def main(argv: list[str] | None = None) -> int:
         # The smoke profile ends on a partial batch, as the qualification profile does.
         reps = ADJUSTED_REPS if args.profile == "qualification" else BATCH + 16
         report = _adjusted_report(args.profile, reps)
+        count = len(ADJUSTED_FAMILIES) * len(CORRELATIONS) * len(PATTERNS) * len(FILLS)
+        count *= len(COMPOSITIONS) * len(TAU_GRID)
     else:
         reps = REPS if args.profile == "qualification" else 64
+        rows = list(_rows(reps))
+        count = len(rows)
         report = {
             "profile": args.profile,
             "protocol_sha256": sha256(PROTOCOL.read_bytes()).hexdigest(),
@@ -1075,7 +1173,7 @@ def main(argv: list[str] | None = None) -> int:
             "reps": reps,
             "seed": SEED,
             "primary_checks": PRIMARY_CHECKS,
-            "cells": list(_rows(reps)),
+            "cells": rows,
             "stress": list(_stress(reps)),
             "r_comparators": _r_comparison() if args.profile == "qualification" else None,
             "pm_mkh_counterexample": _pm_counterexample(reps),
@@ -1083,9 +1181,7 @@ def main(argv: list[str] | None = None) -> int:
     args.output.write_text(
         json.dumps(report, allow_nan=False, sort_keys=True, separators=(",", ":")) + "\n"
     )
-    cells = report["cells"]
-    assert isinstance(cells, list)
-    print(f"Wrote {len(cells)} calibration cells with {reps:,} replicates each to {args.output}")
+    print(f"Wrote {count} calibration cells with {reps:,} replicates each to {args.output}")
     return 0
 
 
