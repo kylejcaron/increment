@@ -1148,7 +1148,9 @@ def test_saved_runs_lists_one_experiments_runs_from_their_manifests(tmp_path):
         store = ParquetResultsStore(tmp_path)
         first = _save(store, rows, run_id="run-1", analysis_spec_hash="aaa", committed_day=2)
         second = _save(store, rows, run_id="run-1", analysis_spec_hash="bbb", committed_day=3)
-        _save(store, rows, run_id="damaged", analysis_spec_hash="aaa", committed_day=4)
+        damaged_run = _save(
+            store, rows, run_id="damaged", analysis_spec_hash="aaa", committed_day=4
+        )
         v3_cells, v3_scope = _cells(rows, run_id="v3", analysis_spec_hash="aaa")
         v3 = replace(
             _run(rows, v3_cells, v3_scope, run_id="v3", analysis_spec_hash="aaa", committed_day=5),
@@ -1181,6 +1183,8 @@ def test_saved_runs_lists_one_experiments_runs_from_their_manifests(tmp_path):
     assert listed[0].manifest_hash == first.manifest_hash
     assert listed[1].committed_at == second.committed_at
     assert listed[1].manifest_hash == second.manifest_hash
+    assert listed[2].committed_at == damaged_run.committed_at
+    assert listed[2].manifest_hash == damaged_run.manifest_hash
     assert listed[3].committed_at == v3.committed_at
     assert listed[3].manifest_hash == v3.manifest_hash
     for item in listed:
@@ -1217,8 +1221,9 @@ def test_saved_runs_and_latest_break_save_time_ties_by_run_id_then_analysis(tmp_
                 analysis_spec_hash=analysis,
                 committed_day=2,
             )
-        # File names sort against the listing order in each case, so a store that
-        # kept directory order would return the wrong run.
+        # Listing order is by save time, run ID, then analysis hash; none follows file
+        # names (run-1 sorts first in exp-a, last in exp-b) and directory order is
+        # arbitrary, so a store keeping either would fail one of these cases.
         assert run_record_key("exp-a", "aaa", "run-1") < run_record_key("exp-a", "aaa", "run-2")
         assert run_record_key("exp-b", "aaa", "run-1") > run_record_key("exp-b", "aaa", "run-2")
         assert run_record_key("exp-a", "aaa", "run-1") > run_record_key("exp-a", "bbb", "run-1")

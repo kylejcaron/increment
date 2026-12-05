@@ -20,13 +20,18 @@ from increment.store.parquet import (
     _decode_manifest,
     _encode_manifest,
     _raise_unsupported_format,
+    _saved_run,
 )
 from increment.store.types import (
     HistorySelector,
     Run,
     RunHandle,
+    SavedRun,
+    _listing_key,
     _matches_contrast,
+    _require_identity,
     history_table,
+    latest_run,
     pinned_run,
     run_record_key,
 )
@@ -240,6 +245,22 @@ class WarehouseResultsStore:
                 return []
             raise
 
+    def saved_runs(self, experiment_id: str) -> tuple[SavedRun, ...]:
+        """List an experiment's saved runs, oldest first, from their manifests alone.
+
+        Each saved run in the schema is read in full, one query per run.
+        """
+        _require_identity({"experiment_id": experiment_id})
+        listed = []
+        for name in self._table_names():
+            if not self._is_committed_name(name):
+                continue
+            manifest = self._read_manifest_name(name)
+            if manifest["experiment_id"] != experiment_id:
+                continue
+            listed.append(_saved_run(manifest, record={"table": name}))
+        return tuple(sorted(listed, key=_listing_key))
+
     def open_run(
         self, experiment_id: str, analysis_spec_hash: str, run_id: str | None = None
     ) -> RunHandle:
@@ -291,7 +312,7 @@ class WarehouseResultsStore:
                 analysis_spec_hash=analysis_spec_hash,
                 run_id=run_id,
             )
-        return pinned_run(max(matches, key=lambda run: run.committed_at))
+        return pinned_run(latest_run(matches))
 
     def query(self, experiment_id: str, analysis_spec_hash: str, run_id: str | None = None):
         return self.open_run(experiment_id, analysis_spec_hash, run_id).envelope().to_arrow()

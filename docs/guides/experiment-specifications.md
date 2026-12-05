@@ -115,6 +115,41 @@ assert reopened.decisions == saved.decisions
 A reopened result recomputes its decisions from the saved cells; live readouts
 are not saved, so its `live_rows` holds `None` for every cell.
 
+### Find a saved run in a later session
+
+Name the run you will cite with `run_id=`. A later session lists the experiment's
+saved runs, oldest first, and opens the one it names by the listed key, without
+rebuilding the analysis hash from the experiment:
+
+```python
+from tempfile import TemporaryDirectory
+
+with TemporaryDirectory() as directory:
+    increment.run(
+        experiment, reader, results_store=ParquetResultsStore(directory), run_id="final-readout"
+    )
+    later = ParquetResultsStore(directory)
+    item = next(
+        i for i in later.saved_runs(experiment.experiment_id) if i.run_id == "final-readout"
+    )
+    handle = later.open_run(item.experiment_id, item.analysis_spec_hash, item.run_id)
+    assert handle.run.manifest_hash == item.manifest_hash
+```
+
+Each item holds the run's key, save time, manifest hash, metric names, method
+names and whether it was saved with paired outcomes. A rerun does not replace an
+earlier run: the store deletes no run, so both stay listed and `run_id` tells
+them apart. `manifest_hash` is what the store holds now; compare it with a hash
+recorded when the run was reported, such as an archive row or a catalog, to
+show the run has not changed since.
+
+Listing reads the saved manifest of every run in the directory or schema, so
+it checks no run's contents; opening a run does. A damaged record refuses with
+`store.run.corrupt`. In a directory, the refusal context's `path` names the
+damaged file; move it out of the directory. In a warehouse, the context's
+`table` names the table; drop it or move it to another schema. Restore either
+from a backup if one exists, then list again.
+
 ## Save selected segments with the complete decision
 
 `View.breakout(..., metrics=(metric, ...))` selects registered metric definitions
