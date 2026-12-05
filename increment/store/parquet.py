@@ -149,6 +149,8 @@ def _read_routed_manifest(path: Path) -> dict[str, Any]:
         try:
             metadata = pq.read_schema(handle).metadata
         except Exception as exc:
+            if isinstance(exc, OSError) and exc.errno is not None:
+                raise
             _refuse_unreadable(path.stem, exc, path=path)
     manifest = _read_manifest(metadata, run_id=path.stem, path=path)
     if path.stem != run_record_key(
@@ -295,6 +297,8 @@ class ParquetResultsStore:
             try:
                 table = pq.read_table(handle)
             except Exception as exc:
+                if isinstance(exc, OSError) and exc.errno is not None:
+                    raise
                 _refuse_unreadable(path.stem, exc, path=path)
         try:
             return self._load(table, run_id=path.stem)

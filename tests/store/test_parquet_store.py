@@ -1,4 +1,5 @@
 import copy
+import errno
 import json
 import os
 import pickle
@@ -1180,6 +1181,49 @@ def test_a_run_file_that_cannot_be_read_raises_the_operating_system_error(tmp_pa
                     operation()
         finally:
             path.chmod(0o600)
+    finally:
+        resolver.close()
+
+
+class _TimingOutFile:
+    """A run file whose reads fail the way a stalled network file system does."""
+
+    def __init__(self, handle):
+        self._handle = handle
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc_info):
+        self._handle.close()
+
+    def read(self, *args):
+        raise OSError(errno.ETIMEDOUT, "read timed out")
+
+    def __getattr__(self, name):
+        return getattr(self._handle, name)
+
+
+def test_a_run_file_whose_read_times_out_raises_the_operating_system_error(tmp_path, monkeypatch):
+    experiment, resolver = _analysis()
+    try:
+        rows = view_readout(experiment, resolver)
+        store = ParquetResultsStore(tmp_path)
+        _save(store, rows, run_id="run-1")
+        original = Path.open
+
+        def timing_out_open(self, *args, **kwargs):
+            handle = original(self, *args, **kwargs)
+            return _TimingOutFile(handle) if self.suffix == ".parquet" else handle
+
+        monkeypatch.setattr(Path, "open", timing_out_open)
+        for operation in (
+            lambda: store.saved_runs("exp"),
+            lambda: store.open_run("exp", "spec"),
+            lambda: store.open_run("exp", "spec", "run-1"),
+        ):
+            with pytest.raises(TimeoutError):
+                operation()
     finally:
         resolver.close()
 
