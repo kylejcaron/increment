@@ -151,6 +151,8 @@ class _RegistrationFact(_Record):
     registration_available_at: _Time
     rule_id: _Text
     rule_version: _Text
+    # Registered after its results: facts before the registration are not refused.
+    backfilled: bool = False
 
 
 class PortfolioExperiment(_RegistrationFact):
@@ -203,66 +205,210 @@ class DecisionSummary(_Record):
         return self.n_win + self.n_loss + self.n_inconclusive
 
 
+# A roster entry's fields that are not part of its timeline.
+_RULE_FIELDS = frozenset({"intervention_class", "rule_id", "rule_version"})
+
+
+class _Timeline(_Record):
+    """An experiment's registration and recorded facts, without its class and decision rule."""
+
+    experiment_id: _Text
+    registered_at: _Time
+    registration_available_at: _Time
+    backfilled: bool = False
+    decisions: tuple[TerminalDecision, ...] = ()
+    stops: tuple[ExperimentStop, ...] = ()
+    integrity_findings: tuple[IntegrityFinding, ...] = ()
+    deployments: tuple[DeploymentEvent, ...] = ()
+
+
+def _timeline_of(entry: PortfolioExperiment) -> _Timeline:
+    return _Timeline(**{name: value for name, value in entry if name not in _RULE_FIELDS})
+
+
+def _registered_by(entry: _Timeline | PortfolioExperiment, cutoff: datetime) -> bool:
+    """Whether a cutoff sees the experiment: its registration was available by then."""
+    return entry.registration_available_at <= cutoff
+
+
+def _check_registration(
+    *, experiment_id: str, registered_at: datetime, registration_available_at: datetime
+) -> None:
+    if registered_at > registration_available_at:
+        _raise(
+            INVALID_CHRONOLOGY.code,
+            event="registration",
+            occurred_at=utc_iso(registered_at),
+            experiment_id=experiment_id,
+            limit=on_or_before(registration_available_at, "when the registration became available"),
+        )
+
+
+def _check_event(
+    event: _TimedEvent,
+    *,
+    experiment_id: str,
+    registered_at: datetime,
+    kind: str,
+    backfilled: bool,
+) -> None:
+    """Refuse an event before the registration, unless backfilled, or available before it occurred."""
+    if event.occurred_at < registered_at and not backfilled:
+        limit = on_or_after(registered_at, "when the experiment was registered")
+    elif event.occurred_at > event.available_at:
+        limit = on_or_before(event.available_at, "when it became available")
+    else:
+        return
+    _raise(
+        INVALID_CHRONOLOGY.code,
+        event=kind,
+        occurred_at=utc_iso(event.occurred_at),
+        experiment_id=experiment_id,
+        limit=limit,
+    )
+
+
+def _check_decision_time(
+    decision: TerminalDecision, *, experiment_id: str, registration_available_at: datetime
+) -> None:
+    if decision.occurred_at < registration_available_at:
+        _raise(
+            INVALID_CHRONOLOGY.code,
+            event="decision",
+            occurred_at=utc_iso(decision.occurred_at),
+            experiment_id=experiment_id,
+            limit=on_or_after(registration_available_at, "when the registration became available"),
+        )
+
+
+def _check_claim(
+    decision: TerminalDecision, *, experiment_id: str, registered_rule: tuple[str, str]
+) -> None:
+    """Refuse a decision under another rule or citing evidence it could not have used."""
+    actual_rule = (decision.rule_id, decision.rule_version)
+    if actual_rule != registered_rule:
+        _raise(
+            "portfolio.decision.rule_mismatch",
+            experiment_id=experiment_id,
+            registered_rule=registered_rule,
+            actual_rule=actual_rule,
+        )
+    for reference in decision.evidence:
+        if reference.experiment_id != experiment_id:
+            _raise(
+                "portfolio.decision.evidence_experiment_mismatch",
+                experiment_id=experiment_id,
+                evidence_experiment_id=reference.experiment_id,
+            )
+        if not reference.occurred_at <= reference.available_at <= decision.occurred_at:
+            _raise(
+                "portfolio.decision.evidence_unavailable_at_decision",
+                experiment_id=experiment_id,
+                digest=reference.digest,
+            )
+
+
+def _check_launches(
+    launch: DeploymentEvent | None, confirmation: DeploymentEvent | None, experiment_id: str
+) -> None:
+    """Refuse a no-launch confirmation at or after the earliest launch."""
+    if (
+        launch is not None
+        and confirmation is not None
+        and confirmation.occurred_at >= launch.occurred_at
+    ):
+        _raise("portfolio.deployment.conflicting_history", experiment_id=experiment_id)
+
+
+def _check_timeline(timeline: _Timeline) -> None:
+    """Refuse every fact ``summarize_decisions`` would refuse at some cutoff, rule aside."""
+    experiment_id = timeline.experiment_id
+    _check_registration(
+        experiment_id=experiment_id,
+        registered_at=timeline.registered_at,
+        registration_available_at=timeline.registration_available_at,
+    )
+    labeled: tuple[tuple[str, tuple[_TimedEvent, ...]], ...] = (
+        ("decision", timeline.decisions),
+        ("stop", timeline.stops),
+        ("integrity finding", timeline.integrity_findings),
+        ("deployment", timeline.deployments),
+    )
+    for kind, events in labeled:
+        for event in events:
+            _check_event(
+                event,
+                experiment_id=experiment_id,
+                registered_at=timeline.registered_at,
+                kind=kind,
+                backfilled=timeline.backfilled,
+            )
+    if not timeline.backfilled:
+        for decision in timeline.decisions:
+            _check_decision_time(
+                decision,
+                experiment_id=experiment_id,
+                registration_available_at=timeline.registration_available_at,
+            )
+    launches = [event for event in timeline.deployments if event.launched]
+    confirmations = [event for event in timeline.deployments if not event.launched]
+    _check_launches(
+        min(launches, key=_occurred_at) if launches else None,
+        max(confirmations, key=_occurred_at) if confirmations else None,
+        experiment_id,
+    )
+
+
+def _occurred_at(event: _TimedEvent) -> datetime:
+    return event.occurred_at
+
+
+def _check_experiment(entry: PortfolioExperiment) -> None:
+    """Check each decision's rule and evidence, then the experiment's timeline."""
+    for decision in entry.decisions:
+        _check_claim(
+            decision,
+            experiment_id=entry.experiment_id,
+            registered_rule=(entry.rule_id, entry.rule_version),
+        )
+    _check_timeline(_timeline_of(entry))
+
+
 def _visible[T: _TimedEvent](
     events: Iterable[T], entry: PortfolioExperiment, cutoff: datetime, kind: str
 ) -> Iterator[T]:
     for event in events:
         if event.available_at > cutoff:
             continue
-        if entry.registered_at <= event.occurred_at <= event.available_at:
-            yield event
-            continue
-        _raise(
-            INVALID_CHRONOLOGY.code,
-            event=kind,
-            occurred_at=utc_iso(event.occurred_at),
+        _check_event(
+            event,
             experiment_id=entry.experiment_id,
-            limit=on_or_after(entry.registered_at, "when the experiment was registered")
-            if event.occurred_at < entry.registered_at
-            else on_or_before(event.available_at, "when it became available"),
+            registered_at=entry.registered_at,
+            kind=kind,
+            backfilled=entry.backfilled,
         )
+        yield event
 
 
 def _terminal(entry: PortfolioExperiment, cutoff: datetime) -> TerminalDecision | None:
     decision = None
-    registered_rule = (entry.rule_id, entry.rule_version)
     for event in _visible(entry.decisions, entry, cutoff, "decision"):
         if decision is not None and decision != event:
             _raise("portfolio.decision.conflicting_terminal", experiment_id=entry.experiment_id)
         decision = event
     if decision is None:
         return None
-    if decision.occurred_at < entry.registration_available_at:
-        _raise(
-            INVALID_CHRONOLOGY.code,
-            event="decision",
-            occurred_at=utc_iso(decision.occurred_at),
+    if not entry.backfilled:
+        _check_decision_time(
+            decision,
             experiment_id=entry.experiment_id,
-            limit=on_or_after(
-                entry.registration_available_at, "when the registration became available"
-            ),
+            registration_available_at=entry.registration_available_at,
         )
-    actual_rule = (decision.rule_id, decision.rule_version)
-    if actual_rule != registered_rule:
-        _raise(
-            "portfolio.decision.rule_mismatch",
-            experiment_id=entry.experiment_id,
-            registered_rule=registered_rule,
-            actual_rule=actual_rule,
-        )
-    for reference in decision.evidence:
-        if reference.experiment_id != entry.experiment_id:
-            _raise(
-                "portfolio.decision.evidence_experiment_mismatch",
-                experiment_id=entry.experiment_id,
-                evidence_experiment_id=reference.experiment_id,
-            )
-        if not reference.occurred_at <= reference.available_at <= decision.occurred_at:
-            _raise(
-                "portfolio.decision.evidence_unavailable_at_decision",
-                experiment_id=entry.experiment_id,
-                digest=reference.digest,
-            )
+    _check_claim(
+        decision,
+        experiment_id=entry.experiment_id,
+        registered_rule=(entry.rule_id, entry.rule_version),
+    )
     return decision
 
 
@@ -286,9 +432,8 @@ def _deployment(
             )
         ):
             confirmation = event
+    _check_launches(launch, confirmation, entry.experiment_id)
     if launch is not None:
-        if confirmation is not None and confirmation.occurred_at >= launch.occurred_at:
-            _raise("portfolio.deployment.conflicting_history", experiment_id=entry.experiment_id)
         return "launched", launch
     if confirmation is not None and confirmation.occurred_at == cutoff:
         return "not_launched", confirmation
@@ -322,6 +467,7 @@ def _row(entry: PortfolioExperiment, cutoff: datetime) -> DecisionRow:
         registration_available_at=entry.registration_available_at,
         rule_id=entry.rule_id,
         rule_version=entry.rule_version,
+        backfilled=entry.backfilled,
         status=status,
         reason=reason,
         decision=decision,
@@ -338,7 +484,9 @@ def summarize_decisions(
     """Count declared winners and observed launches by an inclusive cutoff.
 
     Args:
-        roster: The organization's complete, eligible experiment roster.
+        roster: The organization's complete, eligible experiment roster. An entry with
+            ``backfilled=True`` may hold facts from before its registration; it is still
+            counted only from its registration on.
         as_of: Cutoff with a time zone. Later observations are excluded.
 
     Returns:
@@ -355,18 +503,13 @@ def summarize_decisions(
     cutoff = _in_utc(as_of)
     by_id: dict[str, DecisionRow] = {}
     for entry in roster:
-        if entry.registration_available_at > cutoff:
+        if not _registered_by(entry, cutoff):
             continue
-        if entry.registered_at > entry.registration_available_at:
-            _raise(
-                INVALID_CHRONOLOGY.code,
-                event="registration",
-                occurred_at=utc_iso(entry.registered_at),
-                experiment_id=entry.experiment_id,
-                limit=on_or_before(
-                    entry.registration_available_at, "when the registration became available"
-                ),
-            )
+        _check_registration(
+            experiment_id=entry.experiment_id,
+            registered_at=entry.registered_at,
+            registration_available_at=entry.registration_available_at,
+        )
         if entry.experiment_id in by_id:
             _raise("portfolio.roster.duplicate_experiment", experiment_id=entry.experiment_id)
         by_id[entry.experiment_id] = _row(entry, cutoff)

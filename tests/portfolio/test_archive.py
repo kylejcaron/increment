@@ -37,14 +37,21 @@ from increment._replication_evidence import removed_run_of
 from increment.errors import CodedError, InvalidRequestError
 from increment.portfolio import (
     ArchivedMetric,
+    DecisionEvidence,
+    DeploymentEvent,
     EvidenceCorpus,
     ExperimentArchive,
+    ExperimentStop,
+    IntegrityFinding,
     JointCapture,
     JointProtocol,
+    PortfolioExperiment,
+    TerminalDecision,
     TrialEvidence,
     TrialRegistration,
     capture_joint,
     estimate_trial_relationship,
+    summarize_decisions,
 )
 from increment.results import AnalysisEnvelope
 from increment.semantics.design import Encouragement, ExclusionRestriction, UptakeSpec
@@ -1154,7 +1161,27 @@ def _local(days, seconds=0):
     return lambda _saved: moment
 
 
+def _stop(occurred_at, available_at=None, reason="paused for a pricing incident"):
+    available_at = occurred_at if available_at is None else available_at
+    return ExperimentStop(occurred_at=occurred_at, available_at=available_at, reason=reason)
+
+
+def _decision(occurred_at, outcome="win", rule_id="checkout-ship", rule_version="1"):
+    return TerminalDecision(
+        outcome=outcome,
+        rule_id=rule_id,
+        rule_version=rule_version,
+        occurred_at=occurred_at,
+        available_at=occurred_at,
+    )
+
+
+def _at_time(moment):
+    return lambda _saved: moment
+
+
 @pytest.mark.integration
+@pytest.mark.grid("one case per row of the spec's ordering label table")
 @pytest.mark.parametrize(
     ("act", "event", "eid", "at"),
     [
@@ -1234,6 +1261,58 @@ def _local(days, seconds=0):
             "east",
             _local(1, seconds=1),
             id="registration-after-removed-pin",
+        ),
+        pytest.param(
+            lambda a, s: a.record("east", _stop(REGISTERED - DAY)),
+            "stop",
+            "east",
+            _at_time(REGISTERED - DAY),
+            id="stop-before-registration",
+        ),
+        pytest.param(
+            lambda a, s: a.record(
+                "east",
+                IntegrityFinding(
+                    occurred_at=BASE + 2 * DAY, available_at=BASE + DAY, reason="logs missing"
+                ),
+            ),
+            "integrity finding",
+            "east",
+            _at_time(BASE + 2 * DAY),
+            id="finding-available-before-it-occurred",
+        ),
+        pytest.param(
+            lambda a, s: (
+                _register(
+                    a, "east", replace=True, registration_available_at=REGISTERED + 2 * DAY, **RULE
+                ),
+                a.record("east", _decision(REGISTERED + DAY)),
+            ),
+            "decision",
+            "east",
+            _at_time(REGISTERED + DAY),
+            id="decision-before-registration-available",
+        ),
+        pytest.param(
+            # The rule's adoption at registration lifts the effective availability, so
+            # only the declared time shows the error.
+            lambda a, s: _register(
+                a, "east", replace=True, registration_available_at=REGISTERED - DAY, **RULE
+            ),
+            "registration",
+            "east",
+            _at_time(REGISTERED),
+            id="registration-available-before-registered",
+        ),
+        pytest.param(
+            lambda a, s: (
+                a.record("east", _stop(REGISTERED + DAY)),
+                _reregister(a, "east", REGISTERED + 2 * DAY),
+            ),
+            "stop",
+            "east",
+            _at_time(REGISTERED + DAY),
+            id="registration-moved-after-a-stop",
         ),
     ],
 )
@@ -2999,3 +3078,423 @@ def test_register_frame_accepts_every_register_keyword(tmp_path):
     by_frame.save()
     by_hand.save()
     assert (tmp_path / "by-frame.json").read_bytes() == (tmp_path / "by-hand.json").read_bytes()
+
+
+# Recorded decisions, stops, launches and findings. Expected rows come from the decision
+# guide's hand-built roster and the ledger's ordering rules, not from the archive.
+DECISION_RULE: dict[str, Any] = {"rule_id": "checkout-decision", "rule_version": "1"}
+
+
+def _jan(day):
+    return datetime(2026, 1, day, tzinfo=UTC)
+
+
+GUIDE_REGISTRATION: dict[str, Any] = {
+    "intervention_class": "checkout",
+    "registered_at": _jan(1),
+    "registration_available_at": _jan(1),
+} | DECISION_RULE
+GUIDE_DECIDED: dict[str, Any] = {"occurred_at": _jan(3), "available_at": _jan(3)} | DECISION_RULE
+GUIDE_LAUNCH = DeploymentEvent(occurred_at=_jan(4), available_at=_jan(4), launched=True)
+GUIDE_STOP = ExperimentStop(occurred_at=_jan(2), available_at=_jan(2), reason="cancelled")
+# docs/guides/portfolio-decisions.md, "Build a report".
+GUIDE_ROSTER = (
+    PortfolioExperiment(
+        experiment_id="express-checkout",
+        decisions=(TerminalDecision(outcome="win", **GUIDE_DECIDED),),
+        **GUIDE_REGISTRATION,
+    ),
+    PortfolioExperiment(
+        experiment_id="payment-copy",
+        decisions=(TerminalDecision(outcome="loss", **GUIDE_DECIDED),),
+        deployments=(GUIDE_LAUNCH,),
+        **GUIDE_REGISTRATION,
+    ),
+    PortfolioExperiment(
+        experiment_id="saved-address",
+        decisions=(TerminalDecision(outcome="inconclusive", **GUIDE_DECIDED),),
+        **GUIDE_REGISTRATION,
+    ),
+    PortfolioExperiment(
+        experiment_id="delivery-preview", stops=(GUIDE_STOP,), **GUIDE_REGISTRATION
+    ),
+    PortfolioExperiment(experiment_id="discount-entry", **GUIDE_REGISTRATION),
+)
+GUIDE_IDS = (
+    "express-checkout",
+    "payment-copy",
+    "saved-address",
+    "delivery-preview",
+    "discount-entry",
+)
+
+
+def _guide_archive(tmp_path):
+    archive = ExperimentArchive.create(tmp_path / "archive.json")
+    _add_program(archive, **DECISION_RULE, rule_available_at=_jan(1))
+    for eid in GUIDE_IDS:
+        _register(archive, eid, registered_at=_jan(1))
+    for eid, outcome in (
+        ("express-checkout", "win"),
+        ("payment-copy", "loss"),
+        ("saved-address", "inconclusive"),
+    ):
+        archive.record(eid, TerminalDecision(outcome=outcome, **GUIDE_DECIDED))
+    archive.record("payment-copy", GUIDE_LAUNCH)
+    archive.record("delivery-preview", GUIDE_STOP)
+    return archive
+
+
+def _rule_archive(tmp_path, **rule):
+    archive = ExperimentArchive.create(tmp_path / "archive.json")
+    _add_program(archive, **(rule or RULE))
+    for eid in MARKETS:
+        _register(archive, eid)
+    return archive
+
+
+def _roster_entry(archive, eid):
+    return next(
+        entry for entry in archive.decision_roster("checkout") if entry.experiment_id == eid
+    )
+
+
+def _decision_row(archive, eid, as_of):
+    rows = summarize_decisions(archive.decision_roster("checkout"), as_of=as_of).rows
+    return next((row for row in rows if row.experiment_id == eid), None)
+
+
+def test_decision_roster_reports_the_decision_guide(tmp_path):
+    archive = _guide_archive(tmp_path)
+    report = summarize_decisions(archive.decision_roster("checkout"), as_of=_jan(4))
+    assert report == summarize_decisions(GUIDE_ROSTER, as_of=_jan(4))
+    assert (report.observed_win_fraction, report.n_launched) == (0.2, 1)
+    assert report.completed_win_fraction == pytest.approx(1 / 3)
+    assert [row.experiment_id for row in report.rows] == sorted(GUIDE_IDS)
+
+
+def test_recorded_events_keep_every_field(tmp_path):
+    evidence = DecisionEvidence(
+        experiment_id="east",
+        digest="sha256:" + "c4" * 32,
+        family_id="checkout-family",
+        run_id="run-2",
+        occurred_at=REGISTERED + DAY,
+        available_at=REGISTERED + 2 * DAY,
+    )
+    decision = TerminalDecision(
+        outcome="win",
+        rule_id="checkout-ship",
+        rule_version="1",
+        occurred_at=REGISTERED + 3 * DAY,
+        available_at=REGISTERED + 4 * DAY,
+        evidence=(evidence,),
+        reason="revenue improved and every guardrail held",
+        validation_link="https://reviews.example.com/checkout/east",
+    )
+    stop = _stop(REGISTERED + DAY, REGISTERED + 2 * DAY)
+    finding = IntegrityFinding(
+        occurred_at=REGISTERED + 2 * DAY,
+        available_at=REGISTERED + 3 * DAY,
+        reason="assignment logs missing for one day",
+    )
+    launch = DeploymentEvent(
+        occurred_at=REGISTERED + 5 * DAY, available_at=REGISTERED + 6 * DAY, launched=True
+    )
+    for instance in (evidence, decision, stop, finding, launch):
+        assert instance.model_fields_set == set(type(instance).model_fields)
+    archive = _rule_archive(tmp_path)
+    for event in (launch, finding, stop, decision):
+        archive.record("east", event)
+    archive.save()
+
+    reopened = ExperimentArchive.open(tmp_path / "archive.json")
+    east = _roster_entry(reopened, "east")
+    assert (east.decisions, east.stops, east.integrity_findings, east.deployments) == (
+        (decision,),
+        (stop,),
+        (finding,),
+        (launch,),
+    )
+    assert reopened.recorded_events("east") == (decision, stop, finding, launch)
+
+
+def test_decision_before_registration_is_available_refuses_like_the_ledger(tmp_path):
+    archive = _rule_archive(tmp_path)
+    _register(archive, "east", replace=True, registration_available_at=REGISTERED + 2 * DAY)
+    decision = _decision(REGISTERED + DAY)
+    with pytest.raises(InvalidRequestError) as recorded:
+        archive.record("east", decision)
+    by_hand = PortfolioExperiment.model_validate(
+        dict(_roster_entry(archive, "east")) | {"decisions": (decision,)}
+    )
+    with pytest.raises(InvalidRequestError) as summarized:
+        summarize_decisions((by_hand,), as_of=REGISTERED + 3 * DAY)
+    for excinfo in (recorded, summarized):
+        assert _code(excinfo) == "portfolio.event.invalid_chronology"
+        assert excinfo.value.context["event"] == "decision"
+
+
+def test_rule_declared_after_the_decision_refuses(tmp_path):
+    archive = _rule_archive(tmp_path, **DECISION_RULE, rule_available_at=REGISTERED)
+    decision = TerminalDecision(
+        outcome="win",
+        occurred_at=REGISTERED + 3 * DAY,
+        available_at=REGISTERED + 3 * DAY,
+        **DECISION_RULE,
+    )
+
+    def redate(at):
+        _add_program(archive, replace=True, **DECISION_RULE, rule_available_at=at)
+
+    def visible_at_day_4():
+        report = summarize_decisions(
+            archive.decision_roster("checkout"), as_of=REGISTERED + 4 * DAY
+        )
+        return {row.experiment_id for row in report.rows}
+
+    redate(REGISTERED + 5 * DAY)
+    with pytest.raises(InvalidRequestError) as excinfo:
+        archive.record("east", decision)
+    context = excinfo.value.context
+    assert (_code(excinfo), context["event"]) == ("portfolio.event.invalid_chronology", "decision")
+    assert (REGISTERED + 5 * DAY).isoformat() in str(context["limit"])
+    assert REGISTERED.isoformat() not in str(context["limit"])
+    assert _roster_entry(archive, "east").registration_available_at == REGISTERED + 5 * DAY
+    assert "east" not in visible_at_day_4()
+
+    redate(REGISTERED + 2 * DAY)
+    archive.record("east", decision)
+    with pytest.raises(InvalidRequestError) as excinfo:
+        redate(REGISTERED + DAY)
+    assert _code(excinfo) == "portfolio.archive.duplicate_entry"
+    assert _roster_entry(archive, "east").registration_available_at == REGISTERED + 2 * DAY
+
+    assert "north" in visible_at_day_4()
+    _register(
+        archive,
+        "north",
+        replace=True,
+        rule_id="checkout-decision",
+        rule_version="2",
+        rule_available_at=REGISTERED + 6 * DAY,
+    )
+    assert "north" not in visible_at_day_4()
+
+
+def test_record_refuses_future_times(tmp_path):
+    archive = _rule_archive(tmp_path)
+    for stop, field in (
+        (_stop(NOW + SECOND), "occurred_at"),
+        (_stop(NOW, NOW + SECOND), "available_at"),
+    ):
+        with pytest.raises(InvalidRequestError) as excinfo:
+            archive.record("east", stop)
+        context = excinfo.value.context
+        assert (_code(excinfo), context["model"], context["field"]) == (
+            "model.field.range",
+            "ExperimentArchive.record",
+            field,
+        )
+    assert archive.recorded_events("east") == ()
+
+
+def test_only_decisions_need_a_rule(tmp_path):
+    archive = ExperimentArchive.create(tmp_path / "archive.json")
+    _add_program(archive)
+    for eid in MARKETS:
+        _register(archive, eid)
+    stop = _stop(REGISTERED + DAY)
+    archive.record("east", stop)
+    assert archive.recorded_events("east") == (stop,)
+    archive.remove_event("east", stop)
+    assert archive.recorded_events("east") == ()
+    archive.record("east", stop)
+
+    decision = _decision(REGISTERED + 2 * DAY, **DECISION_RULE)
+    without_rule = (
+        (lambda: archive.decision_roster("checkout"), "decision_roster"),
+        (lambda: archive.record("east", decision), "record"),
+    )
+    for attempt, method in without_rule:
+        with pytest.raises(InvalidRequestError) as excinfo:
+            attempt()
+        assert _code(excinfo) == "portfolio.archive.missing_entry"
+        assert excinfo.value.context["model"] == f"ExperimentArchive.{method}"
+
+    _add_program(archive, replace=True, **DECISION_RULE, rule_available_at=REGISTERED)
+    with pytest.raises(InvalidRequestError) as excinfo:
+        archive.record("east", decision.model_copy(update={"rule_version": "2"}))
+    assert _code(excinfo) == "portfolio.decision.rule_mismatch"
+    archive.record("east", decision)
+    changed_rule = DECISION_RULE | {"rule_version": "2"}
+    for attempt in (
+        lambda: _add_program(archive, replace=True, **changed_rule),
+        lambda: _register(archive, "east", replace=True, **changed_rule),
+    ):
+        with pytest.raises(InvalidRequestError) as excinfo:
+            attempt()
+        assert _code(excinfo) == "portfolio.decision.rule_mismatch"
+    for event in (decision.model_copy(update={"outcome": "loss"}), stop):
+        with pytest.raises(InvalidRequestError) as excinfo:
+            archive.record("east", event)
+        assert _code(excinfo) == "portfolio.archive.duplicate_entry"
+    for attempt, method in (
+        (lambda: archive.decision_roster("payments"), "decision_roster"),
+        (lambda: archive.recorded_events("nowhere"), "recorded_events"),
+    ):
+        with pytest.raises(InvalidRequestError) as excinfo:
+            attempt()
+        assert _code(excinfo) == "portfolio.archive.missing_entry"
+        assert excinfo.value.context["model"] == f"ExperimentArchive.{method}"
+    assert archive.recorded_events("east") == (decision, stop)
+    assert (
+        _roster_entry(archive, "east").rule_id,
+        _roster_entry(archive, "east").rule_version,
+    ) == (
+        "checkout-decision",
+        "1",
+    )
+
+
+def test_override_rule_applies_to_its_experiment(tmp_path):
+    archive = _rule_archive(tmp_path, **DECISION_RULE, rule_available_at=REGISTERED)
+    _register(
+        archive,
+        "east",
+        replace=True,
+        rule_id="checkout-ship",
+        rule_version="3",
+        rule_available_at=REGISTERED,
+    )
+    rules = {
+        entry.experiment_id: (entry.rule_id, entry.rule_version)
+        for entry in archive.decision_roster("checkout")
+    }
+    assert rules == {"east": ("checkout-ship", "3")} | dict.fromkeys(
+        MARKETS[1:], ("checkout-decision", "1")
+    )
+
+
+@pytest.mark.integration
+def test_correcting_a_registration_keeps_recorded_facts(saved):
+    archive = _archive(saved)
+    _add_program(archive, replace=True, **RULE)
+    override = {"rule_id": "checkout-ship", "rule_version": "3", "rule_available_at": REGISTERED}
+    _register(archive, "east", replace=True, **override)
+    _pin(archive, saved, "east", BASE)
+    archive.record("east", _decision(BASE + DAY, rule_version="3"))
+    archive.record("east", _stop(BASE + 2 * DAY))
+    before = _roster_entry(archive, "east")
+
+    _register(archive, "east", replace=True, registration_available_at=REGISTERED + DAY)
+    after = _roster_entry(archive, "east")
+    assert after.registration_available_at == REGISTERED + DAY
+    assert dict(after) | {"registration_available_at": REGISTERED} == dict(before)
+    assert (after.rule_id, after.rule_version) == ("checkout-ship", "3")
+    archive.save()
+    assert _saved_experiments(saved)["east"]["run"]["run_id"] == saved.runs["east"].run_id
+    _register(archive, "east", replace=True)
+    assert _roster_entry(archive, "east").registration_available_at == REGISTERED + DAY
+    with pytest.raises(InvalidRequestError) as excinfo:
+        _register(archive, "east", replace=True, control="legacy")
+    assert _code(excinfo) == "portfolio.archive.duplicate_entry"
+
+    _register(archive, "west", replace=True, **override)
+    _register(archive, "west", replace=True, rule_id="checkout-ship", rule_version="1")
+    _add_program(archive, replace=True, **RULE | {"rule_version": "2"})
+    west = _roster_entry(archive, "west")
+    assert (west.rule_id, west.rule_version) == ("checkout-ship", "2")
+
+
+def test_open_refuses_facts_recording_would_refuse(tmp_path):
+    def stop_before_registration(east):
+        east["stops"][0]["occurred_at"] = "2026-01-04T00:00:00Z"
+
+    def removal_before_pin(east):
+        east["removed_runs"][0]["removed_at"] = "2026-01-13T00:00:00Z"
+
+    def pin_before_registration(east):
+        east["run"]["pinned_at"] = "2026-01-04T00:00:00Z"
+
+    def decision_under_another_rule(east):
+        east["decision"]["rule_version"] = "4"
+
+    edits = (
+        (stop_before_registration, "portfolio.event.invalid_chronology", "stop"),
+        (removal_before_pin, "portfolio.event.invalid_chronology", "run removal"),
+        (pin_before_registration, "portfolio.event.invalid_chronology", "archive pin"),
+        (decision_under_another_rule, "portfolio.decision.rule_mismatch", None),
+    )
+    for edit, code, event in edits:
+        data = json.loads(FIXTURE_V2.read_text())
+        edit(data["experiments"]["east"])
+        path = tmp_path / f"{edit.__name__}.json"
+        path.write_text(_canonical(data))
+        with pytest.raises(InvalidRequestError) as excinfo:
+            ExperimentArchive.open(path)
+        assert _code(excinfo) == code
+        assert excinfo.value.context.get("event") == event
+
+
+def test_remove_event_then_record_moves_a_stop(tmp_path):
+    archive = _rule_archive(tmp_path)
+    archive.record("east", _stop(REGISTERED + DAY))
+    archive.remove_event("east", _stop((REGISTERED + DAY).astimezone(MINUS_FIVE)))
+    moved = _stop(REGISTERED + 2 * DAY)
+    archive.record("east", moved)
+    assert _roster_entry(archive, "east").stops == (moved,)
+    with pytest.raises(InvalidRequestError) as excinfo:
+        archive.remove_event("east", _stop(REGISTERED + DAY))
+    assert _code(excinfo) == "portfolio.archive.missing_entry"
+
+
+def test_excluded_experiment_is_stopped_from_its_exclusion(tmp_path):
+    reason = "canceled before launch"
+    archive = _rule_archive(tmp_path)
+    archive.exclude("east", reason=reason, at=BASE + 2 * DAY)
+
+    def status(day):
+        row = _decision_row(archive, "east", BASE + day * DAY)
+        return row.status, row.reason
+
+    assert status(1) == ("missing", "decision_not_recorded")
+    assert status(3) == ("stopped", reason)
+    recorded = _stop(BASE + 4 * DAY)
+    archive.record("east", recorded)
+    assert (status(3), status(5)) == (("stopped", reason), ("stopped", reason))
+    assert archive.recorded_events("east") == (recorded,)
+    with pytest.raises(InvalidRequestError) as excinfo:
+        archive.remove_event("east", _stop(BASE + 2 * DAY, reason=reason))
+    assert _code(excinfo) == "portfolio.archive.missing_entry"
+
+
+@pytest.mark.integration
+def test_backfilled_experiment_holds_its_catalog_facts(saved):
+    archive = _archive(saved)
+    for eid in ("east", "west"):
+        _register(
+            archive, eid, replace=True, registered_at=NOW - DAY, backfilled=eid == "east", **RULE
+        )
+    _pin(archive, saved, "east", BASE + DAY)
+    archive.record("east", _decision(BASE + 2 * DAY))
+    with pytest.raises(InvalidRequestError) as excinfo:
+        _pin(archive, saved, "west", BASE + DAY)
+    assert _code(excinfo) == "portfolio.event.invalid_chronology"
+    assert excinfo.value.context["event"] == "archive pin"
+
+    _register(
+        archive,
+        "north",
+        replace=True,
+        registered_at=NOW - DAY,
+        backfilled=True,
+        rule_id="checkout-ship",
+        rule_version="3",
+        rule_available_at=BASE + 3 * DAY,
+    )
+    with pytest.raises(InvalidRequestError) as excinfo:
+        archive.record("north", _decision(BASE + 2 * DAY, rule_version="3"))
+    context = excinfo.value.context
+    assert (_code(excinfo), context["event"]) == ("portfolio.event.invalid_chronology", "decision")
+    assert (BASE + 3 * DAY).isoformat() in str(context["limit"])
