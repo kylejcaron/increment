@@ -160,10 +160,9 @@ class WarehouseResultsStore:
         return _RUN_TABLE_NAME.fullmatch(name) is not None
 
     def _read_manifest_name(self, name: str) -> dict[str, object]:
+        table = self.backend.table(name, database=self.schema).to_pyarrow()
         try:
-            payloads = (
-                self.backend.table(name, database=self.schema).to_pyarrow()["payload"].to_pylist()
-            )
+            payloads = table["payload"].to_pylist()
         except Exception as exc:
             refuse_store(
                 "store.run.corrupt",

@@ -145,10 +145,12 @@ show the run has not changed since.
 
 Listing reads the saved manifest of every run in the directory or schema, so
 it checks no run's contents; opening a run does. A damaged record refuses with
-`store.run.corrupt`. In a directory, the refusal context's `path` names the
-damaged file; move it out of the directory. In a warehouse, the context's
-`table` names the table; drop it or move it to another schema. Restore either
-from a backup if one exists, then list again.
+`store.run.corrupt`; the refusal context's `path` (directory) or `table`
+(warehouse) names the record. Restore it from a backup if one exists. Otherwise
+move it out of the store, a file out of the directory or a table to another
+schema, then list again. Drop nothing until the record is confirmed unreadable.
+An error from the warehouse read itself, such as a timeout or a missing grant,
+is raised unchanged and says nothing about the record.
 
 ## Save selected segments with the complete decision
 

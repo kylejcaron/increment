@@ -1,3 +1,4 @@
+import json
 from dataclasses import replace
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -6,6 +7,7 @@ from typing import Any
 import ibis
 import pandas as pd
 import pyarrow as pa
+import pyarrow.parquet as pq
 import pytest
 
 from increment import from_frame, run
@@ -615,9 +617,6 @@ def _analysis(*, control="control", treatment="treatment"):
 
 
 def _payloads_by_run_id(backend):
-    import json
-
-    import pyarrow.parquet as pq
 
     result = {}
     for name in backend.list_tables(database="analytics"):
@@ -677,7 +676,6 @@ def test_reopen_rejects_a_foreign_run_behind_a_short_name(reopen):
 
 @pytest.mark.integration
 def test_warehouse_discovery_ignores_corrupt_payloads_for_other_experiments():
-    import pyarrow.parquet as pq
 
     backend = ibis.duckdb.connect()
     backend.create_database("analytics")
@@ -731,9 +729,6 @@ def test_warehouse_discovery_ignores_corrupt_payloads_for_other_experiments():
 
 
 def _payload_with_manifest(payload: bytes, **changes) -> bytes:
-    import json
-
-    import pyarrow.parquet as pq
 
     table = pq.read_table(pa.BufferReader(payload))
     metadata = dict(table.schema.metadata or {})
@@ -824,6 +819,43 @@ def test_warehouse_latest_history_and_listing_reject_unreadable_committed_record
 
 
 @pytest.mark.integration
+def test_warehouse_listing_propagates_backend_read_errors_unchanged():
+    class _FailingTable:
+        def to_pyarrow(self):
+            raise error
+
+    class _FlakyBackend:
+        def __init__(self, backend, failing):
+            self._backend = backend
+            self._failing = failing
+
+        def table(self, name, *args, **kwargs):
+            if name == self._failing:
+                return _FailingTable()
+            return self._backend.table(name, *args, **kwargs)
+
+        def __getattr__(self, attribute):
+            return getattr(self._backend, attribute)
+
+    error = ConnectionError("warehouse unreachable")
+    backend = ibis.duckdb.connect()
+    backend.create_database("analytics")
+    experiment, resolver = _analysis()
+    try:
+        rows = view_readout(experiment, resolver)
+        WarehouseResultsStore(backend, schema="analytics").put(_warehouse_run(rows, run_id="one"))
+        table_name, _ = _payloads_by_run_id(backend)["one"]
+        store = WarehouseResultsStore(_FlakyBackend(backend, table_name), schema="analytics")
+
+        with pytest.raises(ConnectionError) as raised:
+            store.saved_runs("exp")
+        assert raised.value is error
+    finally:
+        resolver.close()
+        backend.disconnect()
+
+
+@pytest.mark.integration
 def test_warehouse_saved_runs_break_save_time_ties_by_run_id():
     backend = ibis.duckdb.connect()
     backend.create_database("analytics")
@@ -880,7 +912,7 @@ def test_parquet_and_warehouse_list_equal_runs(tmp_path):
 
         listed = warehouse.saved_runs("exp")
 
-        assert len(listed) == 2
+        assert [item.run_id for item in listed] == ["one", "two"]
         assert parquet.saved_runs("exp") == listed
     finally:
         resolver.close()
@@ -889,7 +921,6 @@ def test_parquet_and_warehouse_list_equal_runs(tmp_path):
 
 @pytest.mark.integration
 def test_warehouse_reopen_of_an_unknown_manifest_version_refuses_with_code():
-    import pyarrow.parquet as pq
 
     backend = ibis.duckdb.connect()
     backend.create_database("analytics")
@@ -949,9 +980,6 @@ def test_warehouse_reopens_joint_manifest_with_same_commitment():
 
 @pytest.mark.integration
 def test_warehouse_reopen_of_a_legacy_envelope_refuses_with_the_contrast_code():
-    import json
-
-    import pyarrow.parquet as pq
 
     from tests.estimation.test_unit_cycle_envelope import envelope
     from tests.test_readouts_switchback import _assignment, _switchback_analysis
