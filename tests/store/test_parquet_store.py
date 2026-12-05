@@ -18,6 +18,7 @@ from increment.estimation.readout_types import ReadoutResults
 from increment.kernel.contracts import View
 from increment.result_envelope import ResultCell
 from increment.store import HistorySelector, ParquetResultsStore, Run
+from increment.store.types import history_table
 from tests.analysis_factory import view_readout
 
 _FRAME = {
@@ -205,6 +206,18 @@ def _run(
             (cell.identity.hash(), cell.identity.analysis_spec_hash) for cell in cells
         ),
     )
+
+
+def test_history_rows_come_back_in_save_order():
+    experiment, resolver = _analysis()
+    try:
+        rows = view_readout(experiment, resolver)
+        later = _run(rows, *_cells(rows, run_id="later"), run_id="later", committed_day=3)
+        earlier = _run(rows, *_cells(rows, run_id="earlier"), run_id="earlier", committed_day=2)
+    finally:
+        resolver.close()
+    table = history_table([(later, later.cells[0]), (earlier, earlier.cells[0])])
+    assert table.column("run_id").to_pylist() == ["earlier", "later"]
 
 
 def test_saved_run_cells_keep_their_identity_and_provenance(tmp_path):

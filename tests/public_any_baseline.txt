@@ -484,6 +484,7 @@
   "increment.store.ResultsStore": {},
   "increment.store.Run": {},
   "increment.store.RunHandle": {},
+  "increment.store.SavedRun": {},
   "increment.store.WarehouseResultsStore": {},
   "increment.synthesis.Member": {},
   "increment.synthesis.Replication": {},

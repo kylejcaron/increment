@@ -2091,6 +2091,8 @@ Use `ParquetResultsStore` for the
 
 ::: increment.store.Run
 
+::: increment.store.SavedRun
+
 ::: increment.store.RunHandle
 
 ::: increment.store.HistorySelector

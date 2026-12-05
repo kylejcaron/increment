@@ -519,6 +519,7 @@ ParquetResultsStore: Save and reopen runs in a local directory.
 ResultsStore: Type a store that saves and reopens runs.
 Run: Read a saved run's identity and registration.
 RunHandle: Read a saved run's cells.
+SavedRun: Find a saved run's key, save time, metrics and methods.
 WarehouseResultsStore: Save and reopen runs in a warehouse.
 
 [increment.tables]

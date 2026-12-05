@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from dataclasses import field as dataclass_field
 from datetime import datetime
@@ -25,6 +26,32 @@ from increment.result_envelope import (
     _standard_error,
     _standard_error_df,
 )
+
+_DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
+
+
+def _is_sha256_digest(value: object) -> bool:
+    return isinstance(value, str) and _DIGEST.fullmatch(value) is not None
+
+
+def _require_identity(values: Mapping[str, object]) -> None:
+    for field, value in values.items():
+        if not value:
+            refuse_store(
+                "store.run.identity_incomplete",
+                "A complete run identity is required",
+                field=field,
+            )
+
+
+def _require_aware_times(values: Mapping[str, datetime]) -> None:
+    for field, value in values.items():
+        if value.tzinfo is None or value.utcoffset() is None:
+            refuse_store(
+                "store.run.timestamp_invalid",
+                "Run timestamps must be timezone-aware",
+                field=field,
+            )
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,7 +78,7 @@ class Run:
     empty_selection_reason: str | None = None
     joint_evidence_sha256: str | None = None
 
-    def __post_init__(self) -> None:  # noqa: C901
+    def __post_init__(self) -> None:
         if type(self.manifest_version) is not int or self.manifest_version not in (2, 3, 4):
             refuse_store(
                 "store.run.corrupt",
@@ -60,29 +87,22 @@ class Run:
             )
         pin = self.joint_evidence_sha256
         if (self.manifest_version == 4) != (pin is not None) or (
-            pin is not None
-            and (not isinstance(pin, str) or re.fullmatch(r"sha256:[0-9a-f]{64}", pin) is None)
+            pin is not None and not _is_sha256_digest(pin)
         ):
             refuse_store(
                 "store.run.corrupt",
                 "Run manifest does not have a valid paired evidence digest for its version",
                 run_id=self.run_id,
             )
-        for field in ("experiment_id", "run_id", "analysis_spec_hash", "execution_identity_hash"):
-            if not getattr(self, field):
-                refuse_store(
-                    "store.run.identity_incomplete",
-                    "A complete run identity is required",
-                    field=field,
-                )
-        for field in ("captured_at", "committed_at"):
-            value = getattr(self, field)
-            if value.tzinfo is None or value.utcoffset() is None:
-                refuse_store(
-                    "store.run.timestamp_invalid",
-                    "Run timestamps must be timezone-aware",
-                    field=field,
-                )
+        _require_identity(
+            {
+                "experiment_id": self.experiment_id,
+                "run_id": self.run_id,
+                "analysis_spec_hash": self.analysis_spec_hash,
+                "execution_identity_hash": self.execution_identity_hash,
+            }
+        )
+        _require_aware_times({"captured_at": self.captured_at, "committed_at": self.committed_at})
         if self.committed_at < self.captured_at:
             refuse_store(
                 "store.run.timestamp_invalid",
@@ -320,6 +340,55 @@ class Run:
         return "sha256:" + contract_hash(f"store_run_manifest_v{self.manifest_version}", payload)
 
 
+@dataclass(frozen=True, slots=True)
+class SavedRun:
+    """One saved run in a results store's listing, read from its manifest alone.
+
+    Attributes
+    ----------
+    experiment_id, analysis_spec_hash, run_id
+        The run's key; pass them to ``open_run`` to open it.
+    committed_at
+        When the run was saved, timezone-aware, with the offset it was stored with.
+    manifest_hash
+        The hash the store holds for the run.
+    metrics
+        Each metric name in the run once, sorted.
+    methods
+        Each declared method name in the run once, sorted.
+    paired
+        Whether the run was saved with paired outcomes.
+
+    A listing reads no cells, so its contents are checked only when the run is opened.
+    """
+
+    experiment_id: str
+    analysis_spec_hash: str
+    run_id: str
+    committed_at: datetime
+    manifest_hash: str
+    metrics: tuple[str, ...]
+    methods: tuple[str, ...]
+    paired: bool
+
+    def __post_init__(self) -> None:
+        if not _is_sha256_digest(self.manifest_hash):
+            refuse_store(
+                "store.run.corrupt",
+                "Committed run record is unreadable or inconsistent",
+                field="manifest_hash",
+                run_id=self.run_id,
+            )
+        _require_identity(
+            {
+                "experiment_id": self.experiment_id,
+                "run_id": self.run_id,
+                "analysis_spec_hash": self.analysis_spec_hash,
+            }
+        )
+        _require_aware_times({"committed_at": self.committed_at})
+
+
 class RunHandle(Protocol):
     @property
     def run(self) -> Run: ...
@@ -361,7 +430,11 @@ def _matches_contrast(run: Run, cell: ResultCell, contrast: str) -> bool:
     )
 
 
-def history_table(records: list[tuple[Run, ResultCell]]) -> pa.Table:
+def history_table(records: Sequence[tuple[Run, ResultCell]]) -> pa.Table:
+    """Return one row per run, in save order (save time, run ID, analysis hash).
+
+    The table carries no save time.
+    """
     import pyarrow as pa
 
     schema = pa.schema(
@@ -378,7 +451,7 @@ def history_table(records: list[tuple[Run, ResultCell]]) -> pa.Table:
         ]
     )
     rows = []
-    for run, cell in records:
+    for run, cell in sorted(records, key=lambda record: _listing_key(record[0])):
         payload = cell.to_payload()
         retained = payload["row_payload"] or payload["retained_row"]
         summary = cell.summary
@@ -430,6 +503,14 @@ class _PinnedRun:
 
 def pinned_run(run: Run) -> RunHandle:
     return _PinnedRun(run)
+
+
+def _listing_key(run: Run | SavedRun) -> tuple[datetime, str, str]:
+    return (run.committed_at, run.run_id, run.analysis_spec_hash)
+
+
+def latest_run(matches: Sequence[Run]) -> Run:
+    return max(matches, key=_listing_key)
 
 
 def run_digest(run: Run) -> str:
