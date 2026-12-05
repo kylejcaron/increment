@@ -71,7 +71,8 @@ _DECLARATION_REASONS: Mapping[str, tuple[str, str]] = {
         "the run's CUPED estimate does not name its covariate",
         "Analyze with a named covariate in the metric's CUPED method (a measure binding with "
         "missing='zero' replaces n_pre_periods; for a moments file, analyze the data it was "
-        "exported from) and declare that method on Member(method=...). In an archive, "
+        "exported from) and declare that method on Member(method=...), or add "
+        "Method.unadjusted() as a sensitivity method and rerun. In an archive, "
         "remove_run any recorded run, then add_run.",
     ),
     "method_not_combinable": (
@@ -575,9 +576,7 @@ def _mismatch_reason(member: Member, identities: Iterable[CellIdentity]) -> str:
         if identity.estimator_id == "randomized.cuped" and identity.key.method_role == "decision"
     }
     declared = member.method
-    if declared is None:
-        return "declared_method_not_in_run"
-    if _pre_fix_scalar_cuped_hash(declared.covariate) in hashes:
+    if declared is not None and _pre_fix_scalar_cuped_hash(declared.covariate) in hashes:
         return "recorded_before_cuped_hash_format"
     if scalar_cuped_config_hash(None) in hashes:
         return "covariate_not_named"

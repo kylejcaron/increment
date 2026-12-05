@@ -607,7 +607,7 @@ def test_ratio_metric_cuped_row_is_unsupported_under_either_declaration():
 
 
 @pytest.mark.integration
-def test_unadjusted_declaration_on_an_unnamed_cuped_run_is_not_told_to_name_a_covariate():
+def test_unadjusted_declaration_on_an_unnamed_cuped_run_is_told_the_covariate_is_not_named():
     from tests.parity_harness.cases import _close_parity_binding, build_replication_source
 
     bound = build_replication_source(
@@ -620,7 +620,7 @@ def test_unadjusted_declaration_on_an_unnamed_cuped_run_is_not_told_to_name_a_co
     with pytest.raises(InvalidRequestError) as exc:
         capture(_revenue_member(), envelope, scale="difference")
     assert exc.value.code == "synthesis.target_mismatch"
-    assert exc.value.context["reason"] == "declared_method_not_in_run"
+    assert exc.value.context["reason"] == "covariate_not_named"
     assert exc.value.context["run_method"] == "randomized.cuped"
 
 
