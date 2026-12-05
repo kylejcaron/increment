@@ -487,6 +487,11 @@ class Replication(_WireRecord):
         return self
 
 
+def is_cuped_record(record: Replication) -> bool:
+    """Whether a record holds a scalar CUPED estimate; a record without a binding does not."""
+    return record.binding is not None and record.binding.identity.estimator_id == "randomized.cuped"
+
+
 def _check_protocol(member: Member) -> None:
     if not (member.fixed_terminal and member.independent_units and member.untransformed):
         refuse(

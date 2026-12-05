@@ -4,11 +4,173 @@ from __future__ import annotations
 
 import json
 
+import polars as pl
 import pytest
 
+from increment import CupedCovariate, Method, from_frame, run
+from increment.frame import MetricSpec
 from increment.result_envelope import AnalysisEnvelope
+from increment.semantics.design import Randomized
 from tests.parity_harness.matrix import REPLICATION_INGRESSES
-from tests.test_replication_evidence import _member, _roster, _terminal
+from tests.test_replication_evidence import _CUPED, _member, _roster, _terminal
+from tests.warning_codes import allow_warning_codes
+
+_IMBALANCE = "estimation.cuped.covariate_imbalance"
+
+
+def _revenue_record(
+    experiment_id: str,
+    *,
+    method: Method | None = _CUPED,
+    planned: tuple[int, int] = (2000, 2000),
+    effect: float = 1.0,
+    pre_shift: float = 0.0,
+):
+    """Capture one 200-per-arm run; ``pre_shift`` moves the treatment arm's covariate."""
+    from increment.synthesis import capture
+
+    n = 200
+    arms = ["control"] * n + ["treatment"] * n
+    pre = [i % 7 + (pre_shift if arm == "treatment" else 0.0) for i, arm in enumerate(arms)]
+    frame = pl.DataFrame(
+        {
+            "unit": list(range(2 * n)),
+            "arm": arms,
+            "revenue": [
+                10.0 + 0.8 * value + i % 3 + (effect if arm == "treatment" else 0.0)
+                for i, (value, arm) in enumerate(zip(pre, arms, strict=True))
+            ],
+            "pre_revenue": pre,
+        }
+    )
+    spec = MetricSpec(
+        name="revenue",
+        type="mean",
+        decision_method=method or Method.unadjusted(),
+        sensitivity_methods=(),
+    )
+    experiment, reader = from_frame(
+        frame,
+        shape="summary",
+        unit="unit",
+        group="arm",
+        experiment_id=experiment_id,
+        metrics=[spec],
+        design=Randomized(
+            control_group="control",
+            allocation={"control": 0.5, "treatment": 0.5},
+            allocation_scheme="independent",
+        ),
+    )
+    member = _member(experiment_id, metric="revenue", method=method).model_copy(
+        update={"planned_n_control": planned[0], "planned_n_treat": planned[1]}
+    )
+    envelope = run(experiment, reader, run_id=f"run-{experiment_id}").envelope
+    return capture(member, envelope, scale="difference")
+
+
+def _exchangeable(records):
+    return _roster(*(record.member for record in records)).model_copy(
+        update={
+            "model": "exchangeable",
+            "setting_effects": "approximately_normal",
+            "setting_effects_rationale": "Independent, comparable markets on the additive scale",
+            "new_setting_independent_draw": True,
+        }
+    )
+
+
+def _mixed_records():
+    return (
+        _revenue_record("checkout-a", effect=1.0),
+        _revenue_record("checkout-b", effect=0.0),
+        _revenue_record("checkout-c", method=None, effect=-2.0),
+    )
+
+
+def test_mixed_set_points_match_the_constructions_and_intervals_are_withheld():
+    from increment.estimation.replication import fit_mean, leave_one_out
+    from increment.synthesis import synthesize
+
+    records = _mixed_records()
+    roster = _exchangeable(records)
+    result = synthesize(roster, records)
+    y = [record.y for record in result.records if record.y is not None]
+    se = [record.se for record in result.records if record.se is not None]
+    assert len(y) == len(se) == 3
+    fit = fit_mean(y, se, model="exchangeable")
+    assert result.mean.point == pytest.approx(fit.estimate, rel=1e-12)
+    assert result.heterogeneity.q == pytest.approx(fit.q, rel=1e-12)
+    assert result.heterogeneity.tau2 == pytest.approx(fit.tau2, rel=1e-12)
+    assert [study.weight for study in result.studies] == pytest.approx(fit.weights, rel=1e-12)
+    assert [study.omission_point for study in result.studies] == pytest.approx(
+        leave_one_out(y, se, model="exchangeable"), rel=1e-12
+    )
+    for interval in (result.mean, result.prediction):
+        assert interval.lower is None and interval.upper is None
+        assert interval.interval_reason is not None
+        assert interval.interval_reason.code == "synthesis.interval_not_qualified"
+        assert interval.interval_reason.context["reason"] == "adjusted_estimate_not_qualified"
+
+    common = synthesize(_roster(*roster.members), records)
+    assert common.mean.interval_reason is not None
+    assert common.mean.interval_reason.context["reason"] == "estimated_se_not_qualified"
+
+
+@allow_warning_codes(_IMBALANCE)
+def test_cuped_member_checks_report_one_reason_each():
+    from increment.synthesis import synthesize
+
+    imputed = Method.cuped(
+        covariates=CupedCovariate(name="pre_revenue", kind="continuous", missing="impute")
+    )
+    records = (
+        _revenue_record("checkout-a", pre_shift=2.0),
+        _revenue_record("checkout-b", planned=(3000, 1000)),
+        _revenue_record("checkout-c", method=imputed),
+        _revenue_record("checkout-d", pre_shift=2.0, planned=(3000, 1000)),
+        _revenue_record("checkout-e", method=None, planned=(3000, 1000)),
+    )
+    assert [advisory.code for advisory in records[0].advisories] == [_IMBALANCE]
+    result = synthesize(_exchangeable(records), records)
+    assert [(item.code, dict(item.context)) for item in result.qualifications] == [
+        (
+            "synthesis.interval_not_qualified",
+            {"reason": reason, "experiment_id": experiment_id},
+        )
+        for experiment_id, reason in (
+            ("checkout-a", "covariate_imbalance"),
+            ("checkout-b", "allocation_not_qualified"),
+            ("checkout-c", "covariate_missing_not_qualified"),
+            ("checkout-d", "covariate_imbalance"),
+        )
+    ]
+    assert result.mean.interval_reason is not None
+    assert result.mean.interval_reason.context["reason"] == "member_checks_not_met"
+
+
+def test_saved_v1_result_with_a_cuped_interval_refuses():
+    from increment.errors import WireFormatError
+    from increment.synthesis import SynthesisResult, synthesize
+
+    records = _mixed_records()
+    result = synthesize(_exchangeable(records), records)
+    assert SynthesisResult.from_json(result.to_json()) == result
+    payload = json.loads(result.to_json())
+    point = payload["mean"]["point"]
+    payload["mean"].update(
+        {
+            "lower": point - 1.0,
+            "upper": point + 1.0,
+            "display_lower": point - 1.0,
+            "display_upper": point + 1.0,
+            "interval_reason": None,
+        }
+    )
+    payload["guarantee"] = "approximate"
+    with pytest.raises(WireFormatError) as error:
+        SynthesisResult.from_json(json.dumps(payload))
+    assert error.value.code == "synthesis.invalid_wire"
 
 
 def test_three_native_runs_keep_losses_and_omission_points_on_replay():

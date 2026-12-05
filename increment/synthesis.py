@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Annotated, Literal, Self
 
 from pydantic import Field, model_validator
@@ -14,10 +14,12 @@ from increment._replication_evidence import (
     Member,
     Replication,
     ReplicationSet,
+    Scale,
     _has_incomplete_outcomes,
     _WireRecord,
     admit,
     capture,
+    is_cuped_record,
 )
 from increment.declarations import _ReadoutModel, thaw
 from increment.errors import InvalidRequestError, refuse
@@ -39,6 +41,12 @@ _QUALIFIED_INTERVALS = frozenset(
         ("log_ratio", "prediction"),
     }
 )
+# Classes qualified for sets with a CUPED estimate, by qualification version; a
+# version's table holds only the classes its calibration campaign passed.
+_ADJUSTED_INTERVALS: Mapping[str, frozenset[tuple[Scale, _Component]]] = {}
+# Covariate missing policies whose CUPED estimates the campaign measured.
+_QUALIFIED_MISSING_POLICIES = frozenset({"refuse"})
+_COVARIATE_IMBALANCE = "estimation.cuped.covariate_imbalance"
 
 
 class _Mean(_ReadoutModel):
@@ -206,10 +214,18 @@ def _validate_intervals(result: SynthesisResult) -> None:
     if not approximate:
         return
     checks = _integrity_qualifications(result.records) + _native_interval_reasons(result.records)
-    if (
-        have_mean and _qualification_reason(result.roster, checks, result.roster.model) is not None
-    ) or (
-        have_prediction and _qualification_reason(result.roster, checks, "prediction") is not None
+    components = ((have_mean, result.roster.model), (have_prediction, "prediction"))
+    if any(
+        present
+        and _qualification_reason(
+            result.roster,
+            result.records,
+            checks,
+            component,
+            qualification_version=result.qualification_version,
+        )
+        is not None
+        for present, component in components
     ):
         refuse(
             _WIRE,
@@ -277,6 +293,8 @@ def _native_interval_reasons(records: Sequence[Replication]) -> tuple[EvidenceRe
         if record.y is None:
             continue
         member = record.member
+        cuped = is_cuped_record(record)
+        missing = None if member.method is None else member.method.covariate.missing
         tests = (
             (
                 None in (member.planned_n_control, member.planned_n_treat),
@@ -293,6 +311,18 @@ def _native_interval_reasons(records: Sequence[Replication]) -> tuple[EvidenceRe
                 record.scale == "log_ratio" and member.positive_ratio_scale is not True,
                 "positive_ratio_scale_not_declared",
             ),
+            (
+                cuped and any(item.code == _COVARIATE_IMBALANCE for item in record.advisories),
+                "covariate_imbalance",
+            ),
+            (
+                cuped and member.planned_n_control != member.planned_n_treat,
+                "allocation_not_qualified",
+            ),
+            (
+                cuped and missing not in _QUALIFIED_MISSING_POLICIES,
+                "covariate_missing_not_qualified",
+            ),
         )
         if reason := next((label for failed, label in tests if failed), None):
             reasons.append(
@@ -303,8 +333,11 @@ def _native_interval_reasons(records: Sequence[Replication]) -> tuple[EvidenceRe
 
 def _qualification_reason(
     roster: ReplicationSet,
+    records: Sequence[Replication],
     qualifications: tuple[EvidenceReason, ...],
     component: _Component,
+    *,
+    qualification_version: str,
 ) -> EvidenceReason | None:
     if not (2 <= len(roster.members) <= 30):
         reason = "study_count_outside_2_to_30"
@@ -318,6 +351,11 @@ def _qualification_reason(
         reason = "member_checks_not_met"
     elif (roster.scale, component) not in _QUALIFIED_INTERVALS:
         reason = "estimated_se_not_qualified"
+    elif any(is_cuped_record(record) for record in records) and (
+        roster.scale,
+        component,
+    ) not in _ADJUSTED_INTERVALS.get(qualification_version, frozenset()):
+        reason = "adjusted_estimate_not_qualified"
     else:
         return None
     return _reason("interval_not_qualified", reason=reason)
@@ -352,10 +390,9 @@ def _display_bounds(
 def _mean_result(
     roster: ReplicationSet,
     fit: MeanFit,
-    qualifications: tuple[EvidenceReason, ...],
+    interval_reason: EvidenceReason | None,
 ) -> _Mean:
     display, display_reason = _display(roster, fit.estimate)
-    interval_reason = _qualification_reason(roster, qualifications, roster.model)
     if interval_reason is None and fit.interval_reason is not None:
         interval_reason = _reason(fit.interval_reason)
     lower, upper = (fit.lower, fit.upper) if interval_reason is None else (None, None)
@@ -380,11 +417,10 @@ def _prediction(
     effects: Sequence[float],
     errors: Sequence[float],
     center: float,
-    qualifications: tuple[EvidenceReason, ...],
+    reason: EvidenceReason | None,
 ) -> _Prediction:
     if roster.model == "common":
         return _Prediction(interval_reason=_reason("not_applicable"))
-    reason = _qualification_reason(roster, qualifications, "prediction")
     if reason is not None:
         return _Prediction(center=center, interval_reason=reason)
     fit = predict_new_effect(effects, errors)
@@ -409,6 +445,7 @@ def synthesize(roster: ReplicationSet, records: Sequence[Replication]) -> Synthe
     """Combine a complete roster without dropping missing or unfavorable experiments."""
     ordered = admit(roster, records)
     qualifications = _integrity_qualifications(ordered) + _native_interval_reasons(ordered)
+    version = "replication_v1"
     blocked = _aggregate_reason(ordered)
     if blocked is not None:
         mean = _Mean(interval_reason=blocked)
@@ -423,8 +460,22 @@ def synthesize(roster: ReplicationSet, records: Sequence[Replication]) -> Synthe
         pairs = [(r.y, r.se) for r in ordered if r.y is not None and r.se is not None]
         effects, errors = zip(*pairs, strict=True)
         fit = fit_mean(effects, errors, model=roster.model)
-        mean = _mean_result(roster, fit, qualifications)
-        prediction = _prediction(roster, effects, errors, fit.estimate, qualifications)
+        mean = _mean_result(
+            roster,
+            fit,
+            _qualification_reason(
+                roster, ordered, qualifications, roster.model, qualification_version=version
+            ),
+        )
+        prediction = _prediction(
+            roster,
+            effects,
+            errors,
+            fit.estimate,
+            _qualification_reason(
+                roster, ordered, qualifications, "prediction", qualification_version=version
+            ),
+        )
         heterogeneity = _Heterogeneity(
             q=fit.q,
             q_p_value=fit.q_p_value,
@@ -457,4 +508,5 @@ def synthesize(roster: ReplicationSet, records: Sequence[Replication]) -> Synthe
         guarantee="approximate"
         if mean.lower is not None or prediction.lower is not None
         else "descriptive",
+        qualification_version=version,
     )

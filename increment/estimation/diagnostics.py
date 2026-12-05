@@ -650,8 +650,8 @@ def _single_covariate_imbalance_message(
     control_group: str,
     treatment_group: str,
     covariate: str | None,
-    mean_control: float,
-    mean_treatment: float,
+    mean_control: float | None,
+    mean_treatment: float | None,
     statistic: float | None,
     alpha: float,
     adjustment_shift: float | None = None,
@@ -674,9 +674,13 @@ def _single_covariate_imbalance_message(
     )
     # Past the float range the magnitude exceeds float_max, about 1.8e308.
     magnitude = "more than 1e308" if statistic is None else f"{abs(statistic):.3g}"
+    treated, controlled = (
+        "a value past the float range" if mean is None else f"{mean:.4g}"
+        for mean in (mean_treatment, mean_control)
+    )
     return (
         f"metric '{metric_name}', {treatment_group} vs {control_group}: {subject} used for "
-        f"CUPED averages {mean_treatment:.4g} in {treatment_group} and {mean_control:.4g} in "
+        f"CUPED averages {treated} in {treatment_group} and {controlled} in "
         f"{control_group}, a difference of {magnitude} standard errors (nominal "
         f"p < {alpha:g}). A difference this large in a value measured before the experiment "
         "is unusual. It can arise by chance, and more often the more cells are checked. It is "
@@ -693,18 +697,19 @@ def _joint_covariate_imbalance_message(
     control_group: str,
     treatment_group: str,
     covariates: tuple[str, ...],
-    statistic: float,
+    statistic: float | None,
     numerator_dof: int,
     denominator_dof: int,
     alpha: float,
     **_details: object,
 ) -> str:
     names = ", ".join(f"'{name}'" for name in covariates)
+    f_value = "F of more than 1e308" if statistic is None else f"F = {statistic:.3g}"
     return (
         f"metric '{metric_name}', {treatment_group} vs {control_group}: the means of the "
         f"CUPED covariates ({names}) differ between {treatment_group} and {control_group}, "
         f"tested jointly across {numerator_dof} encoded columns "
-        f"(F = {statistic:.3g} on {numerator_dof} and {denominator_dof} degrees of freedom, "
+        f"({f_value} on {numerator_dof} and {denominator_dof} degrees of freedom, "
         f"nominal p < {alpha:g}). Differences this large in values measured before the "
         "experiment are unusual. They can arise by chance, and more often the more cells are "
         "checked. They are also what a covariate built differently for one arm produces "

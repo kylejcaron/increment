@@ -1246,7 +1246,7 @@ def _covariate_imbalance_advisory(
     covariate: str | None,
     slopes: Mapping[str, float],
     shifts: Mapping[str, float],
-) -> ReadoutAdvisory | None:
+) -> ReadoutAdvisory:
     """Warn of, and return the advisory for, a CUPED cell whose covariate means differ.
 
     *slopes* are the fitted CUPED coefficients and *shifts* the moves they made in
@@ -1276,11 +1276,13 @@ def _covariate_imbalance_advisory(
     )
 
 
-def _imbalance_advisory(context: dict[str, object]) -> ReadoutAdvisory | None:
-    """Warn of, and return, the covariate-imbalance advisory with *context*; neither
-    when one of its numbers is past the float range."""
-    if not all(math.isfinite(value) for value in context.values() if isinstance(value, float)):
-        return None
+def _imbalance_advisory(context: dict[str, object]) -> ReadoutAdvisory:
+    """Warn of, and return, the covariate-imbalance advisory with *context*; a number
+    past the float range is reported as a null."""
+    context = {
+        key: None if isinstance(value, float) and not math.isfinite(value) else value
+        for key, value in context.items()
+    }
     spec = _WARNINGS["estimation.cuped.covariate_imbalance"]
     warn(spec, skip_file_prefixes=PACKAGE_FRAMES, context=context)
     return ReadoutAdvisory(code=spec.code, context=context, message=spec.render(**context))
