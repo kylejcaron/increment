@@ -1,10 +1,12 @@
 # Adjusted replication synthesis qualification protocol
 
+**Amended before the campaign (2026-12-05).** No qualification outcome had been generated; only the 80-replicate smoke profile had run. The n = 200 families now use fixed arms of exactly 200 units each, as v1 does; only the n = 1000 families draw realized arm sizes, `n_control ~ Binomial(2n, 1/2)`. Production withholds every interval whose observed arm has fewer than 200 units (`observed_arm_below_200`), and under the binomial law the smaller of two arms planned at 200 falls below 200 in about 96% of replicates, so the n = 200 families would have measured a regime production never serves. At n = 1000 the smaller arm stays far above 200, and unequal realized arms still exercise the coefficient's weighting. The stress panels, all at n = 200 per planned arm, likewise use fixed arms: 200 and 200, or 800 and 200 for `unequal_allocation`, as v1's 4:1 panel. Replicate counts, batches, check counts, tails and required coverage are unchanged; the unit-value volume is unchanged because every study still draws `2n` units. The first-stage coefficient is also named exactly below.
+
 Freeze this addendum before generating qualification outcomes. It extends `replication_synthesis.md` to sets that contain a CUPED-adjusted estimate; what that protocol fixes and this addendum does not change (interval equations, known-variance reference checks, comparators) carries over, and its known-variance reference checks are reused, not rerun. The data are simulated; coverage here does not establish a guarantee for other outcome laws, study selection, sample sizes, covariate fill shares, or a particular new market.
 
 ## First stage
 
-Each simulated experiment has per-unit `(X, Y)` with X measured before assignment. The CUPED estimate and standard error use the production equations: the allocation-weighted coefficient; adjusted means $\bar Y_a - \hat\theta(\bar X_a - \bar X)$; the per-arm quadratic variance on the difference scale; and the production log-scale delta method including the shared pooled $\bar X$. An arm whose X variance is zero contributes nothing to the coefficient, as in production. The log ratio is available only when both adjusted means are positive and its SE is below the native `.5` rule.
+Each simulated experiment has per-unit `(X, Y)` with X measured before assignment. The CUPED estimate and standard error use the production equations: the inverse-n weighted within-arm coefficient $\hat\theta = \sum_a \widehat{\mathrm{Cov}}(Y_a, X_a)/n_a \big/ \sum_a \widehat{\mathrm{Var}}(X_a)/n_a$ from `ddof = 1` moments, skipping any arm whose X variance is zero (as `increment/estimation/cuped/scalar.py` does); adjusted means $\bar Y_a - \hat\theta(\bar X_a - \bar X)$; the per-arm quadratic variance on the difference scale; and the production log-scale delta method including the shared pooled $\bar X$. The log ratio is available only when both adjusted means are positive and its SE is below the native `.5` rule.
 
 Each CUPED study also computes the production imbalance test, `covariate_balance`, a Welch t test of the arm X means at nominal `alpha = 0.001`, from its per-arm X counts, means and variances. An unadjusted study in a mixed set uses the same units with X ignored and v1's native equations, so composition never needs new draws.
 
@@ -20,7 +22,7 @@ Before the campaign, independent hand-enumerated `run()` results on small unit f
 
 ## Grid
 
-- Scale and arm size: `difference`/`log_ratio` × `n ∈ {200, 1000}` planned per arm, 4 families in the order (difference, 200), (difference, 1000), (log_ratio, 200), (log_ratio, 1000), indexed `f = 0..3`. Each replicate draws its realized arm sizes as `n_control ~ Binomial(2n, 1/2)` and `n_treat = 2n − n_control`.
+- Scale and arm size: `difference`/`log_ratio` × `n ∈ {200, 1000}` planned per arm, 4 families in the order (difference, 200), (difference, 1000), (log_ratio, 200), (log_ratio, 1000), indexed `f = 0..3`. The n = 200 families have exactly 200 units per arm. Each replicate of an n = 1000 family draws its realized arm sizes as `n_control ~ Binomial(2n, 1/2)` and `n_treat = 2n − n_control`.
 - `K ∈ {2, 3, 5, 10, 30}`, `tau / typical SE ∈ {0, .25, 1, 3}`, v1's four precision patterns on the first study.
 - Correlation and slope, 5 settings indexed `r = 0..4`: (control `ρ`, treatment `ρ`) = (0, 0), (.5, .5), (.5, .25), (.9, .9), (.9, .45). Equal correlations share one slope; `ρ/2` gives arm-specific slopes.
 - Composition: number of unadjusted studies `m ∈ {0, 1, floor(K/2)}`, deduplicated, in the last `m` slots, so the precision-modified first study is always CUPED: 13 K-composition pairs.
@@ -35,7 +37,7 @@ Planned allocation is not a gating axis: only equal planned allocation is measur
   - shared: `PCG64(SeedSequence([2026120201, f, r, 0]))` draws studies 2..30 once, then the latent effects of studies 1..30 and of the new setting as standard Normals. Every pattern, K (the first K − 1 shared studies), `tau` (latent effects scaled by `tau` times the typical SE), composition and fill setting reuses them.
   - first study: `PCG64(SeedSequence([2026120201, f, r, 1, pattern_index]))`, redrawn per pattern.
   - Batch `b` uses the `b`-th child of each stream (`SeedSequence.spawn`).
-- Draw order per study block: arm sizes, `m_a` (control, then treatment), unit values. Gaussian unit values are the standardized mean pairs, then the Bartlett off-diagonal Normals and chi-square factors; lognormal unit values are the copula Normals of all `2n` units, control units first.
+- Draw order per study block: arm sizes (n = 1000 families only), `m_a` (control, then treatment), unit values. Gaussian unit values are the standardized mean pairs, then the Bartlett off-diagonal Normals and chi-square factors; lognormal unit values are the copula Normals of all `2n` units, control units first.
 - Volume: the lognormal families draw 3.96e10 unit values [50,000 replicates × (29 shared + 4 first-study) studies × 2 arms × (200 + 1,000) units × 2 values × 5 correlation-slope settings]. Filling adds no draws but `m_a`. The Gaussian families draw sufficient statistics only. Run one integrated job; record its runtime and the Python, NumPy and SciPy versions.
 
 ## Pass criteria
@@ -58,9 +60,9 @@ A class `(scale, component)` for sets containing a CUPED record qualifies when a
 
 ## Stress panels
 
-K = 10, n = 200, `tau / typical SE = 1`, every study CUPED, recorded and never used to qualify. Panel `i` (in this order, from 0) uses `PCG64(SeedSequence([2026120201, 100 + i]))`, batch `b` its `b`-th spawn child, drawing arm sizes, `m_a`, unit values and then the latent effects.
+K = 10, n = 200, `tau / typical SE = 1`, every study CUPED, recorded and never used to qualify. Arm sizes are fixed: 200 per arm, except in `unequal_allocation`. Panel `i` (in this order, from 0) uses `PCG64(SeedSequence([2026120201, 100 + i]))`, batch `b` its `b`-th spawn child, drawing `m_a`, unit values and then the latent effects.
 
-- `unequal_allocation`: 4:1 allocation (`n_control ~ Binomial(5n, 4/5)`) on the additive Gaussian law with arm-specific slopes, `ρ` .9 and .45.
+- `unequal_allocation`: 4:1 allocation (800 control and 200 treatment units, as v1) on the additive Gaussian law with arm-specific slopes, `ρ` .9 and .45.
 - `skew_additive`: skewed lognormal X and Y on the additive scale: v1's variance-one lognormal of log SD 1.5 plus 10, Gaussian copula `ρ = .5` on the logs, treatment Y shifted by `theta`.
 - `effect_correlation`: `ρ` that rises with the latent effect: `ρ = .9 Φ(z)` in both arms, `z` the study's standardized latent effect, additive Gaussian law.
 - `rho_09_k30`: `ρ = .9` in both arms at K = 30, n = 200, additive Gaussian law.
