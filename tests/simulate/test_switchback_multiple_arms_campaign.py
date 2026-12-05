@@ -475,12 +475,12 @@ def _records_without_wall_seconds(out):
 
 @pytest.mark.integration
 def test_worker_records_match_serial_run_in_cell_order(tmp_path):
-    # listed first but cheapest, so it is submitted last and finishes after the nulls;
-    # the output must still lead with it
+    # the first cell draws 20,000 replicates and the second 5,000, so with two workers
+    # the second finishes first; the output must still lead with the first
     selector = ",".join(
         [
-            "alternative K3 U4 C14 unit two-sided rho=0.5 carry=0.5",
             "null K3 U4 C14 unit two-sided rho=0.0",
+            "alternative K3 U4 C14 unit two-sided rho=0.5 carry=0.5",
             "null K3 U4 C14 shared two-sided rho=0.5",
         ]
     )
@@ -488,8 +488,8 @@ def test_worker_records_match_serial_run_in_cell_order(tmp_path):
     assert main(["--out", str(tmp_path / "parallel"), "--cells", selector, "--workers", "2"]) == 0
     serial = _records_without_wall_seconds(tmp_path / "serial")
     assert [record["cell"] for record in serial] == [
-        "alternative/K3_A1_B1_C1/U4/C14/unit_cycle/two-sided/rho0.5/carry0.5",
         "null/K3_A1_B1_C1/U4/C14/unit_cycle/two-sided/rho0.0/carry0.0",
+        "alternative/K3_A1_B1_C1/U4/C14/unit_cycle/two-sided/rho0.5/carry0.5",
         "null/K3_A1_B1_C1/U4/C14/shared_block/two-sided/rho0.5/carry0.0",
     ]
     assert _records_without_wall_seconds(tmp_path / "parallel") == serial

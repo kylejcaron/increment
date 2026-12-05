@@ -18,7 +18,7 @@ import json
 import math
 import time
 from collections.abc import Iterator, Mapping, Sequence
-from concurrent.futures import ProcessPoolExecutor, as_completed
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from itertools import product
 from multiprocessing import get_context
@@ -482,36 +482,22 @@ def selected_cells(argument: str | None) -> list[Cell]:
     return list({cell.cell_id: cell for cell in selected}.values())
 
 
-def cell_cost(cell: Cell) -> int:
-    """Relative work of a cell: draws times unit-cycle positions per draw."""
-    return reps_for(cell) * cell.units * cell.cycles * sum(SCHEDULES[cell.schedule].values())
-
-
 def run_cells(cells: Sequence[Cell], *, workers: int) -> Iterator[dict[str, Any]]:
     """Yield the record of each cell, in the order of ``cells``.
 
-    With ``workers > 1`` the costliest cells are submitted first, so the largest anchors
-    do not form the tail. A record is yielded once every cell before it has finished, so
-    the output order never depends on completion order.
+    With ``workers > 1`` cells are submitted in order and each record is yielded as soon
+    as it and every cell before it have finished, so the output order never depends on
+    completion order and a failed run keeps the finished prefix, as a serial run does.
     """
     if workers == 1:
         for cell in cells:
             yield run_cell(cell, reps=reps_for(cell))
         return
-    order = sorted(range(len(cells)), key=lambda index: -cell_cost(cells[index]))
-    finished: dict[int, dict[str, Any]] = {}
-    next_index = 0
     executor = ProcessPoolExecutor(max_workers=workers, mp_context=get_context("spawn"))
     try:
-        futures = {
-            executor.submit(run_cell, cells[index], reps=reps_for(cells[index])): index
-            for index in order
-        }
-        for future in as_completed(futures):
-            finished[futures[future]] = future.result()
-            while next_index in finished:
-                yield finished.pop(next_index)
-                next_index += 1
+        futures = [executor.submit(run_cell, cell, reps=reps_for(cell)) for cell in cells]
+        for future in futures:
+            yield future.result()
     finally:
         executor.shutdown(wait=True, cancel_futures=True)
 
