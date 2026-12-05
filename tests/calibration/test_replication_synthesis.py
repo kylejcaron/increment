@@ -287,3 +287,36 @@ def test_unit_moments_match_direct_subgroup_moments():
                 (moments.s_yy, dy @ dy),
             ):
                 assert got[group, i, j] == pytest.approx(want, rel=1e-12, abs=1e-12), case
+
+
+def test_tally_merged_moments_match_one_pass_over_valid_replicates():
+    from calibration.replication_synthesis import _Tally
+
+    rng = np.random.default_rng(7)
+    k, offsets = 4, np.array([1e8, 0.5])
+    sizes = [5, 8, 3, 6, 7]
+    empty = 2
+    blocks = []
+    for index, size in enumerate(sizes):
+        y = offsets[:, None, None] + rng.normal(size=(2, size, k))
+        se = rng.uniform(0.5, 1.5, size=(2, size, k))
+        if index == empty:
+            se[:] = 0.0
+        else:
+            se[0, 0, 1] = np.nan
+            y[1, -1, 2] = np.inf
+        blocks.append((y, se))
+    tally = _Tally(reps=sum(sizes), k=k, cells=2)
+    for index in rng.permutation(len(blocks)):
+        y, se = blocks[index]
+        size = y.shape[1]
+        tally.add(y, se, np.zeros((2, size), bool), np.zeros((2, size)))
+    for cell in range(2):
+        points = []
+        for y, se in blocks:
+            ok = (np.isfinite(y[cell]) & np.isfinite(se[cell]) & (se[cell] > 0)).all(axis=-1)
+            points.append(y[cell][ok].mean(axis=-1))
+        values = np.concatenate(points)
+        report = tally.report(cell, tau=0.0, tail=None)
+        assert report["mean_bias"] == pytest.approx(values.mean(), rel=1e-13)
+        assert report["empirical_mean_sd"] == pytest.approx(values.std(), rel=1e-9)
