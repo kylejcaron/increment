@@ -139,9 +139,9 @@ mean interval is about `[−$4.13, +$3.46]`; the wider new-effect interval is
 about `[−$25.18, +$24.51]`. Removing the assumption about the new setting
 withholds prediction without changing the mean.
 
-`result.heterogeneity` also reports **I²**; see
+`result.heterogeneity` also reports **I²**; the section
 [See every experiment next to the combined effect](#see-every-experiment-next-to-the-combined-effect)
-for how to read it and when it is withheld.
+says how to read it and when it is withheld.
 
 See [reuse saved experiments](reuse-experiment-history.md) to use the same original runs for other history analyses.
 
