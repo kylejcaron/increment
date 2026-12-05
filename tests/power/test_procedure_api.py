@@ -856,8 +856,8 @@ def test_percentile_segment_refusal_offers_no_route_for_a_sequential_plan() -> N
         segment_pairwise_achieved_power(40, 0.1, 0.0, 0.5, 0.5, POWER_BASELINE, procedure)
     assert raised.value.code == PERCENTILE_REFUSAL
     # The whole-population solvers refuse this sequential plan with the same code, and so
-    # does its two-sided copy, so the refusal must offer no route to them.
-    assert "route" not in raised.value.context
+    # does its two-sided copy, so the refusal must not route to them.
+    assert "required_sample_size" not in str(raised.value.context.get("route", ""))
 
 
 def test_percentile_segment_refusal_offers_no_route_to_a_refusing_whole_population_plan() -> None:
@@ -871,12 +871,12 @@ def test_percentile_segment_refusal_offers_no_route_to_a_refusing_whole_populati
     with pytest.raises(CapabilityError) as raised:
         segment_pairwise_achieved_power(40, 0.1, 0.0, 0.5, 0.5, clustered, procedure)
     assert raised.value.code == PERCENTILE_REFUSAL
-    assert "route" not in raised.value.context
+    assert "required_sample_size" not in str(raised.value.context.get("route", ""))
 
 
 def test_percentile_segment_refusal_judges_the_plan_after_baseline_derivation() -> None:
     # A CUPED baseline makes the plan adjusted, which the whole-population solvers refuse
-    # for percentile winsorization, so the refusal must offer no whole-population route.
+    # for percentile winsorization, so the refusal must not route to the whole population.
     procedure = _randomized_percentile_procedure("two-sided")
     baseline = Baseline(mean=1.0, var=1.0, cuped_rho=0.4)
     with pytest.raises(CapabilityError) as whole:
@@ -885,7 +885,7 @@ def test_percentile_segment_refusal_judges_the_plan_after_baseline_derivation() 
     with pytest.raises(CapabilityError) as raised:
         segment_pairwise_achieved_power(40, 0.1, 0.0, 0.5, 0.5, baseline, procedure)
     assert raised.value.code == PERCENTILE_REFUSAL
-    assert "route" not in raised.value.context
+    assert "required_sample_size" not in str(raised.value.context.get("route", ""))
 
 
 def test_percentile_segment_refusal_keeps_its_code_for_a_triggered_sequential_plan() -> None:
@@ -902,3 +902,46 @@ def test_percentile_segment_refusal_keeps_its_code_for_a_triggered_sequential_pl
     with pytest.raises(CapabilityError) as raised:
         segment_pairwise_achieved_power(40, 0.1, 0.0, 0.5, 0.5, POWER_BASELINE, procedure)
     assert raised.value.code == PERCENTILE_REFUSAL
+    # A fixed threshold does not rescue a triggered sequential plan, so none is offered.
+    assert "fixed value" not in str(raised.value.context.get("route", ""))
+
+
+_CUPED_BASELINE = Baseline(mean=1.0, var=1.0, cuped_rho=0.4)
+
+
+@pytest.mark.parametrize(
+    ("baseline", "baseline_b", "sequential", "offers_fixed_threshold"),
+    [
+        # CUPED makes the plan adjusted, which percentile planning refuses everywhere, but a
+        # fixed threshold with CUPED is a plan the segment solver sizes.
+        (_CUPED_BASELINE, None, False, True),
+        # The segment solvers refuse partial compliance whatever the winsorization.
+        (Baseline(mean=1.0, var=1.0, compliance=0.5), None, False, False),
+        # ...including when only the second segment's baseline has it.
+        (_CUPED_BASELINE, Baseline(mean=1.0, var=1.0, compliance=0.5), False, False),
+        # The segment solvers are fixed-horizon only.
+        (_CUPED_BASELINE, None, True, False),
+    ],
+)
+def test_percentile_segment_offers_a_fixed_threshold_only_when_the_segment_solver_plans_it(
+    baseline: Baseline,
+    baseline_b: Baseline | None,
+    sequential: bool,
+    offers_fixed_threshold: bool,
+) -> None:
+    plan = _randomized_percentile_procedure("two-sided")
+    if sequential:
+        plan = plan.model_copy(update={"inference": GaussianScoreMixture()})
+    with pytest.raises(CapabilityError) as raised:
+        segment_pairwise_achieved_power(40, 0.1, 0.0, 0.5, 0.5, baseline, plan, baseline_b)
+    assert raised.value.code == PERCENTILE_REFUSAL
+    offered = "fixed value" in str(raised.value.context.get("route", ""))
+    assert offered is offers_fixed_threshold
+    if offered:
+        fixed = plan.model_copy(
+            update={"metric": plan.metric.model_copy(update={"winsorization": "fixed"})}
+        )
+        result = segment_pairwise_achieved_power(
+            40, 0.1, 0.0, 0.5, 0.5, baseline, fixed, baseline_b
+        )
+        assert 0.0 < result.power < 1.0
