@@ -856,13 +856,13 @@ def test_percentile_segment_refusal_offers_no_route_for_a_sequential_plan() -> N
         segment_pairwise_achieved_power(40, 0.1, 0.0, 0.5, 0.5, POWER_BASELINE, procedure)
     assert raised.value.code == PERCENTILE_REFUSAL
     # The whole-population solvers refuse this sequential plan with the same code, and so
-    # does its two-sided copy, so the refusal must not route to them.
-    assert "required_sample_size" not in str(raised.value.context.get("route", ""))
+    # do its two-sided copy and the fixed-horizon-only segment solvers, so no route exists.
+    assert "route" not in raised.value.context
 
 
 def test_percentile_segment_refusal_offers_no_route_to_a_refusing_whole_population_plan() -> None:
-    # An iid plan with cluster knobs in its baseline is refused by the whole-population
-    # solvers for a reason the percentile rule does not see, so no route may point there.
+    # An iid plan with cluster knobs in its baseline is refused by the whole-population and
+    # segment solvers for a reason the percentile rule does not see, so no route exists.
     procedure = _randomized_percentile_procedure("two-sided")
     clustered = Baseline(mean=12.5, var=26.3990563, cluster_icc=0.1, avg_cluster_size=3.0)
     with pytest.raises(CapabilityError) as whole:
@@ -871,7 +871,7 @@ def test_percentile_segment_refusal_offers_no_route_to_a_refusing_whole_populati
     with pytest.raises(CapabilityError) as raised:
         segment_pairwise_achieved_power(40, 0.1, 0.0, 0.5, 0.5, clustered, procedure)
     assert raised.value.code == PERCENTILE_REFUSAL
-    assert "required_sample_size" not in str(raised.value.context.get("route", ""))
+    assert "route" not in raised.value.context
 
 
 def test_percentile_segment_refusal_judges_the_plan_after_baseline_derivation() -> None:
