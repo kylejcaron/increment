@@ -73,8 +73,12 @@ def study_interval(
 ) -> StudyInterval:
     """One experiment's own two-sided Wald interval, as its readout reports it."""
     what = "experiment interval"
+    if not 0.0 < alpha < 1.0:
+        refuse(_INVALID_FIT_INPUT, reason="alpha must lie strictly between 0 and 1")
+    if reference == "t" and reference_df is None:
+        refuse(_INVALID_FIT_INPUT, reason="a t reference requires its degrees of freedom")
     try:
-        if reference == "t" and reference_df is not None:
+        if reference_df is not None and reference == "t":
             critical = two_sided_critical_value(student_t_isf, alpha, reference_df, what=what)
         else:
             from scipy.stats import norm

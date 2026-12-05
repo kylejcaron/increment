@@ -149,3 +149,22 @@ def test_study_interval_with_unrepresentable_width_has_no_bounds():
     assert study_interval(
         0.0, 1e308, reference="normal", reference_df=None, alpha=0.05
     ) == StudyInterval(None, None, "estimation.tails.unresolvable")
+
+
+def test_study_interval_t_reference_without_df_is_refused():
+    from increment.errors import InvalidRequestError
+    from increment.estimation.replication import study_interval
+
+    with pytest.raises(InvalidRequestError) as error:
+        study_interval(1.0, 0.5, reference="t", reference_df=None, alpha=0.05)
+    assert error.value.code == "synthesis.invalid_fit_input"
+
+
+@pytest.mark.parametrize("alpha", [0.0, 1.0, -0.1, 1.5, float("nan")])
+def test_study_interval_alpha_outside_unit_interval_is_refused_not_nulled(alpha):
+    from increment.errors import InvalidRequestError
+    from increment.estimation.replication import study_interval
+
+    with pytest.raises(InvalidRequestError) as error:
+        study_interval(1.0, 0.5, reference="normal", reference_df=None, alpha=alpha)
+    assert error.value.code == "synthesis.invalid_fit_input"

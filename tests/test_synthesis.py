@@ -12,15 +12,9 @@ from tests.test_replication_evidence import _member, _roster, _terminal
 
 
 def test_three_native_runs_keep_losses_and_omission_points_on_replay():
-    from increment.synthesis import Replication, SynthesisResult, capture, synthesize
+    from increment.synthesis import Replication, SynthesisResult, synthesize
 
-    members = tuple(_member(f"checkout-{market}") for market in ("a", "b", "c"))
-    roster = _roster(*members).model_copy(update={"model": "exchangeable"})
-    records = tuple(
-        capture(member, AnalysisEnvelope.from_arrow(native.to_arrow()), scale="difference")
-        for member, effect in zip(members, (1.0, 0.0, -2.0), strict=True)
-        for native in [_terminal(member.experiment_id, effect=effect)]
-    )
+    roster, records = _native_inputs((1.0, 0.0, -2.0))
     result = synthesize(roster, records)
     assert result.k_declared == result.k_estimable == 3
     assert result.mean.point == pytest.approx(-1 / 3)
@@ -403,8 +397,8 @@ def test_differing_saved_metric_definitions_are_named_without_changing_the_estim
     assert blocked.cautions[0].context["experiment_groups"] == (("checkout-a",), ("checkout-c",))
 
 
-def _native_synthesis(effects):
-    from increment.synthesis import capture, synthesize
+def _native_inputs(effects):
+    from increment.synthesis import capture
 
     members = tuple(_member(f"checkout-{index}") for index in range(len(effects)))
     roster = _roster(*members).model_copy(update={"model": "exchangeable"})
@@ -413,7 +407,13 @@ def _native_synthesis(effects):
         for member, effect in zip(members, effects, strict=True)
         for native in [_terminal(member.experiment_id, effect=effect)]
     )
-    return synthesize(roster, records)
+    return roster, records
+
+
+def _native_synthesis(effects):
+    from increment.synthesis import synthesize
+
+    return synthesize(*_native_inputs(effects))
 
 
 def test_heterogeneity_i2_follows_the_breakout_rule_without_changing_the_saved_result():
@@ -447,8 +447,11 @@ def test_heterogeneity_i2_follows_the_breakout_rule_without_changing_the_saved_r
 def test_blocked_synthesis_has_no_i2():
     from increment.synthesis import Replication, capture, synthesize
 
-    a, b = _member("checkout-a"), _member("checkout-b")
-    observed = capture(a, _terminal(a.experiment_id), scale="difference")
-    missing = Replication.missing(b, scale="difference", reason="report.not_archived")
-    heterogeneity = synthesize(_roster(a, b), (observed, missing)).heterogeneity
+    members = tuple(_member(f"checkout-{index}") for index in range(6))
+    records = [
+        capture(member, _terminal(member.experiment_id, effect=effect), scale="difference")
+        for member, effect in zip(members[:5], (1.0, 0.0, -2.0, 3.0, 0.5), strict=True)
+    ]
+    missing = Replication.missing(members[5], scale="difference", reason="report.not_archived")
+    heterogeneity = synthesize(_roster(*members), (*records, missing)).heterogeneity
     assert (heterogeneity.i2, heterogeneity.i2_lb, heterogeneity.i2_ub) == (None, None, None)
