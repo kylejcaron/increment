@@ -33,7 +33,12 @@ from increment._pin_refusals import (
     on_or_before,
     utc_iso,
 )
-from increment._replication_evidence import _TARGET
+from increment._replication_evidence import (
+    _TARGET,
+    RUN_NOT_ADDED,
+    admit_roster,
+    run_not_added_reason,
+)
 from increment._study import DeclaredArms, declared_arms
 from increment.errors import (
     MODEL_FIELD_REFUSALS,
@@ -50,7 +55,14 @@ from increment.portfolio._archive_frames import frame_rows, require_whole_micros
 from increment.portfolio.corpus import EvidenceCorpus, TrialEvidence, TrialRegistration
 from increment.portfolio.joint import _REPLAY, JointCapture
 from increment.store import ResultsStore, RunHandle, SavedRun
-from increment.synthesis import Member, Replication, ReplicationSet, capture
+from increment.synthesis import (
+    Member,
+    Replication,
+    ReplicationSet,
+    SynthesisResult,
+    capture,
+    synthesize,
+)
 
 if TYPE_CHECKING:
     from narwhals.typing import IntoDataFrame
@@ -105,9 +117,12 @@ _SEEN_EXCLUSION = RefusalSpec(
     InvalidRequestError,
     template=(
         "Experiments {experiments!r} were excluded after a run was removed, so leaving "
-        'them out depends on results already seen; pass selection="outcome_selected". '
-        "An exclusion cannot be undone: to add a rerun's result, register the rerun under "
-        "a new experiment ID and add its run; the selection stays outcome_selected."
+        "them out depends on results already seen, and this program's experiments can no "
+        "longer be combined. To build the set for inspection, call replication_set with "
+        'selection="outcome_selected"; to read them as corpus evidence, call corpus with '
+        'selection="outcome_selected". An exclusion cannot be undone: to combine again, '
+        "declare a new program version with add_program and register its experiments "
+        "before their results."
     ),
 )
 _PLACEHOLDER = RefusalSpec(
@@ -863,11 +878,56 @@ class ExperimentArchive:
             removed = on_or_after(latest.removed_at, f"when run {latest.run_id} was removed")
             _out_of_order(experiment_id, "exclusion", excluded.at, removed)
 
+    def combine(  # noqa: PLR0913
+        self,
+        store: ResultsStore,
+        program: str,
+        *,
+        metric: str | None = None,
+        model: Literal["common", "exchangeable"],
+        scale: Literal["difference", "log_ratio"],
+        selection: Literal["outcome_independent"],
+        experiments: Sequence[str] | None = None,
+        inclusion_rule: str | None = None,
+        independence_basis: str | None = None,
+        model_rationale: str | None = None,
+        setting_effects: Literal["approximately_normal", "unspecified"] = "unspecified",
+        setting_effects_rationale: str | None = None,
+        new_setting_independent_draw: bool = False,
+    ) -> SynthesisResult:
+        """Combine a program's recorded runs from ``store`` into one ``SynthesisResult``.
+
+        Builds the set ``replication_set`` builds, with ``dependence="independent"``
+        because each experiment's ``independence_group`` states it, and refuses the
+        set's own hazards before reading any run. ``metric`` defaults to the program's
+        only metric. ``selection`` is your claim that the experiments were chosen
+        without using results. ``result.roster`` and ``result.records`` hold the set and
+        the records read.
+        """
+        roster = self._replication_set(
+            program,
+            method="ExperimentArchive.combine",
+            metric=metric,
+            experiments=experiments,
+            model=model,
+            scale=scale,
+            selection=selection,
+            inclusion_rule=inclusion_rule,
+            dependence="independent",
+            independence_basis=independence_basis,
+            model_rationale=model_rationale,
+            setting_effects=setting_effects,
+            setting_effects_rationale=setting_effects_rationale,
+            new_setting_independent_draw=new_setting_independent_draw,
+        )
+        admit_roster(roster)
+        return synthesize(roster, self.records(store, roster))
+
     def replication_set(  # noqa: PLR0913
         self,
         program: str,
         *,
-        metric: str,
+        metric: str | None = None,
         experiments: Sequence[str] | None = None,
         model: Literal["common", "exchangeable"],
         scale: Literal["difference", "log_ratio"],
@@ -883,13 +943,51 @@ class ExperimentArchive:
         """Build the ``ReplicationSet`` that ``synthesize`` takes, one member per experiment.
 
         Members are the program's experiments other than excluded ones, or the listed
-        ones, and stay the same as runs are added or removed. Each excluded experiment is
-        appended to ``inclusion_rule`` with its reason and date. ``target_settings`` is
-        the program's population; the other arguments are your judgments, passed to
+        ones, and stay the same as runs are added or removed. ``metric`` defaults to the
+        program's only metric. Each excluded experiment is appended to
+        ``inclusion_rule`` with its reason and date. ``target_settings`` is the
+        program's population; the other arguments are your judgments, passed to
         ``ReplicationSet`` as given, except that ``selection="outcome_independent"``
         refuses once an experiment was excluded after a run was removed.
         """
+        return self._replication_set(
+            program,
+            method="ExperimentArchive.replication_set",
+            metric=metric,
+            experiments=experiments,
+            model=model,
+            scale=scale,
+            selection=selection,
+            inclusion_rule=inclusion_rule,
+            dependence=dependence,
+            independence_basis=independence_basis,
+            model_rationale=model_rationale,
+            setting_effects=setting_effects,
+            setting_effects_rationale=setting_effects_rationale,
+            new_setting_independent_draw=new_setting_independent_draw,
+        )
+
+    def _replication_set(  # noqa: PLR0913
+        self,
+        program: str,
+        *,
+        method: str,
+        metric: str | None,
+        experiments: Sequence[str] | None,
+        model: Literal["common", "exchangeable"],
+        scale: Literal["difference", "log_ratio"],
+        selection: Literal["outcome_independent", "outcome_selected", "unknown"],
+        inclusion_rule: str | None,
+        dependence: Literal["independent", "dependent", "unknown"],
+        independence_basis: str | None,
+        model_rationale: str | None,
+        setting_effects: Literal["approximately_normal", "unspecified"],
+        setting_effects_rationale: str | None,
+        new_setting_independent_draw: bool,
+    ) -> ReplicationSet:
+        """Build a program's set; ``method`` is the public method its refusals name."""
         declared, entries = self._select(program, experiments)
+        metric = self._program_metric(program, metric, method)
         if selection == "outcome_independent":
             self._refuse_seen_exclusions(program)
         for experiment_id, entry in entries:
@@ -905,9 +1003,7 @@ class ExperimentArchive:
         ):
             # A registered experiment left out of the set must be accounted for in writing.
             refuse(
-                MODEL_FIELD_REFUSALS["model.field.missing"],
-                model="ExperimentArchive.replication_set",
-                field="inclusion_rule",
+                MODEL_FIELD_REFUSALS["model.field.missing"], model=method, field="inclusion_rule"
             )
         exclusions = self._exclusions(program)
         if exclusions:
@@ -927,6 +1023,15 @@ class ExperimentArchive:
             setting_effects_rationale=setting_effects_rationale,
             new_setting_independent_draw=new_setting_independent_draw,
         )
+
+    def _program_metric(self, program: str, metric: str | None, method: str) -> str:
+        """``metric``, or the program's only metric when it is ``None``."""
+        if metric is not None:
+            return metric
+        metrics = self._programs[program].metrics
+        if len(metrics) != 1:
+            refuse(MODEL_FIELD_REFUSALS["model.field.missing"], model=method, field="metric")
+        return next(iter(metrics))
 
     def records(self, store: ResultsStore, replications: ReplicationSet) -> tuple[Replication, ...]:
         """Read each member's recorded run from ``store``, for ``synthesize``.
@@ -1024,7 +1129,7 @@ class ExperimentArchive:
         trials = tuple(
             TrialEvidence(
                 registration=self._registration(experiment_id, None),
-                unavailable_reason="run_not_added",
+                unavailable_reason=RUN_NOT_ADDED,
             )
             if entry.run is None
             else self._open_checked(store, experiment_id, paired=True)[1]
@@ -1047,12 +1152,11 @@ class ExperimentArchive:
     ) -> Replication:
         entry = self._entries[member.experiment_id]
         if entry.run is None:
-            context: dict[str, object] = {}
+            reason = run_not_added_reason()
             if entry.removed_runs:
                 # Removed runs are sorted by removal time, so the last was removed latest.
                 latest = entry.removed_runs[-1].model_dump(mode="json")
-                context = {"removed_at": latest["removed_at"], "note": latest["note"]}
-            reason = {"code": "run_not_added", "context": context}
+                reason = run_not_added_reason(latest["removed_at"], latest["note"])
             return Replication(member=member, scale=scale, status="missing", reason=reason)
         handle, _ = self._open_checked(store, member.experiment_id, paired=False)
         return capture(member, handle.envelope(), scale=scale)

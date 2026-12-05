@@ -249,9 +249,9 @@ for market, effect in zip(("north", "south", "west"), (1.0, 0.0, -2.0), strict=T
     archive.add_run(store, result.run)
 archive.save()
 
-replications = archive.replication_set(
+combined = archive.combine(
+    store,
     "checkout-v1",
-    metric="revenue",
     model="exchangeable",
     scale="difference",
     selection="outcome_independent",
@@ -259,8 +259,7 @@ replications = archive.replication_set(
     setting_effects_rationale="similar market conditions with no distinct groups of effects",
     new_setting_independent_draw=True,
 )
-from_store = synthesize(replications, archive.records(store, replications))
-assert from_store.mean.point is not None and abs(from_store.mean.point + 1 / 3) < 1e-12
+assert combined.mean.point is not None and abs(combined.mean.point + 1 / 3) < 1e-12
 ```
 
 Each experiment's arms default to the program's; pass `control=` and `treatment=`
@@ -306,9 +305,53 @@ catalog of past experiments, pass a table with one row per experiment to
 `register_frame`; see
 [bring existing saved runs into an archive](reuse-experiment-history.md#bring-existing-saved-runs-into-an-archive).
 
-`replication_set` builds one member per registered experiment, and is the same
-before and after runs are added. `records` reads each recorded run from the
-store. An experiment without a run stays in the set as missing, with reason
+**Which path to use.** `combine` is the path for runs in a store. It builds the
+program's set, refuses the set's own hazards before reading any run (a selection
+other than `outcome_independent`, two experiments sharing an
+`independence_group`, a program that is not one final look on independent
+units, a transformed metric, or an experiment excluded after its result was
+seen), then reads the recorded runs and returns the `SynthesisResult`. `metric`
+defaults to the program's only metric;
+pass `metric=` when it declares several. An experiment whose design synthesis
+cannot use, such as a switchback, encouragement or observational experiment, is
+refused only when its run is read, because the archive does not record a design;
+see [which entry points synthesis supports](../reference/capabilities-by-entry-point.md#capability-ingresses-independent-replication-synthesis).
+`replication_set` builds and inspects the set before any run exists, or builds
+the set for records you `capture` in memory; `records` is the lower-level read of
+the archive's runs for a set; `synthesize` combines a set with records from any
+source.
+
+`selection` is written out because it is your claim, which the archive cannot
+check, that the experiments were chosen without looking at results; `combine`
+accepts only `"outcome_independent"`. `dependence` is not: each experiment's
+required `independence_group` states it, and `combine` refuses two experiments
+that share one before reading any run. `replication_set` keeps every value of
+both, for building and inspecting a set.
+
+Choose `scale` before reading results. With `model="common"`,
+`scale="difference"` keeps the estimate but withholds its interval, with reason
+`interval_not_qualified` (`estimated_se_not_qualified`).
+
+To compare a result with another tool, these are the constructions, for k
+experiments. The common effect is the inverse-variance weighted mean with a
+normal 95% interval. The exchangeable mean weights each experiment equally; its
+95% interval is the mean plus or minus the Student-t 0.975 quantile on k − 1
+degrees of freedom times the larger of the mean's empirical standard error (the
+standard deviation of the k estimates divided by √k) and √(Σ se²)/k, so the
+interval is never narrower than sampling noise alone implies. τ² is the
+Paule–Mandel estimate, the τ² at which Cochran's Q equals its degrees of
+freedom. The range for a new setting profiles Q over τ² and splits its error
+between τ² and the mean (Bonferroni). The oracle checks behind
+[EV-REPLICATION-SYNTHESIS](../reference/validation-evidence.md#ev-replication-synthesis)
+compare the common and exchangeable means, intervals and τ² with R.
+
+The lower-level route is three calls: `replication_set` builds one member per
+registered experiment, and is the same before and after runs are added;
+`records(store, replications)` reads each recorded run from the store; and
+`synthesize(replications, records)` combines them. It reads every run before
+`synthesize` refuses a hazard of the set itself.
+
+Either way, an experiment without a run stays in the set as missing, with reason
 `run_not_added`, and the combined estimate is withheld until you add its run
 with `add_run`. For an experiment that will never run (canceled before launch,
 or registered by mistake), record that once and save:
@@ -320,14 +363,15 @@ corpus leaves it out, and each set's `inclusion_rule` ends with
 any rule you pass. An experiment with a recorded run must have it removed first,
 and `at` cannot precede the registration or that removal. If a run was ever
 removed, its result was already seen: the text also names that run and when it
-was removed, and the program's sets and corpus must then declare
-`selection="outcome_selected"`, which `synthesize` refuses. To keep the claim
-that selection did not depend on results, rerun such an experiment and add the
-rerun's run to it instead of excluding it. An exclusion cannot be undone.
+was removed, and the program's experiments can no longer be combined; its sets
+and corpus must declare `selection="outcome_selected"`, which `synthesize`
+refuses. To keep the claim that selection did not depend on results, rerun such
+an experiment and add the rerun's run to it instead of excluding it. An
+exclusion cannot be undone.
 
 To analyze a subset for a stated reason, list its experiments in
-`replication_set(..., experiments=[...])` and say why the others are left out in
-`inclusion_rule`.
+`combine(..., experiments=[...])` or `replication_set(..., experiments=[...])`
+and say why the others are left out in `inclusion_rule`.
 
 The [Combining repeated experiments notebook](../examples/replication_synthesis.md)
 runs this workflow for six countries and plots each country's result next to
@@ -503,18 +547,32 @@ If the archive refuses a request:
   `at` is in the future. Date it now or earlier.
 - `model.field.type` or `model.field.length` from `exclude`: pass `at` as a
   timezone-aware datetime and a non-empty `reason`.
-- `portfolio.archive.outcome_dependent_exclusion` from `replication_set` or
-  `corpus` with `selection="outcome_independent"`: the named experiments were
-  excluded after a run was removed, so leaving them out depends on results already
-  seen. Declare `selection="outcome_selected"`; `synthesize` and
-  `estimate_trial_relationship` then refuse the set or corpus and
-  `summarize_program` marks its rows invalid. An exclusion cannot be undone; to
-  add a rerun's result, register the rerun under a new experiment ID and add its
-  run. The selection stays `outcome_selected`.
-- `model.field.missing` from `replication_set` naming `inclusion_rule`: your
-  `experiments=` list leaves out a registered experiment that is not excluded. Say
-  in `inclusion_rule` why it is left out; the reason is saved with the set. For an
-  experiment that never ran, `exclude` it instead.
+- `portfolio.archive.outcome_dependent_exclusion` from `combine`, or from
+  `replication_set`, `records` or `corpus` with
+  `selection="outcome_independent"`: the named experiments were excluded after a
+  run was removed, so leaving them out depends on results already seen, and this
+  program has no combined effect. To inspect the set, call `replication_set` with
+  `selection="outcome_selected"`; for corpus evidence, call `corpus` with
+  `selection="outcome_selected"`. `synthesize` and `estimate_trial_relationship`
+  then refuse the set or corpus and `summarize_program` marks its rows invalid. An
+  exclusion cannot be undone: to combine again, declare a new program version
+  with `add_program` and register its experiments before their results.
+- `model.field.missing` from `combine` or `replication_set` naming `metric`: the
+  program declares more than one metric. Pass `metric=`.
+- `model.field.missing` from `combine` or `replication_set` naming
+  `inclusion_rule`: your `experiments=` list leaves out a registered experiment
+  that is not excluded. Say in `inclusion_rule` why it is left out; the reason is
+  saved with the set. For an experiment that never ran, `exclude` it instead.
+- `synthesis.outcome_selected`, `synthesis.dependent` or
+  `synthesis.unsupported_evidence` from `combine`, before any run is read: the
+  selection is not `"outcome_independent"`; two experiments share an
+  `independence_group`; or the program does not declare one final look on
+  independent units, or the metric is transformed. Experiments that share
+  assigned units or controls cannot be combined as independent replications; if
+  a group was entered by mistake, correct it with `register(..., replace=True)`,
+  calling `remove_run` first while the experiment has a run. A program declared
+  with repeated looks, dependent units or a transformed metric cannot be
+  combined.
 - A `synthesis.*` code from `records` on a run `add_run` accepted, such as a run
   with more than two arms: `remove_run` it and add a run analyzed with the
   registered two arms. Excluding it instead makes the program's selection

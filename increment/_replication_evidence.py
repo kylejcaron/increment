@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from datetime import UTC
 from math import isfinite
-from typing import TYPE_CHECKING, Annotated, Literal, Self, cast
+from typing import TYPE_CHECKING, Annotated, Final, Literal, Self, cast
 
 from pydantic import AwareDatetime, Field, ValidationError, field_validator, model_validator
 
@@ -199,6 +199,25 @@ class _TerminalBinding(_ReadoutModel):
                 refuse(_WIRE, record="terminal identity", reason="noncanonical fields")
             return identity
         return value
+
+
+# A registered experiment with no recorded run; a removed run's date and note ride in context.
+RUN_NOT_ADDED: Final = "run_not_added"
+
+
+def run_not_added_reason(removed_at: str | None = None, note: str | None = None) -> EvidenceReason:
+    """The reason for an experiment without a run, naming the latest removal when there is one."""
+    if removed_at is None:
+        return EvidenceReason(code=RUN_NOT_ADDED)
+    return EvidenceReason(code=RUN_NOT_ADDED, context={"removed_at": removed_at, "note": note})
+
+
+def removed_run_of(reason: EvidenceReason | None) -> tuple[str, str | None] | None:
+    """The removal date and note a ``run_not_added`` reason carries, if any."""
+    if reason is None or reason.code != RUN_NOT_ADDED or "removed_at" not in reason.context:
+        return None
+    note = reason.context.get("note")
+    return str(reason.context["removed_at"]), None if note is None else str(note)
 
 
 class Replication(_WireRecord):

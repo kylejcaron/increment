@@ -9,6 +9,7 @@ import shutil
 import stat
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta, timezone
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -31,6 +32,7 @@ from increment import (
     from_unit_day_artifact,
     run,
 )
+from increment._replication_evidence import removed_run_of
 from increment.errors import CodedError, InvalidRequestError
 from increment.portfolio import (
     ArchivedMetric,
@@ -1352,6 +1354,7 @@ def test_removed_run_note_survives_synthesis(saved):
         "code": "run_not_added",
         "context": {"removed_at": _utc(latest), "note": "arms were swapped"},
     }
+    assert removed_run_of(west.reason) == (_utc(latest), "arms were swapped")
     assert Replication.from_json(west.to_json()) == west
     result = synthesize(replications, records)
     assert SynthesisResult.from_json(result.to_json()) == result
@@ -1486,6 +1489,176 @@ def test_overridden_arms_reach_member_and_registration(saved):
     assert replications.members[-1] == west
     records = archive.records(saved.store, replications)
     assert records[-1] == _captured(west, saved.runs["west-arms"])
+
+
+COMBINE_NOTES: dict[str, Any] = {
+    "experiments": MARKETS[:3],
+    "inclusion_rule": "markets with runs",
+    "independence_basis": "disjoint assigned accounts and controls",
+    "model_rationale": "the size of the checkout effect can vary across markets",
+}
+SETTING_EFFECTS: dict[str, Any] = {
+    "setting_effects": "approximately_normal",
+    "setting_effects_rationale": "similar markets with no distinct groups of effects",
+    "new_setting_independent_draw": True,
+}
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        pytest.param(
+            {"model": "exchangeable", **COMBINE_NOTES, **SETTING_EFFECTS}, id="exchangeable"
+        ),
+        pytest.param({"model": "common", **COMBINE_NOTES}, id="common"),
+    ],
+)
+def test_combine_equals_the_three_call_route(saved, arguments):
+    archive = _with_runs(saved)
+    judgments = {"scale": "difference", "selection": "outcome_independent"} | arguments
+    combined = archive.combine(saved.store, "checkout-v1", **judgments)
+    replications = archive.replication_set("checkout-v1", metric="revenue", **judgments)
+    expected = synthesize(replications, archive.records(saved.store, replications))
+    assert combined.to_json() == expected.to_json()
+
+
+@pytest.mark.integration
+def test_metric_defaults_to_the_programs_only_metric(saved):
+    archive = _with_runs(saved)
+    store = saved.store
+    by_default = archive.combine(store, "checkout-v1", **JUDGMENTS)
+    named = archive.combine(store, "checkout-v1", metric="revenue", **JUDGMENTS)
+    assert by_default.to_json() == named.to_json()
+    assert archive.replication_set("checkout-v1", **JUDGMENTS) == archive.replication_set(
+        "checkout-v1", metric="revenue", **JUDGMENTS
+    )
+
+    _add_program(archive, metrics={"revenue": REVENUE, "latency": LATENCY}, replace=True)
+    requests = (
+        ("ExperimentArchive.combine", partial(archive.combine, store)),
+        ("ExperimentArchive.replication_set", archive.replication_set),
+    )
+    for method, request in requests:
+        with pytest.raises(CodedError) as excinfo:
+            request("checkout-v1", **JUDGMENTS)
+        assert (_code(excinfo), dict(excinfo.value.context)) == (
+            "model.field.missing",
+            {"model": method, "field": "metric"},
+        )
+        with pytest.raises(CodedError) as excinfo:
+            request("nope", **JUDGMENTS)
+        assert _code(excinfo) == "portfolio.archive.missing_entry"
+
+
+@pytest.mark.integration
+def test_combine_refusal_names_combine(saved):
+    archive = _archive(saved)
+    with pytest.raises(InvalidRequestError) as excinfo:
+        archive.combine(saved.store, "checkout-v1", experiments=MARKETS[1:], **JUDGMENTS)
+    assert (_code(excinfo), dict(excinfo.value.context)) == (
+        "model.field.missing",
+        {"model": "ExperimentArchive.combine", "field": "inclusion_rule"},
+    )
+
+
+def _shared_independence_group(saved):
+    archive = _archive(saved)
+    _register(archive, "north", independence_group="east", replace=True)
+    for eid in MARKETS:
+        archive.add_run(saved.store, saved.runs[eid], paired=saved.paired[eid])
+    return archive
+
+
+def _program_declares(change):
+    def build(saved):
+        archive = _with_runs(saved)
+        archive.save()
+        path = saved.root / "archive.json"
+        data = json.loads(path.read_text())
+        change(data["programs"]["checkout-v1"])
+        path.write_text(_canonical(data))
+        return ExperimentArchive.open(path)
+
+    return build
+
+
+def _excluded_after_its_run_was_removed(saved):
+    archive = _with_runs(saved, MARKETS[1:])
+    _pin(archive, saved, "east", BASE + DAY)
+    archive.remove_run("east", at=BASE + 2 * DAY, note="window misconfigured")
+    archive.exclude("east", reason="window misconfigured; not rerun", at=BASE + 3 * DAY)
+    return archive
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("build", "selection", "code"),
+    [
+        pytest.param(_with_runs, "outcome_selected", "synthesis.outcome_selected", id="selection"),
+        pytest.param(
+            _shared_independence_group,
+            "outcome_independent",
+            "synthesis.dependent",
+            id="shared_independence_group",
+        ),
+        pytest.param(
+            _program_declares(lambda program: program.update(one_fixed_look=False)),
+            "outcome_independent",
+            "synthesis.unsupported_evidence",
+            id="repeated_looks",
+        ),
+        pytest.param(
+            _program_declares(lambda program: program.update(independent_units=False)),
+            "outcome_independent",
+            "synthesis.unsupported_evidence",
+            id="dependent_units",
+        ),
+        pytest.param(
+            _program_declares(
+                lambda program: program["metrics"]["revenue"].update(untransformed=False)
+            ),
+            "outcome_independent",
+            "synthesis.unsupported_evidence",
+            id="transformed_metric",
+        ),
+        pytest.param(
+            _excluded_after_its_run_was_removed,
+            "outcome_independent",
+            "portfolio.archive.outcome_dependent_exclusion",
+            id="seen_exclusion",
+        ),
+    ],
+)
+def test_combine_refuses_set_hazards_before_reading_any_run(saved, build, selection, code):
+    archive = build(saved)
+    shutil.rmtree(saved.root / "runs")
+    untyped: Any = selection
+    with pytest.raises(CodedError) as excinfo:
+        archive.combine(
+            saved.store, "checkout-v1", model="exchangeable", scale="difference", selection=untyped
+        )
+    assert _code(excinfo) == code
+    if code == "portfolio.archive.outcome_dependent_exclusion":
+        assert excinfo.value.context["experiments"] == ("east",)
+
+
+@pytest.mark.integration
+def test_combining_a_program_without_experiments_is_too_few(saved):
+    archive = _archive(saved)
+    _add_program(archive, "empty-v1")
+    result = archive.combine(
+        saved.store,
+        "empty-v1",
+        model="exchangeable",
+        scale="difference",
+        selection="outcome_independent",
+    )
+    assert result.records == ()
+    assert result.mean.point is None
+    mean_reason, prediction_reason = result.mean.interval_reason, result.prediction.interval_reason
+    assert mean_reason is not None and prediction_reason is not None
+    assert mean_reason.code == prediction_reason.code == "synthesis.too_few"
 
 
 def _trial_registration(eid, manifest, control="current", treatment="new"):
