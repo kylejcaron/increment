@@ -687,13 +687,13 @@ class ExperimentArchive:
         for row in (*entry.removed_runs, *current):
             if row.pinned_at < registered_at:
                 if registration_moved:
-                    added = on_or_before(row.pinned_at, f"when run {row.run_id} was added")
+                    added = on_or_before(row.pinned_at, f"when run {row.run_id} was pinned")
                     _out_of_order(experiment_id, "registration", registered_at, added)
                 limit = on_or_after(registered_at, registration)
                 _out_of_order(experiment_id, "archive pin", row.pinned_at, limit)
         for row in entry.removed_runs:
             if row.removed_at < row.pinned_at:
-                added = on_or_after(row.pinned_at, f"when run {row.run_id} was added")
+                added = on_or_after(row.pinned_at, f"when run {row.run_id} was pinned")
                 _out_of_order(experiment_id, "run removal", row.removed_at, added)
         excluded = entry.excluded
         if excluded is None:
