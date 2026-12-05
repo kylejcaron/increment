@@ -164,6 +164,7 @@ class _DaySource:
             temporal_quantiles=False,
             temporal_clusters=False,
             dimensioned_daily_metrics="declared",
+            merges_alias_overrides=True,
         )
 
     # Keep source callbacks together: construction and cache state form one adapter.

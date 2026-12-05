@@ -185,7 +185,9 @@ class EvidenceCapabilities:
 
     ``grain_route`` names how to obtain an undeclared day axis (a daily or
     as-of grain, or as-of compliance) from this kind of source, when one
-    exists; ``None`` keeps the generic route.
+    exists; ``None`` keeps the generic route. ``merges_alias_overrides`` says
+    a bare CUPED covariate is read through the metric's declared binding of
+    the same name.
     """
 
     kind: Literal[
@@ -214,6 +216,7 @@ class EvidenceCapabilities:
     temporal_quantiles: bool | None = None
     temporal_clusters: bool | None = None
     dimensioned_daily_metrics: Literal["declared", "any"] | None = None
+    merges_alias_overrides: bool | None = None
     # Optional runtime method, not part of the experiment's statistical identity.
     joint_moments: bool = field(default=False, compare=False)
 
@@ -255,6 +258,11 @@ def effective_capabilities(value: EvidenceCapabilities) -> EvidenceCapabilities:
             else "declared"
             if dimensioned_daily_declared
             else "any"
+        ),
+        merges_alias_overrides=(
+            value.merges_alias_overrides
+            if value.merges_alias_overrides is not None
+            else definition_source
         ),
     )
 
@@ -351,10 +359,9 @@ def declared_evidence(source: object) -> EvidenceCapabilities:
 def merges_alias_overrides(capabilities: EvidenceCapabilities) -> bool:
     """Whether a bare covariate takes the declared alias binding of its name.
 
-    Only definitions resolve a call-wide covariate through the metric's declared
-    binding; other sources refuse a bare override of a published alias.
+    Read from the declaration; a record without the field takes its kind's default.
     """
-    return capabilities.kind == "definitions"
+    return effective_capabilities(capabilities).merges_alias_overrides is True
 
 
 def scalar_input_anonymous(capabilities: EvidenceCapabilities, metric: str) -> bool:

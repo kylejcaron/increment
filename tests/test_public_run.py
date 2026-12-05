@@ -2670,6 +2670,33 @@ def test_hash_names_the_alias_binding_the_source_read(tmp_path, monkeypatch):
         con.disconnect()
 
 
+@pytest.mark.integration
+@allow_tenure_imbalance
+def test_declared_multicovariate_hash_names_the_alias_binding(tmp_path):
+    from increment import Method
+    from increment.semantics.models import CupedCovariate
+
+    declared = Method.cuped_multicovariate(
+        covariates=CupedCovariate(name="tenure", kind="continuous", missing="refuse")
+    )
+    companion = Method.cuped(
+        name="cuped_bound", covariates=_alias_binding("tenure", "tenure", missing="refuse")
+    )
+    path, con = _alias_definitions(tmp_path, declared, (companion,))
+    experiment, reader = from_definitions(path, con, experiment_name="cov_test")
+    try:
+        ((_, identity),) = _decision_cells(
+            run(experiment, reader), _WHOLE_WINDOW, "revenue"
+        ).values()
+    finally:
+        reader.close()
+        con.disconnect()
+    bound = Method.cuped_multicovariate(
+        covariates=_alias_binding("tenure", "tenure", missing="refuse")
+    )
+    assert identity.method_config_hash == _config_hash(bound, identity)
+
+
 def test_call_wide_cuped_hash_for_a_metric_passed_to_run():
     import pyarrow as pa
 

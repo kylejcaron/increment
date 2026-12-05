@@ -75,6 +75,11 @@ unavailable for these declarations and for artifact or definitions declarations.
 Explicit values override these defaults; new providers should declare these
 semantic capabilities explicitly.
 
+`merges_alias_overrides` declares that a bare CUPED covariate, call-wide or
+declared, is read through the metric's declared covariate binding of the same
+name, and so names that binding in the cell's method hash. Omitted values keep
+the legacy default: true for definitions declarations, false otherwise.
+
 Native moments declarations accept undeclared metric definitions through
 `metrics=` on day-axis views without creating an exploratory sibling.
 `exploratory_metrics=` still requires separately declared `exploratory_source`

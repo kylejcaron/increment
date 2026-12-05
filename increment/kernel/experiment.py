@@ -274,6 +274,7 @@ def _capability_payload(value: EvidenceCapabilities | None) -> dict[str, object]
             temporal_quantiles=None,
             temporal_clusters=None,
             dimensioned_daily_metrics=None,
+            merges_alias_overrides=None,
         )
     )
     for name in (
@@ -283,6 +284,7 @@ def _capability_payload(value: EvidenceCapabilities | None) -> dict[str, object]
         "temporal_quantiles",
         "temporal_clusters",
         "dimensioned_daily_metrics",
+        "merges_alias_overrides",
     ):
         if getattr(value, name) is None or getattr(value, name) == getattr(defaults, name):
             del payload[name]

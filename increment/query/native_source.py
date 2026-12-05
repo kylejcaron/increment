@@ -336,6 +336,7 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
             temporal_quantiles=False,
             temporal_clusters=False,
             dimensioned_daily_metrics="declared",
+            merges_alias_overrides=True,
             joint_moments=True,
         )
 

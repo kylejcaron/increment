@@ -237,16 +237,14 @@ def identity_method(
     merges_alias_overrides: bool,
     anonymous: bool,
 ) -> Method:
-    """The method a cell's identity names: the scalar CUPED input the source reads.
+    """The method a cell's identity names: the covariates the source reads.
 
-    An anonymous scalar input is the implicit ``Method.cuped()`` under the requested
-    name; a source that merges alias overrides reads each bare covariate through
-    the binding *retained* declares for its name. Other methods are unchanged.
+    An anonymous scalar input is the implicit scalar CUPED method; a source that
+    merges alias overrides reads each bare covariate of any method through the
+    binding *retained* declares for its name. Other methods are unchanged.
     """
-    if method.variance_reduction != "cuped":
-        return method
-    if anonymous:
-        return Method.cuped(name=method.name)
+    if anonymous and method.variance_reduction == "cuped":
+        return method.model_copy(update={"covariates": None})
     if not merges_alias_overrides or not method.covariates:
         return method
     return method.model_copy(
