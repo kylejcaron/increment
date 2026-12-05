@@ -1927,6 +1927,7 @@ path = "increment.tables"
 layer = "core"
 depends_on = [
   "increment._canonical", "increment._display", "increment._readout_html",
+  "increment._replication_evidence",
   "increment._posterior_projection",
   "increment.breakout.estimates", "increment.errors",
   "increment.estimation.sequential_result", "increment.breakout.projection", "increment._interpretation",

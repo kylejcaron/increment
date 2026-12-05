@@ -1,4 +1,4 @@
-"""CoefTable renderers for experiment readouts and calendar metric trends.
+"""CoefTable renderers for experiment readouts, calendar metric trends and combined results.
 
 Requires the tables extra (``coeftable`` and ``pandas``).
 
@@ -13,10 +13,12 @@ function directly instead.
 
 from __future__ import annotations
 
+import json
 import math
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, fields, replace
+from datetime import datetime
 from functools import cache
 from html import escape as escape_html
 from typing import TYPE_CHECKING, Any, Literal, cast
@@ -37,6 +39,7 @@ from increment._interpretation import (
 from increment._optional import require_tables
 from increment._posterior_projection import _PosteriorQueryProjection, _project_posterior_query
 from increment._readout_html import _evidence_label, _metadata_context, readout_header
+from increment._replication_evidence import RUN_NOT_ADDED, EvidenceReason, removed_run_of
 from increment.breakout.estimates import BreakoutEstimate, DailyLiftEstimate, DailyMetricValue
 from increment.breakout.projection import to_frame
 from increment.errors import InvalidRequestError, RefusalSpec, raiser, refusals
@@ -54,7 +57,8 @@ from increment.estimation.results import (
 )
 
 if TYPE_CHECKING:
-    from datetime import date, datetime
+    from datetime import date
+    from types import ModuleType
 
     from coeftable import CoefTable, Theme
     from narwhals.typing import IntoDataFrame
@@ -68,6 +72,7 @@ if TYPE_CHECKING:
         RelativeConfidenceSet,
     )
     from increment.result_envelope import AnalysisEnvelope
+    from increment.synthesis import SynthesisResult, _ComponentQualification
     from increment.winsor import WinsorConfidenceSet
 
 
@@ -1834,8 +1839,6 @@ class _EnvelopeReadoutRows(list):
 
 
 def _posterior_query_disclosure(rows: Sequence[Mapping[str, object]]) -> str:
-    import json
-
     items = []
     for row in rows:
         encoded = row.get("posterior_queries")
@@ -2034,6 +2037,18 @@ def _readout_coef_table_type(base_type: type[Any]) -> type[Any]:
     return ReadoutCoefTable
 
 
+def _defined_interval_forest(ct: ModuleType, unplottable: frozenset[int]) -> type:
+    """``ct.Forest``, drawing an empty cell for each row index in ``unplottable``."""
+    if not unplottable:
+        return ct.Forest
+
+    class DefinedIntervalForest(ct.Forest):
+        def cell(self, ctx: Any) -> str:
+            return "" if ctx.index in unplottable else super().cell(ctx)
+
+    return DefinedIntervalForest
+
+
 # Keep trend labels aligned with ``_resolve_trend_frame``. Row dicts may hold any cell type
 # pandas accepts; ``V`` keeps caller-typed rows assignable to the invariant ``list``.
 def readout_table[V](
@@ -2205,14 +2220,7 @@ def readout_table[V](
             ci=("__interval_lower_absolute", "__interval_higher_absolute"),
             fmt=ct.Number(decimals=2, signed=True),
         )
-    forest_type = ct.Forest
-    if unplottable_intervals:
-
-        class DefinedIntervalForest(ct.Forest):
-            def cell(self, ctx: Any) -> str:
-                return "" if ctx.index in unplottable_intervals else super().cell(ctx)
-
-        forest_type = DefinedIntervalForest
+    forest_type = _defined_interval_forest(ct, unplottable_intervals)
     table.columns = (
         *table.columns,
         forest_type(
@@ -2405,9 +2413,312 @@ def trend_table[V](
     return table.header(title, subtitle)
 
 
+_REASON_TEXT: dict[str, str] = {
+    "synthesis.assignment_integrity_failed": (
+        "An experiment failed its assignment check, so the experiments are not combined."
+    ),
+    "synthesis.assignment_integrity_missing": "This experiment's run has no assignment check.",
+    "synthesis.incomplete_assigned_outcomes": (
+        "An experiment is missing outcomes for some assigned units, "
+        "so the experiments are not combined."
+    ),
+    "synthesis.incomplete_roster": "Not combined until every experiment in the set has a result.",
+    "synthesis.too_few": "Too few experiments with results to combine.",
+    "synthesis.transformation_range": "Too large to show as a percent change.",
+    "synthesis.not_applicable": (
+        "Not estimated: the common-effect model assumes the true effects do not differ."
+    ),
+    "synthesis.numeric_range": "Outside the range that can be computed.",
+    "synthesis.metric_definitions_differ": (
+        "Experiments saved different metric definitions; check that they measured the same outcome."
+    ),
+    RUN_NOT_ADDED: "No run has been added for this experiment yet.",
+    "results.component.unavailable": "This experiment's run has no estimate on this scale.",
+    "estimation.tails.unresolvable": "This experiment's interval is too wide to compute.",
+}
+_QUALIFICATION_TEXT: dict[_ComponentQualification, str] = {
+    "study_count_outside_2_to_30": (
+        "No interval: intervals are checked only for 2 to 30 experiments."
+    ),
+    "setting_effect_distribution_unspecified": (
+        "No interval: state how effects vary between settings with "
+        'setting_effects="approximately_normal" and a rationale.'
+    ),
+    "new_setting_not_an_independent_draw": (
+        "No range: declare new_setting_independent_draw=True only if a new setting is "
+        "like a random draw from these."
+    ),
+    "member_checks_not_met": (
+        "No interval: the experiments named in the notes below do not meet the checks "
+        "an interval needs."
+    ),
+    "estimated_se_not_qualified": (
+        "No interval: a common effect on the difference scale has no checked interval, "
+        "so only the estimate is shown."
+    ),
+}
+_NO_RESULT = "No result is recorded for this experiment."
+_RUN_REASON = (
+    "This experiment's run gave no estimate for this comparison; its own readout states why."
+)
+_SPREAD_TEXT = {
+    "tau_difference": (
+        "τ is the estimated spread of the true effects between settings, in the metric's unit."
+    ),
+    "tau_log_ratio": (
+        "τ is the estimated spread of the true effects between settings, on the log-ratio scale."
+    ),
+    "q": (
+        "Q tests whether the true effects differ between settings; a small p-value is "
+        "evidence they do, and with few experiments a large one does not show they are "
+        "the same."
+    ),
+    "i2": (
+        "I² is the share of the observed spread between experiments that is not sampling "
+        "noise; it grows with each experiment's sample size even when the spread of true "
+        "effects stays the same, and with few experiments it is imprecise."
+    ),
+    "i2_withheld": (
+        "With fewer than 5 experiments the I² estimate is too often large when the true "
+        "effects do not differ, so it is not shown."
+    ),
+}
+_NOT_QUALIFIED = "synthesis.interval_not_qualified"
+_NOTE_REASONS = (
+    "reason",
+    "interval_reason",
+    "display_reason",
+    "display_interval_reason",
+    "without_this_experiment_reason",
+)
+_WITHHELD = "\u2014"
+
+
+def _reason_sentence(reason: EvidenceReason) -> str:
+    """The sentence for a synthesis reason; ``interval_not_qualified`` reads its ``reason``."""
+    if reason.code == _NOT_QUALIFIED:
+        return _QUALIFICATION_TEXT[cast("_ComponentQualification", reason.context["reason"])]
+    return _REASON_TEXT[reason.code]
+
+
+def _experiment_reason_sentence(reason: EvidenceReason, status: str) -> str:
+    """An experiment's own reason, which may be any code its run recorded."""
+    if (removed := removed_run_of(reason)) is not None:
+        removed_at, note = removed
+        day = datetime.fromisoformat(removed_at).date().isoformat()
+        return f"Run removed on {day}." if note is None else f"Run removed on {day}: {note}"
+    if reason.code in _REASON_TEXT:
+        return _REASON_TEXT[reason.code]
+    return _NO_RESULT if status == "missing" else _RUN_REASON
+
+
+def _row_sentences(row: Mapping[str, Any]) -> list[str]:
+    """The distinct sentences of a ``to_frame`` row's filled reasons, in column order."""
+    sentences: list[str] = []
+    for name in _NOTE_REASONS:
+        code = row[f"{name}_code"]
+        if _is_missing(code):
+            continue
+        reason = EvidenceReason(code=code, context=json.loads(row[f"{name}_context"]))
+        if name == "reason" and row["row_kind"] == "experiment":
+            sentence = _experiment_reason_sentence(reason, row["status"])
+        else:
+            sentence = _reason_sentence(reason)
+        if sentence not in sentences:
+            sentences.append(sentence)
+    return sentences
+
+
+def _ratio_change(log_ratio: float) -> float | None:
+    """``exp(x) - 1``, or ``None`` where it overflows or rounds to a total loss."""
+    try:
+        change = math.expm1(log_ratio)
+    except OverflowError:
+        return None
+    return None if change == -1.0 else change
+
+
+def _synthesis_labels(rows: Sequence[Mapping[str, Any]]) -> list[str]:
+    """Settings as row labels; a setting shared by two experiments also names each ID."""
+    shared = Counter(row["setting"] for row in rows if row["row_kind"] == "experiment")
+    return [
+        ("Combined" if row["row_kind"] == "combined" else "A new setting")
+        if row["row_kind"] != "experiment"
+        else f"{row['setting']} ({row['experiment_id']})"
+        if shared[row["setting"]] > 1
+        else row["setting"]
+        for row in rows
+    ]
+
+
+def _spread_notes(result: SynthesisResult, unit: str) -> list[str]:
+    """One line per spread statistic, each followed by how to read it when it is shown."""
+    spread = result.heterogeneity
+    if result.mean.point is None:
+        reason = "" if spread.reason is None else _reason_sentence(spread.reason)
+        return [f"Spread between experiments not estimated: {reason}"]
+    lines = []
+    if spread.q is None:
+        lines.append(
+            "Q and I² could not be computed: the values are outside the range that can be computed."
+        )
+    else:
+        p = spread.q_p_value
+        p_text = "" if p is None else " (p < 0.001)" if p < 0.001 else f" (p = {p:.3f})"
+        lines.append(f"Q = {spread.q:.2f} on {spread.df} df{p_text}. {_SPREAD_TEXT['q']}")
+        lower, upper = spread.i2_lb, spread.i2_ub
+        if spread.i2 is not None and lower is not None and upper is not None:
+            i2 = f"I² = {spread.i2:.0%} (95% range {lower:.0%} to {upper:.0%})."
+            reading = _SPREAD_TEXT["i2"]
+        else:
+            i2 = (
+                "I² not shown below 5 experiments; its range needs at least 3."
+                if lower is None or upper is None
+                else f"I² not shown below 5 experiments (95% range {lower:.0%} to {upper:.0%})."
+            )
+            reading = f"{_SPREAD_TEXT['i2']} {_SPREAD_TEXT['i2_withheld']}"
+        lines.append(f"{i2} {reading}")
+    if spread.tau is None:
+        if spread.reason is not None:
+            lines.append(_reason_sentence(spread.reason))
+    elif result.roster.scale == "log_ratio":
+        lines.append(
+            f"τ = {spread.tau:.3g} on the log-ratio scale. {_SPREAD_TEXT['tau_log_ratio']}"
+        )
+    else:
+        lines.append(f"τ = {spread.tau:.3g} {unit}. {_SPREAD_TEXT['tau_difference']}")
+    return lines
+
+
+def _neutral_role(*_: object) -> Literal["neutral"]:
+    return "neutral"
+
+
+def synthesis_table(
+    result: SynthesisResult,
+    *,
+    title: str | None = None,
+    subtitle: str | None = None,
+    theme: Theme | None = None,
+) -> CoefTable:
+    """Show each experiment's result next to the combined effect, with a forest plot.
+
+    Rows follow ``result.to_frame()``: each experiment, labelled by its setting, then the
+    combined effect and, for an exchangeable set, the range for a new setting. Each
+    experiment's interval is its own 95% interval, not adjusted for multiple comparisons.
+    A ``log_ratio`` set shows each effect as a percent change. Wherever a number or
+    interval is withheld, the Note column says why; the source notes give the spread
+    between experiments and how to read it. The title and subtitle default to the
+    compared interventions and the metric.
+    """
+    require_tables("synthesis_table")
+    import coeftable as ct
+    import pandas as pd
+    from coeftable.theme import DEFAULT
+
+    rows = cast(pd.DataFrame, result.to_frame(backend="pandas")).to_dict("records")
+    members = result.roster.members
+    unit = members[0].metric_unit if members else ""
+    log_ratio = result.roster.scale == "log_ratio"
+    fmt = ct.Percent(scale=100.0, decimals=1) if log_ratio else ct.Number(decimals=2, signed=True)
+    effect = "Lift (ratio − 1)" if log_ratio else f"Effect ({unit})" if unit else "Effect"
+    labels = _synthesis_labels(rows)
+
+    without, weights, notes = [], [], []
+    for row in rows:
+        sentences = _row_sentences(row)
+        value, weight = row["without_this_experiment_estimate"], row["weight"]
+        shown = None if _is_missing(value) else _ratio_change(value) if log_ratio else value
+        if row["row_kind"] != "experiment":
+            without.append("")
+            weights.append("")
+        else:
+            if not _is_missing(value) and shown is None:
+                sentences.append(_REASON_TEXT["synthesis.transformation_range"])
+            without.append(_WITHHELD if shown is None else fmt(shown))
+            weights.append(_WITHHELD if _is_missing(weight) else f"{weight:.1%}")
+        notes.append(" ".join(dict.fromkeys(sentences)))
+
+    def numbers(column: str) -> list[float | None]:
+        return [None if _is_missing(row[column]) else float(row[column]) for row in rows]
+
+    lower, upper = numbers("display_lower"), numbers("display_upper")
+    frame = pd.DataFrame(
+        {
+            "__group": [
+                "Each experiment" if row["row_kind"] == "experiment" else "Combined" for row in rows
+            ],
+            "Setting": labels,
+            "__effect": pd.Series(numbers("display_estimate"), dtype="float64"),
+            "__lower": pd.Series(lower, dtype="float64"),
+            "__upper": pd.Series(upper, dtype="float64"),
+            **{
+                f"__{name}": [escape_html(_markdown_literal(text), quote=True) for text in texts]
+                for name, texts in (("without", without), ("weight", weights), ("note", notes))
+            },
+        }
+    )
+    by_id = {row["experiment_id"]: label for row, label in zip(rows, labels, strict=True)}
+    source_notes = [
+        "Each experiment's interval is its own 95% interval, not adjusted for multiple "
+        "comparisons.",
+        "The combined intervals are approximate."
+        if result.guarantee == "approximate"
+        else "Descriptive: no combined interval qualified.",
+        *_spread_notes(result, unit),
+    ]
+    if any(
+        reason is not None
+        and reason.code == _NOT_QUALIFIED
+        and reason.context.get("reason") == "member_checks_not_met"
+        for reason in (result.mean.interval_reason, result.prediction.interval_reason)
+    ):
+        flagged = {reason.context.get("experiment_id") for reason in result.qualifications}
+        named = [
+            by_id[record.member.experiment_id]
+            for record in result.records
+            if record.member.experiment_id in flagged
+        ]
+        source_notes.append(
+            f"Experiments that do not meet the checks an interval needs: {', '.join(named)}."
+        )
+    source_notes.extend(_reason_sentence(caution) for caution in result.cautions)
+
+    table = _readout_coef_table_type(ct.CoefTable)(
+        frame,
+        rows="Setting",
+        groups="__group",
+        source_notes=[escape_html(note) for note in source_notes],
+        theme=theme if theme is not None else replace(DEFAULT, neutral="#386ba8"),
+        color_rule=_neutral_role,
+    ).estimate(effect, "__effect", ci=("__lower", "__upper"), fmt=fmt)
+    unplottable = frozenset(
+        index for index, bounds in enumerate(zip(lower, upper, strict=True)) if None in bounds
+    )
+    table.columns = (
+        *table.columns,
+        _defined_interval_forest(ct, unplottable)("Plot", of=effect, ref=0.0),
+    )
+    table = (
+        table.passthrough("Combined without this experiment", "__without")
+        .passthrough("Weight", "__weight")
+        .passthrough("Note", "__note")
+    )
+    if members:
+        default_title = f"{members[0].intervention} vs {members[0].comparator}"
+        default_subtitle = f"{members[0].metric_definition} ({unit})"
+    else:
+        default_title, default_subtitle = "Combined experiments", ""
+    return table.header(
+        default_title if title is None else title,
+        default_subtitle if subtitle is None else subtitle,
+    )
+
+
 __all__ = [
     "contrast_results_to_readout",
     "estimates_to_readout",
     "readout_table",
+    "synthesis_table",
     "trend_table",
 ]

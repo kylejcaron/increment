@@ -2118,6 +2118,8 @@ Use `ParquetResultsStore` for the
 
 ::: increment.tables.trend_table
 
+::: increment.tables.synthesis_table
+
 ## Synthetic data (`increment.simulate`)
 
 Generate example data or a logged policy trace without a warehouse.

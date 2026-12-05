@@ -495,6 +495,7 @@
   "increment.tables.contrast_results_to_readout": {},
   "increment.tables.estimates_to_readout": {},
   "increment.tables.readout_table": {},
+  "increment.tables.synthesis_table": {},
   "increment.tables.trend_table": {},
   "increment.workflows.RetentionCohort": {},
   "increment.workflows.RetentionReplayPlan": {},

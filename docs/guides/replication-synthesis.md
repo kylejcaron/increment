@@ -584,3 +584,65 @@ If the archive refuses a request:
   with more than two arms: `remove_run` it and add a run analyzed with the
   registered two arms. Excluding it instead makes the program's selection
   `outcome_selected`, as above.
+
+## See every experiment next to the combined effect
+
+`combined.to_frame()` returns one row per experiment, then the combined effect
+and, for an exchangeable set, the range for a new setting. `synthesis_table`
+shows the same rows as a table with a forest plot; it needs the tables extra,
+`pip install "increment[tables]"`.
+
+```python
+from increment.tables import synthesis_table
+
+frame = combined.to_frame(backend="polars")
+launches = pl.DataFrame(
+    {
+        "experiment_id": ["checkout-north", "checkout-south", "checkout-west"],
+        "launched": ["2026-01-12", "2026-01-19", "2026-01-26"],
+    }
+)
+experiments = frame.filter(pl.col("row_kind") == "experiment").join(launches, on="experiment_id")
+assert experiments.height == 3
+table = synthesis_table(combined)
+```
+
+Join other facts about each experiment to the frame on `experiment_id`, not
+`setting`: a setting repeats when a market is tested again or in waves. The
+frame's `se`, `reference` and `reference_df` columns are each experiment's own
+sampling inputs, so you can re-run or check the combination in another tool
+(metafor's `sei`, statsmodels' `sd_eff`). Wherever a number is missing, the
+row's `*_reason_code` and `*_reason_context` columns say why; the table's Note
+column says the same in words.
+
+Each experiment's interval is its own 95% interval on the set's scale, not
+adjusted for multiple comparisons. It can be narrower than the interval in a
+readout that adjusted across several metrics or arms. The note "The combined
+intervals are approximate", or "Descriptive: no combined interval qualified",
+describes the combined rows only.
+
+A combined interval needs, from every experiment, planned and observed arms of
+at least 200 units each, `finite_variance=True`, `positive_ratio_scale=True` on
+the `log_ratio` scale, and an assignment check on its run that found no
+imbalance. When an experiment misses one of these, the combined row's Note says
+so and a note below the table names the experiments.
+
+The notes below the table also report the spread between experiments, one
+statistic at a time, each followed by how to read it:
+
+- **Q** tests whether the true effects differ between settings; a small p-value
+  is evidence they do, and with few experiments a large one does not show they
+  are the same.
+- **I²** is the share of the observed spread between experiments that is not
+  sampling noise; it grows with each experiment's sample size even when the
+  spread of true effects stays the same, and with few experiments it is
+  imprecise. It follows the rule [segment heterogeneity](heterogeneity-and-rollout.md)
+  uses: the point is shown from 5 experiments and its 95% range from 3. The
+  values are on the result as `heterogeneity.i2`, `i2_lb` and `i2_ub`.
+- **τ** is the estimated spread of the true effects between settings, in the
+  metric's unit on the `difference` scale and on the log-ratio scale on
+  `log_ratio`. A common-effect set does not estimate it, because its model
+  assumes the true effects do not differ.
+
+When the combined estimate is withheld, the spread is not estimated either, and
+the note gives the reason.
