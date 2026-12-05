@@ -24,6 +24,7 @@ from increment._evidence_types import (
     EvidenceScope,
 )
 from increment._exploratory import exploratory_sibling, select_exploratory
+from increment._lift_options import cell_methods
 from increment._literals import Correction
 from increment._source_admission import _arm_experiment, _require_arm_binding
 from increment.decision import ContrastAnalysisState, DefinitionsArmAnalysisState
@@ -51,6 +52,7 @@ if TYPE_CHECKING:
     from increment.breakout.estimates import BreakoutEstimates
     from increment.declarations import Method
     from increment.estimation.inference import Prior
+    from increment.estimation.readout_types import CellMethods
     from increment.semantics.models import Experiment, Metric
     from increment.sources import _BuiltinMomentSource
 
@@ -525,8 +527,9 @@ def run_breakout_rows(
                 )
         reader.validate_populations(populations)
     combined: BreakoutEstimates | None = None
+    record: CellMethods | None = None
     for selected_population in populations:
-        rows = _run_breakout_population(
+        rows, ran = _run_breakout_population(
             binding,
             decision_method=decision_method,
             sensitivity_methods=sensitivity_methods,
@@ -537,8 +540,12 @@ def run_breakout_rows(
             population=selected_population,
             execution_context=execution_context,
         )
+        record = ran if record is None else record.merge(ran)
         combined = rows if combined is None else combined.concat(rows)
-    return BreakoutEstimates([]) if combined is None else combined
+    if combined is None:
+        return BreakoutEstimates([])
+    combined._cell_methods = record
+    return combined
 
 
 def _run_breakout_population(
@@ -552,8 +559,9 @@ def _run_breakout_population(
     correction: Correction | None,
     population: Literal["assigned", "triggered"],
     execution_context,
-) -> BreakoutEstimates:
-    """One population's breakout, under *correction* in place of the plan's when given."""
+) -> tuple[BreakoutEstimates, CellMethods]:
+    """One population's breakout, under *correction* in place of the plan's when given,
+    with the method each of its cells ran."""
     from increment.breakout.estimates import BreakoutEstimates
     from increment.estimation.multiplicity import row_multiplicity_status
 
@@ -583,11 +591,13 @@ def _run_breakout_population(
         execution_context=execution_context,
     )
     rows = rows_for(binding, selected) if selected or not added else BreakoutEstimates([])
+    reads = [(binding, selected)]
     if added:
         exploratory = exploratory_sibling(binding, added, caller="run_breakout")
         exploratory_rows = rows_for(exploratory, added, scope_source=binding.source)
         rows = exploratory_rows if not rows else rows.concat(exploratory_rows)
-    return BreakoutEstimates(
+        reads.append((exploratory, added))
+    rows = BreakoutEstimates(
         [
             row.model_copy(
                 update={
@@ -600,6 +610,12 @@ def _run_breakout_population(
             for row in rows
         ],
         metadata=rows.metadata,
+    )
+    return rows, cell_methods(
+        reads,
+        decision_method=decision_method,
+        sensitivity_methods=sensitivity_methods,
+        prior=prior,
     )
 
 

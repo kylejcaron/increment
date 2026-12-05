@@ -25,6 +25,7 @@ from increment._evidence_dispatch import ContrastEvidenceOperation, ContrastRead
 from increment._evidence_refusals import _TRIGGER_UNSUPPORTED
 from increment._evidence_types import SequentialCaptureRequest
 from increment._exploratory import exploratory_sibling, select_exploratory
+from increment._lift_options import cell_methods
 from increment._run_spines import run_spines
 from increment._runnability import (
     operation_options,
@@ -177,6 +178,7 @@ def _warn_run_advisories(
     binding: SourceBinding,
     selected: Sequence[Metric],
     added: Sequence[Metric],
+    exploratory: SourceBinding | None,
     *,
     estimands: Sequence[str] | None,
     decision_method: Method | _Unset,
@@ -268,10 +270,8 @@ def _warn_run_advisories(
                 sensitivity_methods=sensitivity_methods,
             )
         )
-    if added:
-        exploratory_source = cast(
-            "_BuiltinMomentSource", exploratory_sibling(binding, added, caller="run").source
-        )
+    if exploratory is not None:
+        exploratory_source = cast("_BuiltinMomentSource", exploratory.source)
         config_sources.extend(
             (config, exploratory_source)
             for config in overlay_configs(
@@ -370,8 +370,8 @@ def run_whole_window(
         )
 
     reader = whole_window_readouts(binding)
-    if added:
-        exploratory = exploratory_sibling(binding, added, caller="run")
+    exploratory = exploratory_sibling(binding, added, caller="run") if added else None
+    if exploratory is not None:
         rows = reader.run_family(
             WholeWindowFamilyRequest(
                 declared=request(selected),
@@ -390,6 +390,7 @@ def run_whole_window(
         binding,
         selected,
         added,
+        exploratory,
         estimands=estimands,
         decision_method=decision_method,
         sensitivity_methods=sensitivity_methods,
@@ -409,6 +410,12 @@ def run_whole_window(
             }
         )
     rows._default_backend = binding.input_backend
+    rows._cell_methods = cell_methods(
+        [(binding, selected), *(() if exploratory is None else ((exploratory, added),))],
+        decision_method=decision_method,
+        sensitivity_methods=sensitivity_methods,
+        prior=prior,
+    )
     return rows
 
 
@@ -744,7 +751,12 @@ def execute_views(
             else execution_context_scope(execution_context)
         )
         with ambient, run_spines():
-            return (ScopedReadout(_VIEWS[operation](scope_binding, **kwargs), scope, kwargs),)
+            rows = _VIEWS[operation](scope_binding, **kwargs)
+            return (
+                ScopedReadout(
+                    rows, scope, kwargs, cell_methods=getattr(rows, "_cell_methods", None)
+                ),
+            )
     requests = [
         operation_scope(scope_binding, operation, kwargs, planner=_PLANNER, capture=capture)
         for _, operation, kwargs, scope_binding in planned
@@ -779,9 +791,14 @@ def execute_views(
             for scope, operation, kwargs, scope_binding in planned:
                 single = replace(experiment, views=(scope,), operations={scope.hash(): operation})
                 scope_hash, _ = _run_identity_hashes(single, kwargs)
+                rows = _VIEWS[operation](scope_binding, **kwargs)
                 scoped.append(
                     ScopedReadout(
-                        _VIEWS[operation](scope_binding, **kwargs), scope, dict(kwargs), scope_hash
+                        rows,
+                        scope,
+                        dict(kwargs),
+                        scope_hash,
+                        cell_methods=getattr(rows, "_cell_methods", None),
                     )
                 )
     finally:

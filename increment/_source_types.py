@@ -348,6 +348,20 @@ def declared_evidence(source: object) -> EvidenceCapabilities:
     return declaration
 
 
+def merges_alias_overrides(capabilities: EvidenceCapabilities) -> bool:
+    """Whether a bare covariate takes the declared alias binding of its name.
+
+    Only definitions resolve a call-wide covariate through the metric's declared
+    binding; other sources refuse a bare override of a published alias.
+    """
+    return capabilities.kind == "definitions"
+
+
+def scalar_input_anonymous(capabilities: EvidenceCapabilities, metric: str) -> bool:
+    """Whether the source holds *metric*'s scalar covariate without its name."""
+    return capabilities.scalar is not None and metric in capabilities.scalar.anonymous_metrics
+
+
 def source_class_name(source: object) -> str:
     """Return the concrete source label used in existing refusal provenance."""
     return type(source).__name__
