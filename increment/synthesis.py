@@ -19,10 +19,6 @@ from increment._replication_evidence import (
     admit,
     capture,
 )
-from increment._replication_evidence import DeclaredMethod as DeclaredMethod
-from increment._replication_evidence import admits as admits
-from increment._replication_evidence import select_declared as select_declared
-from increment._replication_evidence import supported_identity as supported_identity
 from increment.declarations import _ReadoutModel, thaw
 from increment.errors import InvalidRequestError, refuse
 from increment.estimation._tails import resolvable_expm1
