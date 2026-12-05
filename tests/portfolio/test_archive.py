@@ -385,6 +385,60 @@ def test_rule_is_declared_whole(tmp_path):
     assert path.read_bytes() == before
 
 
+def test_replacement_keeps_omitted_rule_and_availability_with_their_times(tmp_path):
+    path = tmp_path / "archive.json"
+    archive = ExperimentArchive.create(path)
+    _add_program(archive, **RULE)
+    _register(
+        archive,
+        "east",
+        registration_available_at=REGISTERED + DAY,
+        rule_id="checkout-ship",
+        rule_version="2",
+        rule_available_at=REGISTERED + 4 * DAY,
+    )
+
+    def saved_east():
+        archive.save()
+        east = json.loads(path.read_text())["experiments"]["east"]
+        fields = ("registration_available_at", "rule_id", "rule_version", "rule_available_at")
+        return tuple(east[field] for field in fields)
+
+    override_at_9 = ("2026-01-06T00:00:00Z", "checkout-ship", "2", "2026-01-09T00:00:00Z")
+    _register(archive, "east", setting="East", replace=True)
+    assert saved_east() == override_at_9
+    _register(archive, "east", rule_id="checkout-ship", rule_version="2", replace=True)
+    assert saved_east() == override_at_9
+    _register(archive, "east", rule_available_at=REGISTERED + 3 * DAY, replace=True)
+    assert saved_east() == override_at_9[:3] + ("2026-01-08T00:00:00Z",)
+    # The program's rule now equals the kept override; an edit that omits the rule keeps
+    # the override and its time rather than falling back to the program's earlier one.
+    _add_program(archive, replace=True, **RULE | {"rule_version": "2"})
+    _register(archive, "east", setting="East side", replace=True)
+    assert saved_east() == override_at_9[:3] + ("2026-01-08T00:00:00Z",)
+    _register(archive, "east", rule_id="checkout-ship", rule_version="2", replace=True)
+    assert saved_east() == ("2026-01-06T00:00:00Z", None, None, None)
+
+
+def test_register_refuses_dating_the_programs_rule(tmp_path):
+    path = tmp_path / "archive.json"
+    archive = ExperimentArchive.create(path)
+    _add_program(archive, **RULE)
+    _register(archive, "east", rule_id="checkout-ship", rule_version="2")
+    archive.save()
+    before = path.read_bytes()
+    with pytest.raises(InvalidRequestError) as excinfo:
+        _register(archive, "east", replace=True, **RULE | {"rule_available_at": REGISTERED + DAY})
+    context = excinfo.value.context
+    assert (_code(excinfo), context["model"], context["field"]) == (
+        "model.field.range",
+        "ExperimentArchive.register",
+        "rule_available_at",
+    )
+    archive.save()
+    assert path.read_bytes() == before
+
+
 # The digest of the canonical JSON of the four markets' set, written before a protocol
 # reference could be omitted.
 FOUR_MARKET_SET_SHA256 = "f2100668df626d4d0155bad6835c0914b9275bae2845cdb20c71feeeb5e414a7"
@@ -553,28 +607,34 @@ def _duplicate_stop(data):
     return json.dumps(data)
 
 
-def _duplicate_evidence(data):
-    evidence = {
-        "experiment_id": "east",
-        "digest": "sha256:" + "c4" * 32,
-        "family_id": None,
-        "run_id": None,
-        "occurred_at": "2026-01-21T00:00:00Z",
-        "available_at": "2026-01-22T00:00:00Z",
-    }
-    data["experiments"]["east"]["decision"] = {
-        "outcome": "win",
-        "rule_id": "checkout-ship",
-        "rule_version": "1",
-        "occurred_at": "2026-01-22T00:00:00Z",
-        "available_at": "2026-01-23T00:00:00Z",
-        "reason": None,
-        "validation_link": None,
-        "evidence": [evidence, dict(evidence)],
-    }
-    return json.dumps(data)
+EVIDENCE_FILE = {
+    "experiment_id": "east",
+    "digest": "sha256:" + "c4" * 32,
+    "family_id": None,
+    "run_id": None,
+    "occurred_at": "2026-01-21T00:00:00Z",
+    "available_at": "2026-01-22T00:00:00Z",
+}
 
 
+def _with_evidence(*evidence):
+    def change(data):
+        data["experiments"]["east"]["decision"] = {
+            "outcome": "win",
+            "rule_id": "checkout-ship",
+            "rule_version": "1",
+            "occurred_at": "2026-01-22T00:00:00Z",
+            "available_at": "2026-01-23T00:00:00Z",
+            "reason": None,
+            "validation_link": None,
+            "evidence": list(evidence),
+        }
+        return json.dumps(data)
+
+    return change
+
+
+@pytest.mark.grid("one file per distinct way a hand-edited archive is unreadable")
 @pytest.mark.parametrize(
     "change",
     [
@@ -589,7 +649,8 @@ def _duplicate_evidence(data):
         _excluded_with_run,
         _rule_without_time,
         _duplicate_stop,
-        _duplicate_evidence,
+        _with_evidence(EVIDENCE_FILE, dict(EVIDENCE_FILE)),
+        _with_evidence(EVIDENCE_FILE | {"family_id": "checkout"}),
     ],
     ids=[
         "version-0",
@@ -604,6 +665,7 @@ def _duplicate_evidence(data):
         "rule-without-time",
         "duplicate-stop",
         "duplicate-evidence",
+        "evidence-family-without-run",
     ],
 )
 def test_unreadable_versions_fields_and_hashes_refuse(tmp_path, change):

@@ -95,9 +95,10 @@ named, and `backfilled` is `true` for a registration entered after the
 experiment's results, `false` otherwise. `decision` is `null` or holds `outcome`,
 `rule_id`, `rule_version`, `occurred_at`, `available_at`, `reason`,
 `validation_link` and `evidence`, a list of items with `experiment_id`, `digest`,
-`family_id`, `run_id`, `occurred_at` and `available_at`. `stops` and
-`integrity_findings` list items with `occurred_at`, `available_at` and `reason`;
-`deployments` lists items with `occurred_at`, `available_at` and `launched`.
+`family_id`, `run_id`, `occurred_at` and `available_at` (`family_id` and `run_id`
+both `null` or both set). `stops` and `integrity_findings` list items with
+`occurred_at`, `available_at` and `reason`; `deployments` lists items with
+`occurred_at`, `available_at` and `launched`.
 Field names are those of `TerminalDecision`, `DecisionEvidence`,
 `ExperimentStop`, `IntegrityFinding` and `DeploymentEvent`. `stops`,
 `deployments` and `integrity_findings` are sorted by `occurred_at`, then

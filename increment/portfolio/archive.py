@@ -255,6 +255,14 @@ class _EvidenceRecord(_TimedRecord):
     family_id: _Name | None = None
     run_id: _Name | None = None
 
+    @model_validator(mode="after")
+    def _whole_reference(self) -> Self:
+        if (self.family_id is None) != (self.run_id is None):
+            raise PydanticCustomError(
+                "native_reference_pair", "family_id and run_id are set together"
+            )
+        return self
+
 
 class _DecisionRecord(_TimedRecord):
     outcome: Literal["win", "loss", "inconclusive"]
@@ -458,7 +466,7 @@ def _declared_rule(
             if rule_available_at is not None:
                 refuse(MODEL_FIELD_REFUSALS["model.field.missing"], model=method, field="rule_id")
             return _NO_RULE
-        return kept_id, kept_version, kept_at if rule_available_at is None else rule_available_at
+        return kept_id, kept_version, (kept_at if rule_available_at is None else rule_available_at)
     if rule_available_at is None:
         restated = (rule_id, rule_version) == current[:2]
         rule_available_at = current[2] if restated else _now()
@@ -576,9 +584,9 @@ class ExperimentArchive:
 
         ``replace=True`` corrects a program none of whose experiments has a run; with a
         run recorded, it may only add metrics or set the rule. Omitted rule arguments
-        keep the current rule and its adoption time; restating the same rule with a
-        different ``rule_available_at`` re-dates it. Every other argument restates the
-        program.
+        keep the current rule and its adoption time, and ``rule_available_at`` given
+        alone re-dates that rule, as does restating the same rule with a different
+        ``rule_available_at``. Every other argument restates the program.
         """
         method = "ExperimentArchive.add_program"
         _require_name(method, "name", name)
@@ -675,17 +683,18 @@ class ExperimentArchive:
         team, ``registered_at`` when unset; neither can be in the future. ``rule_id`` and
         ``rule_version`` override the program's decision rule for this experiment, both or
         neither, and ``rule_available_at`` is when the override was adopted, now when
-        unset; an override equal to the program's rule is stored as none.
-        ``backfilled=True`` declares a registration entered after the experiment's
-        results, from a catalog whose registration dates are unknown, with
-        ``registered_at`` the time it is entered: facts dated before the registration are
-        then accepted, and the bounds against ``registered_at`` are not checked.
+        unset. Passing the program's own ``rule_id`` and ``rule_version`` stores no
+        override; a ``rule_available_at`` given with them must be that rule's own (re-date
+        the program's rule with ``add_program``). ``backfilled=True`` marks a registration
+        entered after the experiment's results, from a catalog whose registration dates
+        are unknown, with ``registered_at`` the time it is entered.
 
         ``replace=True`` corrects an experiment and keeps its runs, exclusion and
         recorded facts; ``registered_at`` then cannot fall after a removed run's pin or
         the exclusion. Omitted ``registration_available_at`` and rule arguments keep their
-        current values (pass ``registration_available_at=registered_at`` or the program's
-        rule to return to the default); every other argument restates the registration.
+        current values and times, and ``rule_available_at`` given alone re-dates the kept
+        override (pass ``registration_available_at=registered_at`` or the program's rule to
+        return to the default); every other argument restates the registration.
         With a run recorded, only ``registration_available_at`` and the rule can change.
         """
         self._register(
@@ -836,7 +845,22 @@ class ExperimentArchive:
             rule_version,
             rule_available_at,
         )
-        if override[:2] == (declared.rule_id, declared.rule_version):
+        if rule_id is not None and (rule_id, rule_version) == (
+            declared.rule_id,
+            declared.rule_version,
+        ):
+            # The route to drop an override; only add_program dates the program's rule.
+            if rule_available_at is not None and rule_available_at != declared.rule_available_at:
+                refuse(
+                    MODEL_FIELD_REFUSALS["model.field.range"],
+                    model=method,
+                    field="rule_available_at",
+                    value=rule_available_at,
+                    constraint=(
+                        "unset when restating the program's rule; re-date that rule "
+                        "with add_program"
+                    ),
+                )
             override = _NO_RULE
         if registration_available_at is None and current is not None:
             registration_available_at = current.registration_available_at
