@@ -309,8 +309,10 @@ and
 `tests/calibration/test_replication_synthesis.py::test_batched_imbalance_test_matches_covariate_balance`.
 
 **Coverage:** Frozen seed `2026120201`; 12,480 design cells, 50,000
-replications per cell, and 28,080 primary checks over two scales, 200 and
-1,000 units per planned arm, 2–30 experiments with none, one or half of them
+replications per cell, and 28,080 primary checks over two scales, 200 units
+per planned arm (fixed 200 and 200 in every replicate) and 1,000 units per
+planned arm (realized arm sizes drawn binomially, so unequal arms were
+measured only here), 2–30 experiments with none, one or half of them
 unadjusted, five covariate correlations (arm-specific slopes
 included), and three covariate settings: fully observed, and 30% of units
 filled with zero or with the observed mean. Coverage counts only replicates
@@ -356,10 +358,11 @@ stores each cell's design, its replicate counts (retained, covered,
 unconditional covered, available, unavailable) and its diagnostics to six
 significant digits; coverage, flag rates and lower bounds are recomputed
 exactly from the counts. It was converted, not rerun, from the campaign's full
-output (SHA-256 `e9e89e9fc186a83ed67fafd3498cb856e9cfd787aa7c0604e5e74da6b8f1fda1`),
-and every class and fill-policy decision and every primary lower bound
-recomputed from it equals the full output's
-(`tests/calibration/test_replication_synthesis.py::test_compact_report_keeps_every_decision_and_lower_bound_of_the_full_report`).
+output (SHA-256 `e9e89e9fc186a83ed67fafd3498cb856e9cfd787aa7c0604e5e74da6b8f1fda1`).
+At conversion every class and fill-policy decision and every primary lower bound
+recomputed from the compact report matched the full output's, checked once. CI
+recomputes the shipped classes and fill policies from the compact counts
+(`tests/calibration/test_replication_synthesis.py::test_compact_report_qualifies_exactly_the_shipped_classes_and_policies`).
 Campaign code at `355078f1`, run once in 3,899 seconds. Run
 `uv run python -m calibration.replication_synthesis --campaign adjusted --profile qualification --output <path>`
 to regenerate the measured cells. Environment: Python 3.15.2, NumPy 2.5.4

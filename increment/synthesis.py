@@ -146,6 +146,7 @@ class SynthesisResult(_WireRecord):
             record.member.experiment_id
             for record in self.records
             if is_cuped_record(record)
+            and record.y is not None
             and record.member.method is not None
             and record.member.method.covariate.missing in _FILL_POLICIES
         )

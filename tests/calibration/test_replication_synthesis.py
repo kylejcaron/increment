@@ -348,3 +348,11 @@ def test_compact_report_qualifies_exactly_the_shipped_classes_and_policies():
     classes, policies = qualified(bounds)
     assert classes == _ADJUSTED_INTERVALS["replication_v2"]
     assert policies == _QUALIFIED_MISSING_POLICIES
+
+
+def test_no_qualified_class_leaves_only_refuse_as_a_qualified_policy():
+    from calibration.replication_synthesis import PrimaryCheck, qualified
+
+    check = PrimaryCheck("difference", 200, 0.5, 0.5, "balanced", "zero", 0, 5, 0.0, "exchangeable")
+    classes, policies = qualified({check: 0.5})
+    assert classes == frozenset() and policies == frozenset({"refuse"})

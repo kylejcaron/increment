@@ -246,6 +246,20 @@ def test_filled_covariate_interval_carries_a_share_caution():
     assert synthesize(_class_set(records, "difference", "exchangeable"), records).cautions == ()
 
 
+def test_filled_member_without_an_estimate_adds_nothing_to_the_share_caution():
+    from increment.synthesis import synthesize
+
+    records = (
+        _revenue_record("checkout-a", method=_filled("zero")),
+        _revenue_record("checkout-b", effect=0.0, method=_filled("impute")),
+    )
+    result = synthesize(_class_set(records, "difference", "exchangeable"), records)
+    assert [c.context["experiment_ids"] for c in result.cautions] == [("checkout-a", "checkout-b")]
+    lost = result.records[0].model_copy(update={"y": None, "se": None})
+    partial = result.model_copy(update={"records": (lost, result.records[1])})
+    assert [c.context["experiment_ids"] for c in partial.cautions] == [("checkout-b",)]
+
+
 def test_saved_v1_result_with_a_cuped_interval_refuses():
     from increment.errors import WireFormatError
     from increment.synthesis import SynthesisResult

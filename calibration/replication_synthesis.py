@@ -1109,9 +1109,9 @@ def qualified(
         for (family, component, fill), ok in passed.items()
         if ok and fill == "refuse" and (family, component) in _QUALIFIED_INTERVALS
     )
-    policies = {"refuse"} | {
-        fill for fill in FILLS[1:] if all(passed[(*cls, fill)] for cls in classes)
-    }
+    policies = {"refuse"}
+    if classes:
+        policies |= {fill for fill in FILLS[1:] if all(passed[(*cls, fill)] for cls in classes)}
     return classes, frozenset(policies)
 
 
@@ -1123,7 +1123,7 @@ def _versions() -> dict[str, str]:
     }
 
 
-def _adjusted_report(profile: str, reps: int) -> dict[str, object]:
+def _adjusted_report(profile: str, reps: int) -> dict[str, Any]:
     started = time.perf_counter()
     cells: list[dict[str, object]] = []
     first_stage: list[dict[str, object]] = []
@@ -1160,8 +1160,7 @@ def main(argv: list[str] | None = None) -> int:
         # The smoke profile ends on a partial batch, as the qualification profile does.
         reps = ADJUSTED_REPS if args.profile == "qualification" else BATCH + 16
         report = _adjusted_report(args.profile, reps)
-        count = len(ADJUSTED_FAMILIES) * len(CORRELATIONS) * len(PATTERNS) * len(FILLS)
-        count *= len(COMPOSITIONS) * len(TAU_GRID)
+        count = len(report["cells"]["k"])
     else:
         reps = REPS if args.profile == "qualification" else 64
         rows = list(_rows(reps))
