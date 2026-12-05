@@ -1128,6 +1128,9 @@ def test_unavailable_tested_boundary_renders_the_marker_not_escaped_markup(
     assert "+0 absolute" not in rendered
     alternatives = re.findall(r"<dt>Tested alternative</dt><dd>(.*?)</dd>", rendered, re.S)
     assert alternatives and all("None" not in value for value in alternatives)
+    if alternative is None:
+        outcomes = re.findall(r"<dt>Test outcome</dt><dd>(.*?)</dd>", rendered, re.S)
+        assert outcomes and all(value.startswith("no test recorded;") for value in outcomes)
 
 
 def test_guardrail_text_states_the_scale_of_the_boundary_it_tests():

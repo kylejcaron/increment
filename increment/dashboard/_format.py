@@ -374,11 +374,6 @@ def result_outcome(row: Mapping[str, Any]) -> ResultOutcome:
 
 def outcome_label(row: Mapping[str, Any]) -> str:
     """Format emitted decision and family fields; do not infer either from effect geometry."""
-    verdict = {
-        "reject": "rejects the declared null",
-        "not_reject": "does not reject the declared null",
-        "unavailable": "inference unavailable",
-    }[result_outcome(row).verdict]
     discovery = row.get("discovery")
     selection = (
         "selected by the family procedure"
@@ -387,6 +382,13 @@ def outcome_label(row: Mapping[str, Any]) -> str:
         if discovery is False
         else "family selection not applied"
     )
+    if row.get("alternative") is None:
+        return f"{tail_word(row)}; {selection}"
+    verdict = {
+        "reject": "rejects the declared null",
+        "not_reject": "does not reject the declared null",
+        "unavailable": "inference unavailable",
+    }[result_outcome(row).verdict]
     return f"{tail_word(row)} {verdict}; {selection}"
 
 
