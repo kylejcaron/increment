@@ -856,8 +856,8 @@ def test_percentile_segment_refusal_offers_no_route_for_a_sequential_plan() -> N
         segment_pairwise_achieved_power(40, 0.1, 0.0, 0.5, 0.5, POWER_BASELINE, procedure)
     assert raised.value.code == PERCENTILE_REFUSAL
     # The whole-population solvers refuse this sequential plan with the same code, and so
-    # does its two-sided copy, so the refusal must offer no route to them.
-    assert "route" not in raised.value.context
+    # does its two-sided copy, so the refusal must not route to them.
+    assert "required_sample_size" not in str(raised.value.context["route"])
 
 
 def test_percentile_segment_refusal_offers_no_route_to_a_refusing_whole_population_plan() -> None:
@@ -871,12 +871,12 @@ def test_percentile_segment_refusal_offers_no_route_to_a_refusing_whole_populati
     with pytest.raises(CapabilityError) as raised:
         segment_pairwise_achieved_power(40, 0.1, 0.0, 0.5, 0.5, clustered, procedure)
     assert raised.value.code == PERCENTILE_REFUSAL
-    assert "route" not in raised.value.context
+    assert "required_sample_size" not in str(raised.value.context["route"])
 
 
 def test_percentile_segment_refusal_judges_the_plan_after_baseline_derivation() -> None:
     # A CUPED baseline makes the plan adjusted, which the whole-population solvers refuse
-    # for percentile winsorization, so the refusal must offer no whole-population route.
+    # for percentile winsorization, so the refusal must not route to the whole population.
     procedure = _randomized_percentile_procedure("two-sided")
     baseline = Baseline(mean=1.0, var=1.0, cuped_rho=0.4)
     with pytest.raises(CapabilityError) as whole:
@@ -885,7 +885,7 @@ def test_percentile_segment_refusal_judges_the_plan_after_baseline_derivation() 
     with pytest.raises(CapabilityError) as raised:
         segment_pairwise_achieved_power(40, 0.1, 0.0, 0.5, 0.5, baseline, procedure)
     assert raised.value.code == PERCENTILE_REFUSAL
-    assert "route" not in raised.value.context
+    assert "required_sample_size" not in str(raised.value.context["route"])
 
 
 def test_percentile_segment_refusal_keeps_its_code_for_a_triggered_sequential_plan() -> None:

@@ -174,12 +174,12 @@ def _validate_pairwise_baselines(baseline_a: Baseline, baseline_b: Baseline) -> 
         _raise("power.segment_pairwise_solvers", unsupported=unsupported)
 
 
-def _percentile_segment_route(procedure: ArmPlanningProcedure, baseline: Baseline) -> str | None:
-    """Name the whole-population plan the solvers accept for this percentile metric, if any.
+def _percentile_segment_route(procedure: ArmPlanningProcedure, baseline: Baseline) -> str:
+    """Name the next step for a segment comparison on a percentile-winsorized metric.
 
     Segment comparisons are breakouts, which percentile winsorization never supports.
-    The route is the plan itself, its two-sided copy, or no route at all: a candidate
-    earns a route only when the whole-population planning support accepts it.
+    The route is the plan itself or its two-sided copy, when whole-population planning
+    support accepts one; otherwise a fixed winsorization threshold is the only route.
     """
     whole_population = (
         "plan the whole-population lift with required_sample_size, "
@@ -192,7 +192,10 @@ def _percentile_segment_route(procedure: ArmPlanningProcedure, baseline: Baselin
     )
     if _whole_population_plannable(two_sided, baseline):
         return f"switch to alternative='two-sided', then {whole_population}"
-    return None
+    return (
+        "segment comparisons do not support percentile-winsorized metrics; "
+        "winsorize at a fixed value instead"
+    )
 
 
 def _whole_population_plannable(procedure: ArmPlanningProcedure, baseline: Baseline) -> bool:
