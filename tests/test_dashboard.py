@@ -2171,7 +2171,7 @@ def test_temporal_lift_axes_and_latest_reading_keep_the_captured_scale(
     )
     assert chart.find(".//{*}polygon") is not None
     boundary = "+15% relative" if scale == "relative" else "+15 absolute"
-    assert f"one-sided test for below {boundary}" in rendered
+    assert f"one-sided test for an effect below {boundary}" in rendered
     assert "two-sided test" not in rendered
 
 

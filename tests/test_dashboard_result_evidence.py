@@ -1072,11 +1072,11 @@ def test_one_sided_label_names_the_tested_boundary_not_a_direction_from_zero():
         "lift": 0.005,
         "higher": 0.014,
     }
-    assert tail_word(row) == "one-sided test for below +2% relative"
+    assert tail_word(row) == "one-sided test for an effect below +2% relative"
     assert tail_word({**row, "null_lift": 0.0}) == "one-sided test for a decrease"
     assert tail_word({**row, "alternative": "two-sided"}) == "two-sided test"
     assert tail_word({**row, "alternative": "greater", "null_lift": -0.10}) == (
-        "one-sided test for above -10% relative"
+        "one-sided test for an effect above -10% relative"
     )
 
 
@@ -1086,7 +1086,7 @@ def test_null_text_and_test_label_state_the_boundary_in_one_format():
 
     row = {"alternative": "less", "decision_scale": "relative", "null_lift": 0.15, "lift": 0.1}
     assert null_text(row) == "+15% relative"
-    assert tail_word(row) == "one-sided test for below +15% relative"
+    assert tail_word(row) == "one-sided test for an effect below +15% relative"
 
 
 _STANDALONE_ROW = {

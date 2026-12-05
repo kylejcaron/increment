@@ -151,7 +151,7 @@ def tail_word(row: Mapping[str, Any]) -> str:
             else "one-sided test for a decrease"
         )
     side = "above" if alternative == "greater" else "below"
-    return f"one-sided test for {side} {format_boundary(boundary, scale)}"
+    return f"one-sided test for an effect {side} {format_boundary(boundary, scale)}"
 
 
 def population_label(snapshot: DashboardSnapshot) -> str:
