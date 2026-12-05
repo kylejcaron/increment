@@ -23,6 +23,8 @@ from calibration.switchback_multiple_arms import (
     GRID,
     NULL_REPS,
     arm_contrast,
+    arm_contrasts,
+    arm_effects,
     clopper_pearson,
     counted_rejections,
     detectable_inflation,
@@ -221,6 +223,34 @@ def test_familywise_error_counts_any_null_arm_rejection():
     rejected = np.array([[True, False], [False, True], [False, False]])
     assert familywise_error(rejected, np.array([True, False])).tolist() == [True, False, False]
     assert familywise_error(rejected, np.array([False, True])).tolist() == [False, True, False]
+
+
+def test_arm_effects_assigns_each_label_its_declared_effect():
+    labels = np.array([[[["A", "B"], ["B", "A"]]]])
+    effects = arm_effects(labels, {"A": 0.0, "B": 2.0})
+    assert effects.shape == labels.shape
+    assert np.array_equal(effects, np.array([[[[0.0, 2.0], [2.0, 0.0]]]]))
+
+
+def test_arm_effects_refuses_an_undeclared_label():
+    labels = np.array([[[["A", "C"]]]])
+    with pytest.raises(KeyError):
+        arm_effects(labels, {"A": 0.0, "B": 2.0})
+
+
+@pytest.mark.parametrize("shared", [False, True])
+@pytest.mark.parametrize("alternative", ["two-sided", "greater", "less"])
+def test_arm_contrasts_match_the_per_arm_contrast_exactly(shared, alternative):
+    counts = SCHEDULES["K6_A2_B2_C2"]
+    rng = np.random.default_rng(23)
+    labels = draw_schedule(rng, reps=3, units=4, cycles=5, counts=counts, shared=shared)
+    totals = rng.standard_normal(labels.shape)
+    both = arm_contrasts(labels, totals, ("B", "C"), "A", shared=shared, alternative=alternative)
+    assert set(both) == {"B", "C"}
+    for arm in ("B", "C"):
+        single = arm_contrast(labels, totals, arm, "A", shared=shared, alternative=alternative)
+        for field in ("point", "se", "dof", "p", "available"):
+            assert np.array_equal(getattr(both[arm], field), getattr(single, field)), (arm, field)
 
 
 def _mean_point(*, carryover, reps, seed):

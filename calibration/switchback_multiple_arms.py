@@ -78,6 +78,24 @@ def draw_schedule(
     return base[order]
 
 
+def arm_effects(labels: np.ndarray, effects: Mapping[str, float]) -> np.ndarray:
+    """Per-position effect of each label, with shape ``labels.shape``.
+
+    A label with no declared effect raises ``KeyError``.
+    """
+    labels = np.asarray(labels)
+    effect = np.zeros(labels.shape, dtype=float)
+    covered = 0
+    for arm, value in effects.items():
+        in_arm = labels == arm
+        effect = np.where(in_arm, value, effect)
+        covered += int(np.count_nonzero(in_arm))
+    if covered != labels.size:
+        undeclared = set(labels.ravel().tolist()) - set(effects)
+        raise KeyError(sorted(undeclared)[0])
+    return effect
+
+
 def simulate_outcomes(
     rng: np.random.Generator,
     labels: np.ndarray,
@@ -97,9 +115,7 @@ def simulate_outcomes(
     if carryover < 0.0:
         raise ValueError("carryover must be non-negative")
     reps, units, cycles, width = labels.shape
-    effect = np.zeros(labels.shape, dtype=float)
-    for arm in np.unique(labels):
-        effect[labels == arm] = effects[str(arm)]
+    effect = arm_effects(labels, effects)
     innovations = rng.standard_normal((reps, units, cycles * width))
     scaled = NOISE_SD * math.sqrt(1.0 - rho * rho) * innovations
     scaled[..., 0] = NOISE_SD * innovations[..., 0]
@@ -110,47 +126,59 @@ def simulate_outcomes(
     return level[:, :, None, None] + noise + effect + spill
 
 
-def arm_contrast(
+def arm_contrasts(
     labels: np.ndarray,
     totals: np.ndarray,
-    arm: str,
+    arms: Sequence[str],
     control: str,
     *,
     shared: bool,
     alternative: Alternative,
-) -> ArmContrast:
-    """Fixed-count contrast of ``arm`` against ``control`` from positions alone.
+) -> dict[str, ArmContrast]:
+    """Fixed-count contrast of each arm in ``arms`` against ``control``, from positions alone.
 
-    The arm and control must occupy the same number of positions in every
-    unit-cycle. Replicates are cycles when ``shared`` (roster sums over units) and
-    units otherwise (unit sums over cycles), mirroring the shipped route's grouping.
-
-    A replicate whose standard error is zero or non-finite is unavailable: its
-    ``p`` is 1, a non-rejection, and ``available`` is False.
+    Each entry equals ``arm_contrast`` for that arm, bit for bit; the control's positions
+    are summed once for all arms. The arm and control must occupy the same number of
+    positions in every unit-cycle. Replicates are cycles when ``shared`` (roster sums over
+    units) and units otherwise (unit sums over cycles), mirroring the shipped route's
+    grouping.
     """
+    if control in arms:
+        raise ValueError("arm and control must differ")
     labels = np.asarray(labels)
     totals = np.asarray(totals, dtype=float)
-    if arm == control:
-        raise ValueError("arm and control must differ")
     if labels.ndim != 4 or labels.shape != totals.shape:
         raise ValueError("labels and totals must share shape (reps, units, cycles, K)")
-    in_arm = labels == arm
     in_control = labels == control
-    treated = in_arm.sum(axis=-1)
-    subset = treated + in_control.sum(axis=-1)
-    m = int(treated.flat[0])
-    k = int(subset.flat[0])
-    if m < 1 or k - m < 1 or np.any(treated != m) or np.any(subset != k):
-        raise ValueError("arm and control must hold a fixed count of positions per unit-cycle")
-    arm_sum = np.where(in_arm, totals, 0.0).sum(axis=-1)
+    control_count = in_control.sum(axis=-1)
     control_sum = np.where(in_control, totals, 0.0).sum(axis=-1)
-    numerator = (k - m) * arm_sum - m * control_sum
+    contrasts: dict[str, ArmContrast] = {}
+    for arm in arms:
+        in_arm = labels == arm
+        treated = in_arm.sum(axis=-1)
+        subset = treated + control_count
+        m = int(treated.flat[0])
+        k = int(subset.flat[0])
+        if m < 1 or k - m < 1 or np.any(treated != m) or np.any(subset != k):
+            raise ValueError("arm and control must hold a fixed count of positions per unit-cycle")
+        arm_sum = np.where(in_arm, totals, 0.0).sum(axis=-1)
+        numerator = (k - m) * arm_sum - m * control_sum
+        contrasts[arm] = _contrast_from_numerator(
+            numerator, m=m, k=k, shared=shared, alternative=alternative
+        )
+    return contrasts
+
+
+def _contrast_from_numerator(
+    numerator: np.ndarray, *, m: int, k: int, shared: bool, alternative: Alternative
+) -> ArmContrast:
+    """Replicate means, standard errors and p-values of ``numerator`` (reps, units, cycles)."""
     if shared:
         replicate = numerator.sum(axis=1)
-        per_replicate = labels.shape[1]
+        per_replicate = numerator.shape[1]
     else:
         replicate = numerator.sum(axis=2)
-        per_replicate = labels.shape[2]
+        per_replicate = numerator.shape[2]
     x = replicate / (per_replicate * m * (k - m))
     n = x.shape[-1]
     if n < 2:
@@ -169,6 +197,26 @@ def arm_contrast(
         p = stdtr(dof, t)
     p = np.where(available, p, 1.0)
     return ArmContrast(point=point, se=se, dof=dof, p=p, available=available)
+
+
+def arm_contrast(
+    labels: np.ndarray,
+    totals: np.ndarray,
+    arm: str,
+    control: str,
+    *,
+    shared: bool,
+    alternative: Alternative,
+) -> ArmContrast:
+    """Fixed-count contrast of ``arm`` against ``control`` from positions alone.
+
+    A replicate whose standard error is zero or non-finite is unavailable: its
+    ``p`` is 1, a non-rejection, and ``available`` is False.
+    """
+    contrast = arm_contrasts(
+        labels, totals, (arm,), control, shared=shared, alternative=alternative
+    )
+    return contrast[arm]
 
 
 def familywise_error(rejected: np.ndarray, null_arms: np.ndarray) -> np.ndarray:
@@ -391,13 +439,14 @@ def run_cell(cell: Cell, *, reps: int) -> dict[str, Any]:
         outcomes = simulate_outcomes(
             rng, labels, effects=cell.effects, rho=cell.rho, carryover=cell.carryover
         )
-        contrasts = [
-            arm_contrast(labels, outcomes, arm, "A", shared=shared, alternative=cell.alternative)
-            for arm in comparisons
-        ]
-        point = np.stack([c.point for c in contrasts], axis=-1)
-        p = np.stack([c.p for c in contrasts], axis=-1)
-        unavailable += np.stack([~c.available for c in contrasts], axis=-1).sum(axis=0)
+        contrasts = arm_contrasts(
+            labels, outcomes, comparisons, "A", shared=shared, alternative=cell.alternative
+        )
+        point = np.stack([contrasts[arm].point for arm in comparisons], axis=-1)
+        p = np.stack([contrasts[arm].p for arm in comparisons], axis=-1)
+        unavailable += np.stack([~contrasts[arm].available for arm in comparisons], axis=-1).sum(
+            axis=0
+        )
         point_total += point.sum(axis=0)
         for key, level in levels.items():
             counted = counted_rejections(p, point, level, effect_values)
