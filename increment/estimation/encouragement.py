@@ -82,7 +82,6 @@ from increment.estimation.inference import (
     Normal,
     PosteriorFields,
     Prior,
-    normal_posterior,
     posterior_fields,
 )
 from increment.estimation.priors import RelativeLiftPrior
@@ -637,13 +636,12 @@ def _nn_estimate(
         )
     from scipy.stats import norm as _norm
 
-    posterior = normal_posterior(point, se, prior=None)
     z = _norm.isf(alpha_eff / 2.0)
-    mu, sig = posterior.mu, posterior.sigma
+    half = z * se
     return Estimate(
-        value=mu,
-        lb=mu - z * sig,
-        ub=mu + z * sig,
+        value=point,
+        lb=point - half,
+        ub=point + half,
         level=math.fsum((1.0, -alpha_eff)),
         alpha=alpha_eff,
         log_mean=point,
@@ -665,8 +663,8 @@ def _nn_estimate_or_point(
     """``_nn_estimate``, degenerating to a point-only ``Estimate`` at se == 0.
 
     A legitimate zero-SE point (e.g. an exactly-zero additive LATE with
-    an exactly-estimable first stage) has no displayable interval --
-    ``normal_posterior``'s ``Normal`` requires strictly positive sigma.
+    an exactly-estimable first stage) has no displayable sampling interval:
+    its Wald interval would have zero width.
     Mirrors the existing zero-SE compliance rows
     (``_zero_control_compliance_row``, ``_relative_compliance_row``).
     """

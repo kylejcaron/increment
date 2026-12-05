@@ -107,6 +107,7 @@ _REFUSALS = refusals(
     {
         "breakout.segment_contrast_absolute_interval": "segment_contrast requires an interval on each segment's lift (lb/ub/level all set) to recover its variance",
         "breakout.segment_contrast_open_interval_variance": "segment_contrast could not recover a positive, finite standard error from the open interval's calibrated endpoint",
+        "breakout.segment_contrast_raw_evidence_unavailable": "segment_contrast requires the persisted raw Wald moments (lift.log_mean and lift.log_se) of a LATE or absolute compliance segment to recover its variance; re-run run_breakout so they are persisted, or exclude this segment",
         "breakout.segment_contrast_expected": "segment_contrast: expected exactly 1 row for dimension_value={label!r}, got {row_count}. Scope `estimates` to a single (metric, method, group_id, dimension, source, estimand, value_scale) combination before calling segment_contrast.",
         "breakout.segment_contrast_dimension": "segment_contrast: dimension_value={dimension_value_a!r} and {dimension_value_b!r} do not share the same (metric, method, group_id, dimension, source, estimand, value_scale) grouping ({key_a!r} vs {key_b!r}). Scope `estimates` to a single grouping before calling segment_contrast.",
         "breakout.segment_contrast_reference_fixed_horizon": RefusalSpec(
@@ -150,7 +151,25 @@ _REFUSALS = refusals(
 _raise = raiser(_REFUSALS)
 
 
-def _log_scale_moments(estimate: Estimate, *, reference_kind: str) -> tuple[float, float]:
+def _raw_wald_row(row: BreakoutEstimate) -> bool:
+    """Whether a row's interval is the raw Wald interval rather than a posterior."""
+    return row.estimand == "late" or (
+        row.estimand == "compliance" and row.value_scale == "absolute"
+    )
+
+
+def _interval_missing(estimate: Estimate) -> bool:
+    """Whether the stored interval lacks the bound its open or closed shape needs."""
+    if estimate.level is None:
+        return True
+    if estimate.open_side is None:
+        return estimate.lb is None or estimate.ub is None
+    return (estimate.ub if estimate.open_side == "lower" else estimate.lb) is None
+
+
+def _log_scale_moments(
+    estimate: Estimate, *, reference_kind: str, raw_moments: bool = False
+) -> tuple[float, float]:
     """Recover (log1p(value), se) on the log scale from a relative-scale Estimate.
 
     Exact (up to floating point) under a Normal reference: ``infer_lift``
@@ -168,12 +187,21 @@ def _log_scale_moments(estimate: Estimate, *, reference_kind: str) -> tuple[floa
     moments its interval was cut from instead; :func:`segment_contrast`
     admits a t row only once it carries them.
 
+    A raw row (``raw_moments``) returns the Wald moments persisted on it; one
+    without them is refused, since its stored interval may be a shrunken display.
+
     Assumes a fixed-horizon interval - a sequential interval's width
     would silently inflate the recovered se, so :func:`segment_contrast`
     refuses any non-``"fixed"`` row before calling this.
     """
+    persisted = _persisted_open_parameters(estimate, near_flat_update=not raw_moments)
+    if raw_moments:
+        if persisted is not None:
+            return persisted
+        if _interval_missing(estimate):
+            _raise("breakout.segment_contrast_absolute_interval")
+        _raise("breakout.segment_contrast_raw_evidence_unavailable")
     log_value = math.log1p(estimate.value)
-    persisted = _persisted_open_parameters(estimate, near_flat_update=True)
     if estimate.open_side is not None:
         calibrated = estimate.ub if estimate.open_side == "lower" else estimate.lb
         if calibrated is None or estimate.level is None:
@@ -201,7 +229,11 @@ def _log_scale_moments(estimate: Estimate, *, reference_kind: str) -> tuple[floa
 
 
 def _absolute_scale_moments(
-    estimate: Estimate, *, near_flat_update: bool, reference_kind: str
+    estimate: Estimate,
+    *,
+    near_flat_update: bool,
+    reference_kind: str,
+    raw_moments: bool = False,
 ) -> tuple[float, float]:
     """Recover (value, se) directly for an additive-scale Estimate.
 
@@ -213,20 +245,29 @@ def _absolute_scale_moments(
     tail, and a ``"t"``-reference row from its own working-scale moments,
     both same as :func:`_log_scale_moments`.
     """
-    persisted = _persisted_open_parameters(estimate, near_flat_update=near_flat_update)
+    persisted = _persisted_open_parameters(
+        estimate, near_flat_update=near_flat_update and not raw_moments
+    )
+    if raw_moments:
+        if persisted is not None:
+            return persisted
+        if _interval_missing(estimate):
+            _raise("breakout.segment_contrast_absolute_interval")
+        _raise("breakout.segment_contrast_raw_evidence_unavailable")
+    value = estimate.value
     if estimate.open_side is not None:
         calibrated = estimate.ub if estimate.open_side == "lower" else estimate.lb
         if calibrated is None or estimate.level is None:
             _raise("breakout.segment_contrast_absolute_interval")
         _, se = _recover_fixed_open_interval_parameters(
             estimate,
-            center=estimate.value,
+            center=value,
             calibrated=calibrated,
             persisted=persisted,
         )
         if not math.isfinite(se) or se <= 0:
             _raise("breakout.segment_contrast_open_interval_variance")
-        return estimate.value, se
+        return value, se
     if reference_kind == "t":
         assert persisted is not None, "admitted: a t row carries its working-scale moments"
         return persisted
@@ -234,7 +275,7 @@ def _absolute_scale_moments(
         _raise("breakout.segment_contrast_absolute_interval")
     z = _z_for_alpha(_tail_alpha(estimate))
     se = (estimate.ub - estimate.lb) / (2.0 * z)
-    return estimate.value, se
+    return value, se
 
 
 def _absolute_meta_moments(row: BreakoutEstimate) -> tuple[float, float] | None:
@@ -360,8 +401,11 @@ def segment_contrast(
         fixed-horizon Normal-reference method, such as CUPED with valid
         covariate moments, before contrasting those segments. A directional
         (open) row IS accepted: its single calibrated bound recovers the
-        variance at the row's own full allocated tail (``Estimate.open_side``);
-        an unavailable row (both bounds ``None``) is not.
+        variance at the row's own full allocated tail (``Estimate.open_side``).
+        A LATE or absolute compliance row contrasts the raw Wald moments
+        persisted on it, and one without them is refused with
+        ``breakout.segment_contrast_raw_evidence_unavailable``, open or closed. An
+        unavailable row (both bounds ``None``) is not accepted.
     """
     rows_a = [e for e in estimates if e.dimension_value == dimension_value_a]
     rows_b = [e for e in estimates if e.dimension_value == dimension_value_b]
@@ -407,16 +451,17 @@ def segment_contrast(
     if lift_a is None or lift_b is None:
         _raise("breakout.segment_contrast_estimate")
     if row_a.value_scale == "absolute":
-        randomized_estimands = ("itt", "compliance", "late")
         a, se_a = _absolute_scale_moments(
             lift_a,
-            near_flat_update=row_a.estimand in randomized_estimands,
+            near_flat_update=row_a.estimand == "itt",
             reference_kind=row_a.reference_kind,
+            raw_moments=_raw_wald_row(row_a),
         )
         b, se_b = _absolute_scale_moments(
             lift_b,
-            near_flat_update=row_b.estimand in randomized_estimands,
+            near_flat_update=row_b.estimand == "itt",
             reference_kind=row_b.reference_kind,
+            raw_moments=_raw_wald_row(row_b),
         )
         diff, se, lb, ub = pairwise_contrast_arrays(a, se_a**2, b, se_b**2, alpha=alpha)
         return Estimate(
@@ -426,8 +471,12 @@ def segment_contrast(
             level=math.fsum((1.0, -alpha)),
             alpha=alpha,
         )
-    log_a, se_a = _log_scale_moments(lift_a, reference_kind=row_a.reference_kind)
-    log_b, se_b = _log_scale_moments(lift_b, reference_kind=row_b.reference_kind)
+    log_a, se_a = _log_scale_moments(
+        lift_a, reference_kind=row_a.reference_kind, raw_moments=_raw_wald_row(row_a)
+    )
+    log_b, se_b = _log_scale_moments(
+        lift_b, reference_kind=row_b.reference_kind, raw_moments=_raw_wald_row(row_b)
+    )
 
     diff, se, lb, ub = pairwise_contrast_arrays(log_a, se_a**2, log_b, se_b**2, alpha=alpha)
     return Estimate(
