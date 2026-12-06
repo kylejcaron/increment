@@ -321,6 +321,8 @@ tests/test_readout_request.py 5
 # name exposes it.
 tests/test_readouts.py 10
 tests/test_readouts_encouragement.py 4
+# Single-role resolver _roles_from_methods pinned directly; no public API returns the split role tuple.
+tests/test_readouts_observational.py 1
 tests/test_readouts_plan.py 2
 tests/test_readouts_switchback.py 2
 tests/test_refusal_uniqueness.py 5
