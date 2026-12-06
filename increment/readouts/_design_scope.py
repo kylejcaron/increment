@@ -521,7 +521,12 @@ def _project_scoped_row(row, failure, scope):
             "sampling_reason_context": None if failure is None else freeze(failure.context),
             "failure_code": None if failure is None else failure.code,
             "failure_context": None if failure is None else freeze(failure.context),
-            **weight_diagnostics_projection(row.method, row=row, failure=failure),
+            **weight_diagnostics_projection(
+                row.method,
+                row=row,
+                failure=failure,
+                weighted=False if row.estimand == "itt" else None,
+            ),
         }
     )
 

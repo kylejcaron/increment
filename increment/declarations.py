@@ -754,9 +754,11 @@ class Method(CodedModel, BaseModel):
     def is_observational(self) -> bool:
         """Whether the method selects an observational adjustment by name.
 
-        An explicit ``procedure="unadjusted"`` method never does, even when its
-        name matches a registered selector.
+        Explicit and historical unadjusted methods never select one, even if a
+        registered selector uses the same name.
         """
+        if self.variance_reduction == "none" and self.name in {"naive", "unadjusted"}:
+            return False
         return self.procedure != "unadjusted" and is_observational_name(self.name)
 
     @classmethod

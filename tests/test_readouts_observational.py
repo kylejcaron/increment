@@ -1425,6 +1425,36 @@ def test_all_ratio_metrics_refuse_at_validation_with_capability_code():
     assert exc.value.code == "estimation.adjust_common.supported_ratio_metric"
 
 
+def test_explicit_unadjusted_iptw_ratio_runs_without_weight_diagnostics():
+    from increment import readouts as ro
+    from increment.frame import MetricSpec, from_unit_summary
+
+    table = _confounded_table(80, seed=8).append_column("sessions", pa.array(np.ones(80)))
+    source = from_unit_summary(
+        table,
+        unit="user_id",
+        group="variant",
+        control="C",
+        metrics=[
+            MetricSpec(
+                name="rev_per_session",
+                type="ratio",
+                numerator="revenue",
+                denominator="sessions",
+                decision_method=Method.unadjusted(name="iptw"),
+            )
+        ],
+        design=_OBS_TRIM,
+    )
+
+    (row,) = ro.run(source)
+
+    assert row.method == "iptw"
+    assert row.weight_diagnostics_available is False
+    assert row.weight_diagnostics_reason_code == "readout.weight_diagnostics.not_applicable"
+    assert row.weight_diagnostics_reason_context == {"method": "iptw"}
+
+
 def test_ratio_unsupported_sensitivity_does_not_refuse_supported_decision_method():
     from increment import readouts as ro
     from increment.estimation.engine import Method

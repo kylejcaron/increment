@@ -99,7 +99,7 @@ def randomized_estimator_id(method: Method) -> str:
 
 
 def uses_builtin_adjustment_preflight(method: Method) -> bool:
-    if method.procedure == "unadjusted":
+    if not method.is_observational:
         return False
     estimator_id = estimator_id_for_selector(method.name)
     if estimator_id is None:

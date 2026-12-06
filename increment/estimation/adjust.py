@@ -209,8 +209,18 @@ def weight_diagnostics_projection(
     *,
     row: LiftEstimate | None = None,
     failure: DecisionFailure | None = None,
+    weighted: bool | None = None,
 ) -> dict[str, object]:
     """Return unavailable diagnostic fields without overwriting producer data."""
+    if weighted is False:
+        return {
+            "weight_diagnostics_available": False,
+            "weight_diagnostics_reason_code": _REFUSALS[
+                "readout.weight_diagnostics.not_applicable"
+            ].code,
+            "weight_diagnostics_reason_context": _FrozenMapping({"method": method_name}),
+            **_null_weight_diagnostics(),
+        }
     if row is not None and row.weight_diagnostics_available is not None:
         return {}
     if failure is not None and method_name in {"iptw", "aipw"}:
@@ -634,7 +644,6 @@ def validate_readout_adjustment(request: ReadoutRequest) -> None:
     configs = tuple(request.configs)
     method_catalog = request.estimation_methods
     value_scale = request.value_scale
-    ratio_incapable = {"aipw", "dml", "iptw"}
     if mechanism == "observational" and metrics:
         from increment.errors import refuse
         from increment.estimation._adjust.common import SUPPORTED_RATIO_METRIC
@@ -647,7 +656,7 @@ def validate_readout_adjustment(request: ReadoutRequest) -> None:
         # The first configured method is the decision route; unsupported
         # sensitivity methods are skipped independently by estimate_ate.
         for metric, method in decisions:
-            if metric.type != "ratio" or method.name.lower() not in ratio_incapable:
+            if metric.type != "ratio" or not uses_builtin_adjustment_preflight(method):
                 continue
             procedure = request.plan.procedures[metric.name]
             membership = procedure.family
@@ -1126,7 +1135,7 @@ def _estimate_ate_data(  # noqa: PLR0913
                     r.model_copy(
                         update={
                             "method_role": resolved_method_roles.get(method.name, "decision"),
-                            **weight_diagnostics_projection(method.name, row=r),
+                            **weight_diagnostics_projection(method.name, row=r, weighted=False),
                             **(
                                 winsor_diagnostics.get(metric.name, {}).get(r.group_id, {})
                                 if cluster is not None

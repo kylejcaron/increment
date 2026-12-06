@@ -420,12 +420,11 @@ def _roles_from_methods(
 ) -> tuple[Method, tuple[Method, ...]]:
     """Resolve the shipped public ``methods=`` ordering into method roles.
 
-    A registered adjustment name (``"iptw"``/``"dml"``/``"aipw"``, or any
-    later registration) is only legal under observational identification --
-    the randomized path refuses those names before roles matter -- so its
-    presence in ``methods`` IS the observational signal: it takes the
-    decision role over an "unadjusted" comparison alongside it. Otherwise
-    "unadjusted" stays decision by default, unchanged.
+    Methods selecting observational adjustments are only legal under
+    observational identification and signal preference for that role.
+    Explicit unadjusted methods do not select an adjustment even when their
+    names match registered selectors; otherwise "unadjusted" stays decision
+    by default.
     """
     _validate_unique_method_names(methods, caller="methods")
     if not methods:

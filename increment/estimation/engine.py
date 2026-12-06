@@ -722,14 +722,11 @@ def resolve_method_roles(
 
 
 def _validate_methods(methods: Sequence[Method]) -> None:
-    """Refuse duplicate labels and observational estimator names on a randomized path.
+    """Refuse duplicate labels and observational methods on a randomized path.
 
-    Every name registered in ``ADJUSTMENTS`` (``"iptw"``/``"dml"``/``"aipw"``
-    built in, plus any adjustment registered later) is an ``estimate_ate``
-    dispatch key the randomized path never applies, so the label would
-    always be a mislabel here -- but they are required names on the
-    observational path, which is why this rule is per-call rather than a
-    ``Method`` constructor rule. Shared with ``estimate_encouragement``,
+    A method is refused only when ``is_observational`` selects an observational
+    adjustment. Explicit unadjusted procedures remain valid even when their
+    name matches a registered selector. Shared with ``estimate_encouragement``,
     whose ``estimands=("late",)`` calls never reach ``estimate_lift``.
     """
     _validate_unique_method_names(methods, caller="estimate_lift")

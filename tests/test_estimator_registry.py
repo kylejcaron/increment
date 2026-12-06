@@ -61,6 +61,17 @@ def test_custom_adjustment_registration_is_a_first_class_estimator():
         ADJUSTMENTS.get(name)
 
 
+@pytest.mark.parametrize("name", ["naive", "unadjusted"])
+def test_unadjusted_method_keeps_randomized_dispatch_when_name_is_registered(name):
+    from tests.estimation.registry_helpers import registered_adjustment
+
+    with registered_adjustment(name, lambda *_args, **_kwargs: []):
+        method = Method.unadjusted(name=name)
+
+        assert not method.is_observational
+        assert estimator_id(method) == "randomized.unadjusted"
+
+
 def test_unknown_observational_name_is_refused_instead_of_becoming_unadjusted():
     with pytest.raises(CodedError):
         observational_estimator_id(Method(name="registry_test_unknown"))
