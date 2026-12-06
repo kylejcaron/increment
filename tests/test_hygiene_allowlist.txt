@@ -264,6 +264,8 @@ tests/test_analysis_frame_sources.py 1
 tests/test_analysis_moments.py 2
 tests/test_analysis_trigger.py 5
 tests/test_asymptotic_public_sources.py 1
+# Elapsed-uptake SQL expression pinned per dialect; no public query builder exposes it.
+tests/test_backend_portability.py 1
 tests/test_cate_calibration.py 7
 tests/test_compatibility_contract.py 1
 tests/test_compatibility_inspector.py 8
