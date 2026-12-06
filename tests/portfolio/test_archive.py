@@ -36,6 +36,7 @@ from increment import (
 )
 from increment._replication_evidence import removed_run_of
 from increment.errors import CodedError, InvalidRequestError
+from increment.estimation.readout_types import cell_order
 from increment.portfolio import (
     ArchivedMetric,
     DecisionEvidence,
@@ -4027,6 +4028,136 @@ def _archive_with_run(tmp_path, store, *, experiment_id="exp", backfilled=False,
 
 
 @pytest.mark.integration
+def test_decision_roster_does_not_derive_from_a_different_control_cell(tmp_path):
+    store = ParquetResultsStore(tmp_path / "runs")
+    archive = _rule_archive(tmp_path)
+    _register(archive, "exp", control="control", treatment="treatment")
+    source_run = _planned_run(store, "exp")
+    original = next(
+        cell
+        for cell in source_run.cells
+        if cell.identity.key.method_role == "decision"
+        and cell.identity.key.metric == "value"
+        and cell.identity.key.group_id == "treatment"
+    )
+    comparison_keys = tuple(
+        original.identity.key.model_copy(
+            update={
+                "kind": "contrast",
+                "group_id": None,
+                "control_group": control,
+                "treatment_group": "treatment",
+                "aggregation": "sum",
+                "value_scale": "absolute",
+            }
+        )
+        for control in ("control", "other")
+    )
+    replacement_run_id = source_run.run_id + "-mismatched-control"
+    cells = tuple(
+        replace(cell, provenance=replace(cell.provenance, run_id=replacement_run_id))
+        for cell in source_run.cells
+    )
+    added_cells = tuple(
+        replace(
+            original,
+            identity=original.identity.model_copy(update={"key": key}),
+            provenance=replace(original.provenance, run_id=replacement_run_id),
+        )
+        for key in comparison_keys
+    )
+    cells = (*cells, *added_cells)
+    metadata = source_run.metadata
+    assert metadata is not None
+    snapshot_id = original.identity.source_snapshot_id
+    assert snapshot_id is not None
+    source_scopes = {
+        snapshot: source.model_copy(
+            update={
+                "cells": tuple(sorted((*source.cells, *comparison_keys), key=cell_order)),
+                "decision_cells": tuple(
+                    sorted((*source.decision_cells, *comparison_keys), key=cell_order)
+                ),
+            }
+        )
+        if snapshot == snapshot_id
+        else source
+        for snapshot, source in metadata.scope.by_source.items()
+    }
+    scope = metadata.scope.model_copy(
+        update={
+            "cells": tuple(sorted((*metadata.scope.cells, *comparison_keys), key=cell_order)),
+            "decision_cells": tuple(
+                sorted((*metadata.scope.decision_cells, *comparison_keys), key=cell_order)
+            ),
+            "families": tuple(
+                family.model_copy(
+                    update={
+                        "members": tuple(
+                            sorted((*family.members, *comparison_keys), key=cell_order)
+                        )
+                    }
+                )
+                if family.source_snapshot_id == snapshot_id
+                and original.identity.key in family.members
+                else family
+                for family in metadata.scope.families
+            ),
+            "by_source": source_scopes,
+        }
+    )
+    source_record = next(
+        record
+        for record in metadata.cells
+        if record.source_snapshot_id == snapshot_id and record.cell == original.identity.key
+    )
+    metadata = metadata.model_copy(
+        update={
+            "cells": tuple(
+                sorted(
+                    (
+                        *metadata.cells,
+                        *(
+                            source_record.model_copy(update={"cell": key})
+                            for key in comparison_keys
+                        ),
+                    ),
+                    key=lambda record: (
+                        0 if record.cell.analysis_population == "assigned" else 1,
+                        record.source_snapshot_id,
+                        cell_order(record.cell),
+                    ),
+                )
+            ),
+            "scope": scope,
+            "run_id": replacement_run_id,
+        }
+    )
+    scope_hashes = dict(source_run.cell_scope_hashes)
+    for cell in added_cells:
+        scope_hashes[cell.identity.hash()] = scope_hashes[original.identity.hash()]
+    changed_run = replace(
+        source_run,
+        run_id=replacement_run_id,
+        cells=cells,
+        expected_roster=tuple(cell.identity for cell in cells),
+        cell_scope_hashes=tuple(
+            (cell.identity.hash(), scope_hashes[cell.identity.hash()]) for cell in cells
+        ),
+        metadata=metadata,
+        _stored_metadata_sha256=None,
+        _normalized_metadata_sha256=None,
+    )
+    store.put(changed_run)
+    archive.add_run(store, changed_run, pinned_at=BASE + 2 * DAY)
+
+    (entry,) = (
+        item for item in archive.decision_roster(store, "checkout") if item.experiment_id == "exp"
+    )
+    assert entry.decision_derived_from is None
+    assert summarize_decisions((entry,), as_of=NOW).rows[0].status == "missing"
+
+
 def test_decision_roster_derives_from_the_run_on_record(tmp_path):
     store = ParquetResultsStore(tmp_path / "runs")
     archive, saved_run = _archive_with_run(tmp_path, store)

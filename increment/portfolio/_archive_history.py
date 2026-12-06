@@ -94,15 +94,29 @@ def _derivable(entry: _Entry, program: _Program, row: _RunRow | None) -> bool:
     )
 
 
-def _decision_arms(run: Run) -> frozenset[str]:
-    """Treatment arms in run-scope decision cells, as ``decide`` selects them."""
-    return frozenset(
-        arm
+def _decision_arms_match(run: Run, control: str, treatment: str) -> bool:
+    """Whether run-scope decision cells and their rosters match the registered comparison."""
+    cells = tuple(
+        cell
         for cell in run.cells
         if cell.identity.key.method_role == "decision"
         and cell.identity.key.estimand != "compliance"
         and (cell.identity.scope is None or cell.identity.scope.view in {"run", "switchback"})
-        if (arm := cell.identity.key.treatment_group or cell.identity.key.group_id) is not None
+    )
+    if any(
+        (cell.identity.key.treatment_group or cell.identity.key.group_id) != treatment
+        or cell.identity.key.control_group not in (None, control)
+        for cell in cells
+    ):
+        return False
+    if run.metadata is None:
+        return True
+    return all(
+        roster.control_group == control
+        for cell in cells
+        for source in (run.metadata.scope.by_source.get(cell.identity.source_snapshot_id),)
+        if source is not None
+        for roster in source.rosters
     )
 
 

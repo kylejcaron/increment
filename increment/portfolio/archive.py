@@ -59,7 +59,7 @@ from increment.portfolio._archive_frames import (
     row_model,
 )
 from increment.portfolio._archive_history import (
-    _decision_arms,
+    _decision_arms_match,
     _declared_availability,
     _derivable,
     _derived_decision,
@@ -1536,9 +1536,12 @@ class ExperimentArchive:
         plan = run.decision_plan
         if plan is None:
             return _portfolio_experiment(experiment_id, entry, program)
+        control, treatment = _arms(program, entry)
+        if not _decision_arms_match(run, control, treatment):
+            return _portfolio_experiment(experiment_id, entry, program)
         verdict = decide(handle, Registration(registration_hash=plan.registration_hash)).program
         derived = _derived_outcome(verdict)
-        if derived is None or _decision_arms(run) - {_arms(program, entry)[1]}:
+        if derived is None:
             return _portfolio_experiment(experiment_id, entry, program)
         decision = _derived_decision(
             experiment_id,
