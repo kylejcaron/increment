@@ -1572,7 +1572,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-<p>cannot price a rollout for metrics whose preferred_direction is not &#x27;increase&#x27;: {misdirected}; the selection rule keeps segments whose lift EXCEEDS the cost, which presumes larger is better, so pricing a decrease-preferred metric would recommend the segments that moved worst. Drop it from metrics=, and from the estimates too if they carry it: pricing follows the estimates, while the declaration this refusal reads comes from metrics=, so removing it from only one of the two either leaves it priced at 0.0 or re-raises this same error</p>
+<p>cannot price a rollout for metrics whose preferred_direction is not &#x27;increase&#x27;, or whose retained rows and declarations disagree: {misdirected}; the selection rule keeps segments whose lift EXCEEDS the cost, which presumes larger is better, so pricing a decrease-preferred metric would recommend the segments that moved worst. Remove the metric from the estimates and from metrics=: retained row directions are always checked, and a declaration cannot override them</p>
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -2303,6 +2303,22 @@ The cause depends on the supplied context; read the raised message. [Message rul
 **Error class:** `InvalidRequestError`
 
 **Context keys:** `available`, `metric`
+
+**Registering modules:** `increment.cate`
+
+<span id="cate.policy.direction"></span>
+
+### `cate.policy.direction`
+
+**Cause and message:**
+
+<p>{caller} fits a targeting policy that maximizes the lift of {metric!r}, but {metric!r} is declared preferred_direction={direction!r}. A policy is defined only for increase-oriented metrics. Use estimate_cate or validate_cate for the raw effect, which is not direction-specific.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `UnsupportedRequestError`
+
+**Context keys:** `caller`, `direction`, `metric`
 
 **Registering modules:** `increment.cate`
 
