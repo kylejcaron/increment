@@ -22,9 +22,10 @@ from collections.abc import Mapping
 from importlib import import_module
 from typing import Literal, cast
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_serializer, model_validator
 
 from increment._evidence_types import JsonValue
+from increment._immutable import _FrozenMapping
 from increment.errors import (
     CodedModel,
     InvalidRequestError,
@@ -75,6 +76,22 @@ _ASSUMPTIONS = (
 )
 
 
+def _freeze(value):
+    if isinstance(value, Mapping):
+        return _FrozenMapping({key: _freeze(item) for key, item in value.items()})
+    if isinstance(value, (tuple, list)):
+        return tuple(_freeze(item) for item in value)
+    return value
+
+
+def _thaw(value):
+    if isinstance(value, Mapping):
+        return {key: _thaw(item) for key, item in value.items()}
+    if isinstance(value, (tuple, list)):
+        return [_thaw(item) for item in value]
+    return value
+
+
 class ConfoundingSensitivity(CodedModel, BaseModel):
     """A deterministic conservative tipping point, not causal identification.
 
@@ -112,6 +129,16 @@ class ConfoundingSensitivity(CodedModel, BaseModel):
     assumptions: tuple[str, ...]
     robustness_not_identification: Literal[True] = True
     parent_identity: Mapping[str, JsonValue] | None = Field(default=None, repr=False)
+
+    @model_validator(mode="after")
+    def _freeze_parent_identity(self):
+        if self.parent_identity is not None:
+            object.__setattr__(self, "parent_identity", _freeze(self.parent_identity))
+        return self
+
+    @field_serializer("parent_identity", when_used="always")
+    def _serialize_parent_identity(self, value):
+        return _thaw(value)
 
     def as_cell(self, *, created_at=None):
         from datetime import UTC, datetime

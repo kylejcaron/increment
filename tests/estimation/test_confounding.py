@@ -576,6 +576,12 @@ def test_result_round_trips(analysis_population):
     with pytest.raises(ValidationError) as frozen:
         cast(Any, result).e_value_point = 1.0
     assert frozen.value.errors()[0]["type"] == "frozen_instance"
+    identity = cast(Any, result.parent_identity)
+    with pytest.raises(TypeError):
+        identity["experiment_id"] = "changed"
+    with pytest.raises(TypeError):
+        identity["key"]["metric"] = "changed"
+    assert ConfoundingSensitivity.model_validate_json(result.model_dump_json()) == result
 
 
 @pytest.mark.parametrize(

@@ -629,6 +629,7 @@ class _TrendIdentity(NamedTuple):
     source: object
     dimension: object
     segment: object
+    sensitivity_target: object
 
 
 def _identity_keys(frame: Any, *, headline: Sequence[_TrendIdentity] = ()) -> list[_TrendIdentity]:
@@ -683,6 +684,7 @@ def _identity_keys(frame: Any, *, headline: Sequence[_TrendIdentity] = ()) -> li
             sources,
             dimensions,
             segments,
+            values("sensitivity_target"),
             strict=True,
         )
     ]
