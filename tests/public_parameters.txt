@@ -76,7 +76,7 @@ factor: Name of a declared adjustment factor.
 finalized: Whether the sequential checkpoint is final.
 fraction: Share of units selected for targeting.
 fractions: Candidate shares of units selected for targeting.
-frame: Eager dataframe supplied as analysis input, or the table of experiments an archive registers.
+frame: Eager dataframe supplied as analysis input, or the table of experiments or events an archive records.
 freeze: Metrics to stop monitoring at the current checkpoint.
 grain: Unit at which observations or counts are represented; View derives it from its view when omitted.
 group: Column containing arm labels.

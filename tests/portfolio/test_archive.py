@@ -17,6 +17,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 import polars as pl
+import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
@@ -3545,3 +3546,330 @@ def test_backfilled_experiment_holds_its_catalog_facts(saved):
     context = excinfo.value.context
     assert (_code(excinfo), context["event"]) == ("portfolio.event.invalid_chronology", "decision")
     assert (BASE + 3 * DAY).isoformat() in str(context["limit"])
+
+
+RECORD_FRAME = "ExperimentArchive.record_frame"
+# The columns record_frame takes, as the spec lists them.
+EVENT_COLUMNS = (
+    "experiment_id",
+    "event",
+    "occurred_at",
+    "available_at",
+    "outcome",
+    "rule_id",
+    "rule_version",
+    "reason",
+    "validation_link",
+    "launched",
+)
+WEST_ROW_1 = f"{RECORD_FRAME}[row 1, 'west']"
+WEST_ROW_2 = f"{RECORD_FRAME}[row 2, 'west']"
+# One nanosecond past REGISTERED + DAY, which no datetime can hold.
+FINE = pd.Timestamp(REGISTERED + DAY) + pd.Timedelta(nanoseconds=1)
+FINE_TEXT = "2026-01-06T00:00:00.000000001+00:00"
+
+
+def _event_row(eid, event, occurred_at, available_at=None, **cells):
+    """One row of an events table; ``available_at`` defaults to ``occurred_at``."""
+    available_at = occurred_at if available_at is None else available_at
+    return {
+        "experiment_id": eid,
+        "event": event,
+        "occurred_at": occurred_at,
+        "available_at": available_at,
+    } | cells
+
+
+def _stop_row(eid, occurred_at, available_at=None, **cells):
+    return _event_row(
+        eid,
+        "stop",
+        occurred_at,
+        available_at,
+        **({"reason": "paused for a pricing incident"} | cells),
+    )
+
+
+def _saved_rule_archive(tmp_path):
+    archive = _rule_archive(tmp_path)
+    archive.save()
+    return archive, (tmp_path / "archive.json").read_bytes()
+
+
+@pytest.mark.parametrize("backend", ["pandas", "polars"])
+def test_record_frame_records_like_record_per_row(tmp_path, backend):
+    decision = TerminalDecision(
+        outcome="win",
+        rule_id="checkout-ship",
+        rule_version="1",
+        occurred_at=REGISTERED + 3 * DAY,
+        available_at=REGISTERED + 3 * DAY,
+        reason="revenue improved and every guardrail held",
+    )
+    launch = DeploymentEvent(
+        occurred_at=REGISTERED + 4 * DAY, available_at=REGISTERED + 4 * DAY, launched=True
+    )
+    stops = (_stop(REGISTERED + 2 * DAY), _stop(REGISTERED + 3 * DAY))
+    finding = IntegrityFinding(
+        occurred_at=REGISTERED + DAY,
+        available_at=REGISTERED + 2 * DAY,
+        reason="assignment logs missing for one day",
+    )
+    events = (
+        ("east", "decision", decision),
+        ("east", "deployment", launch),
+        ("west", "stop", stops[0]),
+        ("west", "stop", stops[1]),
+        ("west", "integrity finding", finding),
+    )
+    rows = [
+        dict.fromkeys(EVENT_COLUMNS)
+        | {"experiment_id": eid, "event": label}
+        | event.model_dump(exclude={"evidence"})
+        for eid, label, event in events
+    ]
+    if backend == "pandas":
+        # A missing launch is NaN beside True; a missing text is None.
+        frame = pd.DataFrame(
+            [row | {"launched": np.nan} if row["launched"] is None else row for row in rows]
+        )
+        assert frame["launched"].dtype == object
+        assert frame["launched"].iloc[0] is not None
+        assert frame["validation_link"].iloc[0] is None
+    else:
+        frame = pl.DataFrame(rows)
+    (tmp_path / "frame").mkdir()
+    (tmp_path / "hand").mkdir()
+    by_frame = _rule_archive(tmp_path / "frame")
+    by_hand = _rule_archive(tmp_path / "hand")
+    by_frame.record_frame(frame)
+    for eid, _, event in events:
+        by_hand.record(eid, event)
+    assert by_frame.recorded_events("east") == (decision, launch)
+    assert by_frame.recorded_events("west") == (*stops, finding)
+    by_frame.save()
+    by_hand.save()
+    saved = [(tmp_path / name / "archive.json").read_bytes() for name in ("frame", "hand")]
+    assert saved[0] == saved[1]
+
+
+@pytest.mark.parametrize(
+    ("backend", "last", "code", "context"),
+    [
+        pytest.param(
+            pl.DataFrame,
+            _event_row(
+                "west",
+                "decision",
+                REGISTERED + 3 * DAY,
+                outcome="win",
+                rule_id="checkout-ship",
+                rule_version="2",
+            ),
+            "portfolio.decision.rule_mismatch",
+            {"experiment_id": "west"},
+            id="decision-under-another-rule",
+        ),
+        pytest.param(
+            pd.DataFrame,
+            _stop_row("west", NOW + SECOND),
+            "model.field.range",
+            {"model": WEST_ROW_2, "field": "occurred_at"},
+            id="future-time",
+        ),
+        pytest.param(
+            pl.DataFrame,
+            _stop_row("west", REGISTERED + 2 * DAY, launched=True),
+            "model.field.unknown",
+            {"model": WEST_ROW_2, "field": "launched"},
+            id="launch-cell-on-a-stop",
+        ),
+        pytest.param(
+            pd.DataFrame,
+            _stop_row("nowhere", REGISTERED + 2 * DAY),
+            "portfolio.archive.missing_entry",
+            {"model": f"{RECORD_FRAME}[row 2, 'nowhere']", "name": "nowhere"},
+            id="unregistered-experiment",
+        ),
+        pytest.param(
+            pd.DataFrame,
+            _stop_row(None, REGISTERED + 2 * DAY),
+            "model.field.missing",
+            {"model": f"{RECORD_FRAME}[row 2]", "field": "experiment_id"},
+            id="blank-experiment-id",
+        ),
+    ],
+)
+def test_record_frame_changes_nothing_when_a_row_refuses(tmp_path, backend, last, code, context):
+    archive, before = _saved_rule_archive(tmp_path)
+    frame = backend(
+        [_stop_row("east", REGISTERED + DAY), _stop_row("west", REGISTERED + DAY), last]
+    )
+    with pytest.raises(InvalidRequestError) as excinfo:
+        archive.record_frame(frame)
+    assert _code(excinfo) == code
+    assert {key: excinfo.value.context[key] for key in context} == context
+    archive.save()
+    assert (tmp_path / "archive.json").read_bytes() == before
+
+
+def test_record_frame_repeated_row_advice_is_not_records(tmp_path):
+    archive, before = _saved_rule_archive(tmp_path)
+    stop = _stop_row("west", REGISTERED + DAY)
+    with pytest.raises(InvalidRequestError) as excinfo:
+        archive.record_frame(pl.DataFrame([_stop_row("east", REGISTERED + DAY), stop, stop]))
+    assert (_code(excinfo), excinfo.value.context["name"]) == (
+        "portfolio.archive.duplicate_entry",
+        "west",
+    )
+    archive.save()
+    assert (tmp_path / "archive.json").read_bytes() == before
+    # The import kept nothing, so record's advice to remove the event first cannot apply.
+    archive.record("west", _stop(REGISTERED + DAY))
+    with pytest.raises(InvalidRequestError) as repeated:
+        archive.record("west", _stop(REGISTERED + DAY))
+    frame_action = excinfo.value.context["action"]
+    assert isinstance(frame_action, str)
+    assert "remove the repeated row" in frame_action
+    assert frame_action != repeated.value.context["action"]
+
+
+@pytest.mark.parametrize(
+    ("rows", "code", "model"),
+    [
+        pytest.param(
+            [
+                _stop_row("nowhere", REGISTERED + DAY),
+                _stop_row("east", REGISTERED + DAY) | {"available_at": None},
+            ],
+            "portfolio.archive.missing_entry",
+            f"{RECORD_FRAME}[row 0, 'nowhere']",
+            id="unregistered-before-blank-cell",
+        ),
+        pytest.param(
+            [
+                _stop_row("east", REGISTERED + DAY) | {"available_at": None},
+                _stop_row("nowhere", REGISTERED + DAY),
+            ],
+            "model.field.missing",
+            f"{RECORD_FRAME}[row 0, 'east']",
+            id="blank-cell-before-unregistered",
+        ),
+        pytest.param(
+            [
+                _stop_row("east", FINE, REGISTERED + 2 * DAY),
+                _stop_row("nowhere", REGISTERED + DAY),
+            ],
+            "model.field.range",
+            f"{RECORD_FRAME}[row 0, 'east']",
+            id="nanoseconds-before-unregistered",
+        ),
+    ],
+)
+def test_record_frame_refuses_the_first_failing_row_in_row_order(tmp_path, rows, code, model):
+    archive = _rule_archive(tmp_path)
+    with pytest.raises(InvalidRequestError) as excinfo:
+        archive.record_frame(pd.DataFrame(rows))
+    assert (_code(excinfo), excinfo.value.context["model"]) == (code, model)
+
+
+def _fine_rows(column, cell=FINE):
+    """A whole stop for east, then west's stop with ``cell`` in ``column``."""
+    west = {"occurred_at": REGISTERED + DAY, "available_at": REGISTERED + 2 * DAY} | {column: cell}
+    return [_stop_row("east", REGISTERED + DAY), _stop_row("west", **west)]
+
+
+_FINE_BACKENDS = {
+    "pandas": pd.DataFrame,
+    "pandas-object": lambda rows: pd.DataFrame(rows).astype(object),
+    "polars-ns": lambda rows: pl.from_pandas(pd.DataFrame(rows)),
+    "pyarrow-ns": lambda rows: pa.Table.from_pandas(pd.DataFrame(rows), preserve_index=False),
+}
+
+
+def _fine_frame(backend, column):
+    return _FINE_BACKENDS[backend](_fine_rows(column))
+
+
+@pytest.mark.parametrize(
+    ("build", "code", "context"),
+    [
+        *(
+            pytest.param(
+                partial(_fine_frame, backend, column),
+                "model.field.range",
+                {"model": WEST_ROW_1, "field": column, "value": FINE_TEXT},
+                id=f"{backend}-{column}",
+            )
+            for backend in _FINE_BACKENDS
+            for column in ("occurred_at", "available_at")
+        ),
+        pytest.param(
+            lambda: pd.DataFrame(_fine_rows("occurred_at", FINE.tz_localize(None))),
+            "model.field.type",
+            {"model": WEST_ROW_1, "field": "occurred_at"},
+            id="nanoseconds-without-zone",
+        ),
+        pytest.param(
+            lambda: pl.DataFrame([_stop_row("west", datetime(2026, 1, 2), REGISTERED + 2 * DAY)]),
+            "model.field.type",
+            {"model": f"{RECORD_FRAME}[row 0, 'west']", "field": "occurred_at"},
+            id="whole-microseconds-without-zone",
+        ),
+        pytest.param(
+            lambda: pd.DataFrame(_fine_rows("reason")),
+            "model.field.type",
+            {"model": WEST_ROW_1, "field": "reason"},
+            id="nanoseconds-in-a-text-column",
+        ),
+    ],
+)
+def test_record_frame_refuses_a_time_finer_than_a_microsecond(tmp_path, build, code, context):
+    archive, before = _saved_rule_archive(tmp_path)
+    with pytest.raises(InvalidRequestError) as excinfo:
+        archive.record_frame(build())
+    assert _code(excinfo) == code
+    assert {key: excinfo.value.context[key] for key in context} == context
+    archive.save()
+    assert (tmp_path / "archive.json").read_bytes() == before
+
+
+def _two_events(**west):
+    """A stop for east and one for west, with ``west``'s cells replacing that row's."""
+    rows = [_stop_row(eid, REGISTERED + DAY) for eid in ("east", "west")]
+    return pl.DataFrame([rows[0], rows[1] | west])
+
+
+@pytest.mark.parametrize(
+    ("build", "code", "context"),
+    [
+        pytest.param(
+            lambda: _two_events(event="launch"),
+            "model.field.literal",
+            {"model": WEST_ROW_1, "field": "event"},
+            id="unknown-event",
+        ),
+        pytest.param(
+            lambda: _two_events().drop("available_at"),
+            "model.field.missing",
+            {"model": RECORD_FRAME, "field": "available_at"},
+            id="missing-column",
+        ),
+        pytest.param(
+            lambda: _two_events().with_columns(evidence=pl.lit("sha256:" + "c4" * 32)),
+            "model.field.unknown",
+            {"model": RECORD_FRAME, "field": "evidence"},
+            id="evidence-column",
+        ),
+    ],
+)
+def test_record_frame_refuses_an_unusable_frame_before_any_change(tmp_path, build, code, context):
+    archive, before = _saved_rule_archive(tmp_path)
+    with pytest.raises(InvalidRequestError) as excinfo:
+        archive.record_frame(build())
+    assert _code(excinfo) == code
+    assert {key: excinfo.value.context[key] for key in context} == context
+    if code == "model.field.missing":
+        assert excinfo.value.context == context
+    archive.save()
+    assert (tmp_path / "archive.json").read_bytes() == before

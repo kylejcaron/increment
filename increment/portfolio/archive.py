@@ -112,6 +112,9 @@ _REGISTER_DUPLICATE = "pass replace=True to correct its declared fields"
 _FRAME_DUPLICATE = (
     "remove the repeated row, or correct that experiment with register(..., replace=True)"
 )
+_RECORD_DUPLICATE = "remove it with remove_event first"
+# A refused import keeps none of its rows, so the repeated row is the one to drop.
+_EVENT_FRAME_DUPLICATE = "remove the repeated row, or remove the recorded event with remove_event"
 _SET_MISMATCH = RefusalSpec(
     "portfolio.archive.replication_set_mismatch",
     InvalidRequestError,
@@ -322,11 +325,33 @@ class _DeploymentRecord(_TimedRecord):
 type _Event = TerminalDecision | ExperimentStop | DeploymentEvent | IntegrityFinding
 # Each event ``record`` takes: the row it is saved as, the entry field holding it, and
 # its ledger label.
-_EVENT_ROWS: dict[type[_Event], tuple[type[_TimedRecord], str, str]] = {
+_EVENT_TYPES: dict[type[_Event], tuple[type[_TimedRecord], str, str]] = {
     TerminalDecision: (_DecisionRecord, "decision", "decision"),
     ExperimentStop: (_StopRecord, "stops", "stop"),
     IntegrityFinding: (_FindingRecord, "integrity_findings", "integrity finding"),
     DeploymentEvent: (_DeploymentRecord, "deployments", "deployment"),
+}
+# The table record_frame reads: an ID, the event's ledger label, its times and the
+# fields of every event, and each label's saved row and ledger type.
+_EVENT_COLUMNS = (
+    "experiment_id",
+    "event",
+    "occurred_at",
+    "available_at",
+    "outcome",
+    "rule_id",
+    "rule_version",
+    "reason",
+    "validation_link",
+    "launched",
+)
+_EVENT_REQUIRED = ("experiment_id", "event", "occurred_at", "available_at")
+_EVENT_TIMES = ("occurred_at", "available_at")
+_EVENT_ROWS: dict[str, type[_TimedRecord]] = {
+    label: row_type for row_type, _, label in _EVENT_TYPES.values()
+}
+_EVENT_LABELS: dict[str, type[_Event]] = {
+    label: kind for kind, (_, _, label) in _EVENT_TYPES.items()
 }
 
 
@@ -556,7 +581,7 @@ def _refuse_redating(
 
 def _event_row(method: str, event: object) -> tuple[_TimedRecord, str, str]:
     """The row ``event`` is saved as, the entry field holding it, and its ledger label."""
-    for kind, (row_type, field, label) in _EVENT_ROWS.items():
+    for kind, (row_type, field, label) in _EVENT_TYPES.items():
         if isinstance(event, kind):
             return _build(row_type, method, **event.model_dump()), field, label
     refuse(
@@ -1355,7 +1380,69 @@ class ExperimentArchive:
         An event equal to a recorded one is refused. To correct a fact, remove it with
         ``remove_event`` and record it again.
         """
-        method = "ExperimentArchive.record"
+        self._record_event(experiment_id, event, method="ExperimentArchive.record")
+
+    def record_frame(self, frame: IntoDataFrame) -> None:
+        """Record every event in a table, one row per event, or none when a row refuses.
+
+        Columns are ``experiment_id``; ``event``, one of ``"decision"``, ``"stop"``,
+        ``"integrity finding"`` and ``"deployment"``; ``occurred_at``; ``available_at``;
+        and the fields of the events: ``outcome``, ``rule_id``, ``rule_version``,
+        ``reason`` and ``validation_link`` for a decision, ``reason`` for a stop or
+        finding, ``launched`` for a deployment. A null cell is an omitted field. A row
+        records as ``record`` would record it, and the first refusing row is named in
+        the refusal. A decision with evidence is recorded with ``record``.
+        """
+        method = "ExperimentArchive.record_frame"
+        rows = frame_rows(frame, method=method, columns=_EVENT_COLUMNS, required=_EVENT_REQUIRED)
+        before = dict(self._entries)
+        try:
+            for position, row in enumerate(rows):
+                fields = dict(row.cells)
+                model = row_model(method, position, fields.get("experiment_id"))
+                if "experiment_id" not in fields:
+                    refuse(
+                        MODEL_FIELD_REFUSALS["model.field.missing"],
+                        model=model,
+                        field="experiment_id",
+                    )
+                experiment_id = fields.pop("experiment_id")
+                _require_name(model, "experiment_id", experiment_id)
+                if "event" not in fields:
+                    refuse(MODEL_FIELD_REFUSALS["model.field.missing"], model=model, field="event")
+                label = fields.pop("event")
+                if not isinstance(label, str) or label not in _EVENT_LABELS:
+                    refuse(
+                        MODEL_FIELD_REFUSALS["model.field.literal"],
+                        model=model,
+                        field="event",
+                        value=label,
+                        constraint="'decision', 'stop', 'integrity finding' or 'deployment'",
+                    )
+                require_row_times(row, model, _EVENT_TIMES)
+                for name in _EVENT_TIMES:
+                    if name in fields:
+                        # The row's own check would raise a zone-less time uncoded.
+                        require_aware(model, name, fields[name])
+                kind = _EVENT_LABELS[label]
+                event = kind.model_validate(
+                    _build(_EVENT_ROWS[label], model, **fields).model_dump()
+                )
+                self._record_event(cast(str, experiment_id), event, method=model, table_row=True)
+        except BaseException:
+            # ``_record_event`` changes only the experiments, so this restores the archive.
+            self._entries = before
+            raise
+
+    def _record_event(
+        self,
+        experiment_id: str,
+        event: TerminalDecision | ExperimentStop | DeploymentEvent | IntegrityFinding,
+        *,
+        method: str,
+        table_row: bool = False,
+    ) -> None:
+        """Record one event; every refusal of a field names ``method`` as its model."""
         entry = self._registered(experiment_id, method)
         row, field, label = _event_row(method, event)
         _require_past(method, "occurred_at", row.occurred_at)
@@ -1370,7 +1457,7 @@ class ExperimentArchive:
                 _DUPLICATE,
                 kind=f"{label} recorded for experiment",
                 name=experiment_id,
-                action="remove it with remove_event first",
+                action=_EVENT_FRAME_DUPLICATE if table_row else _RECORD_DUPLICATE,
             )
         candidate = _Entry.model_validate(dict(entry) | {field: kept})
         self._check_candidate(
