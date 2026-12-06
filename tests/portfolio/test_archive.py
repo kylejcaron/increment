@@ -4158,6 +4158,76 @@ def test_decision_roster_does_not_derive_from_a_different_control_cell(tmp_path)
     assert summarize_decisions((entry,), as_of=NOW).rows[0].status == "missing"
 
 
+@pytest.mark.integration
+def test_explicit_control_cell_matches_even_when_roster_omits_control(tmp_path):
+    from increment.portfolio._archive_history import _decision_arms_match
+
+    store = ParquetResultsStore(tmp_path / "runs")
+    source_run = _planned_run(store, "exp")
+    original = next(
+        cell
+        for cell in source_run.cells
+        if cell.identity.key.method_role == "decision" and cell.identity.key.group_id == "treatment"
+    )
+    contrast_key = original.identity.key.model_copy(
+        update={
+            "kind": "contrast",
+            "group_id": None,
+            "control_group": "control",
+            "treatment_group": "treatment",
+            "aggregation": "sum",
+            "value_scale": "absolute",
+        }
+    )
+    contrast = replace(
+        original, identity=original.identity.model_copy(update={"key": contrast_key})
+    )
+    metadata = source_run.metadata
+    assert metadata is not None
+    snapshot_id = original.identity.source_snapshot_id
+    assert snapshot_id is not None
+    source = metadata.scope.by_source[snapshot_id]
+    record = next(
+        item
+        for item in metadata.cells
+        if item.source_snapshot_id == snapshot_id and item.cell == original.identity.key
+    )
+    metadata = metadata.model_copy(
+        update={
+            "cells": (record.model_copy(update={"cell": contrast_key}),),
+            "scope": metadata.scope.model_copy(
+                update={
+                    "cells": (contrast_key,),
+                    "decision_cells": (contrast_key,),
+                    "families": (),
+                    "by_source": {
+                        snapshot_id: source.model_copy(
+                            update={
+                                "cells": (contrast_key,),
+                                "decision_cells": (contrast_key,),
+                                "rosters": tuple(
+                                    roster.model_copy(update={"control_group": None})
+                                    for roster in source.rosters
+                                ),
+                            }
+                        )
+                    },
+                }
+            ),
+        }
+    )
+    run_with_contrast = replace(
+        source_run,
+        cells=(contrast,),
+        expected_roster=(contrast.identity,),
+        cell_scope_hashes=((contrast.identity.hash(), source_run.cell_scope_hashes[0][1]),),
+        metadata=metadata,
+        _stored_metadata_sha256=None,
+        _normalized_metadata_sha256=None,
+    )
+    assert _decision_arms_match(run_with_contrast, "control", "treatment")
+
+
 def test_decision_roster_derives_from_the_run_on_record(tmp_path):
     store = ParquetResultsStore(tmp_path / "runs")
     archive, saved_run = _archive_with_run(tmp_path, store)
