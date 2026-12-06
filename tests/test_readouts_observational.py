@@ -205,7 +205,6 @@ def _three_unit_table() -> pa.Table:
 
 
 def test_explicit_unadjusted_named_like_a_plugin_stays_crude_itt():
-    from increment.estimation._adjust.iptw import iptw_estimate
     from increment.kernel.contracts import method_estimator_id
     from tests.estimation.registry_helpers import registered_estimand_alias
 
@@ -234,7 +233,7 @@ def test_explicit_unadjusted_named_like_a_plugin_stays_crude_itt():
         assert method_estimator_id(crude_method) == "randomized.unadjusted"
 
     assert_crude(crude_row())
-    with registered_estimand_alias("comparison", "ate", base=iptw_estimate):
+    with registered_estimand_alias("comparison", "ate", "observational.iptw"):
         assert_crude(crude_row())
         (plugin_row,) = lift_rows(
             view_readout(experiment, resolver, decision_method=Method(name="comparison"))
