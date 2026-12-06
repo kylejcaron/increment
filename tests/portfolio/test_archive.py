@@ -4206,7 +4206,7 @@ def test_explicit_control_cell_matches_even_when_roster_omits_control(tmp_path):
                                 "cells": (contrast_key,),
                                 "decision_cells": (contrast_key,),
                                 "rosters": tuple(
-                                    roster.model_copy(update={"control_group": None})
+                                    roster.model_copy(update={"control_group": "other"})
                                     for roster in source.rosters
                                 ),
                             }

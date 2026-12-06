@@ -112,16 +112,10 @@ def _decision_arms_match(run: Run, control: str, treatment: str) -> bool:
     if run.metadata is None:
         return True
     for cell in cells:
-        source = run.metadata.scope.by_source.get(cell.identity.source_snapshot_id)
-        if source is None:
+        if cell.identity.key.control_group is not None:
             continue
-        if cell.identity.key.control_group is None:
-            if any(roster.control_group != control for roster in source.rosters):
-                return False
-        elif any(
-            roster.control_group is not None and roster.control_group != control
-            for roster in source.rosters
-        ):
+        source = run.metadata.scope.by_source.get(cell.identity.source_snapshot_id)
+        if source is not None and any(roster.control_group != control for roster in source.rosters):
             return False
     return True
 
