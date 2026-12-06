@@ -2775,7 +2775,9 @@ def test_design_summary_rejects_incompatible_shape_identity_catalog_and_plans(tm
         con.disconnect()
 
 
-def _elapsed_uptake_publication(*, start, treated_offsets, control_offsets):
+def _elapsed_uptake_publication(
+    *, start, treated_offsets, control_offsets, source_snapshot_evidence=None
+):
     """Two-arm one-day uptake fixture; a `None` offset marks a unit that never clicks."""
     events = []
     for group, offsets in (("control", control_offsets), ("treatment", treated_offsets)):
@@ -2829,7 +2831,9 @@ def _elapsed_uptake_publication(*, start, treated_offsets, control_offsets):
         }
     )
     supplied = design(window=1).model_copy(update={"one_sided": False})
-    analysis = make_binding(con, definitions, design=supplied, source_snapshot_evidence=None)
+    analysis = make_binding(
+        con, definitions, design=supplied, source_snapshot_evidence=source_snapshot_evidence
+    )
     context = artifact_context(
         definitions, definitions.experiments[0], "error", encouragement_uptake=supplied
     )
@@ -2929,3 +2933,39 @@ def test_uptake_session_zone_reopen_reads_same_generation():
         control=[None, None],
         expected={"treated": 2.0, "control": 0.0, "effect": 1.0},
     )
+
+
+def test_completed_uptake_windows_match_across_dst_session_zones():
+    """A certified uptake edge is a fixed elapsed-time limit across DST."""
+    start = datetime(2025, 3, 9, 0, 30, tzinfo=UTC)
+    evidence = SourceSnapshotEvidence(
+        datetime(2025, 3, 12, tzinfo=UTC),
+        {"events": datetime(2025, 3, 10, tzinfo=UTC)},
+    )
+    for zone in ("UTC", "America/New_York"):
+        con, (experiment, resolver), context, store, supplied = _elapsed_uptake_publication(
+            start=start,
+            treated_offsets=[timedelta(0)] * 2,
+            control_offsets=[timedelta(0)] * 2,
+            source_snapshot_evidence=evidence,
+        )
+        try:
+            con.raw_sql(f"SET TimeZone = '{zone}'")
+            ref = publish_unit_day_artifact(experiment, resolver, store)
+            native = _compliance(
+                bound_source(resolver),
+                supplied,
+                as_of=date(2025, 3, 10),
+                completed_windows_only=True,
+            )
+            with open_artifact(store, ref, expected_context=context) as artifact:
+                published = _compliance(
+                    artifact,
+                    supplied,
+                    as_of=date(2025, 3, 10),
+                    completed_windows_only=True,
+                )
+            assert native.arms == published.arms
+        finally:
+            resolver.close()
+            con.disconnect()
