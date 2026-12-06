@@ -10870,6 +10870,22 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Registering modules:** `increment.declarations`
 
+<span id="estimation.estimator.ref.mapping_conflict"></span>
+
+### `estimation.estimator.ref.mapping_conflict`
+
+**Cause and message:**
+
+<p>Estimator {attempted_id!r} for selector {attempted_selector!r} conflicts with registered estimator {incumbent_id!r} for selector {incumbent_selector!r}.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `attempted_id`, `attempted_selector`, `incumbent_id`, `incumbent_selector`
+
+**Registering modules:** `increment.declarations`
+
 <span id="estimation.estimator.ref.observational_needs"></span>
 
 ### `estimation.estimator.ref.observational_needs`

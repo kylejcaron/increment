@@ -256,6 +256,8 @@ from `(frame, moment_rows, cluster, metric, design, **kwargs)` by accepting
 `inputs` and reading those three fields from it. Keep kernels data-only; they
 must not reach back into a source.
 
+A selector belongs to one observational estimator id. Registering a ref whose selector another id already claims, or a convenience callback whose implicit id another selector owns, refuses with `estimation.estimator.ref.mapping_conflict` before anything changes. Re-registering an identical ref, or replacing the callback for the same key, still succeeds. `Method.unadjusted(name=...)` always runs crude inference, even when `name` matches a registered selector.
+
 Every estimator ref carries alternative evidence routes as grouped request specs in `EstimatorRef.needs`. Observational registrations must declare at least one route containing total moments and design-covariate unit rows; the registry converts those specs to the typed evidence requests and checks source capabilities before a run. Extra requests gate runnability, but dispatch does not yet deliver them to callbacks. Add a ref and implementation registration in one plugin module; built-in entries are maintained in `increment/declarations.py`.
 
 `increment/estimators/manifest.json` is generated from the built-in refs. Update it with `uv run --no-sync python scripts/render_estimator_manifest.py`; check it in CI with the same command plus `--check`. The affected-test selector reads the manifest to retain the required tests when an estimator implementation module changes.

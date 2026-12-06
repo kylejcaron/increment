@@ -408,6 +408,32 @@ def test_run_default_estimands_on_encouragement_design():
     assert {r.estimand for r in results} == {"itt", "compliance", "late"}
 
 
+def test_unadjusted_iptw_encouragement_late_marks_weight_diagnostics_not_applicable():
+    source = from_unit_summary(
+        _uptake_table(),
+        unit="user_id",
+        group="variant",
+        control="control",
+        metrics=[
+            MetricSpec(
+                name="revenue",
+                decision_method=Method.unadjusted(name="iptw"),
+            )
+        ],
+        uptake="clicked",
+        design=_frame_encouragement_design(),
+    )
+
+    rows = [row for row in readouts.run(source) if row.estimand == "late"]
+
+    assert rows
+    assert all(row.weight_diagnostics_available is False for row in rows)
+    assert all(
+        row.weight_diagnostics_reason_code == "readout.weight_diagnostics.not_applicable"
+        for row in rows
+    )
+
+
 def test_run_narrowed_estimands_on_encouragement_design_are_honored():
     design = Encouragement(
         control_group="control",

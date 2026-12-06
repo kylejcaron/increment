@@ -47,15 +47,12 @@ from increment._literals import Alternative, PreferredDirection
 from increment._literals import ConversionInference as ConversionInference
 from increment._moment_plan import CORE_SLOTS, OPTIONAL_SLOTS, X_ROLE_VARIABLES
 from increment.declarations import (
-    ADJUSTMENTS,
-    Method,
-)
-from increment.declarations import (
     VARIANCE_REDUCTION as VARIANCE_REDUCTION,
 )
 from increment.declarations import (
     CovariateArg as CovariateArg,
 )
+from increment.declarations import Method
 from increment.declarations import (
     _as_covariate as _as_covariate,
 )
@@ -677,9 +674,7 @@ def _winsorization_result_fields(control: ArmStats, treatment: ArmStats) -> _Win
 def _is_unadjusted_method(method: Method) -> bool:
     """Whether a declared procedure or historical label selects unadjusted inference."""
     return method.variance_reduction == "none" and (
-        method.name in {"naive", "unadjusted"}
-        or method.procedure == "unadjusted"
-        and not method.is_observational
+        method.name in {"naive", "unadjusted"} or method.procedure == "unadjusted"
     )
 
 
@@ -727,19 +722,16 @@ def resolve_method_roles(
 
 
 def _validate_methods(methods: Sequence[Method]) -> None:
-    """Refuse duplicate labels and observational estimator names on a randomized path.
+    """Refuse duplicate labels and observational methods on a randomized path.
 
-    Every name registered in ``ADJUSTMENTS`` (``"iptw"``/``"dml"``/``"aipw"``
-    built in, plus any adjustment registered later) is an ``estimate_ate``
-    dispatch key the randomized path never applies, so the label would
-    always be a mislabel here -- but they are required names on the
-    observational path, which is why this rule is per-call rather than a
-    ``Method`` constructor rule. Shared with ``estimate_encouragement``,
+    A method is refused only when ``is_observational`` selects an observational
+    adjustment. Explicit unadjusted procedures remain valid even when their
+    name matches a registered selector. Shared with ``estimate_encouragement``,
     whose ``estimands=("late",)`` calls never reach ``estimate_lift``.
     """
     _validate_unique_method_names(methods, caller="estimate_lift")
     for m in methods:
-        if m.name in ADJUSTMENTS:
+        if m.is_observational:
             _refuse("estimation.engine.method_name_observational", m=m.name)
 
 
@@ -759,7 +751,7 @@ def _validate_conversion_inference(
             continue
         if metric.type not in ("conversion", "retention"):
             refuse_finite_sample_metric_type(metric.type, metric=metric.name)
-        if any(method.name in ADJUSTMENTS for method in explicit):
+        if any(method.is_observational for method in explicit):
             refuse_finite_sample_unavailable(
                 metric.name,
                 "the method is an observational adjustment, which fits propensity or "

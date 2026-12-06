@@ -412,8 +412,8 @@ Fixed-horizon and sequential inference recognize
 `procedure="unadjusted"` declaration. Decision-plan, YAML, and pickle round trips
 preserve that procedure and the declared label. Historical `naive` and
 `unadjusted` names remain supported. A bare `Method(name="m2")` has no such
-declaration and remains unsupported by sequential and observational adjustment
-dispatch. Registered observational names continue to select their adjustments.
+declaration and remains unsupported by sequential and observational adjustment dispatch.
+A bare `Method(name=...)` with a registered observational name selects that adjustment. `Method.unadjusted(name=...)` always runs crude inference, even when its name matches a registered adjustment.
 
 ### Per-metric method bindings
 
