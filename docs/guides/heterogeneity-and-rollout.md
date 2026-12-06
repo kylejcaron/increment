@@ -140,6 +140,13 @@ cost is honored regardless of the estimates’ source. Costs are unweighted
 by exposure: small and large segments count equally. Read
 `RolloutRecommendation`’s field definitions before quoting a rollout value.
 
+Rollout pricing assumes an increase objective: a segment is recommended when its
+lift exceeds the cost. Each priced metric's direction comes from the breakout's
+retained rows, and an explicit `Metric` declaration in `metrics=` must agree with
+them. A metric whose rows or declarations are `"decrease"`, `"neutral"`, or
+inconsistent raises `breakout.price_rollout_metrics`, with or without `metrics=`.
+`metrics=` supplies costs; it is not needed to detect a decrease.
+
 ## Scale dependence
 
 Rollout has no absolute pass: its `tau_prior_scale` always uses log-RR units,
@@ -168,6 +175,17 @@ so on a dataframe experiment all four refuse a column the metric's value is
 read from (its `value_column`, or a ratio's numerator and denominator) as an
 `interact` or `adjust` covariate with `cate.covariate.is_outcome`, before any
 data is read. A column that only shares the metric's name is accepted.
+
+`targeting_rule` and `select_targeting_rule` fit a policy that maximises the
+lift of one metric, so they serve only metrics whose `preferred_direction` is
+`"increase"`, the default when a metric declares no direction. A
+`"decrease"` or `"neutral"` metric raises `cate.policy.direction` before any
+data is read. The raw effect is still available: `estimate_cate` and
+`validate_cate` do not depend on direction. The lower-level array functions,
+`increment.estimation.targeting.targeting_rule_arrays` and
+`increment.estimation.targeting.select_targeting_rule_arrays` take the outcome
+`y` as given and maximise it, so they do not read a metric's direction. To
+target a decrease through them, pass the negated outcome.
 
 The lower-level array functions also accept custom five-argument `psi_fn`
 callbacks, typed as `PsiFn`. Import `PsiFn` and `ScoreDesign` from

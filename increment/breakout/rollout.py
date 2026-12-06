@@ -46,7 +46,7 @@ _REFUSALS = refusals(
     {
         "breakout.rollout_cost_names": "rollout_cost= names metrics these estimates do not carry: {unknown} (known: {known}); refusing rather than silently pricing a rollout at the wrong threshold",
         "breakout.rollout_cost_rollout": "rollout_cost={{{name!r}: {value}}}: a rollout cost is a relative lift and must be finite and > -1",
-        "breakout.price_rollout_metrics": "cannot price a rollout for metrics whose preferred_direction is not 'increase': {misdirected}; the selection rule keeps segments whose lift EXCEEDS the cost, which presumes larger is better, so pricing a decrease-preferred metric would recommend the segments that moved worst. Drop it from metrics=, and from the estimates too if they carry it: pricing follows the estimates, while the declaration this refusal reads comes from metrics=, so removing it from only one of the two either leaves it priced at 0.0 or re-raises this same error",
+        "breakout.price_rollout_metrics": "cannot price a rollout for metrics whose preferred_direction is not 'increase', or whose retained rows and declarations disagree: {misdirected}; the selection rule keeps segments whose lift EXCEEDS the cost, which presumes larger is better, so pricing a decrease-preferred metric would recommend the segments that moved worst. Remove the metric from the estimates and from metrics=: retained row directions are always checked, and a declaration cannot override them",
     },
 )
 _raise = raiser(_REFUSALS)
@@ -171,6 +171,23 @@ def _rollout_group_key(
     )
 
 
+def _metric_directions(
+    estimates: BreakoutEstimates, metrics: Sequence[Metric] | None
+) -> dict[str, set[str]]:
+    """Each metric's distinct retained row directions and declared directions.
+
+    A metric absent from the result carries no direction, so the increase default applies.
+    """
+    directions: dict[str, set[str]] = {}
+    for e in estimates:
+        if e.preferred_direction is not None:
+            directions.setdefault(e.metric, set()).add(e.preferred_direction)
+    for m in metrics or ():
+        if isinstance(m, MetricBase) and m.preferred_direction is not None:
+            directions.setdefault(m.name, set()).add(m.preferred_direction)
+    return directions
+
+
 def _resolve_rollout_costs(
     estimates: BreakoutEstimates,
     metrics: Sequence[Metric] | None,
@@ -208,12 +225,10 @@ def _resolve_rollout_costs(
         if not math.isfinite(value) or value <= -1.0:
             _raise("breakout.rollout_cost_rollout", name=name, value=value)
 
-    # Selection keeps segments whose lift EXCEEDS the cost, so a priced
-    # metric must be increase-preferred; gated only when metrics= is given.
-    directions = {
-        m.name: m.preferred_direction for m in (metrics or ()) if isinstance(m, MetricBase)
-    }
-    misdirected = sorted(name for name in known if directions.get(name, "increase") != "increase")
+    # Selection keeps segments whose lift EXCEEDS the cost, so a priced metric
+    # must be increase-oriented. Retained rows and declarations must agree.
+    directions = _metric_directions(estimates, metrics)
+    misdirected = sorted(name for name, seen in directions.items() if seen != {"increase"})
     if misdirected:
         _raise("breakout.price_rollout_metrics", misdirected=misdirected)
 
@@ -252,7 +267,7 @@ def segment_rollout_recommendation(
     estimates : BreakoutEstimates
         A single ``run_breakout`` call's dense output.
     metrics : Sequence[Metric], optional
-        Metric declarations, read only for ``rollout_cost``.
+        Metric declarations: their ``rollout_cost`` and ``preferred_direction`` are read.
     rollout_cost : float or Mapping[str, float], optional
         Explicit break-even override(s), as relative lift.
     tau_prior_scale : float
@@ -262,7 +277,8 @@ def segment_rollout_recommendation(
     ------
     ValueError
         An explicit *rollout_cost* key naming no known metric, a
-        non-finite / ``<= -1`` cost, or the estimator's own guards --
+        non-finite / ``<= -1`` cost, a metric whose retained or declared
+        direction is not increase, or the estimator's own guards --
         including ``estimation.meta.posterior_integration_unresolved``,
         propagated unchanged when a key's tau posterior cannot be
         integrated within the numerical budget: a recommendation row has

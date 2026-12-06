@@ -98,6 +98,11 @@ _REFUSALS = refusals(
             UnsupportedRequestError,
             template="CATE is not supported for quantile metric {metric!r}; the per-unit outcome is the unit's total, so the fitted effect would be a conditional MEAN effect reported under a quantile metric's name. Declare the column as a mean metric instead",
         ),
+        "cate.policy.direction": RefusalSpec(
+            "cate.policy.direction",
+            UnsupportedRequestError,
+            template="{caller} fits a targeting policy that maximizes the lift of {metric!r}, but {metric!r} is declared preferred_direction={direction!r}. A policy is defined only for increase-oriented metrics. Use estimate_cate or validate_cate for the raw effect, which is not direction-specific.",
+        ),
         "cate.control_arm_present": "control arm {control!r} is not present in {metric!r}; arms are {arms}",
         "cate.contrasts_exactly_two": "{caller} contrasts exactly two arms, but {metric!r} has {n_arms}: {arms}. Against control {control!r} the treatment indicator would pool {others} into a single arm, which estimates a different quantity. Restrict the source to two arms and call once per contrast",
         "cate.cluster.covariate_conflict": "{caller}: {column!r} is this source's declared cluster identity (source.context.cluster) and cannot also be requested as an interact/adjust covariate or observational adjustment column, even though it may look numeric; cluster identity is metadata, never a model feature.",
@@ -430,18 +435,29 @@ def _requested_covariates(design: Design | None, covariates: Sequence[str]) -> l
     return list(covariates)
 
 
+_POLICY_METHODS = frozenset({"targeting_rule", "select_targeting_rule"})
+
+
 def _fitted_source(
     binding: SourceBinding, method: str, *, metric: str, covariates: Sequence[str]
 ) -> EvidenceSource:
     """The unit source *method* fits, after checking *metric* and its covariates.
 
     The checks read only the bound context, because building a triggered view
-    can read data.
+    can read data. A targeting policy maximizes the metric, so it is served only
+    for an increase-oriented metric.
     """
     if binding.state.family != "arm_moments":
         refuse(CONTRAST_UNAVAILABLE, method=method)
     requested = _requested_covariates(binding.source.context.design, covariates)
-    _fittable_metric(binding.source, metric, requested, caller=method)
+    resolved = _fittable_metric(binding.source, metric, requested, caller=method)
+    if method in _POLICY_METHODS and resolved.preferred_direction != "increase":
+        _raise(
+            "cate.policy.direction",
+            caller=method,
+            metric=metric,
+            direction=resolved.preferred_direction,
+        )
     return _cate_source(binding, method)
 
 
@@ -870,6 +886,11 @@ def targeting_rule(
     same reason it is absent from ``validate_cate``: the gate was
     calibrated on the unpenalized score.
 
+    A policy maximises a lift, so the metric must have ``preferred_direction="increase"``
+    (the default when undeclared). A ``"decrease"`` or ``"neutral"`` metric raises
+    ``cate.policy.direction`` before any data is read; ``estimate_cate`` and
+    ``validate_cate`` report the raw effect for those metrics.
+
     A failed gate is a result, not an exception: ``recommendation`` and
     the attached ``validation`` say why, and the three policy fields are
     ``None`` together so no caller reads an unsupported number.
@@ -943,6 +964,10 @@ def select_targeting_rule(  # noqa: PLR0913
     *cost_per_treated* is in the metric's own units per treated unit;
     at the default ``0.0`` the objective is total benefit, which favors
     wide fractions whenever the marginal unit's effect is positive.
+
+    The metric must have ``preferred_direction="increase"`` (the default when undeclared);
+    a ``"decrease"`` or ``"neutral"`` metric raises ``cate.policy.direction`` before any data
+    is read, as in :func:`targeting_rule`.
 
     ``control`` defaults as in :func:`targeting_rule`. Raises exactly what
     :func:`targeting_rule` raises, plus ``ValueError`` for an invalid grid or
