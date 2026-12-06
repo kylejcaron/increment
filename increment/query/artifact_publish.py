@@ -14,7 +14,7 @@ import ibis.expr.datatypes as ibis_dt
 
 from increment.errors import CapabilityError
 from increment.errors import refuse as _refuse
-from increment.query._timestamps import _utc_timestamp_literal
+from increment.query._timestamps import _naive_utc, _utc_timestamp_literal
 from increment.query.artifact_contract import (
     REFUSALS as _ARTIFACT_REFUSALS,
 )
@@ -29,6 +29,7 @@ from increment.query.artifact_contract import (
 )
 from increment.query.artifact_digest import canonical_json, manifest_sha256
 from increment.query.builders import (
+    _elapsed_uptake_end,
     _local_date,
     canonical_dimension_value,
     compliance_event_horizon,
@@ -1269,9 +1270,8 @@ class ArtifactPublisher:
         eligible = joined.filter(events.ts >= exposures.first_exposure_ts)
         window = definition["window_days"]
         if window is not None:
-            eligible = eligible.filter(
-                events.ts < exposures.first_exposure_ts + ibis.interval(days=window)
-            )
+            end = _elapsed_uptake_end(exposures.first_exposure_ts, window)
+            eligible = eligible.filter(_naive_utc(events.ts) < end)
         first = eligible.group_by(exposures.unit_id).aggregate(first_uptake_ts=events.ts.min())
         joined = exposures.left_join(first, "unit_id")
         first_uptake_ts = _wire_uptake_timestamp(first.first_uptake_ts, self._experiment)

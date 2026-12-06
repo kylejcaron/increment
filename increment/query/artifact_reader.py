@@ -44,7 +44,7 @@ from increment.errors import (
     refuse,
 )
 from increment.estimation._readout_refusals import refuse_observational_quantile
-from increment.query._timestamps import _utc_timestamp_literal
+from increment.query._timestamps import _naive_utc, _utc_timestamp_literal
 from increment.query.artifact_contract import (
     REFUSALS,
     ArtifactSnapshot,
@@ -55,6 +55,7 @@ from increment.query.artifact_contract import (
 from increment.query.artifact_publish import _effective_snapshot_edge
 from increment.query.builders import (
     _censor_to_observable_window,
+    _elapsed_uptake_end,
     _final_maturity_day,
     _local_date_at_offset,
     asof_group_summary,
@@ -2623,11 +2624,12 @@ class ArtifactMomentSource(SequentialSourceMixin):
         )
         invalid_time = joined.first_uptake_ts < joined.first_exposure_ts
         if design.uptake.window_days is not None:
-            window_end = joined.first_exposure_ts + ibis.interval(days=design.uptake.window_days)
+            window_end = _elapsed_uptake_end(joined.first_exposure_ts, design.uptake.window_days)
+            uptake_ts = _naive_utc(joined.first_uptake_ts)
             invalid_time = (
                 invalid_time
-                | (joined.first_uptake_ts > window_end)
-                | ((joined.first_uptake_ts == window_end) & ~joined.uptake)
+                | (uptake_ts > window_end)
+                | ((uptake_ts == window_end) & ~joined.uptake)
             )
         checks = joined.aggregate(
             n=joined.count(),
@@ -2768,9 +2770,6 @@ class ArtifactMomentSource(SequentialSourceMixin):
                 _local_date_at_offset(uptake.first_uptake_ts, offset) <= ibis.literal(as_of)
             )
         if completed_windows_only:
-            uptake_completion_ts = exposures.first_exposure_ts + ibis.interval(
-                days=design.uptake.window_days
-            )
             exposures = exposures.filter(
                 exposures.first_exposure_date + ibis.interval(days=design.uptake.window_days)
                 <= ibis.literal(as_of)
@@ -2784,8 +2783,12 @@ class ArtifactMomentSource(SequentialSourceMixin):
                     - day_boundary_offset(self._manifest.day_boundary)
                 ).replace(tzinfo=dt.UTC)
                 exposures = exposures.filter(
-                    uptake_completion_ts
-                    <= _utc_timestamp_literal(exposures.first_exposure_ts, certified_edge_exclusive)
+                    exposures.first_exposure_ts
+                    <= _utc_timestamp_literal(
+                        exposures.first_exposure_ts,
+                        certified_edge_exclusive
+                        - dt.timedelta(days=cast(int, design.uptake.window_days)),
+                    )
                 )
         cluster = self.context.cluster
         if cluster is not None:
