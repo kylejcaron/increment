@@ -105,6 +105,8 @@ Field names are those of `TerminalDecision`, `DecisionEvidence`,
 `available_at`, then the item's canonical JSON; a decision's `evidence` is sorted
 by `occurred_at`, `available_at`, `digest`, `experiment_id`, `family_id` and
 `run_id`, as `TerminalDecision` orders it. Two equal items in one list refuse.
+Derived decisions are computed from the saved run's decision plan when a roster is read;
+they are not stored in the archive file.
 
 An experiment without a run is a missing replication with reason
 `run_not_added`, and a corpus trial with `unavailable_reason` `run_not_added`.

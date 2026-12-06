@@ -24,6 +24,7 @@ class _Records(TypedDict, total=False):
     stops: tuple[ExperimentStop, ...]
     deployments: tuple[DeploymentEvent, ...]
     integrity_findings: tuple[IntegrityFinding, ...]
+    decision_derived_from: str
 
 
 def _experiment(
@@ -276,3 +277,24 @@ def test_backfilled_registration_admits_earlier_facts():
         summarize_decisions((recorded,), as_of=_at(10))
     assert error.value.code == "portfolio.event.invalid_chronology"
     assert error.value.context["event"] == "decision"
+
+
+def test_derived_decision_source_follows_the_visible_decision():
+    from pydantic import ValidationError
+
+    entry = _experiment(
+        "trial",
+        decisions=(_decision(posted_on=4),),
+        decision_derived_from="run-1",
+    )
+
+    assert summarize_decisions((entry,), as_of=_at(4)).rows[0].decision_derived_from == "run-1"
+    assert summarize_decisions((entry,), as_of=_at(3)).rows[0].decision_derived_from is None
+    with pytest.raises(ValidationError):
+        _experiment("trial", decision_derived_from="run-1")
+    with pytest.raises(ValidationError):
+        _experiment(
+            "trial",
+            decisions=(_decision(), _decision(version="2")),
+            decision_derived_from="run-1",
+        )

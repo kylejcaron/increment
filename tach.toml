@@ -85,7 +85,8 @@ path = "increment.portfolio.archive"
 layer = "program"
 depends_on = [
   "increment._canonical", "increment._pin_refusals", "increment._replication_evidence", "increment._study",
-  "increment.errors", "increment.kernel", "increment.kernel.ports", "increment.portfolio._archive_frames",
+  "increment.decide", "increment.errors", "increment.kernel", "increment.kernel.ports",
+  "increment.portfolio._archive_frames",
   "increment.portfolio._archive_history", "increment.portfolio.corpus", "increment.portfolio.joint",
   "increment.portfolio.ledger", "increment.store", "increment.synthesis",
 ]

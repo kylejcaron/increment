@@ -159,9 +159,19 @@ class PortfolioExperiment(_RegistrationFact):
     """One experiment in the eligible roster, with its archived observations."""
 
     decisions: tuple[TerminalDecision, ...] = ()
+    decision_derived_from: _Text | None = None
     stops: tuple[ExperimentStop, ...] = ()
     integrity_findings: tuple[IntegrityFinding, ...] = ()
     deployments: tuple[DeploymentEvent, ...] = ()
+
+    @model_validator(mode="after")
+    def _derived_decision_is_unique(self) -> Self:
+        if self.decision_derived_from is not None and len(self.decisions) != 1:
+            raise PydanticCustomError(
+                "derived_decision_count",
+                "A derived decision source requires exactly one decision",
+            )
+        return self
 
 
 class DecisionRow(_RegistrationFact):
@@ -170,6 +180,7 @@ class DecisionRow(_RegistrationFact):
     status: _DecisionStatus
     reason: str | None
     decision: TerminalDecision | None
+    decision_derived_from: str | None = None
     stop: ExperimentStop | None
     integrity_finding: IntegrityFinding | None
     deployment_status: _DeploymentStatus
@@ -206,7 +217,9 @@ class DecisionSummary(_Record):
 
 
 # A roster entry's fields that are not part of its timeline.
-_RULE_FIELDS = frozenset({"intervention_class", "rule_id", "rule_version"})
+_NOT_TIMELINE_FIELDS = frozenset(
+    {"intervention_class", "rule_id", "rule_version", "decision_derived_from"}
+)
 
 
 class _Timeline(_Record):
@@ -223,7 +236,7 @@ class _Timeline(_Record):
 
 
 def _timeline_of(entry: PortfolioExperiment) -> _Timeline:
-    return _Timeline(**{name: value for name, value in entry if name not in _RULE_FIELDS})
+    return _Timeline(**{name: value for name, value in entry if name not in _NOT_TIMELINE_FIELDS})
 
 
 def _registered_by(entry: _Timeline | PortfolioExperiment, cutoff: datetime) -> bool:
@@ -468,6 +481,7 @@ def _row(entry: PortfolioExperiment, cutoff: datetime) -> DecisionRow:
         rule_id=entry.rule_id,
         rule_version=entry.rule_version,
         backfilled=entry.backfilled,
+        decision_derived_from=(entry.decision_derived_from if decision is not None else None),
         status=status,
         reason=reason,
         decision=decision,

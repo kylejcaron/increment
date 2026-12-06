@@ -40,6 +40,7 @@ from increment._replication_evidence import (
     run_not_added_reason,
 )
 from increment._study import DeclaredArms, declared_arms
+from increment.decide import Registration, decide
 from increment.errors import (
     MODEL_FIELD_REFUSALS,
     CodedError,
@@ -58,7 +59,11 @@ from increment.portfolio._archive_frames import (
     row_model,
 )
 from increment.portfolio._archive_history import (
+    _decision_arms,
     _declared_availability,
+    _derivable,
+    _derived_decision,
+    _derived_outcome,
     _effective_rule,
     _portfolio_experiment,
     _recorded_events,
@@ -821,8 +826,8 @@ class ExperimentArchive:
         that rule's own (re-date the program's rule with ``add_program``).
         ``backfilled=True`` marks a registration entered after the experiment's results,
         from a catalog whose registration dates are unknown, with ``registered_at`` the
-        time it is entered.
-
+        time it is entered. The decision roster includes the experiment only from that
+        time; a derived decision also respects the run pin and effective rule date.
         ``replace=True`` corrects an experiment and keeps its runs, exclusion and
         recorded facts; ``registered_at`` then cannot fall after a removed run's pin or
         the exclusion, unless the registration is backfilled, and a rule its recorded
@@ -1080,10 +1085,12 @@ class ExperimentArchive:
         ``committed_at`` if the saving machine's clock ran slightly ahead (a run saved
         more than a few minutes ahead of the current time is refused). A run from a
         catalog takes the catalog's pin, never the run's ``committed_at``, which is only
-        when the run was saved. The pin must have a time zone and fall on or after the
+        when it was saved. The pin must have a time zone and fall on or after the
         run's ``committed_at``, the experiment's ``registered_at`` unless the registration
         is backfilled, and its latest run removal, and not in the future (an undated pin
-        set to ``committed_at`` may sit up to a few minutes ahead).
+        set to ``committed_at`` may sit up to a few minutes ahead). When no decision, stop or
+        integrity finding is recorded, ``decision_roster`` derives the decision from this
+        run's plan and dates it no earlier than the pin.
         """
         experiment_id = run.experiment_id
         entry = self._entries.get(experiment_id)
@@ -1509,13 +1516,51 @@ class ExperimentArchive:
             self._registered(experiment_id, "ExperimentArchive.recorded_events")
         )
 
-    def decision_roster(self, intervention_class: str) -> tuple[PortfolioExperiment, ...]:
+    def _with_derived(
+        self,
+        store: ResultsStore,
+        experiment_id: str,
+        *,
+        row: _RunRow | None,
+        handle: RunHandle | None = None,
+        method: str,
+    ) -> PortfolioExperiment:
+        """Build a roster entry, deriving a decision from its eligible saved run."""
+        entry = self._entries[experiment_id]
+        program = self._programs[entry.program]
+        if not _derivable(entry, program, row):
+            return _portfolio_experiment(experiment_id, entry, program)
+        if handle is None:
+            handle, _ = self._open_checked(store, experiment_id, paired=False, method=method)
+        run = handle.run
+        plan = run.decision_plan
+        if plan is None:
+            return _portfolio_experiment(experiment_id, entry, program)
+        verdict = decide(handle, Registration(registration_hash=plan.registration_hash)).program
+        derived = _derived_outcome(verdict)
+        if derived is None or _decision_arms(run) - {_arms(program, entry)[1]}:
+            return _portfolio_experiment(experiment_id, entry, program)
+        decision = _derived_decision(
+            experiment_id,
+            entry,
+            program,
+            cast("_RunRow", row),
+            run,
+            derived[0],
+            derived[1],
+        )
+        return _portfolio_experiment(experiment_id, entry, program, derived=(decision, run.run_id))
+
+    def decision_roster(
+        self, store: ResultsStore, intervention_class: str
+    ) -> tuple[PortfolioExperiment, ...]:
         """Every experiment of an intervention class as ``summarize_decisions`` takes it.
 
         One entry per experiment of every program of the class, sorted by ID, with its
-        decision rule and recorded facts; an excluded experiment also carries its
-        exclusion as a stop. ``registration_available_at`` is the later of the declared
-        one and the decision rule's ``rule_available_at``. Every experiment needs a rule.
+        decision rule and recorded facts; an excluded experiment also carries its exclusion
+        as a stop. ``registration_available_at`` is the later of the declared one and the
+        decision rule's ``rule_available_at``. Every experiment needs a rule. An undecided
+        experiment's current saved run supplies a derived decision when its plan yields one.
         """
         method = "ExperimentArchive.decision_roster"
         programs = {
@@ -1538,7 +1583,12 @@ class ExperimentArchive:
         for experiment_id, entry in entries:
             _required_rule(experiment_id, entry, programs[entry.program], method)
         return tuple(
-            _portfolio_experiment(experiment_id, entry, programs[entry.program])
+            self._with_derived(
+                store,
+                experiment_id,
+                row=entry.run,
+                method=method,
+            )
             for experiment_id, entry in entries
         )
 

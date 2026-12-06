@@ -12,7 +12,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta, timezone
 from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import pandas as pd
@@ -56,7 +56,7 @@ from increment.portfolio import (
 )
 from increment.results import AnalysisEnvelope
 from increment.semantics.design import Encouragement, ExclusionRestriction, UptakeSpec
-from increment.store import ParquetResultsStore, Run
+from increment.store import ParquetResultsStore, ResultsStore, Run
 from increment.synthesis import (
     Member,
     Replication,
@@ -3156,18 +3156,20 @@ def _rule_archive(tmp_path, **rule):
 
 def _roster_entry(archive, eid):
     return next(
-        entry for entry in archive.decision_roster("checkout") if entry.experiment_id == eid
+        entry
+        for entry in archive.decision_roster(_no_reads(), "checkout")
+        if entry.experiment_id == eid
     )
 
 
 def _decision_row(archive, eid, as_of):
-    rows = summarize_decisions(archive.decision_roster("checkout"), as_of=as_of).rows
+    rows = summarize_decisions(archive.decision_roster(_no_reads(), "checkout"), as_of=as_of).rows
     return next((row for row in rows if row.experiment_id == eid), None)
 
 
 def test_decision_roster_reports_the_decision_guide(tmp_path):
     archive = _guide_archive(tmp_path)
-    report = summarize_decisions(archive.decision_roster("checkout"), as_of=_jan(4))
+    report = summarize_decisions(archive.decision_roster(_no_reads(), "checkout"), as_of=_jan(4))
     assert report == summarize_decisions(GUIDE_ROSTER, as_of=_jan(4))
     assert (report.observed_win_fraction, report.n_launched) == (0.2, 1)
     assert report.completed_win_fraction == pytest.approx(1 / 3)
@@ -3250,7 +3252,7 @@ def test_rule_declared_after_the_decision_refuses(tmp_path):
 
     def visible_at_day_4():
         report = summarize_decisions(
-            archive.decision_roster("checkout"), as_of=REGISTERED + 4 * DAY
+            archive.decision_roster(_no_reads(), "checkout"), as_of=REGISTERED + 4 * DAY
         )
         return {row.experiment_id for row in report.rows}
 
@@ -3329,7 +3331,7 @@ def test_only_decisions_need_a_rule(tmp_path):
 
     decision = _decision(REGISTERED + 2 * DAY, **DECISION_RULE)
     without_rule = (
-        (lambda: archive.decision_roster("checkout"), "decision_roster"),
+        (lambda: archive.decision_roster(_no_reads(), "checkout"), "decision_roster"),
         (lambda: archive.record("east", decision), "record"),
     )
     for attempt, method in without_rule:
@@ -3356,7 +3358,7 @@ def test_only_decisions_need_a_rule(tmp_path):
             archive.record("east", event)
         assert _code(excinfo) == "portfolio.archive.duplicate_entry"
     for attempt, method in (
-        (lambda: archive.decision_roster("payments"), "decision_roster"),
+        (lambda: archive.decision_roster(_no_reads(), "payments"), "decision_roster"),
         (lambda: archive.recorded_events("nowhere"), "recorded_events"),
     ):
         with pytest.raises(InvalidRequestError) as excinfo:
@@ -3385,7 +3387,7 @@ def test_override_rule_applies_to_its_experiment(tmp_path):
     )
     rules = {
         entry.experiment_id: (entry.rule_id, entry.rule_version)
-        for entry in archive.decision_roster("checkout")
+        for entry in archive.decision_roster(_no_reads(), "checkout")
     }
     assert rules == {"east": ("checkout-ship", "3")} | dict.fromkeys(
         MARKETS[1:], ("checkout-decision", "1")
@@ -3856,6 +3858,12 @@ def _two_events(**west):
             id="missing-column",
         ),
         pytest.param(
+            lambda: _two_events(event=None),
+            "model.field.missing",
+            {"model": WEST_ROW_1, "field": "event"},
+            id="missing-event-cell",
+        ),
+        pytest.param(
             lambda: _two_events().with_columns(evidence=pl.lit("sha256:" + "c4" * 32)),
             "model.field.unknown",
             {"model": RECORD_FRAME, "field": "evidence"},
@@ -3873,3 +3881,345 @@ def test_record_frame_refuses_an_unusable_frame_before_any_change(tmp_path, buil
         assert excinfo.value.context == context
     archive.save()
     assert (tmp_path / "archive.json").read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    ("status", "codes", "expected"),
+    [
+        (
+            "pass",
+            (),
+            (
+                "win",
+                "The run's decision plan passed: the primary metrics improved and every guardrail was cleared.",
+            ),
+        ),
+        (
+            "block",
+            ("decision.primary.adverse",),
+            ("loss", "A primary metric moved in the harmful direction."),
+        ),
+        (
+            "block",
+            ("decision.primary.adverse", "decision.primary.not_rejected"),
+            ("loss", "A primary metric moved in the harmful direction."),
+        ),
+        (
+            "block",
+            ("decision.primary.not_rejected",),
+            (
+                "inconclusive",
+                "The run's decision plan did not reach a decision: a primary metric showed no clear effect or a guardrail was not cleared.",
+            ),
+        ),
+        (
+            "block",
+            ("decision.primary.direction_not_established",),
+            (
+                "inconclusive",
+                "The run's decision plan did not reach a decision: a primary metric showed no clear effect or a guardrail was not cleared.",
+            ),
+        ),
+        (
+            "block",
+            ("decision.guardrail.not_certified",),
+            (
+                "inconclusive",
+                "The run's decision plan did not reach a decision: a primary metric showed no clear effect or a guardrail was not cleared.",
+            ),
+        ),
+        ("block", ("decision.primary.adverse", "integrity.not_checked_missing_counts"), None),
+        ("block", ("integrity.unknown",), None),
+        ("not_evaluated", ("decision.primary.not_evaluated",), None),
+        ("not_evaluated", ("decision.primary.direction_unspecified",), None),
+        ("not_evaluated", ("decision.guardrail.not_evaluated",), None),
+        ("block", ("decision.primary.not_rejected", "decision.future_code"), None),
+    ],
+)
+def test_derived_outcome_follows_the_spec_table(status, codes, expected):
+    from increment.decide.evaluator import ProgramVerdict
+    from increment.portfolio._archive_history import _derived_outcome
+
+    assert _derived_outcome(ProgramVerdict(status, codes)) == expected
+
+
+class _NoReads:
+    def open_run(self, *args, **kwargs):
+        raise AssertionError("this roster must not read a run")
+
+
+def _no_reads() -> ResultsStore:
+    return cast(ResultsStore, _NoReads())
+
+
+def _planned_run(
+    store,
+    experiment_id="exp",
+    *,
+    treatment_higher=True,
+    allocation=True,
+    third_arm=False,
+    decision_plan=True,
+):
+    from increment import AnalysisPlan, ExperimentMetric, Randomized
+
+    control = [1.0, 1.01, 0.99, 1.0]
+    treatment = [2.0, 2.01, 1.99, 2.0] if treatment_higher else control
+    arms = ["control"] * 4 + ["treatment"] * 4
+    values = control + treatment
+    guard = [10.0, 10.01, 9.99, 10.0] * 2
+    allocation_map = {"control": 0.5, "treatment": 0.5}
+    if third_arm:
+        arms += ["other"] * 4
+        values += [0.0, 0.01, -0.01, 0.0]
+        guard += [10.0, 10.01, 9.99, 10.0]
+        allocation_map = {"control": 1 / 3, "treatment": 1 / 3, "other": 1 / 3}
+    plan = (
+        AnalysisPlan(primary="value", guardrails=[ExperimentMetric(metric="guard", margin_abs=0.5)])
+        if decision_plan
+        else None
+    )
+
+    experiment, reader = from_frame(
+        pd.DataFrame(
+            {
+                "unit": [f"{experiment_id}-{i}" for i in range(len(arms))],
+                "arm": arms,
+                "value": values,
+                "guard": guard,
+            }
+        ),
+        shape="summary",
+        unit="unit",
+        group="arm",
+        design=Randomized(
+            control_group="control",
+            **(
+                {"allocation": allocation_map, "allocation_scheme": "independent"}
+                if allocation
+                else {}
+            ),
+        ),
+        metrics=[
+            MetricSpec(name="value", type="mean", preferred_direction="increase"),
+            MetricSpec(name="guard", type="mean", preferred_direction="decrease"),
+        ],
+        plan=plan,
+        experiment_id=experiment_id,
+    )
+    with reader:
+        return run(experiment, reader, results_store=store).run
+
+
+def _archive_with_run(tmp_path, store, *, experiment_id="exp", backfilled=False, **run_options):
+    archive = _rule_archive(tmp_path)
+    _register(
+        archive,
+        experiment_id,
+        control="control",
+        treatment="treatment",
+        registered_at=NOW - DAY if backfilled else REGISTERED,
+        backfilled=backfilled,
+    )
+    saved_run = _planned_run(store, experiment_id, **run_options)
+    archive.add_run(store, saved_run, pinned_at=BASE + 2 * DAY)
+    return archive, saved_run
+
+
+@pytest.mark.integration
+def test_decision_roster_derives_from_the_run_on_record(tmp_path):
+    store = ParquetResultsStore(tmp_path / "runs")
+    archive, saved_run = _archive_with_run(tmp_path, store)
+
+    (entry,) = (
+        item for item in archive.decision_roster(store, "checkout") if item.experiment_id == "exp"
+    )
+    (decision,) = entry.decisions
+    assert (decision.outcome, decision.reason) == (
+        "win",
+        "The run's decision plan passed: the primary metrics improved and every guardrail was cleared.",
+    )
+    assert (decision.rule_id, decision.rule_version) == ("checkout-ship", "1")
+    assert decision.occurred_at == decision.available_at == BASE + 2 * DAY
+    assert decision.evidence[0].digest == "sha256:" + saved_run.decision_plan.registration_hash
+    assert (
+        decision.evidence[0].occurred_at
+        == decision.evidence[0].available_at
+        == saved_run.committed_at
+    )
+    assert entry.decision_derived_from == saved_run.run_id
+    rows = {row.status for row in summarize_decisions((entry,), as_of=BASE + 2 * DAY - SECOND).rows}
+    assert rows == {"missing"}
+    assert summarize_decisions((entry,), as_of=BASE + 2 * DAY).rows[0].status == "win"
+
+
+@pytest.mark.integration
+def test_recorded_decision_overrides_the_derived_one(tmp_path):
+    store = ParquetResultsStore(tmp_path / "runs")
+    archive, _ = _archive_with_run(tmp_path, store)
+    recorded = TerminalDecision(
+        outcome="loss",
+        rule_id="checkout-ship",
+        rule_version="1",
+        occurred_at=BASE + 3 * DAY,
+        available_at=BASE + 3 * DAY,
+        reason="declared loss",
+    )
+    archive.record("exp", recorded)
+    entry = next(
+        item
+        for item in archive.decision_roster(_no_reads(), "checkout")
+        if item.experiment_id == "exp"
+    )
+    assert entry.decisions == (recorded,)
+    assert entry.decision_derived_from is None
+    archive.remove_event("exp", recorded)
+    entry = next(
+        item for item in archive.decision_roster(store, "checkout") if item.experiment_id == "exp"
+    )
+    assert entry.decisions[0].outcome == "win"
+    assert entry.decision_derived_from is not None
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "run_options",
+    [{"allocation": False}, {"third_arm": True}],
+)
+def test_no_decision_is_derived_without_valid_allocated_registered_arms(tmp_path, run_options):
+    store = ParquetResultsStore(tmp_path / "runs")
+    archive, _ = _archive_with_run(tmp_path, store, **run_options)
+    entry = next(
+        item for item in archive.decision_roster(store, "checkout") if item.experiment_id == "exp"
+    )
+    assert entry.decisions == ()
+    assert summarize_decisions((entry,), as_of=NOW).rows[0].status == "missing"
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("case", ["rule", "registration", "backfilled"])
+def test_derived_decision_is_dated_when_the_ledger_admits_it(tmp_path, case):
+    store = ParquetResultsStore(tmp_path / "runs")
+    archive, _ = _archive_with_run(tmp_path, store, backfilled=case == "backfilled")
+    expected = BASE + 2 * DAY
+    if case == "rule":
+        expected = BASE + 3 * DAY
+        _add_program(archive, replace=True, **(RULE | {"rule_available_at": expected}))
+    elif case == "registration":
+        expected = BASE + 4 * DAY
+        _register(
+            archive,
+            "exp",
+            replace=True,
+            control="control",
+            treatment="treatment",
+            registration_available_at=expected,
+        )
+
+    entry = next(
+        item for item in archive.decision_roster(store, "checkout") if item.experiment_id == "exp"
+    )
+    assert entry.decisions[0].occurred_at == entry.decisions[0].available_at == expected
+    assert summarize_decisions((entry,), as_of=NOW).rows[0].status == "win"
+
+
+@pytest.mark.integration
+def test_recorded_stop_and_integrity_finding_suppress_derivation(tmp_path):
+    for subdir, event, expected in (
+        (
+            "stop",
+            ExperimentStop(
+                reason="cancelled", occurred_at=BASE + 3 * DAY, available_at=BASE + 3 * DAY
+            ),
+            "stopped",
+        ),
+        (
+            "finding",
+            IntegrityFinding(
+                reason="invalid assignment", occurred_at=BASE + 3 * DAY, available_at=BASE + 3 * DAY
+            ),
+            "missing",
+        ),
+    ):
+        case_path = tmp_path / subdir
+        case_path.mkdir()
+        archive, _ = _archive_with_run(case_path, ParquetResultsStore(case_path / "runs"))
+        archive.record("exp", event)
+        entry = next(
+            item
+            for item in archive.decision_roster(_no_reads(), "checkout")
+            if item.experiment_id == "exp"
+        )
+        assert entry.decisions == ()
+        assert summarize_decisions((entry,), as_of=NOW).rows[0].status == expected
+
+
+@pytest.mark.integration
+def test_damaged_run_refuses_derivation_until_a_decision_is_recorded(tmp_path):
+    store = ParquetResultsStore(tmp_path / "runs")
+    archive, _ = _archive_with_run(tmp_path, store)
+
+    class _DamagedHandle:
+        def __init__(self, handle):
+            self.run = handle.run
+            self.handle = handle
+
+        def envelope(self):
+            envelope = self.handle.envelope()
+            return replace(envelope, cells=envelope.cells[:-1])
+
+    class _DamagedStore:
+        def open_run(self, *args):
+            return _DamagedHandle(store.open_run(*args))
+
+    with pytest.raises(InvalidRequestError) as excinfo:
+        archive.decision_roster(_DamagedStore(), "checkout")
+    assert _code(excinfo) == "store.run.roster_mismatch"
+
+    archive.record(
+        "exp",
+        TerminalDecision(
+            outcome="win",
+            rule_id="checkout-ship",
+            rule_version="1",
+            occurred_at=BASE + 3 * DAY,
+            available_at=BASE + 3 * DAY,
+        ),
+    )
+    entry = next(
+        item
+        for item in archive.decision_roster(_no_reads(), "checkout")
+        if item.experiment_id == "exp"
+    )
+    assert entry.decisions[0].reason is None
+
+
+@pytest.mark.integration
+def test_switchback_run_without_a_decision_plan_stays_missing(tmp_path):
+    from tests.test_readouts_switchback import _assignment, _frame
+
+    frame = _frame().replace({"group": {"control": "off", "treatment": "on"}})
+    store = ParquetResultsStore(tmp_path / "runs")
+    experiment, reader = from_switchback_frame(
+        frame,
+        unit="unit",
+        cycle="cycle",
+        period="period",
+        step="step",
+        group="group",
+        metrics={"value": "mean"},
+        identification=Randomized(control_group="off", allocation={"off": 0.5, "on": 0.5}),
+        assignment=_assignment(),
+        experiment_id="exp",
+    )
+    with reader:
+        saved_run = run(experiment, reader, results_store=store).run
+
+    archive = _rule_archive(tmp_path)
+    _register(archive, "exp", control="off", treatment="on")
+    archive.add_run(store, saved_run, pinned_at=BASE + 2 * DAY)
+    entry = next(
+        item for item in archive.decision_roster(store, "checkout") if item.experiment_id == "exp"
+    )
+    assert entry.decisions == ()
+    assert summarize_decisions((entry,), as_of=NOW).rows[0].status == "missing"

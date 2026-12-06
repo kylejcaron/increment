@@ -537,13 +537,13 @@ If the archive refuses a request:
   design.
 - `portfolio.event.invalid_chronology` from `register`, `add_run`, `remove_run` or
   `exclude`: two dates are out of order. The refusal's `event` names the date and
-  `limit` the bound it broke. From `add_run`, the pin is
-  earlier than the run's `committed_at`, the experiment's `registered_at` or its
-  latest run removal. From `remove_run`, `at` is earlier than when the run was
-  pinned. From `exclude`, `at` is earlier than the experiment's `registered_at` or
-  its latest run removal. From `register` with `replace=True`, `registered_at` is
-  later than a removed run's pin or the exclusion. Pass the date the event
-  actually happened.
+  `limit` the bound it broke. From `add_run`, the pin is earlier than the run's
+  `committed_at`, the experiment's `registered_at` unless its registration is
+  backfilled, or its latest run removal. From `remove_run`, `at` is earlier than
+  when the run was pinned. From `exclude`, `at` is earlier than the experiment's
+  `registered_at` unless its registration is backfilled, or its latest run removal.
+  From `register` with `replace=True`, `registered_at` is later than a removed run's
+  pin or the exclusion. Pass the date the event actually happened.
 - `model.field.range` from `add_run`, `remove_run` or `exclude`: `pinned_at` or
   `at` is in the future. Date it now or earlier.
 - `model.field.type` or `model.field.length` from `exclude`: pass `at` as a

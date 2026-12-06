@@ -281,14 +281,16 @@ and the archive in it with `ExperimentArchive.create("history/archive.json")`,
 declare the program with `add_program` as in the first example, and save it; the
 code below opens that file.
 
-Register every experiment at once with `register_frame`, from a table your protocol
-registry exports with one row per experiment: an `experiment_id` column and one
-column per `register` keyword, named as the keyword (`program`, `setting`,
-`independence_group`, `protocol_id`, `registered_at`, and any of
-`planned_control`, `planned_treatment`, `enrollment_start`, `control` and
-`treatment`). Each `registered_at` is the time recorded where the experiment was
-registered: your protocol registry, or `PortfolioExperiment.registered_at` if you
-follow the [decisions guide](portfolio-decisions.md). Never use the migration time.
+Register every experiment at once with `register_frame`, from a table with one row per
+experiment: an `experiment_id` column and one column per required `register` keyword
+(`program`, `setting`, `independence_group` and `registered_at`). `protocol_id` is optional;
+without it, no protocol is saved and the set's `Member.protocol_id` is `None`. The
+`backfilled`, `registration_available_at`, `rule_id`, `rule_version` and `rule_available_at`
+columns are optional keywords too. Use the registry's date as `registered_at` when your
+catalog holds it; when it does not, use the import time and set `backfilled=True` (see [Bring
+past experiments into an archive](portfolio-decisions.md#bring-past-experiments-into-an-archive)).
+Backfill accepts pins and facts dated before registration, but the experiment counts only from
+its registration.
 A CSV file holds times as text, which `register_frame` does not parse, so convert
 the column to timezone-aware times first, as the code below does with
 `pd.to_datetime(..., utc=True)`. Read the ID and label columns as text, as the
@@ -317,14 +319,14 @@ paired payload with `JointCapture.replay`, then add the run.
 
 Give each run the dates your catalog recorded. Per experiment, oldest run first,
 add each run with `pinned_at=` set to when the catalog pinned it, and remove every
-run but the last with `remove_run` at the catalog's removal date and note. A pin you
-leave undated is dated today, or at the run's save time if that is a few minutes
-later; it says the result was not known before then, so a report at any earlier
-cutoff would leave it out. A pin falls on
-or after the run's `committed_at`, the experiment's `registered_at` and the
-previous run's removal; a removal falls on or after its pin; no date you give is
-in the future. A date out of order refuses `portfolio.event.invalid_chronology`, whose
-`limit` names the bound it broke; a future date refuses `model.field.range`.
+run but the last with `remove_run` at the catalog's removal date and note. A pin you leave
+undated is dated today, or at the run's save time if that is a few minutes later; it says the
+result was not known before then, so a report at any earlier cutoff would leave it out. A pin
+falls on or after the run's `committed_at`, the experiment's `registered_at` unless its
+registration is backfilled, and the previous run's removal; a removal falls on or after its pin.
+No date you give is in the future. A date out of order refuses
+`portfolio.event.invalid_chronology`, whose `limit` names the bound it broke; a future date
+refuses `model.field.range`.
 
 `saved_runs` finds runs nobody catalogued, and new work pins runs with
 `saved_runs` and `ExperimentArchive`, choosing the run its protocol names. The
@@ -410,17 +412,18 @@ If `register_frame` refuses:
 - `model.field.missing`: when `model` is `ExperimentArchive.register_frame`, a
   required column is absent; add it. When `model` names a row, that row's cell in
   the `field` column is blank; fill it.
-- `model.field.type` naming `registered_at` or `enrollment_start`: the time has no
-  time zone. Convert the column with `pd.to_datetime(column, utc=True)` when the
-  export's times are UTC, and otherwise with
-  `pd.to_datetime(column).dt.tz_localize(zone)`, naming the export's zone. Naming a
-  column that holds several values per cell (a struct, list or array column): give
-  one value per cell. Naming any other column: the cell's value does not fit the
-  keyword, such as a fractional count; correct it.
-- `model.field.range` naming `planned_control` or `planned_treatment`: the planned
-  count is negative; correct it. Naming `registered_at` or `enrollment_start`: the
-  time has digits finer than a microsecond; round it, for example with
-  `column.dt.round("us")`.
+- `model.field.type` naming `registered_at`, `registration_available_at`, `rule_available_at` or
+  `enrollment_start`: the time has no time zone. Convert the column with
+  `pd.to_datetime(column, utc=True)` when the export's times are UTC, and otherwise with
+  `pd.to_datetime(column).dt.tz_localize(zone)`, naming the export's zone. Naming a column that
+  holds several values per cell (a struct, list or array column): give one value per cell.
+  Naming any other column: the cell's value does not fit the keyword, such as a fractional
+  count; correct it.
+- `model.field.range` naming `planned_control` or `planned_treatment`: the planned count is
+  negative; correct it. Naming `registered_at`, `registration_available_at` or
+  `rule_available_at`: the time may be in the future; date it now or earlier, or use the import
+  time when its date is unknown. Naming `enrollment_start`: the time has digits finer than a
+  microsecond; round it, for example with `column.dt.round("us")`.
 - `portfolio.archive.duplicate_entry`: the table repeats an experiment ID or the
   archive already holds it, and the import never replaces an experiment. Remove the
   repeated row, or correct the existing experiment with
