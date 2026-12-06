@@ -506,7 +506,7 @@ def decision_request_snapshot(request, configs, design):
     }
 
 
-def _project_scoped_row(row, failure, scope):
+def _project_scoped_row(row, failure, scope, *, weighted: bool | None = None):
     if failure is None and row.failure_code is not None:
         failure = DecisionFailure(
             hypothesis=CellKey.from_row(row).hypothesis(),
@@ -525,7 +525,7 @@ def _project_scoped_row(row, failure, scope):
                 row.method,
                 row=row,
                 failure=failure,
-                weighted=False if row.estimand == "itt" else None,
+                weighted=weighted,
             ),
         }
     )
@@ -749,6 +749,9 @@ def scope_design_results(  # noqa: PLR0913, PLR0915
             row,
             failure,
             {**projection, "metric_type": declared_metric_type(row, metric_types)},
+            weighted=False
+            if design.mechanism != "observational" or row.estimand == "itt"
+            else None,
         )
 
     output = [project(row, None) for row in rows]
