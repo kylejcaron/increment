@@ -24102,6 +24102,22 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Registering modules:** `increment.estimation.confounding`
 
+<span id="sensitivity.confounding.parent_identity_unavailable"></span>
+
+### `sensitivity.confounding.parent_identity_unavailable`
+
+**Cause and message:**
+
+<p>Confounding sensitivity needs the parent estimate&#x27;s cell identity for metric={metric!r}; build it with confounding_sensitivity() rather than constructing the model directly.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `metric`
+
+**Registering modules:** `increment.estimation.confounding`
+
 <span id="sensitivity.confounding.ratio_not_representable"></span>
 
 ### `sensitivity.confounding.ratio_not_representable`
