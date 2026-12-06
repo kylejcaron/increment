@@ -2936,36 +2936,51 @@ def test_uptake_session_zone_reopen_reads_same_generation():
 
 
 def test_completed_uptake_windows_match_across_dst_session_zones():
-    """A certified uptake edge is a fixed elapsed-time limit across DST."""
-    start = datetime(2025, 3, 9, 0, 30, tzinfo=UTC)
+    """Certified uptake completion follows elapsed time across the spring-forward edge."""
     evidence = SourceSnapshotEvidence(
         datetime(2025, 3, 12, tzinfo=UTC),
         {"events": datetime(2025, 3, 10, tzinfo=UTC)},
     )
     for zone in ("UTC", "America/New_York"):
-        con, (experiment, resolver), context, store, supplied = _elapsed_uptake_publication(
-            start=start,
-            treated_offsets=[timedelta(0)] * 2,
-            control_offsets=[timedelta(0)] * 2,
-            source_snapshot_evidence=evidence,
-        )
-        try:
-            con.raw_sql(f"SET TimeZone = '{zone}'")
-            ref = publish_unit_day_artifact(experiment, resolver, store)
-            native = _compliance(
-                bound_source(resolver),
-                supplied,
-                as_of=date(2025, 3, 10),
-                completed_windows_only=True,
+        for start, expected_units in (
+            (datetime(2025, 3, 9, 0, 30, tzinfo=UTC), 0),
+            (datetime(2025, 3, 9, 0, tzinfo=UTC), 2),
+        ):
+            con, (experiment, resolver), context, store, supplied = _elapsed_uptake_publication(
+                start=start,
+                treated_offsets=[timedelta(0)] * 2,
+                control_offsets=[timedelta(0)] * 2,
+                source_snapshot_evidence=evidence,
             )
-            with open_artifact(store, ref, expected_context=context) as artifact:
-                published = _compliance(
-                    artifact,
+            try:
+                con.raw_sql(f"SET TimeZone = '{zone}'")
+                ref = publish_unit_day_artifact(experiment, resolver, store)
+                native = _compliance(
+                    bound_source(resolver),
                     supplied,
                     as_of=date(2025, 3, 10),
                     completed_windows_only=True,
                 )
-            assert native.arms == published.arms
-        finally:
-            resolver.close()
-            con.disconnect()
+                with open_artifact(store, ref, expected_context=context) as artifact:
+                    published = _compliance(
+                        artifact,
+                        supplied,
+                        as_of=date(2025, 3, 10),
+                        completed_windows_only=True,
+                    )
+                expected_arms = (
+                    {}
+                    if expected_units == 0
+                    else {
+                        "control": (expected_units, float(expected_units)),
+                        "treatment": (expected_units, float(expected_units)),
+                    }
+                )
+                for summary in (native, published):
+                    assert {
+                        arm.group_id: (arm.n_units, arm.uptake_total) for arm in summary.arms
+                    } == expected_arms
+                assert native.arms == published.arms
+            finally:
+                resolver.close()
+                con.disconnect()
