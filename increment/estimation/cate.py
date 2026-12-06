@@ -568,6 +568,7 @@ class CateResult(CodedModel, BaseModel):
     interaction_spec: DesignSpec = Field(exclude=True, repr=False)
     interaction_means: tuple[float, ...] = Field(exclude=True, repr=False)
     interaction_positions: tuple[tuple[int, int], ...] = Field(exclude=True, repr=False)
+    main_positions: tuple[tuple[int, int], ...] = Field(exclude=True, repr=False)
     beta_ard: tuple[float, ...] | None = Field(default=None, exclude=True, repr=False)
     report_context: Mapping[str, JsonValue] | None = Field(default=None, exclude=True, repr=False)
 
@@ -634,6 +635,19 @@ class CateResult(CodedModel, BaseModel):
             or any(len(row) != self.dimension for row in self.vcov)
         ):
             _raise("estimation.cate.inference_metadata")
+        main_rows = tuple(row for row, _ in self.main_positions)
+        main_originals = tuple(original for _, original in self.main_positions)
+        interaction_rows = {row for row, _ in self.interaction_positions}
+        if (
+            any(row < 2 or row >= self.dimension or row in interaction_rows for row in main_rows)
+            or any(
+                original < 0 or original >= len(self.main_spec.column_names())
+                for original in main_originals
+            )
+            or len(set(main_rows)) != len(main_rows)
+            or len(set(main_originals)) != len(main_originals)
+        ):
+            _raise("estimation.cate.inference_metadata")
         if self.unsupported_directions and (
             any(len(direction) != self.dimension for direction in self.unsupported_directions)
             or not np.isfinite(self.unsupported_directions).all()
@@ -682,20 +696,22 @@ class CateResult(CodedModel, BaseModel):
         if not self.main_spec.transforms:
             return np.zeros(n, dtype=float)
 
-        basis, names = self.main_spec.transform(cols)
-        if basis.shape[0] != n:
-            _raise("estimation.cate.covariate_columns_rows", rows=basis.shape[0], n=n)
-        interaction_rows = {row for row, _ in self.interaction_positions}
-        coefficients = {
-            self.columns[j]: self.beta[j]
-            for j in range(2, len(self.columns))
-            if j not in interaction_rows
-        }
-        out = np.zeros(n, dtype=float)
-        for j, name in enumerate(names):
-            coefficient = coefficients.get(name, 0.0)
-            if coefficient != 0.0:
-                out += coefficient * basis[:, j]
+        with np.errstate(over="ignore", invalid="ignore"):
+            basis, _ = self.main_spec.transform(cols)
+            if basis.shape[0] != n:
+                _raise("estimation.cate.covariate_columns_rows", rows=basis.shape[0], n=n)
+            interaction_rows = {row for row, _ in self.interaction_positions}
+            coefficients = {
+                original: self.beta[row]
+                for row, original in self.main_positions
+                if row >= 2 and row not in interaction_rows
+            }
+            out = np.zeros(n, dtype=float)
+            for j, coefficient in coefficients.items():
+                if coefficient != 0.0:
+                    out += coefficient * basis[:, j]
+        if not np.isfinite(out).all():
+            _raise("estimation.cate.score_nonfinite")
         return out
 
     def cate(self, values: Mapping[str, float | str]) -> Estimate:
@@ -1459,6 +1475,9 @@ def fit_cate(  # noqa: PLR0915
     interaction_positions = tuple(
         (j, original - offset) for j, original in enumerate(kept) if original >= offset
     )
+    main_positions = tuple(
+        (retained, original - 2) for retained, original in enumerate(kept) if 2 <= original < offset
+    )
     cluster_wald = None
     if groups is not None and positions:
         cluster_wald = _cluster_wald(beta[positions], vcov[np.ix_(positions, positions)], dof)
@@ -1550,5 +1569,6 @@ def fit_cate(  # noqa: PLR0915
         interaction_spec=interact_spec,
         interaction_means=tuple(float(m) for m in interact_means),
         interaction_positions=interaction_positions,
+        main_positions=main_positions,
         beta_ard=beta_ard,
     )

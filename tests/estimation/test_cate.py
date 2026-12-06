@@ -214,21 +214,11 @@ def test_baseline_index_is_the_fitted_main_effect_combination():
     assert np.polyfit(index[control], y[control], 1)[0] == pytest.approx(1.0, abs=0.1)
 
 
-def test_baseline_index_ignores_pruned_columns_and_avoids_reserved_header_names():
-    """Catches positional indexing after pruning or colliding with columns[0:2]."""
+def test_baseline_index_avoids_reserved_header_names():
+    """Catches collision with the reserved intercept and treatment names."""
     y, d, cols = _linear_draw(1)
     fit = fit_cate(y, d, cols, interact=[Covariate(name="x")], adjust=[Covariate(name="z")])
-    dropped = fit.main_spec.column_names()[0]
-    j = fit.columns.index(dropped, 2)
-    pruned = fit.model_copy(
-        update={
-            "columns": fit.columns[:j] + fit.columns[j + 1 :],
-            "beta": fit.beta[:j] + fit.beta[j + 1 :],
-        }
-    )
-    full, less = fit.baseline_index(cols, y.size), pruned.baseline_index(cols, y.size)
-    basis, names = fit.main_spec.transform(cols)
-    assert less == pytest.approx(full - fit.beta[j] * basis[:, names.index(dropped)], abs=1e-10)
+    full = fit.baseline_index(cols, y.size)
 
     renamed = {"x": cols["x"], "d": cols["z"]}
     fit_d = fit_cate(y, d, renamed, interact=[Covariate(name="x")], adjust=[Covariate(name="d")])
@@ -243,6 +233,68 @@ def test_baseline_index_ignores_pruned_columns_and_avoids_reserved_header_names(
         adjust=[Covariate(name="intercept")],
     )
     assert fit_intercept.baseline_index(renamed_intercept, y.size) == pytest.approx(full, abs=1e-10)
+
+
+def test_baseline_index_uses_structural_positions_for_colliding_names():
+    """Catches duplicate display labels overwriting distinct fitted coefficients."""
+    rng = np.random.default_rng(7)
+    n = 400
+    d = np.arange(n) % 2
+    category = np.where((np.arange(n) // 2) % 2 == 0, "A", "B")
+    indicator = (category == "B").astype(float)
+    z = rng.normal(size=n)
+    y = 10 + 2 * d + 3 * indicator + 5 * z + rng.normal(0, 0.1, n)
+
+    cols = {"x": category, "x=B": z}
+    result = fit_cate(
+        y,
+        d,
+        cols,
+        interact=[],
+        adjust=[Covariate(name="x", kind="categorical"), Covariate(name="x=B")],
+    )
+    renamed = fit_cate(
+        y,
+        d,
+        {"x": category, "z": z},
+        interact=[],
+        adjust=[Covariate(name="x", kind="categorical"), Covariate(name="z")],
+    )
+    np.testing.assert_allclose(
+        result.baseline_index(cols, n), renamed.baseline_index({"x": category, "z": z}, n)
+    )
+
+    pruned = fit_cate(
+        y,
+        d,
+        {"x": category, "x=B": indicator},
+        interact=[],
+        adjust=[Covariate(name="x", kind="categorical"), Covariate(name="x=B")],
+    )
+    category_only = fit_cate(
+        y,
+        d,
+        {"x": category},
+        interact=[],
+        adjust=[Covariate(name="x", kind="categorical")],
+    )
+    np.testing.assert_allclose(
+        pruned.baseline_index({"x": category, "x=B": indicator}, n),
+        category_only.baseline_index({"x": category}, n),
+    )
+
+
+def test_baseline_index_refuses_overflow_and_row_count_mismatch():
+    """Catches invalid finite outputs and basis lengths inconsistent with n."""
+    y, d, cols = _linear_draw(3)
+    fit = fit_cate(y, d, cols, interact=[], adjust=[Covariate(name="x")])
+    with pytest.raises(InvalidRequestError) as overflow:
+        fit.baseline_index({"x": np.full(y.size, 1e308)}, y.size)
+    assert overflow.value.code == "estimation.cate.score_nonfinite"
+
+    with pytest.raises(InvalidRequestError) as rows:
+        fit.baseline_index({"x": cols["x"][:1]}, y.size)
+    assert rows.value.code == "estimation.cate.covariate_columns_rows"
 
 
 def test_baseline_index_is_zero_without_main_effects():
