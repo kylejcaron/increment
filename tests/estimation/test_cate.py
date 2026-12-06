@@ -197,6 +197,61 @@ def _sim(n=400, seed=0, tau=0.5, gamma=0.3):
     return y, d, {"spend": x, "platform": plat}
 
 
+def _linear_draw(seed, n=400):
+    rng = np.random.default_rng(seed)
+    x, z = rng.normal(size=n), rng.normal(size=n)
+    d = (rng.random(n) < 0.5).astype(float)
+    y = 3.0 * x - 2.0 * z + d * (1.0 + 0.5 * x) + rng.normal(size=n)
+    return y, d, {"x": x, "z": z}
+
+
+def test_baseline_index_is_the_fitted_main_effect_combination():
+    """Catches a baseline built from interaction or treatment coefficients."""
+    y, d, cols = _linear_draw(0)
+    fit = fit_cate(y, d, cols, interact=[Covariate(name="x")], adjust=[Covariate(name="z")])
+    index = fit.baseline_index(cols, y.size)
+    control = d == 0.0
+    assert np.polyfit(index[control], y[control], 1)[0] == pytest.approx(1.0, abs=0.1)
+
+
+def test_baseline_index_ignores_pruned_columns_and_avoids_reserved_header_names():
+    """Catches positional indexing after pruning or colliding with columns[0:2]."""
+    y, d, cols = _linear_draw(1)
+    fit = fit_cate(y, d, cols, interact=[Covariate(name="x")], adjust=[Covariate(name="z")])
+    dropped = fit.main_spec.column_names()[0]
+    j = fit.columns.index(dropped, 2)
+    pruned = fit.model_copy(
+        update={
+            "columns": fit.columns[:j] + fit.columns[j + 1 :],
+            "beta": fit.beta[:j] + fit.beta[j + 1 :],
+        }
+    )
+    full, less = fit.baseline_index(cols, y.size), pruned.baseline_index(cols, y.size)
+    basis, names = fit.main_spec.transform(cols)
+    assert less == pytest.approx(full - fit.beta[j] * basis[:, names.index(dropped)], abs=1e-10)
+
+    renamed = {"x": cols["x"], "d": cols["z"]}
+    fit_d = fit_cate(y, d, renamed, interact=[Covariate(name="x")], adjust=[Covariate(name="d")])
+    assert fit_d.baseline_index(renamed, y.size) == pytest.approx(full, abs=1e-10)
+
+    renamed_intercept = {"x": cols["x"], "intercept": cols["z"]}
+    fit_intercept = fit_cate(
+        y,
+        d,
+        renamed_intercept,
+        interact=[Covariate(name="x")],
+        adjust=[Covariate(name="intercept")],
+    )
+    assert fit_intercept.baseline_index(renamed_intercept, y.size) == pytest.approx(full, abs=1e-10)
+
+
+def test_baseline_index_is_zero_without_main_effects():
+    """Catches an empty main block producing a wrong shape or non-finite values."""
+    y, d, _ = _linear_draw(2)
+    fit = fit_cate(y, d, {}, interact=[])
+    assert np.array_equal(fit.baseline_index({}, 7), np.zeros(7))
+
+
 def _sim_partial(n=400, seed=5):
     """A categorical whose 'android' level duplicates an earlier 0/1 column.
 

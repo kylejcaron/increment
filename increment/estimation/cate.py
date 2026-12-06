@@ -677,6 +677,27 @@ class CateResult(CodedModel, BaseModel):
             _raise("estimation.cate.uncertainty_unavailable", query="standard error reduction")
         return reduction
 
+    def baseline_index(self, cols: Mapping[str, np.ndarray], n: int) -> np.ndarray:
+        """Apply fitted main-effect coefficients to the frozen covariate basis."""
+        if not self.main_spec.transforms:
+            return np.zeros(n, dtype=float)
+
+        basis, names = self.main_spec.transform(cols)
+        if basis.shape[0] != n:
+            _raise("estimation.cate.covariate_columns_rows", rows=basis.shape[0], n=n)
+        interaction_rows = {row for row, _ in self.interaction_positions}
+        coefficients = {
+            self.columns[j]: self.beta[j]
+            for j in range(2, len(self.columns))
+            if j not in interaction_rows
+        }
+        out = np.zeros(n, dtype=float)
+        for j, name in enumerate(names):
+            coefficient = coefficients.get(name, 0.0)
+            if coefficient != 0.0:
+                out += coefficient * basis[:, j]
+        return out
+
     def cate(self, values: Mapping[str, float | str]) -> Estimate:
         """The treatment effect at one point in covariate space.
 
