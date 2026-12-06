@@ -977,6 +977,26 @@ def test_aliased_outcome_column_as_covariate_refuses(monkeypatch):
 
 @pytest.mark.parametrize("direction", ["decrease", "neutral"])
 @pytest.mark.parametrize(
+    ("entry_point", "result_type"),
+    [(estimate_cate, CateResult), (validate_cate, CateValidation)],
+)
+def test_raw_cate_estimates_accept_any_metric_direction(direction, entry_point, result_type):
+    experiment, reader = from_frame(
+        _frame(),
+        shape="summary",
+        unit="user_id",
+        group="variant",
+        control="control",
+        metrics=[MetricSpec(name="revenue", preferred_direction=direction)],
+    )
+
+    result = entry_point(experiment, reader, "revenue", control="control", interact=["spend"])
+
+    assert isinstance(result, result_type)
+
+
+@pytest.mark.parametrize("direction", ["decrease", "neutral"])
+@pytest.mark.parametrize(
     "entry",
     [
         "targeting_rule",
