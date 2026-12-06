@@ -540,6 +540,8 @@ def _report_projection_to_readout(est: Any) -> dict[str, ReadoutValue]:
         "dimension": getattr(est, "dimension", None),
         "source": getattr(est, "source", None),
         "note": getattr(est, "note", None) or reason or qualification,
+        "sensitivity_target": getattr(est, "sensitivity_target", None),
+        "sensitivity_direction": getattr(est, "sensitivity_direction", None),
         "unavailable": reason,
         "relative_unavailable_reason": reason,
         "sampling_available": sampling_available,
@@ -627,6 +629,7 @@ class _TrendIdentity(NamedTuple):
     source: object
     dimension: object
     segment: object
+    sensitivity_target: object
 
 
 def _identity_keys(frame: Any, *, headline: Sequence[_TrendIdentity] = ()) -> list[_TrendIdentity]:
@@ -681,6 +684,7 @@ def _identity_keys(frame: Any, *, headline: Sequence[_TrendIdentity] = ()) -> li
             sources,
             dimensions,
             segments,
+            values("sensitivity_target"),
             strict=True,
         )
     ]
@@ -1631,6 +1635,12 @@ def _readout_labels(
             f"{label} ({day})" if not _is_missing(day) else label
             for label, day in zip(labels, dates, strict=True)
         ]
+    if "sensitivity_target" in frame.columns:
+        targets = frame["sensitivity_target"].to_list()
+        labels = [
+            f"{label} (risk-ratio target {target!r})" if not _is_missing(target) else label
+            for label, target in zip(labels, targets, strict=True)
+        ]
     nests = frame[nest_column].to_list()
     splits = frame[split_column].to_list() if split_columns else [None] * len(labels)
     keys = list(zip(labels, nests, splits, strict=True))
@@ -2224,7 +2234,7 @@ def readout_table[V](
     estimate sequence, converted via ``to_frame`` and renamed to the
     main table's ``segment`` column. A headline row draws only trend rows
     whose metric, arm, method, estimand, value scale, analysis population,
-    source, dimension and segment all match it; a row without such rows
+    source, dimension, segment and sensitivity target all match it; a row without such rows
     renders a blank cell, and trend rows matching no headline row are not
     drawn. A trend without a ``group_id`` or ``method`` column takes the headline's
     single value for it. A trend without a ``source`` or ``dimension`` column takes

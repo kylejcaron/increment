@@ -4678,3 +4678,69 @@ def test_genuine_zero_contrast_keeps_its_lift_and_decision():
     assert row["lift"] == 0.0
     assert row["decision_available"] is True
     assert row["decision_scale"] == "relative"
+
+
+def test_sensitivity_targets_stay_separate_in_combined_readout():
+    pytest.importorskip("coeftable")
+    from increment import Method
+    from increment.estimators import confounding_sensitivity
+    from increment.result_envelope import result_rows
+    from tests.analysis_factory import view_readout
+    from tests.test_confounding_sensitivity_public import _analysis, _witness_frame
+
+    experiment, resolver = _analysis(_witness_frame())
+    try:
+        (lift,) = view_readout(experiment, resolver, decision_method=Method(name="iptw"))
+        cells = [
+            confounding_sensitivity(lift, threshold_risk_ratio=t).as_cell() for t in (1.0, 3.0)
+        ]
+    finally:
+        resolver.close()
+
+    rows = estimates_to_readout(result_rows(cells))
+    html = readout_table(rows).gt().as_raw_html()
+
+    assert len(rows) == 2
+    assert "(risk-ratio target 1.0)" in html
+    assert "(risk-ratio target 3.0)" in html
+
+
+def test_readout_table_trend_matches_parent_not_sensitivity_targets():
+    pytest.importorskip("coeftable")
+    from increment import Method
+    from increment.estimators import confounding_sensitivity
+    from increment.result_envelope import result_rows
+    from tests.analysis_factory import view_readout
+    from tests.test_confounding_sensitivity_public import _analysis, _witness_frame
+
+    experiment, resolver = _analysis(_witness_frame())
+    try:
+        (lift,) = view_readout(experiment, resolver, decision_method=Method(name="iptw"))
+        sensitivities = [
+            confounding_sensitivity(lift, threshold_risk_ratio=t).as_cell() for t in (1.0, 3.0)
+        ]
+    finally:
+        resolver.close()
+
+    rows = estimates_to_readout([lift, *result_rows(sensitivities)])
+    trend = [
+        _daily_estimate(
+            lift.metric,
+            lift.group_id,
+            lift.method,
+            date(2024, 1, day),
+            value,
+            estimand=lift.estimand,
+        )
+        for day, value in ((1, 0.1), (2, 0.2))
+    ]
+    table = readout_table(rows, trend=trend)
+    html = table.gt().as_raw_html()
+    trend_rows = [
+        row
+        for row in re.findall(r"<tr.*?</tr>", html, flags=re.S)
+        if re.search(r'<polyline points="', row)
+    ]
+    assert len(trend_rows) == 1
+    assert "risk-ratio target" not in _Dom(trend_rows[0]).text
+    assert len(_sparkline_points(html)) == 1

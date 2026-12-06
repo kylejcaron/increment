@@ -159,6 +159,13 @@ def _report_summary(row: BaseModel, identity: CellIdentity) -> EffectEstimate:
             qualification = f"selected population: fraction={fraction:g}"
             if achieved is not None:
                 qualification += f", achieved_fraction={achieved:g}"
+    if hasattr(row, "observed_risk_ratio"):
+        sensitivity_row = cast(Any, row)
+        qualification = (
+            f"target risk ratio {sensitivity_row.threshold_risk_ratio!r}: "
+            f"observed {sensitivity_row.direction} target; "
+            f"smallest bias factor {sensitivity_row.bias_factor_point:.4g} to reach target"
+        )
     geometry = "interval" if lower is not None or upper is not None else None
     intervals = ((lower, upper),) if geometry is not None else ()
     return EffectEstimate(
@@ -214,6 +221,8 @@ class _ReportProjection:
     unavailable: str | None
     relative_unavailable_reason: str | None
     note: str | None
+    sensitivity_target: float | None = None
+    sensitivity_direction: Literal["above", "below", "at"] | None = None
 
 
 def _json(value: object) -> str:
@@ -890,6 +899,11 @@ class ResultCell:
                 else _ProjectionEstimate(summary.point, summary.lower, summary.upper, summary.alpha)
             )
             unavailable = None if summary is None else summary.reason
+            sensitivity_data: Mapping[str, Any] = (
+                cast(Mapping[str, Any], self.row_payload["data"])
+                if self.row_kind == "sensitivity"
+                else {}
+            )
             return _ReportProjection(
                 metric=key.metric,
                 method=key.method,
@@ -908,6 +922,8 @@ class ResultCell:
                 unavailable=unavailable if report_estimate is None else None,
                 relative_unavailable_reason=unavailable,
                 note=None if summary is None else summary.qualification,
+                sensitivity_target=sensitivity_data.get("threshold_risk_ratio"),
+                sensitivity_direction=sensitivity_data.get("direction"),
             )
         status = self.components["sampling"][0]
         key = self.identity.key
