@@ -2234,7 +2234,7 @@ def readout_table[V](
     estimate sequence, converted via ``to_frame`` and renamed to the
     main table's ``segment`` column. A headline row draws only trend rows
     whose metric, arm, method, estimand, value scale, analysis population,
-    source, dimension and segment all match it; a row without such rows
+    source, dimension, segment and sensitivity target all match it; a row without such rows
     renders a blank cell, and trend rows matching no headline row are not
     drawn. A trend without a ``group_id`` or ``method`` column takes the headline's
     single value for it. A trend without a ``source`` or ``dimension`` column takes

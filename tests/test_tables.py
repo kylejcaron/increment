@@ -4736,4 +4736,11 @@ def test_readout_table_trend_matches_parent_not_sensitivity_targets():
     ]
     table = readout_table(rows, trend=trend)
     html = table.gt().as_raw_html()
+    trend_rows = [
+        row
+        for row in re.findall(r"<tr.*?</tr>", html, flags=re.S)
+        if re.search(r'<polyline points="', row)
+    ]
+    assert len(trend_rows) == 1
+    assert "risk-ratio target" not in _Dom(trend_rows[0]).text
     assert len(_sparkline_points(html)) == 1
