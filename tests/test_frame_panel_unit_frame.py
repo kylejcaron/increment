@@ -483,3 +483,43 @@ def test_unit_panel_unit_frame_refuses_a_multi_day_conversion_total():
     assert raised.value.code == "frame.moments.metric_type_conversion"
     assert raised.value.context["metric"] == "converted"
     assert raised.value.context["value"] == pytest.approx(3.0)
+
+
+def test_unit_panel_covariate_ignores_writable_numpy_mutation_of_arrow_input():
+    """An Arrow panel covariate keeps the values the panel was built from."""
+    import pyarrow as pa
+
+    n = 120
+    tenure = np.array([100.0 + i % 13 for i in range(n)], dtype=np.float64)
+    units = [f"u{i}" for i in range(n) for _ in range(2)]
+    variant = ["control" if i % 2 == 0 else "treatment" for i in range(n) for _ in range(2)]
+    dates = ["2025-01-01", "2025-01-02"] * n
+    revenue = np.array([5.0 + 0.1 * i + day for i in range(n) for day in range(2)])
+    tenure_rows = np.repeat(tenure, 2)
+    table = pa.table(
+        {
+            "user_id": units,
+            "variant": variant,
+            "date": dates,
+            "revenue": revenue,
+            "tenure": tenure_rows,
+        }
+    )
+    assert table.column("tenure").chunk(0).buffers()[1].address == tenure_rows.ctypes.data
+    _experiment, resolver = from_frame(
+        table,
+        shape="panel",
+        unit="user_id",
+        group="variant",
+        date="date",
+        metrics={"revenue": "mean"},
+        design=Observational(
+            control_group="control", adjustment=AdjustmentSet(covariates=("tenure",))
+        ),
+    )
+    tenure_rows += 50.0
+    bound = bound_source(resolver)
+    rows = _frame_records(_unit_rows(bound, bound.context.metrics[0], covariates=["tenure"]))
+    assert {r["unit_id"]: r["tenure"] for r in rows} == pytest.approx(
+        {f"u{i}": tenure[i] for i in range(n)}
+    )

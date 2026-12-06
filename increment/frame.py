@@ -18,6 +18,7 @@ censoring.
 from __future__ import annotations
 
 import datetime as dt
+import weakref
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager, nullcontext
 from copy import copy
@@ -27,6 +28,7 @@ from types import MappingProxyType
 from typing import Any, Literal, cast
 
 import narwhals as nw
+import pyarrow as pa
 from narwhals.typing import IntoDataFrame
 
 from increment._evidence_types import (
@@ -1463,13 +1465,13 @@ def _owned_frame(frame: nw.DataFrame[Any]) -> nw.DataFrame[Any]:
     """Return ``frame`` detached from later in-place changes to the caller's dataframe.
 
     Narwhals wraps the native frame without copying it. A Polars clone shares
-    the immutable column buffers, an Arrow table cannot change in place, and
-    under pandas 3 copy-on-write a shallow copy is independent; other
-    pandas-like frames are copied deeply.
+    the immutable column buffers, Arrow columns are captured into immutable
+    bytes unless they already are, and under pandas 3 copy-on-write a shallow
+    copy is independent; other pandas-like frames are copied deeply.
     """
     implementation = frame.implementation
     if implementation.is_pyarrow():
-        return frame
+        return _owned_arrow(frame)
     native = frame.to_native()
     if implementation.is_polars():
         return nw.from_native(native.clone(), eager_only=True)
@@ -1477,6 +1479,61 @@ def _owned_frame(frame: nw.DataFrame[Any]) -> nw.DataFrame[Any]:
         int(implementation.to_native_namespace().__version__.split(".", 1)[0]) >= 3
     )
     return nw.from_native(native.copy(deep=not copy_on_write), eager_only=True)
+
+
+# Address ranges of Arrow captures this module made from immutable bytes. An
+# entry is removed when its bytes are collected, so it is live exactly while
+# the memory it describes is.
+_LIVE_ARROW_CAPTURES: dict[int, int] = {}
+
+
+def _arrow_buffer_is_owned(buffer: pa.Buffer) -> bool:
+    """Whether ``buffer`` lies inside memory this module captured itself."""
+    if buffer.size == 0:
+        return True
+    start = buffer.address
+    end = start + buffer.size
+    captures = _LIVE_ARROW_CAPTURES.copy()
+    return any(low <= start and end <= high for low, high in captures.items())
+
+
+def _arrow_array_is_owned(array: pa.Array) -> bool:
+    """Whether every buffer backing ``array`` is memory this module captured."""
+    if any(buffer is not None and not _arrow_buffer_is_owned(buffer) for buffer in array.buffers()):
+        return False
+    if pa.types.is_dictionary(array.type):
+        return _arrow_array_is_owned(array.dictionary)
+    # Dictionaries nested under another type are not walked, so they are copied.
+    return "dictionary<" not in str(array.type)
+
+
+def _capture_arrow(table: pa.Table) -> pa.Table:
+    """Copy ``table`` into immutable bytes whose lifetime this module tracks."""
+    sink = pa.BufferOutputStream()
+    options = pa.ipc.IpcWriteOptions(compression=None)
+    with pa.ipc.new_stream(sink, table.schema, options=options) as writer:
+        writer.write_table(table)
+    raw = memoryview(sink.getvalue().to_pybytes())
+    buffer = pa.py_buffer(raw)
+    start = buffer.address
+    _LIVE_ARROW_CAPTURES[start] = start + buffer.size
+    weakref.finalize(raw, _LIVE_ARROW_CAPTURES.pop, start, None)
+    return pa.ipc.open_stream(buffer).read_all()
+
+
+def _owned_arrow(frame: nw.DataFrame[Any]) -> nw.DataFrame[Any]:
+    """Return an Arrow ``frame`` whose columns are memory this module captured.
+
+    Arrow buffers can alias writable NumPy memory the caller keeps mutating, so
+    the whole table is copied into immutable bytes unless every column is already
+    proven captured. A frame that is already captured is returned unchanged.
+    """
+    if not frame.implementation.is_pyarrow():
+        return frame
+    native = frame.to_native()
+    if all(_arrow_array_is_owned(chunk) for column in native.columns for chunk in column.chunks):
+        return frame
+    return nw.from_native(_capture_arrow(native), eager_only=True)
 
 
 @dataclass(frozen=True, slots=True, eq=False)
