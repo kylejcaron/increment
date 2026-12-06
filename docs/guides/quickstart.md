@@ -64,6 +64,8 @@ the API, not a real launch decision.
 
 Keep `experiment` with the `reader` returned alongside it. The dataframe
 reader captures the frame at construction; rebuild after correcting data.
+An Arrow table is copied into immutable memory at that point, so later changes to NumPy
+arrays that back the table do not change results.
 See [experiment specifications](experiment-specifications.md) for saving
 declarations, reader identity, offline checks and multiple views.
 
