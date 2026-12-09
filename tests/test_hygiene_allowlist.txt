@@ -182,6 +182,8 @@ tests/oracles/test_winsor_positive_roots_oracle.py 1
 tests/parity_harness/cases.py 2
 # A moments replay's skip population is checked against the one private label formatter.
 tests/parity_harness/runner.py 1
+# Derived decisions for verdict codes no saved run gives today, including unknown future codes.
+tests/portfolio/test_archive.py 1
 tests/power/_sequential.py 11
 tests/power/test_binomial_planning.py 27
 tests/power/test_calibration.py 1
@@ -281,6 +283,8 @@ tests/test_readouts_plan.py 2
 tests/test_readouts_switchback.py 2
 tests/test_refusal_uniqueness.py 5
 tests/test_render_compatibility.py 7
+# The declared-field rule register applies has no public result for an unadjusted decision.
+tests/test_replication_evidence.py 1
 tests/test_sequential_public_sources.py 3
 tests/test_source_capabilities.py 10
 tests/test_sources.py 3

@@ -25,7 +25,7 @@ from increment import (
     from_frame,
     run,
 )
-from increment._replication_evidence import _ordinary_mean, admit_roster, declared_ordinary_mean
+from increment._replication_evidence import declared_ordinary_mean
 from increment.decision import CompiledDecisionPlan, FixedInference
 from increment.errors import CapabilityError, IncrementWarning, InvalidRequestError, WireFormatError
 from increment.estimation.priors import Normal
@@ -245,7 +245,9 @@ def test_set_not_declared_independent_refuses_synthesis(dependence):
     ],
     ids=["selected", "dependent", "shared-group", "repeated-looks", "mixed-units"],
 )
-def test_admit_roster_refuses_each_set_hazard_without_records(roster_update, member_update, code):
+def test_synthesize_refuses_each_set_hazard_before_reading_records(
+    roster_update, member_update, code
+):
     a = _member("checkout-a")
     b = _member("checkout-b")
     if member_update == "shared_group":
@@ -256,7 +258,7 @@ def test_admit_roster_refuses_each_set_hazard_without_records(roster_update, mem
     if roster_update is not None:
         roster = roster.model_copy(update=roster_update)
     with pytest.raises((CapabilityError, InvalidRequestError)) as exc:
-        admit_roster(roster)
+        synthesize(roster, ())
     assert exc.value.code == code
 
 
@@ -638,7 +640,7 @@ def test_ratio_metric_cuped_row_is_unsupported_under_either_declaration():
 
 
 def _declared_and_run_ordinary(spec: MetricSpec, *, cluster: bool, sequential: bool):
-    """Judge one revenue analysis by its declaration, as register does, and by its decision row."""
+    """Judge one revenue analysis by its declaration, as register does, and by capturing its run."""
     n = 48
     frame = pl.DataFrame(
         {
@@ -674,7 +676,14 @@ def _declared_and_run_ordinary(spec: MetricSpec, *, cluster: bool, sequential: b
         clustered=context.get("cluster") is not None,
         fixed=isinstance(plan.procedures["revenue"].inference, FixedInference),
     )
-    return declared, _ordinary_mean(_role_cell(run(experiment, reader).envelope, "decision"))
+    envelope = run(experiment, reader).envelope
+    try:
+        capture(_revenue_member(experiment.experiment_id), envelope, scale="difference")
+    except CapabilityError as exc:
+        assert exc.code == "synthesis.unsupported_evidence"
+        assert exc.context["reason"] == "no_supported_comparison"
+        return declared, False
+    return declared, True
 
 
 @pytest.mark.parametrize(
