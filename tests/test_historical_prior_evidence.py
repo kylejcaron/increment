@@ -11,7 +11,6 @@ from increment import CupedCovariate, Method, from_frame, run
 from increment.errors import CapabilityError, InvalidRequestError
 from increment.frame import MetricSpec
 from increment.historical_prior_evidence import (
-    _WORKING_LIKELIHOOD,
     Cohort,
     History,
     PinnedRun,
@@ -21,7 +20,10 @@ from increment.historical_prior_evidence import (
 from increment.semantics.design import Randomized
 from increment.store import ParquetResultsStore
 from increment.synthesis import Replication, ReplicationSet, capture
+from tests.refusal_registry import walk_refusal_registries
 from tests.test_replication_evidence import _member, _roster
+
+_WORKING_LIKELIHOOD = "portfolio.historical_prior.sampling_profile_unsupported"
 
 
 @pytest.fixture
@@ -337,7 +339,7 @@ def test_prior_returns_a_captured_sensitivity_estimate_as_working_likelihood():
     assert record.binding.identity.key.method_role == "sensitivity"
     (row,) = capture_phase(history, "training", {member.experiment_id: _pin(terminal)})
     assert row.record is None and row.reason is not None
-    assert row.reason.code == _WORKING_LIKELIHOOD.code
+    assert row.reason.code == _WORKING_LIKELIHOOD
     assert row.reason.context["run_method"] == "randomized.unadjusted"
     assert row.reason.context["method_role"] == "sensitivity"
 
@@ -382,7 +384,7 @@ def test_prior_does_not_admit_a_captured_cuped_record():
     assert record.binding.identity.estimator_id == "randomized.cuped"
     (row,) = capture_phase(history, "training", {member.experiment_id: _pin(terminal)})
     assert row.record is None and row.reason is not None
-    assert row.reason.code == _WORKING_LIKELIHOOD.code
+    assert row.reason.code == _WORKING_LIKELIHOOD
     assert row.reason.context["run_method"] == "randomized.cuped"
     assert row.reason.context["method_role"] == "decision"
 
@@ -392,4 +394,5 @@ def test_non_admission_reason_context_renders_through_its_own_spec():
     history, member = _history(terminal, method=_CUPED)
     (row,) = capture_phase(history, "training", {member.experiment_id: _pin(terminal)})
     assert row.reason is not None
-    assert isinstance(_WORKING_LIKELIHOOD.render(**row.reason.context), str)
+    ((_owner, spec),) = walk_refusal_registries()[row.reason.code]
+    assert isinstance(spec.render(**row.reason.context), str)
