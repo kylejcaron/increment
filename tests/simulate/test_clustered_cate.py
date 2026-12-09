@@ -2403,8 +2403,11 @@ def test_affine_rank_predicate_studentizes_roots_and_hulls_delete_one_t():
     [(0.1, 1, 0.015), (0.0, 0, 0.47), (0.1, 0, 0.05), (0.0, 5, 0.2), (0.3, 0, 0.015)],
 )
 def test_affine_reporting_gate_matches_public_bootstrap_t_and_jackknife(heterogeneity, seed, alpha):
-    from increment.simulate._cluster_reconstruction import reconstruct_reporting
-    from increment.simulate.cluster_dgp import _evaluation_roster, check_policy_reconstruction
+    from increment.simulate.cluster_dgp import (
+        _evaluation_roster,
+        check_policy_reconstruction,
+        reconstruct_reporting,
+    )
 
     data = _affine_witness(heterogeneity=heterogeneity)
     rule = targeting_rule(
@@ -2453,8 +2456,7 @@ def test_affine_unclustered_gate_uses_discrete_tied_rank_influence():
 def test_affine_bootstrap_occurrences_recenter_ipw_with_each_draw():
     from types import SimpleNamespace
 
-    from increment.simulate._cluster_reconstruction import reconstruct_reporting
-    from increment.simulate.cluster_dgp import _EvaluationRoster
+    from increment.simulate.cluster_dgp import _EvaluationRoster, reconstruct_reporting
 
     data = _affine_witness()
     y0 = (0.0,) * len(data.rows)
@@ -2539,8 +2541,11 @@ def test_randomized_roster_without_baseline_index_is_refused_by_both_reconstruct
     """Catches randomized rosters reconstructed on raw outcomes when the baseline index is missing."""
     from types import SimpleNamespace
 
-    from increment.simulate._cluster_reconstruction import reconstruct_reporting
-    from increment.simulate.cluster_dgp import _EvaluationRoster, reconstruct_affine_point
+    from increment.simulate.cluster_dgp import (
+        _EvaluationRoster,
+        reconstruct_affine_point,
+        reconstruct_reporting,
+    )
 
     data = _affine_witness()
     roster = _EvaluationRoster(

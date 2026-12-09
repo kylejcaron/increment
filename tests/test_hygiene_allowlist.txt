@@ -168,7 +168,7 @@ tests/estimation/test_sequential_validity.py 7
 tests/estimation/test_sitewide.py 2
 tests/estimation/test_sitewide_cluster_coverage.py 1
 tests/estimation/test_tails.py 7
-tests/estimation/test_targeting.py 109
+tests/estimation/test_targeting.py 119
 tests/estimation/test_triggered_sequential_validity.py 4
 tests/estimation/test_variance.py 1
 tests/estimation/test_weight_diagnostics.py 1
@@ -207,7 +207,7 @@ tests/query/test_report_builders.py 1
 tests/semantics/test_models.py 1
 tests/semantics/test_unit_day_artifact.py 4
 tests/sequential_cases.py 2
-tests/simulate/test_clustered_cate.py 26
+tests/simulate/test_clustered_cate.py 30
 tests/simulate/test_dgp.py 4
 tests/simulate/test_end_to_end.py 5
 tests/simulate/test_unit_cycle_calibration.py 4
@@ -221,7 +221,7 @@ tests/test_analysis_frame_sources.py 1
 tests/test_analysis_moments.py 2
 tests/test_analysis_trigger.py 5
 tests/test_asymptotic_public_sources.py 1
-tests/test_cate_calibration.py 7
+tests/test_cate_calibration.py 11
 tests/test_compatibility_contract.py 1
 tests/test_compatibility_inspector.py 8
 # The translation-failure classifier is checked on raised compiler errors, without a warehouse.
