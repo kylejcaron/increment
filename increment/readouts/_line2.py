@@ -175,7 +175,7 @@ def operation_scope(
 ) -> EvidenceScope:
     """Validate a selected operation and declare only the evidence it may read."""
     from increment._analysis_config import overlay_configs, select_metrics
-    from increment._evidence_scopes import capture_requirements
+    from increment._evidence_scopes import capture_requirements, trigger_scope_populations
     from increment._evidence_types import DayAxisRequest
     from increment._exploratory import select_day_axis_metrics
     from increment.readouts._design_scope import _config_snapshot
@@ -209,7 +209,7 @@ def operation_scope(
     population = options.get("population") or "assigned"
     experiment = _arm_experiment(binding)
     populations = (
-        ("assigned", "triggered")
+        trigger_scope_populations(source)
         if options.get("population") is None and getattr(experiment, "trigger", None) is not None
         else (population,)
     )

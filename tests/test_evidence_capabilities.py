@@ -2278,3 +2278,107 @@ def test_windowed_unit_rows_true_for_artifact(tmp_path) -> None:
 
     assert unit_day_grains(source) == frozenset()
     analysis[1].close()
+
+
+@pytest.mark.integration
+def test_explicit_temporal_cluster_capability_admits_clustered_daily_moments(tmp_path):
+    from dataclasses import replace
+
+    from increment._evidence_refusals import require_evidence
+    from increment.evidence import MomentsRequest
+    from tests.source_conformance import definitions_source
+
+    (experiment, resolver), _ = definitions_source(tmp_path, return_binding=True)
+    source = cast(Any, held_source(resolver))
+    metric = source.context.metrics[0]
+
+    class ClusteredProvider(_ForwardingProvider):
+        @property
+        def evidence(self):
+            return replace(
+                self.source.evidence,
+                kind="artifact",
+                temporal_clusters=True,
+                count_grains=self.source.evidence.count_grains | frozenset({"cluster"}),
+            )
+
+    try:
+        require_evidence(ClusteredProvider(source), request=MomentsRequest(metric, grain="daily"))
+    finally:
+        resolver.close()
+
+
+@pytest.mark.integration
+def test_artifact_cluster_grain_refuses_without_explicit_temporal_capability(tmp_path):
+    from dataclasses import replace
+
+    from increment._evidence_refusals import require_evidence
+    from increment.errors import CodedError
+    from increment.evidence import MomentsRequest
+    from tests.source_conformance import definitions_source
+
+    (_, resolver), _ = definitions_source(tmp_path, return_binding=True)
+    source = cast(Any, held_source(resolver))
+    metric = source.context.metrics[0]
+
+    class UnclaimedClusterProvider(_ForwardingProvider):
+        @property
+        def evidence(self):
+            return replace(
+                self.source.evidence,
+                kind="artifact",
+                temporal_clusters=False,
+                count_grains=self.source.evidence.count_grains | frozenset({"cluster"}),
+            )
+
+    try:
+        with pytest.raises(CodedError) as refusal:
+            require_evidence(
+                UnclaimedClusterProvider(source),
+                request=MomentsRequest(metric, grain="daily"),
+            )
+        assert refusal.value.code == "evidence.grain_unavailable"
+    finally:
+        resolver.close()
+
+
+@pytest.mark.integration
+def test_capture_requirements_merges_singular_populations(tmp_path):
+    from increment._evidence_scopes import capture_requirements
+    from increment._evidence_types import EvidenceScope
+    from tests.source_conformance import definitions_source
+
+    (_, resolver), _ = definitions_source(tmp_path, return_binding=True)
+    source = cast(Any, held_source(resolver))
+
+    try:
+        merged = capture_requirements(
+            source,
+            (EvidenceScope(population="assigned"), EvidenceScope(population="triggered")),
+        )
+        assert merged.populations == ("assigned", "triggered")
+    finally:
+        resolver.close()
+
+
+@pytest.mark.integration
+def test_sequential_populations_follow_declared_populations_on_triggered_experiment(tmp_path):
+    from dataclasses import replace
+
+    from increment._evidence_scopes import sequential_populations
+    from tests.source_conformance import definitions_source
+
+    (_, resolver), _ = definitions_source(tmp_path, trigger=True, return_binding=True)
+    source = cast(Any, held_source(resolver))
+    assigned_only = cast(
+        Any,
+        _ForwardingProvider(
+            source,
+            evidence=replace(source.evidence, populations=frozenset({"assigned"})),
+        ),
+    )
+    try:
+        assert sequential_populations(assigned_only, has_trigger=True) == ("assigned",)
+        assert sequential_populations(source, has_trigger=True) == ("assigned", "triggered")
+    finally:
+        resolver.close()

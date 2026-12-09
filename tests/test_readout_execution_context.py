@@ -2871,3 +2871,200 @@ def test_scoped_callback_uses_its_actual_encouragement_estimands():
         assert {row.estimand for row in rows} == {"itt"}
     finally:
         resolver.close()
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("populations", "population"),
+    (
+        (("triggered",), "assigned"),
+        (("assigned", "triggered"), "assigned"),
+    ),
+)
+def test_metered_provider_refuses_undeclared_scope_population_before_scope(
+    tmp_path, populations, population
+):
+    from increment.errors import CodedError
+    from increment.evidence import EvidenceExecutionContext, EvidenceScope
+
+    (experiment, resolver), _ = definitions_source(tmp_path, trigger=True, return_binding=True)
+    source = cast(Any, held_source(resolver))
+    provider = _metered_assigned_provider(source)
+    scope = EvidenceScope(
+        metrics=tuple(source.context.metrics),
+        population=population,
+        populations=populations,
+        configs=tuple(source.context.configs),
+    )
+    try:
+        with pytest.raises(CodedError) as refused:
+            context = EvidenceExecutionContext(provider, scope, run_id="metered-population")
+            try:
+                context.open()
+            finally:
+                context.close()
+        assert refused.value.code == "evidence.operation_unavailable"
+        assert provider.scope_calls == 0
+        assert provider.reads == []
+    finally:
+        resolver.close()
+
+
+@pytest.mark.integration
+def test_metered_assigned_scope_control_enters_provider_scope(tmp_path):
+    from increment.evidence import EvidenceExecutionContext, EvidenceScope
+
+    (experiment, resolver), _ = definitions_source(tmp_path, trigger=True, return_binding=True)
+    source = cast(Any, held_source(resolver))
+    provider = _metered_assigned_provider(source)
+    scope = EvidenceScope(
+        metrics=tuple(source.context.metrics),
+        population="assigned",
+        populations=("assigned",),
+        configs=tuple(source.context.configs),
+    )
+    try:
+        context = EvidenceExecutionContext(provider, scope, run_id="metered-control")
+        try:
+            context.open()
+        finally:
+            context.close()
+        assert provider.scope_calls == 1
+    finally:
+        resolver.close()
+
+
+@pytest.mark.integration
+def test_triggered_only_provider_refuses_assigned_singular_before_scope(tmp_path):
+    from increment.errors import CodedError
+    from increment.evidence import EvidenceExecutionContext, EvidenceScope
+
+    (experiment, resolver), _ = definitions_source(tmp_path, trigger=True, return_binding=True)
+    source = cast(Any, held_source(resolver))
+    provider = _metered_assigned_provider(source, declared=("triggered",))
+    scope = EvidenceScope(
+        metrics=tuple(source.context.metrics),
+        population="assigned",
+        populations=("triggered",),
+        configs=tuple(source.context.configs),
+    )
+    try:
+        with pytest.raises(CodedError) as refused:
+            context = EvidenceExecutionContext(provider, scope, run_id="triggered-only-singular")
+            context.open()
+        assert refused.value.code == "evidence.operation_unavailable"
+        assert provider.scope_calls == 0
+        assert provider.reads == []
+    finally:
+        resolver.close()
+
+
+@pytest.mark.integration
+def test_builtin_scope_refuses_undeclared_singular_population(tmp_path):
+    from increment.errors import CodedError
+    from increment.evidence import EvidenceScope, require_evidence
+
+    (experiment, resolver), _ = definitions_source(tmp_path, trigger=False, return_binding=True)
+    source = cast(Any, held_source(resolver))
+    scope = EvidenceScope(
+        metrics=tuple(source.context.metrics),
+        population="triggered",
+        populations=("triggered",),
+        configs=tuple(source.context.configs),
+    )
+    try:
+        with pytest.raises(CodedError) as refused:
+            require_evidence(source, request=scope)
+        assert refused.value.code == "evidence.operation_unavailable"
+    finally:
+        resolver.close()
+
+
+@pytest.mark.integration
+def test_default_run_on_triggered_experiment_reads_assigned_from_assigned_only_provider(tmp_path):
+    from dataclasses import replace
+
+    from increment import ExperimentReader
+    from increment import run as run_views
+
+    (experiment, resolver), _ = definitions_source(tmp_path, trigger=True, return_binding=True)
+    provider = _metered_assigned_provider(held_source(resolver))
+    experiment = replace(
+        experiment,
+        source_refs=tuple(
+            replace(ref, expected_digest=None, capabilities=provider.evidence)
+            for ref in experiment.source_refs
+        ),
+    )
+    binding = resolver._binding
+    reader = ExperimentReader(
+        replace(binding, state=replace(binding.state, source=provider)), experiment
+    )
+    try:
+        result = run_views(experiment, reader)
+        assert provider.scope_calls == 1
+        assert [request.populations for request in provider.scope_requests] == [("assigned",)]
+        scopes = [cell.identity.scope for cell in result.cells]
+        assert len(scopes) == 1
+        assert scopes[0] is not None
+        assert scopes[0].population == "assigned"
+    finally:
+        reader.close()
+        resolver.close()
+
+
+def _metered_assigned_provider(source, declared=("assigned",)):
+    from dataclasses import replace
+
+    from increment.evidence import evidence_provider
+
+    adapter = evidence_provider(source)
+
+    class MeteredProvider:
+        context = source.context
+        evidence = replace(source.evidence, populations=frozenset(declared))
+
+        def __init__(self):
+            self.scope_calls = 0
+            self.reads = []
+            self.scope_requests = []
+
+        def declaration_identity(self):
+            # The reader's source-reference check compares the built-in declaration;
+            # only the population narrowing differs, and that is what is under test.
+            return source.declaration_identity()
+
+        def _read(self, name, request):
+            self.reads.append(name)
+            return getattr(adapter, name)(request)
+
+        def moments(self, request):
+            return self._read("moments", request)
+
+        def breakout_method_moments(self, request):
+            return self._read("breakout_method_moments", request)
+
+        def unit_rows(self, request):
+            return self._read("unit_rows", request)
+
+        def method_fit(self, request):
+            return self._read("method_fit", request)
+
+        def compliance(self, request):
+            return self._read("compliance", request)
+
+        def compliance_series(self, request):
+            return self._read("compliance_series", request)
+
+        def counts(self, request):
+            return self._read("counts", request)
+
+        def capture_sequential(self, request):
+            return self._read("capture_sequential", request)
+
+        def scope(self, request):
+            self.scope_calls += 1
+            self.scope_requests.append(request)
+            return adapter.scope(request)
+
+    return MeteredProvider()

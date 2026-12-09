@@ -2245,6 +2245,7 @@ expose = [
   "DayAxisRequest", "DayAxisRows", "ComplianceRequest", "ComplianceSeriesRequest",
   "MetricEvidence", "MetricEvidenceRequest",
   "ContrastStatsRequest",
+  "scope_populations",
   "MomentsRequest", "MomentRows", "UnitRowsRequest", "UnitRows",
   "CountsRequest", "CountEvidence", "MissingValueAccount", "SequentialCaptureRequest", "SequentialCapture",
   "SequentialSnapshotRequest",

@@ -24,7 +24,8 @@ from increment._switchback_refusals import SWITCHBACK_CONTRAST_REFERENCE
 from increment.errors import CapabilityError, CodedError, InvalidRequestError, RefusalSpec, refuse
 
 if TYPE_CHECKING:
-    from increment._source_types import Grain
+    from increment._evidence_types import EvidenceScope
+    from increment._source_types import EvidenceCapabilities, Grain
     from increment.semantics.models import Metric
 
 
@@ -350,6 +351,27 @@ def require_population(src: object, population: str) -> None:
     _require_population(src, population, declared_evidence(src).populations)
 
 
+def _scope_singular_population(
+    src: object, scope: EvidenceScope
+) -> Literal["assigned", "triggered"] | None:
+    """Built-in loaders keep the singular population check; custom owners admit every population."""
+    from increment._source_types import is_builtin_source
+
+    return scope.population if is_builtin_source(src) else None
+
+
+def require_scope_populations(src: object, scope: object) -> None:
+    """Admit the singular and every named population before any provider scope entry."""
+    from increment._evidence_types import EvidenceScope, scope_populations
+    from increment._source_types import declared_evidence
+
+    if not isinstance(scope, EvidenceScope):
+        return
+    offered = declared_evidence(src).populations
+    for population in dict.fromkeys((scope.population, *scope_populations(scope))):
+        _require_population(src, population, offered)
+
+
 def refuse_unit_rows(src: object, *, offered: object, route: str) -> NoReturn:
     refuse(
         UNIT_ROWS_UNAVAILABLE,
@@ -508,6 +530,7 @@ def _request_requirements(  # noqa: PLR0915, C901
             request.grain != "total"
             and declaration.kind == "artifact"
             and "cluster" in declaration.count_grains
+            and declaration.temporal_clusters is not True
         ):
             refuse_grain(
                 src,
@@ -646,7 +669,7 @@ def _request_requirements(  # noqa: PLR0915, C901
     elif isinstance(request, EvidenceScope):
         grain = request.grain
         by = tuple(item.property for item in request.breakouts)
-        population = request.population
+        population = _scope_singular_population(src, request)
     else:
         refuse_unsupported_request(
             src,
@@ -797,6 +820,8 @@ def _require_evidence(
             sorted(evidence.operations),
             route="use a source that supports this operation",
         )
+    if not is_builtin_source(src):
+        require_scope_populations(src, request)
     if (
         request is not None
         and population is not None

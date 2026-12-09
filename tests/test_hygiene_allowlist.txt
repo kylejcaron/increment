@@ -137,8 +137,9 @@ tests/compatibility_catalog.py 9
 # Internal unavailable-row normalization and request construction have no public
 # object to assert; these two imports stay scoped to this contract test.
 tests/test_comparisons.py 2
-# These cases pin day-grain and windowed-row declaration refusals before reads.
-tests/test_evidence_capabilities.py 10
+# These cases pin day-grain and windowed-row declaration refusals before reads, and
+# scope-ordering witnesses pin evidence-admission primitives no public route reproduces.
+tests/test_evidence_capabilities.py 15
 # The private run adapter and evidence loaders expose the comparison route needed
 # to assert unchanged built-ins, malformed slices, and pre-read refusals.
 tests/test_execute_comparisons.py 10
