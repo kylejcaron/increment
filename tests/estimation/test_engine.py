@@ -2968,12 +2968,10 @@ def test_clustered_arm_facts_use_unit_counts_and_unit_means():
 
 @allow_warning_codes("estimation.cuped.covariate_imbalance")
 def test_flagged_balance_past_the_float_range_keeps_its_advisory():
-    from increment.estimation.engine import (
-        _covariate_imbalance_advisory,
-        _cuped_covariate_balance,
-        _imbalance_advisory,
-    )
+    from increment.estimation.diagnostics import COVARIATE_IMBALANCE, null_nonfinite
 
+    # A covariate at a spread of 1e-156 whose arm means differ by 2e151 standard
+    # deviations: the balance statistic passes the float range, the estimate does not.
     def arm(group_id: str, ref_x: float) -> ArmStats:
         return ArmStats(
             study_id="e",
@@ -2985,44 +2983,47 @@ def test_flagged_balance_past_the_float_range_keeps_its_advisory():
             cy2=5000.0,
             ref_x=ref_x,
             cx1=0.0,
-            cx2=999.0,
-            cxy=2 * 999.0,
+            cx2=1e-312,
+            cxy=0.0,
             x_role="covariate",
         )
 
-    def advisory(reference: float):
-        treatment, control = arm("treatment", reference), arm("control", -reference)
-        balance = _cuped_covariate_balance(treatment, control)
-        assert balance is not None and balance.flagged and balance.statistic is None
-        return _covariate_imbalance_advisory(
-            treatment,
-            control,
-            balance,
-            covariate="pre_revenue",
-            slopes={"theta": 2.0},
-            shifts={"adjustment_shift": 2.0 * balance.difference},
-        )
+    computation = estimate_lift(
+        metrics=[_mean_metric()],
+        summary=_summary_df([arm("control", -1e151), arm("treatment", 1e151)]),
+        control_group="control",
+        methods=[Method(name="cuped", variance_reduction="cuped")],
+    )
+    assert len(computation.results) == 1
+    (advisory,) = [
+        item
+        for items in computation.advisories.values()
+        for item in items
+        if item.code == "estimation.cuped.covariate_imbalance"
+    ]
+    assert advisory.context["statistic"] is None and advisory.message
 
-    shifted = advisory(8e307)
-    assert shifted.code == "estimation.cuped.covariate_imbalance"
-    assert shifted.context["adjustment_shift"] is None and shifted.message
-    wide = advisory(1e308)
-    assert wide.context["difference"] is None and wide.message
-    infinite_mean = _imbalance_advisory(
+    # Means, shifts and the joint statistic past the float range render as nulls.
+    single = null_nonfinite(
         {
             "metric_name": "rev",
             "control_group": "control",
             "treatment_group": "treatment",
             "covariate": "pre_revenue",
-            "mean_control": 1.0,
+            "mean_control": -math.inf,
             "mean_treatment": math.inf,
-            "statistic": 40.0,
+            "statistic": None,
+            "adjustment_shift": math.inf,
             "alpha": 0.001,
         }
     )
-    assert infinite_mean.context["mean_treatment"] is None and infinite_mean.message
-
-    joint = _imbalance_advisory(
+    assert (single["mean_control"], single["mean_treatment"], single["adjustment_shift"]) == (
+        None,
+        None,
+        None,
+    )
+    assert COVARIATE_IMBALANCE.render(**single)
+    joint = null_nonfinite(
         {
             "metric_name": "rev",
             "control_group": "control",
@@ -3036,4 +3037,4 @@ def test_flagged_balance_past_the_float_range_keeps_its_advisory():
             "alpha": 0.001,
         }
     )
-    assert joint.context["statistic"] is None and joint.message
+    assert joint["statistic"] is None and COVARIATE_IMBALANCE.render(**joint)
