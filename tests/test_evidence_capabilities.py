@@ -2382,3 +2382,57 @@ def test_sequential_populations_follow_declared_populations_on_triggered_experim
         assert sequential_populations(source, has_trigger=True) == ("assigned", "triggered")
     finally:
         resolver.close()
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("case", "code"),
+    (
+        ("grain", "evidence.grain_unavailable"),
+        ("breakout", "evidence.breakout_unavailable"),
+        ("assignment", "evidence.operation_unavailable"),
+    ),
+)
+def test_metered_provider_refuses_undeclared_scope_capability_before_scope(tmp_path, case, code):
+    from dataclasses import replace
+
+    from increment.errors import CodedError
+    from increment.evidence import (
+        AssignmentRequest,
+        BreakoutIdentity,
+        EvidenceExecutionContext,
+        EvidenceScope,
+    )
+    from tests.source_conformance import definitions_source
+
+    (_, resolver), _ = definitions_source(tmp_path, trigger=True, return_binding=True)
+    source = cast(Any, held_source(resolver))
+    declared: dict[str, Any] = {
+        "grain": {"grains": frozenset({"total"}), "operations": frozenset()},
+        "breakout": {"breakouts": ()},
+        "assignment": {"populations": frozenset({"assigned"})},
+    }[case]
+    requested: dict[str, Any] = {
+        "grain": {"grain": "daily"},
+        "breakout": {"breakouts": (BreakoutIdentity(source.evidence.breakouts[0], None),)},
+        "assignment": {
+            "assignment_requests": (
+                AssignmentRequest(experiment=source.context.study_id, population="triggered"),
+            )
+        },
+    }[case]
+    provider = _ForwardingProvider(source, evidence=replace(source.evidence, **declared))
+    scope = EvidenceScope(
+        metrics=tuple(source.context.metrics),
+        configs=tuple(source.context.configs),
+        **requested,
+    )
+    context = EvidenceExecutionContext(provider, scope, run_id=f"undeclared-{case}")
+    try:
+        with pytest.raises(CodedError) as refused:
+            context.open()
+        assert refused.value.code == code
+        assert provider.scope_calls == 0
+    finally:
+        context.close()
+        resolver.close()

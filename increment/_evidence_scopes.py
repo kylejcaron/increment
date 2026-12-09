@@ -12,7 +12,7 @@ from increment._evidence_loaders import (
     day_axis_grains,
     require_request_evidence,
 )
-from increment._evidence_refusals import is_warehouse_switchback_capture, require_scope_populations
+from increment._evidence_refusals import is_warehouse_switchback_capture
 from increment._evidence_types import (
     BreakoutIdentity,
     ContrastStatsRequest,
@@ -70,7 +70,7 @@ def prepare_provider_scope(
         execution=True,
     )
     if is_custom_source(owner):
-        require_scope_populations(owner, original_scope)
+        require_request_evidence(owner, original_scope)
     result = provider.scope(request)
     return _PreparedProviderScope(request, provider_owned, result)
 
