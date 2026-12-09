@@ -1408,14 +1408,17 @@ def test_sub_double_precision_sequential_budget_labels_exactly_in_brief_and_full
     metric = MetricSpec(name="outcome", type="mean")
     cells = (SequentialCell(metric="outcome", group_id="treatment", alpha=Fraction(1, 10**400)),)
     plan = _plan([metric], cells=cells)
-    experiment, resolver = _analysis(_frame([1, 2] * 30, [8, 10] * 30), [metric], plan)
+    # Bounded set (mean^2 > k * var at this budget), so the full effect line carries a label.
+    experiment, resolver = _analysis(_frame([100, 101] * 30, [108, 110] * 30), [metric], plan)
     capture_sequential(experiment, resolver, finalized=True)
     result = run(experiment, resolver)
     brief = render(result, "brief")
     (line,) = [line for line in brief.splitlines() if line.startswith("outcome /")]
     assert "100% (α=1e-400) confidence" in line
     assert "100% confidence" not in line
-    assert "100% (α=1e-400) confidence" in render(result, "full")
+    full = render(result, "full")
+    (effect,) = [line for line in full.splitlines() if line.startswith("outcome (primary")]
+    assert effect.endswith("at 100% (α=1e-400) confidence.")
 
 
 def test_finite_scientific_relative_effect_renders_without_overflowing_to_inf():
