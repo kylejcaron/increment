@@ -44,8 +44,8 @@ are measured:
 15. Binary outcomes at skewed allocation: cells 12+14 combined - the thin
     10/90 arm's events are exactly the high-leverage rows; coverage must
     still be [92, 98]%.
-16. Doubly robust AUTOC under confounding: null rejection remains nominal
-    while the randomized-assignment IPW score over-rejects on the same draws.
+16. Doubly robust AUTOC under confounding: null rejection stays within three
+    Monte Carlo standard errors of 5% on a confounded design.
 17. Observational summaries: the score-based holdout ATE and each GATES group
     recover the constant treatment effect under confounding.
 18. Adjusted gate under a post-treatment covariate: adjusting on a covariate
@@ -55,16 +55,17 @@ are measured:
     stays at or below 5% within 3 MCSE and conditional GATES family coverage
     at or above 95% within 3 MCSE, across size mixes and cluster weights.
 20. Adjustment power: the adjusted gate is not less powerful than the
-    unadjusted score beyond 3 MCSE of the difference, at full and quarter
-    explained variance.
+    unadjusted score beyond 3 MCSE of the difference, with 74% and 15% of
+    outcome variance explained by the covariates (a = 1.0, 0.25).
 
 Cells 1-4 and 8-9 exercise ``increment.estimation.targeting`` directly,
 since the calibration is a property of the statistic, not the frame
 pass-through (covered in ``tests/test_cate.py``). Cells 5-7 and 10-15
 exercise ``fit_cate``, since the basis, sandwich and joint Wald test sit
-upstream of the split.
+upstream of the split. Cells 16-20 exercise ``validate_cate_arrays``, the
+fitted path with baseline adjustment.
 
-Cells 2-17 assert on means or rates across replications: a per-replication
+Cells 2-20 assert on means or rates across replications: a per-replication
 check is itself a ~5% event and would flake on a correct implementation -
 behind a selecting gate it is 17.6%, cell 9's whole subject.
 """
@@ -2144,7 +2145,7 @@ def _treatment_shifted_run(reps, n, seed):
     Homogeneous effect 0.5 with ``y = z0 + 0.5 d + eps`` and
     ``z = z0 + d * 0.5 * x``: the treatment moves the adjustment covariate
     along the interacted one. Returns the adjusted gate rejection rate, the
-    mean raw (unadjusted) contrast, and the mean adjusted contrast.
+    per-replication raw (unadjusted) contrasts, and the mean adjusted contrast.
     """
     rng = np.random.default_rng(seed)
     ids = np.arange(n).astype(str)
@@ -2176,7 +2177,7 @@ def _treatment_shifted_run(reps, n, seed):
         adj_top, adj_bottom = v.groups[-1].effect, v.groups[0].effect
         assert adj_top is not None and adj_bottom is not None
         adjusted_contrasts[r] = adj_top - adj_bottom
-    return rejects / reps, float(raw_contrasts.mean()), float(adjusted_contrasts.mean())
+    return rejects / reps, raw_contrasts, float(adjusted_contrasts.mean())
 
 
 @pytest.mark.slow
@@ -2193,7 +2194,7 @@ class TestTreatmentShiftedCovariateHazard:
         """
         rate, raw, _ = _treatment_shifted_run(_S3_REPS, _S3_N, seed=20261205)
         assert rate >= 0.5, rate
-        assert abs(raw) <= 0.15, raw
+        assert abs(raw.mean()) <= 0.15, raw.mean()
 
 
 def test_post_treatment_adjustment_smoke():
@@ -2201,13 +2202,14 @@ def test_post_treatment_adjustment_smoke():
 
     Derivation: the adjusted outcome carries about -0.44 d x, so the adjusted
     effect is about 0.5 - 0.44 x. The fitted score ranks low-x units highest,
-    so the top-minus-bottom quintile contrast is about +1.2 while the raw twin
-    stays flat near 0. Thresholds of 0.5 and 0.15 sit well inside both for a
-    20-rep draw.
+    so the top-minus-bottom quintile contrast is about +1.2. The raw twin's
+    mean stays within three MCSE of zero, using the per-replication standard
+    error over 20 reps; the adjusted contrast must exceed 0.5.
     """
     _, raw, adjusted = _treatment_shifted_run(20, 1000, seed=20261205)
+    mcse = raw.std(ddof=1) / math.sqrt(raw.size)
+    assert abs(raw.mean()) <= 3 * mcse, (raw.mean(), mcse)
     assert adjusted > 0.5, adjusted
-    assert abs(raw) <= 0.15, raw
 
 
 def _holdout_cluster_label(c, held):
@@ -2220,17 +2222,17 @@ def _holdout_cluster_label(c, held):
         s += 1
 
 
-def _clustered_draw(seed, k, imbalanced):
+def _clustered_draw(data_seed, split_seed, k, imbalanced):
     """Arm-stratified clusters whose outer test set is the honest holdout (S4).
 
     The outer split is drawn over whole clusters with arms balanced, then
     each cluster id is relabelled so the internal crc32 split lands on the
     same side, making the holdout exactly the outer test set.
     """
-    rng = np.random.default_rng(seed)
+    rng = np.random.default_rng(data_seed)
     sizes = np.resize([5, 20, 100], k) if imbalanced else np.full(k, 20)
     arm = rng.permutation(np.repeat([0.0, 1.0], k // 2))
-    held = outer_split(np.array([f"k{c}" for c in range(k)]), seed=seed, stratify=arm)
+    held = outer_split(np.array([f"k{c}" for c in range(k)]), seed=split_seed, stratify=arm)
     labels = np.array([_holdout_cluster_label(c, bool(h)) for c, h in enumerate(held)])
     cluster = np.repeat(labels, sizes)
     unit = np.array(
@@ -2251,8 +2253,8 @@ def _clustered_cell(cell, reps, bootstrap_repetitions):
     interact = [Covariate(name="x1"), Covariate(name="x2")]
     tested = rejects = available = covered = 0
     for r in range(reps):
-        seed = 20261205 + 500 + cell * 1000 + r
-        y, d, cols, unit, cluster = _clustered_draw(seed, k, imbalanced)
+        data_seq, boot_seq = np.random.SeedSequence([20261205, 500, cell, r]).spawn(2)
+        y, d, cols, unit, cluster = _clustered_draw(data_seq, r, k, imbalanced)
         v = validate_cate_arrays(
             y,
             d,
@@ -2260,7 +2262,7 @@ def _clustered_cell(cell, reps, bootstrap_repetitions):
             unit,
             cluster_ids=cluster,
             cluster_weight=weighting,
-            bootstrap_seed=seed,
+            bootstrap_seed=int(boot_seq.generate_state(1)[0]),
             bootstrap_repetitions=bootstrap_repetitions,
             interact=interact,
             n_groups=5,
@@ -2287,6 +2289,8 @@ class TestAdjustedClusteredNullScreen:
 
         Cells cross 40/160 clusters, 20-unit or 5/20/100 sizes, and
         member-count or equal cluster weights; the held-out effect is 0.5.
+        Unconditional coverage and availability are recorded in the evidence
+        page, not banded.
         """
         res = _clustered_cell(cell, _S4_REPS, _S4_BOOTSTRAPS)
         rate_se = math.sqrt(_ALPHA * (1 - _ALPHA) / res["tested"])
@@ -2346,8 +2350,8 @@ class TestAdjustmentPower:
     def test_adjusted_gate_power_not_below_unadjusted_score(self, cell, a):
         """Baseline adjustment that cancels the treatment signal loses gate power.
 
-        Power at full (a=1.0) and quarter (a=0.25) explained variance; the
-        difference is judged against the two-proportion MCSE.
+        Power with 74% (a=1.0) and 15% (a=0.25) of outcome variance explained by
+        the covariates; the difference is judged against the two-proportion MCSE.
         """
         adjusted, raw = _p1_rates(a, _P1_REPS, _P1_N, seed=20261205 + 100 + cell)
         se = math.sqrt(adjusted * (1 - adjusted) / _P1_REPS + raw * (1 - raw) / _P1_REPS)
