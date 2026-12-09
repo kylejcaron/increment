@@ -113,9 +113,10 @@ def stable_log_ratio(mean_c: float, mean_t: float) -> float:
     For means within a factor of two, ``log1p((mean_t - mean_c) / mean_c)``
     avoids cancellation when the effect is tiny.  Outside that range,
     subtracting the two arm logs avoids rounding a large decrease to
-    ``log1p(-1)`` and is more accurate.  This helper is used by mean and
-    quantile paths that have one raw point estimate per arm; ratio metrics
-    instead preserve their numerator/denominator cross-ratio before
+    ``log1p(-1)`` and is more accurate.  Quantile paths call it directly;
+    mean paths reach it through ``stable_log_ratio_from_difference`` only
+    when their exact difference exceeds half the control level.  Ratio
+    metrics instead preserve their numerator/denominator cross-ratio before
     applying the equivalent one-log conversion.
 
     Either mean at or below zero is refused by name
@@ -131,6 +132,19 @@ def stable_log_ratio(mean_c: float, mean_t: float) -> float:
     if min(mean_c, mean_t) >= max(mean_c, mean_t) / 2.0:
         return math.log1p((mean_t - mean_c) / mean_c)
     return math.log(mean_t) - math.log(mean_c)
+
+
+def stable_log_ratio_from_difference(delta: float, mean_c: float, mean_t: float) -> float:
+    """Return ``log(mean_t / mean_c)`` given the exact additive difference ``delta``.
+
+    ``delta`` is ``mean_t - mean_c`` formed exactly by the caller and rounded once, so
+    a difference far below the float spacing of the levels survives. Within half the
+    control level the ratio is ``log1p(delta / mean_c)``. Farther out, and for any
+    refused mean, this is ``stable_log_ratio`` on the levels, which carries the refusal.
+    """
+    if mean_c > 0.0 and abs(delta) <= 0.5 * mean_c:
+        return math.log1p(delta / mean_c)
+    return stable_log_ratio(mean_c, mean_t)
 
 
 _MAX_FLOAT = sys.float_info.max

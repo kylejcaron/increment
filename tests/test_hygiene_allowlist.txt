@@ -176,8 +176,10 @@ tests/estimation/test_cuped_late.py 2
 tests/estimation/test_cuped_late_recovery.py 1
 tests/estimation/test_decision_bundle.py 7
 tests/estimation/test_dml.py 3
-tests/estimation/test_encouragement.py 10
-tests/estimation/test_engine.py 5
+# Late-relative, variance-clamp and first-stage primitives pinned directly; no public route exposes them.
+tests/estimation/test_encouragement.py 12
+# Ratio and binomial standard-error sidecar primitives plus the arm frame builder pinned directly.
+tests/estimation/test_engine.py 6
 tests/estimation/test_exploratory_family.py 1
 tests/estimation/test_family.py 3
 tests/estimation/test_fcr_calibration.py 1

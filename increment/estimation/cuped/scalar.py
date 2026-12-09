@@ -127,13 +127,15 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from fractions import Fraction
 from typing import NoReturn
 
 from increment.errors import InvalidRequestError, raiser, refusals
 from increment.estimation.armstats import (
     ArmStats,
     SummaryStats,
+    _float_or_inf,
     assert_cauchy_schwarz,
     clamp_negative_variance,
 )
@@ -168,6 +170,7 @@ class _OutcomeFamily:
     """
 
     mean: Callable[[ArmStats], float]
+    exact_mean: Callable[[ArmStats], Fraction]
     var: Callable[[ArmStats], float]
     cross: Callable[[ArmStats], float]
     #: How this family's cross moment with the covariate reads in a refusal.
@@ -178,6 +181,7 @@ class _OutcomeFamily:
 
 NUMERATOR = _OutcomeFamily(
     mean=ArmStats.mean_y,
+    exact_mean=ArmStats.exact_mean_y,
     var=ArmStats.var_y,
     cross=ArmStats.cov_yx,
     cross_label="Cov(Y,X)",
@@ -185,11 +189,18 @@ NUMERATOR = _OutcomeFamily(
 )
 DENOMINATOR = _OutcomeFamily(
     mean=ArmStats.mean_den,
+    exact_mean=ArmStats.exact_mean_den,
     var=ArmStats.var_den,
     cross=ArmStats.cov_xden,
     cross_label="Cov(Den,X)",
     pair_label="Den/X",
 )
+
+
+def _exact_pooled_mean_x(arms: tuple[ArmStats, ...]) -> Fraction:
+    """Count-weighted covariate mean over *arms*, in rationals: the pooled CUPED anchor."""
+    total = sum(arm.n for arm in arms)
+    return sum((arm.n * arm.exact_mean_x() for arm in arms), Fraction(0)) / total
 
 
 @dataclass(frozen=True, slots=True)
@@ -209,10 +220,41 @@ class CupedFit:
     mean_x_pooled: float
     arms: tuple[ArmStats, ...]
     family: _OutcomeFamily = NUMERATOR
+    # The count-weighted covariate mean in rationals, derived from ``arms`` once so every
+    # projection and the sequential centre read the same anchor without rounding it.
+    exact_mean_x_pooled: Fraction = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "exact_mean_x_pooled", _exact_pooled_mean_x(self.arms))
 
     def adjusted_mean(self, arm: ArmStats) -> float:
-        """``mean(Y) - theta * (mean(X) - mean_x_pooled)`` for *arm*."""
-        return self.family.mean(arm) - self.theta * (arm.mean_x() - self.mean_x_pooled)
+        """``mean(Y) - theta * (mean(X) - pooled mean(X))`` for *arm*, rounded once.
+
+        Every term enters in rationals, so a large shared covariate offset cancels
+        before the single rounding. A rounded arm level would carry that offset's float
+        error, which theta then multiplies. A non-finite theta has no rational form, so it
+        takes the float expression and its non-finite result reaches the caller as such.
+        """
+        if not math.isfinite(self.theta):
+            return self.family.mean(arm) - self.theta * (arm.mean_x() - self.mean_x_pooled)
+        return _float_or_inf(self._exact_adjusted_mean(arm))
+
+    def _exact_adjusted_mean(self, arm: ArmStats) -> Fraction:
+        return self.family.exact_mean(arm) - Fraction(self.theta) * (
+            arm.exact_mean_x() - self.exact_mean_x_pooled
+        )
+
+    def adjusted_contrast(self, treatment: ArmStats, control: ArmStats) -> float:
+        """``adjusted_mean(treatment) - adjusted_mean(control)``, rounded once.
+
+        The pooled anchor cancels in the difference, so the contrast is formed from the
+        two arms' exact means and covariate means before the one rounding.
+        """
+        if not math.isfinite(self.theta):
+            return self.adjusted_mean(treatment) - self.adjusted_mean(control)
+        exact_y = self.family.exact_mean(treatment) - self.family.exact_mean(control)
+        exact_x = treatment.exact_mean_x() - control.exact_mean_x()
+        return _float_or_inf(exact_y - Fraction(self.theta) * exact_x)
 
     def adjusted_mean_se(self, arm: ArmStats) -> float:
         """Standard error of :meth:`adjusted_mean` for *arm* as a statistic, theta held fixed.
@@ -469,6 +511,27 @@ class RatioCupedFit:
         ``(1/den_bar, -num_bar/den_bar**2)`` -- the log Jacobian scaled by
         ``R``, so the two projections coincide where the arms' ratios do."""
         return self._projected(treatment, control, _absolute_ratio_jacobian)
+
+    def adjusted_absolute_contrast(self, treatment: ArmStats, control: ArmStats) -> float:
+        """``R_t - R_c`` for the adjusted ratio ``R = adjusted numerator / adjusted denominator``,
+        rounded once.
+
+        Each arm's ratio is formed from its exact adjusted components before the subtraction, so
+        a small contrast at a large metric offset is not lost to rounding each ratio. A non-finite
+        slope has no rational form and takes the float difference of the two ratios.
+        """
+        if not (math.isfinite(self.numerator.theta) and math.isfinite(self.denominator.theta)):
+            num_t, den_t = self.adjusted_components(treatment)
+            num_c, den_c = self.adjusted_components(control)
+            return num_t / den_t - num_c / den_c
+        return _float_or_inf(
+            self._exact_adjusted_ratio(treatment) - self._exact_adjusted_ratio(control)
+        )
+
+    def _exact_adjusted_ratio(self, arm: ArmStats) -> Fraction:
+        num = self.numerator._exact_adjusted_mean(arm)
+        den = self.denominator._exact_adjusted_mean(arm)
+        return num / den
 
     def _projected(
         self,

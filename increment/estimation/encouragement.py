@@ -377,7 +377,7 @@ def estimate_compliance(
 
 def _late_additive(t: ArmStats, c: ArmStats) -> tuple[float, float]:
     """(tau_hat, se): Wald ratio with full delta-method variance."""
-    a = t.mean_y() - c.mean_y()
+    a = t.mean_y_difference(c)
     b, var_b = _first_stage(t, c)
     tau = a / b
     var_a = t.var_y() / t.n + c.var_y() / c.n
@@ -458,10 +458,10 @@ def _late_additive_cuped(t: ArmStats, c: ArmStats) -> tuple[float, float, float]
     Numerator-only: the first stage stays raw, so ``min_first_stage_z``
     reads exactly the z it would without a covariate, and the compliance
     row is byte-identical to the unadjusted one. The adjusted per-arm
-    means come from one :func:`fit_cuped` state (adjusted-per-arm, then
-    differenced), so this numerator is bit-for-bit the cuped ITT row's
-    ``abs_diff`` and the reported LATE equals its cuped ITT over its
-    compliance exactly.
+    means come from one :func:`fit_cuped` state. The numerator is
+    :meth:`CupedFit.adjusted_contrast`, the exact difference of those means
+    rounded once, so it is the value the cuped ITT row reports as ``abs_diff``
+    and the reported LATE equals its cuped ITT over its compliance exactly.
 
     The delta method carries the full outcome/uptake/covariate Jacobian:
     ``Var(A)`` is the adjusted contrast's variance (the pooled anchor cancels
@@ -490,7 +490,7 @@ def _late_additive_cuped(t: ArmStats, c: ArmStats) -> tuple[float, float, float]
                 arm_metric=arm.metric,
             )
     c_adj, t_adj = fit.adjust()
-    a = t_adj.mean - c_adj.mean
+    a = fit.adjusted_contrast(t, c)
     b, var_b = _first_stage(t, c)
     tau = a / b
     var_a = t_adj.var / t.n + c_adj.var / c.n

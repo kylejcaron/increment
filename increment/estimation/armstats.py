@@ -474,6 +474,19 @@ class CenteredMoments:
     def mean(self, variable: Var) -> float:
         return self.ref[variable] + self.c1[(variable, None)] / self.n
 
+    def exact_mean(self, variable: Var) -> Fraction:
+        """``ref + c1/n`` in rationals: the arm mean with no rounding at all."""
+        return Fraction(self.ref[variable]) + Fraction(self.c1[(variable, None)]) / self.n
+
+    def mean_difference(self, other: CenteredMoments, variable: Var) -> float:
+        """Exact ``self.mean(v) - other.mean(v)``, rounded once.
+
+        The two references and the two residual means are combined in rationals, so a
+        large shared reference cancels before any rounding. Subtracting two rounded arm
+        means loses a difference smaller than the float spacing of the level itself.
+        """
+        return _float_or_inf(self.exact_mean(variable) - other.exact_mean(variable))
+
     def mask_mean(self, mask: str) -> float:
         return self.count[mask] / self.n
 
@@ -1361,6 +1374,28 @@ class ArmStats(CodedModel, BaseModel):
     def mean_y(self) -> float:
         """Mean of *y*: ``ref_y + cy1 / n``, exact to the stored reference."""
         return self.moments.mean("y")
+
+    def mean_y_difference(self, other: ArmStats) -> float:
+        """Exact additive contrast ``mean_y(self) - mean_y(other)``, rounded once."""
+        return self.moments.mean_difference(other.moments, "y")
+
+    def exact_mean_y(self) -> Fraction:
+        """Mean of *y* in rationals, for an adjustment that must not round an arm level."""
+        return self.moments.exact_mean("y")
+
+    def exact_mean_x(self) -> Fraction:
+        """Mean of the x slot in rationals (see :meth:`mean_x`)."""
+        if self.ref_x is None or self.cx1 is None:
+            _raise("estimation.armstats.arm_stats.needs_covariate_ref")
+        x_var = self.x_variable
+        assert x_var is not None
+        return self.moments.exact_mean(x_var)
+
+    def exact_mean_den(self) -> Fraction:
+        """Mean of the ratio denominator in rationals (see :meth:`mean_den`)."""
+        if self.ref_den is None or self.cden1 is None:
+            _raise("estimation.armstats.arm_stats.mean_den_needs_ref_den")
+        return self.moments.exact_mean("den")
 
     def mean_x(self) -> float:
         """Mean of whatever the x slot carries (covariate, cluster size, uptake total)."""

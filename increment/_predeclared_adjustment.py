@@ -63,6 +63,4 @@ def fit_predeclared_adjustment(
         experiment_id="pre-period",
     )
     fit = fit_cuped(_df_to_arms(source.raw_moments))
-    return PredeclaredAdjustment(
-        coefficient=Fraction(fit.theta), center=Fraction(fit.mean_x_pooled)
-    )
+    return PredeclaredAdjustment(coefficient=Fraction(fit.theta), center=fit.exact_mean_x_pooled)

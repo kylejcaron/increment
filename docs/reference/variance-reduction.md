@@ -55,6 +55,11 @@ The $(1 - \rho^2)$ factor is a **planning approximation**, not the interval
 calculation. Reported intervals use each group's adjusted mean and full
 quadratic variance, not this correlation shortcut.
 
+Scalar CUPED forms each adjusted group mean and the additive contrast from exact
+centered moments and rounds once at the end. The contrast subtracts the adjustment
+$\theta$ times the difference in covariate means before rounding, so a constant
+shift of the covariate cannot move a true-null contrast away from zero.
+
 The coefficient targets the additive contrast, not relative lift. Relative
 lift is nonlinear, and its log-scale standard error accounts for the shared
 pooled mean $\bar{X}$. That mean cancels in a difference but not a ratio, so
@@ -561,7 +566,10 @@ center fixed from pre-period data before outcomes are read.
 capture then retains the single adjusted value $Y_i - \theta (X_i - c)$
 per unit. The exact Bernoulli method does not accept this adjustment.
 Capture retains only that adjusted value, not the covariate, so the covariate
-balance check above does not apply to this form.
+balance check above does not apply to this form. The centre $c$ is the count-weighted
+pooled covariate mean in exact rationals, the same anchor the fixed-horizon adjusted mean
+centres on. It is exact over the pre-period moments as stored, which are float sums, so
+their own rounding is not removed.
 
 <!-- skip: next "requires a prepared pre-period frame" -->
 ```python
