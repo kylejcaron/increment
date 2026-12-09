@@ -465,3 +465,17 @@ def test_artifact_registered_arm_with_no_rows_yet_reports_zero():
         assert snapshot.assignment_counts == {"control": expected_control, "treatment": 0}
     finally:
         connection.disconnect()
+
+
+def test_frame_arm_enrolled_after_the_horizon_leaves_an_earlier_capture_unchanged():
+    controls = [("control", 32, 0, 0)]
+    before = _enrollment_analysis(_enrollment_frame(controls), window_days=1)
+    earlier = workflows.capture_sequential(*before, finalized=True, as_of=_iso_day(0))
+
+    later = [*controls, ("treatment", 160, 1, 2)]
+    after = _enrollment_analysis(_enrollment_frame(later), window_days=1)
+    recaptured = workflows.capture_sequential(*after, finalized=True, as_of=_iso_day(0))
+
+    assert recaptured.assignment_counts == {"control": 32, "treatment": 0}
+    assert recaptured.assignment_counts == earlier.assignment_counts
+    assert recaptured.prefix_id == earlier.prefix_id
