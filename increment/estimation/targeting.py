@@ -340,6 +340,7 @@ class CateEvaluationPopulation(CodedModel, BaseModel):
     # producer-owned diagnostic state; it is never refit by a consumer.
     nuisance_predictions: tuple[tuple[float, ...], ...] | None = None
     score_method: Literal["centered_ipw", "frozen_dr", "custom"] | None = None
+    # Absent on randomized results saved before this field existed; those stay unadjusted.
     baseline_index: tuple[float, ...] | None = None
 
     @model_validator(mode="after")
@@ -455,18 +456,10 @@ def _evaluation_population(
         if nuisance is not None
         else "custom"
     )
-    baseline_index = (
-        tuple(
-            float(value)
-            for value in (
-                np.zeros(holdout.unit_ids.size, dtype=float)
-                if holdout.baseline is None
-                else holdout.baseline
-            )
-        )
-        if score_method == "centered_ipw"
-        else None
-    )
+    baseline_index = None
+    if score_method == "centered_ipw":
+        assert holdout.baseline is not None  # the built-in score always sets its baseline
+        baseline_index = tuple(float(value) for value in holdout.baseline)
     return CateEvaluationPopulation(
         unit_ids=tuple(str(value) for value in holdout.unit_ids),
         cluster_ids=None if ids is None else tuple(str(value) for value in ids),
@@ -1991,6 +1984,8 @@ def validate_cate_arrays(  # noqa: PLR0913
     retention flag per holdout row. Every guard raises ``ValueError``
     naming the problem; none returns a partial result.
 
+    Randomized held-out numbers use the baseline-adjusted outcome, with raw contrasts in ``unadjusted`` and the slope in ``baseline_slope``.
+
     With clusters, ``cluster_weight`` chooses unit or equal-cluster mass.
     ``bootstrap_seed`` and ``bootstrap_repetitions`` control heldout-only
     resampling and are recorded with availability and cluster counts. Built-in
@@ -2242,12 +2237,15 @@ def targeting_rule_arrays(  # noqa: PLR0913
     Observational *adjustment* columns are numeric or categorical, exactly as
     for :func:`validate_cate_arrays`.
 
+    Randomized held-out numbers use the baseline-adjusted outcome, with raw contrasts in ``validation.unadjusted`` and the slope in ``validation.baseline_slope``.
+
     *fraction* has no default: choosing the cut after seeing the group
     table costs 60-120% upward bias, so it is a pre-commitment. The
     holdout outcomes decide whether the gate opens and supply the
     policy value behind it, so conditional on a gate that only passed
     by chance the policy value runs high; unconditionally it is
-    unbiased. The gate protects against a fabricated ranking, not the
+    approximately unbiased (the baseline slope is estimated on the
+    holdout). The gate protects against a fabricated ranking, not the
     selection its own threshold induces -- the reported
     ``policy_value``/``uplift_vs_average`` therefore ship as a point
     value only (no interval): a nominal z-interval built at *alpha*
@@ -2453,7 +2451,7 @@ def _inner_fold_scores(
 
     One model per fold, fit on its training complement. Under randomized
     assignment the held-out outcome is residualized on that model's baseline
-    index, the same baseline the outer holdout uses, so every candidate ranks
+    index, the same construction the outer holdout uses, so every candidate ranks
     the adjusted outcome. Otherwise the outcome is unchanged and ``psi_in``
     passes through.
     """
@@ -2570,6 +2568,8 @@ def select_targeting_rule_arrays(  # noqa: PLR0913
 
     Observational *adjustment* columns are numeric or categorical, exactly as
     for :func:`validate_cate_arrays`.
+
+    Randomized held-out numbers use the baseline-adjusted outcome, with raw outer-half contrasts in ``rule.validation.unadjusted`` and the outer slope in ``rule.validation.baseline_slope``.
 
     *fractions* and *seed* have no defaults: the grid and split are
     pre-commitments, like ``targeting_rule``'s fraction.

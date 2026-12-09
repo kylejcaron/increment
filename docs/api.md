@@ -178,7 +178,8 @@ values.
   contrasts as a descriptive check, with holdout ATE and groups but no intervals.
   `CateValidation.baseline_slope: float | None` reports the fitted slope, and
   `CateEvaluationPopulation.baseline_index: tuple[float, ...] | None` carries the
-  fitted index. See the
+  fitted index. Results saved by earlier releases carry no baseline index and stay
+  unadjusted. See the
   [baseline adjustment guide](guides/heterogeneity-and-rollout.md#baseline-adjustment-in-randomized-targeting).
 
 - `increment.estimators.RelativeLiftPrior` explicitly declares a Normal,
