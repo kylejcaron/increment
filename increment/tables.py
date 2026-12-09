@@ -2446,7 +2446,7 @@ _QUALIFICATION_TEXT: dict[_ComponentQualification, str] = {
         'setting_effects="approximately_normal" and a rationale.'
     ),
     "new_setting_not_an_independent_draw": (
-        "No range: declare new_setting_independent_draw=True only if a new setting is "
+        "No interval: declare new_setting_independent_draw=True only if a new setting is "
         "like a random draw from these."
     ),
     "member_checks_not_met": (
