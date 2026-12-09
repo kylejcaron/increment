@@ -1281,13 +1281,20 @@ class _JointUnitSource(EvidenceProvider):
     purity. This adapter exercises estimate_ate without changing that gate.
     """
 
-    def __init__(self, table, *, missing="error", ratio=False):
+    def __init__(self, table, *, missing="error", ratio=False, preferred_direction=None):
         from dataclasses import replace
 
         spec = (
-            MetricSpec(name="y", type="ratio", numerator="y", denominator="den", missing=missing)
+            MetricSpec(
+                name="y",
+                type="ratio",
+                numerator="y",
+                denominator="den",
+                missing=missing,
+                preferred_direction=preferred_direction,
+            )
             if ratio
-            else MetricSpec(name="y", missing=missing)
+            else MetricSpec(name="y", missing=missing, preferred_direction=preferred_direction)
         )
         self.cluster_by_unit = dict(
             zip(table["u"].to_pylist(), table["store"].to_pylist(), strict=True)
@@ -1461,9 +1468,15 @@ class _RawJointUnitSource(_JointUnitSource):
         )
 
 
-def _joint_estimate(table, *, missing="error", ratio=False, raw=False, **kwargs) -> LiftEstimate:
+def _joint_estimate(
+    table, *, missing="error", ratio=False, raw=False, preferred_direction=None, **kwargs
+) -> LiftEstimate:
     source = (
-        _RawJointUnitSource(table) if raw else _JointUnitSource(table, missing=missing, ratio=ratio)
+        _RawJointUnitSource(table)
+        if raw
+        else _JointUnitSource(
+            table, missing=missing, ratio=ratio, preferred_direction=preferred_direction
+        )
     )
     (row,) = estimate_ate(
         cast(Any, source), DESIGN, methods=[Method(name="unadjusted")], **kwargs

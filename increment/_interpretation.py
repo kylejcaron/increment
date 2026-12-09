@@ -1584,7 +1584,15 @@ def _interval_interpretation(row, estimate, scale: str, *, contrast: bool):
     elif null == 0:
         outcome = f"excludes zero{level_note}"
     else:
-        outcome = f"rejects the null{level_note} (margin met)"
+        favorable = row_favorable_side(row)
+        if (
+            favorable is not None
+            and direction_side in ("greater", "less")
+            and (direction_side != favorable)
+        ):
+            outcome = f"rejects the null{level_note} on the adverse side"
+        else:
+            outcome = f"rejects the null{level_note} (margin met)"
 
     alternative_direction = {"greater": "increase", "less": "decrease"}.get(alternative)
     if alternative_direction is not None and direction_side is None:

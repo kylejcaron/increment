@@ -415,7 +415,7 @@ def test_directional_subnormal_alpha_uses_undivided_tail(alternative):
     assert abs(endpoint) == pytest.approx(norm.isf(alpha), rel=1e-14)
 
 
-def _clustered_joint_row(control_value, treatment_value, *, clusters, alternative):
+def _clustered_joint_row(control_value, treatment_value, *, clusters, alternative, **options):
     """Paired clusters whose control and treatment values alternate across pairs."""
     import pyarrow as pa
 
@@ -436,7 +436,7 @@ def _clustered_joint_row(control_value, treatment_value, *, clusters, alternativ
         )
         for index, value in enumerate(values * clusters)
     ]
-    return _joint_estimate(pa.Table.from_pylist(records), alternative=alternative)
+    return _joint_estimate(pa.Table.from_pylist(records), alternative=alternative, **options)
 
 
 @pytest.mark.filterwarnings("ignore::RuntimeWarning")
@@ -452,6 +452,31 @@ def test_negative_control_reverses_the_metric_side_of_a_fixed_reference(clusters
     assert row.stat_sig() is True
     assert row.rejection_side() == "greater"
     assert row.metric_rejection_side() == "less"
+
+
+@pytest.mark.filterwarnings("ignore::RuntimeWarning")
+@pytest.mark.parametrize("clusters", [2, 20])
+def test_adverse_rejection_against_a_margin_is_not_described_as_margin_met(clusters):
+    """A metric that should increase rejects a -0.05 margin on the adverse (less) side
+    under a negative control. The rejection is not a margin being met."""
+    from increment.tables import estimates_to_readout
+
+    row = _clustered_joint_row(
+        [-10.1, -9.9],
+        [-12.1, -11.9],
+        clusters=clusters,
+        alternative="greater",
+        preferred_direction="increase",
+        null_lifts={"y": -0.05},
+    )
+    assert row.stat_sig() is True
+    assert row.rejection_side() == "greater"
+    assert row.metric_rejection_side() == "less"
+    (readout,) = estimates_to_readout([row])
+    interpretation = readout["effect_interpretation"]
+    assert isinstance(interpretation, str)
+    assert "margin met" not in interpretation
+    assert "adverse" in interpretation
 
 
 @pytest.mark.filterwarnings("ignore::RuntimeWarning")
