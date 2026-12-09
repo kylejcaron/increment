@@ -4575,7 +4575,7 @@ def test_prior_refuses_before_reading(saved):
     )
     for evaluated_at, expected in (
         (BASE + 15 * DAY, "synthesis.identity_conflict"),
-        (datetime(2026, 1, 20), "portfolio.historical_prior.chronology"),
+        ((BASE + 15 * DAY).replace(tzinfo=None), "portfolio.historical_prior.chronology"),
         (BASE + 9 * DAY, "portfolio.historical_prior.chronology"),
     ):
         with pytest.raises(CodedError) as error:
@@ -4596,6 +4596,22 @@ def test_prior_refuses_before_reading(saved):
             updated_at=BASE + 16 * DAY,
         )
     assert _code(error) == "synthesis.unsupported_evidence"
+
+
+@pytest.mark.integration
+def test_update_prior_reads_the_target_at_the_update_time(saved):
+    archive = _prior_archive(saved)
+    frozen = archive.fit_prior(saved.store, _header(_history(archive)))
+    evaluation = archive.evaluate_prior(
+        saved.store, frozen, expected_identity=frozen.identity, evaluated_at=BASE + 15 * DAY
+    )
+    # Only the evaluation time must precede the target's start; the update time, once
+    # the target started, is the deadline for its run.
+    qualified = replace(evaluation, failures=())
+    update = archive.update_prior(
+        _no_reads(), qualified, expected_identity=qualified.identity, updated_at=BASE + 20 * DAY
+    )
+    assert update.target.reason.code == "synthesis.incomplete_roster"
 
 
 @pytest.mark.integration
@@ -4910,7 +4926,9 @@ def test_selection_claim_is_checked_at_the_cutoff(saved):
     with pytest.raises(CodedError) as error:
         _report(archive, _no_reads())
     assert _code(error) == "portfolio.archive.outcome_dependent_exclusion"
-    _report(archive, saved.store, BASE + 3 * DAY)
+    assert _rows(_report(archive, saved.store, BASE + 3 * DAY))["east"].reason_code == (
+        "archive_unavailable"
+    )
     selected = _report(archive, saved.store, selection="outcome_selected")
     assert {row.reason_code for row in selected.rows} == {"outcome_selected"}
 
@@ -5135,9 +5153,19 @@ def _sharing_a_run_id(tmp_path, store):
     }
 
 
+def _excluded_at_the_cutoff(tmp_path, store):
+    archive = _pilot_archive(tmp_path, "pilot")
+    archive.add_run(store, _planned_run(store, "pilot", run_id="pilot-1"), pinned_at=BASE + DAY)
+    archive.remove_run("pilot", at=C, note="rerun")
+    archive.exclude("pilot", reason="retired market", at=C)
+    row = _decision_rows(_pilot_rows(archive, store, C)[0])["pilot"]
+    assert (row.status, row.reason) == ("stopped", "retired market")
+
+
 @pytest.mark.integration
 @pytest.mark.parametrize(
-    "case", [_replaced_after_the_cutoff, _pinned_at_the_cutoff, _sharing_a_run_id]
+    "case",
+    [_replaced_after_the_cutoff, _pinned_at_the_cutoff, _sharing_a_run_id, _excluded_at_the_cutoff],
 )
 def test_report_derives_from_the_run_on_record_at_the_cutoff(tmp_path, case):
     case(tmp_path, ParquetResultsStore(tmp_path / "runs"))

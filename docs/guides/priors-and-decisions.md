@@ -166,7 +166,12 @@ Student-t priors above.
 1. Register independent, comparable training and validation cohorts with
    `Cohort` and `History`, and name the eventual target. Use `PriorHeader`
    to declare a zero-centered `Baseline`, the direction of improvement,
-   and the threshold that defines a win.
+   and the threshold that defines a win. Build each cohort's roster with
+   `archive.replication_set(...)`. Each phase reads the run on record at its
+   deadline: pinned at or before the deadline and not removed by then. The
+   program report's cutoff is strict instead: it reads runs pinned before it.
+   A roster stays as registered: an experiment excluded or left without a run
+   by the deadline leaves its phase incomplete rather than dropping out.
 2. Before the validation experiments start, call `archive.fit_prior(store, header)`.
    Save the returned `identity` with the original declarations.
    When records are kept outside an archive, call `fit_prior(header, receipts)`
