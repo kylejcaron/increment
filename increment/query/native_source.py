@@ -1595,8 +1595,9 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
                 unscoped_queries.add(source.sql)
             return source.name
 
-        # Freshness sees every unit in each requested metric's fact stream,
-        # not just the enrolled units retained for outcome reduction.
+        # Freshness-bearing sources are never unit-scoped, so their outcome streams keep every
+        # unit. A pruned stream's freshness comes from its own per-fact aggregate instead
+        # (see `_freshness_relations`).
         freshness_source_names: set[str] = set()
         # The family horizon is inventory, not permission to read every declared
         # metric's source. Only requested outcome metrics contribute source data.
@@ -3189,11 +3190,22 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
         """
         facts = {ref.fact for metric in horizon_metrics for ref in fact_refs(metric)} - unpruned
         return {
-            _fact_freshness_key(fact): _fact_freshness_table(
-                self._get_fact_table(_find_fact_source(self._defs, fact)[0]), fact
-            )
+            _fact_freshness_key(fact): _fact_freshness_table(self._fact_freshness_rows(fact), fact)
             for fact in sorted(facts)
         }
+
+    def _fact_freshness_rows(self, fact: str) -> Table:
+        """*fact*'s source rows in builder columns, without its dimension joins.
+
+        Freshness reads only the event and timestamp columns, so a dimension join would
+        add live dimension checks and a full-history join for no change to the result.
+        """
+        source, _ = _find_fact_source(self._defs, fact)
+        tbl = resolve_fact_source_sql(self._session.source_sql, source)
+        validate_fact_source_schema(tbl, source, require_values=False)
+        return _rename_to_builder_cols(
+            tbl, source, self._experiment.unit, naive_utc=self._timestamp_kinds_mixed()
+        )
 
     def _fact_freshness(self, fact: str) -> Table:
         """One row: *fact*'s latest loaded timestamp over its whole source.
@@ -3204,8 +3216,7 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
         """
         if self._session._source_tables is not None and fact not in self._unpruned_freshness_facts:
             return self._session.source_sql(_fact_freshness_key(fact))
-        source, _ = _find_fact_source(self._defs, fact)
-        return _fact_freshness_table(self._get_fact_table(source), fact)
+        return _fact_freshness_table(self._fact_freshness_rows(fact), fact)
 
     def _data_as_of(self, fact: str) -> ir.Scalar:
         """Lazy scalar: the latest date *fact* has loaded through.
