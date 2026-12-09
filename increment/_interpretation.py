@@ -662,11 +662,27 @@ def _render_group_label(group, *, metadata_known: bool, show_source: bool) -> st
     return f"{group.population or 'population unknown'} — {comparison}{source}"
 
 
+def _label_alpha(row, alpha: float) -> Fraction | float:
+    """Return the decision budget a confidence label names.
+
+    A sequential row keeps its exact budget: its float rounds below the binary64
+    range, and a label must not recover ``1 - alpha`` from that rounding.
+    """
+    sequential = getattr(row, "sequential_result", None)
+    if sequential is None or getattr(row, "inference", None) not in (
+        "asymptotic_mean",
+        "always_valid",
+    ):
+        return alpha
+    return sequential.decision_alpha
+
+
 def render_brief_qualification(row, family=None, *, alpha=None) -> str | None:
     """Return compact confidence and inference labels from retained result evidence."""
     labels = []
     estimate = getattr(row, "lift", None) or getattr(row, "estimate", None)
-    display_alpha = alpha if alpha is not None else getattr(estimate, "alpha", None)
+    fallback = alpha if alpha is not None else getattr(estimate, "alpha", None)
+    display_alpha = None if fallback is None else _label_alpha(row, fallback)
     family_definition = None if family is None else family.family
     procedure = getattr(row, "family_procedure", None) or getattr(
         family_definition, "correction", None
@@ -747,6 +763,7 @@ def render_readout_brief(cells, interpretation: ReadoutInterpretation) -> tuple[
         row = rows_by_identity.get((cell.source_snapshot_id, key))
         text = _brief_summary_text(
             cell.summary,
+            row,
             label="mean" if cell.row_kind in ("daily_metric", "asof_metric") else "effect",
         )
         text += f"; status={status.state}"
@@ -799,7 +816,7 @@ def _marked(item: _Qualification) -> str:
     return f"Warning: {item.text}" if item.weakens else item.text
 
 
-def _brief_summary_text(summary, *, label: str = "effect") -> str:
+def _brief_summary_text(summary, row, *, label: str = "effect") -> str:
     if summary is None:
         return "unavailable"
     shown = "; ".join(
@@ -807,7 +824,8 @@ def _brief_summary_text(summary, *, label: str = "effect") -> str:
     )
     details = [summary.value_scale]
     if summary.alpha is not None:
-        details.append(f"{format_coverage(1 - summary.alpha, summary.alpha)} confidence")
+        budget = _label_alpha(row, summary.alpha)
+        details.append(f"{format_coverage(1 - budget, budget)} confidence")
     details.extend(text for text in (summary.reason, summary.qualification) if text is not None)
     return f"{shown or label + ' unavailable'} ({', '.join(details)})"
 
@@ -2046,9 +2064,8 @@ def _render_effect(row, *, qualify_method: bool = False):
         if projection.lower is not None or projection.upper is not None:
             effect += f", set {_bounds_text(projection.lower, projection.upper, percent=percent)}"
             if projection.alpha is not None:
-                effect += (
-                    f" at {format_coverage(1 - projection.alpha, projection.alpha)} confidence"
-                )
+                budget = _label_alpha(row, projection.alpha)
+                effect += f" at {format_coverage(1 - budget, budget)} confidence"
         lines.append(effect + ".")
     if projection.qualification is not None:
         lines.append(f"{row.metric} scale qualification: {projection.qualification}.")

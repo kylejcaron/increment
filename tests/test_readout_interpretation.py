@@ -1397,6 +1397,27 @@ def test_alpha_below_double_precision_keeps_a_visible_positive_budget():
     assert primary.endswith("at 100% (α=1e-17) confidence.")
 
 
+def test_sub_double_precision_sequential_budget_labels_exactly_in_brief_and_full():
+    # 1e-400 underflows binary64; the sequential budget must reach the labels unrounded.
+    from fractions import Fraction
+
+    from increment import render, run
+    from increment.estimators import SequentialCell
+    from tests.test_asymptotic_public_sources import _analysis, _frame, _plan
+
+    metric = MetricSpec(name="outcome", type="mean")
+    cells = (SequentialCell(metric="outcome", group_id="treatment", alpha=Fraction(1, 10**400)),)
+    plan = _plan([metric], cells=cells)
+    experiment, resolver = _analysis(_frame([1, 2] * 30, [8, 10] * 30), [metric], plan)
+    capture_sequential(experiment, resolver, finalized=True)
+    result = run(experiment, resolver)
+    brief = render(result, "brief")
+    (line,) = [line for line in brief.splitlines() if line.startswith("outcome /")]
+    assert "100% (α=1e-400) confidence" in line
+    assert "100% confidence" not in line
+    assert "100% (α=1e-400) confidence" in render(result, "full")
+
+
 def test_finite_scientific_relative_effect_renders_without_overflowing_to_inf():
     # Means 1.45e-154 and 2.9e153: the relative lift is about 2e307, i.e. 2e309 percent.
     rows = []
