@@ -184,7 +184,8 @@ tests/estimation/test_fcr_calibration.py 1
 tests/estimation/test_i13_independent_witnesses.py 5
 tests/estimation/test_inference.py 2
 tests/estimation/test_inference_calibration.py 10
-tests/estimation/test_joint_relative_reference.py 2
+# Joint reference-control sign and exact reference primitives pinned directly; no public route exposes them.
+tests/estimation/test_joint_relative_reference.py 3
 tests/estimation/test_late_cluster.py 4
 tests/estimation/test_learner.py 3
 tests/estimation/test_meta.py 2
@@ -315,7 +316,8 @@ tests/test_plan_resolver.py 3
 tests/test_policy_alpha.py 2
 tests/test_policy_parity.py 1
 tests/test_readout_execution_context.py 1
-tests/test_readout_interpretation.py 11
+# Interval interpretation of synthetic split and negative-control rows; no public route builds them.
+tests/test_readout_interpretation.py 12
 tests/test_readout_metadata.py 4
 tests/test_readout_public_scope.py 8
 tests/test_readout_request.py 5

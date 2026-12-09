@@ -235,7 +235,9 @@ def _report_verdict(cell: Any, procedures: Mapping[str, Any]) -> Verdict:
         reason_codes,
         cell.family.family_id if cell.family is not None else None,
         "member" if cell.family is not None else "nonmember",
-        _direction(row.rejection_side() if status == "reject" else None, procedure.favorable_side),
+        _direction(
+            row.metric_rejection_side() if status == "reject" else None, procedure.favorable_side
+        ),
     )
 
 
@@ -468,7 +470,7 @@ def decide(  # noqa: PLR0915
             family_id,
             "nonmember" if family_id is None else "member",
             _direction(
-                row.rejection_side() if row is not None and result == "reject" else None,
+                row.metric_rejection_side() if row is not None and result == "reject" else None,
                 procedure.favorable_side,
             ),
         )
@@ -698,7 +700,9 @@ def decide(  # noqa: PLR0915
         program = ProgramVerdict(
             "not_evaluated", tuple(sorted(set(reasons + ["decision.guardrail.not_evaluated"])))
         )
-    elif any(v.status != "reject" for v in guardrails):
+    elif any(
+        v.status != "reject" or v.direction in ("adverse", "not_established") for v in guardrails
+    ):
         program = ProgramVerdict(
             "block", tuple(sorted(set(reasons + ["decision.guardrail.not_certified"])))
         )

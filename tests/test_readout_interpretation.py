@@ -3,6 +3,7 @@
 import json
 import re
 import warnings
+from fractions import Fraction
 from typing import Any, cast
 
 import pandas as pd
@@ -135,6 +136,33 @@ def test_explicit_non_significance_suppresses_excluding_interval_claim():
     assert interpretation is not None
     assert "does not reject" in interpretation.lower()
     assert "increase" not in interpretation.lower()
+
+
+def test_one_sided_split_metric_side_reports_the_split_not_the_margin():
+    from types import SimpleNamespace
+
+    from increment._interpretation import render_effect_interpretation
+
+    # Disconnected rays: one lies below the tested null and the other above it.
+    components = (SimpleNamespace(lower=None, upper=0.8), SimpleNamespace(lower=1.2, upper=None))
+    row = SimpleNamespace(
+        value_scale="relative",
+        null_lift=-0.10,
+        null_abs=None,
+        alternative="greater",
+        stat_sig=True,
+        sequential_result=SimpleNamespace(
+            rejects=lambda: True,
+            bounds=SimpleNamespace(status="available", components=components, level=0.95),
+        ),
+        metric_rejection_side=lambda: "split",
+    )
+
+    interpretation = render_effect_interpretation(row)
+
+    assert interpretation is not None
+    assert "spans both sides of the tested null" in interpretation
+    assert "margin met" not in interpretation
 
 
 def _mean_frame(*, n_control=100, n_treatment=100, constant_guard=False):
@@ -1265,6 +1293,38 @@ def test_sequential_text_labels_ratio_geometry_for_finite_unbounded_and_disconne
     assert "effect direction supported (decrease)" in render_readout_text(
         interpret_readout([decreasing], None)
     )
+
+
+@pytest.mark.parametrize("alternative", ["less", "two-sided"])
+def test_negative_control_ratio_interpretation_follows_the_metric_direction(alternative):
+    from tests.estimation.test_asymptotic_joint import _evaluate_ratio
+
+    control = [(-10, 1), (-9, 1), (-11, 1)] * 40
+    treatment = [(-12, 1), (-11, 1), (-13, 1)] * 40
+    row = _evaluate_ratio(control, treatment, alternative=alternative)
+    assert row.stat_sig() is True
+    assert row.metric_rejection_side() == "less"
+    text = render_readout_text(interpret_readout([row], None))
+    assert "effect direction supported (decrease)" in text
+    assert "increase" not in text
+
+
+@pytest.mark.parametrize(
+    ("treatment", "null_lift", "direction"),
+    [
+        ([(-8, 1), (-7, 1), (-9, 1)] * 40, Fraction(-1, 10), "increase"),
+        ([(-12, 1), (-11, 1), (-13, 1)] * 40, Fraction(1, 10), "decrease"),
+    ],
+    ids=["metric-increase-negative-margin", "metric-decrease-positive-margin"],
+)
+def test_negative_control_nonzero_null_reads_the_metric_direction(treatment, null_lift, direction):
+    from tests.estimation.test_asymptotic_joint import _evaluate_ratio
+
+    control = [(-10, 1), (-9, 1), (-11, 1)] * 40
+    row = _evaluate_ratio(control, treatment, null_lift=null_lift)
+    assert row.stat_sig() is True
+    text = render_readout_text(interpret_readout([row], None))
+    assert f"effect direction supported ({direction})" in text
 
 
 @pytest.mark.parametrize(

@@ -132,8 +132,10 @@ from increment.estimation.results import (
     carry_nominal_evidence,
     conversion_route_label,
     display_estimate,
+    metric_rejection_side,
     open_bound_from_two_sided_at_target,
     require_selected_widening,
+    row_control_sign,
     row_p_value,
     row_rejection_side,
     row_stat_sig,
@@ -837,6 +839,16 @@ class BreakoutEstimate(_RowIdentity):
         exactly when ``stat_sig()`` is not True. The same rule as
         ``LiftEstimate.rejection_side()``."""
         return row_rejection_side(self)
+
+    def metric_rejection_side(self) -> RejectionSide | None:
+        """The side of this cell's rejection in the metric's preference order, for
+        direction; see ``LiftEstimate.metric_rejection_side()``."""
+        return metric_rejection_side(self)
+
+    def control_sign(self) -> Literal[-1, 0, 1] | None:
+        """The ratio control sign that orients this cell's rejection; see
+        ``LiftEstimate.control_sign()``."""
+        return row_control_sign(self)
 
     def p_value(self) -> float | None:
         """This cell's prior-free sampling p-value against its own null, or
@@ -1613,6 +1625,18 @@ class DailyLiftEstimate(_RowIdentity):
         ``LiftEstimate.rejection_side()``."""
         self._require_sampling_marker()
         return row_rejection_side(self)
+
+    def metric_rejection_side(self) -> RejectionSide | None:
+        """The side of this day's rejection in the metric's preference order, for
+        direction; see ``LiftEstimate.metric_rejection_side()``."""
+        self._require_sampling_marker()
+        return metric_rejection_side(self)
+
+    def control_sign(self) -> Literal[-1, 0, 1] | None:
+        """The ratio control sign that orients this day's rejection; see
+        ``LiftEstimate.control_sign()``."""
+        self._require_sampling_marker()
+        return row_control_sign(self)
 
     def p_value(self) -> float | None:
         """This day's prior-free sampling p-value against its own null, or

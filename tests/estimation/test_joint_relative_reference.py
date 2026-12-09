@@ -413,3 +413,130 @@ def test_directional_subnormal_alpha_uses_undivided_tail(alternative):
     endpoint = result.intervals[0][0 if alternative == "greater" else 1]
     assert endpoint is not None
     assert abs(endpoint) == pytest.approx(norm.isf(alpha), rel=1e-14)
+
+
+def _clustered_joint_row(control_value, treatment_value, *, clusters, alternative, **options):
+    """Paired clusters whose control and treatment values alternate across pairs."""
+    import pyarrow as pa
+
+    from tests.estimation.test_adjust_cluster import _joint_estimate
+
+    records = [
+        {
+            "u": f"{group}-{index}",
+            "g": group,
+            "store": f"s{index}",
+            "y": float(value),
+            "z": None,
+            "den": 1.0,
+        }
+        for group, values in (
+            ("C", control_value),
+            ("T", treatment_value),
+        )
+        for index, value in enumerate(values * clusters)
+    ]
+    return _joint_estimate(pa.Table.from_pylist(records), alternative=alternative, **options)
+
+
+@pytest.mark.filterwarnings("ignore::RuntimeWarning")
+@pytest.mark.parametrize("clusters", [2, 20])
+def test_negative_control_reverses_the_metric_side_of_a_fixed_reference(clusters):
+    """Control -10 and treatment -12 give a ratio lift of +0.2, which rejects the
+    greater alternative on the ratio. The additive effect is -2, a decrease, so the
+    metric side is less and the rejection is adverse for an increase."""
+    row = _clustered_joint_row(
+        [-10.1, -9.9], [-12.1, -11.9], clusters=clusters, alternative="greater"
+    )
+    assert row.abs_diff == pytest.approx(-2.0)
+    assert row.stat_sig() is True
+    assert row.rejection_side() == "greater"
+    assert row.metric_rejection_side() == "less"
+
+
+@pytest.mark.filterwarnings("ignore::RuntimeWarning")
+@pytest.mark.parametrize("clusters", [2, 20])
+def test_adverse_rejection_against_a_margin_is_not_described_as_margin_met(clusters):
+    """A metric that should increase rejects a -0.05 margin on the adverse (less) side
+    under a negative control. The rejection is not a margin being met."""
+    from increment.tables import estimates_to_readout
+
+    row = _clustered_joint_row(
+        [-10.1, -9.9],
+        [-12.1, -11.9],
+        clusters=clusters,
+        alternative="greater",
+        preferred_direction="increase",
+        null_lifts={"y": -0.05},
+    )
+    assert row.stat_sig() is True
+    assert row.rejection_side() == "greater"
+    assert row.metric_rejection_side() == "less"
+    (readout,) = estimates_to_readout([row])
+    interpretation = readout["effect_interpretation"]
+    assert isinstance(interpretation, str)
+    assert "margin met" not in interpretation
+    assert "adverse" in interpretation
+
+
+@pytest.mark.filterwarnings("ignore::RuntimeWarning")
+@pytest.mark.parametrize("clusters", [2, 20])
+def test_positive_control_keeps_the_ratio_side_as_the_metric_side(clusters):
+    """Control +10 and treatment +12 keep the ratio side: the metric rose by two."""
+    row = _clustered_joint_row([10.1, 9.9], [12.1, 11.9], clusters=clusters, alternative="greater")
+    assert row.abs_diff == pytest.approx(2.0)
+    assert row.stat_sig() is True
+    assert row.rejection_side() == "greater"
+    assert row.metric_rejection_side() == "greater"
+
+
+@pytest.mark.filterwarnings("ignore::RuntimeWarning")
+@pytest.mark.parametrize("clusters", [2, 20])
+def test_positive_translation_keeps_the_side_for_a_fixed_reference(clusters):
+    """Control +110 and treatment +108 keep the ratio side: the metric fell by two, so the
+    rejection of the less alternative stays on the less side."""
+    row = _clustered_joint_row(
+        [110.1, 109.9], [108.1, 107.9], clusters=clusters, alternative="less"
+    )
+    assert row.abs_diff == pytest.approx(-2.0)
+    assert row.stat_sig() is True
+    assert row.rejection_side() == "less"
+    assert row.metric_rejection_side() == "less"
+
+
+@pytest.mark.filterwarnings("ignore::RuntimeWarning")
+@pytest.mark.parametrize("clusters", [2, 20])
+def test_beneficial_control_rejects_the_adverse_side_under_a_negative_base(clusters):
+    """Control -10 and treatment -8 raise the metric by two, which is favorable for
+    greater. The ratio lift of -0.2 rejects less on the ratio side, so the rejection is
+    the metric's adverse side."""
+    row = _clustered_joint_row([-10.1, -9.9], [-8.1, -7.9], clusters=clusters, alternative="less")
+    assert row.abs_diff == pytest.approx(2.0)
+    assert row.stat_sig() is True
+    assert row.rejection_side() == "less"
+    assert row.metric_rejection_side() == "greater"
+
+
+def test_reference_control_sign_resolves_only_outside_the_critical_band():
+    """The control sign resolves when c**2 exceeds q**2 * var_c at the reference tail:
+    q is 1.96 for a two-sided 0.05 read and 1.645 for a one-sided read."""
+    from increment.estimation.results import (
+        JointContrastReference,
+        RelativeConfidenceSet,
+        _reference_control_sign,
+    )
+
+    def sign(c, var_c, alternative="two-sided"):
+        reference = JointContrastReference(a=1, c=c, var_a=1, var_c=var_c, cov_ac=0)
+        return _reference_control_sign(
+            RelativeConfidenceSet(reference=reference, alpha=0.05, alternative=alternative)
+        )
+
+    assert sign(10, 1) == 1
+    assert sign(-10, 1) == -1
+    assert sign(1.9, 1) == 0
+    assert sign(-1.9, 1) == 0
+    assert sign(2.0, 1) == 1
+    assert sign(-2.0, 1) == -1
+    assert sign(1.7, 1, alternative="greater") == 1
+    assert sign(1.7, 1) == 0

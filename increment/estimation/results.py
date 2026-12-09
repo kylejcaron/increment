@@ -110,6 +110,7 @@ from increment.estimation.sequential_result import (
     SequentialInferenceResult,
     SequentialResult,
     _point,
+    stopped_control_sign,
 )
 from increment.estimation.winsor import winsor_lift_parts
 from increment.semantics.models import favorable_alternative
@@ -2497,6 +2498,15 @@ class LiftEstimate(_RowIdentity):
         exactly when ``stat_sig()`` is not True. See :func:`row_rejection_side`."""
         return row_rejection_side(self)
 
+    def metric_rejection_side(self) -> RejectionSide | None:
+        """The side of this row's rejection in the metric's preference order, for
+        direction; see :func:`metric_rejection_side`."""
+        return metric_rejection_side(self)
+
+    def control_sign(self) -> Literal[-1, 0, 1] | None:
+        """The ratio control sign that orients this row; see :func:`row_control_sign`."""
+        return row_control_sign(self)
+
     def p_value(self) -> float | None:
         """Return a presentation-only sampling p-value for this displayed result.
 
@@ -2605,7 +2615,8 @@ def _interval_side(
 
 
 def _set_side(
-    intervals: tuple[tuple[float | None, float | None], ...], null: float
+    intervals: tuple[tuple[float | Fraction | None, float | Fraction | None], ...],
+    null: float | Fraction,
 ) -> RejectionSide:
     if intervals and all(lo is not None and lo > null for lo, _ in intervals):
         return "greater"
@@ -2618,10 +2629,10 @@ def _sequential_decision(result: SequentialResult) -> RejectionSide | Literal[Fa
     if not result.rejects():
         return False
     if isinstance(result, AsymptoticSequentialResult):
-        # The crossed tail is the sign of the contrast at the registered null.
-        contrast = result.bounds.estimator_contrast
-        assert contrast is not None
-        return "greater" if contrast > 0 else "less"
+        # Every ratio-coordinate component must lie on one side of the null ratio;
+        # the contrast sign is a metric orientation, not a coordinate side.
+        components = tuple((part.lower, part.upper) for part in result.bounds.components)
+        return _set_side(components, 1 + result.checkpoint.cell.null_lift)
     bounds = result.bounds
     if bounds.empty:
         return "split"
@@ -2713,11 +2724,80 @@ def row_rejection_side(row: DecisionRow) -> RejectionSide | None:
 
     A two-sided binomial rejection lies on the tail with the smaller one-sided
     p-value; a sequential exact set on the side of the registered null ratio its
-    bounds exclude; an asymptotic set on the sign of its contrast at that null.
+    bounds exclude; an asymptotic set on the ratio components at that null.
     ``"split"`` names a rejecting set that lies on both sides of the null.
     """
     decision = _row_decision(row)
     return decision if isinstance(decision, str) else None
+
+
+def _asymptotic_contrast_side(row: DecisionRow) -> RejectionSide:
+    """The metric side of an asymptotic rejection whose control sign is unresolved.
+
+    The contrast ``t - (1+δ)c`` is already in the metric's order, so its sign names the
+    side whatever the control's sign when the null is zero or the side agrees with the
+    null's direction: a non-inferiority margin shown on the greater side, or a superiority
+    null on the less side. Otherwise the side depends on the unresolved sign, so it is
+    ``"split"``. Non-asymptotic rows have no contrast to read and are ``"split"``.
+    """
+    result = getattr(row, "sequential_result", None)
+    if not isinstance(result, AsymptoticSequentialResult):
+        return "split"
+    d = result.bounds.estimator_contrast
+    if d is None or d == 0:
+        return "split"
+    null = result.checkpoint.cell.null_lift
+    side: RejectionSide = "greater" if d > 0 else "less"
+    if null == 0 or (null < 0 and side == "greater") or (null > 0 and side == "less"):
+        return side
+    return "split"
+
+
+def metric_rejection_side(row: DecisionRow) -> RejectionSide | None:
+    """The rejection's side in the metric's own preference order, for direction.
+
+    :func:`row_rejection_side` names the side of the null ratio. For an asymptotic
+    sequential ratio, and for a fixed-reference relative set, the ratio side reverses
+    when the control functional is negative. An unresolved sign leaves the ratio side
+    unoriented: an asymptotic set then takes its side from the contrast where that side
+    is valid for the null (see :func:`_asymptotic_contrast_side`), and any other row names
+    no side. Every other row's side is already its metric side.
+    """
+    side = row_rejection_side(row)
+    if side is None:
+        return None
+    sign = row_control_sign(row)
+    if sign == 0:
+        return _asymptotic_contrast_side(row)
+    if side == "split" or sign is None:
+        return side
+    if sign < 0:
+        return "less" if side == "greater" else "greater"
+    return side
+
+
+def row_control_sign(row: DecisionRow) -> Literal[-1, 0, 1] | None:
+    """The sign of the control functional that orients a relative ratio row, read from
+    the ratio result and independent of the row's verdict.
+
+    ``None`` when the row has no ratio control to orient it: a non-ratio row, or a row
+    whose relative scale is defined by a confidence set, an additive null, or a refusal.
+    ``0`` names an unresolved sign: the metric side then comes from the contrast where it
+    is valid for the null, and otherwise names no side.
+    """
+    result = getattr(row, "sequential_result", None)
+    if result is not None:
+        if not isinstance(result, AsymptoticSequentialResult):
+            return None
+        return stopped_control_sign(result)
+    if (
+        getattr(row, "confidence_set", None) is None
+        and row.null_abs is None
+        and row.relative_unavailable_reason is None
+        and row.relative_confidence_set is not None
+    ):
+        return _reference_control_sign(row.relative_confidence_set)
+    return None
 
 
 def row_verdict(row: Any) -> bool | None:
@@ -3879,6 +3959,22 @@ def relative_confidence_set(
     )
 
 
+def _reference_critical(reference: JointContrastReference, alpha: float, alternative: str) -> float:
+    """The critical value at the reference tail: a directional ``alternative`` spends
+    the full ``alpha`` on one tail, a two-sided read spends ``alpha / 2`` on each."""
+    from scipy.stats import norm as _norm
+
+    tail = alpha / 2.0 if alternative == "two-sided" else alpha
+    if 2.0 * tail > alpha and alternative == "two-sided":
+        tail = math.nextafter(tail, 0.0)
+    return tail_isf(
+        student_t_isf if reference.kind == "t" else _norm.isf,
+        tail,
+        *((reference.df,) if reference.df is not None else ()),
+        what="joint relative reference",
+    )
+
+
 def _central_inversion(reference: JointContrastReference, alpha: float, alternative: str):
     """Invert the joint quadratic at the reference tail, before any directional closure.
 
@@ -3888,20 +3984,10 @@ def _central_inversion(reference: JointContrastReference, alpha: float, alternat
     set's pre-closure geometry and the central interval the row displays
     under the library's one-sided display convention.
     """
-    from scipy.stats import norm as _norm
-
     if alternative != "two-sided" and alpha >= 0.5:
         _raise("estimation.results.joint.invalid_set", reason="directional alpha must be below 0.5")
-    tail = alpha / 2.0 if alternative == "two-sided" else alpha
-    if 2.0 * tail > alpha and alternative == "two-sided":
-        tail = math.nextafter(tail, 0.0)
     try:
-        q = tail_isf(
-            student_t_isf if reference.kind == "t" else _norm.isf,
-            tail,
-            *((reference.df,) if reference.df is not None else ()),
-            what="joint relative reference",
-        )
+        q = _reference_critical(reference, alpha, alternative)
         a, c = Fraction(reference.a), Fraction(reference.c)
         q2 = Fraction(q) ** 2
         intervals = _quadratic_intervals(
@@ -3931,6 +4017,24 @@ def _relative_inversion(reference: JointContrastReference, alpha: float, alterna
     else:
         return central, central, geometry, reason
     return central, intervals, _relative_geometry(intervals), None
+
+
+def _reference_control_sign(relative: RelativeConfidenceSet) -> Literal[-1, 0, 1]:
+    """The sign of the reference control value, when the reference resolves it.
+
+    The sign is established when ``c**2`` exceeds the critical value squared times
+    ``var_c``, which excludes a zero control at the reference tail. An unresolved or
+    unavailable sign returns 0, which names no metric side.
+    """
+    reference = relative.reference
+    try:
+        q = _reference_critical(reference, relative.alpha, relative.alternative)
+    except (ArithmeticError, InvalidRequestError):
+        return 0
+    c = Fraction(reference.c)
+    if c * c <= Fraction(q) ** 2 * Fraction(reference.var_c):
+        return 0
+    return 1 if c > 0 else -1
 
 
 LiftEstimate.model_rebuild()

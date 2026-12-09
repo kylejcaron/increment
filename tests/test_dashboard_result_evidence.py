@@ -32,6 +32,7 @@ from increment.dashboard._format import (
     outcome_label,
     primary_method,
 )
+from increment.dashboard._html import _is_adverse
 from increment.declarations import CellKey
 from increment.estimation.inference import _joint_additive_bounds
 from increment.estimation.results import (
@@ -370,8 +371,6 @@ def test_result_surfaces_retain_precise_interval_levels(
     [(-0.03, -0.01, False), (-0.06, -0.03, True)],
 )
 def test_guardrail_warning_requires_evidence_beyond_safety_margin(lower, higher, adverse):
-    from increment.dashboard._html import _is_adverse
-
     row = {
         "role": "guardrail",
         "alternative": "greater",
@@ -380,6 +379,44 @@ def test_guardrail_warning_requires_evidence_beyond_safety_margin(lower, higher,
         "higher": higher,
     }
     assert _is_adverse(row) is adverse
+
+
+@pytest.mark.parametrize(
+    ("lower", "higher", "null_lift", "control_sign", "adverse"),
+    [
+        # A ratio falling 20% under a negative control is a metric rising 20%.
+        (-0.25, -0.15, 0.0, 1, True),
+        (-0.25, -0.15, 0.0, -1, False),
+        (-0.25, -0.15, 0.0, 0, False),
+        # The null mirrors with the interval: metric change in [-4%, -2%] against -5%.
+        (0.02, 0.04, 0.05, -1, False),
+        (0.06, 0.08, 0.05, -1, True),
+    ],
+)
+def test_primary_warning_reads_a_ratio_interval_in_the_metric_order(
+    lower, higher, null_lift, control_sign, adverse
+):
+    row = {
+        "preferred_direction": "increase",
+        "lower": lower,
+        "higher": higher,
+        "null_lift": null_lift,
+        "control_sign": control_sign,
+    }
+    assert _is_adverse(row) is adverse
+
+
+@pytest.mark.parametrize("control_sign", [-1, 0])
+def test_guardrail_warning_claims_nothing_on_the_ratio_order_of_a_reversed_control(control_sign):
+    row = {
+        "role": "guardrail",
+        "alternative": "greater",
+        "null_lift": -0.02,
+        "lower": -0.06,
+        "higher": -0.03,
+        "control_sign": control_sign,
+    }
+    assert _is_adverse(row) is False
 
 
 @pytest.mark.integration

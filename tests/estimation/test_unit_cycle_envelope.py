@@ -237,6 +237,18 @@ def test_envelope_rejection_side_survives_point_and_slope_rounding():
     )
 
 
+def test_adverse_envelope_rejection_at_a_margin_is_not_described_as_margin_met():
+    from increment.estimation.contrast import contrast_rejection_side
+
+    # The metric should increase, so a rejection on the less side at null 3 is adverse.
+    result = rounded_rejection_at_margin().model_copy(update={"preferred_direction": "increase"})
+    assert contrast_rejection_side(result) == "less"
+    text = contrast_results_to_readout([result])[0]["effect_interpretation"]
+    assert isinstance(text, str)
+    assert "(margin met)" not in text
+    assert "on the adverse side" in text
+
+
 @pytest.mark.parametrize(("alternative", "numerator", "side", "direction"), ZERO_NULL_REJECTIONS)
 def test_envelope_readout_interprets_the_rejection_its_p_value_decides(
     alternative, numerator, side, direction

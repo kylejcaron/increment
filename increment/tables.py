@@ -31,8 +31,10 @@ from increment._display import (
 from increment._interpretation import (
     _readout_cell_labels,
     interpret_readout,
+    negative_control_reverses,
     readout_evidence_columns,
     render_effect_interpretation,
+    row_metric_side,
 )
 from increment._optional import require_tables
 from increment._posterior_projection import _PosteriorQueryProjection, _project_posterior_query
@@ -148,6 +150,17 @@ def _has_additive_interval(estimate: Any) -> bool:
     )
 
 
+def _control_sign(est: object) -> int | None:
+    """The ratio control sign that orients a row, or ``None`` for rows without one."""
+    method = getattr(est, "control_sign", None)
+    if method is None:
+        return None
+    try:
+        return method()
+    except InvalidRequestError:
+        return None
+
+
 def _base_liftestimate_to_row(
     est: LiftEstimate | BreakoutEstimate | DailyLiftEstimate,
 ) -> dict[str, ReadoutValue]:
@@ -201,6 +214,9 @@ def _base_liftestimate_to_row(
         "estimand": getattr(est, "estimand", "itt"),
         "value_scale": getattr(est, "value_scale", "relative"),
         "preferred_direction": getattr(est, "preferred_direction", None),
+        "metric_rejection_side": row_metric_side(est),
+        "control_sign": _control_sign(est),
+        "reversed_control": negative_control_reverses(est),
         "note": getattr(est, "note", None),
         "inference": getattr(est, "inference", "fixed"),
         "analysis_population": getattr(est, "analysis_population", "assigned"),
@@ -805,6 +821,16 @@ def _resolve_trend_frame(
 # Rendered decision / metadata columns
 
 
+def _is_one_sided(value: Any) -> bool:
+    """A declared one-sided alternative. A missing marker is not one."""
+    return not _is_missing(value) and value in ("greater", "less")
+
+
+def _is_flag_set(value: Any) -> bool:
+    """A readout flag that is present and true. A NaN fill from a mixed row list is absent, not true."""
+    return not _is_missing(value) and bool(value)
+
+
 def _is_missing(value: Any) -> bool:
     """``None``, a float NaN (pandas' fill for keys absent in a mixed row
     list), or ``pd.NA``/``NaT`` - every shape "no value" takes in a readout
@@ -1271,6 +1297,41 @@ def _number_readout_caveats(
 type _ResultTone = Literal["favorable", "unfavorable", "detected", "inconclusive", "neutral"]
 
 
+def _negative_control(row: Mapping[str, Any]) -> bool:
+    """Whether a negative control turns the ratio's direction into the metric's."""
+    if _is_flag_set(row.get("reversed_control")):
+        return True
+    # Without a rejection side the row carries no reversal flag; the control sign alone orients it.
+    control = row.get("control_sign")
+    return (
+        _is_missing(row.get("metric_rejection_side")) and not _is_missing(control) and control == -1
+    )
+
+
+def _row_rejection_alternative(row: Mapping[str, Any]) -> str | None:
+    """The row's tested side, or ``None`` when its metric's rejection side is split or unresolved."""
+    # The metric's own preference order fixes direction; the ratio-scale side can point the other way.
+    metric_side = row.get("metric_rejection_side")
+    if not _is_missing(metric_side) and metric_side == "split":
+        return None
+    if not _is_missing(metric_side) and metric_side in ("greater", "less"):
+        return metric_side
+    alternative = row.get("alternative", "two-sided")
+    alternative = "two-sided" if _is_missing(alternative) else alternative
+    control = row.get("control_sign")
+    if _is_missing(control):
+        return alternative
+    # An unresolved control names no direction. A negative control reads a fixed-horizon ratio
+    # side in reverse; a sequential row's alternative is already in the metric's order.
+    if control == 0:
+        return None
+    inference = row.get("inference", "fixed")
+    fixed = _is_missing(inference) or inference == "fixed"
+    if control == -1 and fixed and alternative in ("greater", "less"):
+        return "less" if alternative == "greater" else "greater"
+    return alternative
+
+
 def _result_presentation(row: Mapping[str, Any]) -> tuple[_ResultTone, str]:
     """Return the semantic tone and concise headline result for one row."""
 
@@ -1333,7 +1394,9 @@ def _result_presentation(row: Mapping[str, Any]) -> tuple[_ResultTone, str]:
         and relative_set.geometry == "disconnected"
     )
     sequential_disconnected = (
-        not _is_missing(sequential_status) and sequential_status == "disconnected"
+        not _is_missing(sequential_status)
+        and sequential_status == "disconnected"
+        and row.get("metric_rejection_side") not in ("greater", "less")
     )
     if (_is_missing(decision_scale) or decision_scale != "absolute") and (
         relative_disconnected or sequential_disconnected
@@ -1345,26 +1408,37 @@ def _result_presentation(row: Mapping[str, Any]) -> tuple[_ResultTone, str]:
         return "detected", "Difference detected"
 
     favorable_alternative = "greater" if preferred == "increase" else "less"
-    alternative = row.get("alternative", "two-sided")
-    if _is_missing(alternative):
-        alternative = "two-sided"
+    alternative = _row_rejection_alternative(row)
+    if alternative is None:
+        return "detected", "Difference detected"
 
     decision_margin = row.get("null_abs")
     if _is_missing(decision_margin):
         decision_margin = row.get("null_lift", 0.0)
+    # A negative control flips the metric's own direction against the ratio's sign.
+    guardrail_margin = (
+        -cast(float, decision_margin)
+        if _negative_control(row) and not _is_missing(decision_margin)
+        else decision_margin
+    )
     role = row.get("role")
     is_guardrail = not _is_missing(role) and role == "guardrail"
     # A declared primary or secondary is labelled by its threshold below, never as a guardrail.
     infer_guardrail = _is_missing(role) or role not in ("primary", "secondary")
-    if alternative == favorable_alternative and (
-        is_guardrail
-        or (
-            infer_guardrail
-            and not _is_missing(decision_margin)
-            and (
-                cast(float, decision_margin) < 0.0
-                if preferred == "increase"
-                else cast(float, decision_margin) > 0.0
+    # Only a declared one-sided test can be a guardrail; the metric side sets its direction alone.
+    if (
+        _is_one_sided(row.get("alternative"))
+        and alternative == favorable_alternative
+        and (
+            is_guardrail
+            or (
+                infer_guardrail
+                and not _is_missing(decision_margin)
+                and (
+                    cast(float, guardrail_margin) < 0.0
+                    if preferred == "increase"
+                    else cast(float, guardrail_margin) > 0.0
+                )
             )
         )
     ):
@@ -1394,6 +1468,8 @@ def _result_presentation(row: Mapping[str, Any]) -> tuple[_ResultTone, str]:
             is_favorable = (cast(float, effect) > null) == (preferred == "increase")
         else:
             return "detected", "Difference detected"
+        if not sidecar and _negative_control(row):
+            is_favorable = not is_favorable
 
     if not _is_missing(decision_margin) and decision_margin != 0.0:
         above = is_favorable == (preferred == "increase")
