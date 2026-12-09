@@ -22,8 +22,8 @@ an inner/outer split instead of relaxing that pre-commitment.
 Results are on the absolute outcome scale, matching
 :mod:`increment.estimation.cate`. Rank tests follow Yadlowsky, Fleming,
 Shah, Brunskill and Wager (2021). Sorted-group and CLAN reports follow
-Chernozhukov, Demirer, Duflo and Fernandez-Val (2018) build a joint band
-for the group effects; this package instead Bonferroni-corrects across the
+Chernozhukov, Demirer, Duflo and Fernandez-Val (2018). That paper builds a joint
+band for the group effects; this package instead Bonferroni-corrects across the
 reported groups and CLAN rows.
 
 Randomized assignment uses centered inverse-propensity scores on an outcome
