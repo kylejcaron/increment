@@ -417,11 +417,11 @@ def _dr_holdout_ate_and_gates_effects(
 class TestDrPsiCalibrationUnderConfounding:
     """DR AUTOC rejects 2.8% of 500 reps on a confounded design.
 
-    The nominal acceptance band is the three-MC-SE interval around 5%. The DR
-    score is the observational route. On this linear DGP the randomized score
-    with baseline adjustment measured 3.4%, but that does not make it valid for
-    observational designs (nonlinear confounding and interval validity), so DR
-    remains the observational route.
+    The nominal acceptance band is the three-MC-SE interval around 5%. DR is
+    the observational route. Baseline adjustment on the randomized score is not
+    a substitute: on this linear DGP it can absorb the confounding, but that
+    does not make it valid for observational designs with nonlinear confounding
+    or for interval validity.
     """
 
     @staticmethod
