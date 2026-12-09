@@ -182,6 +182,8 @@ tests/oracles/test_winsor_positive_roots_oracle.py 1
 tests/parity_harness/cases.py 2
 # A moments replay's skip population is checked against the one private label formatter.
 tests/parity_harness/runner.py 1
+# Derived decisions for verdict codes no saved run gives today, including unknown future codes.
+tests/portfolio/test_archive.py 1
 tests/power/_sequential.py 11
 tests/power/test_binomial_planning.py 27
 tests/power/test_calibration.py 1
