@@ -8,6 +8,7 @@ Tests that exercise rendering are guarded with
 
 from __future__ import annotations
 
+import math
 import re
 import warnings
 from datetime import date
@@ -24,7 +25,12 @@ from increment.breakout.estimates import (
 )
 from increment.breakout.projection import to_frame
 from increment.estimation.inference import _joint_additive_bounds
-from increment.estimation.results import Estimate, LiftEstimate, RelativeConfidenceSet
+from increment.estimation.results import (
+    Estimate,
+    JointContrastReference,
+    LiftEstimate,
+    RelativeConfidenceSet,
+)
 from increment.estimators import AlwaysValid, estimate_sequential
 from increment.semantics.unit_cycle import UnitCycleTApproximation
 from increment.tables import (
@@ -3245,6 +3251,49 @@ def test_negative_control_two_sided_row_without_a_rejection_side_reads_the_metri
 def test_unresolved_control_selected_row_names_no_direction():
     row = _unsignificant_selected_ratio_row(0)
     assert _result_presentation(row) == ("detected", "Difference detected")
+
+
+def _negative_control_ratio_kwargs(alternative="greater"):
+    """A ratio row under a negative control whose lift is not significant."""
+    a, c, var = -0.5, -10.0, 9.0
+    relative = RelativeConfidenceSet(
+        reference=JointContrastReference(a=a, c=c, var_a=var, var_c=var, cov_ac=0.0),
+        alpha=0.05,
+        alternative=alternative,
+    )
+    lb, ub = _joint_additive_bounds(a, math.sqrt(var), 0.05, alternative, None)
+    return {
+        "method": "unadjusted",
+        "method_role": "decision",
+        "lift": relative.estimate(),
+        "relative_confidence_set": relative,
+        "abs_diff": a,
+        "abs_se": math.sqrt(var),
+        "abs_reference_kind": "normal",
+        "abs_lb": lb,
+        "abs_ub": ub,
+        "alternative": alternative,
+        "scale": "linear",
+    }
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        lambda kw: LiftEstimate(metric="m", group_id="treatment", **kw),
+        lambda kw: BreakoutEstimate(
+            metric="m", group_id="treatment", dimension="seg", dimension_value="a", **kw
+        ),
+        lambda kw: DailyLiftEstimate(
+            metric="m", group_id="treatment", ds=date(2025, 1, 1), sampling_available=True, **kw
+        ),
+    ],
+    ids=["lift", "breakout", "daily"],
+)
+def test_negative_control_ratio_row_emits_its_control_sign_from_every_producer(build):
+    (row,) = estimates_to_readout([build(_negative_control_ratio_kwargs())])
+    assert row["stat_sig"] is False
+    assert row["control_sign"] == -1
 
 
 @pytest.mark.parametrize(
