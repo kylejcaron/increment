@@ -4418,7 +4418,11 @@ def test_evaluation_population_preserves_post_trim_equal_cluster_weights():
         {"split": "outer"},
         {"retention": "overlap_trimmed"},
         {"score_method": "centered_ipw"},
-        {"score_method": "frozen_dr", "baseline_index": (0.0, 0.0)},
+        {
+            "score_method": "frozen_dr",
+            "nuisance_predictions": ((0.5, 0.5), (0.0, 0.0), (0.0, 0.0)),
+            "baseline_index": (0.0, 0.0),
+        },
         {"score_method": "custom", "baseline_index": (0.0, 0.0)},
         {"baseline_index": (0.0,)},
         {"baseline_index": (float("nan"), 0.0)},
@@ -4666,6 +4670,17 @@ def test_arm_constant_baseline_leaves_outcome_untouched():
     d = np.array([0.0, 0.0, 0.0, 1.0, 1.0, 1.0])
     baseline = np.array([0.0, 0.0, 0.0, 0.7, 0.7, 0.7])
     r, theta = _residualize(y, baseline, np.ones(6), d)
+    assert theta == 0.0 and np.array_equal(r, y)
+
+
+def test_overflowing_residual_falls_back_to_the_unadjusted_outcome():
+    """Catches a non-finite residual leaking into the adjusted holdout."""
+    from increment.estimation.targeting import _residualize
+
+    y = np.array([0.0, 1e150, 0.0, 0.0])
+    d = np.array([0.0, 0.0, 1.0, 1.0])
+    baseline = np.array([0.0, 1e-10, 1e150, 1e150])
+    r, theta = _residualize(y, baseline, np.ones(4), d)
     assert theta == 0.0 and np.array_equal(r, y)
 
 

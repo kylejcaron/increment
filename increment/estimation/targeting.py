@@ -1755,8 +1755,9 @@ def _residualize(
     theta = num / denom
     if not math.isfinite(theta) or theta == 0.0:
         return y.copy(), 0.0
+    centered = baseline - baseline[0]
     with np.errstate(over="ignore", invalid="ignore"):
-        residualized = y - theta * (baseline - float(np.average(baseline, weights=weights)))
+        residualized = y - theta * (centered - float(np.average(centered, weights=weights)))
     if not np.isfinite(residualized).all():
         return y.copy(), 0.0
     return residualized, float(theta)
