@@ -213,7 +213,7 @@ def _derived_at(entry: _Entry, program: _Program, row: _RunRow) -> datetime:
     """The earliest ledger-admissible date for a decision derived from this run."""
     rule = _effective_rule(entry, program)
     if rule is None:
-        raise ValueError("a derived decision requires an effective rule")
+        raise AssertionError("a derived decision requires an effective rule")
     dates = [row.pinned_at, rule[2]]
     if not entry.backfilled:
         dates.append(_declared_availability(entry))
@@ -232,7 +232,7 @@ def _derived_decision(
     """Build the ledger decision and evidence reference for the run's decision plan."""
     rule = _effective_rule(entry, program)
     if rule is None or run.decision_plan is None:
-        raise ValueError("a derived decision requires a run decision plan and effective rule")
+        raise AssertionError("a derived decision requires a run decision plan and effective rule")
     available_at = _derived_at(entry, program, row)
     committed_at = run.committed_at
     evidence = DecisionEvidence(
@@ -311,8 +311,7 @@ def _portfolio_experiment(
     """The experiment as a roster entry; its callers refuse an experiment without a rule."""
     rule = _effective_rule(entry, program)
     if rule is None:
-        message = f"experiment {experiment_id!r} has no decision rule"
-        raise ValueError(message)
+        raise AssertionError(f"experiment {experiment_id!r} has no decision rule")
     timeline = dict(_timeline(experiment_id, entry, program))
     if derived is not None:
         timeline["decisions"] = (derived[0],)

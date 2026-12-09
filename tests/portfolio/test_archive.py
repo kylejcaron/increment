@@ -35,7 +35,6 @@ from increment import (
     from_unit_day_artifact,
     run,
 )
-from increment._replication_evidence import removed_run_of
 from increment.decide import Registration, decide
 from increment.errors import CodedError, InvalidRequestError
 from increment.estimation.readout_types import cell_order
@@ -64,7 +63,13 @@ from increment.portfolio import (
     summarize_program,
 )
 from increment.results import AnalysisEnvelope
-from increment.semantics.design import Encouragement, ExclusionRestriction, UptakeSpec
+from increment.semantics.design import (
+    AdjustmentSet,
+    Encouragement,
+    ExclusionRestriction,
+    Observational,
+    UptakeSpec,
+)
 from increment.store import ParquetResultsStore, ResultsStore, Run
 from increment.synthesis import (
     Member,
@@ -81,11 +86,15 @@ FIXTURE = Path(__file__).parents[1] / "fixtures" / "experiment_archive_v1.json"
 FIXTURE_V2 = FIXTURE.with_name("experiment_archive_v2.json")
 MARKETS = ("east", "north", "south", "west")
 REGISTERED = datetime(2026, 1, 5, tzinfo=UTC)
-# The archive's clock reads NOW, after every saved run; BASE dates pins and removals before it.
-NOW = datetime.now(UTC).replace(microsecond=0) + timedelta(days=30)
-BASE = NOW - timedelta(days=20)
+# Runs are saved from SAVED_AT; BASE dates pins and removals after every save, before today.
+SAVED_AT = datetime(2026, 1, 10, tzinfo=UTC)
+BASE = datetime(2026, 2, 1, tzinfo=UTC)
 DAY = timedelta(days=1)
+MINUTE = timedelta(minutes=1)
 SECOND = timedelta(seconds=1)
+# LATER follows every pin and event the tests date, before today: rosters are read and
+# backfilled experiments registered there.
+LATER = BASE + 20 * DAY
 RULE: dict[str, Any] = {
     "rule_id": "checkout-ship",
     "rule_version": "1",
@@ -202,11 +211,6 @@ def _code(excinfo):
 
 def _utc(moment):
     return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-@pytest.fixture(autouse=True)
-def _frozen_clock(monkeypatch):
-    monkeypatch.setattr(archive_module, "_now", lambda: NOW)
 
 
 def test_saved_archive_reopens_equal_from_another_directory(tmp_path, monkeypatch):
@@ -364,18 +368,18 @@ def test_rule_is_declared_whole(tmp_path):
     _add_program(archive)
     archive.save()
     before = path.read_bytes()
+    # A minute ahead: any time after the current time refuses.
+    future = datetime.now(UTC) + MINUTE
     attempts = (
         (lambda: _add_program(archive, "checkout-v2", rule_id="checkout-ship"), "add_program"),
         (lambda: _register(archive, "east", rule_version="1"), "register"),
         (lambda: _add_program(archive, "checkout-v2", rule_available_at=REGISTERED), "add_program"),
         (
-            lambda: _add_program(
-                archive, "checkout-v2", **RULE | {"rule_available_at": NOW + SECOND}
-            ),
+            lambda: _add_program(archive, "checkout-v2", **RULE | {"rule_available_at": future}),
             "add_program",
         ),
-        (lambda: _register(archive, "east", registration_available_at=NOW + SECOND), "register"),
-        (lambda: _register(archive, "east", registered_at=NOW + SECOND), "register"),
+        (lambda: _register(archive, "east", registration_available_at=future), "register"),
+        (lambda: _register(archive, "east", registered_at=future), "register"),
     )
     expected = (
         ("model.field.missing", "rule_version"),
@@ -395,7 +399,7 @@ def test_rule_is_declared_whole(tmp_path):
             field,
         )
     with pytest.raises(InvalidRequestError) as excinfo:
-        archive.register_frame(pl.DataFrame([_registry_row("east", registered_at=NOW + SECOND)]))
+        archive.register_frame(pl.DataFrame([_registry_row("east", registered_at=future)]))
     context = excinfo.value.context
     assert (_code(excinfo), context["model"], context["field"]) == (
         "model.field.range",
@@ -872,6 +876,17 @@ def _key(saved_run):
     return [saved_run.experiment_id, saved_run.analysis_spec_hash, saved_run.run_id]
 
 
+def _save_at(store, record, committed_at, payload=None):
+    """Save ``record`` as committed at ``committed_at``; its paired ``payload`` follows the run."""
+    shift = committed_at - record.committed_at
+    moved = replace(record, captured_at=record.captured_at + shift, committed_at=committed_at)
+    store.put(moved)
+    handle = store.open_run(*_key(moved))
+    if payload is not None:
+        payload = payload | {"run_manifest_hash": handle.run.manifest_hash}
+    return handle, payload
+
+
 @pytest.fixture(scope="module")
 def market_template(tmp_path_factory):
     """Four paired markets, paired and unpaired re-runs of east, west with other arms; never written."""
@@ -879,25 +894,25 @@ def market_template(tmp_path_factory):
     store = ParquetResultsStore(root / "runs")
     keys = {}
     paired_runs = (*zip(MARKETS, EFFECTS, strict=True), ("east-paired-rerun", EFFECTS[0]))
+    saved_at = (SAVED_AT + i * MINUTE for i in range(len(paired_runs) + 2))
     for name, effect in paired_runs:
         experiment, reader = _market(name.removesuffix("-paired-rerun"), effect)
         with reader:
             paired = capture_joint(experiment, reader, protocol=JointProtocol(metrics=METRICS))
-        keys[name] = _key(paired.save(store).run)
-        (root / f"{name}.json").write_text(json.dumps(paired.to_payload()))
-    experiment, reader = _market("east", EFFECTS[0])
-    with reader:
-        keys["east-rerun"] = _key(run(experiment, reader, results_store=store).run)
-    experiment, reader = _market("west", EFFECTS[3], control="legacy", treatment="fast")
-    with reader:
-        keys["west-arms"] = _key(run(experiment, reader, results_store=store).run)
+        handle, payload = _save_at(store, paired.run, next(saved_at), paired.to_payload())
+        keys[name] = _key(handle.run)
+        (root / f"{name}.json").write_text(json.dumps(payload))
+    unpaired = (
+        ("east-rerun", _market("east", EFFECTS[0])),
+        ("west-arms", _market("west", EFFECTS[3], control="legacy", treatment="fast")),
+    )
+    for name, (experiment, reader) in unpaired:
+        with reader:
+            keys[name] = _key(_save_at(store, run(experiment, reader).run, next(saved_at))[0].run)
     experiment, reader = _market("west", EFFECTS[3])
     with reader:
         late = run(experiment, reader, run_id="west-late").run
-    assert isinstance(late, Run)
-    late = replace(late, captured_at=BASE + 12 * DAY, committed_at=BASE + 12 * DAY)
-    store.put(late)
-    keys["west-late"] = _key(late)
+    keys["west-late"] = _key(_save_at(store, late, BASE + 12 * DAY)[0].run)
     (root / "keys.json").write_text(json.dumps(keys))
     return root
 
@@ -954,13 +969,15 @@ def _saved_experiments(saved):
 def test_add_run_records_the_run_and_writes_its_paired_summary(saved):
     archive = _archive(saved)
     east, paired = saved.runs["east"], saved.paired["east"]
+    before = datetime.now(UTC)
     archive.add_run(saved.store, east, paired=paired)
+    after = datetime.now(UTC)
     archive.save()
 
     row = _saved_experiments(saved)["east"]["run"]
     pinned_at = datetime.fromisoformat(row.pop("pinned_at"))
     assert row == _row(east)
-    assert pinned_at == NOW
+    assert before <= pinned_at <= after
 
     payload = json.loads(_summary_path(saved, east).read_text())
     assert payload == paired.to_payload()
@@ -1051,8 +1068,9 @@ def test_remove_run_refuses_a_time_before_the_run_was_pinned(saved):
     archive.save()
     path = saved.root / "archive.json"
     written = path.read_bytes()
+    pinned_at = datetime.fromisoformat(_saved_experiments(saved)["east"]["run"]["pinned_at"])
     with pytest.raises(InvalidRequestError) as excinfo:
-        archive.remove_run("east", at=NOW - SECOND, note="removed too early")
+        archive.remove_run("east", at=pinned_at - SECOND, note="removed too early")
     assert (_code(excinfo), excinfo.value.context["event"]) == (
         "portfolio.event.invalid_chronology",
         "run removal",
@@ -1358,12 +1376,20 @@ def test_pin_before_registration_leaves_no_paired_summary(saved):
     assert not _summary_path(saved, saved.runs["east"]).exists()
 
 
+def _paired_east_saved_at(saved, committed_at):
+    """East's paired run saved again, in its own store, as committed at ``committed_at``."""
+    store = ParquetResultsStore(saved.root / "retimed")
+    handle, payload = _save_at(
+        store, saved.runs["east"], committed_at, saved.paired["east"].to_payload()
+    )
+    return store, handle.run, JointCapture.replay(payload, run=handle)
+
+
 @pytest.mark.integration
-def test_default_pin_follows_a_run_saved_on_a_clock_that_runs_ahead(saved, monkeypatch):
-    east = saved.runs["east"]
-    monkeypatch.setattr(archive_module, "_now", lambda: east.committed_at - SECOND)
+def test_default_pin_follows_a_run_saved_on_a_clock_that_runs_ahead(saved):
+    store, east, paired = _paired_east_saved_at(saved, datetime.now(UTC) + MINUTE)
     archive = _archive(saved)
-    archive.add_run(saved.store, east, paired=saved.paired["east"])
+    archive.add_run(store, east, paired=paired)
     archive.save()
 
     row = _saved_experiments(saved)["east"]["run"]
@@ -1371,15 +1397,14 @@ def test_default_pin_follows_a_run_saved_on_a_clock_that_runs_ahead(saved, monke
 
 
 @pytest.mark.integration
-def test_default_pin_refuses_a_run_saved_a_day_ahead_of_the_archiving_clock(saved, monkeypatch):
+def test_default_pin_refuses_a_run_saved_a_day_ahead_of_the_archiving_clock(saved):
     path = saved.root / "archive.json"
-    east = saved.runs["east"]
+    store, east, paired = _paired_east_saved_at(saved, datetime.now(UTC) + DAY)
     archive = _archive(saved)
     archive.save()
     written = path.read_bytes()
-    monkeypatch.setattr(archive_module, "_now", lambda: east.committed_at - DAY)
     with pytest.raises(InvalidRequestError) as excinfo:
-        archive.add_run(saved.store, east, paired=saved.paired["east"])
+        archive.add_run(store, east, paired=paired)
     context = excinfo.value.context
     assert (_code(excinfo), context["model"], context["field"]) == (
         "model.field.range",
@@ -1398,7 +1423,8 @@ def test_dates_in_the_future_refuse(saved):
     archive.add_run(saved.store, saved.runs["east"], paired=saved.paired["east"], pinned_at=BASE)
     archive.save()
     written = path.read_bytes()
-    future = NOW + SECOND
+    # A minute ahead: any pin, removal or exclusion after the current time refuses.
+    future = datetime.now(UTC) + MINUTE
     attempts = (
         (lambda: _pin(archive, saved, "north", future), "add_run", "pinned_at"),
         (lambda: _remove(archive, future), "remove_run", "at"),
@@ -1742,7 +1768,6 @@ def test_removed_run_note_survives_synthesis(saved):
         "code": "run_not_added",
         "context": {"removed_at": _utc(latest), "note": "arms were swapped"},
     }
-    assert removed_run_of(west.reason) == (_utc(latest), "arms were swapped")
     assert Replication.from_json(west.to_json()) == west
     result = synthesize(replications, records)
     assert SynthesisResult.from_json(result.to_json()) == result
@@ -2432,30 +2457,68 @@ def test_register_reads_arms_from_experiments_not_built_by_a_builder(tmp_path):
     payload["experiment_id"] = "saved-earlier"
     payload["design"]["retired_option"] = True  # a field Randomized forbids
     _register_experiment(archive, Experiment.from_json(json.dumps(payload)))
-    hand_built = replace(built, experiment_id="hand-built", design={"control_group": "current"})
-    _register_experiment(archive, hand_built)
+    declared = {
+        "hand-built": {"control_group": "current"},
+        "encouragement": ENCOURAGEMENT.model_dump(mode="json"),
+        "observational": Observational(
+            control_group="current", adjustment=AdjustmentSet(covariates=("x",))
+        ).model_dump(mode="json"),
+        "no-design": {},
+    }
+    for eid, design in declared.items():
+        _register_experiment(archive, replace(built, experiment_id=eid, design=design))
     arms = {
         eid: (member.control, member.treatment) for eid, member in _set_members(archive).items()
     }
-    assert arms == {"saved-earlier": ("current", "new"), "hand-built": ("current", "new")}
+    assert arms == dict.fromkeys(("saved-earlier", *declared), ("current", "new"))
     archive.save()
     before = path.read_bytes()
 
-    unreadable = replace(built, experiment_id="unreadable", design={"control_group": 7})
-    with pytest.raises(InvalidRequestError) as excinfo:
-        _register_experiment(archive, unreadable)
-    context = excinfo.value.context
-    assert (_code(excinfo), context["field"], context["value"]) == (
-        "model.field.type",
-        "experiment",
-        "unreadable",
-    )
     bandit = replace(
         built, experiment_id="bandit", design={"mechanism": "bandit", "control_group": "current"}
     )
     with pytest.raises(InvalidRequestError) as excinfo:
         _register_experiment(archive, bandit)
     assert _code(excinfo) == "design.mechanism_unsupported"
+    archive.save()
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    "design",
+    [
+        {"control_group": 7},
+        {"control_group": ""},
+        {"control_group": "current", "allocation": ["current", "new"]},
+        {"control_group": "current", "allocation": {1: 0.5, "new": 0.5}},
+        {"kind": "switchback", "identification": "current"},
+        ("current", "new"),
+        None,
+    ],
+    ids=[
+        "integer-control",
+        "empty-control",
+        "list-allocation",
+        "integer-arm",
+        "text-identification",
+        "tuple-design",
+        "no-design",
+    ],
+)
+def test_register_refuses_an_experiment_whose_arms_are_unreadable(tmp_path, design):
+    path = tmp_path / "archive.json"
+    archive = ExperimentArchive.create(path)
+    _add_program(archive)
+    archive.save()
+    before = path.read_bytes()
+    with pytest.raises(InvalidRequestError) as excinfo:
+        _register_experiment(archive, replace(_experiment("east"), design=design))
+    context = excinfo.value.context
+    assert (_code(excinfo), context["field"], context["value"]) == (
+        "model.field.type",
+        "experiment",
+        "east",
+    )
     archive.save()
     assert path.read_bytes() == before
 
@@ -2871,36 +2934,6 @@ NORTH = f"{REGISTER_FRAME}[row 2, 'north']"
         ),
         pytest.param(
             pd.DataFrame,
-            {"registered_at": pd.Timestamp("2026-01-05T00:00:00.000000001Z")},
-            "model.field.range",
-            {"model": NORTH, "field": "registered_at"},
-            id="time-with-nanoseconds",
-        ),
-        pytest.param(
-            lambda rows: pl.from_pandas(pd.DataFrame(rows)),
-            {"registered_at": pd.Timestamp("2026-01-05T00:00:00.000000001Z")},
-            "model.field.range",
-            {"model": NORTH, "field": "registered_at"},
-            id="polars-time-with-nanoseconds",
-        ),
-        pytest.param(
-            lambda rows: pd.DataFrame(rows).astype(
-                {"registered_at": "timestamp[ns, tz=UTC][pyarrow]"}
-            ),
-            {"registered_at": pd.Timestamp("2026-01-05T00:00:00.000000001Z")},
-            "model.field.range",
-            {"model": NORTH, "field": "registered_at"},
-            id="pyarrow-backed-time-with-nanoseconds",
-        ),
-        pytest.param(
-            lambda rows: pd.DataFrame(rows).astype({"registered_at": object}),
-            {"registered_at": pd.Timestamp("2026-01-05T00:00:00.000000001Z")},
-            "model.field.range",
-            {"model": NORTH, "field": "registered_at"},
-            id="object-column-time-with-nanoseconds",
-        ),
-        pytest.param(
-            pd.DataFrame,
             {"registered_at": pd.Timestamp("2026-01-05T00:00:00.000000001")},
             "model.field.type",
             {"model": NORTH, "field": "registered_at"},
@@ -2922,6 +2955,36 @@ def test_register_frame_changes_nothing_when_a_row_refuses(tmp_path, backend, no
         archive.register_frame(frame)
     assert _code(excinfo) == code
     assert {key: excinfo.value.context[key] for key in context} == context
+    archive.save()
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    "backend",
+    [
+        pd.DataFrame,
+        lambda rows: pl.from_pandas(pd.DataFrame(rows)),
+        lambda rows: pd.DataFrame(rows).astype({"registered_at": "timestamp[ns, tz=UTC][pyarrow]"}),
+        lambda rows: pd.DataFrame(rows).astype({"registered_at": object}),
+    ],
+    ids=["pandas", "polars", "pyarrow-backed", "object-column"],
+)
+def test_register_frame_refuses_a_time_finer_than_a_microsecond_on_every_table_library(
+    tmp_path, backend
+):
+    archive, path, before = _saved_with_south(tmp_path)
+    fine = pd.Timestamp("2026-01-05T00:00:00.000000001Z")
+    frame = backend(
+        [_registry_row("east"), _registry_row("west"), _registry_row("north", registered_at=fine)]
+    )
+    with pytest.raises(InvalidRequestError) as excinfo:
+        archive.register_frame(frame)
+    context = excinfo.value.context
+    assert (_code(excinfo), context["model"], context["field"]) == (
+        "model.field.range",
+        NORTH,
+        "registered_at",
+    )
     archive.save()
     assert path.read_bytes() == before
 
@@ -3322,9 +3385,11 @@ def test_rule_declared_after_the_decision_refuses(tmp_path):
 
 def test_record_refuses_future_times(tmp_path):
     archive = _rule_archive(tmp_path)
+    now = datetime.now(UTC)
+    future = now + MINUTE
     for stop, field in (
-        (_stop(NOW + SECOND), "occurred_at"),
-        (_stop(NOW, NOW + SECOND), "available_at"),
+        (_stop(future), "occurred_at"),
+        (_stop(now, future), "available_at"),
     ):
         with pytest.raises(InvalidRequestError) as excinfo:
             archive.record("east", stop)
@@ -3544,7 +3609,7 @@ def test_backfilled_experiment_holds_its_catalog_facts(saved):
     archive = _archive(saved)
     for eid in ("east", "west"):
         _register(
-            archive, eid, replace=True, registered_at=NOW - DAY, backfilled=eid == "east", **RULE
+            archive, eid, replace=True, registered_at=LATER - DAY, backfilled=eid == "east", **RULE
         )
     _pin(archive, saved, "east", BASE + DAY)
     archive.record("east", _decision(BASE + 2 * DAY))
@@ -3557,7 +3622,7 @@ def test_backfilled_experiment_holds_its_catalog_facts(saved):
         archive,
         "north",
         replace=True,
-        registered_at=NOW - DAY,
+        registered_at=LATER - DAY,
         backfilled=True,
         rule_id="checkout-ship",
         rule_version="3",
@@ -3694,7 +3759,8 @@ def test_record_frame_records_like_record_per_row(tmp_path, backend):
         ),
         pytest.param(
             pd.DataFrame,
-            _stop_row("west", NOW + SECOND),
+            # A day ahead of collection, so the row is still in the future when the test runs.
+            _stop_row("west", datetime.now(UTC) + DAY),
             "model.field.range",
             {"model": WEST_ROW_2, "field": "occurred_at"},
             id="future-time",
@@ -3903,64 +3969,62 @@ def test_record_frame_refuses_an_unusable_frame_before_any_change(tmp_path, buil
     assert (tmp_path / "archive.json").read_bytes() == before
 
 
+LOSS = ("loss", "A primary metric moved in the harmful direction.")
+INCONCLUSIVE = (
+    "inconclusive",
+    "The run's decision plan did not reach a decision: a primary metric showed no clear effect "
+    "or a guardrail was not cleared.",
+)
+
+
 @pytest.mark.parametrize(
-    ("status", "codes", "expected"),
+    ("status", "codes", "outcome"),
     [
-        (
-            "pass",
-            (),
-            (
-                "win",
-                "The run's decision plan passed: the primary metrics improved and every guardrail was cleared.",
-            ),
-        ),
-        (
-            "block",
-            ("decision.primary.adverse",),
-            ("loss", "A primary metric moved in the harmful direction."),
-        ),
-        (
-            "block",
-            ("decision.primary.adverse", "decision.primary.not_rejected"),
-            ("loss", "A primary metric moved in the harmful direction."),
-        ),
-        (
-            "block",
-            ("decision.primary.not_rejected",),
-            (
-                "inconclusive",
-                "The run's decision plan did not reach a decision: a primary metric showed no clear effect or a guardrail was not cleared.",
-            ),
-        ),
-        (
-            "block",
-            ("decision.primary.direction_not_established",),
-            (
-                "inconclusive",
-                "The run's decision plan did not reach a decision: a primary metric showed no clear effect or a guardrail was not cleared.",
-            ),
-        ),
-        (
-            "block",
-            ("decision.guardrail.not_certified",),
-            (
-                "inconclusive",
-                "The run's decision plan did not reach a decision: a primary metric showed no clear effect or a guardrail was not cleared.",
-            ),
-        ),
-        ("block", ("decision.primary.adverse", "integrity.not_checked_missing_counts"), None),
+        ("block", ("decision.primary.direction_not_established",), "inconclusive"),
         ("block", ("integrity.unknown",), None),
         ("not_evaluated", ("decision.primary.not_evaluated",), None),
-        ("not_evaluated", ("decision.primary.direction_unspecified",), None),
         ("not_evaluated", ("decision.guardrail.not_evaluated",), None),
         ("block", ("decision.primary.not_rejected", "decision.future_code"), None),
     ],
 )
-def test_derived_outcome_follows_the_spec_table(status, codes, expected):
+def test_codes_no_saved_run_gives_today_derive_as_the_spec_table_says(status, codes, outcome):
+    # Private on purpose: no public run yields these verdicts, and an unknown future code
+    # must never become a decision.
     from increment.decide.evaluator import ProgramVerdict
     from increment.portfolio._archive_history import _derived_outcome
 
-    assert _derived_outcome(ProgramVerdict(status, codes)) == expected
+    derived = _derived_outcome(ProgramVerdict(status, codes))
+    assert (None if derived is None else derived[0]) == outcome
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("run_options", "expected"),
+    [
+        pytest.param({"effects": {"value": -1.0}}, LOSS, id="adverse-primary"),
+        pytest.param(
+            {"effects": {"value": -1.0, "second": 0.0}, "primary": ("value", "second")},
+            LOSS,
+            id="adverse-beside-null-primary",
+        ),
+        pytest.param({"effects": {"value": 0.0}}, INCONCLUSIVE, id="null-primary"),
+        pytest.param({"effects": {"guard": 1.0}}, INCONCLUSIVE, id="guardrail-not-cleared"),
+        pytest.param(
+            {"effects": {"value": -1.0}, "allocation": {"control": 0.99, "treatment": 0.01}},
+            None,
+            id="failed-sample-ratio-check",
+        ),
+        pytest.param({"directions": {"value": None}}, None, id="primary-without-direction"),
+    ],
+)
+def test_decision_roster_derives_the_outcome_the_spec_table_gives(tmp_path, run_options, expected):
+    store = ParquetResultsStore(tmp_path / "runs")
+    archive, _ = _archive_with_run(tmp_path, store, **run_options)
+    entry = next(
+        item for item in archive.decision_roster(store, "checkout") if item.experiment_id == "exp"
+    )
+    derived = tuple((decision.outcome, decision.reason) for decision in entry.decisions)
+    assert derived == (() if expected is None else (expected,))
 
 
 class _NoReads:
@@ -3976,60 +4040,68 @@ def _planned_run(
     store,
     experiment_id="exp",
     *,
-    treatment_higher=True,
-    allocation=True,
+    effects=None,
+    primary="value",
+    directions=None,
+    allocation=None,
     third_arm=False,
-    decision_plan=True,
     run_id=None,
 ):
+    """A saved four-units-per-arm run.
+
+    ``effects`` shifts treatment per metric; ``allocation`` replaces the even split, and
+    ``False`` declares none.
+    """
     from increment import AnalysisPlan, ExperimentMetric, Randomized
 
-    control = [1.0, 1.01, 0.99, 1.0]
-    treatment = [2.0, 2.01, 1.99, 2.0] if treatment_higher else [0.0, 0.01, -0.01, 0.0]
+    effects = {"value": 1.0, "guard": 0.0} | (effects or {})
+    directions: dict[str, Any] = {"guard": "decrease"} | (directions or {})
+    noise = [0.0, 0.01, -0.01, 0.0]
+    level = {"guard": 10.0}
     arms = ["control"] * 4 + ["treatment"] * 4
-    values = control + treatment
-    guard = [10.0, 10.01, 9.99, 10.0] * 2
-    allocation_map = {"control": 0.5, "treatment": 0.5}
+    columns = {
+        metric: [level.get(metric, 1.0) + e for e in noise]
+        + [level.get(metric, 1.0) + effect + e for e in noise]
+        for metric, effect in effects.items()
+    }
+    even = {"control": 0.5, "treatment": 0.5}
     if third_arm:
         arms += ["other"] * 4
-        values += [0.0, 0.01, -0.01, 0.0]
-        guard += [10.0, 10.01, 9.99, 10.0]
-        allocation_map = {"control": 1 / 3, "treatment": 1 / 3, "other": 1 / 3}
-    plan = (
-        AnalysisPlan(primary="value", guardrails=[ExperimentMetric(metric="guard", margin_abs=0.5)])
-        if decision_plan
-        else None
+        for metric, values in columns.items():
+            values += [level.get(metric, 0.0) + e for e in noise]
+        even = {"control": 1 / 3, "treatment": 1 / 3, "other": 1 / 3}
+    allocation = even if allocation is None else allocation
+    design = (
+        Randomized(control_group="control")
+        if allocation is False
+        else Randomized(
+            control_group="control", allocation=allocation, allocation_scheme="independent"
+        )
+    )
+    plan = AnalysisPlan(
+        primary=primary, guardrails=[ExperimentMetric(metric="guard", margin_abs=0.5)]
     )
 
     experiment, reader = from_frame(
         pd.DataFrame(
-            {
-                "unit": [f"{experiment_id}-{i}" for i in range(len(arms))],
-                "arm": arms,
-                "value": values,
-                "guard": guard,
-            }
+            {"unit": [f"{experiment_id}-{i}" for i in range(len(arms))], "arm": arms} | columns
         ),
         shape="summary",
         unit="unit",
         group="arm",
-        design=Randomized(
-            control_group="control",
-            **(
-                {"allocation": allocation_map, "allocation_scheme": "independent"}
-                if allocation
-                else {}
-            ),
-        ),
+        design=design,
         metrics=[
-            MetricSpec(name="value", type="mean", preferred_direction="increase"),
-            MetricSpec(name="guard", type="mean", preferred_direction="decrease"),
+            MetricSpec(
+                name=metric, type="mean", preferred_direction=directions.get(metric, "increase")
+            )
+            for metric in effects
         ],
         plan=plan,
         experiment_id=experiment_id,
     )
     with reader:
-        return run(experiment, reader, results_store=store, run_id=run_id).run
+        saved_run = run(experiment, reader, run_id=run_id).run
+    return _save_at(store, saved_run, SAVED_AT)[0].run
 
 
 def _archive_with_run(tmp_path, store, *, experiment_id="exp", backfilled=False, **run_options):
@@ -4039,7 +4111,7 @@ def _archive_with_run(tmp_path, store, *, experiment_id="exp", backfilled=False,
         experiment_id,
         control="control",
         treatment="treatment",
-        registered_at=NOW - DAY if backfilled else REGISTERED,
+        registered_at=LATER - DAY if backfilled else REGISTERED,
         backfilled=backfilled,
     )
     saved_run = _planned_run(store, experiment_id, **run_options)
@@ -4175,77 +4247,101 @@ def test_decision_roster_does_not_derive_from_a_different_control_cell(tmp_path)
         item for item in archive.decision_roster(store, "checkout") if item.experiment_id == "exp"
     )
     assert entry.decision_derived_from is None
-    assert summarize_decisions((entry,), as_of=NOW).rows[0].status == "missing"
+    assert summarize_decisions((entry,), as_of=LATER).rows[0].status == "missing"
 
 
 @pytest.mark.integration
-def test_explicit_control_cell_matches_even_when_roster_omits_control(tmp_path):
-    from increment.portfolio._archive_history import _decision_arms_match
-
+def test_decision_roster_evaluates_a_contrast_naming_the_registered_control(tmp_path):
     store = ParquetResultsStore(tmp_path / "runs")
+    archive = _rule_archive(tmp_path)
+    _register(archive, "exp", control="control", treatment="treatment")
     source_run = _planned_run(store, "exp")
-    original = next(
-        cell
+    run_id = source_run.run_id + "-explicit-control"
+    # Every decision cell names the registered control; the source roster names another.
+    keys = {
+        cell.identity.key: cell.identity.key.model_copy(
+            update={
+                "kind": "contrast",
+                "group_id": None,
+                "control_group": "control",
+                "treatment_group": "treatment",
+                "aggregation": "sum",
+                "value_scale": "absolute",
+            }
+        )
         for cell in source_run.cells
-        if cell.identity.key.method_role == "decision" and cell.identity.key.group_id == "treatment"
-    )
-    contrast_key = original.identity.key.model_copy(
-        update={
-            "kind": "contrast",
-            "group_id": None,
-            "control_group": "control",
-            "treatment_group": "treatment",
-            "aggregation": "sum",
-            "value_scale": "absolute",
-        }
-    )
-    contrast = replace(
-        original, identity=original.identity.model_copy(update={"key": contrast_key})
+    }
+    cells = tuple(
+        replace(
+            cell,
+            identity=cell.identity.model_copy(update={"key": keys[cell.identity.key]}),
+            provenance=replace(cell.provenance, run_id=run_id),
+        )
+        for cell in source_run.cells
     )
     metadata = source_run.metadata
     assert metadata is not None
-    snapshot_id = original.identity.source_snapshot_id
-    assert snapshot_id is not None
-    source = metadata.scope.by_source[snapshot_id]
-    record = next(
-        item
-        for item in metadata.cells
-        if item.source_snapshot_id == snapshot_id and item.cell == original.identity.key
+
+    def contrasts(members):
+        return tuple(sorted((keys[key] for key in members), key=cell_order))
+
+    scope = metadata.scope.model_copy(
+        update={
+            "cells": contrasts(metadata.scope.cells),
+            "decision_cells": contrasts(metadata.scope.decision_cells),
+            "families": tuple(
+                family.model_copy(update={"members": contrasts(family.members)})
+                for family in metadata.scope.families
+            ),
+            "by_source": {
+                snapshot: source.model_copy(
+                    update={
+                        "cells": contrasts(source.cells),
+                        "decision_cells": contrasts(source.decision_cells),
+                        "rosters": tuple(
+                            roster.model_copy(update={"control_group": "other"})
+                            for roster in source.rosters
+                        ),
+                    }
+                )
+                for snapshot, source in metadata.scope.by_source.items()
+            },
+        }
     )
     metadata = metadata.model_copy(
         update={
-            "cells": (record.model_copy(update={"cell": contrast_key}),),
-            "scope": metadata.scope.model_copy(
-                update={
-                    "cells": (contrast_key,),
-                    "decision_cells": (contrast_key,),
-                    "families": (),
-                    "by_source": {
-                        snapshot_id: source.model_copy(
-                            update={
-                                "cells": (contrast_key,),
-                                "decision_cells": (contrast_key,),
-                                "rosters": tuple(
-                                    roster.model_copy(update={"control_group": "other"})
-                                    for roster in source.rosters
-                                ),
-                            }
-                        )
-                    },
-                }
+            "cells": tuple(
+                record.model_copy(update={"cell": keys[record.cell]}) for record in metadata.cells
             ),
+            "scope": scope,
+            "run_id": run_id,
         }
     )
-    run_with_contrast = replace(
+    scope_hashes = dict(source_run.cell_scope_hashes)
+    changed_run = replace(
         source_run,
-        cells=(contrast,),
-        expected_roster=(contrast.identity,),
-        cell_scope_hashes=((contrast.identity.hash(), source_run.cell_scope_hashes[0][1]),),
+        run_id=run_id,
+        cells=cells,
+        expected_roster=tuple(cell.identity for cell in cells),
+        cell_scope_hashes=tuple(
+            (changed.identity.hash(), scope_hashes[cell.identity.hash()])
+            for changed, cell in zip(cells, source_run.cells, strict=True)
+        ),
         metadata=metadata,
         _stored_metadata_sha256=None,
         _normalized_metadata_sha256=None,
     )
-    assert _decision_arms_match(run_with_contrast, "control", "treatment")
+    store.put(changed_run)
+    archive.add_run(store, changed_run, pinned_at=BASE + 2 * DAY)
+
+    # The arms match, so the run's decision plan evaluates the contrasts; a mismatch would
+    # skip derivation silently. These hand-built contrasts carry no result, which it refuses.
+    with pytest.raises(InvalidRequestError) as excinfo:
+        archive.decision_roster(store, "checkout")
+    assert (_code(excinfo), excinfo.value.context["run_id"]) == (
+        "store.decision.reference_invalid",
+        run_id,
+    )
 
 
 def test_decision_roster_derives_from_the_run_on_record(tmp_path):
@@ -4314,7 +4410,7 @@ def test_no_decision_is_derived_without_valid_allocated_registered_arms(tmp_path
         item for item in archive.decision_roster(store, "checkout") if item.experiment_id == "exp"
     )
     assert entry.decisions == ()
-    assert summarize_decisions((entry,), as_of=NOW).rows[0].status == "missing"
+    assert summarize_decisions((entry,), as_of=LATER).rows[0].status == "missing"
 
 
 @pytest.mark.integration
@@ -4341,7 +4437,7 @@ def test_derived_decision_is_dated_when_the_ledger_admits_it(tmp_path, case):
         item for item in archive.decision_roster(store, "checkout") if item.experiment_id == "exp"
     )
     assert entry.decisions[0].occurred_at == entry.decisions[0].available_at == expected
-    assert summarize_decisions((entry,), as_of=NOW).rows[0].status == "win"
+    assert summarize_decisions((entry,), as_of=LATER).rows[0].status == "win"
 
 
 @pytest.mark.integration
@@ -4372,7 +4468,7 @@ def test_recorded_stop_and_integrity_finding_suppress_derivation(tmp_path):
             if item.experiment_id == "exp"
         )
         assert entry.decisions == ()
-        assert summarize_decisions((entry,), as_of=NOW).rows[0].status == expected
+        assert summarize_decisions((entry,), as_of=LATER).rows[0].status == expected
 
 
 @pytest.mark.integration
@@ -4433,8 +4529,10 @@ def test_switchback_run_without_a_decision_plan_stays_missing(tmp_path):
         assignment=_assignment(),
         experiment_id="exp",
     )
+    # A saved switchback run keeps no decision plan; save it once, then again in the past.
     with reader:
-        saved_run = run(experiment, reader, results_store=store).run
+        record = run(experiment, reader, results_store=ParquetResultsStore(tmp_path / "now")).run
+    saved_run = _save_at(store, record, SAVED_AT)[0].run
 
     archive = _rule_archive(tmp_path)
     _register(archive, "exp", control="off", treatment="on")
@@ -4443,7 +4541,7 @@ def test_switchback_run_without_a_decision_plan_stays_missing(tmp_path):
         item for item in archive.decision_roster(store, "checkout") if item.experiment_id == "exp"
     )
     assert entry.decisions == ()
-    assert summarize_decisions((entry,), as_of=NOW).rows[0].status == "missing"
+    assert summarize_decisions((entry,), as_of=LATER).rows[0].status == "missing"
 
 
 def _prior_archive(
@@ -5075,7 +5173,8 @@ def test_backfilled_experiment_is_reported_from_its_import(saved):
     _register(archive, "central", registered_at=BASE + 8 * DAY, backfilled=True)
     experiment, reader = _market("central", EFFECTS[0])
     with reader:
-        central = run(experiment, reader, results_store=saved.store).run
+        central = run(experiment, reader).run
+    central = _save_at(saved.store, central, SAVED_AT)[0].run
     archive.add_run(saved.store, central, pinned_at=BASE + DAY)
     archive.record("central", _stop(BASE + 2 * DAY))
 
@@ -5125,7 +5224,7 @@ def _replaced_after_the_cutoff(tmp_path, store):
     archive.add_run(store, _planned_run(store, "pilot", run_id="pilot-1"), pinned_at=BASE + DAY)
     before, rows = _pilot_rows(archive, store, C)
     assert rows == {"pilot": ("win", "pilot-1")}
-    second = _planned_run(store, "pilot", run_id="pilot-2", treatment_higher=False)
+    second = _planned_run(store, "pilot", run_id="pilot-2", effects={"value": -1.0})
     handle = store.open_run("pilot", second.analysis_spec_hash, second.run_id)
     verdict = decide(handle, Registration(registration_hash=second.decision_plan.registration_hash))
     assert "decision.primary.adverse" in verdict.program.reason_codes
@@ -5145,7 +5244,7 @@ def _pinned_at_the_cutoff(tmp_path, store):
 def _sharing_a_run_id(tmp_path, store):
     archive = _pilot_archive(tmp_path, "pilot", "pilot-b")
     archive.add_run(store, _planned_run(store, "pilot", run_id="shared"), pinned_at=BASE + DAY)
-    loss = _planned_run(store, "pilot-b", run_id="shared", treatment_higher=False)
+    loss = _planned_run(store, "pilot-b", run_id="shared", effects={"value": -1.0})
     archive.add_run(store, loss, pinned_at=BASE + DAY)
     assert _pilot_rows(archive, store, C)[1] == {
         "pilot": ("win", "shared"),

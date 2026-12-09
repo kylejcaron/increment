@@ -13,7 +13,6 @@ import polars as pl
 import pytest
 
 from increment import from_frame, run
-from increment._replication_evidence import admit_roster
 from increment.errors import CapabilityError, IncrementWarning, InvalidRequestError, WireFormatError
 from increment.estimation.priors import Normal
 from increment.frame import MetricSpec
@@ -206,7 +205,9 @@ def test_set_not_declared_independent_refuses_synthesis(dependence):
     ],
     ids=["selected", "dependent", "shared-group", "repeated-looks", "mixed-units"],
 )
-def test_admit_roster_refuses_each_set_hazard_without_records(roster_update, member_update, code):
+def test_synthesize_refuses_each_set_hazard_before_reading_records(
+    roster_update, member_update, code
+):
     a = _member("checkout-a")
     b = _member("checkout-b")
     if member_update == "shared_group":
@@ -217,7 +218,7 @@ def test_admit_roster_refuses_each_set_hazard_without_records(roster_update, mem
     if roster_update is not None:
         roster = roster.model_copy(update=roster_update)
     with pytest.raises((CapabilityError, InvalidRequestError)) as exc:
-        admit_roster(roster)
+        synthesize(roster, ())
     assert exc.value.code == code
 
 
