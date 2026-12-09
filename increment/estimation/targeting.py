@@ -4002,7 +4002,7 @@ def _resampled_holdout(holdout: _Holdout, rows: np.ndarray, instances: np.ndarra
             else holdout.deployment_source_ids
         )[rows],
         bootstrap_population=None,
-        baseline=None if holdout.baseline is None else holdout.baseline[rows],
+        baseline=None,
     )
 
 

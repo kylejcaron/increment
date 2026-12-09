@@ -3310,6 +3310,7 @@ def test_posterior_query_rendering_identifies_the_affected_arm():
 
 
 def test_cate_validation_cell_round_trips_the_roster_baseline():
+    """Catches a serialized CATE validation dropping the roster baseline or baseline slope on reload."""
     from increment.estimation.targeting import CateValidation
     from increment.estimators import validate_cate
     from increment.result_envelope import AnalysisEnvelope, ResultCell
@@ -3326,6 +3327,7 @@ def test_cate_validation_cell_round_trips_the_roster_baseline():
     )
     assert report.evaluation_population is not None
     assert report.evaluation_population.baseline_index is not None
+    assert report.baseline_slope is not None
     cell = report.as_cell()
     restored = (
         ResultCell.from_payload(json.loads(json.dumps(cell.to_payload()))),
@@ -3335,3 +3337,4 @@ def test_cate_validation_cell_round_trips_the_roster_baseline():
         assert candidate.row_payload is not None
         decoded = CateValidation.model_validate(candidate.row_payload["data"])
         assert decoded.evaluation_population == report.evaluation_population
+        assert decoded.baseline_slope == report.baseline_slope

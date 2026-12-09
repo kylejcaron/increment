@@ -4731,12 +4731,15 @@ def test_roster_baseline_rebuilds_the_adjusted_slope():
     assert theta == pytest.approx(v.baseline_slope, abs=1e-12)
 
 
-def _cluster_randomized_fixture(clusters: int = 80, size: int = 4) -> dict:
+def _cluster_randomized_fixture(
+    clusters: int = 80, size: int = 4, sizes: np.ndarray | None = None
+) -> dict:
     rng = np.random.default_rng(109)
-    cluster_ids = np.repeat([f"c{g:03}" for g in range(clusters)], size)
+    sizes = np.full(clusters, size) if sizes is None else np.asarray(sizes)
+    cluster_ids = np.repeat([f"c{g:03}" for g in range(clusters)], sizes)
     n = cluster_ids.size
     spend = rng.normal(size=n)
-    d = np.repeat(np.tile([0.0, 1.0], clusters // 2), size)
+    d = np.repeat(np.tile([0.0, 1.0], clusters // 2), sizes)
     y = 1.5 * spend + d * (0.5 + 1.2 * spend) + rng.normal(0.0, 0.5, n)
     return {
         "y": y,
@@ -4745,6 +4748,31 @@ def _cluster_randomized_fixture(clusters: int = 80, size: int = 4) -> dict:
         "unit_ids": np.array([f"u{i}" for i in range(n)]),
         "cluster_ids": cluster_ids,
     }
+
+
+def test_clustered_baseline_slope_is_equal_cluster_wls_on_the_holdout():
+    """Catches a clustered baseline slope estimated with unit rather than equal-cluster weights."""
+    sizes = np.random.default_rng(5).integers(2, 9, size=80)
+    f = _cluster_randomized_fixture(clusters=80, sizes=sizes)
+    v = validate_cate_arrays(
+        **f,
+        interact=[SPEND],
+        n_groups=4,
+        cluster_weight="equal",
+        include_evaluation_population=True,
+    )
+    snap = v.evaluation_population
+    assert v.baseline_slope is not None and snap is not None and snap.baseline_index is not None
+    assert snap.retention == "all"
+    row = {u: i for i, u in enumerate(f["unit_ids"])}
+    rows = np.array([row[u] for u in snap.unit_ids])
+    y, d = f["y"][rows], f["d"][rows]
+    _, labels, counts = np.unique(f["cluster_ids"][rows], return_inverse=True, return_counts=True)
+    sqrt_w = np.sqrt(1.0 / counts[labels])
+    b = np.asarray(snap.baseline_index)
+    design = np.column_stack([np.ones_like(y), d, b]) * sqrt_w[:, None]
+    coef = np.linalg.lstsq(design, y * sqrt_w, rcond=None)[0]
+    assert v.baseline_slope == pytest.approx(coef[2], rel=1e-9)
 
 
 def test_clustered_twin_is_descriptive_and_adjusted_rows_keep_the_bootstrap():
