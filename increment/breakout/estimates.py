@@ -1645,7 +1645,7 @@ class DailyLiftEstimate(_RowIdentity):
         return row_p_value(self)
 
     def _interval_display_parts(self) -> list[str]:
-        from increment._display import format_interval
+        from increment._display import format_coverage, format_interval
 
         parts: list[str] = []
         if self.sequential_result is not None:
@@ -1672,18 +1672,20 @@ class DailyLiftEstimate(_RowIdentity):
                 parts.append(f"geometry={confidence_set.geometry!r}")
             if self.lift is None and confidence_set.point_unavailable_reason is not None:
                 parts.append(f"point_reason={confidence_set.point_unavailable_reason!r}")
-            parts.append(f"confidence={1 - confidence_set.alpha:.1%}")
+            parts.append(
+                f"confidence={format_coverage(1 - confidence_set.alpha, confidence_set.alpha)}"
+            )
         elif self.binomial_set is not None:
             bounds = self.binomial_set
             parts.append(f"interval={format_interval(bounds.lower, bounds.upper)} relative")
-            parts.append(f"confidence={bounds.level:.1%}")
+            parts.append(f"confidence={format_coverage(bounds.level, bounds.alpha)}")
         elif self.lift is not None and (self.lift.lb is not None or self.lift.ub is not None):
             parts.append(
                 f"interval={format_interval(self.lift.lb, self.lift.ub)} "
                 f"{'absolute' if self.value_scale == 'absolute' else 'relative'}"
             )
             if self.lift.level is not None:
-                parts.append(f"confidence={self.lift.level:.1%}")
+                parts.append(f"confidence={format_coverage(self.lift.level, self.lift.alpha)}")
         else:
             parts.append("interval=unavailable")
         return parts

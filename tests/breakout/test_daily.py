@@ -41,6 +41,7 @@ from increment.errors import IncrementWarning, InvalidRequestError, UnsupportedR
 from increment.estimation.armstats import ArmStats, centered_row_from_raw_sums
 from increment.estimation.encouragement import estimate_encouragement
 from increment.estimation.engine import Method, estimate_lift
+from increment.estimation.inference import _joint_additive_bounds
 from increment.estimation.results import Estimate
 from increment.estimation.sequential import AlwaysValid
 from increment.estimation.variance import RatioVarianceModel
@@ -1543,6 +1544,46 @@ def test_segmented_sequential_daily_lift_preserves_source_through_restore():
     assert {row.source for row in restored} == {"events"}
 
 
+def _tiny_alpha_sequential_rows():
+    from increment.breakout.estimates import run_daily_lift
+    from increment.estimators import AlwaysValid
+    from tests.sequential_cases import capture, records
+    from tests.sequential_cases import registration as make_registration
+
+    registration = make_registration("bernoulli", alpha=Fraction(1, 10000))
+    snapshot = capture(registration, records([0, 1] * 200, [1, 1] * 200)).model_copy(
+        update={"reveal_cursor": date(2025, 1, 1)}
+    )
+    return run_daily_lift(
+        snapshot,
+        [_conversion_metric("outcome")],
+        control_group="control",
+        view="asof",
+        alpha=0.0001,
+        inference=AlwaysValid(registration=registration),
+    )
+
+
+def test_tiny_alpha_sequential_daily_row_confidence_does_not_round_to_one_hundred():
+    rendered = [
+        str(row) for row in _tiny_alpha_sequential_rows() if row.sequential_result is not None
+    ]
+    assert rendered
+    assert all("confidence=100" not in text for text in rendered)
+    assert any("confidence=99.99%" in text for text in rendered)
+
+
+def test_tiny_alpha_sequential_bounds_repr_does_not_round_to_one_hundred():
+    bounds = [
+        row.sequential_result.bounds
+        for row in _tiny_alpha_sequential_rows()
+        if row.sequential_result is not None
+    ]
+    assert bounds
+    assert all("confidence=100" not in repr(item) for item in bounds)
+    assert all("confidence=99.99%" in repr(item) for item in bounds)
+
+
 # DailyLiftEstimate model (mirrors TestBreakoutEstimate)
 
 
@@ -1781,7 +1822,6 @@ class TestDailyLiftEstimate:
     def test_print_and_rich_repr_are_compact_and_keep_point_unavailability_reason(self):
         from rich.pretty import pretty_repr
 
-        from increment.estimation.inference import _joint_additive_bounds
         from increment.estimation.results import JointContrastReference, RelativeConfidenceSet
 
         confidence_set = RelativeConfidenceSet(
@@ -1807,11 +1847,81 @@ class TestDailyLiftEstimate:
         assert confidence_set.geometry == "all_real"
         assert confidence_set.point_unavailable_reason == "zero_denominator"
         assert str(est) == repr(est)
-        assert "confidence=95.0%" in str(est)
+        assert "confidence=95%" in str(est)
         assert "zero_denominator" in str(est)
         rich_display = pretty_repr(est)
         assert "zero_denominator" in rich_display
         assert "sequential_result" not in rich_display
+
+    def test_tiny_alpha_confidence_in_print_does_not_round_to_one_hundred(self):
+        from increment.estimation.results import JointContrastReference, RelativeConfidenceSet
+
+        confidence_set = RelativeConfidenceSet(
+            reference=JointContrastReference(a=0.0, c=0.0, var_a=1.0, var_c=1.0, cov_ac=0.0),
+            alpha=0.0001,
+        )
+        abs_lb, abs_ub = _joint_additive_bounds(0.0, 1.0, 0.0001, "two-sided", None)
+        est = DailyLiftEstimate(
+            metric="rev",
+            group_id="treatment",
+            method="unadjusted",
+            method_role="decision",
+            ds=date(2025, 1, 1),
+            lift=None,
+            relative_confidence_set=confidence_set,
+            abs_diff=0.0,
+            abs_se=1.0,
+            abs_reference_kind="normal",
+            abs_lb=abs_lb,
+            abs_ub=abs_ub,
+        )
+
+        assert "confidence=99.99%" in str(est)
+        assert "confidence=100" not in str(est)
+
+    def test_tiny_alpha_binomial_confidence_in_print_does_not_round_to_one_hundred(self):
+        from tests.test_tables import _binomial_lift_estimate
+
+        whole = _binomial_lift_estimate(x_c=20, n_c=200, x_t=60, n_t=200, alpha=0.0001)
+        assert whole.binomial_set is not None
+        daily = DailyLiftEstimate(
+            metric=whole.metric,
+            group_id=whole.group_id,
+            method=whole.method,
+            method_role=whole.method_role,
+            ds=date(2024, 1, 1),
+            lift=whole.lift,
+            binomial_set=whole.binomial_set,
+            null_abs=whole.null_abs,
+            abs_lb=whole.abs_lb,
+            abs_ub=whole.abs_ub,
+            abs_diff=whole.abs_diff,
+            abs_se=whole.abs_se,
+            alternative=whole.alternative,
+            null_lift=whole.null_lift,
+            reference_kind=whole.reference_kind,
+            sampling_available=True,
+        )
+
+        assert "confidence=99.99%" in str(daily)
+        assert "confidence=100" not in str(daily)
+
+    def test_tiny_alpha_lift_confidence_in_print_does_not_round_to_one_hundred(self):
+        from tests.test_tables import _binomial_lift_estimate
+
+        whole = _binomial_lift_estimate(x_c=20, n_c=200, x_t=60, n_t=200, alpha=0.0001)
+        assert whole.lift is not None
+        est = DailyLiftEstimate(
+            metric=whole.metric,
+            group_id=whole.group_id,
+            method=whole.method,
+            method_role=whole.method_role,
+            ds=date(2024, 1, 1),
+            lift=whole.lift,
+        )
+
+        assert "confidence=99.99%" in str(est)
+        assert "confidence=100" not in str(est)
 
     @pytest.mark.parametrize("field", ["null_lift", "null_abs", "abs_diff", "abs_se"])
     def test_nonfinite_scalar_fields_are_rejected(self, field: str) -> None:

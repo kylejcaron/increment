@@ -399,13 +399,12 @@ class ConfidenceBounds:
         return "interval"
 
     def __repr__(self) -> str:
-        from increment._display import format_interval
+        from increment._display import format_coverage, format_interval
 
         interval = format_interval(self.lower, self.upper, empty=self.empty)
-        confidence = float(1 - self.alpha)
+        confidence = format_coverage(1 - self.alpha, self.alpha)
         return (
-            f"ConfidenceBounds({interval} ratio, confidence={confidence:.1%}, "
-            f"status={self.status!r})"
+            f"ConfidenceBounds({interval} ratio, confidence={confidence}, status={self.status!r})"
         )
 
 

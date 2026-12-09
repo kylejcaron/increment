@@ -91,16 +91,23 @@ def format_interval(
     )
 
 
-def format_coverage(level: float, alpha: float | None = None) -> str:
+def _alpha_text(alpha: float | Fraction) -> str:
+    return repr(alpha) if isinstance(alpha, float) else _format_number(alpha, 6)
+
+
+def format_coverage(level: float | Fraction, alpha: float | Fraction | None = None) -> str:
     """Keep the retained error budget visible when coverage rounds to zero or one."""
-    percent = level * 100
+    coverage = float(level)
+    percent = coverage * 100
     text = f"{percent:.2f}".rstrip("0").rstrip(".") + "%"
-    if 0 < level < 1 and text in ("0%", "100%"):
+    if 0 < coverage < 1 and text in ("0%", "100%"):
         text = f"{percent:.15g}%"
         if text in ("0%", "100%"):
             text = f"{float(percent)!r}%"
-    if level == 1 and alpha is not None and alpha > 0:
-        text += f" (α={alpha!r})"
+    if coverage == 0 and level > 0:
+        text = f"{_format_number(level * 100, 6)}%"
+    if coverage == 1 and alpha is not None and alpha > 0:
+        text += f" (α={_alpha_text(alpha)})"
     return text
 
 

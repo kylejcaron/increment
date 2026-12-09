@@ -213,6 +213,20 @@ def test_extreme_alpha_and_overflowing_second_moments_keep_exact_state():
     assert LiftEstimate.model_validate_json(row.model_dump_json()) == row
 
 
+def test_sub_binary64_alpha_keeps_its_budget_in_the_confidence_label():
+    alpha = F(1, 10**400)
+    scale = 10**200
+    row, _ = _evaluate([scale, 2 * scale] * 8, [3 * scale, 5 * scale] * 8, alpha=alpha)
+    assert "confidence=100% (α=1e-400)" in str(row)
+
+
+def test_alpha_near_one_keeps_nonzero_coverage_out_of_the_zero_label():
+    alpha = F(2**1200 - 1, 2**1200)
+    scale = 10**200
+    row, _ = _evaluate([scale, 2 * scale] * 8, [3 * scale, 5 * scale] * 8, alpha=alpha)
+    assert "confidence=5.80771e-360%" in str(row)
+
+
 def test_large_offset_neighbor_values_preserve_centered_scatter():
     base = 1e100
     neighbor = math.nextafter(base, math.inf)
