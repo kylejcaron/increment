@@ -225,12 +225,13 @@ If `corpus` or `estimate_trial_relationship` refuses:
   call `remove_run` and `add_run` with the right run.
 - `portfolio.archive.outcome_dependent_exclusion` from `corpus` with
   `selection="outcome_independent"`: the named experiments were excluded after a
-  run was removed, so their results were seen. Pass `selection="outcome_selected"`;
-  `estimate_trial_relationship` then refuses the corpus and `summarize_program`
-  marks its rows invalid. A corpus read with `as_of=` no later than the earliest
-  exclusion keeps `selection="outcome_independent"`. An exclusion cannot be undone; to add a rerun's result,
-  register the rerun under a new experiment ID and add its run, and the selection
-  stays `outcome_selected`.
+  run was removed, so their results were seen. Pass
+  `selection="outcome_selected"`; `estimate_trial_relationship` then refuses the
+  corpus and `summarize_program` marks its rows invalid. A corpus read with
+  `as_of=` no later than the earliest exclusion keeps
+  `selection="outcome_independent"`. An exclusion cannot be undone; to add a
+  rerun's result, register the rerun under a new experiment ID and add its run,
+  and the selection stays `outcome_selected`.
 - `portfolio.relationship.trial_ineligible` from `estimate_trial_relationship`
   with reason `run_not_added`: add the experiment's run with `add_run`, or
   `exclude` it if it never ran.

@@ -161,12 +161,22 @@ def _declared_availability(entry: _Entry) -> datetime:
     return entry.registration_available_at
 
 
-def _derivable(entry: _Entry, program: _Program, row: _RunRow | None) -> bool:
-    """Whether an undecided run can provide a decision under an effective rule."""
+def _derivable(
+    entry: _Entry, program: _Program, row: _RunRow | None, at: datetime | None = None
+) -> bool:
+    """Whether an undecided run can provide a decision under an effective rule.
+
+    ``at`` counts only the recorded facts visible at that cutoff, as ``ledger`` does;
+    ``None`` counts them all.
+    """
+
+    def recorded(available_at: datetime) -> bool:
+        return at is None or available_at <= at
+
     return (
-        entry.decision is None
-        and not entry.stops
-        and not entry.integrity_findings
+        not (entry.decision is not None and recorded(entry.decision.available_at))
+        and not any(recorded(stop.available_at) for stop in entry.stops)
+        and not any(recorded(finding.available_at) for finding in entry.integrity_findings)
         and row is not None
         and _effective_rule(entry, program) is not None
     )

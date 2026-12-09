@@ -53,6 +53,7 @@ from increment.portfolio import (
     JointCapture,
     JointProtocol,
     PortfolioExperiment,
+    ReplicationComparison,
     TerminalDecision,
     TrialAvailability,
     TrialEvidence,
@@ -85,7 +86,11 @@ NOW = datetime.now(UTC).replace(microsecond=0) + timedelta(days=30)
 BASE = NOW - timedelta(days=20)
 DAY = timedelta(days=1)
 SECOND = timedelta(seconds=1)
-RULE = {"rule_id": "checkout-ship", "rule_version": "1", "rule_available_at": REGISTERED}
+RULE: dict[str, Any] = {
+    "rule_id": "checkout-ship",
+    "rule_version": "1",
+    "rule_available_at": REGISTERED,
+}
 # The version 2 fields every program and experiment written today carries, at their defaults.
 PROGRAM_RULE_DEFAULTS = {"rule_id": None, "rule_version": None, "rule_available_at": None}
 ENTRY_V2_DEFAULTS = {
@@ -4767,6 +4772,37 @@ def test_archive_program_report_equals_the_hand_built_report(saved):
 
 
 @pytest.mark.integration
+def test_program_report_passes_replications_through(saved):
+    archive = _decided_archive(saved)
+    declared = ReplicationComparison(
+        original_experiment_id="east",
+        original_cell_hash="sha256:not-a-cell",
+        replication_experiment_id="north",
+        replication_metric="revenue",
+        replication_control="control",
+        replication_treatment="treatment",
+        expected_sign="positive",
+        available_at=REGISTERED - DAY,
+    )
+    corpus = EvidenceCorpus(
+        trials=tuple(_trial(eid, saved.runs[eid], saved.paired[eid]) for eid in MARKETS),
+        selection="outcome_independent",
+    )
+    expected = summarize_program(
+        HAND_ROSTER,
+        corpus,
+        cutoff=C,
+        archives=[_available(eid, saved.runs[eid]) for eid in MARKETS],
+        metric="revenue",
+        replications=(declared,),
+    )
+    report = _report(archive, saved.store, replications=(declared,))
+    assert report == expected
+    (result,) = report.replications
+    assert result.declaration == declared
+
+
+@pytest.mark.integration
 def test_program_report_resolves_runs_like_corpus(saved):
     archive = _decided_archive(saved)
     archive.save()
@@ -4892,6 +4928,7 @@ def test_corrected_arms_refuse_cutoffs_where_the_removed_run_is_on_record(saved)
         _report(archive, saved.store, BASE + 2 * DAY)
     assert _code(error) == "portfolio.corpus.run_mismatch"
     assert error.value.context["experiment_id"] == "west"
+    assert (BASE + 2 * DAY).isoformat() in str(error.value.context["reason"])
     assert _rows(_report(archive, saved.store))["west"].pinned_at == BASE + 3 * DAY
 
 
@@ -5048,9 +5085,7 @@ def _pilot_archive(tmp_path, *experiments):
         one_fixed_look=True,
         independent_units=True,
         metrics={"value": ArchivedMetric("mean value per unit", "value", untransformed=True)},
-        rule_id="checkout-ship",
-        rule_version="1",
-        rule_available_at=REGISTERED,
+        **RULE,
     )
     for eid in experiments:
         archive.register(
@@ -5106,3 +5141,29 @@ def _sharing_a_run_id(tmp_path, store):
 )
 def test_report_derives_from_the_run_on_record_at_the_cutoff(tmp_path, case):
     case(tmp_path, ParquetResultsStore(tmp_path / "runs"))
+
+
+def _decision_after():
+    return _decision(BASE + 6 * DAY, "loss")
+
+
+def _stop_after():
+    return _stop(BASE + 6 * DAY)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("later", "status_after"),
+    [(_decision_after, "loss"), (_stop_after, "stopped")],
+    ids=["decision", "stop"],
+)
+def test_report_at_the_cutoff_ignores_facts_recorded_after_it(tmp_path, later, status_after):
+    store = ParquetResultsStore(tmp_path / "runs")
+    archive = _pilot_archive(tmp_path, "pilot")
+    archive.add_run(store, _planned_run(store, "pilot", run_id="pilot-1"), pinned_at=BASE + DAY)
+    before, rows = _pilot_rows(archive, store, C)
+    assert rows == {"pilot": ("win", "pilot-1")}
+
+    archive.record("pilot", later())
+    assert _pilot_rows(archive, store, C) == (before, rows)
+    assert _pilot_rows(archive, store, BASE + 7 * DAY)[1] == {"pilot": (status_after, None)}

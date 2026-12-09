@@ -1574,11 +1574,15 @@ class ExperimentArchive:
         row: _RunRow | None,
         handle: RunHandle | None = None,
         method: str,
+        at: datetime | None = None,
     ) -> PortfolioExperiment:
-        """Build a roster entry, deriving a decision from its eligible saved run."""
+        """Build a roster entry, deriving a decision from its eligible saved run.
+
+        ``at`` is the cutoff whose visible facts decide eligibility; ``None`` uses them all.
+        """
         entry = self._entries[experiment_id]
         program = self._programs[entry.program]
-        if not _derivable(entry, program, row):
+        if not _derivable(entry, program, row, at):
             return _portfolio_experiment(experiment_id, entry, program)
         if handle is None:
             handle, _ = self._open_checked(
@@ -1700,7 +1704,9 @@ class ExperimentArchive:
         for eid, resolved in self._resolved_at(visible, cutoff):
             trial, availability, handle = self._trial_at(store, eid, resolved, method=method)
             row = None if handle is None else resolved.rows[0]
-            roster.append(self._with_derived(store, eid, row=row, handle=handle, method=method))
+            roster.append(
+                self._with_derived(store, eid, row=row, handle=handle, method=method, at=cutoff)
+            )
             if trial is not None:
                 trials.append(trial)
             if availability is not None:
@@ -2176,8 +2182,8 @@ class ExperimentArchive:
         ``as_of`` reads the archive as it stood then, as ``program_report`` does at its
         cutoff: the experiments whose registration was available by ``as_of`` and not
         excluded before it, each with the run on record just before ``as_of``, and only
-        exclusions before ``as_of`` count against the selection. ``records`` reads current
-        runs.
+        exclusions before ``as_of`` count against the selection. Without ``as_of``, it
+        reads current runs, as ``records`` does.
         """
         method = "ExperimentArchive.corpus"
         if as_of is not None:
