@@ -3214,6 +3214,39 @@ def test_negative_control_guardrail_reads_the_metric_scale_margin():
     assert _result_presentation(reversed_row) == ("favorable", "Above threshold")
 
 
+def _unsignificant_selected_ratio_row(control_sign, **overrides):
+    row = {
+        "discovery": True,
+        "stat_sig": False,
+        "decision_available": True,
+        "sampling_available": True,
+        "alternative": "greater",
+        "preferred_direction": "increase",
+        "null_lift": 0.0,
+        "lift": 0.2,
+        "lower": -0.1,
+        "higher": 0.5,
+        "control_sign": control_sign,
+    }
+    return {**row, **overrides}
+
+
+def test_negative_control_selected_row_without_a_rejection_side_reads_the_metric_direction():
+    # The ratio rose under a negative control, so the metric declined.
+    row = _unsignificant_selected_ratio_row(-1)
+    assert _result_presentation(row) == ("unfavorable", "Decline detected")
+
+
+def test_negative_control_two_sided_row_without_a_rejection_side_reads_the_metric_direction():
+    row = _unsignificant_selected_ratio_row(-1, alternative="two-sided")
+    assert _result_presentation(row) == ("unfavorable", "Decline detected")
+
+
+def test_unresolved_control_selected_row_names_no_direction():
+    row = _unsignificant_selected_ratio_row(0)
+    assert _result_presentation(row) == ("detected", "Difference detected")
+
+
 @pytest.mark.parametrize(
     ("extra", "expected"),
     [

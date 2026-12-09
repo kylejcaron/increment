@@ -2503,6 +2503,10 @@ class LiftEstimate(_RowIdentity):
         direction; see :func:`metric_rejection_side`."""
         return metric_rejection_side(self)
 
+    def control_sign(self) -> Literal[-1, 0, 1] | None:
+        """The ratio control sign that orients this row; see :func:`row_control_sign`."""
+        return row_control_sign(self)
+
     def p_value(self) -> float | None:
         """Return a presentation-only sampling p-value for this displayed result.
 
@@ -2738,25 +2742,37 @@ def metric_rejection_side(row: DecisionRow) -> RejectionSide | None:
     side = row_rejection_side(row)
     if side is None or side == "split":
         return side
-    result = getattr(row, "sequential_result", None)
-    if result is not None:
-        if not isinstance(result, AsymptoticSequentialResult):
-            return side
-        sign = stopped_control_sign(result)
-    elif (
-        getattr(row, "confidence_set", None) is None
-        and row.null_abs is None
-        and row.relative_unavailable_reason is None
-        and row.relative_confidence_set is not None
-    ):
-        sign = _reference_control_sign(row.relative_confidence_set)
-    else:
+    sign = row_control_sign(row)
+    if sign is None:
         return side
     if sign == 0:
         return "split"
     if sign < 0:
         return "less" if side == "greater" else "greater"
     return side
+
+
+def row_control_sign(row: DecisionRow) -> Literal[-1, 0, 1] | None:
+    """The sign of the control functional that orients a relative ratio row, read from
+    the ratio result and independent of the row's verdict.
+
+    ``None`` when the row has no ratio control to orient it: a non-ratio row, or a row
+    whose relative scale is defined by a confidence set, an additive null, or a refusal.
+    ``0`` names an unresolved sign, which names no metric side.
+    """
+    result = getattr(row, "sequential_result", None)
+    if result is not None:
+        if not isinstance(result, AsymptoticSequentialResult):
+            return None
+        return stopped_control_sign(result)
+    if (
+        getattr(row, "confidence_set", None) is None
+        and row.null_abs is None
+        and row.relative_unavailable_reason is None
+        and row.relative_confidence_set is not None
+    ):
+        return _reference_control_sign(row.relative_confidence_set)
+    return None
 
 
 def row_verdict(row: Any) -> bool | None:

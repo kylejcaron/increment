@@ -150,6 +150,17 @@ def _has_additive_interval(estimate: Any) -> bool:
     )
 
 
+def _control_sign(est: object) -> int | None:
+    """The ratio control sign that orients a row, or ``None`` for rows without one."""
+    method = getattr(est, "control_sign", None)
+    if method is None:
+        return None
+    try:
+        return method()
+    except InvalidRequestError:
+        return None
+
+
 def _base_liftestimate_to_row(
     est: LiftEstimate | BreakoutEstimate | DailyLiftEstimate,
 ) -> dict[str, ReadoutValue]:
@@ -204,6 +215,7 @@ def _base_liftestimate_to_row(
         "value_scale": getattr(est, "value_scale", "relative"),
         "preferred_direction": getattr(est, "preferred_direction", None),
         "metric_rejection_side": row_metric_side(est),
+        "control_sign": _control_sign(est),
         "reversed_control": negative_control_reverses(est),
         "note": getattr(est, "note", None),
         "inference": getattr(est, "inference", "fixed"),
@@ -1285,8 +1297,19 @@ def _number_readout_caveats(
 type _ResultTone = Literal["favorable", "unfavorable", "detected", "inconclusive", "neutral"]
 
 
+def _negative_control(row: Mapping[str, Any]) -> bool:
+    """Whether a negative control turns the ratio's direction into the metric's."""
+    if _is_flag_set(row.get("reversed_control")):
+        return True
+    # Without a rejection side the row carries no reversal flag; the control sign alone orients it.
+    control = row.get("control_sign")
+    return (
+        _is_missing(row.get("metric_rejection_side")) and not _is_missing(control) and control == -1
+    )
+
+
 def _row_rejection_alternative(row: Mapping[str, Any]) -> str | None:
-    """The row's tested side, or ``None`` when its metric's rejection side is split."""
+    """The row's tested side, or ``None`` when its metric's rejection side is split or unresolved."""
     # The metric's own preference order fixes direction; the ratio-scale side can point the other way.
     metric_side = row.get("metric_rejection_side")
     if not _is_missing(metric_side) and metric_side == "split":
@@ -1294,7 +1317,16 @@ def _row_rejection_alternative(row: Mapping[str, Any]) -> str | None:
     if not _is_missing(metric_side) and metric_side in ("greater", "less"):
         return metric_side
     alternative = row.get("alternative", "two-sided")
-    return "two-sided" if _is_missing(alternative) else alternative
+    alternative = "two-sided" if _is_missing(alternative) else alternative
+    control = row.get("control_sign")
+    if _is_missing(control):
+        return alternative
+    # An unresolved control names no direction; a negative one reads the ratio side in reverse.
+    if control == 0:
+        return None
+    if control == -1 and alternative in ("greater", "less"):
+        return "less" if alternative == "greater" else "greater"
+    return alternative
 
 
 def _result_presentation(row: Mapping[str, Any]) -> tuple[_ResultTone, str]:
@@ -1381,7 +1413,7 @@ def _result_presentation(row: Mapping[str, Any]) -> tuple[_ResultTone, str]:
     # A negative control flips the metric's own direction against the ratio's sign.
     guardrail_margin = (
         -cast(float, decision_margin)
-        if _is_flag_set(row.get("reversed_control")) and not _is_missing(decision_margin)
+        if _negative_control(row) and not _is_missing(decision_margin)
         else decision_margin
     )
     role = row.get("role")
@@ -1431,6 +1463,8 @@ def _result_presentation(row: Mapping[str, Any]) -> tuple[_ResultTone, str]:
             is_favorable = (cast(float, effect) > null) == (preferred == "increase")
         else:
             return "detected", "Difference detected"
+        if not sidecar and _negative_control(row):
+            is_favorable = not is_favorable
 
     if not _is_missing(decision_margin) and decision_margin != 0.0:
         above = is_favorable == (preferred == "increase")
