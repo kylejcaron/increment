@@ -5509,10 +5509,13 @@ PRE_PERIOD_REVENUE = CupedCovariateBinding(
 MEASURED = increment.Method.cuped(covariates=PRE_PERIOD_REVENUE)
 
 
-def _checkout_build(eid, metrics=tuple(CHECKOUT_METRICS), *, sequential=False, **methods):
+def _checkout_build(
+    eid, metrics=tuple(CHECKOUT_METRICS), *, sequential=False, winsorized=False, **methods
+):
     """A dataframe experiment; each keyword maps a metric to its decision and sensitivity methods.
 
-    ``sequential`` decides revenue with sequential looks, which reveal units in exposure order.
+    ``sequential`` decides revenue with sequential looks, which reveal units in exposure order;
+    ``winsorized`` caps revenue at 15.
     """
     units = pl.DataFrame(
         {
@@ -5536,7 +5539,9 @@ def _checkout_build(eid, metrics=tuple(CHECKOUT_METRICS), *, sequential=False, *
     specs = []
     for name in metrics:
         decision, *sensitivity = methods.get(name, (None,))
-        options = METRIC_OPTIONS.get(name, {})
+        options: dict[str, Any] = METRIC_OPTIONS.get(name, {})
+        if winsorized and name == "revenue":
+            options = {"winsorization": increment.Winsorization(upper_value=15.0)}
         specs.append(
             MetricSpec(
                 name=name,
@@ -5728,8 +5733,12 @@ def test_unadjusted_ratio_metric_with_a_cuped_row_records_silently(tmp_path):
 @pytest.mark.integration
 @pytest.mark.parametrize(
     ("metric", "options"),
-    [("conversion_per_session", {}), ("revenue", {"sequential": True})],
-    ids=["ratio", "sequential"],
+    [
+        ("conversion_per_session", {}),
+        ("revenue", {"sequential": True}),
+        ("revenue", {"winsorized": True}),
+    ],
+    ids=["ratio", "sequential", "winsorized"],
 )
 def test_experiment_form_leaves_uncombinable_analyses_unadjusted(tmp_path, metric, options):
     store = ParquetResultsStore(tmp_path / "runs")

@@ -661,6 +661,14 @@ that they are fixed.
 - `synthesis.identity_conflict` with reason `no_cell_for_member`: the run did not
   analyze a metric the experiment declares. Rerun with that metric analyzed, then
   `add_run`.
+- `synthesis.identity_conflict` with reason `several_cells_match`: more than one
+  estimate in the run matches a metric's declared method, for example the same method
+  bound twice under different names. Keep one such method for that metric, rerun,
+  then `add_run`.
+- `synthesis.identity_conflict` with reason `several_reference_decision_cells`: the
+  run has more than one whole-window decision estimate for a metric, so it does not
+  say which one decided it. Keep one decision method for that metric, rerun, then
+  `add_run`.
 - `portfolio.archive.run_method_mismatch`, a warning: the run is recorded, but a
   metric declared unadjusted has no unadjusted estimate in it, so that metric's sets
   will refuse it. This happens when the run decided that metric with CUPED without

@@ -16,9 +16,18 @@ from zoneinfo import ZoneInfo
 import polars as pl
 import pytest
 
-from increment import CupedCovariate, Method, from_frame, run
+from increment import (
+    AnalysisPlan,
+    CupedCovariate,
+    InferenceSpec,
+    Method,
+    Winsorization,
+    from_frame,
+    run,
+)
 from increment._evidence_types import BreakoutIdentity
-from increment._replication_evidence import admit_roster
+from increment._replication_evidence import _ordinary_mean, admit_roster, declared_ordinary_mean
+from increment.decision import CompiledDecisionPlan, FixedInference
 from increment.errors import CapabilityError, IncrementWarning, InvalidRequestError, WireFormatError
 from increment.estimation.priors import Normal
 from increment.frame import MetricSpec
@@ -631,6 +640,72 @@ def test_ratio_metric_cuped_row_is_unsupported_under_either_declaration():
         with pytest.raises(CapabilityError) as exc:
             capture(_revenue_member(method=method), envelope, scale="difference")
         assert exc.value.code == "synthesis.unsupported_evidence"
+
+
+def _declared_and_run_ordinary(spec: MetricSpec, *, cluster: bool, sequential: bool):
+    """Judge one revenue analysis by its declaration, as register does, and by its decision row."""
+    n = 48
+    frame = pl.DataFrame(
+        {
+            "unit": list(range(2 * n)),
+            "arm": ["control"] * n + ["treatment"] * n,
+            "revenue": [10.0 + i % 7 + (i >= n) for i in range(2 * n)],
+            "visits": [1.0 + i % 2 for i in range(2 * n)],
+            "store": [i // 2 for i in range(2 * n)],
+            "exposure": list(range(2 * n)),
+        }
+    )
+    experiment, reader = from_frame(
+        frame,
+        shape="summary",
+        unit="unit",
+        group="arm",
+        metrics=[spec],
+        design=Randomized(
+            control_group="control",
+            allocation={"control": 0.5, "treatment": 0.5},
+            allocation_scheme="independent",
+        ),
+        cluster="store" if cluster else None,
+        plan=AnalysisPlan(primary="revenue", inference=InferenceSpec(kind="asymptotic_mean"))
+        if sequential
+        else None,
+        exposure_date="exposure" if sequential else None,
+    )
+    context = experiment.analysis_context
+    plan = CompiledDecisionPlan.model_validate(dict(cast("dict[str, Any]", context["plan"])))
+    declared = declared_ordinary_mean(
+        cast("dict[str, object]", experiment.metrics["revenue"]),
+        clustered=context.get("cluster") is not None,
+        fixed=isinstance(plan.procedures["revenue"].inference, FixedInference),
+    )
+    return declared, _ordinary_mean(_role_cell(run(experiment, reader).envelope, "decision"))
+
+
+@pytest.mark.parametrize(
+    ("spec", "cluster", "sequential", "ordinary"),
+    [
+        (MetricSpec(name="revenue", type="mean"), False, False, True),
+        (
+            MetricSpec(name="revenue", type="ratio", numerator="revenue", denominator="visits"),
+            False,
+            False,
+            False,
+        ),
+        (MetricSpec(name="revenue", type="mean"), False, True, False),
+        (MetricSpec(name="revenue", type="mean"), True, False, False),
+        (
+            MetricSpec(name="revenue", winsorization=Winsorization(upper_value=15.0)),
+            False,
+            False,
+            False,
+        ),
+    ],
+    ids=["mean", "ratio", "sequential", "clustered", "winsorized"],
+)
+def test_declared_ordinary_mean_agrees_with_the_run_rows(spec, cluster, sequential, ordinary):
+    declared, ran = _declared_and_run_ordinary(spec, cluster=cluster, sequential=sequential)
+    assert (declared, ran) == (ordinary, ordinary)
 
 
 @pytest.mark.integration
