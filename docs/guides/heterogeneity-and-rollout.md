@@ -168,10 +168,9 @@ On randomized sources, `validate_cate`, `targeting_rule` and `select_targeting_r
 adjust held-out effect estimates for the covariates you declare with `interact` or
 `adjust`. When those covariates predict the outcome, the adjustment reduces noise:
 
-1. On the training half, the model fits the outcome from those covariates alone, as the
-   covariate main-effect part of the effect model; its treatment terms are left out.
-   Each unit's fitted prediction is its **baseline index**. It is fixed before the
-   holdout is read.
+1. On the training half, the effect model is fitted with its treatment terms. Each
+   unit's fitted prediction from only the covariate main-effect coefficients is its
+   **baseline index**. It is fixed before the holdout is read.
 2. On the holdout, the outcome is adjusted with one **baseline slope**, estimated within
    the arms and reported as `validation.baseline_slope`.
 3. Every held-out effect estimate uses the adjusted outcome. If the slope is zero or
