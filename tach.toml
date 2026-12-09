@@ -1722,7 +1722,7 @@ layer = "core"
 depends_on = [
   "increment._literals",
   "increment.breakout.estimates", "increment.semantics", "increment.errors",
-  "increment.sequential_state", "increment.estimation._tails", "increment.estimation.rollout", "increment.estimation.results", "increment.estimation.multiplicity", "increment.estimation.binomial_rr", "increment.estimation.meta", "increment.estimation.inference",
+  "increment.sequential_state", "increment.estimation._tails", "increment.estimation._readout_refusals", "increment.estimation.rollout", "increment.estimation.results", "increment.estimation.multiplicity", "increment.estimation.binomial_rr", "increment.estimation.meta", "increment.estimation.inference",
 ]
 
 [[modules]]

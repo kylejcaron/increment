@@ -387,6 +387,22 @@ not share the arm solver's t reference or its numerical power model. Do
 not use the three arm solvers as numerical oracles for that model. Mixed
 power/MDE curves apply the CUPED rule independently to each procedure.
 
+For a fixed-horizon conversion or retention plan that the runtime decides by
+binomial counts, the pairwise solvers also require every allocated
+segment-by-arm cell to hold the dense-reference floor of
+`2 * dense_min_count(tail)`, which is 4280 per cell at the two-sided .05 tail.
+A cell below the floor refuses with `power.segment_pairwise_reference_floor`;
+required sizing raises the arm size to the smallest admissible value, and
+forward and MDE refuse a budget below it. A forced finite-sample plan refuses
+with `breakout.segment_contrast_reference_fixed_horizon` at every size, because
+the segment contrast cannot be formed from binomial rows. A treatment rate of
+exactly one refuses with `power.segment_pairwise_reference_degenerate`.
+The floor is a structural check: it says a count realization can supply the reference, not
+that the runtime will route each segment to the delta-method route at its planned rates.
+Clearing the checks admits the plan as structurally possible; the power it reports is
+conditional Normal-model power, the approximation's power given that the reference applies,
+not an unconditional guarantee.
+
 ### Secondary metrics and guardrails
 
 A secondary metric plans at `role='secondary', secondaries=<count>,

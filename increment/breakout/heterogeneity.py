@@ -34,12 +34,13 @@ from increment.errors import (
     CodedModel,
     IncrementWarning,
     InvalidRequestError,
-    RefusalSpec,
     WarningSpec,
     raiser,
     refusals,
+    refuse,
     warn,
 )
+from increment.estimation._readout_refusals import SEGMENT_CONTRAST_REFERENCE_FIXED_HORIZON
 from increment.estimation._tails import student_t_isf
 from increment.estimation.binomial_rr import confidence_interval, to_lift_bounds
 from increment.estimation.meta import (
@@ -110,37 +111,6 @@ _REFUSALS = refusals(
         "breakout.segment_contrast_raw_evidence_unavailable": "segment_contrast needs the sampling estimate and standard error saved with each LATE or absolute uptake segment, and this saved segment does not have them; re-run the breakout view (run(experiment, reader) with View.breakout(...)) to save them, or exclude this segment",
         "breakout.segment_contrast_expected": "segment_contrast: expected exactly 1 row for dimension_value={label!r}, got {row_count}. Scope `estimates` to a single (metric, method, group_id, dimension, source, estimand, value_scale) combination before calling segment_contrast.",
         "breakout.segment_contrast_dimension": "segment_contrast: dimension_value={dimension_value_a!r} and {dimension_value_b!r} do not share the same (metric, method, group_id, dimension, source, estimand, value_scale) grouping ({key_a!r} vs {key_b!r}). Scope `estimates` to a single grouping before calling segment_contrast.",
-        "breakout.segment_contrast_reference_fixed_horizon": RefusalSpec(
-            "breakout.segment_contrast_reference_fixed_horizon",
-            InvalidRequestError,
-            lambda *, dimension_value, dof, inference, reference_kind, reference_df: (
-                f"segment_contrast: dimension_value={dimension_value!r} has "
-                f"dof={dof!r}, inference={inference!r}, "
-                f"reference_kind={reference_kind!r}, reference_df={reference_df!r}; "
-                + (
-                    "a finite-sample confidence set does not encode the Normal "
-                    "variance this contrast requires. A segment whose success and "
-                    "failure counts are all dense takes the delta-method route under the "
-                    "default conversion_inference='auto' and can be contrasted; this one "
-                    "took the finite-sample route (sparse counts, or "
-                    "conversion_inference='finite_sample'). Re-run run_breakout with a "
-                    "fixed-horizon Normal-reference method (for example, CUPED with "
-                    "valid covariate moments) before calling segment_contrast."
-                    if reference_kind == "binomial"
-                    else "a sequential width is a boundary crossing, not a critical value "
-                    "times a standard error, so no variance can be recovered from it. "
-                    "Re-run run_breakout without `inference` before calling "
-                    "segment_contrast."
-                    if inference != "fixed"
-                    else "a t sampling reference (cluster-robust or Welch) cuts its "
-                    "endpoints at t quantiles, so recovering the variance from lb/ub "
-                    "would inflate it by the t/z ratio; this contrast reads "
-                    "lift.log_mean/lift.log_se instead, and this row carries neither a "
-                    "log_mean nor a positive log_se. Re-run run_breakout so they are "
-                    "persisted, or exclude this segment."
-                )
-            ),
-        ),
         "breakout.segment_contrast_estimate": "segment_contrast requires an estimate on both segments; unavailable rows cannot be contrasted",
         "breakout.segment.lift_none_excluded": "lift=None requires excluded to explain the unavailable row",
         "breakout.segment.point_unavailable": "a finite point estimate is unavailable for this excluded segment row",
@@ -441,8 +411,8 @@ def segment_contrast(
                 and (lift is None or lift.log_mean is None or not (lift.log_se or 0.0) > 0.0)
             )
         ):
-            _raise(
-                "breakout.segment_contrast_reference_fixed_horizon",
+            refuse(
+                SEGMENT_CONTRAST_REFERENCE_FIXED_HORIZON,
                 dimension_value=row.dimension_value,
                 dof=row.dof,
                 inference=row.inference,
