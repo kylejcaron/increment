@@ -289,6 +289,20 @@ Daily arm means are values, not treatment/control contrasts.
 Secondary selection status is shown separately from interval evidence; neither
 is a ship/no-ship verdict.
 
+A relative (ratio) result can move the opposite way from the metric. When the
+control group's average is negative, a higher treatment-to-control ratio means
+the treatment's average is lower. Direction verdicts, Result labels and
+interpretation text therefore follow the metric, not the ratio. Three readout
+columns record this. `control_sign` is `1` when the control group's average is
+positive, `-1` when it is negative, `0` when the data cannot tell, and empty for
+rows without a ratio control. `metric_rejection_side` is the side the result
+rejects on in the metric's own terms: `greater` (the metric went up), `less` (it
+went down), `split` (no side is established), or empty when the result does not
+reject. `reversed_control` is true when a negative control turned the ratio's
+side around. On a result object, `r.metric_rejection_side()` and
+`r.control_sign()` return the same values, and `r.rejection_side()` keeps the
+side of the ratio itself.
+
 ## Flattened evidence and unavailable cells
 
 `to_frame()` on scoped collections and `estimates_to_readout()` retain portable
