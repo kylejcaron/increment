@@ -354,9 +354,7 @@ class CateEvaluationPopulation(CodedModel, BaseModel):
                 "estimation.targeting.evaluation_population_invalid",
                 reason="score method disagrees with frozen nuisances",
             )
-        if (self.score_method == "centered_ipw" and self.baseline_index is None) or (
-            self.score_method in ("frozen_dr", "custom") and self.baseline_index is not None
-        ):
+        if self.score_method in ("frozen_dr", "custom") and self.baseline_index is not None:
             _raise(
                 "estimation.targeting.evaluation_population_invalid",
                 reason="score method disagrees with baseline index",

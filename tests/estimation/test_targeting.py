@@ -4421,7 +4421,6 @@ def test_evaluation_population_preserves_post_trim_equal_cluster_weights():
         {"weighting": "equal"},
         {"split": "outer"},
         {"retention": "overlap_trimmed"},
-        {"score_method": "centered_ipw"},
         {
             "score_method": "frozen_dr",
             "nuisance_predictions": ((0.5, 0.5), (0.0, 0.0), (0.0, 0.0)),
@@ -4445,6 +4444,22 @@ def test_evaluation_population_rejects_inconsistent_provenance(overrides):
     with pytest.raises(InvalidRequestError) as caught:
         CateEvaluationPopulation.model_validate({**values, **overrides})
     assert caught.value.code == "estimation.targeting.evaluation_population_invalid"
+
+
+def test_evaluation_population_accepts_centered_ipw_saved_without_baseline():
+    """Catches saved randomized results from earlier releases failing to load."""
+    from increment.estimation.targeting import CateEvaluationPopulation
+
+    saved = {
+        "unit_ids": ("u0", "u1"),
+        "base_weights": (1.0, 1.0),
+        "weighting": "member_count",
+        "split": "honest",
+        "score_method": "centered_ipw",
+    }
+    population = CateEvaluationPopulation.model_validate(saved)
+    assert population.score_method == "centered_ipw"
+    assert population.baseline_index is None
 
 
 @pytest.mark.parametrize(

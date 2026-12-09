@@ -722,6 +722,11 @@ class TestFabricationIsRemovedByTheSplit:
             f"only {in_mean / _EFFECT:.1f}x. The demo has stopped demonstrating; check the "
             f"design is still wide enough relative to n to overfit"
         )
+        assert in_mean > hon_mean + _EFFECT, (
+            f"in-sample top quintile averages {in_mean:+.4f} against an honest "
+            f"{hon_mean:+.4f}: the in-sample ranking no longer fabricates at least one "
+            f"true effect above the honest number"
+        )
         assert abs(hon_mean - _EFFECT) <= 2.0 * hon_se, (
             f"honest-split top quintile averages {hon_mean:+.4f}, "
             f"{abs(hon_mean - _EFFECT) / hon_se:.1f} MC-SE from the true {_EFFECT}. "
