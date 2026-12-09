@@ -32,7 +32,6 @@ from increment import (
     from_unit_day_artifact,
     run,
 )
-from increment._replication_evidence import removed_run_of
 from increment.errors import CodedError, InvalidRequestError
 from increment.portfolio import (
     ArchivedMetric,
@@ -46,7 +45,13 @@ from increment.portfolio import (
     estimate_trial_relationship,
 )
 from increment.results import AnalysisEnvelope
-from increment.semantics.design import Encouragement, ExclusionRestriction, UptakeSpec
+from increment.semantics.design import (
+    AdjustmentSet,
+    Encouragement,
+    ExclusionRestriction,
+    Observational,
+    UptakeSpec,
+)
 from increment.store import ParquetResultsStore, Run
 from increment.synthesis import (
     Member,
@@ -1381,7 +1386,6 @@ def test_removed_run_note_survives_synthesis(saved):
         "code": "run_not_added",
         "context": {"removed_at": _utc(latest), "note": "arms were swapped"},
     }
-    assert removed_run_of(west.reason) == (_utc(latest), "arms were swapped")
     assert Replication.from_json(west.to_json()) == west
     result = synthesize(replications, records)
     assert SynthesisResult.from_json(result.to_json()) == result
@@ -2071,30 +2075,68 @@ def test_register_reads_arms_from_experiments_not_built_by_a_builder(tmp_path):
     payload["experiment_id"] = "saved-earlier"
     payload["design"]["retired_option"] = True  # a field Randomized forbids
     _register_experiment(archive, Experiment.from_json(json.dumps(payload)))
-    hand_built = replace(built, experiment_id="hand-built", design={"control_group": "current"})
-    _register_experiment(archive, hand_built)
+    declared = {
+        "hand-built": {"control_group": "current"},
+        "encouragement": ENCOURAGEMENT.model_dump(mode="json"),
+        "observational": Observational(
+            control_group="current", adjustment=AdjustmentSet(covariates=("x",))
+        ).model_dump(mode="json"),
+        "no-design": {},
+    }
+    for eid, design in declared.items():
+        _register_experiment(archive, replace(built, experiment_id=eid, design=design))
     arms = {
         eid: (member.control, member.treatment) for eid, member in _set_members(archive).items()
     }
-    assert arms == {"saved-earlier": ("current", "new"), "hand-built": ("current", "new")}
+    assert arms == dict.fromkeys(("saved-earlier", *declared), ("current", "new"))
     archive.save()
     before = path.read_bytes()
 
-    unreadable = replace(built, experiment_id="unreadable", design={"control_group": 7})
-    with pytest.raises(InvalidRequestError) as excinfo:
-        _register_experiment(archive, unreadable)
-    context = excinfo.value.context
-    assert (_code(excinfo), context["field"], context["value"]) == (
-        "model.field.type",
-        "experiment",
-        "unreadable",
-    )
     bandit = replace(
         built, experiment_id="bandit", design={"mechanism": "bandit", "control_group": "current"}
     )
     with pytest.raises(InvalidRequestError) as excinfo:
         _register_experiment(archive, bandit)
     assert _code(excinfo) == "design.mechanism_unsupported"
+    archive.save()
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    "design",
+    [
+        {"control_group": 7},
+        {"control_group": ""},
+        {"control_group": "current", "allocation": ["current", "new"]},
+        {"control_group": "current", "allocation": {1: 0.5, "new": 0.5}},
+        {"kind": "switchback", "identification": "current"},
+        ("current", "new"),
+        None,
+    ],
+    ids=[
+        "integer-control",
+        "empty-control",
+        "list-allocation",
+        "integer-arm",
+        "text-identification",
+        "tuple-design",
+        "no-design",
+    ],
+)
+def test_register_refuses_an_experiment_whose_arms_are_unreadable(tmp_path, design):
+    path = tmp_path / "archive.json"
+    archive = ExperimentArchive.create(path)
+    _add_program(archive)
+    archive.save()
+    before = path.read_bytes()
+    with pytest.raises(InvalidRequestError) as excinfo:
+        _register_experiment(archive, replace(_experiment("east"), design=design))
+    context = excinfo.value.context
+    assert (_code(excinfo), context["field"], context["value"]) == (
+        "model.field.type",
+        "experiment",
+        "east",
+    )
     archive.save()
     assert path.read_bytes() == before
 
@@ -2510,36 +2552,6 @@ NORTH = f"{REGISTER_FRAME}[row 2, 'north']"
         ),
         pytest.param(
             pd.DataFrame,
-            {"registered_at": pd.Timestamp("2026-01-05T00:00:00.000000001Z")},
-            "model.field.range",
-            {"model": NORTH, "field": "registered_at"},
-            id="time-with-nanoseconds",
-        ),
-        pytest.param(
-            lambda rows: pl.from_pandas(pd.DataFrame(rows)),
-            {"registered_at": pd.Timestamp("2026-01-05T00:00:00.000000001Z")},
-            "model.field.range",
-            {"model": NORTH, "field": "registered_at"},
-            id="polars-time-with-nanoseconds",
-        ),
-        pytest.param(
-            lambda rows: pd.DataFrame(rows).astype(
-                {"registered_at": "timestamp[ns, tz=UTC][pyarrow]"}
-            ),
-            {"registered_at": pd.Timestamp("2026-01-05T00:00:00.000000001Z")},
-            "model.field.range",
-            {"model": NORTH, "field": "registered_at"},
-            id="pyarrow-backed-time-with-nanoseconds",
-        ),
-        pytest.param(
-            lambda rows: pd.DataFrame(rows).astype({"registered_at": object}),
-            {"registered_at": pd.Timestamp("2026-01-05T00:00:00.000000001Z")},
-            "model.field.range",
-            {"model": NORTH, "field": "registered_at"},
-            id="object-column-time-with-nanoseconds",
-        ),
-        pytest.param(
-            pd.DataFrame,
             {"registered_at": pd.Timestamp("2026-01-05T00:00:00.000000001")},
             "model.field.type",
             {"model": NORTH, "field": "registered_at"},
@@ -2561,6 +2573,36 @@ def test_register_frame_changes_nothing_when_a_row_refuses(tmp_path, backend, no
         archive.register_frame(frame)
     assert _code(excinfo) == code
     assert {key: excinfo.value.context[key] for key in context} == context
+    archive.save()
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    "backend",
+    [
+        pd.DataFrame,
+        lambda rows: pl.from_pandas(pd.DataFrame(rows)),
+        lambda rows: pd.DataFrame(rows).astype({"registered_at": "timestamp[ns, tz=UTC][pyarrow]"}),
+        lambda rows: pd.DataFrame(rows).astype({"registered_at": object}),
+    ],
+    ids=["pandas", "polars", "pyarrow-backed", "object-column"],
+)
+def test_register_frame_refuses_a_time_finer_than_a_microsecond_on_every_table_library(
+    tmp_path, backend
+):
+    archive, path, before = _saved_with_south(tmp_path)
+    fine = pd.Timestamp("2026-01-05T00:00:00.000000001Z")
+    frame = backend(
+        [_registry_row("east"), _registry_row("west"), _registry_row("north", registered_at=fine)]
+    )
+    with pytest.raises(InvalidRequestError) as excinfo:
+        archive.register_frame(frame)
+    context = excinfo.value.context
+    assert (_code(excinfo), context["model"], context["field"]) == (
+        "model.field.range",
+        NORTH,
+        "registered_at",
+    )
     archive.save()
     assert path.read_bytes() == before
 
