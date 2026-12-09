@@ -231,7 +231,7 @@ def test_envelope_rejection_side_survives_point_and_slope_rounding():
     assert result.residual_side == "less"
     # The interval [2.9999999999999996, 3.0] reaches the null of 3 and lies above zero.
     assert contrast_results_to_readout([restored])[0]["effect_interpretation"] == (
-        "Interpretation: rejects the null at 95.0% confidence (margin met); the displayed "
+        "Interpretation: rejects the null at 95% confidence (margin met); the displayed "
         "interval is rounded outward and still includes the null; effect direction supported "
         "(increase)."
     )
@@ -263,7 +263,7 @@ def test_envelope_readout_interprets_the_rejection_its_p_value_decides(
     assert row["residual_side"] == side
     # The verdict is a rejection; only bounds that exclude the null are described as excluding it.
     assert row["effect_interpretation"] == (
-        "Interpretation: rejects zero at 95.0% confidence; the displayed interval is rounded "
+        f"Interpretation: rejects zero at 95% confidence; the displayed interval is rounded "
         f"outward and still includes zero; effect direction supported ({direction})."
     )
 

@@ -44,6 +44,7 @@ from pydantic import (
 
 from increment._canonical import canonical_json_bytes, canonical_json_loads
 from increment._display import (
+    format_coverage,
     format_effect,
     format_effect_interval,
     format_interval,
@@ -143,7 +144,12 @@ def _sequential_display_parts(result: SequentialResult, *, point_available: bool
         parts = [f"ratio_interval={interval}"]
     if not point_available and result.point_reason is not None:
         parts.append(f"point_reason={result.point_reason!r}")
-    parts.extend((f"confidence={float(1 - bounds.alpha):.1%}", f"status={bounds.status!r}"))
+    parts.extend(
+        (
+            f"confidence={format_coverage(1 - bounds.alpha, bounds.alpha)}",
+            f"status={bounds.status!r}",
+        )
+    )
     return parts
 
 

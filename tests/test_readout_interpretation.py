@@ -165,11 +165,11 @@ def test_one_sided_split_metric_side_reports_the_split_not_the_margin():
     assert "margin met" not in interpretation
 
 
-def _mean_frame(*, n_control=100, n_treatment=100, constant_guard=False):
+def _mean_frame(*, n_control=100, n_treatment=100, treatment_shift=0.2, constant_guard=False):
     rows = []
     for group, count, shift in (
         ("control", n_control, 0.0),
-        ("treatment", n_treatment, 0.2),
+        ("treatment", n_treatment, treatment_shift),
     ):
         for i in range(count):
             rows.append(
@@ -194,6 +194,7 @@ def _run_mean(
     control="control",
     sensitivity_methods=None,
     prior=None,
+    alpha=0.05,
 ):
     if control != "control":
         frame = frame.copy()
@@ -206,6 +207,7 @@ def _run_mean(
     metrics = [MetricSpec(name="value", type="mean")]
     plan = AnalysisPlan(
         primary="value",
+        alpha=alpha,
         guardrails=[ExperimentMetric(metric="guard", margin=0.02)] if guardrail else [],
     )
     if guardrail:
@@ -1352,6 +1354,67 @@ def test_relative_effects_and_their_sets_read_in_percent():
         assert shown == pytest.approx([value * 100 for value in expected], rel=1e-5, abs=1e-9)
         null = next(line for line in text.splitlines() if line.startswith(f"{row.metric} test"))
         assert null.endswith(f"{row.null_lift * 100:.6g}%.")
+
+
+def test_tiny_alpha_reports_its_confidence_without_rounding_to_one_hundred():
+    # alpha=0.0001 is 99.99% confidence; one-decimal rounding reads it as 100.0%.
+    from increment import render, run
+
+    results = _run_mean(
+        _mean_frame(n_control=400, n_treatment=400, treatment_shift=2.0), alpha=0.0001
+    )
+    text = render_readout_text(_interpret(results))
+    primary = next(line for line in text.splitlines() if line.startswith("value (primary"))
+    assert primary.endswith("at 99.99% confidence.")
+    assert "excludes zero at 99.99% confidence" in text
+    assert "100%" not in text and "100.0%" not in text
+
+    experiment, resolver = from_frame(
+        _mean_frame(n_control=400, n_treatment=400, treatment_shift=2.0),
+        shape="summary",
+        unit="unit",
+        group="arm",
+        design=Randomized(
+            control_group="control",
+            allocation={"control": 0.5, "treatment": 0.5},
+            allocation_scheme="independent",
+        ),
+        metrics=[MetricSpec(name="value", type="mean")],
+        plan=AnalysisPlan(primary="value", alpha=0.0001),
+    )
+    brief = render(run(experiment, resolver), "brief")
+    (line,) = [line for line in brief.splitlines() if line.startswith("value /")]
+    assert line.count("99.99% confidence") == 2
+    assert "100% confidence" not in line and "100.0%" not in line
+
+
+def test_alpha_below_double_precision_keeps_a_visible_positive_budget():
+    results = _run_mean(
+        _mean_frame(n_control=400, n_treatment=400, treatment_shift=2.0), alpha=1e-17
+    )
+    text = render_readout_text(_interpret(results))
+    primary = next(line for line in text.splitlines() if line.startswith("value (primary"))
+    assert primary.endswith("at 100% (α=1e-17) confidence.")
+
+
+def test_finite_scientific_relative_effect_renders_without_overflowing_to_inf():
+    # Means 1.45e-154 and 2.9e153: the relative lift is about 2e307, i.e. 2e309 percent.
+    rows = []
+    for group, base in (("control", 1e-154), ("treatment", 2e153)):
+        for i in range(10):
+            rows.append({"unit": f"{group}-{i}", "arm": group, "value": base * (1 + i / 10)})
+    results = _run_mean(pd.DataFrame(rows))
+    text = render_readout_text(_interpret(results))
+    primary = next(line for line in text.splitlines() if line.startswith("value (primary"))
+    assert "inf" not in primary
+    assert "2e+309%" in primary
+
+
+def test_ordinary_alpha_still_reads_as_ninety_five_percent_confidence():
+    results = _run_mean(_mean_frame(n_control=400, n_treatment=400, treatment_shift=2.0))
+    text = render_readout_text(_interpret(results))
+    primary = next(line for line in text.splitlines() if line.startswith("value (primary"))
+    assert primary.endswith("at 95% confidence.")
 
 
 def test_point_only_lift_does_not_render_an_interval():

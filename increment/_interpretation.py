@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 from typing import Any, Literal
 
-from increment._display import interval_text
+from increment._display import format_coverage, format_effect, interval_text
 from increment._posterior_projection import _project_posterior_query
 from increment.estimation.readout_types import (
     CellKey,
@@ -675,7 +675,7 @@ def render_brief_qualification(row, family=None, *, alpha=None) -> str | None:
     if family_size is None and family is not None:
         family_size = len(family.members)
     if display_alpha is not None:
-        labels.append(f"{1 - display_alpha:.1%} confidence")
+        labels.append(f"{format_coverage(1 - display_alpha, display_alpha)} confidence")
     if family_size is not None:
         procedure_label = _FAMILY_PROCEDURE_LABELS.get(procedure, "family")
         labels.append(f"{family_size}-member {procedure_label}")
@@ -807,7 +807,7 @@ def _brief_summary_text(summary, *, label: str = "effect") -> str:
     )
     details = [summary.value_scale]
     if summary.alpha is not None:
-        details.append(f"{1 - summary.alpha:.1%} confidence")
+        details.append(f"{format_coverage(1 - summary.alpha, summary.alpha)} confidence")
     details.extend(text for text in (summary.reason, summary.qualification) if text is not None)
     return f"{shown or label + ' unavailable'} ({', '.join(details)})"
 
@@ -1427,55 +1427,68 @@ def _cell_coordinates(key: CellKey, varying: frozenset[str]) -> str:
 
 
 def _retained_intervals(row, estimate, scale: str):
+    """Return ``(intervals, level, alpha)`` from the carrier that retained the interval."""
     if (
         getattr(row, "failure_code", None) is not None
         or getattr(row, "sampling_available", None) is False
     ):
-        return (), None
+        return (), None, None
     sequential = getattr(row, "sequential_result", None)
     if sequential is not None:
         bounds = sequential.bounds
         if bounds.status == "unavailable":
-            return (), None
+            return (), None, None
         components = getattr(bounds, "components", None)
         ratio_intervals = (
             tuple((component.lower, component.upper) for component in components)
             if components is not None
             else ((bounds.lower, bounds.upper),)
         )
-        return tuple(
-            (
-                None if lower is None else lower - 1,
-                None if upper is None else upper - 1,
-            )
-            for lower, upper in ratio_intervals
-        ), getattr(bounds, "level", None)
+        return (
+            tuple(
+                (
+                    None if lower is None else lower - 1,
+                    None if upper is None else upper - 1,
+                )
+                for lower, upper in ratio_intervals
+            ),
+            getattr(bounds, "level", None),
+            bounds.alpha,
+        )
     confidence_set = getattr(row, "confidence_set", None)
     if confidence_set is not None:
         interval = getattr(confidence_set, "additive" if scale == "absolute" else "relative", None)
         if interval is not None:
             lower = interval.lower
             upper = interval.upper
+            level = getattr(confidence_set, "level", None)
+            alpha = getattr(confidence_set, "alpha", None)
             if (
                 getattr(lower, "status", None) == "undefined"
                 or getattr(upper, "status", None) == "undefined"
             ):
-                return (), getattr(confidence_set, "level", None)
+                return (), level, alpha
             return (
                 (
-                    getattr(lower, "value", None)
-                    if getattr(lower, "status", None) == "finite"
-                    else None,
-                    getattr(upper, "value", None)
-                    if getattr(upper, "status", None) == "finite"
-                    else None,
+                    (
+                        getattr(lower, "value", None)
+                        if getattr(lower, "status", None) == "finite"
+                        else None,
+                        getattr(upper, "value", None)
+                        if getattr(upper, "status", None) == "finite"
+                        else None,
+                    ),
                 ),
-            ), getattr(confidence_set, "level", None)
+                level,
+                alpha,
+            )
+    level = getattr(estimate, "level", None)
+    alpha = getattr(estimate, "alpha", None)
     if scale == "absolute":
         if hasattr(row, "control_group"):
             if estimate is None or (estimate.lb is None and estimate.ub is None):
-                return (), getattr(estimate, "level", None)
-            return ((estimate.lb, estimate.ub),), getattr(estimate, "level", None)
+                return (), level, alpha
+            return ((estimate.lb, estimate.ub),), level, alpha
         if getattr(row, "null_abs", None) is not None:
             lower = getattr(row, "abs_lb", None)
             upper = getattr(row, "abs_ub", None)
@@ -1484,17 +1497,21 @@ def _retained_intervals(row, estimate, scale: str):
         else:
             lower = upper = None
         if lower is None and upper is None:
-            return (), getattr(estimate, "level", None)
-        return ((lower, upper),), getattr(estimate, "level", None)
+            return (), level, alpha
+        return ((lower, upper),), level, alpha
     relative_set = getattr(row, "relative_confidence_set", None)
     if relative_set is not None:
-        return tuple(relative_set.intervals), getattr(relative_set, "level", None)
+        return (
+            tuple(relative_set.intervals),
+            getattr(relative_set, "level", None),
+            getattr(relative_set, "alpha", None),
+        )
     binomial = getattr(row, "binomial_set", None)
     if binomial is not None:
-        return ((binomial.lower, binomial.upper),), binomial.level
+        return ((binomial.lower, binomial.upper),), binomial.level, binomial.alpha
     if estimate is None or (estimate.lb is None and estimate.ub is None):
-        return (), None
-    return ((estimate.lb, estimate.ub),), getattr(estimate, "level", None)
+        return (), None, None
+    return ((estimate.lb, estimate.ub),), level, alpha
 
 
 def _adverse_rejection(row, direction_side) -> bool:
@@ -1549,7 +1566,7 @@ def _interval_interpretation(row, estimate, scale: str, *, contrast: bool):
     alternative = getattr(row, "alternative", None)
     if null is None or alternative is None:
         return None
-    intervals, level = _retained_intervals(row, estimate, scale)
+    intervals, level, alpha = _retained_intervals(row, estimate, scale)
     if not intervals:
         if null_abs is not None:
             return "Interpretation: unavailable; the additive interval is not retained."
@@ -1581,7 +1598,7 @@ def _interval_interpretation(row, estimate, scale: str, *, contrast: bool):
         )
     if contains_null and rejection_side is None:
         return "Interpretation: does not reject; inconclusive, not evidence of no effect."
-    level_note = "" if level is None else f" at {level:.1%} confidence"
+    level_note = "" if level is None else f" at {format_coverage(level, alpha)} confidence"
     adverse_side = _adverse_rejection(row, direction_side)
     if contains_null:
         # Only a contrast that rejects on its p-value gets here; its bounds do not exclude
@@ -1971,7 +1988,7 @@ def _has_sampling_result(row) -> bool:
 
 def _number_text(value, *, percent: bool = False) -> str:
     """Six significant digits; a relative effect reads in percent, as the readout table shows it."""
-    return f"{value * 100:.6g}%" if percent else f"{value:.6g}"
+    return format_effect(value, relative=percent, digits=6)
 
 
 def _bounds_text(lower, upper, *, percent: bool = False) -> str:
@@ -1980,10 +1997,6 @@ def _bounds_text(lower, upper, *, percent: bool = False) -> str:
         None if lower is None else _number_text(lower, percent=percent),
         None if upper is None else _number_text(upper, percent=percent),
     )
-
-
-def _level_text(level) -> str:
-    return f"{level * 100:.3g}%"
 
 
 def _endpoint_text(endpoint, *, percent: bool = False) -> str | None:
@@ -2010,7 +2023,7 @@ def _render_effect(row, *, qualify_method: bool = False):
             if value.lb is not None or value.ub is not None:
                 effect += f", set {_bounds_text(value.lb, value.ub)}"
                 if value.level is not None:
-                    effect += f" at {_level_text(value.level)} confidence"
+                    effect += f" at {format_coverage(value.level, value.alpha)} confidence"
             lines.append(effect + ".")
         return lines
     contrast = hasattr(row, "control_group")
@@ -2033,7 +2046,9 @@ def _render_effect(row, *, qualify_method: bool = False):
         if projection.lower is not None or projection.upper is not None:
             effect += f", set {_bounds_text(projection.lower, projection.upper, percent=percent)}"
             if projection.alpha is not None:
-                effect += f" at {_level_text(1 - projection.alpha)} confidence"
+                effect += (
+                    f" at {format_coverage(1 - projection.alpha, projection.alpha)} confidence"
+                )
         lines.append(effect + ".")
     if projection.qualification is not None:
         lines.append(f"{row.metric} scale qualification: {projection.qualification}.")
@@ -2071,7 +2086,7 @@ def _render_confidence_geometry(row) -> list[str]:
         lines.append(
             f"{row.metric} binomial set {binomial.geometry}: "
             f"{_bounds_text(binomial.lower, binomial.upper, percent=True)} "
-            f"at {_level_text(binomial.level)} confidence."
+            f"at {format_coverage(binomial.level, binomial.alpha)} confidence."
         )
     relative = getattr(row, "relative_confidence_set", None)
     if relative is not None:

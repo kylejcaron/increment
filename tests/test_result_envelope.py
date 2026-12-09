@@ -2483,8 +2483,8 @@ def test_brief_joint_set_uses_displayed_level_and_preserves_available_point():
 
     brief = render(AnalysisEnvelope((restored,), metadata=None), "brief")
     assert "point unavailable" not in brief
-    assert "95.0% confidence" in brief
-    assert "90.0% confidence" not in brief
+    assert "95% confidence" in brief
+    assert "90% confidence" not in brief
 
 
 def test_cell_rejects_conflicting_source_snapshot_identity():

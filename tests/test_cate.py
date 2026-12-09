@@ -599,7 +599,7 @@ def test_cate_validation_alpha_survives_json_and_arrow_reopening():
         assert restored.summary.intervals == (
             (validation.holdout_ate.lb, validation.holdout_ate.ub),
         )
-        assert "90.0% confidence" in render(AnalysisEnvelope((restored,), None), "brief")
+        assert "90% confidence" in render(AnalysisEnvelope((restored,), None), "brief")
 
 
 def test_targeting_selection_cell_accepts_full_width_seed():

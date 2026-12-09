@@ -51,8 +51,8 @@ The report starts with this result, wrapped here for readability:
 revenue / arm=treatment,
 comparison=treatment vs control:
 effect=29.4118% [6.20238%, 57.6933%]
-(relative, 95.0% confidence);
-status=available; 95.0% confidence;
+(relative, 95% confidence);
+status=available; 95% confidence;
 1-member family
 ```
 
