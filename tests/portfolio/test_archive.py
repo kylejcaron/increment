@@ -62,10 +62,11 @@ from tests._unit_boundary import backend_fixture
 FIXTURE = Path(__file__).parents[1] / "fixtures" / "experiment_archive_v1.json"
 MARKETS = ("east", "north", "south", "west")
 REGISTERED = datetime(2026, 1, 5, tzinfo=UTC)
-# The archive's clock reads NOW, after every saved run; BASE dates pins and removals before it.
-NOW = datetime.now(UTC).replace(microsecond=0) + timedelta(days=30)
-BASE = NOW - timedelta(days=20)
+# Runs are saved from SAVED_AT; BASE dates pins and removals after every save, before today.
+SAVED_AT = datetime(2026, 1, 10, tzinfo=UTC)
+BASE = datetime(2026, 2, 1, tzinfo=UTC)
 DAY = timedelta(days=1)
+MINUTE = timedelta(minutes=1)
 SECOND = timedelta(seconds=1)
 PROGRAM_FILE = {
     "intervention_class": "checkout",
@@ -165,11 +166,6 @@ def _code(excinfo):
 
 def _utc(moment):
     return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-@pytest.fixture(autouse=True)
-def _frozen_clock(monkeypatch):
-    monkeypatch.setattr(archive_module, "_now", lambda: NOW)
 
 
 def test_saved_archive_reopens_equal_from_another_directory(tmp_path, monkeypatch):
@@ -610,6 +606,17 @@ def _key(saved_run):
     return [saved_run.experiment_id, saved_run.analysis_spec_hash, saved_run.run_id]
 
 
+def _save_at(store, record, committed_at, payload=None):
+    """Save ``record`` as committed at ``committed_at``; its paired ``payload`` follows the run."""
+    shift = committed_at - record.committed_at
+    moved = replace(record, captured_at=record.captured_at + shift, committed_at=committed_at)
+    store.put(moved)
+    handle = store.open_run(*_key(moved))
+    if payload is not None:
+        payload = payload | {"run_manifest_hash": handle.run.manifest_hash}
+    return handle, payload
+
+
 @pytest.fixture(scope="module")
 def market_template(tmp_path_factory):
     """Four paired markets, paired and unpaired re-runs of east, west with other arms; never written."""
@@ -617,18 +624,21 @@ def market_template(tmp_path_factory):
     store = ParquetResultsStore(root / "runs")
     keys = {}
     paired_runs = (*zip(MARKETS, EFFECTS, strict=True), ("east-paired-rerun", EFFECTS[0]))
+    saved_at = (SAVED_AT + i * MINUTE for i in range(len(paired_runs) + 2))
     for name, effect in paired_runs:
         experiment, reader = _market(name.removesuffix("-paired-rerun"), effect)
         with reader:
             paired = capture_joint(experiment, reader, protocol=JointProtocol(metrics=METRICS))
-        keys[name] = _key(paired.save(store).run)
-        (root / f"{name}.json").write_text(json.dumps(paired.to_payload()))
-    experiment, reader = _market("east", EFFECTS[0])
-    with reader:
-        keys["east-rerun"] = _key(run(experiment, reader, results_store=store).run)
-    experiment, reader = _market("west", EFFECTS[3], control="legacy", treatment="fast")
-    with reader:
-        keys["west-arms"] = _key(run(experiment, reader, results_store=store).run)
+        handle, payload = _save_at(store, paired.run, next(saved_at), paired.to_payload())
+        keys[name] = _key(handle.run)
+        (root / f"{name}.json").write_text(json.dumps(payload))
+    unpaired = (
+        ("east-rerun", _market("east", EFFECTS[0])),
+        ("west-arms", _market("west", EFFECTS[3], control="legacy", treatment="fast")),
+    )
+    for name, (experiment, reader) in unpaired:
+        with reader:
+            keys[name] = _key(_save_at(store, run(experiment, reader).run, next(saved_at))[0].run)
     (root / "keys.json").write_text(json.dumps(keys))
     return root
 
@@ -685,13 +695,15 @@ def _saved_experiments(saved):
 def test_add_run_records_the_run_and_writes_its_paired_summary(saved):
     archive = _archive(saved)
     east, paired = saved.runs["east"], saved.paired["east"]
+    before = datetime.now(UTC)
     archive.add_run(saved.store, east, paired=paired)
+    after = datetime.now(UTC)
     archive.save()
 
     row = _saved_experiments(saved)["east"]["run"]
     pinned_at = datetime.fromisoformat(row.pop("pinned_at"))
     assert row == _row(east)
-    assert pinned_at == NOW
+    assert before <= pinned_at <= after
 
     payload = json.loads(_summary_path(saved, east).read_text())
     assert payload == paired.to_payload()
@@ -782,8 +794,9 @@ def test_remove_run_refuses_a_time_before_the_run_was_pinned(saved):
     archive.save()
     path = saved.root / "archive.json"
     written = path.read_bytes()
+    pinned_at = datetime.fromisoformat(_saved_experiments(saved)["east"]["run"]["pinned_at"])
     with pytest.raises(InvalidRequestError) as excinfo:
-        archive.remove_run("east", at=NOW - SECOND, note="removed too early")
+        archive.remove_run("east", at=pinned_at - SECOND, note="removed too early")
     assert (_code(excinfo), excinfo.value.context["event"]) == (
         "portfolio.event.invalid_chronology",
         "run removal",
@@ -1017,12 +1030,20 @@ def test_pin_before_registration_leaves_no_paired_summary(saved):
     assert not _summary_path(saved, saved.runs["east"]).exists()
 
 
+def _paired_east_saved_at(saved, committed_at):
+    """East's paired run saved again, in its own store, as committed at ``committed_at``."""
+    store = ParquetResultsStore(saved.root / "retimed")
+    handle, payload = _save_at(
+        store, saved.runs["east"], committed_at, saved.paired["east"].to_payload()
+    )
+    return store, handle.run, JointCapture.replay(payload, run=handle)
+
+
 @pytest.mark.integration
-def test_default_pin_follows_a_run_saved_on_a_clock_that_runs_ahead(saved, monkeypatch):
-    east = saved.runs["east"]
-    monkeypatch.setattr(archive_module, "_now", lambda: east.committed_at - SECOND)
+def test_default_pin_follows_a_run_saved_on_a_clock_that_runs_ahead(saved):
+    store, east, paired = _paired_east_saved_at(saved, datetime.now(UTC) + MINUTE)
     archive = _archive(saved)
-    archive.add_run(saved.store, east, paired=saved.paired["east"])
+    archive.add_run(store, east, paired=paired)
     archive.save()
 
     row = _saved_experiments(saved)["east"]["run"]
@@ -1030,15 +1051,14 @@ def test_default_pin_follows_a_run_saved_on_a_clock_that_runs_ahead(saved, monke
 
 
 @pytest.mark.integration
-def test_default_pin_refuses_a_run_saved_a_day_ahead_of_the_archiving_clock(saved, monkeypatch):
+def test_default_pin_refuses_a_run_saved_a_day_ahead_of_the_archiving_clock(saved):
     path = saved.root / "archive.json"
-    east = saved.runs["east"]
+    store, east, paired = _paired_east_saved_at(saved, datetime.now(UTC) + DAY)
     archive = _archive(saved)
     archive.save()
     written = path.read_bytes()
-    monkeypatch.setattr(archive_module, "_now", lambda: east.committed_at - DAY)
     with pytest.raises(InvalidRequestError) as excinfo:
-        archive.add_run(saved.store, east, paired=saved.paired["east"])
+        archive.add_run(store, east, paired=paired)
     context = excinfo.value.context
     assert (_code(excinfo), context["model"], context["field"]) == (
         "model.field.range",
@@ -1057,7 +1077,8 @@ def test_dates_in_the_future_refuse(saved):
     archive.add_run(saved.store, saved.runs["east"], paired=saved.paired["east"], pinned_at=BASE)
     archive.save()
     written = path.read_bytes()
-    future = NOW + SECOND
+    # A minute ahead: any pin, removal or exclusion after the current time refuses.
+    future = datetime.now(UTC) + MINUTE
     attempts = (
         (lambda: _pin(archive, saved, "north", future), "add_run", "pinned_at"),
         (lambda: _remove(archive, future), "remove_run", "at"),
