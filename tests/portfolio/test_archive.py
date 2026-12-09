@@ -32,7 +32,6 @@ from increment import (
     from_unit_day_artifact,
     run,
 )
-from increment._replication_evidence import removed_run_of
 from increment.errors import CodedError, InvalidRequestError
 from increment.portfolio import (
     ArchivedMetric,
@@ -46,7 +45,13 @@ from increment.portfolio import (
     estimate_trial_relationship,
 )
 from increment.results import AnalysisEnvelope
-from increment.semantics.design import Encouragement, ExclusionRestriction, UptakeSpec
+from increment.semantics.design import (
+    AdjustmentSet,
+    Encouragement,
+    ExclusionRestriction,
+    Observational,
+    UptakeSpec,
+)
 from increment.store import ParquetResultsStore, Run
 from increment.synthesis import (
     Member,
@@ -62,10 +67,11 @@ from tests._unit_boundary import backend_fixture
 FIXTURE = Path(__file__).parents[1] / "fixtures" / "experiment_archive_v1.json"
 MARKETS = ("east", "north", "south", "west")
 REGISTERED = datetime(2026, 1, 5, tzinfo=UTC)
-# The archive's clock reads NOW, after every saved run; BASE dates pins and removals before it.
-NOW = datetime.now(UTC).replace(microsecond=0) + timedelta(days=30)
-BASE = NOW - timedelta(days=20)
+# Runs are saved from SAVED_AT; BASE dates pins and removals after every save, before today.
+SAVED_AT = datetime(2026, 1, 10, tzinfo=UTC)
+BASE = datetime(2026, 2, 1, tzinfo=UTC)
 DAY = timedelta(days=1)
+MINUTE = timedelta(minutes=1)
 SECOND = timedelta(seconds=1)
 PROGRAM_FILE = {
     "intervention_class": "checkout",
@@ -165,11 +171,6 @@ def _code(excinfo):
 
 def _utc(moment):
     return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-@pytest.fixture(autouse=True)
-def _frozen_clock(monkeypatch):
-    monkeypatch.setattr(archive_module, "_now", lambda: NOW)
 
 
 def test_saved_archive_reopens_equal_from_another_directory(tmp_path, monkeypatch):
@@ -610,6 +611,17 @@ def _key(saved_run):
     return [saved_run.experiment_id, saved_run.analysis_spec_hash, saved_run.run_id]
 
 
+def _save_at(store, record, committed_at, payload=None):
+    """Save ``record`` as committed at ``committed_at``; its paired ``payload`` follows the run."""
+    shift = committed_at - record.committed_at
+    moved = replace(record, captured_at=record.captured_at + shift, committed_at=committed_at)
+    store.put(moved)
+    handle = store.open_run(*_key(moved))
+    if payload is not None:
+        payload = payload | {"run_manifest_hash": handle.run.manifest_hash}
+    return handle, payload
+
+
 @pytest.fixture(scope="module")
 def market_template(tmp_path_factory):
     """Four paired markets, paired and unpaired re-runs of east, west with other arms; never written."""
@@ -617,18 +629,21 @@ def market_template(tmp_path_factory):
     store = ParquetResultsStore(root / "runs")
     keys = {}
     paired_runs = (*zip(MARKETS, EFFECTS, strict=True), ("east-paired-rerun", EFFECTS[0]))
+    saved_at = (SAVED_AT + i * MINUTE for i in range(len(paired_runs) + 2))
     for name, effect in paired_runs:
         experiment, reader = _market(name.removesuffix("-paired-rerun"), effect)
         with reader:
             paired = capture_joint(experiment, reader, protocol=JointProtocol(metrics=METRICS))
-        keys[name] = _key(paired.save(store).run)
-        (root / f"{name}.json").write_text(json.dumps(paired.to_payload()))
-    experiment, reader = _market("east", EFFECTS[0])
-    with reader:
-        keys["east-rerun"] = _key(run(experiment, reader, results_store=store).run)
-    experiment, reader = _market("west", EFFECTS[3], control="legacy", treatment="fast")
-    with reader:
-        keys["west-arms"] = _key(run(experiment, reader, results_store=store).run)
+        handle, payload = _save_at(store, paired.run, next(saved_at), paired.to_payload())
+        keys[name] = _key(handle.run)
+        (root / f"{name}.json").write_text(json.dumps(payload))
+    unpaired = (
+        ("east-rerun", _market("east", EFFECTS[0])),
+        ("west-arms", _market("west", EFFECTS[3], control="legacy", treatment="fast")),
+    )
+    for name, (experiment, reader) in unpaired:
+        with reader:
+            keys[name] = _key(_save_at(store, run(experiment, reader).run, next(saved_at))[0].run)
     (root / "keys.json").write_text(json.dumps(keys))
     return root
 
@@ -685,13 +700,15 @@ def _saved_experiments(saved):
 def test_add_run_records_the_run_and_writes_its_paired_summary(saved):
     archive = _archive(saved)
     east, paired = saved.runs["east"], saved.paired["east"]
+    before = datetime.now(UTC)
     archive.add_run(saved.store, east, paired=paired)
+    after = datetime.now(UTC)
     archive.save()
 
     row = _saved_experiments(saved)["east"]["run"]
     pinned_at = datetime.fromisoformat(row.pop("pinned_at"))
     assert row == _row(east)
-    assert pinned_at == NOW
+    assert before <= pinned_at <= after
 
     payload = json.loads(_summary_path(saved, east).read_text())
     assert payload == paired.to_payload()
@@ -782,8 +799,9 @@ def test_remove_run_refuses_a_time_before_the_run_was_pinned(saved):
     archive.save()
     path = saved.root / "archive.json"
     written = path.read_bytes()
+    pinned_at = datetime.fromisoformat(_saved_experiments(saved)["east"]["run"]["pinned_at"])
     with pytest.raises(InvalidRequestError) as excinfo:
-        archive.remove_run("east", at=NOW - SECOND, note="removed too early")
+        archive.remove_run("east", at=pinned_at - SECOND, note="removed too early")
     assert (_code(excinfo), excinfo.value.context["event"]) == (
         "portfolio.event.invalid_chronology",
         "run removal",
@@ -1017,12 +1035,20 @@ def test_pin_before_registration_leaves_no_paired_summary(saved):
     assert not _summary_path(saved, saved.runs["east"]).exists()
 
 
+def _paired_east_saved_at(saved, committed_at):
+    """East's paired run saved again, in its own store, as committed at ``committed_at``."""
+    store = ParquetResultsStore(saved.root / "retimed")
+    handle, payload = _save_at(
+        store, saved.runs["east"], committed_at, saved.paired["east"].to_payload()
+    )
+    return store, handle.run, JointCapture.replay(payload, run=handle)
+
+
 @pytest.mark.integration
-def test_default_pin_follows_a_run_saved_on_a_clock_that_runs_ahead(saved, monkeypatch):
-    east = saved.runs["east"]
-    monkeypatch.setattr(archive_module, "_now", lambda: east.committed_at - SECOND)
+def test_default_pin_follows_a_run_saved_on_a_clock_that_runs_ahead(saved):
+    store, east, paired = _paired_east_saved_at(saved, datetime.now(UTC) + MINUTE)
     archive = _archive(saved)
-    archive.add_run(saved.store, east, paired=saved.paired["east"])
+    archive.add_run(store, east, paired=paired)
     archive.save()
 
     row = _saved_experiments(saved)["east"]["run"]
@@ -1030,15 +1056,14 @@ def test_default_pin_follows_a_run_saved_on_a_clock_that_runs_ahead(saved, monke
 
 
 @pytest.mark.integration
-def test_default_pin_refuses_a_run_saved_a_day_ahead_of_the_archiving_clock(saved, monkeypatch):
+def test_default_pin_refuses_a_run_saved_a_day_ahead_of_the_archiving_clock(saved):
     path = saved.root / "archive.json"
-    east = saved.runs["east"]
+    store, east, paired = _paired_east_saved_at(saved, datetime.now(UTC) + DAY)
     archive = _archive(saved)
     archive.save()
     written = path.read_bytes()
-    monkeypatch.setattr(archive_module, "_now", lambda: east.committed_at - DAY)
     with pytest.raises(InvalidRequestError) as excinfo:
-        archive.add_run(saved.store, east, paired=saved.paired["east"])
+        archive.add_run(store, east, paired=paired)
     context = excinfo.value.context
     assert (_code(excinfo), context["model"], context["field"]) == (
         "model.field.range",
@@ -1057,7 +1082,8 @@ def test_dates_in_the_future_refuse(saved):
     archive.add_run(saved.store, saved.runs["east"], paired=saved.paired["east"], pinned_at=BASE)
     archive.save()
     written = path.read_bytes()
-    future = NOW + SECOND
+    # A minute ahead: any pin, removal or exclusion after the current time refuses.
+    future = datetime.now(UTC) + MINUTE
     attempts = (
         (lambda: _pin(archive, saved, "north", future), "add_run", "pinned_at"),
         (lambda: _remove(archive, future), "remove_run", "at"),
@@ -1360,7 +1386,6 @@ def test_removed_run_note_survives_synthesis(saved):
         "code": "run_not_added",
         "context": {"removed_at": _utc(latest), "note": "arms were swapped"},
     }
-    assert removed_run_of(west.reason) == (_utc(latest), "arms were swapped")
     assert Replication.from_json(west.to_json()) == west
     result = synthesize(replications, records)
     assert SynthesisResult.from_json(result.to_json()) == result
@@ -2050,30 +2075,68 @@ def test_register_reads_arms_from_experiments_not_built_by_a_builder(tmp_path):
     payload["experiment_id"] = "saved-earlier"
     payload["design"]["retired_option"] = True  # a field Randomized forbids
     _register_experiment(archive, Experiment.from_json(json.dumps(payload)))
-    hand_built = replace(built, experiment_id="hand-built", design={"control_group": "current"})
-    _register_experiment(archive, hand_built)
+    declared = {
+        "hand-built": {"control_group": "current"},
+        "encouragement": ENCOURAGEMENT.model_dump(mode="json"),
+        "observational": Observational(
+            control_group="current", adjustment=AdjustmentSet(covariates=("x",))
+        ).model_dump(mode="json"),
+        "no-design": {},
+    }
+    for eid, design in declared.items():
+        _register_experiment(archive, replace(built, experiment_id=eid, design=design))
     arms = {
         eid: (member.control, member.treatment) for eid, member in _set_members(archive).items()
     }
-    assert arms == {"saved-earlier": ("current", "new"), "hand-built": ("current", "new")}
+    assert arms == dict.fromkeys(("saved-earlier", *declared), ("current", "new"))
     archive.save()
     before = path.read_bytes()
 
-    unreadable = replace(built, experiment_id="unreadable", design={"control_group": 7})
-    with pytest.raises(InvalidRequestError) as excinfo:
-        _register_experiment(archive, unreadable)
-    context = excinfo.value.context
-    assert (_code(excinfo), context["field"], context["value"]) == (
-        "model.field.type",
-        "experiment",
-        "unreadable",
-    )
     bandit = replace(
         built, experiment_id="bandit", design={"mechanism": "bandit", "control_group": "current"}
     )
     with pytest.raises(InvalidRequestError) as excinfo:
         _register_experiment(archive, bandit)
     assert _code(excinfo) == "design.mechanism_unsupported"
+    archive.save()
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    "design",
+    [
+        {"control_group": 7},
+        {"control_group": ""},
+        {"control_group": "current", "allocation": ["current", "new"]},
+        {"control_group": "current", "allocation": {1: 0.5, "new": 0.5}},
+        {"kind": "switchback", "identification": "current"},
+        ("current", "new"),
+        None,
+    ],
+    ids=[
+        "integer-control",
+        "empty-control",
+        "list-allocation",
+        "integer-arm",
+        "text-identification",
+        "tuple-design",
+        "no-design",
+    ],
+)
+def test_register_refuses_an_experiment_whose_arms_are_unreadable(tmp_path, design):
+    path = tmp_path / "archive.json"
+    archive = ExperimentArchive.create(path)
+    _add_program(archive)
+    archive.save()
+    before = path.read_bytes()
+    with pytest.raises(InvalidRequestError) as excinfo:
+        _register_experiment(archive, replace(_experiment("east"), design=design))
+    context = excinfo.value.context
+    assert (_code(excinfo), context["field"], context["value"]) == (
+        "model.field.type",
+        "experiment",
+        "east",
+    )
     archive.save()
     assert path.read_bytes() == before
 
@@ -2489,36 +2552,6 @@ NORTH = f"{REGISTER_FRAME}[row 2, 'north']"
         ),
         pytest.param(
             pd.DataFrame,
-            {"registered_at": pd.Timestamp("2026-01-05T00:00:00.000000001Z")},
-            "model.field.range",
-            {"model": NORTH, "field": "registered_at"},
-            id="time-with-nanoseconds",
-        ),
-        pytest.param(
-            lambda rows: pl.from_pandas(pd.DataFrame(rows)),
-            {"registered_at": pd.Timestamp("2026-01-05T00:00:00.000000001Z")},
-            "model.field.range",
-            {"model": NORTH, "field": "registered_at"},
-            id="polars-time-with-nanoseconds",
-        ),
-        pytest.param(
-            lambda rows: pd.DataFrame(rows).astype(
-                {"registered_at": "timestamp[ns, tz=UTC][pyarrow]"}
-            ),
-            {"registered_at": pd.Timestamp("2026-01-05T00:00:00.000000001Z")},
-            "model.field.range",
-            {"model": NORTH, "field": "registered_at"},
-            id="pyarrow-backed-time-with-nanoseconds",
-        ),
-        pytest.param(
-            lambda rows: pd.DataFrame(rows).astype({"registered_at": object}),
-            {"registered_at": pd.Timestamp("2026-01-05T00:00:00.000000001Z")},
-            "model.field.range",
-            {"model": NORTH, "field": "registered_at"},
-            id="object-column-time-with-nanoseconds",
-        ),
-        pytest.param(
-            pd.DataFrame,
             {"registered_at": pd.Timestamp("2026-01-05T00:00:00.000000001")},
             "model.field.type",
             {"model": NORTH, "field": "registered_at"},
@@ -2540,6 +2573,36 @@ def test_register_frame_changes_nothing_when_a_row_refuses(tmp_path, backend, no
         archive.register_frame(frame)
     assert _code(excinfo) == code
     assert {key: excinfo.value.context[key] for key in context} == context
+    archive.save()
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    "backend",
+    [
+        pd.DataFrame,
+        lambda rows: pl.from_pandas(pd.DataFrame(rows)),
+        lambda rows: pd.DataFrame(rows).astype({"registered_at": "timestamp[ns, tz=UTC][pyarrow]"}),
+        lambda rows: pd.DataFrame(rows).astype({"registered_at": object}),
+    ],
+    ids=["pandas", "polars", "pyarrow-backed", "object-column"],
+)
+def test_register_frame_refuses_a_time_finer_than_a_microsecond_on_every_table_library(
+    tmp_path, backend
+):
+    archive, path, before = _saved_with_south(tmp_path)
+    fine = pd.Timestamp("2026-01-05T00:00:00.000000001Z")
+    frame = backend(
+        [_registry_row("east"), _registry_row("west"), _registry_row("north", registered_at=fine)]
+    )
+    with pytest.raises(InvalidRequestError) as excinfo:
+        archive.register_frame(frame)
+    context = excinfo.value.context
+    assert (_code(excinfo), context["model"], context["field"]) == (
+        "model.field.range",
+        NORTH,
+        "registered_at",
+    )
     archive.save()
     assert path.read_bytes() == before
 
