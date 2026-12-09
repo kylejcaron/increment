@@ -527,11 +527,11 @@ metric declares no direction). `direction` is `None` when the cell does not reje
 
 | `status` | Reason code | Meaning |
 |---|---|---|
-| `pass` | none | Every primary rejects on its favorable side, every guardrail is certified (its test rejects: the treatment is not worse than control by its margin or more), and every assignment integrity check reads `not_rejected`. |
+| `pass` | none | Every primary rejects on its favorable side, every guardrail is certified (its test rejects on its favorable side: the treatment is not worse than control by its margin or more), and every assignment integrity check reads `not_rejected`. |
 | `block` | `decision.primary.adverse` | A primary rejects on its adverse side: the treatment is significantly worse. |
 | `block` | `decision.primary.not_rejected` | A primary does not reject its null. |
 | `block` | `decision.primary.direction_not_established` | A primary's confidence set lies on both sides of the null, or its control's sign is unresolved, so the side of its effect is not established. |
-| `block` | `decision.guardrail.not_certified` | A guardrail's test does not reject, so the data do not show the treatment is within its margin. A guardrail's test is one-sided, so this is not a finding of harm either. |
+| `block` | `decision.guardrail.not_certified` | A guardrail's test does not reject on its favorable side, or its direction is adverse or not established (for example, under a negative control whose sign is unresolved), so the data do not show the treatment is within its margin. A guardrail's test is one-sided, so this is not a finding of harm either. |
 | `block` | `integrity.<status>` | An assignment integrity check reads a status other than `not_rejected`, for example `integrity.failed`; `integrity.unknown` means none was recorded. These codes also accompany every other `block` and `not_evaluated` verdict. |
 | `not_evaluated` | `decision.primary.not_evaluated` | The plan declares no primary, or a primary result is unavailable. |
 | `not_evaluated` | `decision.primary.direction_unspecified` | A primary rejects under a two-sided plan but declares no `preferred_direction`, so neither side is favorable. Declare the direction, or a one-sided `alternative` that names the favorable side. |
