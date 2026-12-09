@@ -3307,3 +3307,31 @@ def test_posterior_query_rendering_identifies_the_affected_arm():
         (query_line,) = [line for line in text.splitlines() if failed.code in line]
         assert affected.group_id in query_line
         assert "treatment_a" not in query_line
+
+
+def test_cate_validation_cell_round_trips_the_roster_baseline():
+    from increment.estimation.targeting import CateValidation
+    from increment.estimators import validate_cate
+    from increment.result_envelope import AnalysisEnvelope, ResultCell
+    from tests.test_cate import _experiment
+
+    experiment, reader = _experiment()
+    report = validate_cate(
+        experiment,
+        reader,
+        "revenue",
+        control="control",
+        interact=["spend"],
+        include_evaluation_population=True,
+    )
+    assert report.evaluation_population is not None
+    assert report.evaluation_population.baseline_index is not None
+    cell = report.as_cell()
+    restored = (
+        ResultCell.from_payload(json.loads(json.dumps(cell.to_payload()))),
+        AnalysisEnvelope.from_arrow(AnalysisEnvelope((cell,), None).to_arrow()).cells[0],
+    )
+    for candidate in restored:
+        assert candidate.row_payload is not None
+        decoded = CateValidation.model_validate(candidate.row_payload["data"])
+        assert decoded.evaluation_population == report.evaluation_population

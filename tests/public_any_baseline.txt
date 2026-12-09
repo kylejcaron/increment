@@ -351,6 +351,7 @@
   "increment.results.SwitchbackPowerResult": {},
   "increment.results.TargetingRule": {},
   "increment.results.TargetingSelection": {},
+  "increment.results.UnadjustedValidation": {},
   "increment.results.UnitCycleFailureCount": {},
   "increment.results.UnitCycleLawMoments": {},
   "increment.results.UnitCycleModelMdeResult": {},

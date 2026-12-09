@@ -70,6 +70,7 @@ EXPECTED_RESULT_EXPORTS = [
     "CateScoreState",
     "ClusterScore",
     "CateValidation",
+    "UnadjustedValidation",
     "TargetingRule",
     "TargetingSelection",
     "CateEvaluationPopulation",

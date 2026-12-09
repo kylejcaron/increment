@@ -335,6 +335,7 @@ class CateEvaluationPopulation(CodedModel, BaseModel):
     # producer-owned diagnostic state; it is never refit by a consumer.
     nuisance_predictions: tuple[tuple[float, ...], ...] | None = None
     score_method: Literal["centered_ipw", "frozen_dr", "custom"] | None = None
+    baseline_index: tuple[float, ...] | None = None
 
     @model_validator(mode="after")
     def _aligned(self) -> CateEvaluationPopulation:
@@ -346,6 +347,13 @@ class CateEvaluationPopulation(CodedModel, BaseModel):
             _raise(
                 "estimation.targeting.evaluation_population_invalid",
                 reason="score method disagrees with frozen nuisances",
+            )
+        if (self.score_method == "centered_ipw" and self.baseline_index is None) or (
+            self.score_method in ("frozen_dr", "custom") and self.baseline_index is not None
+        ):
+            _raise(
+                "estimation.targeting.evaluation_population_invalid",
+                reason="score method disagrees with baseline index",
             )
         if len(self.base_weights) != n or (
             self.cluster_ids is not None and len(self.cluster_ids) != n
@@ -370,6 +378,17 @@ class CateEvaluationPopulation(CodedModel, BaseModel):
                 _raise(
                     "estimation.targeting.evaluation_population_invalid",
                     reason="frozen nuisance propensities must have overlap",
+                )
+        if self.baseline_index is not None:
+            if len(self.baseline_index) != n:
+                _raise(
+                    "estimation.targeting.evaluation_population_invalid",
+                    reason="unaligned baseline index",
+                )
+            if not all(math.isfinite(value) for value in self.baseline_index):
+                _raise(
+                    "estimation.targeting.evaluation_population_invalid",
+                    reason="nonfinite baseline index",
                 )
         if len(set(self.unit_ids)) != n:
             _raise(
@@ -424,6 +443,25 @@ def _evaluation_population(
         if frozen is None
         else tuple(tuple(float(value) for value in values) for values in frozen)
     )
+    score_method: Literal["centered_ipw", "frozen_dr", "custom"] = (
+        "centered_ipw"
+        if holdout.psi_fn is _ipw_psi_fn
+        else "frozen_dr"
+        if nuisance is not None
+        else "custom"
+    )
+    baseline_index = (
+        tuple(
+            float(value)
+            for value in (
+                np.zeros(holdout.unit_ids.size, dtype=float)
+                if holdout.baseline is None
+                else holdout.baseline
+            )
+        )
+        if score_method == "centered_ipw"
+        else None
+    )
     return CateEvaluationPopulation(
         unit_ids=tuple(str(value) for value in holdout.unit_ids),
         cluster_ids=None if ids is None else tuple(str(value) for value in ids),
@@ -434,14 +472,19 @@ def _evaluation_population(
         retention=retention,
         overlap=overlap,
         nuisance_predictions=nuisance,
-        score_method=(
-            "centered_ipw"
-            if holdout.psi_fn is _ipw_psi_fn
-            else "frozen_dr"
-            if nuisance is not None
-            else "custom"
-        ),
+        score_method=score_method,
+        baseline_index=baseline_index,
     )
+
+
+class UnadjustedValidation(BaseModel):
+    """Descriptive raw held-out contrasts without inferential intervals."""
+
+    model_config = ConfigDict(frozen=True)
+
+    holdout_ate: Estimate | None
+    holdout_ate_se: float | None = None
+    groups: tuple[GroupEffect, ...]
 
 
 class CateValidation(CodedModel, BaseModel):
@@ -489,6 +532,8 @@ class CateValidation(CodedModel, BaseModel):
     population: str | None = None
     evaluation_population: CateEvaluationPopulation | None = None
     split_caveat: str = _SINGLE_SPLIT_CAVEAT
+    unadjusted: UnadjustedValidation | None = None
+    baseline_slope: float | None = None
     #: Distinct declared clusters in the holdout population; `None` when the
     #: source declares no cluster (`_Holdout.cluster_ids` is `None`).
     n_clusters: int | None = Field(default=None, strict=True, gt=0)
@@ -1333,6 +1378,7 @@ class _Holdout(NamedTuple):
     #: The level basis a caller-supplied score reads, fitted on the
     #: workflow's training rows alone; None for the built-in scores.
     basis: FittedEncoding | None = None
+    baseline: np.ndarray | None = None
 
 
 def _prepare_adjustment_columns(
@@ -1634,6 +1680,7 @@ def _honest_holdout(  # noqa: PLR0913
         cluster_weight=cluster_weight,
         adjustment=X[hold],
         basis=basis,
+        baseline=fit.baseline_index(hold_cols, int(hold.sum())) if psi_fn is _ipw_psi_fn else None,
     )
 
 
@@ -1676,6 +1723,124 @@ def _trim_holdout(holdout: _Holdout, kept: np.ndarray) -> _Holdout:
         cluster_weight=holdout.cluster_weight,
         adjustment=None if holdout.adjustment is None else holdout.adjustment[kept],
         basis=holdout.basis,
+        baseline=None if holdout.baseline is None else holdout.baseline[kept],
+    )
+
+
+def _residualize(
+    y: np.ndarray,
+    baseline: np.ndarray,
+    weights: np.ndarray,
+    d: np.ndarray,
+) -> tuple[np.ndarray, float]:
+    """Arm-only pooled OLS residualization of *y* against *baseline*."""
+    if y.size == 0:
+        return y.copy(), 0.0
+    yc = y - y[0]
+    bc = baseline - baseline[0]
+    dy = np.empty_like(yc, dtype=float)
+    db = np.empty_like(bc, dtype=float)
+    for arm in np.unique(d):
+        mask = d == arm
+        w_arm = weights[mask]
+        w_sum = float(w_arm.sum())
+        if not (math.isfinite(w_sum) and w_sum > 0.0):
+            return y.copy(), 0.0
+        dy[mask] = yc[mask] - float(np.average(yc[mask], weights=w_arm))
+        db[mask] = bc[mask] - float(np.average(bc[mask], weights=w_arm))
+    denom = float(np.sum(weights * db * db))
+    num = float(np.sum(weights * db * dy))
+    if not (math.isfinite(denom) and math.isfinite(num)) or denom <= 0.0:
+        return y.copy(), 0.0
+    theta = num / denom
+    if not math.isfinite(theta) or theta == 0.0:
+        return y.copy(), 0.0
+    bbar_w = float(baseline[0]) + float(np.average(bc, weights=weights))
+    return y - theta * (baseline - bbar_w), float(theta)
+
+
+def _adjusted_holdout(holdout: _Holdout) -> tuple[_Holdout, float | None]:
+    if holdout.baseline is None:
+        return holdout, None
+    weights = (
+        np.ones(holdout.y.size, dtype=float)
+        if holdout.cluster_ids is None
+        else _target_weights(holdout.cluster_ids, holdout.cluster_weight)
+    )
+    residualized, theta = _residualize(holdout.y, holdout.baseline, weights, holdout.d)
+    return holdout._replace(y=residualized), theta
+
+
+def _unadjusted_validation(holdout: _Holdout, *, n_groups: int) -> UnadjustedValidation:
+    if holdout.cluster_ids is not None:
+        ids = holdout.cluster_ids
+        weights = _target_weights(ids, holdout.cluster_weight)
+        ate = _cluster_effect(holdout.y, holdout.d, holdout.y, weights, ids, "welch")
+        holdout_ate = (
+            Estimate(value=ate.value)
+            if ate.value is not None and math.isfinite(ate.value)
+            else None
+        )
+        bins = _weighted_bins(holdout.score, weights, n_groups)
+        clustered_groups: list[GroupEffect] = []
+        for g in range(n_groups):
+            inside = bins == g
+            summary = _cluster_effect(
+                holdout.y[inside],
+                holdout.d[inside],
+                holdout.y[inside],
+                weights[inside],
+                ids[inside],
+                "welch",
+            )
+            clustered_groups.append(
+                GroupEffect(
+                    group=g + 1,
+                    n=int(inside.sum()),
+                    mean_score=_weighted_mean(holdout.score[inside], weights[inside]),
+                    effect=summary.value,
+                    se=summary.se,
+                    lb=None,
+                    ub=None,
+                    n_clusters=summary.n_clusters,
+                    cluster_weight=holdout.cluster_weight,
+                    uncertainty_method="descriptive-raw",
+                    covariance_method=summary.method,
+                    reference_df=summary.df,
+                    unavailable_reason=summary.reason,
+                )
+            )
+        return UnadjustedValidation(
+            holdout_ate=holdout_ate,
+            holdout_ate_se=ate.se,
+            groups=tuple(clustered_groups),
+        )
+    ate, ate_se = _welch(holdout.y[holdout.d == 1.0], holdout.y[holdout.d == 0.0])
+    holdout_ate = Estimate(value=ate) if math.isfinite(ate) else None
+    holdout_ate_se = ate_se if math.isfinite(ate_se) else None
+    bins = _group_bins(holdout.score, n_groups)
+    unit_groups: list[GroupEffect] = []
+    for g in range(n_groups):
+        inside = bins == g
+        effect, se = _welch(
+            holdout.y[inside & (holdout.d == 1.0)],
+            holdout.y[inside & (holdout.d == 0.0)],
+        )
+        unit_groups.append(
+            GroupEffect(
+                group=g + 1,
+                n=int(inside.sum()),
+                mean_score=_mean(holdout.score[inside]),
+                effect=effect,
+                se=se,
+                lb=None,
+                ub=None,
+            )
+        )
+    return UnadjustedValidation(
+        holdout_ate=holdout_ate,
+        holdout_ate_se=holdout_ate_se,
+        groups=tuple(unit_groups),
     )
 
 
@@ -1691,6 +1856,8 @@ def _validation(
     evaluation_population: CateEvaluationPopulation | None = None,
     bootstrap_seed: int = 0,
     bootstrap_repetitions: int = 999,
+    unadjusted: UnadjustedValidation | None = None,
+    baseline_slope: float | None = None,
 ) -> CateValidation:
     """Every reported number, read off the held-out half and nothing else."""
     if holdout.cluster_ids is not None:
@@ -1705,6 +1872,8 @@ def _validation(
             population=population,
             bootstrap_seed=bootstrap_seed,
             bootstrap_repetitions=bootstrap_repetitions,
+            unadjusted=unadjusted,
+            baseline_slope=baseline_slope,
         )
     score, y_hold, d_hold = holdout.score, holdout.y, holdout.d
     from scipy.stats import norm
@@ -1754,6 +1923,8 @@ def _validation(
         population=population,
         split_caveat=split_caveat,
         n_clusters=n_clusters,
+        unadjusted=unadjusted,
+        baseline_slope=baseline_slope,
     )
 
 
@@ -1829,6 +2000,10 @@ def validate_cate_arrays(  # noqa: PLR0913
         alpha=alpha,
         caller="validate_cate_arrays",
     )
+    unadjusted = (
+        _unadjusted_validation(holdout, n_groups=n_groups) if psi_fn is _ipw_psi_fn else None
+    )
+    holdout, baseline_slope = _adjusted_holdout(holdout)
     psi, kept = _holdout_scores(holdout)
     population = None
     if not kept.all():
@@ -1857,6 +2032,8 @@ def validate_cate_arrays(  # noqa: PLR0913
         population=population,
         bootstrap_seed=bootstrap_seed,
         bootstrap_repetitions=bootstrap_repetitions,
+        unadjusted=unadjusted,
+        baseline_slope=baseline_slope,
     )
 
 
@@ -3779,6 +3956,7 @@ def _resampled_holdout(holdout: _Holdout, rows: np.ndarray, instances: np.ndarra
             else holdout.deployment_source_ids
         )[rows],
         bootstrap_population=None,
+        baseline=None if holdout.baseline is None else holdout.baseline[rows],
     )
 
 
@@ -3824,6 +4002,8 @@ def _cluster_validation(
     population: str | None,
     bootstrap_seed: int,
     bootstrap_repetitions: int,
+    unadjusted: UnadjustedValidation | None = None,
+    baseline_slope: float | None = None,
 ) -> CateValidation:
     assert holdout.cluster_ids is not None
     ids = holdout.cluster_ids
@@ -3967,6 +4147,8 @@ def _cluster_validation(
         bootstrap_repetitions=bootstrap_repetitions,
         bootstrap_valid_repetitions=autoc.bootstrap_valid_repetitions,
         support_failures=autoc.support_failures,
+        unadjusted=unadjusted,
+        baseline_slope=baseline_slope,
     )
 
 

@@ -49,6 +49,7 @@ if TYPE_CHECKING:
         CateValidation,
         TargetingRule,
         TargetingSelection,
+        UnadjustedValidation,
     )
     from increment.logged_policy import PolicyValueContrast
     from increment.power import (
@@ -133,6 +134,7 @@ __all__ = [
     "CateScoreState",
     "ClusterScore",
     "CateValidation",
+    "UnadjustedValidation",
     "TargetingRule",
     "TargetingSelection",
     "CateEvaluationPopulation",
@@ -208,6 +210,7 @@ _LAZY_IMPORTS = {
     "ClusterScore": ("increment.estimation.cate", "ClusterScore"),
     "CateResult": ("increment.estimation.cate", "CateResult"),
     "CateValidation": ("increment.estimation.targeting", "CateValidation"),
+    "UnadjustedValidation": ("increment.estimation.targeting", "UnadjustedValidation"),
     "TargetingRule": ("increment.estimation.targeting", "TargetingRule"),
     "TargetingSelection": ("increment.estimation.targeting", "TargetingSelection"),
     "CateEvaluationPopulation": ("increment.estimation.targeting", "CateEvaluationPopulation"),

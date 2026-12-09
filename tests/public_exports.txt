@@ -370,6 +370,7 @@ CateResult: Read a fitted CATE model.
 CateScoreState: Score new units with a fitted CATE model.
 ClusterScore: Read a CATE score pooled by cluster.
 CateValidation: Read what a held-out split says about a CATE model.
+UnadjustedValidation: Read raw held-out effects beside adjusted ones.
 TargetingRule: Read a targeting rule and its honest-split gate.
 TargetingSelection: Read a chosen targeting share and its test verdict.
 CateEvaluationPopulation: Read the evaluation roster and weights behind a CATE report.
