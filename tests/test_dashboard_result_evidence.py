@@ -32,6 +32,7 @@ from increment.dashboard._format import (
     outcome_label,
     primary_method,
 )
+from increment.dashboard._html import _is_adverse
 from increment.declarations import CellKey
 from increment.estimation.inference import _joint_additive_bounds
 from increment.estimation.results import (
@@ -370,14 +371,24 @@ def test_result_surfaces_retain_precise_interval_levels(
     [(-0.03, -0.01, False), (-0.06, -0.03, True)],
 )
 def test_guardrail_warning_requires_evidence_beyond_safety_margin(lower, higher, adverse):
-    from increment.dashboard._html import _is_adverse
-
     row = {
         "role": "guardrail",
         "alternative": "greater",
         "null_lift": -0.02,
         "lower": lower,
         "higher": higher,
+    }
+    assert _is_adverse(row) is adverse
+
+
+@pytest.mark.parametrize(("control_sign", "adverse"), [(1, True), (-1, False), (0, False)])
+def test_primary_warning_reads_a_ratio_interval_in_the_metric_order(control_sign, adverse):
+    # A ratio falling 20% under a negative control is a metric rising 20%.
+    row = {
+        "preferred_direction": "increase",
+        "lower": -0.25,
+        "higher": -0.15,
+        "control_sign": control_sign,
     }
     assert _is_adverse(row) is adverse
 
