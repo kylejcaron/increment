@@ -1497,6 +1497,16 @@ def _retained_intervals(row, estimate, scale: str):
     return ((estimate.lb, estimate.ub),), getattr(estimate, "level", None)
 
 
+def _adverse_rejection(row, direction_side) -> bool:
+    """Whether a rejection lies on the side its metric does not declare favorable."""
+    favorable = row_favorable_side(row)
+    return (
+        favorable is not None
+        and direction_side in ("greater", "less")
+        and direction_side != favorable
+    )
+
+
 def _control_reversed(row, direction_side, *, contrast: bool) -> bool:
     """Whether a negative control turned the ratio's rejection side into the metric's side.
 
@@ -1572,27 +1582,22 @@ def _interval_interpretation(row, estimate, scale: str, *, contrast: bool):
     if contains_null and rejection_side is None:
         return "Interpretation: does not reject; inconclusive, not evidence of no effect."
     level_note = "" if level is None else f" at {level:.1%} confidence"
+    adverse_side = _adverse_rejection(row, direction_side)
     if contains_null:
         # Only a contrast that rejects on its p-value gets here; its bounds do not exclude
         # the null, so the outcome is stated as the rejection, never as an exclusion.
         tested = "zero" if null == 0 else "the null"
-        margin = "" if null == 0 else " (margin met)"
+        margin = "" if null == 0 else (" on the adverse side" if adverse_side else " (margin met)")
         outcome = (
             f"rejects {tested}{level_note}{margin}; the displayed interval is rounded outward "
             f"and still includes {tested}"
         )
     elif null == 0:
         outcome = f"excludes zero{level_note}"
+    elif adverse_side:
+        outcome = f"rejects the null{level_note} on the adverse side"
     else:
-        favorable = row_favorable_side(row)
-        if (
-            favorable is not None
-            and direction_side in ("greater", "less")
-            and (direction_side != favorable)
-        ):
-            outcome = f"rejects the null{level_note} on the adverse side"
-        else:
-            outcome = f"rejects the null{level_note} (margin met)"
+        outcome = f"rejects the null{level_note} (margin met)"
 
     alternative_direction = {"greater": "increase", "less": "decrease"}.get(alternative)
     if alternative_direction is not None and direction_side is None:
