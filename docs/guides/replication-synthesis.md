@@ -628,12 +628,19 @@ The combined point matches the CUPED example above, and its intervals are
 withheld for the same reason. To register an experiment by ID before it exists,
 pass the same `Method` object its metric will bind:
 `archive.register("checkout-cuped-east", ..., methods={"revenue": cuped})`.
+For a definitions experiment, register the experiment itself, or
+`register(experiment, replace=True)` before its first run is recorded: a by-ID
+declaration of a bare covariate does not name the alias binding the run's hash records.
 
 `register(experiment)` declares CUPED only for a mean analyzed at one fixed look,
 without clustering or winsorization, because synthesis combines no other estimate.
 For a ratio metric, or a clustered, sequential or winsorized analysis, it leaves the
 metric unadjusted, so its runs are still added and the experiment still counts in
-the archive's other summaries.
+the archive's other summaries. A `methods=` entry beside the experiment only
+confirms what it reads: an entry it would not store refuses at `register` with the
+code and reason `add_run` would give below, and one naming another method than the
+experiment decides with refuses `synthesis.target_mismatch` with reason
+`declared_method_not_in_run`. Leave that metric out of `methods=`.
 
 Each run is checked against these declarations when it is added. When `add_run`
 refuses a run, it records nothing; after the fix, `add_run` the new run. Until an

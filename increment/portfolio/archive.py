@@ -38,7 +38,9 @@ from increment._pin_refusals import (
 )
 from increment._replication_evidence import (
     _DECLARATION_REASONS,
+    _IDENTITY,
     _TARGET,
+    _UNSUPPORTED,
     RUN_NOT_ADDED,
     DeclaredMethod,
     _method_label,
@@ -79,6 +81,7 @@ from increment.historical_prior_evidence import (
     check_receipt_time,
     phase_roster,
 )
+from increment.kernel.contracts import method_estimator_id
 from increment.kernel.experiment import Experiment
 from increment.kernel.ports import RunRecord
 from increment.portfolio._archive_frames import (
@@ -959,15 +962,18 @@ class ExperimentArchive:
         only ``registration_available_at`` and the rule can change.
 
         ``methods`` declares, by metric, the estimate an experiment registered before it
-        exists contributes to replication synthesis: ``Method.unadjusted()``, or CUPED
-        with one named covariate. A metric left out is unadjusted. With ``replace=True``,
-        omitted ``methods`` keeps the declarations, a mapping replaces them and ``{}``
-        clears them; once the experiment has had a run, recorded or removed, they cannot
-        change. From an ``Experiment``, each program metric's method is read from its
-        decision plan: scalar CUPED with a named covariate on an unwinsorized mean,
-        analyzed without clustering at one fixed look, is declared, and any other method
-        or analysis leaves the metric unadjusted; a ``methods`` entry that differs refuses
-        ``synthesis.target_mismatch``.
+        exists contributes to replication synthesis, or confirms what an ``Experiment``'s
+        decision plan gives: ``Method.unadjusted()``, or CUPED with one named covariate. A
+        metric left out is unadjusted. With ``replace=True``, omitted ``methods`` keeps the
+        declarations, a mapping replaces them and ``{}`` clears them; once the experiment
+        has had a run, recorded or removed, they cannot change. From an ``Experiment``, each
+        program metric's method is read from its decision plan: scalar CUPED with a named
+        covariate on an unwinsorized mean, analyzed without clustering at one fixed look, is
+        declared, and any other method or analysis leaves the metric unadjusted. A
+        ``methods`` entry that differs refuses with the code ``records`` would give its run:
+        ``synthesis.target_mismatch`` for another method than the experiment decides with,
+        ``synthesis.unsupported_evidence`` for an analysis synthesis cannot combine, and
+        ``synthesis.identity_conflict`` for a metric the experiment does not analyze.
         """
         self._register(
             experiment,
@@ -2733,7 +2739,8 @@ def _experiment_methods(
     stores nothing without an arm procedure, when synthesis cannot combine its method,
     or when its declared type or plan cannot give the ordinary fixed-horizon mean
     synthesis combines (``declared_ordinary_mean``). A ``methods`` entry, read with the
-    same covariate bindings, must equal what its metric stores.
+    same covariate bindings, must equal what its metric stores; one that differs refuses
+    with the code and reason ``records`` would give its run under that declaration.
     """
     context = experiment.analysis_context
     recorded = context.get("plan")
@@ -2753,18 +2760,20 @@ def _experiment_methods(
         procedure = procedures.get(metric)
         decided = None
         retained: tuple[Method, ...] = ()
+        run_method = None
+        anonymous = False
+        ordinary = True
         if isinstance(procedure, ArmDecisionProcedure):
             retained = (procedure.decision_method, *procedure.sensitivity_methods)
+            run_method = method_estimator_id(procedure.decision_method)
             decided = _read_method(
                 procedure.decision_method, retained=retained, merges=merges, anonymous=False
             )
+            anonymous = any(
+                scalar_input_anonymous(capabilities, metric) for capabilities in declarations
+            )
             stored = _read_method(
-                procedure.decision_method,
-                retained=retained,
-                merges=merges,
-                anonymous=any(
-                    scalar_input_anonymous(capabilities, metric) for capabilities in declarations
-                ),
+                procedure.decision_method, retained=retained, merges=merges, anonymous=anonymous
             )
             ordinary = declared_ordinary_mean(
                 cast("Mapping[str, object]", experiment.metrics.get(metric, {})),
@@ -2778,19 +2787,22 @@ def _experiment_methods(
         given = _read_method(methods[metric], retained=retained, merges=merges, anonymous=False)
         if given == declared.get(metric):
             continue
-        if given == decided:
-            reason = (
-                f"register stores no method for {metric!r}, because synthesis cannot combine "
-                "this experiment's estimate of it (a ratio, clustered, sequential or "
-                "winsorized analysis, or a covariate the run does not name); leave it out "
-                "of methods="
-            )
-        else:
-            reason = (
-                f"methods= declares another method for {metric!r} than the experiment decides "
-                "it with; leave it out of methods=, which register reads from the experiment"
-            )
-        refuse(_TARGET, experiment_id=experiment.experiment_id, reason=reason, metric=metric)
+        spec, reason = _TARGET, "declared_method_not_in_run"
+        if metric not in experiment.metrics:
+            spec, reason = _IDENTITY, "no_cell_for_member"
+        elif given == decided and not ordinary:
+            spec, reason = _UNSUPPORTED, "no_supported_comparison"
+        elif given == decided and anonymous:
+            reason = "covariate_not_named"
+        refuse(
+            spec,
+            experiment_id=experiment.experiment_id,
+            reason=reason,
+            metric=metric,
+            declared="randomized.unadjusted" if given is None else "randomized.cuped",
+            covariate=None if given is None else given.covariate.name,
+            run_method=run_method,
+        )
     return declared
 
 

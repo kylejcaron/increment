@@ -767,6 +767,13 @@ def test_archive_version_2_reads_and_writes(tmp_path):
     assert _resaved(path, undeclared) == FIXTURE_V2.read_text()
     declared = copy.deepcopy(fixture)
     declared["experiments"]["north"]["methods"] = {"revenue": CUPED_FILE}
+    # A binding with a pre-period measure, the richer member of the covariate union.
+    declared["experiments"]["west"]["methods"] = {
+        "revenue": {
+            "variance_reduction": "cuped",
+            "covariate": PRE_PERIOD_REVENUE.model_dump(mode="json"),
+        }
+    }
     assert _resaved(path, declared) == _canonical(declared)
     version_one = json.loads(FIXTURE.read_text())
     version_one["experiments"]["north"]["methods"] = {"revenue": CUPED_FILE}
@@ -5507,6 +5514,8 @@ PRE_PERIOD_REVENUE = CupedCovariateBinding(
     measure=Measure(fact="purchase", aggregation="sum"),
 )
 MEASURED = increment.Method.cuped(covariates=PRE_PERIOD_REVENUE)
+# The context keys every declaration refusal carries, whichever path raised it.
+DECLARATION_KEYS = ("experiment_id", "reason", "metric", "declared", "covariate", "run_method")
 
 
 def _checkout_build(
@@ -5795,6 +5804,9 @@ def test_experiment_methods_are_read_from_the_recorded_plan(tmp_path):
         for eid, (metric, _, _) in table.items()
     }
     assert declared == {eid: expected for eid, (_, _, expected) in table.items()}
+    # An explicit unadjusted entry confirms an experiment that decides the metric unadjusted.
+    confirmed = _checkout_experiment("confirmed", revenue=(increment.Method.unadjusted(),))
+    _register_experiment(archive, confirmed, methods={"revenue": increment.Method.unadjusted()})
     archive.save()
     before = path.read_bytes()
     contradicted = _checkout_experiment("contradicted", revenue=(CUPED,))
@@ -5802,12 +5814,78 @@ def test_experiment_methods_are_read_from_the_recorded_plan(tmp_path):
         _register_experiment(
             archive, contradicted, methods={"revenue": increment.Method.unadjusted()}
         )
-    assert (_code(excinfo), excinfo.value.context["metric"]) == (
+    context = excinfo.value.context
+    assert (_code(excinfo), context["reason"], context["metric"], context["run_method"]) == (
         "synthesis.target_mismatch",
+        "declared_method_not_in_run",
         "revenue",
+        "randomized.cuped",
     )
     archive.save()
     assert path.read_bytes() == before
+
+
+def _ratio_registration(tmp_path):
+    archive = ExperimentArchive.create(tmp_path / "archive.json")
+    _add_program(archive, metrics=CHECKOUT_METRICS)
+    metric = "conversion_per_session"
+    return archive, _checkout_experiment("R", (metric,), **{metric: (CUPED,)}), metric, None
+
+
+def _anonymous_registration(tmp_path):
+    from tests.parity_harness.cases import _close_parity_binding, build_replication_source
+
+    bound = build_replication_source(
+        "from_moments", "anonymous", shift=1.0, method=CUPED, anonymous_moments=True
+    )
+    return _definitions_archive(tmp_path), bound[0], "revenue", lambda: _close_parity_binding(bound)
+
+
+def _unanalyzed_registration(tmp_path):
+    archive = ExperimentArchive.create(tmp_path / "archive.json")
+    _add_program(archive, metrics=CHECKOUT_METRICS)
+    return archive, _checkout_experiment("U", ("revenue",), revenue=(CUPED,)), "orders", None
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("registration", "expected"),
+    [
+        (
+            _ratio_registration,
+            ("synthesis.unsupported_evidence", "no_supported_comparison", "randomized.cuped"),
+        ),
+        (
+            _anonymous_registration,
+            ("synthesis.target_mismatch", "covariate_not_named", "randomized.cuped"),
+        ),
+        (_unanalyzed_registration, ("synthesis.identity_conflict", "no_cell_for_member", None)),
+    ],
+    ids=["ratio", "anonymous", "unanalyzed"],
+)
+def test_explicit_methods_the_experiment_cannot_store_refuse_as_records_would(
+    tmp_path, registration, expected
+):
+    archive, experiment, metric, close = registration(tmp_path)
+    try:
+        with pytest.raises(CodedError) as excinfo:
+            _register_experiment(archive, experiment, methods={metric: CUPED})
+    finally:
+        if close is not None:
+            close()
+    context = excinfo.value.context
+    code, reason, run_method = expected
+    assert (_code(excinfo), {key: context[key] for key in DECLARATION_KEYS}) == (
+        code,
+        {
+            "experiment_id": experiment.experiment_id,
+            "reason": reason,
+            "metric": metric,
+            "declared": "randomized.cuped",
+            "covariate": "pre_revenue",
+            "run_method": run_method,
+        },
+    )
 
 
 def _checkout_experiment(eid, metrics=tuple(CHECKOUT_METRICS), **methods):

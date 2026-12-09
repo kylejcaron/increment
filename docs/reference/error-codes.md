@@ -27976,7 +27976,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `covariate`, `declared`, `experiment_id`, `metric`, `reason`, `run_method`
 
-**Registering modules:** `increment._replication_evidence`, `increment.historical_prior`, `increment.historical_prior_evidence`
+**Registering modules:** `increment._replication_evidence`, `increment.historical_prior`, `increment.historical_prior_evidence`, `increment.portfolio.archive`
 
 <span id="synthesis.invalid_fit_input"></span>
 
@@ -28088,7 +28088,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `covariate`, `declared`, `experiment_id`, `metric`, `reason`, `run_method`
 
-**Registering modules:** `increment._replication_evidence`, `increment.historical_prior`
+**Registering modules:** `increment._replication_evidence`, `increment.historical_prior`, `increment.portfolio.archive`
 
 <span id="family-tables"></span>
 

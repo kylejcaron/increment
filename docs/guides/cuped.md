@@ -236,7 +236,7 @@ Bind the same pre-period total as a named measure instead:
 `missing: zero` counts a unit without pre-period events as zero, as `n_pre_periods`
 does. Make this change before the experiment's first run is added to an archive;
 after that, its declaration is fixed. A covariate declared `missing="zero"` or
-`missing="impute"`, as in the first example, always gives a combined point, and an
+`missing="impute"`, as in the first example, gives a combined point, and an
 interval once the coverage of that fill policy is qualified; until then the interval
 is withheld with reason `covariate_missing_not_qualified`.
 
