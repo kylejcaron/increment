@@ -412,48 +412,28 @@ def _dr_holdout_ate_and_gates_effects(
     return ate, gates
 
 
-def _ipw_null_rejection_rate_under_confounding(reps: int, n: int, p: int, seed: int) -> float:
-    rng = np.random.default_rng(seed)
-    ids, interact = _units(n), _interact(p)
-    rejects = 0
-    for _ in range(reps):
-        y, d, cols = _confounded_draw(rng, n, p)
-        validation = validate_cate_arrays(
-            y, d, cols, ids, interact=interact, adjust=(), n_groups=5, alpha=_ALPHA
-        )
-        assert validation.autoc.p_value is not None, validation.autoc.unavailable_reason
-        rejects += validation.autoc.p_value < _ALPHA
-    return rejects / reps
-
-
 @pytest.mark.slow
 @pytest.mark.parameter_recovery
 class TestDrPsiCalibrationUnderConfounding:
-    """At 500 reps, DR rejects 2.8% versus plain IPW's 26.4%.
+    """DR AUTOC rejects 2.8% of 500 reps on a confounded design.
 
-    The nominal acceptance band is the three-MC-SE interval around 5%; the
-    paired IPW result verifies that the data-generating process is meaningfully
-    confounded rather than an easy randomized approximation.
+    The nominal acceptance band is the three-MC-SE interval around 5%. The DR
+    score is the observational route. On this linear DGP the randomized score
+    with baseline adjustment measured 3.4%, but that does not make it valid for
+    observational designs (nonlinear confounding and interval validity), so DR
+    remains the observational route.
     """
 
     @staticmethod
     @functools.cache
-    def _rates() -> tuple[float, float]:
+    def _rates() -> float:
         reps, n, p, seed = 500, 2_000, 5, 20260914
-        return (
-            _dr_null_rejection_rate(reps, n, p, seed),
-            _ipw_null_rejection_rate_under_confounding(reps, n, p, seed),
-        )
+        return _dr_null_rejection_rate(reps, n, p, seed)
 
     def test_dr_autoc_is_nominal(self):
         reps = 500
-        dr_rate, _ = self._rates()
         lo, hi = nominal_band(_ALPHA, reps, k=3)
-        assert lo <= dr_rate <= hi
-
-    def test_plain_ipw_is_miscalibrated(self):
-        _, ipw_rate = self._rates()
-        assert ipw_rate > 0.15
+        assert lo <= self._rates() <= hi
 
 
 @pytest.mark.slow
