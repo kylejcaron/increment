@@ -153,7 +153,9 @@ def test_one_sided_split_metric_side_reports_the_split_not_the_margin():
         stat_sig=True,
         sequential_result=SimpleNamespace(
             rejects=lambda: True,
-            bounds=SimpleNamespace(status="available", components=components, level=0.95),
+            bounds=SimpleNamespace(
+                status="available", components=components, level=0.95, alpha=0.05
+            ),
         ),
         metric_rejection_side=lambda: "split",
     )
