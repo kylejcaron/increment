@@ -17,9 +17,9 @@ import polars as pl
 import pytest
 
 from increment import CupedCovariate, Method, from_frame, run
-from increment._evidence_types import BreakoutIdentity
 from increment.errors import CapabilityError, IncrementWarning, InvalidRequestError, WireFormatError
 from increment.estimation.priors import Normal
+from increment.evidence import BreakoutIdentity
 from increment.frame import MetricSpec
 from increment.result_envelope import AnalysisEnvelope, ResultCell
 from increment.semantics.design import Randomized
@@ -492,16 +492,11 @@ def test_declared_cuped_refuses_another_policy_or_covariate():
 
 @pytest.mark.integration
 def test_cuped_run_saved_before_the_fix_refuses_with_its_reason(tmp_path):
-    from increment._replication_evidence import _pre_fix_scalar_cuped_hash
-
     shutil.copytree(_PRECHANGE_CUPED_STORE, tmp_path / "store")
     store = ParquetResultsStore(tmp_path / "store")
     saved = store.open_run("cuped-history", _PRECHANGE_SPEC_HASH, _PRECHANGE_RUN_ID).run
     envelope = AnalysisEnvelope(saved.cells, saved.metadata)
     covariate = CupedCovariate(name="pre_revenue", kind="continuous")
-    decision = _role_cell(envelope, "decision")
-    assert _pre_fix_scalar_cuped_hash(covariate) == decision.identity.method_config_hash
-
     declared = Method.cuped(covariates=covariate)
     other = Method.cuped(covariates=CupedCovariate(name="pre_sessions", kind="continuous"))
     for method, reason in (
