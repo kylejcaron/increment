@@ -167,12 +167,16 @@ def _read_routed_manifest(path: Path) -> dict[str, Any]:
 
 def _saved_run(manifest: Mapping[str, Any], *, record: Mapping[str, str]) -> SavedRun:
     """A listing item from a routed manifest; ``record`` names the record in a refusal."""
+    if "joint_evidence_sha256" in manifest and not _is_sha256_digest(
+        manifest["joint_evidence_sha256"]
+    ):
+        refuse_store(
+            "store.run.corrupt",
+            "Run manifest does not have a valid paired evidence digest for its version",
+            **record,
+        )
     try:
         roster = tuple(CellIdentity.from_payload(item) for item in manifest["expected_roster"])
-        if "joint_evidence_sha256" in manifest and not _is_sha256_digest(
-            manifest["joint_evidence_sha256"]
-        ):
-            raise ValueError("paired evidence digest is not a sha256 digest")
         return SavedRun(
             experiment_id=manifest["experiment_id"],
             analysis_spec_hash=manifest["analysis_spec_hash"],
