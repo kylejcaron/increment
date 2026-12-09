@@ -1555,8 +1555,9 @@ class SourceScope:
     """Predicates `pin_sources` pushes into each fact/dim branch before the
     union, so a scoped snapshot (percentile winsorization, artifact publish)
     copies only the rows the readout can reference. No upper time bound
-    exists: freshness reads the same fact source and must see events past
-    every unit's window, so only a lower bound is ever pushed."""
+    exists: the event horizon reads each unit's events past its window, so only
+    a lower bound is ever pushed. A pruned fact source's freshness is pinned as
+    a separate per-fact aggregate, not read from the pruned stream."""
 
     enrolled_units: ir.Table  # distinct (unit_id, experiment_id) columns
     window_start: datetime | None

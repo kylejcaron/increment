@@ -344,7 +344,7 @@ class ArtifactPublisher:
         get_trigger_population: Callable[[], ir.Table],
         validate_cluster_labels: Callable[[ir.Table, str], None],
         validate_mixed_assignments: Callable[[], None],
-        data_as_of: Callable[[ir.Table, str], Any],
+        data_as_of: Callable[[str], Any],
         source_snapshot_evidence: Any,
         null_value_counts: Callable[..., Mapping[str, NullValueCount]],
     ) -> None:
@@ -610,7 +610,7 @@ class ArtifactPublisher:
                 metric=ibis.null().cast("string"),
                 value=ibis.null().cast("float64"),
                 _metadata=ibis.literal(True),
-                _watermark=self._data_as_of(fact_table, ref.fact),
+                _watermark=self._data_as_of(ref.fact),
                 _horizon=union_event_horizon([events], self._experiment),
             )
         )

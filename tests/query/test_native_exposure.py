@@ -524,8 +524,13 @@ def test_experiment_key_mismatch_refuses_before_estimation(tmp_path):
             "frame.censoring.dropped_units",
             "source.native.fact_no_rows",
         ),
+        (
+            {"bought": dt.datetime(2024, 12, 25)},
+            "frame.censoring.dropped_units",
+            "source.native.fact_no_rows",
+        ),
     ],
-    ids=["label_mismatch", "stale_feed"],
+    ids=["label_mismatch", "stale_feed", "history_before_window"],
 )
 def test_fact_with_no_rows_warns(tmp_path, feed, expected, absent):
     """A fact whose label matches no loaded row warns with the labels the source does
@@ -556,6 +561,49 @@ def test_fact_with_no_rows_warns(tmp_path, feed, expected, absent):
         context = warning_context(record, expected)
         assert (context["fact"], context["fact_source"]) == ("purchase", "events")
         assert "Purchase" in cast("tuple[str, ...]", context["observed_events"])
+
+
+def test_pre_launch_feed_on_separate_source_is_censored_not_unloaded(tmp_path):
+    """A purchase source loaded only before launch falls outside the capture window, so its
+    outcome stream is empty. Its freshness still reads the loaded feed, so the run censors
+    the units as history instead of reporting the feed as never loaded."""
+    con = ibis.duckdb.connect()
+    con.create_table("events", _feed_events())
+    con.create_table(
+        "orders",
+        pa.table(
+            {
+                "user_id": ["c1", "c2", "t1", "t2"],
+                "ts": [dt.datetime(2024, 12, 25)] * 4,
+                "event": ["purchase"] * 4,
+                "revenue": [5.0] * 4,
+            }
+        ),
+    )
+    defs_path = _write_defs(
+        tmp_path,
+        """
+fact_sources:
+  - {name: events, sql: SELECT * FROM events, timestamp_column: ts, entities: [user_id],
+     facts: [{name: page_view, column: null}]}
+  - {name: orders, sql: SELECT * FROM orders, timestamp_column: ts, entities: [user_id],
+     facts: [{name: purchase, column: revenue}]}
+exposures: [{name: enrolled, fact: page_view}]
+metrics:
+  - {name: converted, type: conversion, entity: user_id, fact: purchase, window_days: 3}
+experiments:
+  - {name: exp, exposure: enrolled, unit: user_id, start: 2025-01-01, end: 2025-01-01,
+     n_pre_periods: 3, observation_end: 2025-01-06, control_group: control,
+     plan: {primary: converted}}
+""",
+    )
+    experiment, reader = from_definitions(defs_path, con, experiment_name="exp")
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        run(experiment, reader)
+    codes = warning_codes(record)
+    assert "frame.censoring.dropped_units" in codes
+    assert "source.native.fact_no_rows" not in codes
 
 
 def test_empty_warehouse_enrollment_is_none_enrolled(tmp_path):

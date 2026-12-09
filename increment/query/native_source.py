@@ -262,6 +262,7 @@ def _effective_snapshot_edge(*args: Any, **kwargs: Any) -> Any:
 
 _SNAPSHOT_HORIZON_RELATION_KEY = "__increment_readout_snapshot_horizon__"
 _SHARED_ROSTER_STREAM_PREFIX = "shared-roster:"
+_FACT_FRESHNESS_KEY_PREFIX = "fact-freshness:"
 
 
 def _shared_roster_stream(roster: SharedRoster) -> str:
@@ -286,6 +287,35 @@ class _ScalarBreakoutPreparation:
 _RETAINED_SNAPSHOT_INTEGRITY_SOURCES: ContextVar[tuple[int, ...]] = ContextVar(
     "_RETAINED_SNAPSHOT_INTEGRITY_SOURCES", default=()
 )
+
+
+def _merged_column_hints(
+    candidates: Mapping[str, list[tuple[str | None, str | None]]],
+) -> dict[str, tuple[str | None, str | None]]:
+    """Per-SQL hints that hold for every candidate; a disagreeing coordinate is unscoped."""
+    hints: dict[str, tuple[str | None, str | None]] = {}
+    for sql, candidate_hints in candidates.items():
+        unit_col, timestamp_col = candidate_hints[0]
+        hints[sql] = (
+            unit_col if all(hint[0] == unit_col for hint in candidate_hints) else None,
+            timestamp_col if all(hint[1] == timestamp_col for hint in candidate_hints) else None,
+        )
+    return hints
+
+
+def _fact_freshness_key(fact: str) -> str:
+    """Pin key of *fact*'s freshness aggregate, which no source SQL string can equal."""
+    return f"{_FACT_FRESHNESS_KEY_PREFIX}{fact}"
+
+
+def _fact_freshness_table(fact_tbl: Table, fact: str) -> Table:
+    """One row: *fact*'s latest timestamp over its whole source, null when it has none.
+
+    Nothing prunes this aggregate, so freshness survives a window that excludes
+    every row of the fact.
+    """
+    scoped = fact_tbl.filter(fact_tbl.event == fact)
+    return scoped.aggregate(loaded_through=scoped.ts.max())
 
 
 class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin):
@@ -756,6 +786,7 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
         self._backend = backend
         self._declaration_schema: dict[str, str] | None = None
         self._mixed_timestamp_kinds: bool | None = None
+        self._unpruned_freshness_facts: frozenset[str] = frozenset()
         from increment.plan import refuse_observational_relative_margin
 
         refuse_observational_relative_margin(design, plan)
@@ -1482,6 +1513,9 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
             )
         captured_streams: dict[str, str] = {}
         for query in tables:
+            # Freshness aggregates are read through the pinned session, not as evidence streams.
+            if query.startswith(_FACT_FRESHNESS_KEY_PREFIX):
+                continue
             identities = labels.get(query)
             if query.startswith(_SHARED_ROSTER_STREAM_PREFIX):
                 captured_streams[query] = query
@@ -1561,8 +1595,9 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
                 unscoped_queries.add(source.sql)
             return source.name
 
-        # Freshness sees every unit in each requested metric's fact stream,
-        # not just the enrolled units retained for outcome reduction.
+        # Freshness-bearing sources are never unit-scoped, so their outcome streams keep every
+        # unit. A pruned stream's freshness comes from its own per-fact aggregate instead
+        # (see `_freshness_relations`).
         freshness_source_names: set[str] = set()
         # The family horizon is inventory, not permission to read every declared
         # metric's source. Only requested outcome metrics contribute source data.
@@ -1693,19 +1728,16 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
             required_columns = {"unit_id", "ts", "group_id", "experiment_id"}
             column_projections[sql] = tuple(sorted(set(column_projections[sql]) | required_columns))
             column_hint_candidates.setdefault(sql, []).append((None, None))
-        column_hints: dict[str, tuple[str | None, str | None]] = {}
-        for sql, hints in column_hint_candidates.items():
-            unit_col, timestamp_col = hints[0]
-            column_hints[sql] = (
-                unit_col if all(hint[0] == unit_col for hint in hints) else None,
-                timestamp_col if all(hint[1] == timestamp_col for hint in hints) else None,
-            )
+        column_hints = _merged_column_hints(column_hint_candidates)
+        # A fact whose source is pinned unpruned reads its freshness from that stream.
+        unpruned_freshness_facts = self._unpruned_freshness_of(horizon_metrics, column_hints)
         if queries:
             self._session._require_snapshot_temp_privilege()
         # Scoping, preflight validation and the pin read one resolution of each live source.
         with self._session.resolving_each_source_once():
-            # Capture starts at the preperiod's opening midnight (no upper bound: `_data_as_of`
-            # needs later events). Builder windows still apply the exact rules.
+            # Capture starts at the preperiod's opening midnight, with no upper bound: the
+            # event horizon reads every unit's later events. Builder windows still apply
+            # the exact rules.
             window_start = self._capture_window_start()
             scope = SourceScope(
                 enrolled_units=self._scope_enrolled_units(),
@@ -1720,9 +1752,10 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
                 column_hints=column_hints,
                 column_projections=column_projections,
                 scope=scope,
-                extra_relations=self._snapshot_auxiliary_relations(
-                    shared, snapshot_horizon_relation
-                ),
+                extra_relations={
+                    **self._snapshot_auxiliary_relations(shared, snapshot_horizon_relation),
+                    **self._freshness_relations(horizon_metrics, unpruned_freshness_facts),
+                },
                 retain_snapshot_inputs=interaction_facts,
             )
             mixed_timestamp_kinds = self._timestamp_kinds_mixed()
@@ -1746,6 +1779,7 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
                 require_values=False,
             )
         pinned._horizon_metrics = horizon_metrics
+        pinned._unpruned_freshness_facts = unpruned_freshness_facts
         if configs is not None:
             pinned._context = replace(pinned._context, configs=tuple(configs))
         sequential_snapshot = getattr(self, "_sequential_snapshot", None)
@@ -1779,7 +1813,7 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
         """The `(unit_column, timestamp_column)` hint `pin_sources` scopes
         *source* by: never for an unscoped (exposure/trigger) or site-volume
         source; a freshness-bearing source (declared/selected metrics'
-        numerator/denominator) never by unit, since `_data_as_of` must see
+        numerator/denominator) never by unit, since the event horizon must see
         every unit; a property-bearing source (breakout/factor/covariate)
         never by the window's lower time bound, since it takes the latest
         value over the whole source or strictly before exposure."""
@@ -2062,6 +2096,7 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
             *self._horizon_metrics,
             *(metric for metric in added if metric not in self._horizon_metrics),
         )
+        sibling._unpruned_freshness_facts = self._unpruned_freshness_facts
         return sibling
 
     def _metric_primary_events(self, metric: Metric) -> Table:
@@ -2960,8 +2995,8 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
             data_as_of = cast(
                 ir.Scalar,
                 ibis.least(
-                    self._data_as_of(num_fact_tbl, metric.numerator.fact),
-                    self._data_as_of(den_fact_tbl, metric.denominator.fact),
+                    self._data_as_of(metric.numerator.fact),
+                    self._data_as_of(metric.denominator.fact),
                 ),
             )
         else:
@@ -2971,7 +3006,7 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
             events = metric_events(
                 fact_tbl, metric, value_column=value_col, null_policy=fact_def.missing
             )
-            data_as_of = self._data_as_of(fact_tbl, metric.fact)
+            data_as_of = self._data_as_of(metric.fact)
 
         outcome_exposures = exposures
         evidence = (
@@ -3131,8 +3166,60 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
 
     _NO_DATA_SIGNAL = NO_DATA_SIGNAL
 
-    def _data_as_of(self, fact_tbl: Table, fact: str) -> ir.Scalar:
-        """Lazy scalar: the latest date *fact_tbl* has loaded *fact* through.
+    def _unpruned_freshness_of(
+        self,
+        horizon_metrics: Sequence[Metric],
+        column_hints: Mapping[str, tuple[str | None, str | None]],
+    ) -> frozenset[str]:
+        """Horizon facts whose source the pin keeps unpruned; their freshness reads that stream."""
+        return frozenset(
+            fact
+            for fact in {ref.fact for metric in horizon_metrics for ref in fact_refs(metric)}
+            if column_hints.get(_find_fact_source(self._defs, fact)[0].sql, (None, None))
+            == (None, None)
+        )
+
+    def _freshness_relations(
+        self, horizon_metrics: Sequence[Metric], unpruned: frozenset[str]
+    ) -> dict[str, Table]:
+        """Per-fact freshness aggregates for pruned sources, pinned beside their rows.
+
+        Freshness reads each fact's whole source, unpruned by the capture window, so a
+        time- or unit-pruned source gets its own aggregate. A source pinned unpruned
+        already carries every row, so its freshness reads that stream instead.
+        """
+        facts = {ref.fact for metric in horizon_metrics for ref in fact_refs(metric)} - unpruned
+        return {
+            _fact_freshness_key(fact): _fact_freshness_table(self._fact_freshness_rows(fact), fact)
+            for fact in sorted(facts)
+        }
+
+    def _fact_freshness_rows(self, fact: str) -> Table:
+        """*fact*'s source rows in builder columns, without its dimension joins.
+
+        Freshness reads only the event and timestamp columns, so a dimension join would
+        add live dimension checks and a full-history join for no change to the result.
+        """
+        source, _ = _find_fact_source(self._defs, fact)
+        tbl = resolve_fact_source_sql(self._session.source_sql, source)
+        validate_fact_source_schema(tbl, source, require_values=False)
+        return _rename_to_builder_cols(
+            tbl, source, self._experiment.unit, naive_utc=self._timestamp_kinds_mixed()
+        )
+
+    def _fact_freshness(self, fact: str) -> Table:
+        """One row: *fact*'s latest loaded timestamp over its whole source.
+
+        A pruned source's aggregate is pinned beside its time-bounded rows, so freshness
+        survives pruning. A source pinned unpruned reads its freshness from that stream.
+        Live reads derive it from the source directly.
+        """
+        if self._session._source_tables is not None and fact not in self._unpruned_freshness_facts:
+            return self._session.source_sql(_fact_freshness_key(fact))
+        return _fact_freshness_table(self._fact_freshness_rows(fact), fact)
+
+    def _data_as_of(self, fact: str) -> ir.Scalar:
+        """Lazy scalar: the latest date *fact* has loaded through.
 
         A max(ts) lower bound on true pipeline freshness, not an exact
         watermark. Scoped to rows where ``event == fact``, since a fact
@@ -3150,11 +3237,11 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
         through ``ibis.least`` and wrongly cap censoring to nothing;
         :meth:`_censoring_bookkeeping` reports that case instead.
         """
-        scoped = fact_tbl.filter(fact_tbl.event == fact)
+        loaded_through = self._fact_freshness(fact).loaded_through
         return cast(
             "ir.Scalar",
             ibis.coalesce(
-                _local_date(scoped.ts, self._experiment).max(),
+                _local_date(loaded_through, self._experiment).as_scalar(),
                 ibis.literal(self._NO_DATA_SIGNAL),
             ),
         )
@@ -3187,10 +3274,9 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
 
         def execute(query: Table) -> list[dict[str, Any]]:
             flags = {name: count.null_rows for name, count in null_counts.items()}
-            for index, (fact, source) in enumerate(zip(facts, sources, strict=True)):
-                fact_tbl = self._get_fact_table(source)
-                loaded_through = fact_tbl.filter(fact_tbl.event == fact).ts.max()
-                flags[f"_fact_unloaded_{index}"] = loaded_through.isnull().as_scalar()
+            for index, fact in enumerate(facts):
+                never_loaded = self._fact_freshness(fact).loaded_through.isnull().as_scalar()
+                flags[f"_fact_unloaded_{index}"] = never_loaded
             rows = self._session.fetch_arrow(query.mutate(**flags)).to_pylist()
             for row in rows:
                 refuse_null_fact_values(null_counts, row)
@@ -4199,9 +4285,7 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
             dense, windows, grain=first.grain, n_components=len(components)
         )
         for index, (fact, _, _, _) in enumerate(components):
-            edge = (
-                ibis.literal(pinned_end) if pinned_end is not None else self._data_as_of(raw, fact)
-            )
+            edge = ibis.literal(pinned_end) if pinned_end is not None else self._data_as_of(fact)
             values = values.cross_join(edge.name(f"__data_as_of_{index}").as_table())
         # Small selections stay in the statement's common relation; wider ones
         # amortize a TEMP relation across their projections and eligibility count.
