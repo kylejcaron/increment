@@ -30,6 +30,7 @@ from increment._evidence_types import (
     validate_compliance_design_match,
 )
 from increment._frame_validation import FRAME_UNIT_FRAME_PANEL
+from increment._labels import MIXED_ASSIGNMENT_LABEL, UNASSIGNED_LABEL
 from increment._metric_specs import MetricSpec, coerce_metrics, synthesise_metric
 from increment._moment_plan import COMPLIANCE_ARM_FROM_CLUSTER_ROW
 from increment._source_types import EvidenceCapabilities, _BuiltinMomentSource
@@ -97,7 +98,7 @@ from increment.semantics.models import (
     RatioMetric,
     RetentionMetric,
 )
-from increment.sequential_source import SequentialSourceMixin
+from increment.sequential_source import SequentialSourceMixin, registered_arms
 from increment.sources import Grain, SourceOperation
 
 if TYPE_CHECKING:
@@ -2237,6 +2238,8 @@ class ArtifactMomentSource(SequentialSourceMixin):
                     pre_stats=self._cuped_pre_stats(metric) if metric.name in adjusted else None,
                 )
 
+            # triggered_counts() also checks the published counts against trigger membership.
+            published_triggered = facade.triggered_counts()[1]
             triggered = capture_relations(
                 self,
                 trigger_outcome,
@@ -2248,7 +2251,13 @@ class ArtifactMomentSource(SequentialSourceMixin):
                 previous=None if previous is None else previous.triggered,
                 covariate=covariate,
                 population="triggered",
-                assignment_counts=facade.triggered_counts()[1],
+                assignment_counts=self._enrolled_unit_counts(
+                    inputs.exposures,
+                    experiment,
+                    as_of,
+                    arms=registered_arms(triggered_registration),
+                    published=published_triggered,
+                ),
                 final_day=final_day,
             )
 
@@ -2273,7 +2282,13 @@ class ArtifactMomentSource(SequentialSourceMixin):
             as_of=as_of,
             previous=previous,
             covariate=covariate,
-            assignment_counts=self.assignment_counts(population="assigned"),
+            assignment_counts=self._enrolled_unit_counts(
+                exposures,
+                experiment,
+                as_of,
+                arms=registered_arms(registration),
+                published=self.assignment_counts(population="assigned"),
+            ),
             triggered=triggered,
             final_day=final_day if monitor_triggered else None,
         )
@@ -2329,13 +2344,39 @@ class ArtifactMomentSource(SequentialSourceMixin):
         """Per-group enrolled unit counts -- a bounded `group_by` aggregate
         over `exposures`, never a caller of the per-unit reduction
         `unit_frame()` executes."""
-        exposures = self._ensure("exposures")
+        return self._group_unit_counts(self._ensure("exposures"))
+
+    def _group_unit_counts(self, exposures) -> dict[str, int]:
         counts = exposures.group_by("group_id").agg(n=exposures.count())
         return {
             str(row["group_id"]): int(row["n"])
             for row in _rows(self._snapshot.execute(counts))
             if row["group_id"] is not None
         }
+
+    def _enrolled_unit_counts(
+        self, exposures, experiment, as_of, *, arms: Sequence[str], published: dict[str, int]
+    ) -> dict[str, int]:
+        """Per-group units first exposed on or before the capture horizon.
+
+        Registered ``arms`` with no unit enrolled by the horizon stay in the
+        result, at zero. Mixed and unassigned accounting has no dated
+        counterpart, so those source-wide entries carry over from ``published``.
+        """
+        from increment.query.builders import _local_date
+
+        counts = dict.fromkeys(arms, 0)
+        counts.update(
+            self._group_unit_counts(
+                exposures.filter(
+                    _local_date(exposures.first_exposure_ts, experiment) <= ibis.literal(as_of)
+                )
+            )
+        )
+        for label in (MIXED_ASSIGNMENT_LABEL, UNASSIGNED_LABEL):
+            if label in published:
+                counts[label] = published[label]
+        return counts
 
     def cluster_counts(self) -> dict[str, int]:
         """This reader carries no cluster extension -- only the facade's

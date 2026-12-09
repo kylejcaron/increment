@@ -210,7 +210,7 @@ from increment.semantics.shared import (
     _refuse_uncaptured_shared_metric,
     refuse_shared_metric,
 )
-from increment.sequential_source import SequentialSourceMixin
+from increment.sequential_source import SequentialSourceMixin, registered_arms
 from increment.sources import (
     MIXED_ASSIGNMENT_LABEL,
     UNASSIGNED_LABEL,
@@ -5776,9 +5776,19 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
         return {arm: (triggered.get(arm, 0) / n if n else 0.0) for arm, n in assigned.items()}
 
     def _counts_for_population(
-        self, population: Literal["assigned", "triggered"], *, operation: str
+        self,
+        population: Literal["assigned", "triggered"],
+        *,
+        operation: str,
+        through: dt.date | None = None,
+        arms: Sequence[str] = (),
     ) -> tuple[Literal["unit", "cluster"], dict[str, int], dict[str, int]]:
-        """Return assignment counts for one source-owned population."""
+        """Return assignment counts for one source-owned population.
+
+        With *through*, a unit counts once its population anchor falls on or
+        before that day, so enrollment does not move with later assignments.
+        Registered *arms* with no unit enrolled by then are reported at zero.
+        """
         if population == "triggered":
             self._validate_trigger_capability(operation=operation)
         self._validate_mixed_assignments()
@@ -5787,6 +5797,16 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
             if population == "triggered"
             else self._get_exposures()
         )
+        whole_source = exposures
+        if through is not None:
+            anchor = (
+                exposures.first_trigger_ts
+                if population == "triggered"
+                else exposures.first_exposure_ts
+            )
+            exposures = exposures.filter(
+                _local_date(anchor, self._experiment) <= ibis.literal(through)
+            )
         cluster = self._experiment.cluster
         if cluster is None:
             counts = self._arm_counts(exposures)
@@ -5800,10 +5820,16 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
             counts = {str(r["group_id"]): int(r["n_clusters"]) for r in rows}
             unit_counts = {str(r["group_id"]): int(r["n_units"]) for r in rows}
             grain = "cluster"
+        enrolled = bool(counts)
+        if through is not None:
+            counts = {**dict.fromkeys(arms, 0), **counts}
         if population == "assigned":
             mixed = self._mixed_assignment_units or 0
             unassigned = self._unassigned_assignment_units or 0
-            if not (counts or mixed or unassigned):
+            # A horizon before every exposure narrows the counts, not the match: the
+            # experiment key is probed against the whole source.
+            matched = enrolled or (through is not None and bool(self._arm_counts(whole_source)))
+            if not (matched or mixed or unassigned):
                 self._refuse_unmatched_experiment_key()
             if mixed:
                 counts[MIXED_ASSIGNMENT_LABEL] = mixed
@@ -5822,6 +5848,18 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
     ) -> dict[str, int]:
         """Source-level enrolled counts independent of metric maturity."""
         return self._counts_for_population(population, operation="assignment_counts")[1]
+
+    def _enrolled_counts(
+        self,
+        population: Literal["assigned", "triggered"],
+        *,
+        through: dt.date,
+        arms: Sequence[str],
+    ) -> dict[str, int]:
+        """Enrolled counts at a capture horizon, independent of outcome maturity."""
+        return self._counts_for_population(
+            population, operation="capture_sequential", through=through, arms=arms
+        )[1]
 
     def allocation_history(
         self, *, population: Literal["assigned", "triggered"] = "assigned"
@@ -5975,7 +6013,6 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
             uptake_facts=uptake_facts,
         ) as pinned:
             pinned._validate_mixed_assignments()
-            assignment_counts = pinned.assignment_counts(population="assigned")
 
             def capture_population(population, parent, triggered=None):
                 selected_registration = (
@@ -5992,6 +6029,9 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
                     anchors = anchors.mutate(first_exposure_ts=anchors.first_trigger_ts)
                 final_day = pinned._window_close_day(
                     selected_registration.reveal.longest_window_days
+                )
+                enrolled_counts = pinned._enrolled_counts(
+                    population, through=as_of, arms=registered_arms(selected_registration)
                 )
                 cohort = anchors.filter(final_day(anchors) <= ibis.literal(as_of))
                 metrics = {metric.name: metric for metric in pinned.context.metrics}
@@ -6029,11 +6069,7 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
                     as_of=as_of,
                     previous=parent,
                     covariate=covariate,
-                    assignment_counts=(
-                        assignment_counts
-                        if population == "assigned"
-                        else pinned.assignment_counts(population="triggered")
-                    ),
+                    assignment_counts=enrolled_counts,
                     population=population,
                     triggered=triggered,
                     final_day=final_day if monitor_triggered else None,

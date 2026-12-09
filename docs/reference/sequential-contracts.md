@@ -114,6 +114,14 @@ the common reveal window determines which units can enter. The reader's source
 keeps the capture, so later `run(experiment, reader)` reads it. Native and
 artifact capture streams bounded Arrow batches through source relations.
 
+Enrollment and outcomes run on separate clocks. A unit counts as enrolled at
+`as_of` when its assignment anchor (its first exposure, or its trigger for
+triggered populations) is on or before `as_of`, even if its longest outcome
+window has not closed. Its outcome enters the analysis only once that window
+matures. A unit first assigned after the horizon therefore does not change the per-arm
+enrollment counts of an earlier capture. Mixed-assignment and unassigned totals
+stay whole-source, so a later unit of either kind can still change them.
+
 Retrieve the exact prefix with `increment.workflows.sequential_snapshot`.
 Pass it as `previous=` when continuing from a new source object. This complete
 example saves four units, then proves that the eight-unit source extends them:

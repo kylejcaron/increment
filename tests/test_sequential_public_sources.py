@@ -41,8 +41,8 @@ def _assert_cross_source_readouts_equal(left, right):
     assert [row.source_snapshot_id for row in left] != [row.source_snapshot_id for row in right]
 
 
-def _plan(specs, law, *, cells=None, date=None, exposure_date="exposure"):
-    design = Randomized(control_group="control")
+def _plan(specs, law, *, cells=None, date=None, exposure_date="exposure", design=None):
+    design = design if design is not None else Randomized(control_group="control")
     base = registration(law, cells=cells)
     reg = SequentialRegistration.model_validate(
         {
@@ -1050,7 +1050,7 @@ def test_empty_pandas_object_calendar_cutoff_does_not_reclassify_typed_labels():
         )
         snapshot = workflows.capture_sequential(*analysis, finalized=True, as_of=cutoff)
         assert snapshot.records == ()
-        assert snapshot.assignment_counts == {}
+        assert snapshot.assignment_counts == {"control": 0, "treatment": 0}
         assert snapshot.reveal_cursor == (
             "d1" if calendar_hint == "unused-label" else datetime(2026, 1, 2)
         )

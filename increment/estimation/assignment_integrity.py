@@ -8,6 +8,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Literal
 
+from increment._labels import MIXED_ASSIGNMENT_LABEL, UNASSIGNED_LABEL
 from increment.errors import CapabilityError, RefusalSpec
 from increment.estimation.diagnostics import sample_ratio_mismatch
 from increment.semantics.design import Encouragement, Observational, Randomized
@@ -194,7 +195,7 @@ def assignment_integrity(
             status="not_checked_missing_declaration",
             code="integrity.allocation_missing_or_nonconstant",
         )
-    if counts is None or not cumulative:
+    if counts is None or not cumulative or not _enrolled_arm_units(counts):
         return IntegrityResult(
             **common,
             status="not_checked_missing_counts",
@@ -222,4 +223,13 @@ def assignment_integrity(
             "unassigned_units": result.unassigned_units,
             "mixed_assignment_units": result.mixed_assignment_units,
         },
+    )
+
+
+def _enrolled_arm_units(counts: Mapping[str, int]) -> int:
+    """Units assigned to a named arm; accounting entries do not count toward a ratio."""
+    return sum(
+        int(value)
+        for key, value in counts.items()
+        if key not in (UNASSIGNED_LABEL, MIXED_ASSIGNMENT_LABEL)
     )
