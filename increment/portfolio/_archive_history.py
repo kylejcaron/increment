@@ -16,6 +16,7 @@ from increment.portfolio.ledger import (
     TerminalDecision,
     _Timeline,
 )
+from increment.portfolio.program_report import TrialAvailability
 
 if TYPE_CHECKING:
     from increment.decide.evaluator import ProgramVerdict
@@ -65,6 +66,38 @@ def _pinned_run(row: _RunRow, run: Run) -> PinnedRun:
         expected_manifest=row.manifest_hash,
         available_at=row.pinned_at,
     )
+
+
+def _trial_availability(
+    experiment_id: str, resolved: _OnRecord, run: Run | None
+) -> TrialAvailability | None:
+    """The dated entry ``summarize_program`` reads for what is on record at a cutoff.
+
+    An exclusion, else the run on record (``run``, opened from ``resolved.rows[0]``),
+    else the latest removal; ``None`` for an experiment that never had a run.
+    """
+    if resolved.exclusion is not None:
+        return TrialAvailability(
+            experiment_id=experiment_id,
+            available_at=resolved.exclusion.at,
+            unavailable_reason=resolved.exclusion.reason,
+        )
+    if run is not None:
+        row = resolved.rows[0]
+        return TrialAvailability(
+            experiment_id=experiment_id,
+            available_at=row.pinned_at,
+            pinned_at=row.pinned_at,
+            manifest_hash=row.manifest_hash,
+            run=run,
+        )
+    if resolved.removal is not None:
+        return TrialAvailability(
+            experiment_id=experiment_id,
+            available_at=resolved.removal.removed_at,
+            unavailable_reason=resolved.removal.note,
+        )
+    return None
 
 
 type _DerivedOutcome = Literal["win", "loss", "inconclusive"]

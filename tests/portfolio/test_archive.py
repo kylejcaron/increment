@@ -13,6 +13,7 @@ from datetime import UTC, datetime, timedelta, timezone
 from functools import partial
 from pathlib import Path
 from typing import Any, cast
+from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
@@ -35,6 +36,7 @@ from increment import (
     run,
 )
 from increment._replication_evidence import removed_run_of
+from increment.decide import Registration, decide
 from increment.errors import CodedError, InvalidRequestError
 from increment.estimation.readout_types import cell_order
 from increment.historical_prior import Baseline, PriorHeader
@@ -52,11 +54,13 @@ from increment.portfolio import (
     JointProtocol,
     PortfolioExperiment,
     TerminalDecision,
+    TrialAvailability,
     TrialEvidence,
     TrialRegistration,
     capture_joint,
     estimate_trial_relationship,
     summarize_decisions,
+    summarize_program,
 )
 from increment.results import AnalysisEnvelope
 from increment.semantics.design import Encouragement, ExclusionRestriction, UptakeSpec
@@ -3971,11 +3975,12 @@ def _planned_run(
     allocation=True,
     third_arm=False,
     decision_plan=True,
+    run_id=None,
 ):
     from increment import AnalysisPlan, ExperimentMetric, Randomized
 
     control = [1.0, 1.01, 0.99, 1.0]
-    treatment = [2.0, 2.01, 1.99, 2.0] if treatment_higher else control
+    treatment = [2.0, 2.01, 1.99, 2.0] if treatment_higher else [0.0, 0.01, -0.01, 0.0]
     arms = ["control"] * 4 + ["treatment"] * 4
     values = control + treatment
     guard = [10.0, 10.01, 9.99, 10.0] * 2
@@ -4019,7 +4024,7 @@ def _planned_run(
         experiment_id=experiment_id,
     )
     with reader:
-        return run(experiment, reader, results_store=store).run
+        return run(experiment, reader, results_store=store, run_id=run_id).run
 
 
 def _archive_with_run(tmp_path, store, *, experiment_id="exp", backfilled=False, **run_options):
@@ -4607,8 +4612,8 @@ def test_holdout_uses_the_evaluation_time(saved):
     assert "holdout_incomplete" in early.failures
 
 
-@pytest.mark.integration
-def test_prior_refuses_two_runs_on_record_at_the_deadline(saved):
+def _overlapping_file(saved):
+    """A version 1 file whose east run was removed after its rerun was pinned."""
     path = saved.root / "overlap.json"
     data = json.loads(FIXTURE.read_text())
     data["experiments"]["south"] = {
@@ -4625,7 +4630,12 @@ def test_prior_refuses_two_runs_on_record_at_the_deadline(saved):
     ]
     east["run"] = dict(_row(saved.runs["east-rerun"]), pinned_at=_utc(BASE + 2 * DAY))
     path.write_text(_canonical(data))
-    archive = ExperimentArchive.open(path)
+    return path
+
+
+@pytest.mark.integration
+def test_prior_refuses_two_runs_on_record_at_the_deadline(saved):
+    archive = ExperimentArchive.open(_overlapping_file(saved))
     history = _history(_prior_archive(saved), cutoff=BASE + 3 * DAY)
     with pytest.raises(CodedError) as error:
         archive.fit_prior(_no_reads(), _header(history))
@@ -4634,3 +4644,465 @@ def test_prior_refuses_two_runs_on_record_at_the_deadline(saved):
     earlier = _history(_prior_archive(saved), cutoff=BASE + DAY)
     frozen = archive.fit_prior(saved.store, _header(earlier))
     assert frozen.training_pins[0] == ("east", saved.runs["east"].manifest_hash, BASE)
+
+
+# The program report. Expected values follow the report's Building table and the
+# hand-built path of the learn-across guide, never the archive's own output.
+C = BASE + 5 * DAY
+DECIDED = BASE + 3 * DAY
+WEST_STOP = "partner withdrew"
+NEW_YORK = ZoneInfo("America/New_York")
+
+
+def _report(archive, store, cutoff=C, **changes):
+    arguments = {"metric": "revenue", "cutoff": cutoff, "selection": "outcome_independent"}
+    return archive.program_report(store, "checkout", **(arguments | changes))
+
+
+def _report_archive(saved, *, pinned=MARKETS, program_of=None, **west):
+    """The four markets under ``RULE``, each in ``pinned`` pinned at BASE + 1 day."""
+    program_of = {} if program_of is None else program_of
+    archive = ExperimentArchive.create(saved.root / "archive.json")
+    for name in sorted({"checkout-v1", *program_of.values()}):
+        _add_program(archive, name, **RULE)
+    for eid in MARKETS:
+        changes = west if eid == "west" else {}
+        _register(archive, eid, program=program_of.get(eid, "checkout-v1"), **changes)
+    for eid in pinned:
+        _pin(archive, saved, eid, BASE + DAY)
+    return archive
+
+
+def _decided_archive(saved, **changes):
+    """East won, north lost, south was inconclusive and west stopped, all at DECIDED."""
+    archive = _report_archive(saved, **changes)
+    for eid, outcome in zip(MARKETS[:3], ("win", "loss", "inconclusive"), strict=True):
+        archive.record(eid, _decision(DECIDED, outcome))
+    archive.record("west", _stop(DECIDED, reason=WEST_STOP))
+    return archive
+
+
+def _hand_entry(eid, **facts):
+    return PortfolioExperiment(
+        experiment_id=eid,
+        intervention_class="checkout",
+        registered_at=REGISTERED,
+        registration_available_at=REGISTERED,
+        rule_id="checkout-ship",
+        rule_version="1",
+        **facts,
+    )
+
+
+HAND_ROSTER = (
+    _hand_entry("east", decisions=(_decision(DECIDED, "win"),)),
+    _hand_entry("north", decisions=(_decision(DECIDED, "loss"),)),
+    _hand_entry("south", decisions=(_decision(DECIDED, "inconclusive"),)),
+    _hand_entry("west", stops=(_stop(DECIDED, reason=WEST_STOP),)),
+)
+
+
+def _available(eid, saved_run, pinned_at=BASE + DAY):
+    return TrialAvailability(
+        experiment_id=eid,
+        available_at=pinned_at,
+        pinned_at=pinned_at,
+        manifest_hash=saved_run.manifest_hash,
+        run=saved_run,
+    )
+
+
+def _file_entries(saved):
+    """The dated entries the guide builds by hand, read from the saved file's run rows."""
+    entries = []
+    for eid, entry in sorted(_saved_experiments(saved).items()):
+        pinned_at = datetime.fromisoformat(entry["run"]["pinned_at"])
+        entries.append(
+            TrialAvailability(
+                experiment_id=eid,
+                available_at=pinned_at,
+                pinned_at=pinned_at,
+                manifest_hash=entry["run"]["manifest_hash"],
+                run=saved.runs[eid],
+            )
+        )
+    return entries
+
+
+def _rows(report):
+    return {row.experiment_id: row for row in report.rows}
+
+
+def _decision_rows(report):
+    return {row.experiment_id: row for row in report.decisions.rows}
+
+
+class _RefusesRun:
+    """A store that fails the test if it opens one run."""
+
+    def __init__(self, store, run_id):
+        self._store, self._run_id = store, run_id
+
+    def open_run(self, experiment_id, analysis_spec_hash, run_id=None):
+        assert run_id != self._run_id, f"run {run_id} must not be read"
+        return self._store.open_run(experiment_id, analysis_spec_hash, run_id)
+
+
+@pytest.mark.integration
+def test_archive_program_report_equals_the_hand_built_report(saved):
+    report = _report(_decided_archive(saved), saved.store)
+    corpus = EvidenceCorpus(
+        trials=tuple(_trial(eid, saved.runs[eid], saved.paired[eid]) for eid in MARKETS),
+        selection="outcome_independent",
+    )
+    expected = summarize_program(
+        HAND_ROSTER,
+        corpus,
+        cutoff=C,
+        archives=[_available(eid, saved.runs[eid]) for eid in MARKETS],
+        metric="revenue",
+    )
+    assert report == expected
+    assert report.n_observed == 4
+
+
+@pytest.mark.integration
+def test_program_report_resolves_runs_like_corpus(saved):
+    archive = _decided_archive(saved)
+    archive.save()
+    entries = _file_entries(saved)
+    roster = archive.decision_roster(saved.store, "checkout")
+    current = _corpus(archive, saved.store)
+    expected = summarize_program(roster, current, cutoff=C, archives=entries, metric="revenue")
+    assert _report(archive, saved.store) == expected
+
+    archive.remove_run("east", at=BASE + 6 * DAY, note="rerun")
+    archive.add_run(saved.store, saved.runs["east-rerun"], pinned_at=BASE + 7 * DAY)
+    as_of = _corpus(archive, saved.store, as_of=C)
+    expected = summarize_program(roster, as_of, cutoff=C, archives=entries, metric="revenue")
+    assert _report(archive, saved.store) == expected
+
+
+@pytest.mark.integration
+def test_program_report_reads_the_archive_as_of_the_cutoff(saved):
+    archive = _decided_archive(saved, pinned=("east", "north", "south"))
+    _register(archive, "central")
+    archive.remove_run("east", at=BASE + 6 * DAY, note="rerun")
+    archive.add_run(saved.store, saved.runs["east-rerun"], pinned_at=BASE + 7 * DAY)
+    archive.remove_run("north", at=BASE + 6 * DAY, note="retired")
+    archive.exclude("north", reason="retired market", at=BASE + 7 * DAY)
+    archive.remove_run("south", at=BASE + 4 * DAY, note="wrong window")
+
+    rows = _rows(_report(archive, saved.store))
+    assert rows["east"].pinned_at == BASE + DAY
+    assert rows["east"].captured_at == saved.runs["east"].captured_at
+    assert rows["north"].status == "observed"
+    assert (rows["south"].reason_code, rows["south"].reason) == (
+        "archive_unavailable",
+        "wrong window",
+    )
+    assert rows["west"].reason_code == "archive_not_available"
+    assert rows["central"].reason_code == "archive_not_available"
+    assert all(row.reason_code != "trial_not_in_corpus" for row in rows.values())
+
+    _register(
+        archive,
+        "central",
+        replace=True,
+        rule_id="checkout-ship",
+        rule_version="2",
+        rule_available_at=BASE + 6 * DAY,
+    )
+    assert "central" not in _rows(_report(archive, saved.store))
+
+
+@pytest.mark.integration
+def test_boundary_instants_in_both_builders(saved):
+    archive = _prior_archive(saved)
+    history = _history(archive)
+    c = history.cutoff
+    archive.remove_run("east", at=BASE + 2 * DAY, note="first")
+    archive.add_run(saved.store, saved.runs["east-rerun"], pinned_at=c)
+    archive.remove_run("north", at=c, note="retired")
+    archive.remove_run("south", at=c, note="retired")
+    archive.exclude("south", reason="retired market", at=c)
+
+    report = _report(archive, _RefusesRun(saved.store, saved.runs["east-rerun"].run_id), c)
+    rows = _rows(report)
+    assert (rows["east"].reason_code, rows["east"].reason) == ("archive_unavailable", "first")
+    assert rows["north"].status == "observed"
+    assert rows["south"].status == "observed"
+    south = _decision_rows(report)["south"]
+    assert (south.status, south.reason) == ("stopped", "retired market")
+
+    frozen = archive.fit_prior(saved.store, _header(history))
+    pins = {eid: (manifest, at) for eid, manifest, at in frozen.training_pins}
+    assert pins["east"] == (saved.runs["east-rerun"].manifest_hash, c)
+    assert "north" not in pins
+    assert "south" not in pins
+
+
+@pytest.mark.integration
+def test_program_report_spans_every_program_of_the_class(saved):
+    program_of = {"south": "checkout-v2", "west": "checkout-v2"}
+    archive = _decided_archive(saved, program_of=program_of)
+    corpora = [
+        archive.corpus(saved.store, name, selection="outcome_independent")
+        for name in ("checkout-v1", "checkout-v2")
+    ]
+    trials = sorted(
+        (trial for corpus in corpora for trial in corpus.trials),
+        key=lambda trial: trial.registration.experiment_id,
+    )
+    expected = summarize_program(
+        HAND_ROSTER,
+        EvidenceCorpus(trials=tuple(trials), selection="outcome_independent"),
+        cutoff=C,
+        archives=[_available(eid, saved.runs[eid]) for eid in MARKETS],
+        metric="revenue",
+    )
+    report = _report(archive, saved.store)
+    assert report == expected
+    assert all(row.reason_code != "trial_not_in_corpus" for row in report.rows)
+
+
+@pytest.mark.integration
+def test_selection_claim_is_checked_at_the_cutoff(saved):
+    archive = _report_archive(saved)
+    archive.remove_run("east", at=BASE + 2 * DAY, note="window misconfigured")
+    archive.exclude("east", reason="retired market", at=BASE + 3 * DAY)
+    with pytest.raises(CodedError) as error:
+        _report(archive, _no_reads())
+    assert _code(error) == "portfolio.archive.outcome_dependent_exclusion"
+    _report(archive, saved.store, BASE + 3 * DAY)
+    selected = _report(archive, saved.store, selection="outcome_selected")
+    assert {row.reason_code for row in selected.rows} == {"outcome_selected"}
+
+
+@pytest.mark.integration
+def test_corrected_arms_refuse_cutoffs_where_the_removed_run_is_on_record(saved):
+    archive = _report_archive(
+        saved, pinned=("east", "north", "south"), control="legacy", treatment="fast"
+    )
+    _pin(archive, saved, "west-arms", BASE + DAY)
+    archive.remove_run("west", at=BASE + 2 * DAY, note="saved with the old arms")
+    _register(archive, "west", replace=True)
+    _pin(archive, saved, "west", BASE + 3 * DAY)
+    with pytest.raises(CodedError) as error:
+        _report(archive, saved.store, BASE + 2 * DAY)
+    assert _code(error) == "portfolio.corpus.run_mismatch"
+    assert error.value.context["experiment_id"] == "west"
+    assert _rows(_report(archive, saved.store))["west"].pinned_at == BASE + 3 * DAY
+
+
+@pytest.mark.integration
+def test_program_report_refuses_an_overlap_at_the_cutoff(saved):
+    archive = ExperimentArchive.open(_overlapping_file(saved))
+    _add_program(archive, replace=True, **RULE)
+    for build in (
+        lambda: _report(archive, _no_reads(), BASE + 3 * DAY),
+        lambda: _corpus(archive, _no_reads(), as_of=BASE + 3 * DAY),
+    ):
+        with pytest.raises(CodedError) as error:
+            build()
+        assert _code(error) == "portfolio.program.duplicate_archive"
+        assert error.value.context["experiment_id"] == "east"
+    report = _report(archive, saved.store, BASE + 6 * DAY)
+    assert _rows(report)["east"].pinned_at == BASE + 2 * DAY
+
+
+@pytest.mark.integration
+def test_backfilled_runs_are_on_record_between_their_catalog_dates(saved):
+    archive = _prior_archive(saved)
+    archive.remove_run("east", at=BASE + 3 * DAY, note="rerun")
+    archive.add_run(saved.store, saved.runs["east-rerun"], pinned_at=BASE + 3 * DAY)
+    for cutoff, pinned_at in (
+        (BASE + 2 * DAY, BASE + DAY),
+        (BASE + 3 * DAY, BASE + DAY),
+        (BASE + 4 * DAY, BASE + 3 * DAY),
+    ):
+        assert _rows(_report(archive, saved.store, cutoff))["east"].pinned_at == pinned_at
+    frozen = archive.fit_prior(saved.store, _header(_history(archive, cutoff=BASE + 3 * DAY)))
+    pins = {eid: manifest for eid, manifest, _ in frozen.training_pins}
+    assert pins["east"] == saved.runs["east-rerun"].manifest_hash
+
+
+@pytest.mark.integration
+def test_program_report_refuses_before_reading(saved):
+    method = "ExperimentArchive.program_report"
+    archive = _report_archive(
+        saved, pinned=("east", "north", "south"), registration_available_at=BASE + 6 * DAY
+    )
+    _pin(archive, saved, "west", BASE + DAY)
+    archive.remove_run("west", at=BASE + 2 * DAY, note="window misconfigured")
+    archive.exclude("west", reason="retired market", at=BASE + 3 * DAY)
+
+    with pytest.raises(CodedError) as error:
+        _report(archive, _no_reads(), C.replace(tzinfo=None))
+    assert _code(error) == "portfolio.event.invalid_chronology"
+    assert error.value.context["event"] == "cutoff"
+    with pytest.raises(CodedError) as error:
+        archive.program_report(
+            _no_reads(), "payments", metric="revenue", cutoff=C, selection="outcome_independent"
+        )
+    assert _code(error) == "portfolio.archive.missing_entry"
+    assert error.value.context["model"] == method
+    with pytest.raises(CodedError) as error:
+        _report(archive, _no_reads(), metric="latency")
+    assert _code(error) == "portfolio.archive.missing_entry"
+    assert (error.value.context["model"], error.value.context["name"]) == (method, "latency")
+    with pytest.raises(CodedError) as error:
+        _report(archive, _no_reads(), BASE + 7 * DAY)
+    assert _code(error) == "portfolio.archive.outcome_dependent_exclusion"
+
+    # Neither a program lacking the metric nor an experiment without a rule counts
+    # while its registration is not yet available.
+    _add_program(archive, "checkout-v3", metrics={"latency": LATENCY})
+    _register(archive, "late", program="checkout-v3", registered_at=C + SECOND)
+    assert set(_rows(_report(archive, saved.store))) == {"east", "north", "south"}
+
+    _add_program(archive, "checkout-v4")
+    _register(archive, "edge", program="checkout-v4", registration_available_at=C)
+    with pytest.raises(CodedError) as error:
+        _report(archive, _no_reads())
+    assert _code(error) == "portfolio.archive.missing_entry"
+    assert (error.value.context["model"], error.value.context["name"]) == (method, "edge")
+
+
+@pytest.mark.integration
+def test_local_zone_cutoff_reports_like_utc(saved):
+    archive = _report_archive(saved, pinned=("east", "north", "south"))
+    local = C.astimezone(NEW_YORK)
+    archive.add_run(saved.store, saved.runs["west"], paired=saved.paired["west"], pinned_at=local)
+    report = _report(archive, saved.store, local)
+    assert report == _report(archive, saved.store)
+    assert _rows(report)["west"].reason_code == "archive_not_available"
+
+
+@pytest.mark.integration
+def test_corpus_as_of_reads_the_runs_on_record_then(saved):
+    archive = _decided_archive(saved)
+    archive.remove_run("east", at=BASE + 6 * DAY, note="rerun")
+    archive.add_run(saved.store, saved.runs["east-rerun"], pinned_at=BASE + 7 * DAY)
+    _register(archive, "central", registration_available_at=BASE + 6 * DAY)
+
+    then = {
+        trial.registration.experiment_id: trial
+        for trial in _corpus(archive, saved.store, as_of=C).trials
+    }
+    assert tuple(then) == MARKETS
+    assert then["east"].run_id == saved.runs["east"].run_id
+    now = {
+        trial.registration.experiment_id: trial for trial in _corpus(archive, saved.store).trials
+    }
+    assert now["east"].run_id == saved.runs["east-rerun"].run_id
+    assert now["central"].unavailable_reason == "run_not_added"
+
+    archive.remove_run("north", at=BASE + 2 * DAY, note="window misconfigured")
+    archive.exclude("north", reason="retired market", at=BASE + 3 * DAY)
+    with pytest.raises(CodedError) as error:
+        _corpus(archive, _no_reads(), as_of=C)
+    assert _code(error) == "portfolio.archive.outcome_dependent_exclusion"
+    with pytest.raises(CodedError) as error:
+        _corpus(archive, _no_reads(), as_of=C.replace(tzinfo=None))
+    assert _code(error) == "portfolio.event.invalid_chronology"
+    assert error.value.context["event"] == "cutoff"
+    earlier = {
+        trial.registration.experiment_id: trial
+        for trial in _corpus(archive, saved.store, as_of=BASE + 3 * DAY).trials
+    }
+    assert earlier["north"].unavailable_reason == "run_not_added"
+
+
+@pytest.mark.integration
+def test_backfilled_experiment_is_reported_from_its_import(saved):
+    archive = _decided_archive(saved)
+    _register(archive, "central", registered_at=BASE + 8 * DAY, backfilled=True)
+    experiment, reader = _market("central", EFFECTS[0])
+    with reader:
+        central = run(experiment, reader, results_store=saved.store).run
+    archive.add_run(saved.store, central, pinned_at=BASE + DAY)
+    archive.record("central", _stop(BASE + 2 * DAY))
+
+    before = _report(archive, saved.store)
+    assert "central" not in _rows(before)
+    assert "central" not in _decision_rows(before)
+    after = _report(archive, saved.store, BASE + 9 * DAY)
+    assert "central" in _rows(after)
+    decision = _decision_rows(after)["central"]
+    assert (decision.status, decision.backfilled) == ("stopped", True)
+
+
+def _pilot_archive(tmp_path, *experiments):
+    archive = ExperimentArchive.create(tmp_path / "pilot.json")
+    archive.add_program(
+        "pilot-v1",
+        intervention_class="pilot",
+        intervention="new pilot",
+        comparator="current pilot",
+        population="pilot accounts",
+        observation_window="whole pilot",
+        randomization_unit="unit",
+        control="control",
+        treatment="treatment",
+        one_fixed_look=True,
+        independent_units=True,
+        metrics={"value": ArchivedMetric("mean value per unit", "value", untransformed=True)},
+        rule_id="checkout-ship",
+        rule_version="1",
+        rule_available_at=REGISTERED,
+    )
+    for eid in experiments:
+        archive.register(
+            eid, program="pilot-v1", setting=eid, independence_group=eid, registered_at=REGISTERED
+        )
+    return archive
+
+
+def _pilot_rows(archive, store, cutoff):
+    report = archive.program_report(
+        store, "pilot", metric="value", cutoff=cutoff, selection="outcome_independent"
+    )
+    rows = _decision_rows(report)
+    return report, {eid: (row.status, row.decision_derived_from) for eid, row in rows.items()}
+
+
+def _replaced_after_the_cutoff(tmp_path, store):
+    archive = _pilot_archive(tmp_path, "pilot")
+    archive.add_run(store, _planned_run(store, "pilot", run_id="pilot-1"), pinned_at=BASE + DAY)
+    before, rows = _pilot_rows(archive, store, C)
+    assert rows == {"pilot": ("win", "pilot-1")}
+    second = _planned_run(store, "pilot", run_id="pilot-2", treatment_higher=False)
+    handle = store.open_run("pilot", second.analysis_spec_hash, second.run_id)
+    verdict = decide(handle, Registration(registration_hash=second.decision_plan.registration_hash))
+    assert "decision.primary.adverse" in verdict.program.reason_codes
+    archive.remove_run("pilot", at=BASE + 6 * DAY, note="rerun")
+    archive.add_run(store, second, pinned_at=BASE + 7 * DAY)
+    assert _pilot_rows(archive, store, C)[0] == before
+    assert _pilot_rows(archive, store, BASE + 8 * DAY)[1] == {"pilot": ("loss", "pilot-2")}
+
+
+def _pinned_at_the_cutoff(tmp_path, store):
+    archive = _pilot_archive(tmp_path, "pilot")
+    archive.add_run(store, _planned_run(store, "pilot", run_id="pilot-1"), pinned_at=C)
+    assert _pilot_rows(archive, _no_reads(), C)[1] == {"pilot": ("missing", None)}
+    assert _pilot_rows(archive, store, C + SECOND)[1] == {"pilot": ("win", "pilot-1")}
+
+
+def _sharing_a_run_id(tmp_path, store):
+    archive = _pilot_archive(tmp_path, "pilot", "pilot-b")
+    archive.add_run(store, _planned_run(store, "pilot", run_id="shared"), pinned_at=BASE + DAY)
+    loss = _planned_run(store, "pilot-b", run_id="shared", treatment_higher=False)
+    archive.add_run(store, loss, pinned_at=BASE + DAY)
+    assert _pilot_rows(archive, store, C)[1] == {
+        "pilot": ("win", "shared"),
+        "pilot-b": ("loss", "shared"),
+    }
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "case", [_replaced_after_the_cutoff, _pinned_at_the_cutoff, _sharing_a_run_id]
+)
+def test_report_derives_from_the_run_on_record_at_the_cutoff(tmp_path, case):
+    case(tmp_path, ParquetResultsStore(tmp_path / "runs"))

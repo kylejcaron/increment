@@ -200,7 +200,9 @@ paired/
 Teammates who open the committed archive pass `paired_dir=` pointing at the
 team's access-controlled copy, as in
 `ExperimentArchive.open("archive.json", paired_dir=team_copy)`. Synthesis and
-priors never read the paired summaries; the corpus does.
+priors never read the paired summaries; the corpus does. Keep the summaries of
+removed runs too: a program report or `corpus(..., as_of=)` at a cutoff when a
+removed run was on record replays its summary.
 
 The estimated average across these four markets is **$0.10 per account**; this
 roster does not qualify for an interval. With three markets and three metrics,
@@ -225,7 +227,8 @@ If `corpus` or `estimate_trial_relationship` refuses:
   `selection="outcome_independent"`: the named experiments were excluded after a
   run was removed, so their results were seen. Pass `selection="outcome_selected"`;
   `estimate_trial_relationship` then refuses the corpus and `summarize_program`
-  marks its rows invalid. An exclusion cannot be undone; to add a rerun's result,
+  marks its rows invalid. A corpus read with `as_of=` no later than the earliest
+  exclusion keeps `selection="outcome_independent"`. An exclusion cannot be undone; to add a rerun's result,
   register the rerun under a new experiment ID and add its run, and the selection
   stays `outcome_selected`.
 - `portfolio.relationship.trial_ineligible` from `estimate_trial_relationship`
@@ -434,8 +437,11 @@ If `register_frame` refuses:
   [results in a store](replication-synthesis.md#results-in-a-store). Its `model` or
   `experiment_id` names the row's experiment.
 
-[`summarize_program`](learn-across-experiments.md) takes its dated availability
-and pin records from you, not from the archive, so keep them.
+[`ExperimentArchive.program_report`](learn-across-experiments.md) reports an
+intervention class from the runs, removals and exclusions on record at its cutoff,
+and the archive's `fit_prior`, `evaluate_prior` and `update_prior` read each
+phase's runs at its deadline
+([historical prior](priors-and-decisions.md#check-a-frozen-prior-on-later-experiments)).
 
 ## Choose the next question
 
@@ -445,5 +451,5 @@ and pin records from you, not from the archive, so keep them.
   Normal is the default; Student-t is optional. Neither needs a holdout cohort.
 - [Compare effects across experiments](portfolio-tradeoffs.md#compare-effects-across-experiments)
   for multimetric relationships and their covariance requirements.
-- [Join decisions with original estimates](learn-across-experiments.md) using dated
-  archive availability. A corpus note alone does not establish when a result was known.
+- [Join decisions with original estimates](learn-across-experiments.md) at a cutoff
+  with `program_report`, from the runs on record then.

@@ -1,20 +1,70 @@
 # Learn across experiments
 
-Use `summarize_program` to answer two questions at a historical cutoff: what did we declare or launch, and what did the original experiments measure? The same win count can hide different evidence. For example, effects of +2 and −1 orders with narrow intervals support opposite directions; the same points with intervals that include zero do not.
+Use `ExperimentArchive.program_report` to answer two questions at a historical cutoff: what did we declare or launch, and what did the original experiments measure? The same win count can hide different evidence. For example, effects of +2 and −1 orders with narrow intervals support opposite directions; the same points with intervals that include zero do not.
 
 ## Choose what to include
 
-1. Choose the intervention class, metric, and cutoff before reviewing results. Start with the complete [decision roster](portfolio-decisions.md), including experiments that stopped or never produced a result.
-2. From your historical catalog, select the definition version, treatment and control, population, measurement window, and one original terminal result per experiment. Do not use a later export or select the best-looking result. Record reused participants, shared controls, or shared groups of assigned units (such as the same stores) under the same `independence_group`.
-3. Use the catalog's saved-run locator and expected manifest hash, recorded separately from the result you open. [Open the original run](../reference/artifacts-and-replay.md) by its exact experiment ID, analysis specification hash, and run ID. Use the original registration with `TrialEvidence.capture` and place the trial records in an `EvidenceCorpus` with `selection="outcome_independent"`. Keep unrun experiments and their recorded reasons.
+1. Choose the intervention class, metric, and cutoff before reviewing results. These, the selection claim and any replication comparisons are yours; the [experiment archive](reuse-experiment-history.md) supplies everything else.
+2. Record each program, experiment and run once in the archive, including experiments that stopped or never produced a result. The report's roster is every experiment of every program in the intervention class whose registration was available by the cutoff, the same roster as the [decision roster](portfolio-decisions.md). Each program in it must declare the metric, and each experiment needs a decision rule. Record reused participants, shared controls, or shared groups of assigned units (such as the same stores) under the same `independence_group`.
+3. Pass `selection="outcome_independent"` when no experiment was left out because of its result. The archive refuses that claim with `portfolio.archive.outcome_dependent_exclusion` once an experiment was excluded, before the cutoff, after a run was removed, because its result had been seen. From `program_report`, pass `selection="outcome_selected"`, whose evidence rows are then invalid, or a cutoff no later than the earliest exclusion. From `corpus`, pass `selection="outcome_selected"`, or an `as_of` no later than the earliest exclusion.
 
 ## Join the saved runs and decisions
 
-For each archive entry, record when its expected manifest was pinned (`pinned_at`) and when the run first became available (`available_at`). Both times must be before the cutoff; the time the run was computed is not enough. Supply the one archive entry designated by your historical catalog. If the run is missing, supply the recorded `unavailable_reason` instead of a run and pin. Do not substitute a newer catalog row for a historical one whose version is unknown.
+For each experiment, the report reads the run on record at the cutoff: pinned before the cutoff and not removed before it. A run pinned, removed or replaced at or after the cutoff does not change the report at that cutoff, so a report rebuilt later gives the same evidence rows. An experiment whose run was removed before the cutoff reports the removal's note, an excluded one its exclusion reason, and one that never had a run reports no pinned saved run.
 
-For current runs, [reuse saved experiments](reuse-experiment-history.md) builds the corpus with `ExperimentArchive.corpus`, which reads each experiment's current run. A report as of a cutoff needs the run pinned at that cutoff, so build its corpus with steps 2-3 above. The archive does not record availability dates, so keep the dated `TrialAvailability` entries.
+Decision rows count the decisions, stops, launches and findings recorded in the archive. An experiment without a recorded decision, stop or finding takes the decision its run's own decision plan gives, and `decision_derived_from` on its decision row names that run. In the report, that run is the one on record at the cutoff, so a report rebuilt after a run was replaced keeps the earlier run's decision, while `decision_roster` derives from current runs. Registrations are not versioned: changing or re-dating a rule moves its undecided experiments' registration to the rule's new adoption time, so a report rebuilt at an earlier cutoff leaves them out.
 
-This example uses your catalog records and a results store you've already opened. Each catalog entry has either an exact saved-run location and manifest pin, or a recorded missing reason.
+To pool evidence beside the report, read the corpus at the report's cutoff with `archive.corpus(store, program, selection=..., as_of=cutoff)`; it holds the same runs. Without `as_of`, `corpus` reads current runs.
+
+A program needs a decision rule before its first report. This example gives an existing program one, dated when the rule was adopted, then reports a results store you've already opened.
+
+<!-- skip: next "requires the organization's experiment archive and saved results" -->
+```python
+from increment.portfolio import ExperimentArchive
+
+archive = ExperimentArchive.open("history/archive.json")
+archive.add_program(
+    "checkout-v1",
+    ...,  # the program's declared fields, unchanged
+    replace=True,
+    rule_id="checkout-ship",
+    rule_version="1",
+    rule_available_at=adopted,
+)
+archive.save()
+
+report = archive.program_report(
+    store, "checkout", metric="orders", cutoff=cutoff, selection="outcome_independent"
+)
+print(report.decisions.n_win, report.decisions.n_launched)
+print(report.n_observed, report.n_missing_evidence, report.n_invalid_evidence)
+for result in report.rows:
+    if result.status == "observed":
+        print(result.experiment_id, result.direction, result.interval_width, result.reason)
+    else:
+        print(result.experiment_id, result.status, result.reason)
+```
+
+The report keeps declared decisions and launches separate from measured
+results. It uses the original additive estimates and bounds, not an interval
+recomputed from the standard error. A positive point with an interval spanning
+zero has a positive sign but an inconclusive direction.
+
+If the original assignment balance check failed or the estimate covers only
+part of the assigned population, the report keeps the measured interval but
+does not use it to support a direction for assigned units. Read the row's
+`reason` and `assignment_integrity`. An unavailable interval has no width, not
+zero width. The archive dates why a run was missing at a cutoff with its
+removal or exclusion; without an archive, record the reason in a dated
+`TrialAvailability`. An undated corpus note doesn't establish when it was
+known. `has_covariance` requires both covariance in the corpus and a
+paired-evidence pin in the original saved run.
+
+## Without an archive
+
+`summarize_program` takes the same three inputs by hand: the complete roster of `PortfolioExperiment` entries, an `EvidenceCorpus`, and dated `TrialAvailability` entries. From your historical catalog, select the definition version, treatment and control, population, measurement window, and one original terminal result per experiment. Do not use a later export or select the best-looking result. [Open the original run](../reference/artifacts-and-replay.md) by its exact experiment ID, analysis specification hash, and run ID, capture it with the original registration using `TrialEvidence.capture`, and keep unrun experiments and their recorded reasons in the corpus.
+
+For each entry, record when its expected manifest was pinned (`pinned_at`) and when the run first became available (`available_at`). Both times must be before the cutoff; the time the run was computed is not enough. Supply the one entry your catalog designates. If the run is missing, supply the recorded `unavailable_reason` instead of a run and pin. Do not substitute a newer catalog row for a historical one whose version is unknown.
 
 <!-- skip: next "requires the organization's historical roster, archive catalog, corpus, and saved results" -->
 ```python
@@ -47,28 +97,7 @@ for entry in historical_archive:
     )
 
 report = summarize_program(roster, corpus, cutoff=cutoff, archives=archives, metric="orders")
-print(report.decisions.n_win, report.decisions.n_launched)
-print(report.n_observed, report.n_missing_evidence, report.n_invalid_evidence)
-for result in report.rows:
-    if result.status == "observed":
-        print(result.experiment_id, result.direction, result.interval_width, result.reason)
-    else:
-        print(result.experiment_id, result.status, result.reason)
 ```
-
-The report keeps declared decisions and launches separate from measured
-results. It uses the original additive estimates and bounds, not an interval
-recomputed from the standard error. A positive point with an interval spanning
-zero has a positive sign but an inconclusive direction.
-
-If the original assignment balance check failed or the estimate covers only
-part of the assigned population, the report keeps the measured interval but
-does not use it to support a direction for assigned units. Read the row's
-`reason` and `assignment_integrity`. An unavailable interval has no width, not
-zero width. To show why a run was missing at a cutoff, record the reason in a
-dated `TrialAvailability`; an undated corpus note doesn't establish when it
-was known. `has_covariance` requires both covariance in the corpus and a
-paired-evidence pin in the original saved run.
 
 ## Distinguish opposite directions from a reversal
 

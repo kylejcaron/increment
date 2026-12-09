@@ -20188,7 +20188,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-<p>Experiments {experiments!r} were excluded after a run was removed, so leaving them out depends on results already seen, and this program&#x27;s experiments can no longer be combined. To build the set for inspection, call replication_set with selection=&quot;outcome_selected&quot;; to read them as corpus evidence, call corpus with selection=&quot;outcome_selected&quot;. An exclusion cannot be undone: to combine again, declare a new program version with add_program and register its experiments before their results.</p>
+<p>Experiments {experiments!r} were excluded after a run was removed, so leaving them out depends on results already seen, and the program each belongs to can no longer be combined. To build the set for inspection, call replication_set with selection=&quot;outcome_selected&quot;; to read them as corpus evidence, call corpus with selection=&quot;outcome_selected&quot; or an as_of no later than their earliest exclusion; to report their intervention class, call program_report with selection=&quot;outcome_selected&quot; or a cutoff no later than their earliest exclusion. An exclusion cannot be undone: to combine again, declare a new program version with add_program and register its experiments before their results.</p>
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 

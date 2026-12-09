@@ -88,13 +88,16 @@ depends_on = [
   "increment.decide", "increment.errors", "increment.historical_prior", "increment.historical_prior_evidence",
   "increment.kernel", "increment.kernel.ports", "increment.portfolio._archive_frames",
   "increment.portfolio._archive_history", "increment.portfolio.corpus", "increment.portfolio.joint",
-  "increment.portfolio.ledger", "increment.store", "increment.synthesis",
+  "increment.portfolio.ledger", "increment.portfolio.program_report", "increment.store",
+  "increment.synthesis",
 ]
 
 [[modules]]
 path = "increment.portfolio._archive_history"
 layer = "program"
-depends_on = ["increment.historical_prior_evidence", "increment.portfolio.ledger"]
+depends_on = [
+  "increment.historical_prior_evidence", "increment.portfolio.ledger", "increment.portfolio.program_report",
+]
 
 [[modules]]
 path = "increment.portfolio._archive_frames"
