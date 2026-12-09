@@ -176,7 +176,8 @@ class GroupEffect(BaseModel):
     """The treatment effect inside one predicted-effect group of the holdout.
 
     ``group`` is 1-indexed, 1 the lowest predicted effect. ``effect`` and
-    ``se`` summarize either raw arm outcomes or per-unit effect scores,
+    ``se`` summarize either arm outcomes (baseline-adjusted on randomized
+    sources; raw in ``validation.unadjusted``) or per-unit effect scores,
     according to the identification design used by the caller. With clusters,
     ``se`` and intervals include empirical-cutoff uncertainty via bootstrap;
     ``covariance_method`` identifies the conditional smooth contrast. Missing
@@ -499,8 +500,8 @@ class CateValidation(CodedModel, BaseModel):
     effect on the same rows the groups and rank tests use. Randomized
     sources adjust the held-out effect estimates for a baseline index: a main-effect
     fit on ``interact`` and ``adjust`` from the training half, with one slope
-    (``baseline_slope``) estimated on the holdout within arms. The raw
-    arm contrasts remain in ``unadjusted``, a descriptive twin without
+    (``baseline_slope``) estimated on the holdout within arms. The unadjusted
+    results (``validation.unadjusted``) are kept as a descriptive check, without
     intervals. Observational sources use the mean cross-fitted doubly robust
     score with its SE, and ``unadjusted`` and ``baseline_slope`` are ``None``.
     Covariates must be measured before exposure: a column that moves with

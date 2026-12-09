@@ -171,8 +171,9 @@ values.
 - Randomized `validate_cate`, `targeting_rule`, and `select_targeting_rule` adjust
   held-out effect estimates for the covariates declared in `interact` or `adjust`.
   Held-out numbers from these routes (holdout ATE, GATES, AUTOC, Qini, policy value,
-  and uplift) move when those covariates predict the outcome. Covariate-profile
-  (CLAN) contrasts and observational or caller-supplied scores are unchanged.
+  and uplift) move when those covariates predict the outcome. On randomized sources,
+  `select_targeting_rule`'s inner net benefits and selected fraction can change too.
+  Covariate-profile (CLAN) contrasts and observational or caller-supplied scores are unchanged.
   `CateValidation.unadjusted: UnadjustedValidation | None` keeps the raw arm
   contrasts as a descriptive check, with holdout ATE and groups but no intervals.
   `CateValidation.baseline_slope: float | None` reports the fitted slope, and

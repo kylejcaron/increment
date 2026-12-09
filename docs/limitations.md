@@ -1719,7 +1719,7 @@ before treatment assignment. On randomized sources those columns also form the b
 index that adjusts held-out effects, so a column that moves with treatment can make the
 adjusted gate report heterogeneity that is absent. In a simulation with a homogeneous
 effect and a treatment-moved `adjust=` covariate, the adjusted AUTOC gate rejected 400 of
-400 replications at n = 4000, while the unadjusted twin (`validation.unadjusted`) showed no
+400 replications at n = 4000, while the unadjusted results (`validation.unadjusted`) showed no
 heterogeneity (mean top-minus-bottom contrast -0.004). The data cannot reveal this, so
 confirm from the study design that every column is measured before exposure. The
 [measured evidence](reference/validation-evidence.md#ev-cate-unclustered-cal) records the

@@ -787,8 +787,8 @@ def validate_cate(
     number is the average effect.
 
     Randomized designs adjust the held-out effect estimates for a baseline index
-    fitted on the training half from ``interact`` and ``adjust``; the raw arm
-    contrasts are kept in ``unadjusted`` as a descriptive twin. Observational
+    fitted on the training half from ``interact`` and ``adjust``; the unadjusted
+    results (``validation.unadjusted``) are kept as a descriptive check. Observational
     designs use cross-fitted doubly robust scores over the design's declared
     adjustment set; a numeric adjustment column enters as it is and a string
     column as modal-reference level indicators fitted inside every nuisance fit (a
@@ -802,10 +802,10 @@ def validate_cate(
     Returns holdout-only numbers on the metric's own absolute scale.
     Units are keyed by ``unit_frame``'s ``unit_id`` (already cast to
     String), so the same logical unit lands in the same half across
-    runs. There is deliberately no ``ard=`` here: this gate's null size
-    was measured on the unclustered unpenalized score (4.8% against a nominal 5%),
-    and shrinkage is a reporting choice for ``estimate_cate``, not a
-    knob on the test.
+    runs. There is deliberately no ``ard=`` here: this gate's null size was
+    measured on the unclustered unpenalized baseline-adjusted score (5.80%
+    against a nominal 5%, inside the 3% to 7% band); shrinkage is a reporting
+    choice for ``estimate_cate``, not a knob on the test.
 
     ``control`` and the covariate rules follow ``estimate_cate``. Missing or
     unsupported identification raises
@@ -872,11 +872,14 @@ def targeting_rule(
     same reason it is absent from ``validate_cate``: the gate was
     calibrated on the unpenalized score.
 
+    On randomized sources the gate, ``policy_value`` and ``uplift_vs_average`` use the
+    baseline-adjusted holdout outcome described in :func:`validate_cate`.
+
     A failed gate is a result, not an exception: ``recommendation`` and
     the attached ``validation`` say why, and the three policy fields are
     ``None`` together so no caller reads an unsupported number.
     Conditional on a gate that passed by chance, ``policy_value`` runs
-    high - unconditionally it is unbiased; treat a barely-passing gate
+    high - unconditionally it is approximately unbiased; treat a barely-passing gate
     as weak evidence for the magnitude, not just the ranking.
     Declared clusters use ``cluster_weight="member_count"`` (unit weights)
     or ``"equal"`` (inverse cluster-size weights). Clustered rank, GATES and
@@ -939,6 +942,8 @@ def select_targeting_rule(  # noqa: PLR0913
     the same gate and policy numbers :func:`targeting_rule` reports.
     For observational sources, both the inner selection objective and the
     untouched outer report use the declared doubly robust score and overlap policy.
+    On randomized sources the inner selection objective and the untouched outer report
+    use the baseline-adjusted outcome described in :func:`validate_cate`.
 
     *fractions*, in ``[0, 1]`` each, and *seed* are REQUIRED with no
     defaults: the grid and the split are pre-commitments.
