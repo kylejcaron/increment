@@ -1560,6 +1560,14 @@ class TestSelectTargetingRuleArrays:
         ipw_values = [row.net_benefit.value for row in ipw.inner]
         dr_values = [row.net_benefit.value for row in dr.inner]
         assert ipw_values != pytest.approx(dr_values)
+        for ipw_row, dr_row in zip(ipw.inner, dr.inner, strict=True):
+            ipw_ci, dr_ci = ipw_row.net_benefit, dr_row.net_benefit
+            if ipw_ci.lb is None or ipw_ci.ub is None or dr_ci.lb is None or dr_ci.ub is None:
+                continue
+            ipw_half = (ipw_ci.ub - ipw_ci.lb) / 2
+            dr_half = (dr_ci.ub - dr_ci.lb) / 2
+            gap = abs(dr_ci.value - ipw_ci.value)
+            assert gap <= ipw_half + dr_half
 
     def test_inner_overlap_mask_trims_every_array_before_fold_scoring(self):
         fixture = _selection_fixture()
