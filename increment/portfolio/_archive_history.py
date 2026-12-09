@@ -166,8 +166,8 @@ def _derivable(
 ) -> bool:
     """Whether an undecided run can provide a decision under an effective rule.
 
-    ``at`` counts only the recorded facts visible at that cutoff, as ``ledger`` does;
-    ``None`` counts them all.
+    ``at`` counts only the recorded facts and exclusion visible at that cutoff, as
+    ``ledger`` does; ``None`` counts them all.
     """
 
     def recorded(available_at: datetime) -> bool:
@@ -177,6 +177,7 @@ def _derivable(
         not (entry.decision is not None and recorded(entry.decision.available_at))
         and not any(recorded(stop.available_at) for stop in entry.stops)
         and not any(recorded(finding.available_at) for finding in entry.integrity_findings)
+        and not (entry.excluded is not None and recorded(entry.excluded.at))
         and row is not None
         and _effective_rule(entry, program) is not None
     )

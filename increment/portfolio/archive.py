@@ -63,7 +63,6 @@ from increment.historical_prior import (
     update_prior,
 )
 from increment.historical_prior_evidence import (
-    _CHRONOLOGY,
     PinnedRun,
     check_receipt_time,
     phase_roster,
@@ -1731,10 +1730,11 @@ class ExperimentArchive:
         The roster is every experiment of every program of the class whose registration
         was available by ``cutoff``, as ``decision_roster`` builds it. Each one's evidence
         is the run on record just before ``cutoff``: pinned before it and not removed
-        before it. An undecided experiment's derived decision comes from that same run,
-        so a run added later does not change the report. Every experiment counted needs a
-        decision rule and its program needs ``metric``. Refused before any run is read: a
-        cutoff without a time zone, two runs on record at once, and
+        before it. An experiment with no decision, stop, exclusion or integrity finding
+        recorded by ``cutoff`` takes the decision that same run's plan gives, so a run
+        added or a decision recorded later does not change the report. Every experiment
+        counted needs a decision rule and its program needs ``metric``. Refused before
+        any run is read: a cutoff without a time zone, two runs on record at once, and
         ``selection="outcome_independent"`` once a counted experiment was excluded, before
         ``cutoff``, after a run was removed.
         """
@@ -2101,15 +2101,6 @@ class ExperimentArchive:
             if resolved.exclusion is not None or not resolved.rows:
                 continue
             row = resolved.rows[0]
-            if row.pinned_at > deadline:
-                refuse(
-                    _CHRONOLOGY,
-                    experiment_id=experiment_id,
-                    reason=(
-                        f"available at {utc_iso(row.pinned_at)}, after the phase deadline "
-                        f"{utc_iso(deadline)}"
-                    ),
-                )
             check_receipt_time(member, row.pinned_at)
             pending.append((member, row))
         receipts = {}
@@ -2129,11 +2120,7 @@ class ExperimentArchive:
     def _refuse_overlap(self, experiment_id: str, resolved: _OnRecord, *, inclusive: bool) -> None:
         rows = sorted(resolved.rows, key=lambda row: (row.pinned_at, row.run_id))
         earlier, later = rows[0], rows[1]
-        removed_at = getattr(
-            earlier,
-            "removed_at",
-            resolved.removal.removed_at if resolved.removal is not None else earlier.pinned_at,
-        )
+        removed_at = next(row for row in rows if isinstance(row, _RemovedRun)).removed_at
         boundary = (
             f"before {utc_iso(later.pinned_at)} or at or after {utc_iso(removed_at)}"
             if inclusive
@@ -2153,8 +2140,9 @@ class ExperimentArchive:
         """``fit_prior`` for the training runs on record at the training cutoff.
 
         Each member's run is the one pinned on or before the phase deadline and not yet
-        removed; a missing member, two runs on record or a pin outside the member's window
-        refuse before any run is read.
+        removed. A missing member, two runs on record, or a pin that differs from the
+        member's ``evidence_available_at`` refuse before any run is read; a run captured
+        before the member's enrollment began refuses once it is read.
         """
         receipts = self._receipts(
             store, header.history, "training", method="ExperimentArchive.fit_prior"
