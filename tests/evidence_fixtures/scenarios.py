@@ -1,3 +1,4 @@
+import re
 from collections.abc import Iterable, Mapping
 from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
@@ -325,6 +326,10 @@ def _breakout_identities(source: Any, experiment: Any) -> tuple[BreakoutIdentity
 
 
 _SOURCE_INPUT_BATCH_SIZE = 1024
+# Mirrors session.py stream aliases and native_source._fact_freshness_key; sha256 hashes the
+# whole captured table, while row_count and table_schema describe outcome streams only.
+_STREAM_ALIAS = re.compile(r"s(\d+)_c\d+$")
+_FRESHNESS_KEY_PREFIX = "fact-freshness:"
 
 
 def _source_input_bytes(value: Any) -> bytes:
@@ -402,6 +407,51 @@ def _source_frame_payloads(value: Any) -> Iterable[dict[str, Any]]:
         raise TypeError(f"Unsupported tabular transcript carrier: {type(value).__qualname__}")
 
 
+def _pinned_session(source: Any) -> Any:
+    """The pinned session *source* reads through, or None for a live source."""
+    leaf = source
+    seen: set[int] = set()
+    while leaf is not None and id(leaf) not in seen:
+        seen.add(id(leaf))
+        session = getattr(leaf, "_session", None)
+        if getattr(session, "_source_tables", None) is not None:
+            return session
+        leaf = getattr(leaf, "_source", None)
+    return None
+
+
+def _outcome_row_count(session: Any) -> int:
+    """Rows the pinned session's outcome streams own, excluding per-fact freshness aggregates.
+
+    Each captured row belongs to exactly one stream, so summing the stream views counts the
+    captured relation exactly. Freshness is auxiliary evidence and must not change the count
+    that identifies the pinned outcome source.
+    """
+    return sum(
+        table.count().execute()
+        for key, table in session._source_tables.items()
+        if not key.startswith(_FRESHNESS_KEY_PREFIX)
+    )
+
+
+def _outcome_snapshot_schema(session: Any, schema: list[Any]) -> list[Any]:
+    """The captured relation's columns, minus aliases owned only by freshness streams.
+
+    Stream index is the position in the pinned session's source map, because queries are
+    deduplicated before their streams are numbered.
+    """
+    freshness_streams = {
+        str(index)
+        for index, key in enumerate(session._source_tables)
+        if key.startswith(_FRESHNESS_KEY_PREFIX)
+    }
+    return [
+        row
+        for row in schema
+        if (match := _STREAM_ALIAS.match(row[0])) is None or match.group(1) not in freshness_streams
+    ]
+
+
 def _source_inputs(
     source: Any,
     scenario_id: str,
@@ -468,6 +518,10 @@ def _source_inputs(
             raise TypeError(
                 f"cannot enumerate declared source tables for {type(source).__qualname__}"
             ) from exc
+        pinned_session = _pinned_session(source)
+        captured_relations: set[str] = set()
+        if pinned_session is not None:
+            captured_relations = set(pinned_session.captured_relation_names or ())
         for catalog, table_schema, table_name, *_details in tables:
             quoted_name = ".".join(
                 '"' + str(part).replace('"', '""') + '"'
@@ -478,6 +532,10 @@ def _source_inputs(
                 {"schema": _plain(schema)},
                 _source_table_batches(raw_connection.execute(f"select * from {quoted_name}")),
             )
+            table_schema = _plain(schema)
+            if table_name in captured_relations:
+                row_count = _outcome_row_count(pinned_session)
+                table_schema = _outcome_snapshot_schema(pinned_session, table_schema)
             source_inputs.append(
                 {
                     "kind": "declared_source_table",
@@ -485,7 +543,7 @@ def _source_inputs(
                     "configuration": {
                         **configuration,
                         "table_name": table_name,
-                        "table_schema": _plain(schema),
+                        "table_schema": table_schema,
                         "row_count": row_count,
                     },
                     "sha256": claimed,

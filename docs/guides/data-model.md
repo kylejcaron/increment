@@ -208,8 +208,10 @@ is censored, not scored from partial data.
 
 **Warehouse.** The panel is dense through the observation horizon: `observation_end`,
 else `end`, else the latest observed event date for a running experiment.
-Each fact also carries `data_as_of`, the latest date actually loaded. A
-window ending after that bound is censored; a warning reports material
+Each fact also carries `data_as_of`, the latest date actually loaded. It is read from
+a per-fact aggregate over every row of that fact in the source, so rows before the
+analysis window still count, even when the captured data excludes them. A window
+ending after that bound is censored; a warning reports material
 drops. A fact with no loaded rows has no such date, so it bounds nothing and
 every enrolled unit scores zero on it; the run warns with
 `source.native.fact_no_rows`, listing up to five event labels the fact source

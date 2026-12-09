@@ -524,8 +524,13 @@ def test_experiment_key_mismatch_refuses_before_estimation(tmp_path):
             "frame.censoring.dropped_units",
             "source.native.fact_no_rows",
         ),
+        (
+            {"bought": dt.datetime(2024, 12, 25)},
+            "frame.censoring.dropped_units",
+            "source.native.fact_no_rows",
+        ),
     ],
-    ids=["label_mismatch", "stale_feed"],
+    ids=["label_mismatch", "stale_feed", "history_before_window"],
 )
 def test_fact_with_no_rows_warns(tmp_path, feed, expected, absent):
     """A fact whose label matches no loaded row warns with the labels the source does
