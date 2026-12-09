@@ -4524,9 +4524,10 @@ def test_note_follows_the_reason_and_the_row_status():
     assert own["removed_punctuated"] == "Run removed on 2026-03-01: was the window wrong?"
     assert own["removed_blank_note"] == "Run removed on 2026-03-01."
     # A code the table has no sentence for reads by status: no result, or a failed run.
-    fallbacks = {own["not_archived"], own["run_failed"]}
-    assert len(fallbacks) == 2 and all(fallbacks)
-    assert not fallbacks & {_reason_text(code) for code in _SYNTHESIS_REASONS}
+    assert own["not_archived"] == "No result is recorded for this experiment."
+    assert own["run_failed"] == (
+        "This experiment's run gave no estimate for this comparison; its own readout states why."
+    )
 
 
 def _spread_case(case, runs):
@@ -4547,6 +4548,7 @@ def _spread_case(case, runs):
 @pytest.fixture(scope="module")
 def spread_readings(replication_runs):
     """How the table reads Q, I², a withheld I² and τ, taken from sets that show each."""
+    pytest.importorskip("coeftable")
 
     def captured(case, pattern):
         notes = _source_notes(
@@ -4574,7 +4576,6 @@ def spread_readings(replication_runs):
     "case", ["common_five", "tau", "tau_withheld", "blocked", "q_withheld", "two"]
 )
 def test_spread_note_by_case(case, replication_runs, spread_readings):
-    pytest.importorskip("coeftable")
     result = _spread_case(case, replication_runs)
     notes = _source_notes(synthesis_table(result).gt().as_raw_html())
     text = " ".join(notes)
