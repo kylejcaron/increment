@@ -173,6 +173,45 @@ class _Admission:
     reason: EvidenceReason | None = None
 
 
+def check_receipt_time(member: Member, available_at: datetime) -> None:
+    """Check that a receipt uses the availability time declared by its member."""
+    eid = member.experiment_id
+    available = _aware(available_at, eid)
+    if (
+        member.evidence_available_at is not None
+        and _aware(member.evidence_available_at, eid) != available
+    ):
+        refuse(
+            _CHRONOLOGY,
+            experiment_id=eid,
+            reason="evidence_available_at differs from the archive pin",
+        )
+
+
+def phase_roster(
+    history: History,
+    phase: Literal["training", "holdout", "target"],
+    *,
+    qualification_at: datetime | None = None,
+    update_at: datetime | None = None,
+) -> tuple[tuple[Member, ...], datetime]:
+    """Return a phase's registered members and inclusive receipt deadline."""
+    target = history.target
+    if phase == "training":
+        return history.training.roster.members, _aware(history.cutoff, target.experiment_id)
+    evaluated = _aware(qualification_at, target.experiment_id)
+    freeze = _aware(history.frozen_at, target.experiment_id)
+    if not freeze < evaluated < _aware(target.enrollment_start, target.experiment_id):
+        refuse(
+            _CHRONOLOGY,
+            experiment_id=target.experiment_id,
+            reason="qualification not between freeze and target",
+        )
+    if phase == "holdout":
+        return history.holdout.roster.members, evaluated
+    return (target,), _aware(update_at, target.experiment_id)
+
+
 def _check_pinned_run(member: Member, receipt: PinnedRun, deadline: datetime) -> None:
     eid, run = member.experiment_id, receipt.run
     if run.experiment_id != eid or run.manifest_hash != receipt.expected_manifest:
@@ -197,15 +236,7 @@ def _check_pinned_run(member: Member, receipt: PinnedRun, deadline: datetime) ->
             experiment_id=eid,
             reason=f"available at {utc_iso(available)}, after the phase deadline {utc_iso(deadline)}",
         )
-    if (
-        member.evidence_available_at is not None
-        and _aware(member.evidence_available_at, eid) != available
-    ):
-        refuse(
-            _CHRONOLOGY,
-            experiment_id=eid,
-            reason="evidence_available_at differs from the archive pin",
-        )
+    check_receipt_time(member, available)
 
 
 def _matches_sampling_profile(record: Replication, basis: SamplingBasis | None) -> bool:
@@ -299,30 +330,16 @@ def _admit_record(
 
 def capture_phase(
     history: History,
-    phase: _Phase,
+    phase: Literal["training", "holdout", "target"],
     receipts: Mapping[str, PinnedRun],
     *,
     qualification_at: datetime | None = None,
     update_at: datetime | None = None,
 ) -> tuple[_Admission, ...]:
     """Validate due phase receipts after the roster has been checked without outcomes."""
-    target = history.target
-    if phase == "training":
-        members = history.training.roster.members
-        deadline = _aware(history.cutoff, target.experiment_id)
-    else:
-        evaluated = _aware(qualification_at, target.experiment_id)
-        freeze = _aware(history.frozen_at, target.experiment_id)
-        if not freeze < evaluated < _aware(target.enrollment_start, target.experiment_id):
-            refuse(
-                _CHRONOLOGY,
-                experiment_id=target.experiment_id,
-                reason="qualification not between freeze and target",
-            )
-        if phase == "holdout":
-            members, deadline = history.holdout.roster.members, evaluated
-        else:
-            members, deadline = (target,), _aware(update_at, target.experiment_id)
+    members, deadline = phase_roster(
+        history, phase, qualification_at=qualification_at, update_at=update_at
+    )
     extra = receipts.keys() - {member.experiment_id for member in members}
     if extra:
         refuse(_IDENTITY, experiment_id=min(extra), reason="not registered for this phase")

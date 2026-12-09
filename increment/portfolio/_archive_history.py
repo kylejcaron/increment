@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Literal
+from datetime import datetime
+from typing import TYPE_CHECKING, Literal, NamedTuple
 
+from increment.historical_prior_evidence import PinnedRun
 from increment.portfolio.ledger import (
     DecisionEvidence,
     DeploymentEvent,
@@ -16,11 +18,54 @@ from increment.portfolio.ledger import (
 )
 
 if TYPE_CHECKING:
-    from datetime import datetime
-
     from increment.decide.evaluator import ProgramVerdict
-    from increment.portfolio.archive import _Entry, _Program, _RunRow
+    from increment.portfolio.archive import _Entry, _Exclusion, _Program, _RemovedRun, _RunRow
     from increment.store import Run
+
+
+class _OnRecord(NamedTuple):
+    rows: tuple[_RunRow, ...]
+    exclusion: _Exclusion | None
+    removal: _RemovedRun | None
+
+
+def _on_record(entry: _Entry, at: datetime | None, *, inclusive: bool) -> _OnRecord:
+    """Resolve the runs, exclusion and latest removal visible at a cutoff."""
+    if at is None:
+        return _OnRecord(
+            () if entry.run is None else (entry.run,),
+            entry.excluded,
+            entry.removed_runs[-1] if entry.removed_runs else None,
+        )
+
+    def visible(value: datetime) -> bool:
+        return value <= at if inclusive else value < at
+
+    rows = tuple(
+        row
+        for row in (*entry.removed_runs, *((entry.run,) if entry.run is not None else ()))
+        if visible(row.pinned_at)
+        and (
+            (removed_at := getattr(row, "removed_at", None)) is None
+            or (removed_at > at if inclusive else removed_at >= at)
+        )
+    )
+    exclusion = (
+        entry.excluded if entry.excluded is not None and visible(entry.excluded.at) else None
+    )
+    removals = tuple(row for row in entry.removed_runs if visible(row.removed_at))
+    removal = max(removals, key=lambda row: (row.removed_at, row.run_id)) if removals else None
+    return _OnRecord(rows, exclusion, removal)
+
+
+def _pinned_run(row: _RunRow, run: Run) -> PinnedRun:
+    """Build a receipt from the archive's immutable run pin."""
+    return PinnedRun(
+        run,
+        expected_manifest=row.manifest_hash,
+        available_at=row.pinned_at,
+    )
+
 
 type _DerivedOutcome = Literal["win", "loss", "inconclusive"]
 _DERIVED_REASONS: Mapping[str, str] = {

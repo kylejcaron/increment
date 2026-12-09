@@ -20532,7 +20532,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `experiment_id`, `reason`
 
-**Registering modules:** `increment.historical_prior`, `increment.historical_prior_evidence`
+**Registering modules:** `increment.historical_prior`, `increment.historical_prior_evidence`, `increment.portfolio.archive`
 
 <span id="portfolio.historical_prior.sampling_profile_unsupported"></span>
 
@@ -20996,7 +20996,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `experiment_id`, `reason`
 
-**Registering modules:** `increment._pin_refusals`, `increment.portfolio.program_report`
+**Registering modules:** `increment._pin_refusals`, `increment.portfolio.archive`, `increment.portfolio.program_report`
 
 <span id="portfolio.program.duplicate_replication"></span>
 

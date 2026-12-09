@@ -37,6 +37,9 @@ from increment import (
 from increment._replication_evidence import removed_run_of
 from increment.errors import CodedError, InvalidRequestError
 from increment.estimation.readout_types import cell_order
+from increment.historical_prior import Baseline, PriorHeader
+from increment.historical_prior import fit_prior as fit_historical_prior
+from increment.historical_prior_evidence import Cohort, History, PinnedRun
 from increment.portfolio import (
     ArchivedMetric,
     DecisionEvidence,
@@ -879,6 +882,13 @@ def market_template(tmp_path_factory):
     experiment, reader = _market("west", EFFECTS[3], control="legacy", treatment="fast")
     with reader:
         keys["west-arms"] = _key(run(experiment, reader, results_store=store).run)
+    experiment, reader = _market("west", EFFECTS[3])
+    with reader:
+        late = run(experiment, reader, run_id="west-late").run
+    assert isinstance(late, Run)
+    late = replace(late, captured_at=BASE + 12 * DAY, committed_at=BASE + 12 * DAY)
+    store.put(late)
+    keys["west-late"] = _key(late)
     (root / "keys.json").write_text(json.dumps(keys))
     return root
 
@@ -4424,3 +4434,203 @@ def test_switchback_run_without_a_decision_plan_stays_missing(tmp_path):
     )
     assert entry.decisions == ()
     assert summarize_decisions((entry,), as_of=NOW).rows[0].status == "missing"
+
+
+def _prior_archive(
+    saved,
+    *,
+    training=("east", "north", "south"),
+    holdout=("west",),
+    arms=None,
+    registered=("east", "north", "south", "west", "central"),
+):
+    archive = ExperimentArchive.create(saved.root / "prior-archive.json")
+    _add_program(archive, **RULE)
+    for eid in registered:
+        enrollment = (
+            REGISTERED + DAY
+            if eid in training
+            else BASE + 11 * DAY
+            if eid in holdout
+            else BASE + 20 * DAY
+        )
+        changes = {"enrollment_start": enrollment}
+        if arms and eid in arms:
+            changes.update(control=arms[eid][0], treatment=arms[eid][1])
+        _register(archive, eid, **changes)
+    for index, eid in enumerate(training):
+        if not (arms and eid in arms):
+            _pin(archive, saved, eid, BASE + (index + 1) * DAY)
+    return archive
+
+
+def _history(archive, *, training=("east", "north", "south"), holdout=("west",), cutoff=None):
+    cutoff = BASE + 10 * DAY if cutoff is None else cutoff
+    common = {
+        "metric": "revenue",
+        "model": "exchangeable",
+        "scale": "difference",
+        "selection": "outcome_independent",
+        "inclusion_rule": "pre-registered cohort",
+    }
+    training_roster = archive.replication_set("checkout-v1", experiments=training, **common)
+    holdout_roster = archive.replication_set(
+        "checkout-v1",
+        experiments=holdout,
+        new_setting_independent_draw=True,
+        **common,
+    )
+    target = archive.replication_set("checkout-v1", experiments=("central",), **common).members[0]
+    return History(
+        training=Cohort(training_roster, REGISTERED),
+        holdout=Cohort(holdout_roster, REGISTERED),
+        target=target,
+        cutoff=cutoff,
+        frozen_at=cutoff,
+    )
+
+
+def _header(history):
+    return PriorHeader(history, Baseline(1.0, "pre-registered", REGISTERED), "increase", 0.0)
+
+
+@pytest.mark.integration
+def test_frozen_prior_ignores_later_archive_changes(saved):
+    training = ("east", "north", "west")
+    archive = _prior_archive(
+        saved,
+        training=training,
+        holdout=("south",),
+        arms={"west": ("legacy", "fast")},
+    )
+    archive.add_run(saved.store, saved.runs["west-arms"], pinned_at=BASE + 3 * DAY)
+    history = _history(archive, training=training, holdout=("south",))
+    frozen = archive.fit_prior(saved.store, _header(history))
+    archive.remove_run("west", at=BASE + 12 * DAY, note="wrong arms")
+    _register(archive, "west", replace=True)
+    archive.add_run(
+        saved.store,
+        saved.runs["west"],
+        paired=saved.paired["west"],
+        pinned_at=BASE + 13 * DAY,
+    )
+    archive.remove_run("east", at=BASE + 14 * DAY, note="rerun")
+    archive.exclude("east", reason="retired market", at=BASE + 15 * DAY)
+    archive.save()
+    refit = ExperimentArchive.open(saved.root / "prior-archive.json").fit_prior(
+        saved.store, _header(history)
+    )
+    assert (refit.identity, refit.training_pins) == (frozen.identity, frozen.training_pins)
+
+
+@pytest.mark.integration
+def test_prior_refuses_before_reading(saved):
+    archive = _prior_archive(saved)
+    history = _history(archive)
+    header = _header(history)
+    missing = _prior_archive(
+        saved, training=("east", "north"), registered=("east", "north", "west", "central")
+    )
+    with pytest.raises(CodedError) as error:
+        missing.fit_prior(_no_reads(), header)
+    assert _code(error) == "portfolio.archive.missing_entry"
+    assert error.value.context["model"] == "ExperimentArchive.fit_prior"
+
+    east = history.training.roster.members[0]
+    changed = east.model_copy(update={"evidence_available_at": BASE + 5 * DAY})
+    roster = history.training.roster.model_copy(
+        update={"members": (changed, *history.training.roster.members[1:])}
+    )
+    late_history = replace(history, training=replace(history.training, roster=roster))
+    late_header = _header(late_history)
+    with pytest.raises(CodedError) as error:
+        archive.fit_prior(_no_reads(), late_header)
+    assert _code(error) == "portfolio.historical_prior.chronology"
+    with pytest.raises(CodedError) as error:
+        fit_historical_prior(
+            late_header,
+            {
+                east.experiment_id: PinnedRun(
+                    saved.runs[east.experiment_id],
+                    saved.runs[east.experiment_id].manifest_hash,
+                    BASE + DAY,
+                )
+            },
+        )
+    assert _code(error) == "portfolio.historical_prior.chronology"
+
+    frozen = archive.fit_prior(saved.store, header)
+    evaluation = archive.evaluate_prior(
+        saved.store, frozen, expected_identity=frozen.identity, evaluated_at=BASE + 15 * DAY
+    )
+    for evaluated_at, expected in (
+        (BASE + 15 * DAY, "synthesis.identity_conflict"),
+        (datetime(2026, 1, 20), "portfolio.historical_prior.chronology"),
+        (BASE + 9 * DAY, "portfolio.historical_prior.chronology"),
+    ):
+        with pytest.raises(CodedError) as error:
+            archive.evaluate_prior(
+                _no_reads(),
+                frozen,
+                expected_identity="sha256:" + "0" * 64
+                if expected == "synthesis.identity_conflict"
+                else frozen.identity,
+                evaluated_at=evaluated_at,
+            )
+        assert _code(error) == expected
+    with pytest.raises(CodedError) as error:
+        archive.update_prior(
+            _no_reads(),
+            evaluation,
+            expected_identity=evaluation.identity,
+            updated_at=BASE + 16 * DAY,
+        )
+    assert _code(error) == "synthesis.unsupported_evidence"
+
+
+@pytest.mark.integration
+def test_holdout_uses_the_evaluation_time(saved):
+    archive = _prior_archive(saved)
+    archive.add_run(saved.store, saved.runs["west-late"], pinned_at=BASE + 12 * DAY)
+    history = _history(archive)
+    frozen = archive.fit_prior(saved.store, _header(history))
+    evaluation = archive.evaluate_prior(
+        saved.store, frozen, expected_identity=frozen.identity, evaluated_at=BASE + 15 * DAY
+    )
+    assert evaluation.holdout_pins == (
+        ("west", saved.runs["west-late"].manifest_hash, BASE + 12 * DAY),
+    )
+    early = archive.evaluate_prior(
+        saved.store, frozen, expected_identity=frozen.identity, evaluated_at=BASE + 11 * DAY
+    )
+    assert early.holdout_pins == ()
+    assert "holdout_incomplete" in early.failures
+
+
+@pytest.mark.integration
+def test_prior_refuses_two_runs_on_record_at_the_deadline(saved):
+    path = saved.root / "overlap.json"
+    data = json.loads(FIXTURE.read_text())
+    data["experiments"]["south"] = {
+        key: value for key, value in _entry_file("south").items() if key not in ENTRY_V2_DEFAULTS
+    }
+    east = data["experiments"]["east"]
+    east["removed_runs"] = [
+        dict(
+            _row(saved.runs["east"]),
+            pinned_at=_utc(BASE),
+            removed_at=_utc(BASE + 5 * DAY),
+            note="rerun",
+        )
+    ]
+    east["run"] = dict(_row(saved.runs["east-rerun"]), pinned_at=_utc(BASE + 2 * DAY))
+    path.write_text(_canonical(data))
+    archive = ExperimentArchive.open(path)
+    history = _history(_prior_archive(saved), cutoff=BASE + 3 * DAY)
+    with pytest.raises(CodedError) as error:
+        archive.fit_prior(_no_reads(), _header(history))
+    assert _code(error) == "portfolio.program.duplicate_archive"
+    assert set(error.value.context) == {"experiment_id", "reason"}
+    earlier = _history(_prior_archive(saved), cutoff=BASE + DAY)
+    frozen = archive.fit_prior(saved.store, _header(earlier))
+    assert frozen.training_pins[0] == ("east", saved.runs["east"].manifest_hash, BASE)

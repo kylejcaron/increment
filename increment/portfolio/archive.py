@@ -27,6 +27,7 @@ from pydantic_core import PydanticCustomError
 
 from increment._canonical import canonical_json_bytes, canonical_json_loads
 from increment._pin_refusals import (
+    DUPLICATE_ARCHIVE,
     INVALID_CHRONOLOGY,
     RUN_MISMATCH,
     on_or_after,
@@ -50,6 +51,19 @@ from increment.errors import (
     WireFormatError,
     refuse,
 )
+from increment.historical_prior import (
+    _require_frozen,
+    _require_qualified,
+    evaluate_prior,
+    fit_prior,
+    update_prior,
+)
+from increment.historical_prior_evidence import (
+    _CHRONOLOGY,
+    PinnedRun,
+    check_receipt_time,
+    phase_roster,
+)
 from increment.kernel.experiment import Experiment
 from increment.kernel.ports import RunRecord
 from increment.portfolio._archive_frames import (
@@ -65,6 +79,8 @@ from increment.portfolio._archive_history import (
     _derived_decision,
     _derived_outcome,
     _effective_rule,
+    _on_record,
+    _pinned_run,
     _portfolio_experiment,
     _recorded_events,
     _timeline,
@@ -81,7 +97,7 @@ from increment.portfolio.ledger import (
     _check_registration,
     _check_timeline,
 )
-from increment.store import ResultsStore, RunHandle, SavedRun
+from increment.store import SavedRun
 from increment.synthesis import (
     Member,
     Replication,
@@ -93,6 +109,11 @@ from increment.synthesis import (
 
 if TYPE_CHECKING:
     from narwhals.typing import IntoDataFrame
+
+    from increment.historical_prior import FrozenPrior, PriorEvaluation, PriorHeader, PriorUpdate
+    from increment.historical_prior_evidence import History
+    from increment.portfolio._archive_history import _OnRecord
+    from increment.store import ResultsStore, RunHandle
 
 _VERSION = 2
 
@@ -1531,7 +1552,14 @@ class ExperimentArchive:
         if not _derivable(entry, program, row):
             return _portfolio_experiment(experiment_id, entry, program)
         if handle is None:
-            handle, _ = self._open_checked(store, experiment_id, paired=False, method=method)
+            handle, _ = self._open_checked(
+                store,
+                experiment_id,
+                row=cast("_RunRow", row),
+                arms=None,
+                paired=False,
+                method=method,
+            )
         run = handle.run
         plan = run.decision_plan
         if plan is None:
@@ -1706,7 +1734,14 @@ class ExperimentArchive:
         declared, entries = self._select(program, experiments, method)
         metric = self._program_metric(program, metric, method)
         if selection == "outcome_independent":
-            self._refuse_seen_exclusions(program)
+            experiment_ids = tuple(
+                sorted(
+                    experiment_id
+                    for experiment_id, entry in self._entries.items()
+                    if entry.program == program
+                )
+            )
+            self._refuse_seen_exclusions(experiment_ids, at=None)
         for experiment_id, entry in entries:
             if entry.excluded is not None:
                 refuse(
@@ -1785,7 +1820,14 @@ class ExperimentArchive:
         if replications.target_settings != self._programs[program].population:
             refuse(_SET_MISMATCH, reason="its target settings are not the program's population")
         if replications.selection == "outcome_independent":
-            self._refuse_seen_exclusions(program)
+            experiment_ids = tuple(
+                sorted(
+                    experiment_id
+                    for experiment_id, entry in self._entries.items()
+                    if entry.program == program
+                )
+            )
+            self._refuse_seen_exclusions(experiment_ids, at=None)
         members_ids = {member.experiment_id for member in members}
         stated = self._stated_rule(program, replications.inclusion_rule)
         if self._leaves_out_registered(program, members_ids) and stated is None:
@@ -1831,6 +1873,141 @@ class ExperimentArchive:
             refuse(_SET_MISMATCH, reason="it was built before a later exclusion")
         return inclusion_rule.removesuffix(suffix)
 
+    def _receipts(
+        self,
+        store: ResultsStore,
+        history: History,
+        phase: Literal["training", "holdout", "target"],
+        *,
+        method: str,
+        qualification_at: datetime | None = None,
+        update_at: datetime | None = None,
+    ) -> dict[str, PinnedRun]:
+        members, deadline = phase_roster(
+            history,
+            phase,
+            qualification_at=qualification_at,
+            update_at=update_at,
+        )
+        pending: list[tuple[Member, _RunRow]] = []
+        for member in sorted(members, key=lambda item: item.experiment_id):
+            experiment_id = member.experiment_id
+            entry = self._entries.get(experiment_id)
+            if entry is None:
+                refuse(
+                    _MISSING,
+                    model=method,
+                    kind="experiment",
+                    name=experiment_id,
+                    action="register it first",
+                )
+            resolved = _on_record(entry, deadline, inclusive=True)
+            if len(resolved.rows) > 1:
+                self._refuse_overlap(experiment_id, resolved, inclusive=True)
+            if resolved.exclusion is not None or not resolved.rows:
+                continue
+            row = resolved.rows[0]
+            if row.pinned_at > deadline:
+                refuse(
+                    _CHRONOLOGY,
+                    experiment_id=experiment_id,
+                    reason=(
+                        f"available at {utc_iso(row.pinned_at)}, after the phase deadline "
+                        f"{utc_iso(deadline)}"
+                    ),
+                )
+            check_receipt_time(member, row.pinned_at)
+            pending.append((member, row))
+        receipts = {}
+        for member, row in pending:
+            experiment_id = member.experiment_id
+            handle, _ = self._open_checked(
+                store,
+                experiment_id,
+                row=row,
+                arms=(member.control, member.treatment),
+                paired=False,
+                method=method,
+            )
+            receipts[experiment_id] = _pinned_run(row, handle.run)
+        return receipts
+
+    def _refuse_overlap(self, experiment_id: str, resolved: _OnRecord, *, inclusive: bool) -> None:
+        rows = sorted(resolved.rows, key=lambda row: (row.pinned_at, row.run_id))
+        earlier, later = rows[0], rows[1]
+        removed_at = getattr(
+            earlier,
+            "removed_at",
+            resolved.removal.removed_at if resolved.removal is not None else earlier.pinned_at,
+        )
+        boundary = (
+            f"before {utc_iso(later.pinned_at)} or at or after {utc_iso(removed_at)}"
+            if inclusive
+            else f"at or before {utc_iso(later.pinned_at)} or after {utc_iso(removed_at)}"
+        )
+        refuse(
+            DUPLICATE_ARCHIVE,
+            experiment_id=experiment_id,
+            reason=(
+                f"run {earlier.run_id!r} and run {later.run_id!r} overlap; "
+                f"the later pin is {utc_iso(later.pinned_at)} and the earlier removal is "
+                f"{utc_iso(removed_at)}; use a cutoff {boundary}"
+            ),
+        )
+
+    def fit_prior(self, store: ResultsStore, header: PriorHeader) -> FrozenPrior:
+        receipts = self._receipts(
+            store, header.history, "training", method="ExperimentArchive.fit_prior"
+        )
+        return fit_prior(header, receipts)
+
+    def evaluate_prior(
+        self,
+        store: ResultsStore,
+        frozen: FrozenPrior,
+        *,
+        expected_identity: str,
+        evaluated_at: datetime,
+    ) -> PriorEvaluation:
+        _require_frozen(frozen, expected_identity)
+        receipts = self._receipts(
+            store,
+            frozen.header.history,
+            "holdout",
+            method="ExperimentArchive.evaluate_prior",
+            qualification_at=evaluated_at,
+        )
+        return evaluate_prior(
+            frozen,
+            receipts,
+            expected_identity=expected_identity,
+            evaluated_at=evaluated_at,
+        )
+
+    def update_prior(
+        self,
+        store: ResultsStore,
+        evaluation: PriorEvaluation,
+        *,
+        expected_identity: str,
+        updated_at: datetime,
+    ) -> PriorUpdate:
+        _require_qualified(evaluation, expected_identity)
+        receipts = self._receipts(
+            store,
+            evaluation.frozen.header.history,
+            "target",
+            method="ExperimentArchive.update_prior",
+            qualification_at=evaluation.evaluated_at,
+            update_at=updated_at,
+        )
+        return update_prior(
+            evaluation,
+            receipts,
+            expected_identity=expected_identity,
+            updated_at=updated_at,
+        )
+
     def corpus(
         self,
         store: ResultsStore,
@@ -1851,24 +2028,49 @@ class ExperimentArchive:
         # Refuse an unsupported or contradicted selection before any run is read.
         EvidenceCorpus(trials=(), selection=selection)
         if selection == "outcome_independent":
-            self._refuse_seen_exclusions(program)
-        trials = tuple(
-            TrialEvidence(
-                registration=self._registration(experiment_id, None),
-                unavailable_reason=RUN_NOT_ADDED,
+            experiment_ids = tuple(
+                sorted(
+                    experiment_id
+                    for experiment_id, entry in self._entries.items()
+                    if entry.program == program
+                )
             )
-            if entry.run is None
-            else self._open_checked(store, experiment_id, paired=True, method=method)[1]
-            for experiment_id, entry in entries
-        )
-        return EvidenceCorpus(trials=trials, selection=selection)
+            self._refuse_seen_exclusions(experiment_ids, at=None)
+        trials = []
+        for experiment_id, entry in entries:
+            resolved = _on_record(entry, None, inclusive=False)
+            if not resolved.rows:
+                trials.append(
+                    TrialEvidence(
+                        registration=self._registration(experiment_id, None),
+                        unavailable_reason=RUN_NOT_ADDED,
+                    )
+                )
+            else:
+                trials.append(
+                    self._open_checked(
+                        store,
+                        experiment_id,
+                        row=resolved.rows[0],
+                        arms=None,
+                        paired=True,
+                        method=method,
+                    )[1]
+                )
+        return EvidenceCorpus(trials=tuple(trials), selection=selection)
 
-    def _refuse_seen_exclusions(self, program: str) -> None:
+    def _refuse_seen_exclusions(self, experiment_ids: Sequence[str], at: datetime | None) -> None:
         """Refuse an outcome-independent claim when an excluded experiment's result was seen."""
         seen = tuple(
             experiment_id
-            for experiment_id, entry in sorted(self._entries.items())
-            if entry.program == program and entry.excluded is not None and entry.removed_runs
+            for experiment_id in experiment_ids
+            if (
+                (
+                    resolved := _on_record(self._entries[experiment_id], at, inclusive=False)
+                ).exclusion
+                is not None
+                and resolved.removal is not None
+            )
         )
         if seen:
             refuse(_SEEN_EXCLUSION, experiments=seen)
@@ -1882,14 +2084,26 @@ class ExperimentArchive:
         method: str,
     ) -> Replication:
         entry = self._entries[member.experiment_id]
-        if entry.run is None:
-            reason = run_not_added_reason()
-            if entry.removed_runs:
-                # Removed runs are sorted by removal time, so the last was removed latest.
-                latest = entry.removed_runs[-1].model_dump(mode="json")
-                reason = run_not_added_reason(latest["removed_at"], latest["note"])
+        resolved = _on_record(entry, None, inclusive=False)
+        if not resolved.rows:
+            removal = resolved.removal
+            reason = (
+                run_not_added_reason()
+                if removal is None
+                else run_not_added_reason(
+                    removal.removed_at.astimezone(UTC).isoformat().replace("+00:00", "Z"),
+                    removal.note,
+                )
+            )
             return Replication(member=member, scale=scale, status="missing", reason=reason)
-        handle, _ = self._open_checked(store, member.experiment_id, paired=False, method=method)
+        handle, _ = self._open_checked(
+            store,
+            member.experiment_id,
+            row=resolved.rows[0],
+            arms=None,
+            paired=False,
+            method=method,
+        )
         return capture(member, handle.envelope(), scale=scale)
 
     def _leaves_out_registered(self, program: str, included: set[str]) -> bool:
@@ -1996,10 +2210,16 @@ class ExperimentArchive:
             )
         return tuple(members)
 
-    def _registration(self, experiment_id: str, expected_manifest: str | None) -> TrialRegistration:
+    def _registration(
+        self,
+        experiment_id: str,
+        expected_manifest: str | None,
+        *,
+        arms: tuple[str, str] | None = None,
+    ) -> TrialRegistration:
         entry = self._entries[experiment_id]
         declared = self._programs[entry.program]
-        control, treatment = _arms(declared, entry)
+        control, treatment = _arms(declared, entry) if arms is None else arms
         return TrialRegistration(
             experiment_id=experiment_id,
             definition_version=entry.program,
@@ -2013,21 +2233,16 @@ class ExperimentArchive:
         )
 
     def _open_checked(
-        self, store: ResultsStore, experiment_id: str, *, paired: bool, method: str
+        self,
+        store: ResultsStore,
+        experiment_id: str,
+        row: _RunRow,
+        *,
+        arms: tuple[str, str] | None,
+        paired: bool,
+        method: str,
     ) -> tuple[RunHandle, TrialEvidence]:
-        """Open an experiment's recorded run and check it as ``TrialEvidence.capture`` does.
-
-        With ``paired``, a run saved with paired outcomes is replayed against its summary.
-        """
-        row = self._entries[experiment_id].run
-        if row is None:
-            refuse(
-                _MISSING,
-                model=method,
-                kind="run for experiment",
-                name=experiment_id,
-                action="add it with add_run first",
-            )
+        """Open a specific archived run and validate it against the registration."""
         handle = store.open_run(experiment_id, row.analysis_spec_hash, row.run_id)
         if handle.run.manifest_hash != row.manifest_hash:
             refuse(
@@ -2053,9 +2268,8 @@ class ExperimentArchive:
                 )
             except (OSError, ValueError):
                 refuse(_REPLAY, reason=f"the paired summary {path} cannot be read as JSON")
-            # replay refuses a payload that is not a paired summary object.
             joint = JointCapture.replay(cast("Mapping[str, object]", payload), run=handle)
-        registration = self._registration(experiment_id, row.manifest_hash)
+        registration = self._registration(experiment_id, row.manifest_hash, arms=arms)
         return handle, TrialEvidence.capture(registration, handle.run, joint=joint)
 
     def _paired_path(self, manifest_hash: str) -> Path:
