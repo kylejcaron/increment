@@ -1956,6 +1956,12 @@ class ExperimentArchive:
         )
 
     def fit_prior(self, store: ResultsStore, header: PriorHeader) -> FrozenPrior:
+        """``fit_prior`` for the training runs on record at the training cutoff.
+
+        Each member's run is the one pinned on or before the phase deadline and not yet
+        removed; a missing member, two runs on record or a pin outside the member's window
+        refuse before any run is read.
+        """
         receipts = self._receipts(
             store, header.history, "training", method="ExperimentArchive.fit_prior"
         )
@@ -1969,6 +1975,11 @@ class ExperimentArchive:
         expected_identity: str,
         evaluated_at: datetime,
     ) -> PriorEvaluation:
+        """``evaluate_prior`` for the holdout runs on record at ``evaluated_at``.
+
+        The frozen prior is checked first; members, overlaps and pins are checked before any
+        run is read, as in ``fit_prior``.
+        """
         _require_frozen(frozen, expected_identity)
         receipts = self._receipts(
             store,
@@ -1992,6 +2003,11 @@ class ExperimentArchive:
         expected_identity: str,
         updated_at: datetime,
     ) -> PriorUpdate:
+        """``update_prior`` for the target runs on record at ``updated_at``.
+
+        The evaluation is checked first; members, overlaps and pins are checked before any
+        run is read, as in ``fit_prior``.
+        """
         _require_qualified(evaluation, expected_identity)
         receipts = self._receipts(
             store,
