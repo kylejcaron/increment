@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import re
+from pathlib import Path
 from typing import cast
 
 import polars as pl
@@ -543,37 +545,12 @@ def _assert_studies_align(result, rows):
             )
 
 
-# Column order of the table in docs/reference/result-fields.md#combined-experiment-results.
-_DOCUMENTED_FRAME_COLUMNS = (
-    "row_kind",
-    "experiment_id",
-    "setting",
-    "scale",
-    "status",
-    "estimate",
-    "lower",
-    "upper",
-    "display_estimate",
-    "display_lower",
-    "display_upper",
-    "reason_code",
-    "reason_context",
-    "interval_reason_code",
-    "interval_reason_context",
-    "display_reason_code",
-    "display_reason_context",
-    "display_interval_reason_code",
-    "display_interval_reason_context",
-    "weight",
-    "without_this_experiment_estimate",
-    "without_this_experiment_reason_code",
-    "without_this_experiment_reason_context",
-    "n_control",
-    "n_treat",
-    "se",
-    "reference",
-    "reference_df",
-)
+def _documented_frame_columns() -> list[str]:
+    """Column order of the "Combined experiment results" table in the result-fields reference."""
+    reference = (Path(__file__).parents[1] / "docs/reference/result-fields.md").read_text()
+    section = reference.split("\n## Combined experiment results\n", 1)[1].split("\n## ", 1)[0]
+    first_cells = [line.split("|")[1] for line in section.splitlines() if line.startswith("| `")]
+    return [name for cell in first_cells for name in re.findall(r"`([^`]+)`", cell)]
 
 
 def test_frame_rows_follow_records_then_combined_rows():
@@ -584,7 +561,7 @@ def test_frame_rows_follow_records_then_combined_rows():
     assert None not in (mean.lower, mean.upper, prediction.lower, prediction.upper)
     assert (mean.lower, mean.upper) != (prediction.lower, prediction.upper)
     frame = _polars(result)
-    assert frame.columns == list(_DOCUMENTED_FRAME_COLUMNS)
+    assert frame.columns == _documented_frame_columns()
     rows = frame.to_dicts()
     assert [row["row_kind"] for row in rows] == ["experiment"] * 3 + ["combined", "new_setting"]
     assert [row["experiment_id"] for row in rows] == [
