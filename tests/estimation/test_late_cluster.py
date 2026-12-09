@@ -320,6 +320,32 @@ def test_cluster_late_matches_hand_computed_k4():
     assert se == pytest.approx(_HAND_SE, rel=1e-9)
 
 
+def test_cluster_late_survives_a_large_offset_in_the_outcome_ratio():
+    """A common offset in each cluster's outcome ratio leaves the LATE unchanged.
+
+    Each cluster total is ``offset * size + g``, so the arm ratios sit near the
+    offset while their difference is the offset-free contrast. Rounding each
+    arm ratio before subtracting loses that contrast at this offset.
+    """
+    offset = 2.0**48
+    sizes_c, sizes_t = [3.0, 5.0, 2.0, 4.0], [4.0, 5.0, 3.0, 6.0]
+    g_c, g_t = [30.0, 50.0, 20.0, 40.0], [60.0, 90.0, 40.0, 100.0]
+    control = _cluster_arm(
+        "C",
+        [offset * m + g for m, g in zip(sizes_c, g_c, strict=True)],
+        [1.0, 2.0, 0.0, 1.0],
+        sizes_c,
+    )
+    treatment = _cluster_arm(
+        "T",
+        [offset * m + g for m, g in zip(sizes_t, g_t, strict=True)],
+        [3.0, 4.0, 2.0, 5.0],
+        sizes_t,
+    )
+    tau, _se, _dof = _late_additive_cluster(treatment, control)
+    assert tau == pytest.approx(_HAND_TAU, rel=1e-9)
+
+
 def test_cluster_first_stage_matches_hand_computed_k4():
     b, var_b, _dof = _first_stage_cluster(_HAND_T, _HAND_C)
     assert b == pytest.approx(_HAND_B, rel=1e-9)

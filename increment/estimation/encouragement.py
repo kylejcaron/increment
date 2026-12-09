@@ -66,6 +66,7 @@ from increment.estimation.engine import (
     _df_to_arms,
     _estimate_lift,
     _is_unadjusted_method,
+    _ratio_absolute_difference,
     _validate_methods,
     _warn_if_open_ended_sequential,
     _winsorization_result_fields,
@@ -425,7 +426,7 @@ def _late_additive_cluster(t: ArmStats, c: ArmStats) -> tuple[float, float, floa
     b_t, se_b_t = ratio_abs_diff_se(uptake_t, size_t, var_uptake_t, var_size_t, cov_us_t, t.n)
     b_c, se_b_c = ratio_abs_diff_se(uptake_c, size_c, var_uptake_c, var_size_c, cov_us_c, c.n)
 
-    a = a_t - a_c
+    a = _ratio_absolute_difference(t, c)
     b = b_t - b_c
     var_a = se_a_t**2 + se_a_c**2
     var_b = se_b_t**2 + se_b_c**2
