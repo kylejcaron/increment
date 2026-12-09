@@ -1050,7 +1050,7 @@ def test_empty_pandas_object_calendar_cutoff_does_not_reclassify_typed_labels():
         )
         snapshot = workflows.capture_sequential(*analysis, finalized=True, as_of=cutoff)
         assert snapshot.records == ()
-        assert snapshot.assignment_counts == {}
+        assert snapshot.assignment_counts == {"control": 0, "treatment": 0}
         assert snapshot.reveal_cursor == (
             "d1" if calendar_hint == "unused-label" else datetime(2026, 1, 2)
         )

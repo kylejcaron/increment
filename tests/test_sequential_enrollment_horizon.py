@@ -360,3 +360,108 @@ def test_artifact_triggered_counts_follow_the_trigger_horizon():
 
 
 pytestmark = pytest.mark.integration
+
+
+def test_capture_before_any_enrollment_reports_missing_counts_not_a_crash():
+    cohorts = [("control", 96, 0, 2), ("treatment", 96, 1, 2)]
+    analysis = _enrollment_analysis(_enrollment_frame(cohorts), window_days=1)
+    workflows.capture_sequential(*analysis, finalized=True, as_of=_iso_day(0))
+    assert _integrity_status(analysis) == "not_checked_missing_counts"
+
+
+def test_frame_registered_arm_with_no_rows_yet_reports_zero():
+    cohorts = [("control", 96, 0, 0)]
+    analysis = _enrollment_analysis(_enrollment_frame(cohorts), window_days=1)
+    snapshot = workflows.capture_sequential(*analysis, finalized=True, as_of=_iso_day(0))
+    assert snapshot.assignment_counts == {"control": 96, "treatment": 0}
+
+
+def test_frame_post_horizon_undeclared_arm_does_not_enter_an_earlier_capture():
+    cohorts = [("control", 96, 0, 0), ("treatment", 96, 1, 0), ("stray", 32, 1, 2)]
+    analysis = _enrollment_analysis(_enrollment_frame(cohorts), window_days=1)
+    snapshot = workflows.capture_sequential(*analysis, finalized=True, as_of=_iso_day(0))
+    assert snapshot.assignment_counts == {"control": 96, "treatment": 96}
+
+
+def test_native_registered_arm_with_no_rows_yet_reports_zero():
+    from tests.analysis_factory import make_binding
+    from tests.test_sequential_public_sources import _native_inputs
+
+    connection, defs, design = _native_inputs("bernoulli")
+    try:
+        enrolled = connection.table("enrolled").execute()
+        expected_control = int((enrolled["group_id"] == "control").sum())
+        connection.create_table(
+            "enrolled", enrolled[enrolled["group_id"] == "control"], overwrite=True
+        )
+        analysis = make_binding(connection, defs, experiment=defs.experiments[0], design=design)
+        snapshot = workflows.capture_sequential(*analysis, finalized=True, as_of=date(2025, 1, 16))
+        assert snapshot.assignment_counts == {"control": expected_control, "treatment": 0}
+    finally:
+        connection.disconnect()
+
+
+def test_native_post_horizon_undeclared_arm_does_not_enter_an_earlier_capture():
+    import pandas as pd
+
+    from tests.analysis_factory import make_binding
+    from tests.test_sequential_public_sources import _native_inputs
+
+    connection, defs, design = _native_inputs("bernoulli")
+    try:
+        enrolled = connection.table("enrolled").execute()
+        expected = {
+            arm: int((enrolled["group_id"] == arm).sum()) for arm in ("control", "treatment")
+        }
+        stray = enrolled.head(8).copy()
+        stray["unit_id"] = stray["unit_id"] + "-stray"
+        stray["group_id"] = "stray"
+        stray["ts"] = pd.Timestamp("2025-01-17", tz="UTC")
+        connection.create_table(
+            "enrolled", pd.concat([enrolled, stray], ignore_index=True), overwrite=True
+        )
+        analysis = make_binding(connection, defs, experiment=defs.experiments[0], design=design)
+        snapshot = workflows.capture_sequential(*analysis, finalized=True, as_of=date(2025, 1, 16))
+        assert snapshot.assignment_counts == expected
+    finally:
+        connection.disconnect()
+
+
+def test_artifact_post_horizon_undeclared_arm_does_not_enter_an_earlier_capture():
+    import pandas as pd
+
+    from tests.test_sequential_public_sources import _native_inputs
+
+    connection, defs, design = _native_inputs("bernoulli")
+    try:
+        enrolled = connection.table("enrolled").execute()
+        expected = {
+            arm: int((enrolled["group_id"] == arm).sum()) for arm in ("control", "treatment")
+        }
+        stray = enrolled.head(8).copy()
+        stray["unit_id"] = stray["unit_id"] + "-stray"
+        stray["group_id"] = "stray"
+        stray["ts"] = pd.Timestamp("2025-01-17", tz="UTC")
+        connection.create_table(
+            "enrolled", pd.concat([enrolled, stray], ignore_index=True), overwrite=True
+        )
+        snapshot = _adopted_artifact_snapshot(connection, defs, design)
+        assert snapshot.assignment_counts == expected
+    finally:
+        connection.disconnect()
+
+
+def test_artifact_registered_arm_with_no_rows_yet_reports_zero():
+    from tests.test_sequential_public_sources import _native_inputs
+
+    connection, defs, design = _native_inputs("bernoulli")
+    try:
+        enrolled = connection.table("enrolled").execute()
+        expected_control = int((enrolled["group_id"] == "control").sum())
+        connection.create_table(
+            "enrolled", enrolled[enrolled["group_id"] == "control"], overwrite=True
+        )
+        snapshot = _adopted_artifact_snapshot(connection, defs, design)
+        assert snapshot.assignment_counts == {"control": expected_control, "treatment": 0}
+    finally:
+        connection.disconnect()

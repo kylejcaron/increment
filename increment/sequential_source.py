@@ -544,6 +544,15 @@ def _automatic_roster_plan(
     return allocations, admitted, q
 
 
+def registered_arms(registration) -> tuple[str, ...]:
+    """Every arm a registration names: its control and each roster cell's group."""
+    return tuple(
+        dict.fromkeys(
+            (registration.control_group, *(cell.group_id for cell in registration.roster))
+        )
+    )
+
+
 def registration_carries_segments(registration, segments) -> bool:
     """Whether every declared level of every declared dimension is a retained cell.
 

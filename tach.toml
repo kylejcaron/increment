@@ -856,6 +856,7 @@ depends_on = [
 path = "increment.estimation.assignment_integrity"
 layer = "core"
 depends_on = [
+  "increment._labels",
   "increment.errors",
   "increment.estimation.diagnostics",
   "increment.estimation.readout_types",

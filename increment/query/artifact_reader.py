@@ -98,7 +98,7 @@ from increment.semantics.models import (
     RatioMetric,
     RetentionMetric,
 )
-from increment.sequential_source import SequentialSourceMixin
+from increment.sequential_source import SequentialSourceMixin, registered_arms
 from increment.sources import Grain, SourceOperation
 
 if TYPE_CHECKING:
@@ -2252,7 +2252,11 @@ class ArtifactMomentSource(SequentialSourceMixin):
                 covariate=covariate,
                 population="triggered",
                 assignment_counts=self._enrolled_unit_counts(
-                    inputs.exposures, experiment, as_of, published=published_triggered
+                    inputs.exposures,
+                    experiment,
+                    as_of,
+                    arms=registered_arms(triggered_registration),
+                    published=published_triggered,
                 ),
                 final_day=final_day,
             )
@@ -2282,6 +2286,7 @@ class ArtifactMomentSource(SequentialSourceMixin):
                 exposures,
                 experiment,
                 as_of,
+                arms=registered_arms(registration),
                 published=self.assignment_counts(population="assigned"),
             ),
             triggered=triggered,
@@ -2350,17 +2355,17 @@ class ArtifactMomentSource(SequentialSourceMixin):
         }
 
     def _enrolled_unit_counts(
-        self, exposures, experiment, as_of, *, published: dict[str, int]
+        self, exposures, experiment, as_of, *, arms: Sequence[str], published: dict[str, int]
     ) -> dict[str, int]:
         """Per-group units first exposed on or before the capture horizon.
 
-        Mixed and unassigned accounting has no dated counterpart, so those
-        source-wide entries carry over from ``published`` unchanged.
+        Registered ``arms`` with no unit enrolled by the horizon stay in the
+        result, at zero. Mixed and unassigned accounting has no dated
+        counterpart, so those source-wide entries carry over from ``published``.
         """
         from increment.query.builders import _local_date
 
-        # Groups with no unit enrolled by the horizon stay in the result, at zero.
-        counts = dict.fromkeys(self._group_unit_counts(exposures), 0)
+        counts = dict.fromkeys(arms, 0)
         counts.update(
             self._group_unit_counts(
                 exposures.filter(
