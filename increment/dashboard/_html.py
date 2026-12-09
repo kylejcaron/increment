@@ -2257,24 +2257,14 @@ def _dashboard_results(
     return _section("results", "Results", body)
 
 
-def _metric_ordered_ratio_interval(
-    row: Mapping[str, Any], lower: Any, higher: Any
-) -> tuple[Any, Any] | None:
-    """A ratio-scale interval in the metric's order; ``None`` when the control's sign is unresolved.
-
-    Under a negative control a higher ratio is a lower metric, so the interval is mirrored.
-    """
+def _ratio_control_reversed(row: Mapping[str, Any]) -> bool | None:
+    """Whether a negative control reverses a ratio row; ``None`` when its sign is unresolved."""
     control = row.get("control_sign")
     known = control is not None and not is_missing(control)
     if known and control == 0:
         return None
     flag = row.get("reversed_control")
-    reversed_control = (flag is not None and not is_missing(flag) and bool(flag)) or (
-        known and control == -1
-    )
-    if not reversed_control:
-        return lower, higher
-    return (None if higher is None else -higher), (None if lower is None else -lower)
+    return (flag is not None and not is_missing(flag) and bool(flag)) or (known and control == -1)
 
 
 def _is_adverse(row: Mapping[str, Any]) -> bool:
@@ -2292,11 +2282,10 @@ def _is_adverse(row: Mapping[str, Any]) -> bool:
             return False
         lower = row.get("abs_lb") if absolute else row.get("lower")
         higher = row.get("abs_ub") if absolute else row.get("higher")
-        if not absolute:
-            oriented = _metric_ordered_ratio_interval(row, lower, higher)
-            if oriented is None:
-                return False
-            lower, higher = oriented
+        # Under a reversed or unresolved control the stored margin and alternative are in the
+        # ratio's order, not the metric's; the decision and headline carry that verdict.
+        if not absolute and _ratio_control_reversed(row) is not False:
+            return False
         alternative = row.get("alternative")
         if alternative == "greater" and boundary <= 0:
             return higher is not None and higher < boundary
@@ -2309,10 +2298,17 @@ def _is_adverse(row: Mapping[str, Any]) -> bool:
         lower, higher = row.get("abs_lb"), row.get("abs_ub")
     else:
         null = row.get("null_lift") or 0.0
-        oriented = _metric_ordered_ratio_interval(row, row.get("lower"), row.get("higher"))
-        if oriented is None:
+        lower, higher = row.get("lower"), row.get("higher")
+        reversed_control = _ratio_control_reversed(row)
+        if reversed_control is None:
             return False
-        lower, higher = oriented
+        if reversed_control:
+            # A higher ratio is a lower metric: mirror the interval and its null together.
+            lower, higher = (
+                (None if higher is None else -higher),
+                (None if lower is None else -lower),
+            )
+            null = -null
     if direction == "increase" and higher is not None:
         return higher < null
     if direction == "decrease" and lower is not None:
