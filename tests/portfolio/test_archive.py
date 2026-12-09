@@ -35,7 +35,7 @@ from increment import (
     from_unit_day_artifact,
     run,
 )
-from increment._replication_evidence import removed_run_of
+from increment._replication_evidence import DeclaredMethod, removed_run_of
 from increment.decide import Registration, decide
 from increment.errors import CodedError, InvalidRequestError
 from increment.estimation.readout_types import cell_order
@@ -99,6 +99,7 @@ ENTRY_V2_DEFAULTS = {
     "rule_version": None,
     "rule_available_at": None,
     "backfilled": False,
+    "methods": {},
     "decision": None,
     "stops": [],
     "deployments": [],
@@ -138,6 +139,20 @@ REVENUE = ArchivedMetric(
     finite_variance=True,
     positive_ratio_scale=True,
 )
+ORDERS = ArchivedMetric("seven-day orders per assigned account v1", "orders", untransformed=True)
+CUPED = increment.Method.cuped(
+    covariates=increment.CupedCovariate(name="pre_revenue", kind="continuous")
+)
+MULTICOVARIATE = increment.Method.cuped_multicovariate(covariates=["pre_revenue", "pre_orders"])
+# The declaration CUPED stores, and its saved JSON: the covariate with its default missing policy.
+DECLARED_CUPED = DeclaredMethod(
+    variance_reduction="cuped",
+    covariate=increment.CupedCovariate(name="pre_revenue", kind="continuous"),
+)
+CUPED_FILE = {
+    "variance_reduction": "cuped",
+    "covariate": {"name": "pre_revenue", "kind": "continuous", "missing": "refuse"},
+}
 
 
 def _add_program(archive, name="checkout-v1", **changes):
@@ -194,6 +209,12 @@ def _entry_file(eid, **changes):
         "removed_runs": [],
     } | ENTRY_V2_DEFAULTS
     return entry | changes
+
+
+def _reregister_fixture_east(archive, **changes):
+    """Restate the version 1 fixture's east, which has a recorded run and a removed run."""
+    fields = _registration_fields("east") | {"enrollment_start": REGISTERED + DAY}
+    archive.register("east", **(fields | changes), replace=True)
 
 
 def _code(excinfo):
@@ -714,6 +735,7 @@ def test_version_one_fixture_saves_as_version_two(tmp_path):
             "stops": [],
             "deployments": [],
             "integrity_findings": [],
+            "methods": {},
         }
     # A version 2 file saved before these fields existed reads them at the same defaults.
     for version in (1, 2):
@@ -723,11 +745,40 @@ def test_version_one_fixture_saves_as_version_two(tmp_path):
         assert path.read_text() == _canonical(expected)
 
 
-def test_version_two_fixture_opens(tmp_path):
-    path = tmp_path / "archive.json"
-    shutil.copyfile(FIXTURE_V2, path)
+def _resaved(path, data):
+    """Write ``data`` as an archive file at ``path``, open it, save it and return the text."""
+    path.write_text(_canonical(data))
     ExperimentArchive.open(path).save()
-    assert path.read_bytes() == FIXTURE_V2.read_bytes()
+    return path.read_text()
+
+
+def test_archive_version_2_reads_and_writes(tmp_path):
+    path = tmp_path / "archive.json"
+    fixture = json.loads(FIXTURE_V2.read_text())
+    assert _resaved(path, fixture) == FIXTURE_V2.read_text()
+    # A version 2 file saved before experiments declared methods reads them as none.
+    undeclared = copy.deepcopy(fixture)
+    for entry in undeclared["experiments"].values():
+        del entry["methods"]
+    assert _resaved(path, undeclared) == FIXTURE_V2.read_text()
+    declared = copy.deepcopy(fixture)
+    declared["experiments"]["north"]["methods"] = {"revenue": CUPED_FILE}
+    assert _resaved(path, declared) == _canonical(declared)
+    version_one = json.loads(FIXTURE.read_text())
+    version_one["experiments"]["north"]["methods"] = {"revenue": CUPED_FILE}
+    saved = json.loads(_resaved(path, version_one))
+    assert saved["experiments"]["north"]["methods"] == {"revenue": CUPED_FILE}
+
+    unreadable = (
+        {"orders": CUPED_FILE},
+        {"revenue": CUPED_FILE | {"variance_reduction": "cuped_multicovariate"}},
+    )
+    for methods in unreadable:
+        declared["experiments"]["north"]["methods"] = methods
+        path.write_text(_canonical(declared))
+        with pytest.raises(CodedError) as excinfo:
+            ExperimentArchive.open(path)
+        assert _code(excinfo) == "portfolio.archive.unsupported_schema"
 
 
 def test_save_after_another_save_refuses_and_keeps_theirs(tmp_path):
@@ -764,11 +815,15 @@ def test_archive_refusals_survive_pickle_and_deepcopy(tmp_path):
     archive.save()
     path_bad = tmp_path / "bad.json"
     path_bad.write_text('{"schema_version": 3, "programs": {}, "experiments": {}}')
+    seen_path = tmp_path / "seen.json"
+    shutil.copyfile(FIXTURE, seen_path)
+    seen = ExperimentArchive.open(seen_path)
     attempts = (
         lambda: ExperimentArchive.create(path),
         lambda: _register(archive, "east"),
         lambda: ExperimentArchive.open(path_bad),
         stale.save,
+        lambda: _reregister_fixture_east(seen, methods={"revenue": CUPED}),
     )
     codes = set()
     for attempt in attempts:
@@ -788,6 +843,7 @@ def test_archive_refusals_survive_pickle_and_deepcopy(tmp_path):
         "portfolio.archive.missing_entry",
         "portfolio.archive.unsupported_schema",
         "portfolio.archive.changed_on_disk",
+        "portfolio.archive.method_fixed",
     }
 
 
@@ -1840,6 +1896,93 @@ def test_replication_set_passes_setting_effect_judgments_through(tmp_path):
         "new_setting_independent_draw": True,
     }
     assert _replication_set(archive, **judgments) == _roster(**judgments)
+
+
+def test_declared_methods_survive_save_and_reach_members(tmp_path):
+    path = tmp_path / "archive.json"
+    archive = ExperimentArchive.create(path)
+    _add_program(archive, metrics={"revenue": REVENUE, "orders": ORDERS})
+    for eid in MARKETS:
+        _register(archive, eid, methods={"revenue": CUPED})
+    archive.save()
+    reopened = ExperimentArchive.open(path)
+    revenue = _replication_set(reopened).members
+    orders = _replication_set(reopened, metric="orders").members
+    assert [member.method for member in revenue] == [DECLARED_CUPED] * len(MARKETS)
+    assert [member.method for member in orders] == [None] * len(MARKETS)
+
+
+def test_register_refuses_unknown_metric_or_uncombinable_method_without_change(tmp_path):
+    archive, path, before = _saved_with_south(tmp_path)
+    attempts = (
+        ({"unknown": CUPED}, "portfolio.archive.missing_entry"),
+        ({"revenue": MULTICOVARIATE}, "synthesis.unsupported_evidence"),
+    )
+    for methods, code in attempts:
+        for eid, correcting in (("east", False), ("south", True)):
+            with pytest.raises(CodedError) as excinfo:
+                _register(archive, eid, methods=methods, replace=correcting)
+            assert _code(excinfo) == code
+    archive.save()
+    assert path.read_bytes() == before
+
+
+def test_declared_method_is_fixed_once_a_run_was_seen(tmp_path):
+    path = tmp_path / "archive.json"
+    data = json.loads(FIXTURE.read_text())
+    data["experiments"]["east"]["methods"] = {"revenue": CUPED_FILE}
+    path.write_text(_canonical(data))
+    archive = ExperimentArchive.open(path)
+    # Fixed while the run is recorded, ahead of the refusal to change a registration with a run.
+    for changes in ({}, {"setting": "east coast"}):
+        with pytest.raises(InvalidRequestError) as excinfo:
+            _reregister_fixture_east(archive, methods={}, **changes)
+        assert _code(excinfo) == "portfolio.archive.method_fixed"
+    archive.remove_run("east", at=BASE, note="rerun with a corrected covariate")
+    other_covariate = increment.Method.cuped(covariates="pre_orders")
+    with pytest.raises(InvalidRequestError) as excinfo:
+        _reregister_fixture_east(archive, methods={"revenue": other_covariate})
+    assert _code(excinfo) == "portfolio.archive.method_fixed"
+
+    _reregister_fixture_east(archive, setting="east coast")
+    _reregister_fixture_east(
+        archive,
+        setting="east coast",
+        methods={"revenue": increment.Method.cuped(covariates="pre_revenue")},
+    )
+    archive.save()
+    east = json.loads(path.read_text())["experiments"]["east"]
+    assert (east["setting"], east["methods"]) == ("east coast", {"revenue": CUPED_FILE})
+
+
+def test_dropping_a_declared_metric_refuses_until_cleared(tmp_path):
+    archive = ExperimentArchive.create(tmp_path / "archive.json")
+    _add_program(archive, metrics={"revenue": REVENUE, "orders": ORDERS})
+    _register(archive, "east", methods={"revenue": CUPED})
+    _register(archive, "north")
+    with pytest.raises(InvalidRequestError) as excinfo:
+        _add_program(archive, metrics={"orders": ORDERS}, replace=True)
+    assert (_code(excinfo), excinfo.value.context["kind"]) == (
+        "portfolio.archive.duplicate_entry",
+        "program",
+    )
+    _register(archive, "east", methods={}, replace=True)
+    _add_program(archive, metrics={"orders": ORDERS}, replace=True)
+    assert _replication_set(archive, metric="orders").members[0].metric_definition == (
+        ORDERS.definition
+    )
+
+
+def test_set_built_before_a_method_change_mismatches(tmp_path):
+    archive = ExperimentArchive.create(tmp_path / "archive.json")
+    _add_program(archive)
+    for eid in MARKETS:
+        _register(archive, eid)
+    built = _replication_set(archive)
+    _register(archive, "east", methods={"revenue": CUPED}, replace=True)
+    with pytest.raises(InvalidRequestError) as excinfo:
+        archive.records(ParquetResultsStore(tmp_path / "runs"), built)
+    assert _code(excinfo) == "portfolio.archive.replication_set_mismatch"
 
 
 @pytest.mark.integration
@@ -3083,6 +3226,7 @@ def test_register_frame_accepts_every_register_keyword(tmp_path):
         "rule_version": "2",
         "rule_available_at": REGISTERED,
         "backfilled": True,
+        "methods": {"revenue": CUPED},
     }
     keywords = [
         parameter.name
@@ -3094,11 +3238,53 @@ def test_register_frame_accepts_every_register_keyword(tmp_path):
     by_hand = ExperimentArchive.create(tmp_path / "by-hand.json")
     for archive in (by_frame, by_hand):
         _add_program(archive)
-    by_frame.register_frame(pl.DataFrame([row]))
+    plain = {name: value for name, value in row.items() if name != "methods"}
+    # Polars cannot infer a column of mappings holding Method objects.
+    methods = pl.Series("methods", [row["methods"]], dtype=pl.Object)
+    by_frame.register_frame(pl.DataFrame([plain]).with_columns(methods))
     _register_row(by_hand, row)
     by_frame.save()
     by_hand.save()
     assert (tmp_path / "by-frame.json").read_bytes() == (tmp_path / "by-hand.json").read_bytes()
+
+
+@pytest.mark.parametrize(
+    ("methods", "code", "context", "named_in"),
+    [
+        pytest.param(
+            {"unknown": CUPED},
+            "portfolio.archive.missing_entry",
+            {"kind": "metric", "name": "unknown"},
+            "action",
+            id="unknown-metric",
+        ),
+        pytest.param(
+            {"revenue": MULTICOVARIATE},
+            "synthesis.unsupported_evidence",
+            {"experiment_id": "north", "metric": "revenue"},
+            "experiment_id",
+            id="uncombinable-method",
+        ),
+    ],
+)
+def test_register_frame_methods_refusals_name_the_experiment(
+    tmp_path, methods, code, context, named_in
+):
+    archive, path, before = _saved_with_south(tmp_path)
+    rows = [
+        _registry_row("east", methods={"revenue": CUPED}),
+        _registry_row("west"),
+        _registry_row("north", methods=methods),
+    ]
+    frame = pd.DataFrame(rows)
+    assert frame["methods"].dtype == object
+    with pytest.raises(CodedError) as excinfo:
+        archive.register_frame(frame)
+    assert _code(excinfo) == code
+    assert {key: excinfo.value.context[key] for key in context} == context
+    assert "'north'" in repr(excinfo.value.context[named_in])
+    archive.save()
+    assert path.read_bytes() == before
 
 
 # Recorded decisions, stops, launches and findings. Expected rows come from the decision

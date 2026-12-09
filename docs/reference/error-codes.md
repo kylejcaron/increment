@@ -20166,6 +20166,22 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Registering modules:** `increment.portfolio.archive`
 
+<span id="portfolio.archive.method_fixed"></span>
+
+### `portfolio.archive.method_fixed`
+
+**Cause and message:**
+
+<p>Experiment {name!r} has had a run, so the methods it declares cannot change; {action}.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `action`, `name`
+
+**Registering modules:** `increment.portfolio.archive`
+
 <span id="portfolio.archive.missing_entry"></span>
 
 ### `portfolio.archive.missing_entry`
@@ -20540,7 +20556,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/historical_prior_evidence.py#L41).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/historical_prior_evidence.py#L42).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
