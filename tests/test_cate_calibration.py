@@ -2316,9 +2316,16 @@ class TestAdjustedClusteredNullScreen:
 
 
 def test_clustered_adjusted_null_smoke():
-    """Adjusted clustered validation raises on a 40-cluster draw of 20 reps."""
+    """Adjusted clustered AUTOC over-rejects a 40-cluster null or loses GATES coverage.
+
+    Runs 20 reps with the full 499 bootstrap draws, since fewer leave the GATES
+    intervals unavailable; the bounds are the slow cell's 3-MCSE bounds at 20 reps.
+    """
     res = _clustered_cell(0, 20, _S4_BOOTSTRAPS)
-    assert res["tested"] > 0
+    rate_se = math.sqrt(_ALPHA * (1 - _ALPHA) / res["tested"])
+    assert res["rejects"] / res["tested"] <= _ALPHA + 3 * rate_se, res
+    cover_se = math.sqrt(0.95 * 0.05 / res["available"])
+    assert res["covered"] / res["available"] >= 0.95 - 3 * cover_se, res
 
 
 def _unadjusted_gate_rejects(y, d, cols, ids, interact):
@@ -2368,7 +2375,10 @@ class TestAdjustmentPower:
 
 
 def test_adjustment_power_smoke():
-    """Both gate paths run on a 2000-unit draw without raising."""
-    adjusted, raw = _p1_rates(1.0, 20, 2000, seed=20261205 + 100)
-    assert 0.0 <= adjusted <= 1.0
-    assert 0.0 <= raw <= 1.0
+    """Baseline adjustment that cancels the treatment signal loses gate power at a=1.0.
+
+    Uses the slow cell's 20000 units: at 2000 units the planted signal is too
+    weak to separate the two paths.
+    """
+    adjusted, raw = _p1_rates(1.0, 20, _P1_N, seed=20261205 + 100)
+    assert adjusted > raw, (adjusted, raw)
