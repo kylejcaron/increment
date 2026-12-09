@@ -112,7 +112,7 @@ def test_one_sided_set_unions_the_never_rejected_half_line():
 
     interpretation = render_effect_interpretation(greater)
     assert interpretation is not None
-    assert "direction not established" in interpretation
+    assert "effect direction supported (increase)" in interpretation
 
 
 @pytest.mark.parametrize(
@@ -458,10 +458,19 @@ def test_negative_stopped_control_reverses_the_metric_side():
     assert row.metric_rejection_side() == "less"
 
 
-def test_unresolved_control_sign_names_no_metric_side():
-    """A zero-mean control leaves the stopped sign unresolved, so the set's rejection
-    names no metric side even though it rejects on both sides of the null ratio."""
+def test_unresolved_control_sign_takes_the_metric_side_from_the_contrast_at_a_zero_null():
+    """A zero-mean control leaves the stopped sign unresolved, yet at a zero null the
+    contrast ``t - c`` is already in the metric's order, so the rejection names the side
+    the treatment moved, even though the ratio set rejects on both sides of the null ratio."""
     row, _ = _evaluate([-5.0, 5.0] * 16, [-12.0, -8.0] * 16, alternative="less", null=F(0))
     assert row.stat_sig() is True
     assert row.rejection_side() == "split"
+    assert row.metric_rejection_side() == "less"
+
+
+def test_unresolved_control_sign_names_no_metric_side_when_the_contrast_side_depends_on_it():
+    """At a nonzero null on the side the null does not cover, the contrast sign does not fix
+    the metric side while the control sign is unresolved, so the rejection names no side."""
+    row, _ = _evaluate([-5.0, 5.0] * 16, [8.0, 12.0] * 16, alternative="greater", null=F(1, 10))
+    assert row.stat_sig() is True
     assert row.metric_rejection_side() == "split"

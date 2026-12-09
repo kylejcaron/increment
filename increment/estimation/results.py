@@ -2731,22 +2731,46 @@ def row_rejection_side(row: DecisionRow) -> RejectionSide | None:
     return decision if isinstance(decision, str) else None
 
 
+def _asymptotic_contrast_side(row: DecisionRow) -> RejectionSide:
+    """The metric side of an asymptotic rejection whose control sign is unresolved.
+
+    The contrast ``t - (1+δ)c`` is already in the metric's order, so its sign names the
+    side whatever the control's sign when the null is zero or the side agrees with the
+    null's direction: a non-inferiority margin shown on the greater side, or a superiority
+    null on the less side. Otherwise the side depends on the unresolved sign, so it is
+    ``"split"``. Non-asymptotic rows have no contrast to read and are ``"split"``.
+    """
+    result = getattr(row, "sequential_result", None)
+    if not isinstance(result, AsymptoticSequentialResult):
+        return "split"
+    d = result.bounds.estimator_contrast
+    if d is None or d == 0:
+        return "split"
+    null = result.checkpoint.cell.null_lift
+    side: RejectionSide = "greater" if d > 0 else "less"
+    if null == 0 or (null < 0 and side == "greater") or (null > 0 and side == "less"):
+        return side
+    return "split"
+
+
 def metric_rejection_side(row: DecisionRow) -> RejectionSide | None:
     """The rejection's side in the metric's own preference order, for direction.
 
     :func:`row_rejection_side` names the side of the null ratio. For an asymptotic
     sequential ratio, and for a fixed-reference relative set, the ratio side reverses
-    when the control functional is negative, and an unresolved sign names no side.
-    Every other row's side is already its metric side.
+    when the control functional is negative. An unresolved sign leaves the ratio side
+    unoriented: an asymptotic set then takes its side from the contrast where that side
+    is valid for the null (see :func:`_asymptotic_contrast_side`), and any other row names
+    no side. Every other row's side is already its metric side.
     """
     side = row_rejection_side(row)
-    if side is None or side == "split":
-        return side
+    if side is None:
+        return None
     sign = row_control_sign(row)
-    if sign is None:
-        return side
     if sign == 0:
-        return "split"
+        return _asymptotic_contrast_side(row)
+    if side == "split" or sign is None:
+        return side
     if sign < 0:
         return "less" if side == "greater" else "greater"
     return side
@@ -2758,7 +2782,8 @@ def row_control_sign(row: DecisionRow) -> Literal[-1, 0, 1] | None:
 
     ``None`` when the row has no ratio control to orient it: a non-ratio row, or a row
     whose relative scale is defined by a confidence set, an additive null, or a refusal.
-    ``0`` names an unresolved sign, which names no metric side.
+    ``0`` names an unresolved sign: the metric side then comes from the contrast where it
+    is valid for the null, and otherwise names no side.
     """
     result = getattr(row, "sequential_result", None)
     if result is not None:

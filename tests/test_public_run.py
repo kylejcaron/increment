@@ -2582,13 +2582,13 @@ def _disconnected_rays_result():
         resolver.close()
 
 
-def test_disconnected_rays_counterexample_is_split_through_the_public_run():
+def test_disconnected_rays_counterexample_is_favorable_through_the_public_run():
     result = _disconnected_rays_result()
 
     primary = _primary_cell(result)
-    assert primary.direction == "not_established"
-    assert result.decisions.program.status == "block"
-    assert "decision.primary.direction_not_established" in result.decisions.program.reason_codes
+    assert primary.status == "reject"
+    assert primary.direction == "favorable"
+    assert result.decisions.program.status == "pass"
 
 
 def _disconnected_rays_guardrail_result():
@@ -2646,11 +2646,10 @@ def _disconnected_rays_guardrail_result():
         resolver.close()
 
 
-def test_disconnected_rays_guardrail_does_not_certify_the_program():
+def test_disconnected_rays_guardrail_certifies_a_margin_shown_through_the_public_run():
     result = _disconnected_rays_guardrail_result()
 
     guardrail = next(cell for cell in result.decisions.cells if cell.role == "guardrail")
     assert guardrail.status == "reject"
-    assert guardrail.direction == "not_established"
-    assert result.decisions.program.status == "block"
-    assert "decision.guardrail.not_certified" in result.decisions.program.reason_codes
+    assert guardrail.direction == "favorable"
+    assert result.decisions.program.status == "pass"
