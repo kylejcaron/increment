@@ -3248,6 +3248,12 @@ def test_negative_control_two_sided_row_without_a_rejection_side_reads_the_metri
     assert _result_presentation(row) == ("unfavorable", "Decline detected")
 
 
+def test_negative_control_sequential_row_keeps_its_metric_ordered_alternative():
+    # A sequential alternative is already in the metric's order, so the ratio sign is not reversed.
+    row = _unsignificant_selected_ratio_row(-1, inference="always_valid")
+    assert _result_presentation(row) == ("favorable", "Improvement detected")
+
+
 def test_unresolved_control_selected_row_names_no_direction():
     row = _unsignificant_selected_ratio_row(0)
     assert _result_presentation(row) == ("detected", "Difference detected")

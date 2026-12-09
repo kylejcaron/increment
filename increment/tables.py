@@ -1321,10 +1321,13 @@ def _row_rejection_alternative(row: Mapping[str, Any]) -> str | None:
     control = row.get("control_sign")
     if _is_missing(control):
         return alternative
-    # An unresolved control names no direction; a negative one reads the ratio side in reverse.
+    # An unresolved control names no direction. A negative control reads a fixed-horizon ratio
+    # side in reverse; a sequential row's alternative is already in the metric's order.
     if control == 0:
         return None
-    if control == -1 and alternative in ("greater", "less"):
+    inference = row.get("inference", "fixed")
+    fixed = _is_missing(inference) or inference == "fixed"
+    if control == -1 and fixed and alternative in ("greater", "less"):
         return "less" if alternative == "greater" else "greater"
     return alternative
 

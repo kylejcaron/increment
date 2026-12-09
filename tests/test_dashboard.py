@@ -388,6 +388,8 @@ def test_primary_headline_colors_significant_results_by_declared_direction(
         higher=higher,
         stat_sig=True,
         preferred_direction=direction,
+        metric_rejection_side="greater" if lower > 0 else "less",
+        reversed_control=False,
     )
 
     html = render_header(snapshot).text

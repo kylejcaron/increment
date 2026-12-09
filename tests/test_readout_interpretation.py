@@ -138,6 +138,33 @@ def test_explicit_non_significance_suppresses_excluding_interval_claim():
     assert "increase" not in interpretation.lower()
 
 
+def test_one_sided_split_metric_side_reports_the_split_not_the_margin():
+    from types import SimpleNamespace
+
+    from increment._interpretation import render_effect_interpretation
+
+    # Disconnected rays: one lies below the tested null and the other above it.
+    components = (SimpleNamespace(lower=None, upper=0.8), SimpleNamespace(lower=1.2, upper=None))
+    row = SimpleNamespace(
+        value_scale="relative",
+        null_lift=-0.10,
+        null_abs=None,
+        alternative="greater",
+        stat_sig=True,
+        sequential_result=SimpleNamespace(
+            rejects=lambda: True,
+            bounds=SimpleNamespace(status="available", components=components, level=0.95),
+        ),
+        metric_rejection_side=lambda: "split",
+    )
+
+    interpretation = render_effect_interpretation(row)
+
+    assert interpretation is not None
+    assert "spans both sides of the tested null" in interpretation
+    assert "margin met" not in interpretation
+
+
 def _mean_frame(*, n_control=100, n_treatment=100, constant_guard=False):
     rows = []
     for group, count, shift in (

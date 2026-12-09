@@ -1608,6 +1608,11 @@ def _interval_interpretation(row, estimate, scale: str, *, contrast: bool):
                 f"Interpretation: does not support the declared alternative; "
                 f"interval lies entirely {opposite_side} the tested null."
             )
+    elif alternative_direction is not None and not contrast and direction_side == "split":
+        return (
+            "Interpretation: confidence set spans both sides of the tested null; "
+            "effect direction not established."
+        )
 
     zero_directions = _ratio_directions(intervals, reversed_control=reversed_control)
     # A rejection above a null at or above zero establishes an increase, and below one at

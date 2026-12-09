@@ -316,7 +316,8 @@ tests/test_plan_resolver.py 3
 tests/test_policy_alpha.py 2
 tests/test_policy_parity.py 1
 tests/test_readout_execution_context.py 1
-tests/test_readout_interpretation.py 11
+# Interval interpretation of synthetic split and negative-control rows; no public route builds them.
+tests/test_readout_interpretation.py 12
 tests/test_readout_metadata.py 4
 tests/test_readout_public_scope.py 8
 tests/test_readout_request.py 5
