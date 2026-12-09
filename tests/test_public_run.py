@@ -2589,3 +2589,68 @@ def test_disconnected_rays_counterexample_is_split_through_the_public_run():
     assert primary.direction == "not_established"
     assert result.decisions.program.status == "block"
     assert "decision.primary.direction_not_established" in result.decisions.program.reason_codes
+
+
+def _disconnected_rays_guardrail_result():
+    import numpy as np
+
+    from increment import ExperimentMetric, InferenceSpec, Randomized
+
+    # The primary moves cleanly; the guardrail's rejection set is the disconnected-rays pair of
+    # the counterexample above, so its direction is not established.
+    units = 32
+    arm = np.array(["control", "treatment"] * units)
+    pair = np.arange(2 * units) // 2
+    rays = np.where(
+        arm == "treatment",
+        np.where(pair % 2 == 0, 29.0, 31.0),
+        np.where(pair % 2 == 0, -9.0, 11.0),
+    )
+    primary = np.where(arm == "treatment", 2.0, 1.0) + np.random.default_rng(0).normal(
+        0.0, 0.1, 2 * units
+    )
+    experiment, resolver = from_frame(
+        pd.DataFrame(
+            {
+                "unit": [f"u{i}" for i in range(2 * units)],
+                "arm": arm,
+                "exposed": np.arange(2 * units),
+                "value": primary,
+                "guard": rays,
+            }
+        ),
+        shape="summary",
+        unit="unit",
+        group="arm",
+        design=Randomized(
+            control_group="control",
+            allocation={"control": 0.5, "treatment": 0.5},
+            allocation_scheme="independent",
+        ),
+        metrics=[
+            MetricSpec(name="value", type="mean", preferred_direction="increase"),
+            MetricSpec(name="guard", type="mean", preferred_direction="increase"),
+        ],
+        plan=AnalysisPlan(
+            primary="value",
+            guardrails=[ExperimentMetric(metric="guard", margin=0.10)],
+            alternative="greater",
+            inference=InferenceSpec(kind="asymptotic_mean"),
+        ),
+        experiment_id="seq-guard",
+        exposure_date="exposed",
+    )
+    try:
+        return run(experiment, resolver, run_id="run-disconnected-guardrail")
+    finally:
+        resolver.close()
+
+
+def test_disconnected_rays_guardrail_does_not_certify_the_program():
+    result = _disconnected_rays_guardrail_result()
+
+    guardrail = next(cell for cell in result.decisions.cells if cell.role == "guardrail")
+    assert guardrail.status == "reject"
+    assert guardrail.direction == "not_established"
+    assert result.decisions.program.status == "block"
+    assert "decision.guardrail.not_certified" in result.decisions.program.reason_codes

@@ -700,7 +700,9 @@ def decide(  # noqa: PLR0915
         program = ProgramVerdict(
             "not_evaluated", tuple(sorted(set(reasons + ["decision.guardrail.not_evaluated"])))
         )
-    elif any(v.status != "reject" for v in guardrails):
+    elif any(
+        v.status != "reject" or v.direction in ("adverse", "not_established") for v in guardrails
+    ):
         program = ProgramVerdict(
             "block", tuple(sorted(set(reasons + ["decision.guardrail.not_certified"])))
         )
