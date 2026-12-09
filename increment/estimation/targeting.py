@@ -2756,7 +2756,7 @@ def select_targeting_rule_arrays(  # noqa: PLR0913
             cost_per_treated,
             cluster_weight,
             deploy_grain=deploy_grain,
-            randomized_score=psi_fn is _ipw_psi_fn,
+            randomized_score=randomized,
             best_index=best_index,
             alpha=alpha,
             seed=bootstrap_seed,

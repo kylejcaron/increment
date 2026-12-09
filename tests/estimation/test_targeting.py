@@ -4841,14 +4841,27 @@ def test_selection_scores_each_fold_against_its_own_training_baseline():
     assert sel.inner[0].net_benefit.value == pytest.approx(contributions.mean(), abs=1e-10)
 
 
-def test_clustered_selection_uses_the_residualized_inner_outcome():
-    """Catches clustered fraction selection still scoring folds on raw outcomes."""
-    f = _cluster_randomized_fixture(clusters=80)
+@pytest.mark.parametrize(
+    ("cluster_weight", "sizes"),
+    [
+        ("member_count", None),
+        ("equal", np.random.default_rng(5).integers(2, 9, size=80)),
+    ],
+)
+def test_clustered_selection_uses_the_residualized_inner_outcome(cluster_weight, sizes):
+    """Catches clustered fraction selection scoring raw outcomes or unit-weighted inner residuals."""
+    f = _cluster_randomized_fixture(clusters=80, sizes=sizes)
     ids = f["cluster_ids"]
     sel = select_targeting_rule_arrays(
-        **f, interact=[SPEND], fractions=(0.5,), n_folds=2, seed=11, bootstrap_repetitions=99
+        **f,
+        interact=[SPEND],
+        fractions=(0.5,),
+        n_folds=2,
+        seed=11,
+        bootstrap_repetitions=99,
+        cluster_weight=cluster_weight,
     )
-    weights = _target_weights(ids, "member_count")
+    weights = _target_weights(ids, cluster_weight)
     inner, folds, score, r = _fold_residuals(f, weights, ids)
     y_in, d, ids_in = f["y"][inner], f["d"][inner], ids[inner]
     expected = _cluster_net_benefits(
@@ -4860,7 +4873,7 @@ def test_clustered_selection_uses_the_residualized_inner_outcome():
         folds,
         (0.5,),
         0.0,
-        "member_count",
+        cluster_weight,
         randomized_score=True,
     )[0].value
     raw = _cluster_net_benefits(
@@ -4872,7 +4885,7 @@ def test_clustered_selection_uses_the_residualized_inner_outcome():
         folds,
         (0.5,),
         0.0,
-        "member_count",
+        cluster_weight,
         randomized_score=True,
     )[0].value
     assert sel.inner[0].net_benefit.value == pytest.approx(expected, abs=1e-10)
