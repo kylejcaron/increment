@@ -2278,6 +2278,10 @@ def targeting_rule_arrays(  # noqa: PLR0913
         alpha=alpha,
         caller="targeting_rule_arrays",
     )
+    unadjusted = (
+        _unadjusted_validation(holdout, n_groups=n_groups) if psi_fn is _ipw_psi_fn else None
+    )
+    holdout, baseline_slope = _adjusted_holdout(holdout)
     psi, kept = _holdout_scores(holdout)
     _check_deployment_overlap(kept, holdout.cluster_ids, deploy_grain)
     population = None
@@ -2307,6 +2311,8 @@ def targeting_rule_arrays(  # noqa: PLR0913
         evaluation_population=evaluation_population,
         bootstrap_seed=bootstrap_seed,
         bootstrap_repetitions=bootstrap_repetitions,
+        unadjusted=unadjusted,
+        baseline_slope=baseline_slope,
     )
     return _rule_at_fraction(
         holdout,
@@ -2419,13 +2425,58 @@ def _trim_selection_overlap(
     )
 
 
+def _inner_fold_scores(
+    y_in: np.ndarray,
+    d_in: np.ndarray,
+    cols_in: Mapping[str, np.ndarray],
+    cluster_ids_in: np.ndarray | None,
+    folds: np.ndarray,
+    cluster_weight: Literal["member_count", "equal"],
+    fit: Callable[[np.ndarray], CateResult],
+    *,
+    randomized: bool,
+    psi_in: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Frozen out-of-fold scores, and the outcome and psi each candidate reads.
+
+    One model per fold, fit on its training complement. Under randomized
+    assignment the held-out outcome is residualized on that model's baseline
+    index, the same baseline the outer holdout uses, so every candidate ranks
+    the adjusted outcome. Otherwise the outcome is unchanged and ``psi_in``
+    passes through.
+    """
+    score = np.empty(y_in.size)
+    outcome = y_in
+    psi = psi_in
+    weights = np.ones(y_in.size)
+    if randomized:
+        outcome = np.empty(y_in.size)
+        psi = np.empty(y_in.size)
+        if cluster_ids_in is not None:
+            weights = _target_weights(cluster_ids_in, cluster_weight)
+    for label in np.unique(folds):
+        val = folds == label
+        model = fit(~val)
+        n_val = int(val.sum())
+        cols_val = {name: values[val] for name, values in cols_in.items()}
+        if cluster_ids_in is None:
+            score[val] = _fitted_scores(model, cols_val, n_val)
+        else:
+            score[val] = model.score_state._score_for_roster(cols_val, cluster_ids_in[val])[0]
+        if randomized:
+            outcome[val], _ = _residualize(
+                y_in[val], model.baseline_index(cols_val, n_val), weights[val], d_in[val]
+            )
+            psi[val] = _ipw_psi(outcome[val], d_in[val], weights=weights[val])
+    return score, outcome, psi
+
+
 def _unclustered_selection_table(
     fracs: tuple[float, ...],
     folds: np.ndarray,
-    cols_in: Mapping[str, np.ndarray],
+    score_in: np.ndarray,
     psi_in: np.ndarray,
     cost_per_treated: float,
-    fit: Callable[[np.ndarray], CateResult],
     *,
     alpha: float,
 ) -> tuple[int, tuple[FractionScore, ...]]:
@@ -2439,15 +2490,12 @@ def _unclustered_selection_table(
 
     targeted_counts = np.zeros(len(fracs), dtype=int)
 
-    def _evaluate(model: CateResult, val: np.ndarray, index: int) -> np.ndarray:
-        score = _fitted_scores(
-            model, {name: values[val] for name, values in cols_in.items()}, int(val.sum())
-        )
-        targeted = _deployment(score, fracs[index], None, "member_count", "unit").targeted
+    def _evaluate(_model: object, val: np.ndarray, index: int) -> np.ndarray:
+        targeted = _deployment(score_in[val], fracs[index], None, "member_count", "unit").targeted
         targeted_counts[index] += int(targeted.sum())
         return np.where(targeted, psi_in[val] - cost_per_treated, 0.0)
 
-    selection = select_out_of_fold(len(fracs), folds, fit, _evaluate)
+    selection = select_out_of_fold(len(fracs), folds, lambda _train: None, _evaluate)
     best_index = selection.best_index
     from scipy.stats import norm
 
@@ -2619,19 +2667,6 @@ def select_targeting_rule_arrays(  # noqa: PLR0913
                 n_control=n_control,
             )
 
-    if psi_fn is _ipw_psi_fn:
-        # Preserve the randomized path's fold-local centering exactly while
-        # keeping candidate evaluation on the same precomputed psi[val] seam.
-        for label in range(n_folds):
-            val = folds == label
-            psi_in[val], _ = _ipw_psi_fn(
-                y_in[val],
-                d_in[val],
-                X_in[val],
-                unit_ids_in[val],
-                None if cluster_ids_in is None else cluster_ids_in[val],
-            )
-
     def _fit(train: np.ndarray) -> CateResult:
         return fit_cate(
             y_in[train],
@@ -2645,19 +2680,23 @@ def select_targeting_rule_arrays(  # noqa: PLR0913
             cluster_weight=cluster_weight,
         )
 
-    inner_score = np.empty(y_in.size)
+    randomized = psi_fn is _ipw_psi_fn
+    inner_score, inner_outcome, psi_in = _inner_fold_scores(
+        y_in,
+        d_in,
+        cols_in,
+        cluster_ids_in,
+        folds,
+        cluster_weight,
+        _fit,
+        randomized=randomized,
+        psi_in=psi_in,
+    )
     if cluster_ids_in is not None:
-        # Freeze each out-of-fold score before choosing a candidate or bootstrapping.
-        for label in range(n_folds):
-            val = folds == label
-            model = _fit(~val)
-            inner_score[val] = model.score_state._score_for_roster(
-                {name: values[val] for name, values in cols_in.items()}, cluster_ids_in[val]
-            )[0]
         estimates = _cluster_net_benefits(
             inner_score,
             psi_in,
-            y_in,
+            inner_outcome,
             d_in,
             cluster_ids_in,
             folds,
@@ -2665,7 +2704,7 @@ def select_targeting_rule_arrays(  # noqa: PLR0913
             cost_per_treated,
             cluster_weight,
             deploy_grain=deploy_grain,
-            randomized_score=psi_fn is _ipw_psi_fn,
+            randomized_score=randomized,
         )
         selection_values = [estimate.value for estimate in estimates]
         if any(value is None or not math.isfinite(value) for value in selection_values):
@@ -2675,10 +2714,9 @@ def select_targeting_rule_arrays(  # noqa: PLR0913
         best_index, inner_table = _unclustered_selection_table(
             fracs,
             folds,
-            cols_in,
+            inner_score,
             psi_in,
             cost_per_treated,
-            _fit,
             alpha=alpha,
         )
 
@@ -2701,6 +2739,8 @@ def select_targeting_rule_arrays(  # noqa: PLR0913
         basis=basis,
         caller="select_targeting_rule_arrays",
     )
+    unadjusted = _unadjusted_validation(holdout, n_groups=n_groups) if randomized else None
+    holdout, baseline_slope = _adjusted_holdout(holdout)
     psi, kept = _holdout_scores(holdout)
     _check_deployment_overlap(kept, holdout.cluster_ids, deploy_grain)
     # All CATE/nuisance fits, including the outer training fit, precede any bootstrap.
@@ -2708,7 +2748,7 @@ def select_targeting_rule_arrays(  # noqa: PLR0913
         inner_table = _cluster_inner_table(
             inner_score,
             psi_in,
-            y_in,
+            inner_outcome,
             d_in,
             cluster_ids_in,
             folds,
@@ -2751,6 +2791,8 @@ def select_targeting_rule_arrays(  # noqa: PLR0913
         population=population,
         bootstrap_seed=bootstrap_seed,
         bootstrap_repetitions=bootstrap_repetitions,
+        unadjusted=unadjusted,
+        baseline_slope=baseline_slope,
     )
     return TargetingSelection(
         fractions=fracs,

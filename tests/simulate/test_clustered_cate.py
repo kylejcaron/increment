@@ -2472,6 +2472,7 @@ def test_affine_bootstrap_occurrences_recenter_ipw_with_each_draw():
         None,
         tuple(f"g{g}" for g in range(4) for _ in range(5)),
         (1.0,) * 10 + (0.0,) * 10,
+        (0.0,) * 20,
     )
     specification = SimpleNamespace(
         validation=SimpleNamespace(alpha=0.05, bootstrap_seed=57, bootstrap_repetitions=99),

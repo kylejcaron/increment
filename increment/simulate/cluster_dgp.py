@@ -27,6 +27,7 @@ from pydantic_core import PydanticCustomError
 from increment.errors import CodedError, CodedModel, InvalidRequestError, RefusalSpec, refuse
 from increment.simulate._cluster_reconstruction import (
     _INVALID,
+    _adjustment_weights,
     _rank_truth,
     point_roundoff_bound,
     reconstruct_reporting,
@@ -609,6 +610,7 @@ class _EvaluationRoster:
     nuisances: tuple[tuple[float, ...], ...] | None
     cluster_ids: tuple[str, ...] | None
     scores: tuple[float, ...]
+    baseline_index: tuple[float, ...] | None
 
     @property
     def scenario(self) -> ClusteredCATEScenario:
@@ -676,6 +678,7 @@ def _evaluation_roster(rule: TargetingRule, population: ClusteredCATEResult) -> 
         snapshot.nuisance_predictions,
         ids,
         tuple(float(value) for value in scores),
+        snapshot.baseline_index,
     )
 
 
@@ -796,6 +799,16 @@ def reconstruct_affine_point(  # noqa: PLR0915
         d0 = 0.0
     if statistic == "uplift" and np.all(selected):
         h, ell, d0 = np.zeros(n), np.zeros(n), 0.0
+    baseline = None
+    if (
+        isinstance(population, _EvaluationRoster)
+        and population.scenario.assignment != "observational"
+    ):
+        if population.baseline_index is None:
+            refuse(_INVALID, reason="randomized roster lacks its baseline index")
+        baseline = _point_vector(population.baseline_index, n, "baseline")
+        centered = baseline - np.average(baseline, weights=w)
+        ell = ell - float(np.dot(ell, centered)) * _adjustment_weights(baseline, w, d)
     reconstructed = float(d0 + math.fsum(float(a * b) for a, b in zip(ell, y, strict=True)))
     target = float(np.dot(h, population.tau))
     bound = point_roundoff_bound(
@@ -808,6 +821,7 @@ def reconstruct_affine_point(  # noqa: PLR0915
         reconstructed,
         clustered=population.scenario.declare_clusters,
         scores=np.asarray(population.scores) if isinstance(population, _EvaluationRoster) else None,
+        baseline=baseline,
     )
     if population.scenario.witness == "original_varying_noise":
         return AffinePointReconstruction(

@@ -95,6 +95,7 @@ def point_roundoff_bound(  # noqa: PLR0915
     *,
     clustered: bool,
     scores: np.ndarray | None,
+    baseline: np.ndarray | None = None,
 ) -> float:
     """Enclose public arithmetic using its primitive operations, not its result.
 
@@ -105,7 +106,8 @@ def point_roundoff_bound(  # noqa: PLR0915
     """
     if statistic == "uplift" and actions.all():
         return 0.0
-    iy, iw, id_ = _Interval(y), _Interval(w), _Interval(d)
+    iw, id_ = _Interval(w), _Interval(d)
+    iy = _Interval(y) if baseline is None else _residualized_interval(y, baseline, w, d)
 
     def mean(values, weights):
         return values[0] + ((weights / weights.sum()) * (values - values[0])).sum()
@@ -195,6 +197,57 @@ def point_roundoff_bound(  # noqa: PLR0915
     if not low <= reconstructed <= high:
         refuse(_INVALID, reason="independent point escaped its arithmetic enclosure")
     return math.nextafter(bound, math.inf)
+
+
+def _arm_centered(values, weights, d):
+    """Subtract each arm's weighted mean from values; arms are the levels of d."""
+    centered = np.empty(values.shape, dtype=float)
+    for arm in (0.0, 1.0):
+        mask = d == arm
+        if mask.any():
+            centered[mask] = values[mask] - np.average(values[mask], weights=weights[mask])
+    return centered
+
+
+def _adjustment_weights(baseline, weights, d):
+    """Exact linear map a with arm-only pooled OLS slope theta = a @ y.
+
+    A degenerate within-arm baseline gives zero weights, leaving the outcome
+    unadjusted as the estimation path does.
+    """
+    db = _arm_centered(baseline, weights, d)
+    denominator = math.fsum(float(w * b * b) for w, b in zip(weights, db, strict=True))
+    if not (math.isfinite(denominator) and denominator > 0):
+        return np.zeros(baseline.size)
+    return weights * db / denominator
+
+
+def _residualized_outcome(y, baseline, weights, d):
+    """Baseline-adjusted outcome y - theta * (baseline - weighted mean)."""
+    a = _adjustment_weights(baseline, weights, d)
+    centered = baseline - np.average(baseline, weights=weights)
+    return y - float(np.dot(a, y)) * centered
+
+
+def _residualized_interval(y, baseline, w, d):
+    """Interval enclosure of the baseline-adjusted outcome."""
+    if not np.any(_adjustment_weights(baseline, w, d)):
+        return _Interval(y)
+    iw, ib = _Interval(w), _Interval(baseline)
+
+    def arm_centered(values):
+        lo, hi = np.empty(d.size), np.empty(d.size)
+        for arm in (0.0, 1.0):
+            mask = d == arm
+            if mask.any():
+                weight = iw[mask]
+                centered = values[mask] - (weight * values[mask]).sum() / weight.sum()
+                lo[mask], hi[mask] = centered.lo, centered.hi
+        return _Interval(lo, hi)
+
+    db, dy = arm_centered(ib), arm_centered(_Interval(y))
+    theta = (iw * db * dy).sum() / (iw * db * db).sum()
+    return _Interval(y) - theta * (ib - (iw * ib).sum() / iw.sum())
 
 
 def _psi(y, d, weights, nuisances):
@@ -523,6 +576,10 @@ def reconstruct_reporting(
     observational = roster.scenario.assignment == "observational"
     if observational and roster.nuisances is None:
         refuse(_INVALID, reason="reporting reconstruction requires frozen observational nuisances")
+    if not observational:
+        if roster.baseline_index is None:
+            refuse(_INVALID, reason="randomized reconstruction requires a baseline index")
+        y = _residualized_outcome(y, np.asarray(roster.baseline_index, dtype=float), w, d)
     psi = _psi(y, d, w, roster.nuisances)
     ids = None if roster.cluster_ids is None else np.asarray(roster.cluster_ids)
     autoc = _rank_truth(score, psi - psi[0], w, clustered=ids is not None)[0]

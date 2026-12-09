@@ -17,16 +17,22 @@ from increment.estimation._adjust.encoding import CovariateLayout
 from increment.estimation._adjust.learners import LogisticPropensity, RidgeOutcome
 from increment.estimation._score_design import PsiFn, ScoreDesign
 from increment.estimation.cate import Covariate, fit_cate
+from increment.estimation.crossfit import fold_assignments, outer_split
 from increment.estimation.targeting import (
     TargetingSelection,
+    _adjusted_holdout,
     _clan,
+    _cluster_net_benefits,
     _curve_weights,
+    _deployment,
     _dr_psi,
     _holdout_mask,
     _honest_holdout,
     _ipw_psi,
     _rank_test,
+    _residualize,
     _sorted_groups,
+    _target_weights,
     _unit_weights,
     _validation,
     select_targeting_rule_arrays,
@@ -1444,10 +1450,6 @@ class TestTargetingRule:
         assert rule.validation.holdout_ate is not None
         assert not math.isnan(rule.validation.holdout_ate.value)
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="targeting rules still attach the unadjusted holdout validation",
-    )
     def test_the_attached_validation_is_the_gate_verbatim(self):
         fixture = _step_fixture()
         rule = targeting_rule_arrays(**fixture, interact=[SPEND], n_groups=4, fraction=0.4)
@@ -1554,8 +1556,10 @@ class TestSelectTargetingRuleArrays:
             arm_summary="score",
         )
 
-        assert ipw.selected_fraction == 0.4
         assert dr.selected_fraction == 0.8
+        ipw_values = [row.net_benefit.value for row in ipw.inner]
+        dr_values = [row.net_benefit.value for row in dr.inner]
+        assert ipw_values != pytest.approx(dr_values)
 
     def test_inner_overlap_mask_trims_every_array_before_fold_scoring(self):
         fixture = _selection_fixture()
@@ -4756,3 +4760,93 @@ def test_clustered_twin_is_descriptive_and_adjusted_rows_keep_the_bootstrap():
         assert twin.bootstrap_seed is None
     for row in v.groups:
         assert row.uncertainty_method == "bootstrap-t+cluster-jackknife-t"
+
+
+def test_policy_value_reads_the_residualized_outcome():
+    """Catches a rule whose policy value still contrasts raw outcomes."""
+    fixture = _signal_fixture()
+    rule = targeting_rule_arrays(**fixture, interact=[SPEND], fraction=0.5, alpha=0.9999)
+    h = _honest_holdout(**fixture, interact=[SPEND], adjust=(), n_groups=5, alpha=0.9999)
+    adjusted, _ = _adjusted_holdout(h)
+    targeted = adjusted.score >= rule.score_cutoff
+    y, d = adjusted.y[targeted], adjusted.d[targeted]
+    assert rule.recommendation == "target" and rule.policy_value is not None
+    assert rule.policy_value.value == pytest.approx(y[d == 1].mean() - y[d == 0].mean())
+
+
+def _fold_residuals(f, weights, ids):
+    inner = ~outer_split(f["unit_ids"], test_size=0.5, seed=11, stratify=f["d"], cluster_ids=ids)
+    y, d, spend = f["y"][inner], f["d"][inner], f["cols"]["spend"][inner]
+    ids_in = None if ids is None else ids[inner]
+    folds = fold_assignments(
+        f["unit_ids"][inner], n_folds=2, seed=11, stratify=d, cluster_ids=ids_in
+    )
+    w = np.ones(y.size) if weights is None else weights[inner]
+    r, score = np.empty(y.size), np.empty(y.size)
+    for label in range(2):
+        val = folds == label
+        model = fit_cate(
+            y[~val],
+            d[~val],
+            {"spend": spend[~val]},
+            interact=[SPEND],
+            cluster_ids=None if ids_in is None else ids_in[~val],
+        )
+        score[val] = model.score_state.score({"spend": spend[val]})
+        baseline = model.baseline_index({"spend": spend[val]}, int(val.sum()))
+        r[val], _ = _residualize(y[val], baseline, w[val], d[val])
+    return inner, folds, score, r
+
+
+def test_selection_scores_each_fold_against_its_own_training_baseline():
+    """Catches inner folds residualized with a model that saw them or unadjusted."""
+    f = _selection_fixture()
+    f["y"] = f["y"] + np.random.default_rng(12).standard_normal(f["y"].size)
+    sel = select_targeting_rule_arrays(**f, interact=[SPEND], fractions=(0.5,), n_folds=2, seed=11)
+    inner, folds, score, r = _fold_residuals(f, None, None)
+    d = f["d"][inner]
+    contributions = np.empty(r.size)
+    for label in range(2):
+        val = folds == label
+        targeted = _deployment(score[val], 0.5, None, "member_count", "unit").targeted
+        contributions[val] = np.where(targeted, _ipw_psi(r[val], d[val]), 0.0)
+    assert sel.inner[0].net_benefit.value == pytest.approx(contributions.mean(), abs=1e-10)
+
+
+def test_clustered_selection_uses_the_residualized_inner_outcome():
+    """Catches clustered fraction selection still scoring folds on raw outcomes."""
+    f = _cluster_randomized_fixture(clusters=80)
+    ids = f["cluster_ids"]
+    sel = select_targeting_rule_arrays(
+        **f, interact=[SPEND], fractions=(0.5,), n_folds=2, seed=11, bootstrap_repetitions=99
+    )
+    weights = _target_weights(ids, "member_count")
+    inner, folds, score, r = _fold_residuals(f, weights, ids)
+    y_in, d, ids_in = f["y"][inner], f["d"][inner], ids[inner]
+    expected = _cluster_net_benefits(
+        score,
+        np.empty(r.size),
+        r,
+        d,
+        ids_in,
+        folds,
+        (0.5,),
+        0.0,
+        "member_count",
+        randomized_score=True,
+    )[0].value
+    raw = _cluster_net_benefits(
+        score,
+        np.empty(r.size),
+        y_in,
+        d,
+        ids_in,
+        folds,
+        (0.5,),
+        0.0,
+        "member_count",
+        randomized_score=True,
+    )[0].value
+    assert sel.inner[0].net_benefit.value == pytest.approx(expected, abs=1e-10)
+    assert expected is not None and raw is not None
+    assert abs(expected - raw) > 1e-6

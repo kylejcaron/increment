@@ -1372,10 +1372,6 @@ class TestTargetingRule:
         assert rule.policy_value.value > rule.validation.holdout_ate.value
         assert rule.uplift_vs_average.value > 0.0
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="targeting rules still attach the unadjusted holdout validation",
-    )
     def test_the_attached_validation_is_what_validate_cate_reports(self):
         experiment, resolver = _experiment()
         rule = targeting_rule(
@@ -2153,6 +2149,7 @@ def test_policy_cluster_metadata_round_trips_valid_boundaries(cluster_policy_pay
     payload["budget_rule"] = "whole_cluster_prefix" if grain == "cluster" else "unit_threshold"
     if grain == "unit":
         payload["score_cutoff"] = 0.0
+    payload["threshold"] = payload["score_cutoff"]
     payload["n_clusters"] = payload["validation"]["n_clusters"] = count
     payload["validation"]["n_holdout"] = 1
     rule = TargetingRule(**payload)
