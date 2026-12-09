@@ -319,7 +319,8 @@ when it cannot be rerun, combine without it with
 listing the experiments the warnings did not name. Choose each experiment's method by a rule
 fixed without looking at estimates, for example the decision method its original analysis
 used where the archive can take it; never choose it by comparing an experiment's estimates.
-When `add_run` refused a run that way, it recorded nothing, so clear the declaration with
+When `add_run` refused a CUPED declaration with reason `recorded_before_cuped_hash_format`,
+it recorded nothing, so clear the declaration with
 `register(<ID>, replace=True, ..., methods={})` and add the run again.
 
 `register_frame` checks every row before it keeps any, so when a row refuses,

@@ -20548,7 +20548,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `experiment_id`, `reason`
 
-**Registering modules:** `increment.historical_prior`, `increment.historical_prior_evidence`, `increment.portfolio.archive`
+**Registering modules:** `increment.historical_prior`, `increment.historical_prior_evidence`
 
 <span id="portfolio.historical_prior.sampling_profile_unsupported"></span>
 
@@ -27968,7 +27968,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/_replication_evidence.py#L130).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/_replication_evidence.py#L133).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -28064,7 +28064,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/_replication_evidence.py#L143).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/_replication_evidence.py#L146).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -28080,7 +28080,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/_replication_evidence.py#L156).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/_replication_evidence.py#L159).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 

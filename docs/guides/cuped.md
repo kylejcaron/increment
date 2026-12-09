@@ -183,6 +183,61 @@ artifacts and moments, use the [source contracts](../reference/variance-reductio
 Fixed-horizon panels require covariates constant within each unit and support
 only unwindowed mean/ratio CUPED; see [panel restrictions](../reference/variance-reduction.md#dataframe-covariates).
 
+## Combining CUPED results across experiments
+
+[Replication synthesis](replication-synthesis.md#combine-cuped-estimates) combines
+one declared estimate per experiment. Bind CUPED to each metric, as synthesis needs:
+
+```python
+revenue = increment.MetricSpec(
+    name="revenue",
+    type="mean",
+    decision_method=increment.Method.cuped(
+        covariates=increment.CupedCovariate(name="pre_revenue", kind="continuous")
+    ),
+)
+```
+
+Experiments combined through an archive bind methods per metric this way. A
+call-wide `run(decision_method=...)`, as in the first example on this page, gives
+every metric that method, and `add_run` reports each metric whose run then has no
+estimate made with its declared method with `portfolio.archive.run_method_mismatch`.
+
+Synthesis checks a CUPED estimate against the covariate the run names. The implicit
+`n_pre_periods` total names none:
+
+```yaml
+    n_pre_periods: 14
+    plan:
+      primary:
+        metric: revenue
+        decision_method: {name: cuped, variance_reduction: cuped}
+```
+
+Bind the same pre-period total as a named measure instead:
+
+```yaml
+    n_pre_periods: 14
+    plan:
+      primary:
+        metric: revenue
+        decision_method:
+          name: cuped
+          variance_reduction: cuped
+          covariates:
+            - name: pre_revenue
+              kind: continuous
+              missing: zero
+              measure: {fact: purchase, aggregation: sum}
+```
+
+`missing: zero` counts a unit without pre-period events as zero, as `n_pre_periods`
+does. Make this change before the experiment's first run is added to an archive;
+after that, its declaration is fixed. A covariate declared `missing="zero"` or
+`missing="impute"`, as in the first example, always gives a combined point, and an
+interval once the coverage of that fill policy is qualified; until then the interval
+is withheld with reason `covariate_missing_not_qualified`.
+
 ## When CUPED does nothing
 
 - Little correlation, common for new users with no history, gives little gain.

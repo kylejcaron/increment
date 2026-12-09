@@ -226,10 +226,11 @@ until their coverage with CUPED estimates is qualified (see the conditions
 unadjusted refuses the CUPED run, because that run has no unadjusted estimate;
 the run would need `Method.unadjusted()` as a sensitivity method.
 
-Until an archive can record a declared method, `Member(..., method=...)` is the
-only way to combine CUPED estimates: a set built by an archive declares every
-metric unadjusted, so `records` refuses a run whose decision used CUPED and that
-has no unadjusted estimate with `synthesis.target_mismatch`.
+An archive declares each experiment's method for you:
+`ExperimentArchive.register(experiment, ...)` reads it from the experiment, and
+`register(..., methods=...)` declares it for an experiment registered by ID before
+it exists (see [results in a store](#combine-cuped-estimates-from-an-archive)).
+Without an archive, `Member(..., method=...)` combines CUPED estimates as above.
 
 ## Read the reasons before drawing a conclusion
 
@@ -324,7 +325,8 @@ the run's decision method and a `reason`, and its message gives the route:
 
 - `synthesis.target_mismatch`: rerun with the declared method bound to the
   metric, or, for an unadjusted declaration, add `Method.unadjusted()` as a
-  sensitivity method. For `covariate_not_named`, name the covariate as above,
+  sensitivity method. For `covariate_not_named`, name the covariate as above
+  ([the YAML before and after](cuped.md#combining-cuped-results-across-experiments)),
   or, for an unadjusted declaration, add `Method.unadjusted()` as a sensitivity
   method; for `recorded_before_cuped_hash_format`, rerun with this release.
 - `synthesis.unsupported_evidence`: declare `Method.unadjusted()` or CUPED with a
@@ -540,6 +542,121 @@ kept in the archive's `paired_dir`, `paired/` beside `archive.json` by default.
 Those files hold per-arm outcome summaries and are the only copy: keep them under
 the same access controls and backups as your outcomes, and out of version control
 by adding `paired/` to `.gitignore`. Synthesis never reads them.
+
+### Combine CUPED estimates from an archive
+
+When the experiment object exists before results are read, as a definitions
+experiment does or a dataframe experiment built before you run it, register the
+experiment itself: the archive reads each metric's decision method from it, so the
+method is declared once, in the experiment. Bind CUPED per metric with
+`MetricSpec(decision_method=...)`. This example repeats the CUPED markets above
+through an archive:
+
+```python
+cuped_archive = ExperimentArchive.create("cuped-archive.json")
+cuped_archive.add_program(
+    "checkout-cuped-v1",
+    intervention_class="checkout",
+    intervention="new checkout v1",
+    comparator="current checkout v1",
+    population="markets eligible for this checkout change",
+    observation_window="first 28 days after assignment",
+    randomization_unit="account",
+    control="current",
+    treatment="new",
+    one_fixed_look=True,
+    independent_units=True,
+    metrics={
+        "revenue": ArchivedMetric(
+            "28-day revenue per assigned account, v1",
+            "USD per account",
+            untransformed=True,
+            finite_variance=True,
+            positive_ratio_scale=True,
+        )
+    },
+)
+for market, effect in zip(("north", "south", "west"), (1.0, 0.0, -2.0), strict=True):
+    pre_revenue = [8.0 + i % 5 for i in range(400)]
+    observed = pl.DataFrame(
+        {
+            "account": [f"{market}-{i}" for i in range(400)],
+            "arm": ["current"] * 200 + ["new"] * 200,
+            "pre_revenue": pre_revenue,
+            "revenue": [x + i % 4 + (effect if i >= 200 else 0) for i, x in enumerate(pre_revenue)],
+        }
+    )
+    experiment, reader = from_frame(
+        observed,
+        shape="summary",
+        unit="account",
+        group="arm",
+        experiment_id=f"checkout-cuped-{market}",
+        design=design,
+        metrics=[MetricSpec(name="revenue", type="mean", decision_method=cuped)],
+    )
+    cuped_archive.register(
+        experiment,
+        program="checkout-cuped-v1",
+        setting=market,
+        independence_group=market,
+        protocol_id=f"checkout/{market}/28-day-cuped-v1",
+        registered_at=datetime(2026, 1, 5, tzinfo=UTC),
+        planned_control=200,
+        planned_treatment=200,
+    )
+    result = run(experiment, reader, results_store=store)
+    cuped_archive.add_run(store, result.run)
+cuped_archive.save()
+
+cuped_combined = cuped_archive.combine(
+    store,
+    "checkout-cuped-v1",
+    model="exchangeable",
+    scale="difference",
+    selection="outcome_independent",
+    setting_effects="approximately_normal",
+    setting_effects_rationale="similar market conditions with no distinct groups of effects",
+    new_setting_independent_draw=True,
+)
+assert cuped_combined.mean.point is not None
+assert abs(cuped_combined.mean.point + 1 / 3) < 1e-9
+assert cuped_combined.mean.lower is None
+```
+
+The combined point matches the CUPED example above, and its intervals are
+withheld for the same reason. To register an experiment by ID before it exists,
+pass the same `Method` object its metric will bind:
+`archive.register("checkout-cuped-east", ..., methods={"revenue": cuped})`.
+
+Each run is checked against these declarations when it is added:
+
+- `synthesis.target_mismatch` or `synthesis.unsupported_evidence` from `add_run`:
+  the run has no estimate made with a metric's declared CUPED method, such as one on
+  another covariate or missing-value policy, and nothing is recorded. Rerun with the
+  declared method bound to the metric, then `add_run` the rerun.
+- `synthesis.identity_conflict` with reason `no_cell_for_member`: the run did not
+  analyze a metric the experiment declares. Rerun with that metric analyzed, then
+  `add_run`.
+- `portfolio.archive.run_method_mismatch`, a warning: the run is recorded, but a
+  metric declared unadjusted has no unadjusted estimate in it, so that metric's sets
+  will refuse it. A call-wide `run(..., decision_method=...)` gives every metric that
+  method and causes this. Bind methods per metric, or add `Method.unadjusted()` as a
+  sensitivity method; rerun; `remove_run` and `add_run`. When the experiment cannot
+  be rerun, combine without it:
+  `combine(..., experiments=[...], inclusion_rule="runs without an unadjusted estimate of this metric")`,
+  listing the experiments the warnings did not name.
+- `synthesis.target_mismatch` with reason `covariate_not_named` from `records`: the
+  experiment decided with an implicit `n_pre_periods` covariate, which
+  `register(experiment)` leaves unadjusted. Before its first run is added, name the
+  covariate ([the YAML before and after](cuped.md#combining-cuped-results-across-experiments)),
+  rerun, and `register(experiment, replace=True)` with the rerun's experiment. Once a
+  run was recorded or removed, rerun with `Method.unadjusted()` as a sensitivity
+  method, `remove_run` and `add_run`, or take the `method_fixed` route below.
+- `portfolio.archive.method_fixed`: an experiment's methods cannot change once it
+  has had a run. Register the rerun under a new experiment ID with the method you
+  want, and leave the first ID out of sets with `experiments=` and an
+  `inclusion_rule`.
 
 ### Add a run saved in an earlier session
 
