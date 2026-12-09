@@ -474,3 +474,15 @@ def test_unresolved_control_sign_names_no_metric_side_when_the_contrast_side_dep
     row, _ = _evaluate([-5.0, 5.0] * 16, [8.0, 12.0] * 16, alternative="greater", null=F(1, 10))
     assert row.stat_sig() is True
     assert row.metric_rejection_side() == "split"
+
+
+def test_unresolved_control_sign_takes_the_less_side_at_a_positive_null():
+    row, _ = _evaluate([-5.0, 5.0] * 16, [-12.0, -8.0] * 16, alternative="less", null=F(1, 10))
+    assert row.stat_sig() is True
+    assert row.metric_rejection_side() == "less"
+
+
+def test_unresolved_control_sign_names_no_side_at_a_negative_null_on_the_less_side():
+    row, _ = _evaluate([-5.0, 5.0] * 16, [-12.0, -8.0] * 16, alternative="less", null=F(-1, 10))
+    assert row.stat_sig() is True
+    assert row.metric_rejection_side() == "split"

@@ -520,9 +520,9 @@ ship decision: its `status` is `pass`, `block` or `not_evaluated`, and its
 `reason_codes` say why. Each primary is tested as the plan declares it,
 two-sided by default, and a rejection supports it only on the side its
 `preferred_direction` names. Each verdict in `result.decisions.cells` records
-that side in `direction`: `favorable`, `adverse`, `not_established` (the
-confidence set lies on both sides of the null, or the control value's sign
-cannot be resolved, so the metric side is not fixed) or `unspecified` (the
+that side in `direction`: `favorable`, `adverse`, `not_established` (the metric side is not
+fixed: the confidence set lies on both sides of the null, or the control's sign is
+unresolved and the null leaves the contrast's side open) or `unspecified` (the
 metric declares no direction). `direction` is `None` when the cell does not reject.
 
 | `status` | Reason code | Meaning |
@@ -530,8 +530,8 @@ metric declares no direction). `direction` is `None` when the cell does not reje
 | `pass` | none | Every primary rejects on its favorable side, every guardrail is certified (its test rejects on its favorable side: the treatment is not worse than control by its margin or more), and every assignment integrity check reads `not_rejected`. |
 | `block` | `decision.primary.adverse` | A primary rejects on its adverse side: the treatment is significantly worse. |
 | `block` | `decision.primary.not_rejected` | A primary does not reject its null. |
-| `block` | `decision.primary.direction_not_established` | A primary's confidence set lies on both sides of the null, or its control's sign is unresolved, so the side of its effect is not established. |
-| `block` | `decision.guardrail.not_certified` | A guardrail's test does not reject on its favorable side, or its direction is adverse or not established (for example, under a negative control or a control whose sign is unresolved), so the data do not show the treatment is within its margin. A guardrail's test is one-sided, so this is not a finding of harm either. |
+| `block` | `decision.primary.direction_not_established` | A primary's confidence set lies on both sides of the null, or its control's sign is unresolved at a null that leaves the side open, so the side of its effect is not established. |
+| `block` | `decision.guardrail.not_certified` | A guardrail's test does not reject on its favorable side, or its direction is adverse or not established (for example, under a negative control, or a control whose sign is unresolved at a null that leaves the side open), so the data do not show the treatment is within its margin. A guardrail's test is one-sided, so this is not a finding of harm either. |
 | `block` | `integrity.<status>` | An assignment integrity check reads a status other than `not_rejected`, for example `integrity.failed`; `integrity.unknown` means none was recorded. These codes also accompany every other `block` and `not_evaluated` verdict. |
 | `not_evaluated` | `decision.primary.not_evaluated` | The plan declares no primary, or a primary result is unavailable. |
 | `not_evaluated` | `decision.primary.direction_unspecified` | A primary rejects under a two-sided plan but declares no `preferred_direction`, so neither side is favorable. Declare the direction, or a one-sided `alternative` that names the favorable side. |

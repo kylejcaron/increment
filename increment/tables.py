@@ -1394,7 +1394,9 @@ def _result_presentation(row: Mapping[str, Any]) -> tuple[_ResultTone, str]:
         and relative_set.geometry == "disconnected"
     )
     sequential_disconnected = (
-        not _is_missing(sequential_status) and sequential_status == "disconnected"
+        not _is_missing(sequential_status)
+        and sequential_status == "disconnected"
+        and row.get("metric_rejection_side") not in ("greater", "less")
     )
     if (_is_missing(decision_scale) or decision_scale != "absolute") and (
         relative_disconnected or sequential_disconnected

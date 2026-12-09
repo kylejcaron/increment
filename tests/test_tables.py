@@ -3117,6 +3117,28 @@ def test_metric_side_decides_result_for_ratio_rows(role, metric_side, expected):
     assert _result_presentation(row) == expected
 
 
+@pytest.mark.parametrize(
+    ("metric_side", "expected"),
+    [
+        ("greater", ("favorable", "Improvement detected")),
+        ("split", ("detected", "Difference detected")),
+    ],
+)
+def test_disconnected_sequential_row_reads_its_metric_side(metric_side, expected):
+    row = {
+        "role": None,
+        "stat_sig": True,
+        "decision_available": True,
+        "alternative": "greater",
+        "preferred_direction": "increase",
+        "null_lift": 0.0,
+        "lift": 0.2,
+        "sequential_status": "disconnected",
+        "metric_rejection_side": metric_side,
+    }
+    assert _result_presentation(row) == expected
+
+
 def test_negative_control_ratio_result_reports_the_metric_decline():
     from tests.estimation.test_asymptotic_joint import _evaluate_ratio
 
@@ -3445,7 +3467,7 @@ def test_readout_table_renders_result_without_confidence_set():
     assert _rendered_column(readout_table([row]), "Result") == ["Difference detected"]
 
 
-def test_readout_table_keeps_disconnected_sequential_set_neutral():
+def test_readout_table_reads_a_disconnected_sequential_set_by_its_metric_side():
     pytest.importorskip("coeftable")
     from increment.estimators import AsymptoticMean, SequentialCell
     from tests.asymptotic_cases import mean_capture, mean_model, mean_records, mean_registration
@@ -3485,7 +3507,8 @@ def test_readout_table_keeps_disconnected_sequential_set_neutral():
     assert row["preferred_direction"] == "increase"
     assert row["decision_scale"] == "relative"
     table = readout_table([row])
-    assert _rendered_column(table, "Result") == ["Difference detected"]
+    assert row["metric_rejection_side"] == "greater"
+    assert _rendered_column(table, "Result") == ["Improvement detected"]
     assert _Dom(table.gt().as_raw_html()).tags["rect"] == 0
 
 
