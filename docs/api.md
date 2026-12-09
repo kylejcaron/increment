@@ -174,8 +174,9 @@ values.
   and uplift) move when those covariates predict the outcome. On randomized sources,
   `select_targeting_rule`'s inner net benefits and selected fraction can change too.
   Covariate-profile (CLAN) contrasts and observational or caller-supplied scores are unchanged.
-  `CateValidation.unadjusted: UnadjustedValidation | None` keeps the raw arm
-  contrasts as a descriptive check, with holdout ATE and groups but no intervals.
+  `CateValidation.unadjusted: UnadjustedValidation | None` holds the raw arm
+  contrasts (holdout ATE and groups, without intervals) as a diagnostic for
+  covariates measured after exposure, not as a parallel result.
   `CateValidation.baseline_slope: float | None` reports the fitted slope, and
   `CateEvaluationPopulation.baseline_index: tuple[float, ...] | None` carries the
   fitted index. Results saved by earlier releases carry no baseline index and stay

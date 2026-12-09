@@ -1720,8 +1720,10 @@ index that adjusts held-out effects, so a column that moves with treatment can m
 adjusted gate report heterogeneity that is absent. In a simulation with a homogeneous
 effect and a treatment-moved `adjust=` covariate, the adjusted AUTOC gate rejected 400 of
 400 replications at n = 4000, while the unadjusted results (`validation.unadjusted`) showed no
-heterogeneity (mean top-minus-bottom contrast -0.004). The data cannot reveal this, so
-confirm from the study design that every column is measured before exposure. The
+heterogeneity (mean top-minus-bottom contrast -0.004). Compare the adjusted group effects
+with the raw ones in `validation.unadjusted`; a ranking that appears only after adjustment
+is a warning sign. The comparison can flag this but cannot rule it out, so confirm from the
+study design that every column is measured before exposure. The
 [measured evidence](reference/validation-evidence.md#ev-cate-unclustered-cal) records the
 scope of the simulation.
 

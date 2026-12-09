@@ -492,9 +492,10 @@ class CateValidation(CodedModel, BaseModel):
     sources adjust the held-out effect estimates for a baseline index: a main-effect
     fit on ``interact`` and ``adjust`` from the training half, with one slope
     (``baseline_slope``) estimated on the holdout within arms. The unadjusted
-    results (``validation.unadjusted``) are kept as a descriptive check, without
-    intervals. Observational sources use the mean cross-fitted doubly robust
-    score with its SE, and ``unadjusted`` and ``baseline_slope`` are ``None``.
+    results (``validation.unadjusted``) are kept for diagnosing covariates measured
+    after exposure, without intervals. Observational sources use the mean
+    cross-fitted doubly robust score with its SE, and ``unadjusted`` and
+    ``baseline_slope`` are ``None``.
     Covariates must be measured before exposure: a column that moves with
     treatment can make the adjusted gate reject with no heterogeneity present.
 

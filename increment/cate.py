@@ -788,8 +788,9 @@ def validate_cate(
 
     Randomized designs adjust the held-out effect estimates for a baseline index
     fitted on the training half from ``interact`` and ``adjust``; the unadjusted
-    results (``validation.unadjusted``) are kept as a descriptive check. Observational
-    designs use cross-fitted doubly robust scores over the design's declared
+    results (``validation.unadjusted``) are kept for diagnosing covariates measured
+    after exposure. Observational designs use cross-fitted doubly robust scores over
+    the design's declared
     adjustment set; a numeric adjustment column enters as it is and a string
     column as modal-reference level indicators fitted inside every nuisance fit (a
     null level refuses, as this path supports ``missing="refuse"`` only).

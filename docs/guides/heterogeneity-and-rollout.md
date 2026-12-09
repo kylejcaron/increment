@@ -176,9 +176,11 @@ adjust held-out effect estimates for the covariates you declare with `interact` 
 3. Every held-out effect estimate uses the adjusted outcome. If the slope is zero or
    cannot be estimated, adjusted and raw numbers are the same.
 
-The raw arm contrasts remain in `validation.unadjusted`, which holds the **unadjusted**
-holdout ATE and group effects without intervals. Read it as a check, not as a result.
-Observational and custom scores have no baseline index, so both fields are `None`.
+`validation.unadjusted` is a diagnostic for covariate timing, not a result. It holds the
+raw holdout ATE and group effects without intervals. When you suspect a covariate was
+measured after exposure, compare the adjusted group effects with these raw ones; a
+ranking that holds only after adjustment is a warning sign. Observational and custom
+scores have `None` in both `validation.unadjusted` and `validation.baseline_slope`.
 
 Covariates must be measured before exposure. A column that moves with treatment can make
 the adjusted gate reject when the effect is the same for everyone. See
