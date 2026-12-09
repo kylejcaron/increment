@@ -2653,3 +2653,51 @@ def test_disconnected_rays_guardrail_certifies_a_margin_shown_through_the_public
     assert guardrail.status == "reject"
     assert guardrail.direction == "favorable"
     assert result.decisions.program.status == "pass"
+
+
+@pytest.mark.filterwarnings("ignore::RuntimeWarning")
+def test_adverse_negative_control_guardrail_does_not_certify_the_program():
+    from increment import ExperimentMetric, Randomized
+
+    # Control near -10 and treatment near -12: the ratio rises 20%, but the metric falls, so
+    # the clustered guardrail rejects its margin on the adverse side.
+    rows = [
+        {
+            "unit": f"{arm}-{i}",
+            "arm": arm,
+            "store": f"{arm}-s{i}",
+            "value": (2.0 if arm == "treatment" else 1.0) + (i % 5) * 0.01,
+            "guard": guard[i % 2],
+        }
+        for arm, guard in (("control", (-10.1, -9.9)), ("treatment", (-12.1, -11.9)))
+        for i in range(40)
+    ]
+    experiment, reader = from_frame(
+        pd.DataFrame(rows),
+        shape="summary",
+        unit="unit",
+        group="arm",
+        cluster="store",
+        design=Randomized(
+            control_group="control",
+            allocation={"control": 0.5, "treatment": 0.5},
+            allocation_scheme="independent",
+        ),
+        metrics=[
+            MetricSpec(name="value", type="mean", preferred_direction="increase"),
+            MetricSpec(name="guard", type="mean", preferred_direction="increase"),
+        ],
+        plan=AnalysisPlan(
+            primary="value",
+            guardrails=[ExperimentMetric(metric="guard", margin=0.05)],
+            alternative="greater",
+        ),
+    )
+    with reader:
+        result = run(experiment, reader)
+
+    guardrail = next(cell for cell in result.decisions.cells if cell.role == "guardrail")
+    assert guardrail.status == "reject"
+    assert guardrail.direction == "adverse"
+    assert result.decisions.program.status == "block"
+    assert "decision.guardrail.not_certified" in result.decisions.program.reason_codes
