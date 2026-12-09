@@ -294,6 +294,7 @@ depends_on = [
   "increment.errors",
   "increment.estimation.advisory",
   "increment.kernel.contracts",
+  "increment.semantics",
 ]
 
 [[modules]]
@@ -1333,7 +1334,10 @@ depends_on = ["increment.errors", "increment.estimation.results"]
 [[modules]]
 path = "increment._lift_options"
 layer = "core"
-depends_on = ["increment._analysis_config", "increment.estimation.engine"]
+depends_on = [
+  "increment._analysis_config", "increment._source_types", "increment.estimation.engine",
+  "increment.estimation.readout_types",
+]
 
 [[modules]]
 path = "increment._frame_moments"
@@ -1658,7 +1662,7 @@ depends_on = [
   "increment._literals",
   "increment._analysis_config", "increment._evidence_types",
   "increment._source_types", "increment._day_axis",
-  "increment._exploratory", "increment._source_admission",
+  "increment._exploratory", "increment._lift_options", "increment._source_admission",
   "increment.breakout.estimates", "increment.errors", "increment.readouts",
   "increment._evidence_loaders",
   "increment.readouts._whole_window",
@@ -1728,6 +1732,7 @@ depends_on = [
   "increment._evidence_scopes",
   "increment._evidence_types",
   "increment._exploratory",
+  "increment._lift_options",
   "increment._frame_validation",
   "increment._run_spines",
   "increment._runnability",
@@ -2156,7 +2161,7 @@ expose = [
 
 [[interfaces]]
 from = ["increment._lift_options"]
-expose = ["LiftOptions", "MetricRoles"]
+expose = ["LiftOptions", "MetricRoles", "cell_methods", "effective_configs"]
 
 [[interfaces]]
 from = ["increment.estimation._score_design"]

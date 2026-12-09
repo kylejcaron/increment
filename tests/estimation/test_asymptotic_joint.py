@@ -199,6 +199,28 @@ def test_balance_advisory_is_unit_free_past_binary64():
         assert context["standard_error"] == pytest.approx(float(unit) * math.sqrt(2 / n), rel=1e-9)
 
 
+@pytest.mark.parametrize(
+    ("unit", "rho", "shift", "null_fields"),
+    [
+        # The means and standard error leave the float range; the unit-free statistic does not.
+        (F(10) ** 400, F(1, 10), F(5), ("mean_treatment", "difference", "standard_error")),
+        # The statistic and boundary leave it too.
+        (F(1), F(1, 10**400), F(3) * F(10) ** 400, ("statistic", "boundary", "difference")),
+    ],
+)
+def test_balance_advisory_past_the_float_range_keeps_its_numbers_null(
+    unit, rho, shift, null_fields
+):
+    """A flagged imbalance is reported even when a number in its context is past the
+    float range, as on the fixed-horizon route; that number is null."""
+    (advisory,) = _balance_cell(shift, unit, rho)
+    assert advisory.code == "estimation.cuped.covariate_imbalance" and advisory.message
+    for field in null_fields:
+        assert advisory.context[field] is None
+    if "statistic" not in null_fields:
+        assert advisory.context["statistic"] > advisory.context["boundary"] > 0
+
+
 def test_ratio_metric_is_monitored_sequentially_and_an_unresolved_denominator_withholds_it():
     rng = np.random.default_rng(3)
     frame = _frame(rng)

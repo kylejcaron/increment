@@ -21,6 +21,7 @@ from increment.estimation.diagnostics import (
     COVARIATE_IMBALANCE,
     covariate_balance_boundary,
     covariate_balance_crosses_boundary,
+    null_nonfinite,
 )
 from increment.estimation.results import LiftEstimate, display_estimate
 from increment.estimation.sequential import (
@@ -57,7 +58,7 @@ from increment.sequential_state import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping
+    from collections.abc import Callable, Iterable, Mapping
 
     from increment.decision import HypothesisKey
     from increment.estimation.decision_types import AdvisoryKey
@@ -256,10 +257,18 @@ def _binary64_sqrt(value: Fraction) -> float:
     return math.ldexp(math.sqrt(value / Fraction(4) ** half), half)
 
 
+def _binary64(compute: Callable[[], float]) -> float:
+    """``compute()``, or infinity when the number is past the float range."""
+    try:
+        return compute()
+    except OverflowError:
+        return math.inf
+
+
 def _covariate_imbalance_advisory(result: AsymptoticSequentialResult) -> ReadoutAdvisory | None:
     """The advisory of an adjusted cell whose covariate difference crosses its
-    count-clock boundary at this look; none while the cell has no inference, or when
-    its numbers are past the float range.
+    count-clock boundary at this look; none while the cell has no inference. A number
+    past the float range is null.
 
     The advisory feeds nothing, so the cell's sets and evidence are unchanged.
     """
@@ -289,21 +298,22 @@ def _covariate_imbalance_advisory(result: AsymptoticSequentialResult) -> Readout
         return None
     # A crossing has a positive variance and a nonzero difference. The variance
     # scales with the covariate's squared units and the boundary with 1/rho^2, so
-    # roots are taken of the exact ratios; a number past the float range abstains.
+    # roots are taken of the exact ratios; a number past the float range is null.
     variance = treatment.scatter[x][x] / treatment.n**2 + control.scatter[x][x] / control.n**2
-    try:
-        magnitude = _binary64_sqrt(difference * difference / variance)
-        numbers = {
-            "mean_control": float(control.mean[x]),
-            "mean_treatment": float(treatment.mean[x]),
-            "difference": float(difference),
-            "standard_error": _binary64_sqrt(variance),
+    magnitude = _binary64(lambda: _binary64_sqrt(difference * difference / variance))
+    numbers = null_nonfinite(
+        {
+            "mean_control": _binary64(lambda: float(control.mean[x])),
+            "mean_treatment": _binary64(lambda: float(treatment.mean[x])),
+            "difference": _binary64(lambda: float(difference)),
+            "standard_error": _binary64(lambda: _binary64_sqrt(variance)),
             "statistic": magnitude if difference > 0 else -magnitude,
             # The statistic flags past this threshold, in the same standard errors.
-            "boundary": _binary64_sqrt(covariate_balance_boundary(count, model.rho)),
+            "boundary": _binary64(
+                lambda: _binary64_sqrt(covariate_balance_boundary(count, model.rho))
+            ),
         }
-    except OverflowError:
-        return None
+    )
     groups = (checkpoint.control.group_id, checkpoint.treatment.group_id)
     context: dict[str, object] = {
         "metric_name": checkpoint.cell.metric,

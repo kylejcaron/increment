@@ -2964,3 +2964,76 @@ def test_clustered_arm_facts_use_unit_counts_and_unit_means():
     assert mean_row.mean_control == pytest.approx(sum(revenue["control"]) / 8, rel=1e-12)
     assert mean_row.mean_treat == pytest.approx(sum(revenue["treatment"]) / 9, rel=1e-12)
     assert (ratio_row.mean_control, ratio_row.mean_treat) == (None, None)
+
+
+@allow_warning_codes("estimation.cuped.covariate_imbalance")
+def test_flagged_balance_past_the_float_range_keeps_its_advisory():
+    from increment.estimation.engine import (
+        _covariate_imbalance_advisory,
+        _cuped_covariate_balance,
+        _imbalance_advisory,
+    )
+
+    def arm(group_id: str, ref_x: float) -> ArmStats:
+        return ArmStats(
+            study_id="e",
+            metric="rev",
+            group_id=group_id,
+            n=1000,
+            ref_y=10.0,
+            cy1=0.0,
+            cy2=5000.0,
+            ref_x=ref_x,
+            cx1=0.0,
+            cx2=999.0,
+            cxy=2 * 999.0,
+            x_role="covariate",
+        )
+
+    def advisory(reference: float):
+        treatment, control = arm("treatment", reference), arm("control", -reference)
+        balance = _cuped_covariate_balance(treatment, control)
+        assert balance is not None and balance.flagged and balance.statistic is None
+        return _covariate_imbalance_advisory(
+            treatment,
+            control,
+            balance,
+            covariate="pre_revenue",
+            slopes={"theta": 2.0},
+            shifts={"adjustment_shift": 2.0 * balance.difference},
+        )
+
+    shifted = advisory(8e307)
+    assert shifted.code == "estimation.cuped.covariate_imbalance"
+    assert shifted.context["adjustment_shift"] is None and shifted.message
+    wide = advisory(1e308)
+    assert wide.context["difference"] is None and wide.message
+    infinite_mean = _imbalance_advisory(
+        {
+            "metric_name": "rev",
+            "control_group": "control",
+            "treatment_group": "treatment",
+            "covariate": "pre_revenue",
+            "mean_control": 1.0,
+            "mean_treatment": math.inf,
+            "statistic": 40.0,
+            "alpha": 0.001,
+        }
+    )
+    assert infinite_mean.context["mean_treatment"] is None and infinite_mean.message
+
+    joint = _imbalance_advisory(
+        {
+            "metric_name": "rev",
+            "control_group": "control",
+            "treatment_group": "treatment",
+            "covariates": ("pre_revenue", "pre_sessions"),
+            "statistic_kind": "hotelling",
+            "statistic": math.inf,
+            "numerator_dof": 2,
+            "denominator_dof": 1997,
+            "p_value": 0.0,
+            "alpha": 0.001,
+        }
+    )
+    assert joint.context["statistic"] is None and joint.message

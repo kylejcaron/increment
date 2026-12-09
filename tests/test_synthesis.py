@@ -4,11 +4,178 @@ from __future__ import annotations
 
 import json
 
+import polars as pl
 import pytest
 
+from increment import CupedCovariate, CupedCovariateBinding, Method, from_frame, run
+from increment.frame import MetricSpec
 from increment.result_envelope import AnalysisEnvelope
-from tests.parity_harness.matrix import REPLICATION_INGRESSES
-from tests.test_replication_evidence import _member, _roster, _terminal
+from increment.semantics.design import Randomized
+from tests._override_warnings import allow_declared_overrides
+from tests.parity_harness.matrix import (
+    CUPED_REPLICATION_ALIAS_INGRESSES,
+    CUPED_REPLICATION_UNNAMED_COVARIATES,
+    REPLICATION_INGRESSES,
+)
+from tests.test_replication_evidence import _CUPED, _member, _roster, _terminal
+from tests.warning_codes import allow_warning_codes
+
+_IMBALANCE = "estimation.cuped.covariate_imbalance"
+
+
+def _revenue_record(
+    experiment_id: str,
+    *,
+    method: Method | None = _CUPED,
+    planned: tuple[int, int] = (2000, 2000),
+    effect: float = 1.0,
+    pre_shift: float = 0.0,
+):
+    """Capture one 200-per-arm run; ``pre_shift`` moves the treatment arm's covariate."""
+    from increment.synthesis import capture
+
+    n = 200
+    arms = ["control"] * n + ["treatment"] * n
+    pre = [i % 7 + (pre_shift if arm == "treatment" else 0.0) for i, arm in enumerate(arms)]
+    frame = pl.DataFrame(
+        {
+            "unit": list(range(2 * n)),
+            "arm": arms,
+            "revenue": [
+                10.0 + 0.8 * value + i % 3 + (effect if arm == "treatment" else 0.0)
+                for i, (value, arm) in enumerate(zip(pre, arms, strict=True))
+            ],
+            "pre_revenue": pre,
+        }
+    )
+    spec = MetricSpec(
+        name="revenue",
+        type="mean",
+        decision_method=method or Method.unadjusted(),
+        sensitivity_methods=(),
+    )
+    experiment, reader = from_frame(
+        frame,
+        shape="summary",
+        unit="unit",
+        group="arm",
+        experiment_id=experiment_id,
+        metrics=[spec],
+        design=Randomized(
+            control_group="control",
+            allocation={"control": 0.5, "treatment": 0.5},
+            allocation_scheme="independent",
+        ),
+    )
+    member = _member(experiment_id, metric="revenue", method=method).model_copy(
+        update={"planned_n_control": planned[0], "planned_n_treat": planned[1]}
+    )
+    envelope = run(experiment, reader, run_id=f"run-{experiment_id}").envelope
+    return capture(member, envelope, scale="difference")
+
+
+def _exchangeable(records):
+    return _roster(*(record.member for record in records)).model_copy(
+        update={
+            "model": "exchangeable",
+            "setting_effects": "approximately_normal",
+            "setting_effects_rationale": "Independent, comparable markets on the additive scale",
+            "new_setting_independent_draw": True,
+        }
+    )
+
+
+def _mixed_records():
+    return (
+        _revenue_record("checkout-a", effect=1.0),
+        _revenue_record("checkout-b", effect=0.0),
+        _revenue_record("checkout-c", method=None, effect=-2.0),
+    )
+
+
+def test_mixed_set_points_match_the_constructions_and_intervals_are_withheld():
+    from increment.estimation.replication import fit_mean, leave_one_out
+    from increment.synthesis import synthesize
+
+    records = _mixed_records()
+    roster = _exchangeable(records)
+    result = synthesize(roster, records)
+    y = [record.y for record in result.records if record.y is not None]
+    se = [record.se for record in result.records if record.se is not None]
+    assert len(y) == len(se) == 3
+    fit = fit_mean(y, se, model="exchangeable")
+    assert result.mean.point == pytest.approx(fit.estimate, rel=1e-12)
+    assert result.heterogeneity.q == pytest.approx(fit.q, rel=1e-12)
+    assert result.heterogeneity.tau2 == pytest.approx(fit.tau2, rel=1e-12)
+    assert [study.weight for study in result.studies] == pytest.approx(fit.weights, rel=1e-12)
+    assert [study.omission_point for study in result.studies] == pytest.approx(
+        leave_one_out(y, se, model="exchangeable"), rel=1e-12
+    )
+    for interval in (result.mean, result.prediction):
+        assert interval.lower is None and interval.upper is None
+        assert interval.interval_reason is not None
+        assert interval.interval_reason.code == "synthesis.interval_not_qualified"
+        assert interval.interval_reason.context["reason"] == "adjusted_estimate_not_qualified"
+
+    common = synthesize(_roster(*roster.members), records)
+    assert common.mean.interval_reason is not None
+    assert common.mean.interval_reason.context["reason"] == "estimated_se_not_qualified"
+
+
+@allow_warning_codes(_IMBALANCE)
+def test_cuped_member_checks_report_one_reason_each():
+    from increment.synthesis import synthesize
+
+    imputed = Method.cuped(
+        covariates=CupedCovariate(name="pre_revenue", kind="continuous", missing="impute")
+    )
+    records = (
+        _revenue_record("checkout-a", pre_shift=2.0),
+        _revenue_record("checkout-b", planned=(3000, 1000)),
+        _revenue_record("checkout-c", method=imputed),
+        _revenue_record("checkout-d", pre_shift=2.0, planned=(3000, 1000)),
+        _revenue_record("checkout-e", method=None, planned=(3000, 1000)),
+    )
+    assert [advisory.code for advisory in records[0].advisories] == [_IMBALANCE]
+    result = synthesize(_exchangeable(records), records)
+    assert [(item.code, dict(item.context)) for item in result.qualifications] == [
+        (
+            "synthesis.interval_not_qualified",
+            {"reason": reason, "experiment_id": experiment_id},
+        )
+        for experiment_id, reason in (
+            ("checkout-a", "covariate_imbalance"),
+            ("checkout-b", "allocation_not_qualified"),
+            ("checkout-c", "covariate_missing_not_qualified"),
+            ("checkout-d", "covariate_imbalance"),
+        )
+    ]
+    assert result.mean.interval_reason is not None
+    assert result.mean.interval_reason.context["reason"] == "member_checks_not_met"
+
+
+def test_saved_v1_result_with_a_cuped_interval_refuses():
+    from increment.errors import WireFormatError
+    from increment.synthesis import SynthesisResult, synthesize
+
+    records = _mixed_records()
+    result = synthesize(_exchangeable(records), records)
+    assert SynthesisResult.from_json(result.to_json()) == result
+    payload = json.loads(result.to_json())
+    point = payload["mean"]["point"]
+    payload["mean"].update(
+        {
+            "lower": point - 1.0,
+            "upper": point + 1.0,
+            "display_lower": point - 1.0,
+            "display_upper": point + 1.0,
+            "interval_reason": None,
+        }
+    )
+    payload["guarantee"] = "approximate"
+    with pytest.raises(WireFormatError) as error:
+        SynthesisResult.from_json(json.dumps(payload))
+    assert error.value.code == "synthesis.invalid_wire"
 
 
 def test_three_native_runs_keep_losses_and_omission_points_on_replay():
@@ -347,6 +514,166 @@ def _assert_numeric_parity(reference, other):
         assert actual.omission_reason == expected.omission_reason
         assert actual.weight == pytest.approx(expected.weight)
         assert actual.omission_point == pytest.approx(expected.omission_point, abs=1e-12)
+
+
+_HISTORY = CupedCovariateBinding(
+    name="history", property="pre_revenue", source="events", kind="continuous"
+)
+_CUPED_HISTORY = Method.cuped(covariates=_HISTORY)
+_BARE_HISTORY = Method.cuped(covariates=CupedCovariate(name="history", kind="continuous"))
+
+
+def _cuped_envelope(ingress, experiment_id, *, method, run_options=None, **options):
+    """Run one replication source whose revenue decision method is *method*."""
+    from tests.parity_harness.cases import _close_parity_binding, build_replication_source
+
+    bound = build_replication_source(ingress, experiment_id, shift=1.0, method=method, **options)
+    try:
+        return run(*bound, **(run_options or {})).envelope
+    finally:
+        _close_parity_binding(bound)
+
+
+def _cuped_capture(envelope, experiment_id, method):
+    from increment.synthesis import capture
+
+    member = _member(experiment_id, metric="revenue", method=method)
+    return capture(member, envelope, scale="difference")
+
+
+@pytest.mark.integration
+def test_named_covariate_cuped_capture_matches_across_ingresses():
+    from increment.kernel.contracts import scalar_cuped_config_hash
+    from tests.capability_consumers_auxiliary import assert_expected
+
+    records = {
+        ingress: _cuped_capture(
+            _cuped_envelope(ingress, "cuped-a", method=_CUPED), "cuped-a", _CUPED
+        )
+        for ingress in REPLICATION_INGRESSES
+    }
+    reference = records["from_unit_summary"]
+    for ingress, record in records.items():
+        assert record.binding is not None
+        identity = record.binding.identity
+        assert (identity.estimator_id, identity.key.method_role) == ("randomized.cuped", "decision")
+        assert identity.method_config_hash == scalar_cuped_config_hash(
+            CupedCovariate(name="pre_revenue", kind="continuous")
+        )
+        assert (record.n_control, record.n_treat) == (200, 200)
+        assert [record.y, record.se] == pytest.approx([reference.y, reference.se], rel=1e-9)
+        assert_expected("cuped_replication_synthesis", ingress, kind="supported", stage="capture")
+
+
+@pytest.mark.integration
+@allow_warning_codes(_IMBALANCE)
+def test_flagged_covariate_balance_withholds_that_members_interval_on_every_ingress():
+    from increment.synthesis import synthesize
+    from tests.capability_consumers_auxiliary import assert_expected
+
+    balanced = _cuped_capture(
+        _cuped_envelope("from_unit_summary", "cuped-b", method=_CUPED), "cuped-b", _CUPED
+    )
+    for ingress in REPLICATION_INGRESSES:
+        envelope = _cuped_envelope(ingress, "cuped-a", method=_CUPED, pre_shift=1.0)
+        shifted = _cuped_capture(envelope, "cuped-a", _CUPED)
+        assert _IMBALANCE in {advisory.code for advisory in shifted.advisories}, ingress
+        records = (shifted, balanced)
+        result = synthesize(_exchangeable(records), records)
+        assert [(item.code, dict(item.context)) for item in result.qualifications] == [
+            (
+                "synthesis.interval_not_qualified",
+                {"reason": "covariate_imbalance", "experiment_id": "cuped-a"},
+            )
+        ], ingress
+        assert_expected(
+            "cuped_replication_synthesis",
+            f"{ingress}_imbalance",
+            kind="supported",
+            code=_IMBALANCE,
+            stage="capture",
+        )
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("ingress", CUPED_REPLICATION_ALIAS_INGRESSES)
+def test_alias_bound_cuped_captures_under_its_binding_and_refuses_a_bare_declaration(ingress):
+    from increment.errors import InvalidRequestError
+    from increment.kernel.contracts import scalar_cuped_config_hash
+    from tests.capability_consumers_auxiliary import assert_expected, assert_refusal
+
+    envelope = _cuped_envelope(ingress, "cuped-a", method=_CUPED_HISTORY)
+    record = _cuped_capture(envelope, "cuped-a", _CUPED_HISTORY)
+    assert record.binding is not None
+    assert record.binding.identity.method_config_hash == scalar_cuped_config_hash(_HISTORY)
+    assert_expected("cuped_replication_synthesis", f"{ingress}_alias", kind="supported")
+    with pytest.raises(InvalidRequestError) as caught:
+        _cuped_capture(envelope, "cuped-a", _BARE_HISTORY)
+    assert_refusal(
+        "cuped_replication_synthesis", f"{ingress}_alias_bare", caught.value, stage="capture"
+    )
+
+
+@pytest.mark.integration
+@allow_declared_overrides
+def test_bare_call_wide_override_of_an_alias_runs_with_the_binding_on_definitions():
+    from increment.kernel.contracts import scalar_cuped_config_hash
+    from tests.capability_consumers_auxiliary import assert_expected
+
+    envelope = _cuped_envelope(
+        "from_definitions",
+        "cuped-a",
+        method=_CUPED_HISTORY,
+        run_options={"decision_method": _BARE_HISTORY},
+    )
+    record = _cuped_capture(envelope, "cuped-a", _CUPED_HISTORY)
+    assert record.binding is not None
+    assert record.binding.identity.method_config_hash == scalar_cuped_config_hash(_HISTORY)
+    assert_expected(
+        "cuped_replication_synthesis", "from_definitions_alias_override", kind="supported"
+    )
+
+
+@pytest.mark.integration
+def test_bare_call_wide_override_of_an_alias_refuses_on_artifacts():
+    from increment.errors import CodedError
+    from tests.capability_consumers_auxiliary import assert_refusal
+
+    with pytest.raises(CodedError) as caught:
+        _cuped_envelope(
+            "from_unit_day_artifact",
+            "cuped-a",
+            method=_CUPED_HISTORY,
+            run_options={"decision_method": _BARE_HISTORY},
+        )
+    assert_refusal(
+        "cuped_replication_synthesis",
+        "from_unit_day_artifact_alias_override",
+        caught.value,
+        stage="read",
+    )
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("ingress", sorted(CUPED_REPLICATION_UNNAMED_COVARIATES))
+def test_cuped_run_without_a_covariate_name_refuses_a_named_declaration(ingress):
+    from increment.errors import InvalidRequestError
+    from tests.capability_consumers_auxiliary import assert_expected
+
+    if ingress == "from_definitions":
+        envelope = _cuped_envelope(ingress, "cuped-a", method=Method.cuped())
+    else:
+        envelope = _cuped_envelope(ingress, "cuped-a", method=_CUPED, anonymous_moments=True)
+    with pytest.raises(InvalidRequestError) as caught:
+        _cuped_capture(envelope, "cuped-a", _CUPED)
+    assert caught.value.code == "synthesis.target_mismatch"
+    assert caught.value.context["reason"] == "covariate_not_named"
+    assert_expected(
+        "cuped_replication_synthesis",
+        f"{ingress}_unnamed_covariate",
+        kind=CUPED_REPLICATION_UNNAMED_COVARIATES[ingress],
+        stage="capture",
+    )
 
 
 def test_differing_saved_metric_definitions_are_named_without_changing_the_estimate():

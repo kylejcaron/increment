@@ -512,63 +512,18 @@ def _execution_config_for_cell(binding: SourceBinding, cell: Any) -> tuple[Any, 
     return config.metric, tuple(effective_methods(config, design=binding.design))
 
 
-def _execution_identities(
-    binding: SourceBinding,
-    results: Any,
-    decision_method: Any,
-    sensitivity_methods: Any,
-    extra_metrics: Sequence[Any] = (),
-) -> tuple[dict[tuple[str, str, str], Method], dict[str, Any]]:
-    """The effective method of each emitted cell and the metric declarations it names."""
-    from increment.estimation.engine import Method
+def _uptake_metric(binding: SourceBinding) -> Metric:
+    """The metric a design's uptake cells name when no declared metric is called ``uptake``."""
+    from increment.semantics.models import MeanMetric
 
-    design = binding.design
-    procedures = binding.plan.procedures
-    cells = results.as_cells()
-    cell_metrics = {cell.identity.key.metric for cell in cells}
-    metrics = {metric.name: metric for metric in (*binding.metrics, *extra_metrics)}
-    if "uptake" in cell_metrics and "uptake" not in metrics:
-        from increment.semantics.models import MeanMetric
-
-        uptake = getattr(design, "uptake", None)
-        metrics["uptake"] = MeanMetric(
-            name="uptake",
-            entity="__uptake__",
-            fact="__uptake__",
-            aggregation="avg_event",
-            window_days=getattr(uptake, "window_days", None),
-        )
-    methods: dict[tuple[str, str, str], Method] = {}
-    method_overrides: list[Method] = []
-    if isinstance(decision_method, Method):
-        method_overrides.append(decision_method)
-    if sensitivity_methods is not UNSET:
-        method_overrides.extend(cast(Sequence[Method], sensitivity_methods))
-    for cell in cells:
-        key = cell.identity.key
-        estimator = key.method or "unadjusted"
-        role = key.method_role or "decision"
-        procedure = procedures.get(key.metric)
-        declared_methods: tuple[Method | None, ...] = (
-            ()
-            if procedure is None
-            else (
-                getattr(procedure, "decision_method", None),
-                *getattr(procedure, "sensitivity_methods", ()),
-            )
-        )
-        selected = next(
-            (
-                method
-                for method in (*method_overrides, *declared_methods)
-                if isinstance(method, Method) and method.name == estimator
-            ),
-            None,
-        )
-        if selected is None:
-            selected = Method.cuped() if estimator == "cuped" else Method(name=estimator)
-        methods[(key.metric, estimator, role)] = selected
-    return methods, metrics
+    uptake = getattr(binding.design, "uptake", None)
+    return MeanMetric(
+        name="uptake",
+        entity="__uptake__",
+        fact="__uptake__",
+        aggregation="avg_event",
+        window_days=getattr(uptake, "window_days", None),
+    )
 
 
 def _execution_identity_fields(
@@ -612,24 +567,20 @@ def _execution_identity_fields(
             "method_config_hash": None,
             "method_instance_id": None,
         }
-    method = (
-        None
-        if identity_methods is None
-        else identity_methods.get(
-            (key.metric, key.method or "unadjusted", key.method_role or "decision")
+    if key.estimand == "compliance":
+        # A compliance cell estimates the declared uptake with its one method.
+        uptake_methods = _execution_config_for_cell(binding, cell)[1]
+        method = next((item for item in uptake_methods[:1] if item.name == key.method), None)
+    else:
+        method = (
+            None
+            if identity_methods is None
+            else identity_methods.get(
+                (key.metric, key.method or "unadjusted", key.method_role or "decision")
+            )
         )
-    )
-    methods: Sequence[Any] = ()
-    if metric is None or method is None:
-        configured_metric, methods = _execution_config_for_cell(binding, cell)
-        if metric is None:
-            metric = configured_metric
-    if method is None:
-        for index, candidate in enumerate(methods):
-            role = "decision" if index == 0 else "sensitivity"
-            if candidate.name == key.method and role == key.method_role:
-                method = candidate
-                break
+    if metric is None:
+        metric = _execution_config_for_cell(binding, cell)[0]
     if method is None:
         raise CodedError(
             "Cell method has no matching execution configuration",
@@ -750,64 +701,74 @@ def _metadata_with_cell_scales(metadata: Any, cells: Sequence[ResultCell]) -> An
     )
 
 
-def _execution_overrides(
-    binding: SourceBinding,
-    rows: Any,
-    options: Mapping[str, object] | None,
-    *,
-    contrast: bool,
-) -> tuple[Mapping[tuple[str, str, str], Any] | None, Mapping[str, Any] | None, bool]:
-    if contrast:
-        return None, {metric.name: metric for metric in binding.metrics}, False
-    if not options or not any(
-        name in options
-        for name in ("decision_method", "sensitivity_methods", "metrics", "exploratory_metrics")
-    ):
-        return None, None, False
+def _runtime_method_unavailable(options: Mapping[str, object]) -> bool:
+    """Whether a method passed at call time has no portable implementation reference."""
+    from increment.estimation.engine import Method
 
-    selected_metrics = options.get("metrics", ())
-    extra_metrics = (
-        tuple(
-            metric
-            for metric in selected_metrics
-            if not isinstance(metric, str)
-            and hasattr(metric, "name")
-            and hasattr(metric, "model_dump")
-        )
-        if isinstance(selected_metrics, Sequence)
-        else ()
+    decision = options.get("decision_method")
+    methods = (
+        *((decision,) if isinstance(decision, Method) else ()),
+        *cast(Sequence[Method], options.get("sensitivity_methods", ())),
     )
-    exploratory_names = options.get("exploratory_metrics")
-    if exploratory_names:
-        from increment._exploratory import select_exploratory
-
-        extra_metrics += tuple(
-            select_exploratory(binding, cast(Sequence[str], exploratory_names), caller="run")
-        )
-    methods, metrics = _execution_identities(
-        binding,
-        rows,
-        cast(Any, options.get("decision_method")),
-        cast(Any, options.get("sensitivity_methods", ())),
-        extra_metrics=cast(Any, extra_metrics),
-    )
-    runtime_method_unavailable = False
-    for (metric_name, _method_name, role), method in methods.items():
+    for method in methods:
         if (
             method.folds is not None
             or method.propensity_learner is not None
             or method.outcome_learner is not None
         ):
-            runtime_method_unavailable = True
-            break
+            return True
         try:
-            method_config_hash(method, method_instance_id=f"{metric_name}:{role}:{method.name}")
+            method_config_hash(method, method_instance_id=method.name)
         except CodedError as error:
             if error.code != "kernel.method.implementation_ref_missing":
                 raise
-            runtime_method_unavailable = True
-            break
-    return methods, metrics, runtime_method_unavailable
+            return True
+    return False
+
+
+def _execution_overrides(
+    binding: SourceBinding,
+    part: ScopedReadout,
+    *,
+    contrast: bool,
+) -> tuple[Mapping[tuple[str, str, str], Any] | None, Mapping[str, Any] | None, bool]:
+    """The methods a view recorded, the metrics its cells name, and call-time portability."""
+    if contrast:
+        return None, {metric.name: metric for metric in binding.metrics}, False
+    options = part.options or {}
+    record = part.cell_methods
+    metrics: dict[str, Any] | None = None
+    if "metrics" in options or "exploratory_metrics" in options:
+        # A view that records no methods still names the run-time metrics it read.
+        selected_metrics = options.get("metrics", ())
+        extra_metrics: tuple[Any, ...] = (
+            tuple(
+                metric
+                for metric in selected_metrics
+                if not isinstance(metric, str)
+                and hasattr(metric, "name")
+                and hasattr(metric, "model_dump")
+            )
+            if isinstance(selected_metrics, Sequence)
+            else ()
+        )
+        exploratory_names = options.get("exploratory_metrics")
+        if exploratory_names:
+            from increment._exploratory import select_exploratory
+
+            extra_metrics += tuple(
+                select_exploratory(binding, cast(Sequence[str], exploratory_names), caller="run")
+            )
+        metrics = {metric.name: metric for metric in (*binding.metrics, *extra_metrics)}
+    if record is not None:
+        metrics = {**(metrics or {}), **record.metrics}
+    if metrics is not None:
+        metrics.setdefault("uptake", _uptake_metric(binding))
+    return (
+        None if record is None else record.methods,
+        metrics,
+        _runtime_method_unavailable(options),
+    )
 
 
 def _scope_for_cell(cell: ResultCell, declared_scope: View | None) -> View:
@@ -939,9 +900,7 @@ def _run_rows(
     operations = program_store_operations()
     contrast_context = _contrast_context(source_binding)
     overrides = [
-        _execution_overrides(
-            source_binding, part.collection, part.options, contrast=contrast_context is not None
-        )
+        _execution_overrides(source_binding, part, contrast=contrast_context is not None)
         for part in parts
     ]
     runtime_method_unavailable = any(item[2] for item in overrides)

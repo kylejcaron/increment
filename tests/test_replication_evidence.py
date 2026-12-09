@@ -2,30 +2,60 @@
 
 from __future__ import annotations
 
+import copy
 import json
+import pickle
+import shutil
 from dataclasses import replace
-from datetime import datetime
+from datetime import date, datetime
 from math import log, sqrt
+from pathlib import Path
 from typing import Any, cast
 from zoneinfo import ZoneInfo
 
 import polars as pl
 import pytest
 
-from increment import from_frame, run
+from increment import CupedCovariate, Method, from_frame, run
+from increment._evidence_types import BreakoutIdentity
 from increment._replication_evidence import admit_roster
 from increment.errors import CapabilityError, IncrementWarning, InvalidRequestError, WireFormatError
 from increment.estimation.priors import Normal
 from increment.frame import MetricSpec
-from increment.result_envelope import AnalysisEnvelope
+from increment.result_envelope import AnalysisEnvelope, ResultCell
 from increment.semantics.design import Randomized
+from increment.store import ParquetResultsStore
 from increment.synthesis import Member, Replication, ReplicationSet, capture, synthesize
 
+_CUPED = Method.cuped(covariates=CupedCovariate(name="pre_revenue", kind="continuous"))
+_DECLARATION_KEYS = {"experiment_id", "reason", "metric", "declared", "covariate", "run_method"}
+_NOT_IN_RUN_ROUTE = (
+    "Bind the declared method to the metric (for an unadjusted declaration, or add "
+    "Method.unadjusted() as a sensitivity method) and rerun; in an archive, remove_run any "
+    "recorded run, then add_run."
+)
+_NO_CELL_ROUTE = (
+    "Capture from a run of this experiment that analyzed this metric for this treatment; in an "
+    "archive, remove_run any recorded run, then add_run that run."
+)
+# One run saved by the build at cc13659d: a scalar CUPED decision on revenue
+# (covariate pre_revenue) and an unadjusted sensitivity estimate.
+_PRECHANGE_CUPED_STORE = Path(__file__).parent / "fixtures" / "cuped_store_cc13659d_prechange"
+_PRECHANGE_SPEC_HASH = "d572ae8a015dd0a3939ccefdaee5603555126a2ba1ab7a1b6cda18074bcda8d8"
+_PRECHANGE_RUN_ID = "run-1733cc25c917426d8db5f39d46c8df31"
 
-def _member(experiment_id: str, *, group: str | None = None):
+
+def _member(
+    experiment_id: str,
+    *,
+    group: str | None = None,
+    metric: str = "rev",
+    method: Method | None = None,
+):
     return Member(
         experiment_id=experiment_id,
-        metric="rev",
+        metric=metric,
+        method=method,
         treatment="treatment",
         control="control",
         setting=experiment_id,
@@ -230,6 +260,12 @@ def test_terminal_selector_refuses_wrong_experiment_ambiguity_and_source_pin():
         with pytest.raises(InvalidRequestError) as exc:
             capture(member, envelope, scale="difference")
         assert exc.value.code == "synthesis.identity_conflict"
+        if member is b:
+            assert exc.value.context["reason"] == "no_cell_for_member"
+            assert exc.value.context["run_method"] is None
+            assert str(exc.value).endswith(_NO_CELL_ROUTE)
+        elif envelope is ambiguous:
+            assert exc.value.context["reason"] == "several_cells_match"
 
     wrong_control = a.model_copy(update={"control": "not-the-assigned-control"})
     with pytest.raises(InvalidRequestError) as exc:
@@ -382,3 +418,328 @@ def test_replay_distinguishes_invalid_wire_from_malformed_sampling_pair():
     with pytest.raises(InvalidRequestError) as invalid:
         Replication.from_json(json.dumps(payload))
     assert invalid.value.code == "synthesis.invalid_sampling_pair"
+
+
+def _revenue_run(
+    experiment_id: str = "checkout-a",
+    *,
+    decision: Method | None = _CUPED,
+    sensitivity: tuple[Method, ...] = (Method.unadjusted(),),
+    ratio: bool = False,
+    constant_covariate: bool = False,
+) -> AnalysisEnvelope:
+    n = 24
+    arms = ["control"] * n + ["treatment"] * n
+    pre = [1.0 if constant_covariate else float(i % 7) for i in range(2 * n)]
+    frame = pl.DataFrame(
+        {
+            "unit": list(range(2 * n)),
+            "arm": arms,
+            "revenue": [
+                10.0 + 0.8 * value + i % 3 + (arm == "treatment")
+                for i, (value, arm) in enumerate(zip(pre, arms, strict=True))
+            ],
+            "pre_revenue": pre,
+            "pre_sessions": [float(i % 5) for i in range(2 * n)],
+            "visits": [1.0 + i % 2 for i in range(2 * n)],
+        }
+    )
+    spec = (
+        MetricSpec(
+            name="revenue",
+            type="ratio",
+            numerator="revenue",
+            denominator="visits",
+            decision_method=decision,
+            sensitivity_methods=sensitivity,
+        )
+        if ratio
+        else MetricSpec(
+            name="revenue", type="mean", decision_method=decision, sensitivity_methods=sensitivity
+        )
+    )
+    experiment, reader = from_frame(
+        frame,
+        shape="summary",
+        unit="unit",
+        group="arm",
+        experiment_id=experiment_id,
+        metrics=[spec],
+        design=Randomized(
+            control_group="control",
+            allocation={"control": 0.5, "treatment": 0.5},
+            allocation_scheme="independent",
+        ),
+    )
+    return run(experiment, reader, run_id=f"run-{experiment_id}").envelope
+
+
+def _revenue_member(experiment_id: str = "checkout-a", method: Method | None = None) -> Member:
+    return _member(experiment_id, metric="revenue", method=method)
+
+
+def _role_cell(envelope: AnalysisEnvelope, role: str) -> ResultCell:
+    (cell,) = (cell for cell in envelope.cells if cell.identity.key.method_role == role)
+    return cell
+
+
+def test_declared_cuped_captures_the_cuped_decision_cell():
+    envelope = _revenue_run()
+    row = _role_cell(envelope, "decision").retained_row()
+    member = _revenue_member(method=_CUPED)
+    additive = capture(member, envelope, scale="difference")
+    ratio = capture(member, envelope, scale="log_ratio")
+    assert (additive.y, additive.se) == (row.abs_diff, row.abs_se)
+    assert row.lift is not None
+    assert (ratio.y, ratio.se) == (row.lift.log_mean, row.lift.log_se)
+    assert (additive.n_control, additive.n_treat) == (row.n_control, row.n_treat)
+    assert additive.binding is not None
+    assert additive.binding.identity.estimator_id == "randomized.cuped"
+    assert "decision_estimator_id" not in json.loads(additive.to_json())["binding"]
+
+
+def test_declared_cuped_refuses_another_policy_or_covariate():
+    imputed = CupedCovariate(name="pre_revenue", kind="continuous", missing="impute")
+    sessions = CupedCovariate(name="pre_sessions", kind="continuous")
+    for covariate in (imputed, sessions):
+        envelope = _revenue_run(decision=Method.cuped(covariates=covariate))
+        with pytest.raises(InvalidRequestError) as exc:
+            capture(_revenue_member(method=_CUPED), envelope, scale="difference")
+        assert exc.value.code == "synthesis.target_mismatch"
+        assert dict(exc.value.context) == {
+            "experiment_id": "checkout-a",
+            "reason": "declared_method_not_in_run",
+            "metric": "revenue",
+            "declared": "randomized.cuped",
+            "covariate": "pre_revenue",
+            "run_method": "randomized.cuped",
+        }
+        assert str(exc.value).endswith(_NOT_IN_RUN_ROUTE)
+
+
+@pytest.mark.integration
+def test_cuped_run_saved_before_the_fix_refuses_with_its_reason(tmp_path):
+    from increment._replication_evidence import _pre_fix_scalar_cuped_hash
+
+    shutil.copytree(_PRECHANGE_CUPED_STORE, tmp_path / "store")
+    store = ParquetResultsStore(tmp_path / "store")
+    saved = store.open_run("cuped-history", _PRECHANGE_SPEC_HASH, _PRECHANGE_RUN_ID).run
+    envelope = AnalysisEnvelope(saved.cells, saved.metadata)
+    covariate = CupedCovariate(name="pre_revenue", kind="continuous")
+    decision = _role_cell(envelope, "decision")
+    assert _pre_fix_scalar_cuped_hash(covariate) == decision.identity.method_config_hash
+
+    declared = Method.cuped(covariates=covariate)
+    other = Method.cuped(covariates=CupedCovariate(name="pre_sessions", kind="continuous"))
+    for method, reason in (
+        (declared, "recorded_before_cuped_hash_format"),
+        (other, "declared_method_not_in_run"),
+    ):
+        with pytest.raises(InvalidRequestError) as exc:
+            capture(_revenue_member("cuped-history", method), envelope, scale="difference")
+        assert exc.value.code == "synthesis.target_mismatch"
+        assert exc.value.context["reason"] == reason
+
+    unadjusted = capture(_revenue_member("cuped-history"), envelope, scale="difference")
+    assert unadjusted.binding is not None
+    assert unadjusted.binding.identity == _role_cell(envelope, "sensitivity").identity
+
+
+def test_unavailable_declared_cuped_cell_does_not_fall_back():
+    member = _revenue_member(method=_CUPED)
+    with pytest.warns(IncrementWarning):
+        envelope = _revenue_run(constant_covariate=True)
+    record = capture(member, envelope, scale="difference")
+    assert record.status == "unavailable" and record.reason is not None
+    assert record.reason.code == _role_cell(envelope, "decision").retained_row().failure_code
+
+    other = _revenue_member("checkout-b", method=_CUPED)
+    complete = capture(other, _revenue_run("checkout-b"), scale="difference")
+    result = synthesize(_roster(member, other), (record, complete))
+    assert result.mean.point is None
+    assert result.mean.interval_reason is not None
+    assert result.mean.interval_reason.code == "synthesis.incomplete_roster"
+
+
+def test_declared_unadjusted_takes_the_sensitivity_cell_under_a_cuped_decision():
+    record = capture(_revenue_member(), _revenue_run(), scale="difference")
+    assert record.binding is not None
+    assert record.binding.identity.key.method_role == "sensitivity"
+    assert record.binding.identity.estimator_id == "randomized.unadjusted"
+    assert record.binding.decision_estimator_id == "randomized.cuped"
+    assert Replication.from_json(record.to_json()) == record
+
+
+def test_declared_unadjusted_takes_the_decision_beside_a_cuped_sensitivity():
+    envelope = _revenue_run(decision=None, sensitivity=(_CUPED,))
+    record = capture(_revenue_member(), envelope, scale="difference")
+    assert record.binding is not None
+    assert record.binding.identity == _role_cell(envelope, "decision").identity
+    assert "decision_estimator_id" not in json.loads(record.to_json())["binding"]
+
+
+def test_loaded_record_rechecks_the_declaration():
+    sensitivity_record = json.loads(
+        capture(_revenue_member(), _revenue_run(), scale="difference").to_json()
+    )
+    del sensitivity_record["binding"]["decision_estimator_id"]
+
+    envelope = _revenue_run(decision=None, sensitivity=(_CUPED,))
+    decision_record = json.loads(capture(_revenue_member(), envelope, scale="difference").to_json())
+    with_reference = copy.deepcopy(decision_record)
+    with_reference["binding"]["decision_estimator_id"] = "randomized.cuped"
+
+    cuped_sensitivity = copy.deepcopy(decision_record)
+    cuped_sensitivity["member"] = json.loads(_revenue_member(method=_CUPED).to_json())
+    cuped_sensitivity["binding"]["identity"] = _role_cell(
+        envelope, "sensitivity"
+    ).identity.canonical_payload()
+
+    for payload in (sensitivity_record, with_reference, cuped_sensitivity):
+        with pytest.raises(InvalidRequestError) as exc:
+            Replication.from_json(json.dumps(payload))
+        assert exc.value.code == "synthesis.target_mismatch"
+
+
+def test_declarations_refuse_a_mismatched_role():
+    multicovariate = Method.cuped_multicovariate(covariates=["pre_revenue", "pre_sessions"])
+    for member, envelope in (
+        (_revenue_member(method=_CUPED), _revenue_run(decision=None, sensitivity=(_CUPED,))),
+        (_revenue_member(), _revenue_run(decision=multicovariate)),
+    ):
+        with pytest.raises(InvalidRequestError) as exc:
+            capture(member, envelope, scale="difference")
+        assert exc.value.code == "synthesis.target_mismatch"
+
+
+def test_runs_without_a_supported_cell_get_one_code():
+    with pytest.raises(InvalidRequestError) as mismatch:
+        capture(_revenue_member(), _revenue_run(sensitivity=()), scale="difference")
+    assert mismatch.value.code == "synthesis.target_mismatch"
+
+    multicovariate = Method.cuped_multicovariate(covariates=["pre_revenue", "pre_sessions"])
+    second = Method.cuped_multicovariate(covariates=["pre_revenue", "pre_sessions"], name="mc")
+    envelope = _revenue_run(decision=multicovariate, sensitivity=(second,))
+    with pytest.raises(CapabilityError) as unsupported:
+        capture(_revenue_member(), envelope, scale="difference")
+    assert unsupported.value.code == "synthesis.unsupported_evidence"
+
+
+def test_ratio_metric_cuped_row_is_unsupported_under_either_declaration():
+    envelope = _revenue_run(sensitivity=(), ratio=True)
+    for method in (_CUPED, None):
+        with pytest.raises(CapabilityError) as exc:
+            capture(_revenue_member(method=method), envelope, scale="difference")
+        assert exc.value.code == "synthesis.unsupported_evidence"
+
+
+@pytest.mark.integration
+def test_unadjusted_declaration_on_an_unnamed_cuped_run_is_told_the_covariate_is_not_named():
+    from tests.parity_harness.cases import _close_parity_binding, build_replication_source
+
+    bound = build_replication_source(
+        "from_moments", "checkout-a", shift=1.0, method=_CUPED, anonymous_moments=True
+    )
+    try:
+        envelope = run(*bound).envelope
+    finally:
+        _close_parity_binding(bound)
+    with pytest.raises(InvalidRequestError) as exc:
+        capture(_revenue_member(), envelope, scale="difference")
+    assert exc.value.code == "synthesis.target_mismatch"
+    assert exc.value.context["reason"] == "covariate_not_named"
+    assert exc.value.context["run_method"] == "randomized.cuped"
+
+
+def test_two_unadjusted_sensitivity_methods_are_ambiguous():
+    envelope = _revenue_run(sensitivity=(Method.unadjusted(), Method.unadjusted(name="plain")))
+    with pytest.raises(InvalidRequestError) as exc:
+        capture(_revenue_member(), envelope, scale="difference")
+    assert exc.value.code == "synthesis.identity_conflict"
+
+
+def test_reference_decision_cell_ignores_daily_and_segment_rows():
+    envelope = _revenue_run()
+    decision, sensitivity = _role_cell(envelope, "decision"), _role_cell(envelope, "sensitivity")
+    identity = decision.identity
+    assert identity.scope is not None
+    daily = identity.model_copy(
+        update={"key": identity.key.model_copy(update={"ds": date(2026, 1, 1)})}
+    )
+    segment = identity.model_copy(
+        update={
+            "scope": identity.scope.model_copy(
+                update={"segment": (BreakoutIdentity(property="country", source=None),)}
+            )
+        }
+    )
+    for moved in (daily, segment):
+        cells = (replace(decision, identity=moved), sensitivity)
+        with pytest.raises(InvalidRequestError) as exc:
+            capture(_revenue_member(), replace(envelope, cells=cells), scale="difference")
+        assert exc.value.code == "synthesis.target_mismatch"
+
+
+def test_any_whole_window_decision_cell_counts_as_a_reference():
+    envelope = _revenue_run()
+    decision, sensitivity = _role_cell(envelope, "decision"), _role_cell(envelope, "sensitivity")
+    other_kind = replace(decision, row_kind="switchback_block_t")
+    cells = (decision, other_kind, sensitivity)
+    with pytest.raises(InvalidRequestError) as exc:
+        capture(_revenue_member(), replace(envelope, cells=cells), scale="difference")
+    assert exc.value.code == "synthesis.identity_conflict"
+    assert exc.value.context["reason"] == "several_reference_decision_cells"
+
+
+def test_member_method_accepts_only_combinable_declarations():
+    multicovariate = Method.cuped_multicovariate(covariates=["pre_revenue", "pre_sessions"])
+    for method, declared in (
+        (Method.cuped(), "randomized.cuped"),
+        (Method.unadjusted(conversion_inference="finite_sample"), "randomized.unadjusted"),
+        (Method.unadjusted(name="plain"), "randomized.unadjusted"),
+        (multicovariate, "randomized.cuped_multicovariate"),
+    ):
+        with pytest.raises(CapabilityError) as exc:
+            _revenue_member(method=method)
+        assert exc.value.code == "synthesis.unsupported_evidence"
+        assert exc.value.context["reason"] == "method_not_combinable"
+        assert exc.value.context["metric"] == "revenue"
+        assert exc.value.context["declared"] == declared
+
+    saved = json.loads(_revenue_member(method=_CUPED).to_json())
+    unknown_key = copy.deepcopy(saved)
+    unknown_key["method"]["covariate"]["extra"] = 1
+    unknown_method = copy.deepcopy(saved)
+    unknown_method["method"]["variance_reduction"] = "cuped_multicovariate"
+    for payload in (unknown_key, unknown_method):
+        with pytest.raises(WireFormatError) as wire:
+            Member.from_json(json.dumps(payload))
+        assert wire.value.code == "synthesis.invalid_wire"
+
+    explicit = _revenue_member(method=Method.unadjusted())
+    assert explicit == _revenue_member()
+    assert explicit.to_json() == _revenue_member().to_json()
+
+
+def test_string_shorthand_declaration_matches_the_explicit_covariate():
+    member = _revenue_member(method=Method.cuped(covariates="pre_revenue"))
+    record = capture(member, _revenue_run(), scale="difference")
+    assert record.status == "available"
+    assert record.binding is not None
+    assert record.binding.identity.estimator_id == "randomized.cuped"
+
+
+def test_declaration_refusals_survive_pickle_and_deepcopy():
+    with pytest.raises(CapabilityError) as declared:
+        _revenue_member(method=Method.cuped())
+    with pytest.raises(InvalidRequestError) as selected:
+        capture(_revenue_member(), _revenue_run(sensitivity=()), scale="difference")
+    for error in (declared.value, selected.value):
+        assert set(error.context) == _DECLARATION_KEYS
+        for restored in (pickle.loads(pickle.dumps(error)), copy.deepcopy(error)):
+            assert type(restored) is type(error)
+            assert (restored.code, dict(restored.context), str(restored)) == (
+                error.code,
+                dict(error.context),
+                str(error),
+            )

@@ -35,6 +35,7 @@ from increment.semantics.design import Encouragement, Observational, Randomized
 from increment.semantics.models import (
     AdjustmentCovariate,
     CupedCovariate,
+    CupedCovariateBinding,
     ExperimentMetric,
     MethodSpec,
     Metric,
@@ -208,6 +209,51 @@ def effective_methods(
     methods = (decision, *config.sensitivity_methods)
     _validate_unique_method_names(methods, caller=f"metric {config.metric.name!r}")
     return methods
+
+
+def resolve_covariate_binding(
+    covariate: CupedCovariate, retained: Sequence[Method]
+) -> CupedCovariate:
+    """A bare covariate with the property or measure binding *retained* declares for its name.
+
+    The covariate keeps its own ``kind`` and ``missing``; a binding, or a name no retained
+    method binds, is returned unchanged.
+    """
+    if isinstance(covariate, CupedCovariateBinding):
+        return covariate
+    for method in retained:
+        for declared in method.covariates or ():
+            if declared.name == covariate.name and isinstance(declared, CupedCovariateBinding):
+                return declared.model_copy(
+                    update={"kind": covariate.kind, "missing": covariate.missing}
+                )
+    return covariate
+
+
+def identity_method(
+    method: Method,
+    *,
+    retained: Sequence[Method],
+    merges_alias_overrides: bool,
+    anonymous: bool,
+) -> Method:
+    """The method a cell's identity names: the covariates the source reads.
+
+    An anonymous scalar input is the implicit scalar CUPED method; a source that
+    merges alias overrides reads each bare covariate of any method through the
+    binding *retained* declares for its name. Other methods are unchanged.
+    """
+    if anonymous and method.variance_reduction == "cuped":
+        return method.model_copy(update={"covariates": None})
+    if not merges_alias_overrides or not method.covariates:
+        return method
+    return method.model_copy(
+        update={
+            "covariates": tuple(
+                resolve_covariate_binding(covariate, retained) for covariate in method.covariates
+            )
+        }
+    )
 
 
 def _scalar_preparation(covariates: Sequence[CupedCovariate] | None) -> tuple[str, ...]:

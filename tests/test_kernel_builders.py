@@ -959,6 +959,7 @@ def test_definitions_catalog_round_trips_schema_capabilities_and_runnability(
         "temporal_quantiles",
         "temporal_clusters",
         "dimensioned_daily_metrics",
+        "merges_alias_overrides",
     ):
         capabilities = offline.source_refs[0].capabilities
         assert capabilities is not None
