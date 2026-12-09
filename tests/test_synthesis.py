@@ -543,15 +543,48 @@ def _assert_studies_align(result, rows):
             )
 
 
+# Column order of the table in docs/reference/result-fields.md#combined-experiment-results.
+_DOCUMENTED_FRAME_COLUMNS = (
+    "row_kind",
+    "experiment_id",
+    "setting",
+    "scale",
+    "status",
+    "estimate",
+    "lower",
+    "upper",
+    "display_estimate",
+    "display_lower",
+    "display_upper",
+    "reason_code",
+    "reason_context",
+    "interval_reason_code",
+    "interval_reason_context",
+    "display_reason_code",
+    "display_reason_context",
+    "display_interval_reason_code",
+    "display_interval_reason_context",
+    "weight",
+    "without_this_experiment_estimate",
+    "without_this_experiment_reason_code",
+    "without_this_experiment_reason_context",
+    "n_control",
+    "n_treat",
+    "se",
+    "reference",
+    "reference_df",
+)
+
+
 def test_frame_rows_follow_records_then_combined_rows():
-    from increment.synthesis import _FRAME_COLUMNS, synthesize
+    from increment.synthesis import synthesize
 
     result = synthesize(*_difference_runs(_QUALIFIED, (200, 200, 200)))
     mean, prediction = result.mean, result.prediction
     assert None not in (mean.lower, mean.upper, prediction.lower, prediction.upper)
     assert (mean.lower, mean.upper) != (prediction.lower, prediction.upper)
     frame = _polars(result)
-    assert list(frame.columns) == list(_FRAME_COLUMNS)
+    assert frame.columns == list(_DOCUMENTED_FRAME_COLUMNS)
     rows = frame.to_dicts()
     assert [row["row_kind"] for row in rows] == ["experiment"] * 3 + ["combined", "new_setting"]
     assert [row["experiment_id"] for row in rows] == [
