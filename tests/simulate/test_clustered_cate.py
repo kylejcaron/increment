@@ -2498,6 +2498,75 @@ def test_affine_bootstrap_occurrences_recenter_ipw_with_each_draw():
     assert {1, 3} <= unequal_top_masses
 
 
+@pytest.mark.parametrize("weight", (1.0, 1 / 3))
+def test_arm_constant_baseline_leaves_randomized_outcome_unadjusted(weight):
+    """Catches roundoff in arm centering inflating adjustment weights for arm-constant baselines."""
+    from increment.simulate._cluster_reconstruction import (
+        _adjustment_weights,
+        _residualized_interval,
+        _residualized_outcome,
+    )
+
+    y = np.array([1.0, 2.5, -0.3, 4.0, 0.7, 3.2])
+    d = np.array([0.0, 0.0, 0.0, 1.0, 1.0, 1.0])
+    baseline = np.array([0.0, 0.0, 0.0, 0.7, 0.7, 0.7])
+    w = np.full(6, weight)
+    np.testing.assert_array_equal(_adjustment_weights(baseline, w, d), np.zeros(6))
+    np.testing.assert_array_equal(_residualized_outcome(y, baseline, w, d), y)
+    interval = _residualized_interval(y, baseline, w, d)
+    np.testing.assert_array_equal(interval.lo, y)
+    np.testing.assert_array_equal(interval.hi, y)
+
+
+def test_residualized_interval_encloses_the_float_outcome_under_varying_baseline():
+    """Catches interval enclosures of the residualized outcome that exclude the float value."""
+    from increment.simulate._cluster_reconstruction import (
+        _residualized_interval,
+        _residualized_outcome,
+    )
+
+    y = np.array([1.0, 2.5, -0.3, 4.0, 0.7, 3.2])
+    d = np.array([0.0, 0.0, 0.0, 1.0, 1.0, 1.0])
+    baseline = np.array([0.1, 0.4, 0.2, 0.9, 0.6, 1.1])
+    w = np.array([1.0, 2.0, 1.0, 0.5, 1.5, 1.0])
+    point = _residualized_outcome(y, baseline, w, d)
+    interval = _residualized_interval(y, baseline, w, d)
+    assert np.all(interval.lo <= point) and np.all(point <= interval.hi)
+    assert np.any(interval.lo < interval.hi)
+
+
+def test_randomized_roster_without_baseline_index_is_refused_by_both_reconstructions():
+    """Catches randomized rosters reconstructed on raw outcomes when the baseline index is missing."""
+    from types import SimpleNamespace
+
+    from increment.simulate._cluster_reconstruction import reconstruct_reporting
+    from increment.simulate.cluster_dgp import _EvaluationRoster, reconstruct_affine_point
+
+    data = _affine_witness()
+    roster = _EvaluationRoster(
+        data,
+        tuple(range(20)),
+        (True,) * 10 + (False,) * 10,
+        (0.2,) * 20,
+        None,
+        tuple(f"g{g}" for g in range(4) for _ in range(5)),
+        (1.0,) * 10 + (0.0,) * 10,
+        None,
+    )
+    specification = SimpleNamespace(
+        validation=SimpleNamespace(alpha=0.05, bootstrap_seed=57, bootstrap_repetitions=99),
+        fraction=0.5,
+        cluster_weight="equal",
+    )
+    selected = (True,) * 10 + (False,) * 10
+    with pytest.raises(InvalidRequestError) as caught:
+        reconstruct_reporting(cast(Any, specification), roster)
+    assert caught.value.code == "simulate.cluster_dgp.invalid_scenario"
+    with pytest.raises(InvalidRequestError) as caught:
+        reconstruct_affine_point(roster, selected, statistic="effect")
+    assert caught.value.code == "simulate.cluster_dgp.invalid_scenario"
+
+
 @pytest.mark.slow
 def test_affine_campaign_rejects_additive_public_point_mutation(monkeypatch):
     from increment.kernel.ports import cate_operations

@@ -200,13 +200,20 @@ def point_roundoff_bound(  # noqa: PLR0915
 
 
 def _arm_centered(values, weights, d):
-    """Subtract each arm's weighted mean from values; arms are the levels of d."""
+    """Subtract each arm's weighted mean from values, anchored at the arm's first value."""
     centered = np.empty(values.shape, dtype=float)
     for arm in (0.0, 1.0):
         mask = d == arm
         if mask.any():
-            centered[mask] = values[mask] - np.average(values[mask], weights=weights[mask])
+            shifted = values[mask] - values[mask][0]
+            centered[mask] = shifted - np.average(shifted, weights=weights[mask])
     return centered
+
+
+def _centered_baseline(baseline, weights):
+    """Weighted-centered baseline, anchored at its first value to limit roundoff."""
+    shifted = baseline - baseline[0]
+    return shifted - np.average(shifted, weights=weights)
 
 
 def _adjustment_weights(baseline, weights, d):
@@ -225,29 +232,31 @@ def _adjustment_weights(baseline, weights, d):
 def _residualized_outcome(y, baseline, weights, d):
     """Baseline-adjusted outcome y - theta * (baseline - weighted mean)."""
     a = _adjustment_weights(baseline, weights, d)
-    centered = baseline - np.average(baseline, weights=weights)
-    return y - float(np.dot(a, y)) * centered
+    return y - float(np.dot(a, y)) * _centered_baseline(baseline, weights)
 
 
 def _residualized_interval(y, baseline, w, d):
     """Interval enclosure of the baseline-adjusted outcome."""
     if not np.any(_adjustment_weights(baseline, w, d)):
         return _Interval(y)
-    iw, ib = _Interval(w), _Interval(baseline)
+    iw = _Interval(w)
 
-    def arm_centered(values):
+    def arm_centered(values, point):
         lo, hi = np.empty(d.size), np.empty(d.size)
         for arm in (0.0, 1.0):
             mask = d == arm
             if mask.any():
                 weight = iw[mask]
-                centered = values[mask] - (weight * values[mask]).sum() / weight.sum()
+                shifted = values[mask] - point[mask][0]
+                centered = shifted - (weight * shifted).sum() / weight.sum()
                 lo[mask], hi[mask] = centered.lo, centered.hi
         return _Interval(lo, hi)
 
-    db, dy = arm_centered(ib), arm_centered(_Interval(y))
+    ib = _Interval(baseline)
+    db, dy = arm_centered(ib, baseline), arm_centered(_Interval(y), y)
     theta = (iw * db * dy).sum() / (iw * db * db).sum()
-    return _Interval(y) - theta * (ib - (iw * ib).sum() / iw.sum())
+    shifted = ib - baseline[0]
+    return _Interval(y) - theta * (shifted - (iw * shifted).sum() / iw.sum())
 
 
 def _psi(y, d, weights, nuisances):

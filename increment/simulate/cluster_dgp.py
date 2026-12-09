@@ -28,6 +28,7 @@ from increment.errors import CodedError, CodedModel, InvalidRequestError, Refusa
 from increment.simulate._cluster_reconstruction import (
     _INVALID,
     _adjustment_weights,
+    _centered_baseline,
     _rank_truth,
     point_roundoff_bound,
     reconstruct_reporting,
@@ -807,7 +808,7 @@ def reconstruct_affine_point(  # noqa: PLR0915
         if population.baseline_index is None:
             refuse(_INVALID, reason="randomized roster lacks its baseline index")
         baseline = _point_vector(population.baseline_index, n, "baseline")
-        centered = baseline - np.average(baseline, weights=w)
+        centered = _centered_baseline(baseline, w)
         ell = ell - float(np.dot(ell, centered)) * _adjustment_weights(baseline, w, d)
     reconstructed = float(d0 + math.fsum(float(a * b) for a, b in zip(ell, y, strict=True)))
     target = float(np.dot(h, population.tau))
