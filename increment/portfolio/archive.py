@@ -2785,7 +2785,7 @@ def _experiment_methods(
         if methods is None or metric not in methods:
             continue
         given = _read_method(methods[metric], retained=retained, merges=merges, anonymous=False)
-        if given == declared.get(metric):
+        if metric in experiment.metrics and given == declared.get(metric):
             continue
         spec, reason = _TARGET, "declared_method_not_in_run"
         if metric not in experiment.metrics:

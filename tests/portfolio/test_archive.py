@@ -27,6 +27,7 @@ import increment
 import increment.portfolio.archive as archive_module
 from increment import (
     Experiment,
+    Method,
     MetricSpec,
     Randomized,
     from_definitions,
@@ -5885,6 +5886,20 @@ def test_explicit_methods_the_experiment_cannot_store_refuse_as_records_would(
             "covariate": "pre_revenue",
             "run_method": run_method,
         },
+    )
+
+
+@pytest.mark.integration
+def test_explicit_unadjusted_method_for_a_metric_the_experiment_does_not_analyze_refuses(
+    tmp_path,
+):
+    archive, experiment, metric, _ = _unanalyzed_registration(tmp_path)
+    with pytest.raises(CodedError) as excinfo:
+        _register_experiment(archive, experiment, methods={metric: Method.unadjusted()})
+    assert (_code(excinfo), excinfo.value.context["reason"], excinfo.value.context["metric"]) == (
+        "synthesis.identity_conflict",
+        "no_cell_for_member",
+        metric,
     )
 
 
