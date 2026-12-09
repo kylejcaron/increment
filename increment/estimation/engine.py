@@ -98,6 +98,7 @@ from increment.estimation._tails import (
 from increment.estimation.advisory import ReadoutAdvisory
 from increment.estimation.armstats import (
     ArmStats,
+    _float_or_inf,
     binary_counts,
     canonical_bernoulli_arm,
     welch_satterthwaite_df,
@@ -158,7 +159,7 @@ from increment.estimation.variance import (
     ratio_moments,
     require_positive_denominator_mean,
     se_log_mean,
-    stable_log_ratio,
+    stable_log_ratio_from_difference,
 )
 from increment.estimation.variance import ratio_abs_diff_se as variance_ratio_abs_diff_se
 from increment.semantics.models import (
@@ -1484,6 +1485,25 @@ def _ratio_abs_diff_se(arm: ArmStats) -> tuple[float, float]:
     return ratio_abs_diff_se(n_bar, d_bar, var_n, var_d, cov_nd, arm.n)
 
 
+def _exact_ratio(arm: ArmStats) -> Fraction:
+    """Exact ``mean(num) / mean(den)`` for *arm*.
+
+    Stored arm levels are rounded to the origin at a large offset, so a contrast is taken
+    between these rational levels rather than the float ones.
+    """
+    return arm.exact_mean_y() / arm.exact_mean_den()
+
+
+def _ratio_exact_absolute_difference(treatment: ArmStats, control: ArmStats) -> Fraction:
+    """Exact ``R_t - R_c`` for the ratio levels of two arms, rounded once by the caller."""
+    return _exact_ratio(treatment) - _exact_ratio(control)
+
+
+def _ratio_absolute_difference(treatment: ArmStats, control: ArmStats) -> float:
+    """:func:`_ratio_exact_absolute_difference`, rounded once."""
+    return _float_or_inf(_ratio_exact_absolute_difference(treatment, control))
+
+
 def ratio_abs_diff_se(
     num_bar: float, den_bar: float, var_num: float, var_den: float, cov_num_den: float, n: int
 ) -> tuple[float, float]:
@@ -1882,16 +1902,16 @@ def _infer_clustered_lift_result(
     null_abs: float | None,
     preferred_direction: PreferredDirection | None,
 ) -> LiftEstimate:
-    from fractions import Fraction
-
     treatment, control = contrast
     assert strategy.absolute_moments is not None and strategy.dof is not None
-    abs_t, se_t, abs_c, se_c = strategy.absolute_moments
-    abs_diff, abs_se = abs_t - abs_c, math.hypot(se_t, se_c)
+    _, se_t, _, se_c = strategy.absolute_moments
+    exact_abs_c = _exact_ratio(control)
+    exact_abs_diff = _exact_ratio(treatment) - exact_abs_c
+    abs_diff, abs_se = _float_or_inf(exact_abs_diff), math.hypot(se_t, se_c)
     vt, vc = Fraction(se_t) ** 2, Fraction(se_c) ** 2
     reference, reason = _joint_reference_from_exact(
-        a=Fraction(abs_t) - Fraction(abs_c),
-        c=abs_c,
+        a=exact_abs_diff,
+        c=exact_abs_c,
         var_a=vt + vc,
         var_c=vc,
         cov_ac=-vc,
@@ -1903,7 +1923,7 @@ def _infer_clustered_lift_result(
         if reference is not None
         else None
     )
-    point = abs_diff / abs_c if abs_c != 0.0 else None
+    point = _float_or_inf(exact_abs_diff / exact_abs_c) if exact_abs_c != 0 else None
     displayed = (
         confidence_set.estimate()
         if confidence_set is not None
@@ -1994,7 +2014,7 @@ def _additive_welch_df(
 def _infer_lift_result(
     contrast: tuple[ArmStats, ArmStats],
     method: Method,
-    moments: tuple[float, float, float, float, float, float, float] | None,
+    moments: tuple[float, float, float, float, float, float] | None,
     strategy: _LiftVarianceStrategy,
     prior: Prior | None,
     alpha: float,
@@ -2035,8 +2055,7 @@ def _infer_lift_result(
                 }
             )
         return cluster_result, None
-    log_rr, se_t, se_c, abs_t, abs_se_t, abs_c, abs_se_c = moments
-    abs_diff = abs_t - abs_c
+    log_rr, se_t, se_c, abs_se_t, abs_se_c, abs_diff = moments
     abs_se: float | None = math.hypot(abs_se_t, abs_se_c)
     if abs_se == 0.0:
         # Both arms clamped to exactly zero variance (degenerate ratio arm).
@@ -2577,9 +2596,9 @@ def _binomial_abs_sidecar(treatment: ArmStats, control: ArmStats) -> tuple[float
     ``_infer_lift_result`` already uses for a degenerate ratio arm.
     """
     if treatment.n < 2 or control.n < 2:
-        return treatment.mean_y() - control.mean_y(), None
+        return treatment.mean_y_difference(control), None
     t_summary, c_summary = treatment.to_summary(), control.to_summary()
-    abs_diff = t_summary.mean - c_summary.mean
+    abs_diff = treatment.mean_y_difference(control)
     abs_se = math.hypot(
         math.sqrt(t_summary.var / t_summary.n), math.sqrt(c_summary.var / c_summary.n)
     )
@@ -2875,8 +2894,13 @@ def _lift_guard_cell_failure(
     )
 
 
-def _ratio_log_lift(num_c: float, den_c: float, num_t: float, den_t: float) -> float:
-    """Preserve the joint contrast before rounding finite positive component means."""
+def _ratio_log_lift(
+    num_c: Fraction | float,
+    den_c: Fraction | float,
+    num_t: Fraction | float,
+    den_t: Fraction | float,
+) -> float:
+    """Preserve the joint contrast before rounding; exact rationals pass through unrounded."""
     ratio = (Fraction(num_t) * Fraction(den_c)) / (Fraction(num_c) * Fraction(den_t))
     relative = ratio - 1
     if abs(relative) <= 0.5:
@@ -2896,19 +2920,22 @@ def _compute_lift_arm_moments(
     control: ArmStats,
     method_strategy: _LiftMethodStrategy,
     strategy: _LiftVarianceStrategy,
-) -> tuple[float, float, float, float, float, float, float]:
-    """Return the joint log lift, arm log-scale SEs, and absolute sidecars.
+) -> tuple[float, float, float, float, float, float]:
+    """Return the joint log lift, arm log-scale SEs, absolute sidecars, and additive contrast.
 
     Mean paths compare raw means; ratio paths preserve the exact cross ratio.
-    Clustered inference bypasses these log moments.
+    Clustered inference bypasses these log moments. The additive contrast (last element)
+    is formed from the retained centered pieces for mean metrics, so a large shared level
+    cancels before rounding.
     """
     if method_strategy.use_cuped and strategy.metric_type == "ratio":
         return _ratio_cuped_arm_moments(treatment, control)
     if method_strategy.use_cuped:
         fit = fit_cuped([control, treatment])
         c_summary, t_summary = fit.adjust()
-        abs_t, abs_se_t = t_summary.mean, math.sqrt(t_summary.var / t_summary.n)
-        abs_c, abs_se_c = c_summary.mean, math.sqrt(c_summary.var / c_summary.n)
+        abs_se_t = math.sqrt(t_summary.var / t_summary.n)
+        abs_se_c = math.sqrt(c_summary.var / c_summary.n)
+        abs_diff = fit.adjusted_contrast(treatment, control)
         try:
             check_positive_mean(
                 control.metric, control.group_id, c_summary.mean, what="CUPED-adjusted arm mean"
@@ -2923,11 +2950,11 @@ def _compute_lift_arm_moments(
             raise _RelativeScaleUnavailable(
                 str(exc),
                 reason="non_positive_mean",
-                abs_diff=abs_t - abs_c,
+                abs_diff=abs_diff,
                 abs_se_t=abs_se_t,
                 abs_se_c=abs_se_c,
             ) from exc
-        log_rr = stable_log_ratio(c_summary.mean, t_summary.mean)
+        log_rr = stable_log_ratio_from_difference(abs_diff, c_summary.mean, t_summary.mean)
         # The log ratio's arm scores carry the shared pooled anchor: each arm
         # is linearised at its own slope (theta only when the adjusted means
         # agree), so the per-arm variance is NOT the adjusted-mean variance
@@ -2944,8 +2971,9 @@ def _compute_lift_arm_moments(
         t_summary = treatment.to_summary()
         # sqrt(var/n) equals mean*se_log (see _mean_abs_from_log); computing it directly keeps
         # the absolute SE available when the positivity guard below fails.
-        abs_c, abs_se_c = c_summary.mean, math.sqrt(c_summary.var / c_summary.n)
-        abs_t, abs_se_t = t_summary.mean, math.sqrt(t_summary.var / t_summary.n)
+        abs_se_c = math.sqrt(c_summary.var / c_summary.n)
+        abs_se_t = math.sqrt(t_summary.var / t_summary.n)
+        abs_diff = treatment.mean_y_difference(control)
         try:
             check_positive_mean(control.metric, control.group_id, c_summary.mean)
             check_positive_mean(treatment.metric, treatment.group_id, t_summary.mean)
@@ -2953,13 +2981,13 @@ def _compute_lift_arm_moments(
             raise _RelativeScaleUnavailable(
                 str(exc),
                 reason="non_positive_mean",
-                abs_diff=abs_t - abs_c,
+                abs_diff=abs_diff,
                 abs_se_t=abs_se_t,
                 abs_se_c=abs_se_c,
             ) from exc
         se_c = se_log_mean(c_summary.var, c_summary.mean, c_summary.n)
         se_t = se_log_mean(t_summary.var, t_summary.mean, t_summary.n)
-        log_rr = stable_log_ratio(c_summary.mean, t_summary.mean)
+        log_rr = stable_log_ratio_from_difference(abs_diff, c_summary.mean, t_summary.mean)
     else:
         try:
             log_c, se_c = strategy.variance_model.log_mean_se(control)
@@ -2969,11 +2997,11 @@ def _compute_lift_arm_moments(
                 exc.code == "estimation.variance.metric_group_log"
                 and strategy.absolute_moments is not None
             ):
-                abs_t, abs_se_t, abs_c, abs_se_c = strategy.absolute_moments
+                _, abs_se_t, _, abs_se_c = strategy.absolute_moments
                 raise _RelativeScaleUnavailable(
                     str(exc),
                     reason="non_positive_mean",
-                    abs_diff=abs_t - abs_c,
+                    abs_diff=_ratio_absolute_difference(treatment, control),
                     abs_se_t=abs_se_t,
                     abs_se_c=abs_se_c,
                 ) from exc
@@ -2981,18 +3009,23 @@ def _compute_lift_arm_moments(
         if strategy.absolute_moments is None:
             mean_c = control.to_summary().mean
             mean_t = treatment.to_summary().mean
-            log_rr = stable_log_ratio(mean_c, mean_t)
-            abs_t, abs_se_t = _mean_abs_from_log(mean_t, se_t)
-            abs_c, abs_se_c = _mean_abs_from_log(mean_c, se_c)
+            abs_diff = treatment.mean_y_difference(control)
+            log_rr = stable_log_ratio_from_difference(abs_diff, mean_c, mean_t)
+            _, abs_se_t = _mean_abs_from_log(mean_t, se_t)
+            _, abs_se_c = _mean_abs_from_log(mean_c, se_c)
         else:
-            abs_t, abs_se_t, abs_c, abs_se_c = strategy.absolute_moments
+            _, abs_se_t, _, abs_se_c = strategy.absolute_moments
+            abs_diff = _ratio_absolute_difference(treatment, control)
             if strategy.metric_type == "ratio":
                 log_rr = _ratio_log_lift(
-                    control.mean_y(), control.mean_den(), treatment.mean_y(), treatment.mean_den()
+                    control.exact_mean_y(),
+                    control.exact_mean_den(),
+                    treatment.exact_mean_y(),
+                    treatment.exact_mean_den(),
                 )
             else:
                 log_rr = log_t - log_c
-    return log_rr, se_t, se_c, abs_t, abs_se_t, abs_c, abs_se_c
+    return log_rr, se_t, se_c, abs_se_t, abs_se_c, abs_diff
 
 
 class _PosteriorGuardFields(TypedDict):
@@ -3205,7 +3238,7 @@ def _relative_unavailable_outcome(
 
 def _ratio_cuped_arm_moments(
     treatment: ArmStats, control: ArmStats
-) -> tuple[float, float, float, float, float, float, float]:
+) -> tuple[float, float, float, float, float, float]:
     """A CUPED-adjusted ratio metric's log ratio, per-arm log-scale SEs, and
     absolute-scale sidecars.
 
@@ -3228,10 +3261,17 @@ def _ratio_cuped_arm_moments(
     log_t, se_t = _adjusted_log_mean_se(treatment, rel_t)
     log_c, se_c = _adjusted_log_mean_se(control, rel_c)
     abs_t, abs_c = fit.absolute_moments(treatment, control)
-    ratio_t, abs_se_t = _adjusted_abs_diff_se(abs_t)
-    ratio_c, abs_se_c = _adjusted_abs_diff_se(abs_c)
-    log_rr = _ratio_log_lift(rel_c.num_bar, rel_c.den_bar, rel_t.num_bar, rel_t.den_bar)
-    return log_rr, se_t, se_c, ratio_t, abs_se_t, ratio_c, abs_se_c
+    _, abs_se_t = _adjusted_abs_diff_se(abs_t)
+    _, abs_se_c = _adjusted_abs_diff_se(abs_c)
+    if math.isfinite(fit.numerator.theta) and math.isfinite(fit.denominator.theta):
+        num_t, den_t = fit.exact_adjusted_components(treatment)
+        num_c, den_c = fit.exact_adjusted_components(control)
+    else:
+        num_t, den_t = rel_t.num_bar, rel_t.den_bar
+        num_c, den_c = rel_c.num_bar, rel_c.den_bar
+    log_rr = _ratio_log_lift(num_c, den_c, num_t, den_t)
+    abs_contrast = fit.adjusted_absolute_contrast(treatment, control)
+    return log_rr, se_t, se_c, abs_se_t, abs_se_c, abs_contrast
 
 
 def _adjusted_log_mean_se(arm: ArmStats, moments: AdjustedRatioMoments) -> tuple[float, float]:

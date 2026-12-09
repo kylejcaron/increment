@@ -1,6 +1,7 @@
 """Engine-level tests: control sign-flip, recovery, degenerates, method axis."""
 
 import math
+from fractions import Fraction
 from typing import Any, cast
 
 import numpy as np
@@ -1552,8 +1553,24 @@ class TestAbsoluteScalePair:
         if direct_diff == roundtrip_diff:
             pytest.skip("this platform's arithmetic makes the two routes coincide by luck")
 
-        control = _make_arm_stats(n=100, mean=c_mean, var=4.0, group_id="control", metric="rev")
-        treatment = _make_arm_stats(n=100, mean=t_mean, var=4.0, group_id="treatment", metric="rev")
+        control = ArmStats(
+            study_id="exp1",
+            metric="rev",
+            group_id="control",
+            n=100,
+            ref_y=c_mean,
+            cy1=0.0,
+            cy2=4.0 * 99,
+        )
+        treatment = ArmStats(
+            study_id="exp1",
+            metric="rev",
+            group_id="treatment",
+            n=100,
+            ref_y=t_mean,
+            cy1=0.0,
+            cy2=4.0 * 99,
+        )
         df = _summary_df([control, treatment])
 
         result = estimate_lift(
@@ -1743,8 +1760,9 @@ class TestAbsoluteScalePair:
     def test_cuped_branch_derives_from_adjusted_summaries(self):
         """CUPED: abs_diff/abs_se come from cuped_adjust's ADJUSTED mean/var,
         not the raw arms. abs_se is hand-computed; abs_diff is asserted
-        exactly against a live cuped_adjust() call (the adjusted-mean
-        values themselves are pinned separately, in
+        exactly against the rational contrast of the raw sums with the fitted
+        slope, rounded once (the adjusted-mean values themselves are pinned
+        separately, in
         tests/estimation/test_cuped.py::TestCupedPooledTheta::test_pooled_theta_across_arms)."""
         control = ArmStats.from_raw_sums(
             study_id="e1",
@@ -1777,17 +1795,15 @@ class TestAbsoluteScalePair:
             methods=[Method(name="cuped", variance_reduction="cuped")],
         ).results
         assert len(result) == 1
-        # EXACT equality against a live cuped_adjust() call, not approx: its
-        # ~1e-6 tolerance can't catch abs_diff derived from a reconstructed mean.
-        from increment.estimation.cuped import cuped_adjust
+        # EXACT equality against an independent rational oracle: the contrast of the
+        # raw sums in Fractions, with only the fitted slope held as the float it is.
+        # Subtracting two rounded adjusted levels loses the last ulp this checks.
+        from increment.estimation.cuped import fit_cuped
 
-        adjusted = cuped_adjust([control, treatment])
-        c_adj, t_adj = adjusted[0], adjusted[1]
-        direct_diff = t_adj.mean - c_adj.mean
-        roundtrip_diff = math.exp(math.log(t_adj.mean)) - math.exp(math.log(c_adj.mean))
-        if direct_diff == roundtrip_diff:
-            pytest.skip("this platform's arithmetic makes the two routes coincide by luck")
-        assert result[0].abs_diff == direct_diff
+        theta = fit_cuped([control, treatment]).theta
+        exact_y = Fraction(3581.782312832768) / 300 - Fraction(2991.246780958042) / 300
+        exact_x = Fraction(1491.9039023361884) / 300 - Fraction(1489.2549235662966) / 300
+        assert result[0].abs_diff == float(exact_y - Fraction(theta) * exact_x)
         # Within-arm (fixed-effects) CUPED theta: the pre-fix joint-pooled theta
         # gave 0.06422253660071206, attenuated by the between-arm delta.
         assert result[0].abs_se == pytest.approx(0.06422150422889429)
@@ -2418,6 +2434,20 @@ class TestRatioNeighboringMeans:
         assert math.isfinite(result.require_lift().value)
         assert result.require_lift().value == pytest.approx(0.1, rel=1e-12)
 
+    def test_cuped_ratio_preserves_a_small_contrast_at_a_large_offset(self):
+        """The CUPED arm ratios are exact before their absolute difference is taken.
+
+        Both arms sit at origin 1.7e15 and differ by 0.1 over a unit
+        denominator; each rounded adjusted ratio would otherwise drop the 0.1.
+        """
+        origin = 1.7e15
+        control = _ratio_arm("control", origin, covariate=True)
+        treatment = _ratio_arm("treatment", origin, covariate=True).model_copy(update={"cy1": 10.0})
+        result = self._run(control, treatment, cuped=True)
+        assert result.abs_diff == pytest.approx(0.1, rel=1e-12, abs=0.0)
+        # The relative lift is 0.1 / origin; a rounded adjusted arm level would erase it.
+        assert result.require_lift().value == pytest.approx(0.1 / origin, rel=1e-12, abs=0.0)
+
 
 class TestLargeOffsetLogRatio:
     """The joint log ratio is formed from the raw arm means, never as a
@@ -2508,6 +2538,251 @@ class TestLargeOffsetLogRatio:
         se_t = se_log_mean(self.VAR_Y, mean_t, self.N)
         se_c = se_log_mean(self.VAR_Y, mean_c, self.N)
         assert row.require_lift().log_se == math.hypot(se_t, se_c)
+
+
+class TestAdditiveContrastSurvivesLargeOffset:
+    """The additive contrast is the exact difference of the two arm means, formed
+    from the retained centered pieces before either arm level is rounded.
+
+    At origin 1.7e15 the float spacing is 0.25, so each arm's mean rounds to the
+    origin and subtracting the rounded levels returns 0 for a true difference of
+    96/1536 = 0.0625 (48 versus 144 units at a +1 residual). Origin 10 keeps both
+    levels exact and is the control.
+    """
+
+    N = 1536
+
+    @classmethod
+    def _arm(cls, group_id: str, origin: float, ones: int) -> ArmStats:
+        # Residuals are 0 or +1, so the centered first and second sums are both ``ones``.
+        return ArmStats(
+            study_id="exp1",
+            metric="rev",
+            group_id=group_id,
+            n=cls.N,
+            ref_y=origin,
+            cy1=float(ones),
+            cy2=float(ones),
+        )
+
+    @classmethod
+    def _oracle_se(cls, ones_c: int, ones_t: int) -> float:
+        """Welch standard error of the mean difference from exact rationals, rounded once."""
+        from fractions import Fraction
+
+        def var(k: int) -> Fraction:
+            return (Fraction(k) - Fraction(k * k, cls.N)) / (cls.N - 1)
+
+        return math.sqrt(float((var(ones_c) + var(ones_t)) / cls.N))
+
+    @classmethod
+    def _oracle_log_rr(cls, origin: float) -> float:
+        """``log(mean_t / mean_c)`` at 60 significant digits from the exact arm means."""
+        from decimal import Decimal, localcontext
+
+        with localcontext() as ctx:
+            ctx.prec = 60
+            base = Decimal(origin)
+            mean_c = base + Decimal(48) / Decimal(cls.N)
+            mean_t = base + Decimal(144) / Decimal(cls.N)
+            return float((mean_t / mean_c).ln())
+
+    def test_binomial_sidecar_difference_is_the_exact_mean_difference(self):
+        from increment.estimation.engine import _binomial_abs_sidecar
+
+        control = self._arm("control", 1.7e15, 48)
+        treatment = self._arm("treatment", 1.7e15, 144)
+        diff, _ = _binomial_abs_sidecar(treatment, control)
+        assert diff == 0.0625
+
+    @pytest.mark.parametrize("origin", [10.0, 1.7e15])
+    def test_additive_difference_is_the_exact_mean_difference(self, origin: float):
+        control = self._arm("control", origin, 48)
+        treatment = self._arm("treatment", origin, 144)
+        (row,) = estimate_lift(
+            metrics=[_mean_metric()],
+            summary=_summary_df([control, treatment]),
+            control_group="control",
+        ).results
+
+        assert row.abs_diff == 0.0625
+        assert row.abs_se == pytest.approx(self._oracle_se(48, 144), rel=1e-12)
+        assert row.abs_se == pytest.approx(0.008664366916957131, rel=1e-12)
+
+        lift = row.require_lift()
+        assert lift.log_mean is not None
+        assert lift.log_mean == pytest.approx(self._oracle_log_rr(origin), rel=1e-9, abs=0.0)
+
+
+class TestCupedContrastSurvivesLargeOffset:
+    """CUPED's joint log ratio is formed from the exact adjusted contrast, not from the difference
+    of two adjusted levels that were each rounded to the origin.
+
+    The covariate is balanced across arms (sum zero, +1 on the first half of units, -1 on the
+    rest) and carries the same mean in both arms, so the adjustment vanishes and the adjusted
+    contrast is the 0.0625 of ``TestAdditiveContrastSurvivesLargeOffset``. At origin 1.7e15 the
+    rounded levels coincide, so ``stable_log_ratio(c.mean, t.mean)`` would return 0.
+    """
+
+    N = 1536
+
+    @classmethod
+    def _arm(cls, group_id: str, origin: float, ones: int) -> ArmStats:
+        # The outcome residual is 1 on the first ``ones`` units (all inside the +1 covariate
+        # half, since ``ones <= N / 2``), so the residual cross moment equals ``ones``.
+        return ArmStats(
+            study_id="exp1",
+            metric="rev",
+            group_id=group_id,
+            n=cls.N,
+            ref_y=origin,
+            cy1=float(ones),
+            cy2=float(ones),
+            ref_x=3.0,
+            cx1=0.0,
+            cx2=float(cls.N),
+            cxy=float(ones),
+            x_role="covariate",
+        )
+
+    @staticmethod
+    def _oracle_log_rr(origin: float) -> float:
+        """``log(mean_t / mean_c)`` at 60 significant digits from the exact adjusted means."""
+        from decimal import Decimal, localcontext
+
+        with localcontext() as ctx:
+            ctx.prec = 60
+            base = Decimal(origin)
+            mean_c = base + Decimal(48) / Decimal(1536)
+            mean_t = base + Decimal(144) / Decimal(1536)
+            return float((mean_t / mean_c).ln())
+
+    @pytest.mark.parametrize("origin", [10.0, 1.7e15])
+    def test_cuped_difference_is_the_exact_adjusted_contrast(self, origin: float):
+        control = self._arm("control", origin, 48)
+        treatment = self._arm("treatment", origin, 144)
+        (row,) = estimate_lift(
+            metrics=[_mean_metric()],
+            summary=_summary_df([control, treatment]),
+            control_group="control",
+            methods=[Method(name="cuped", variance_reduction="cuped")],
+        ).results
+
+        assert row.abs_diff == 0.0625
+        lift = row.require_lift()
+        assert lift.log_mean is not None
+        assert lift.log_mean == pytest.approx(self._oracle_log_rr(origin), rel=1e-9, abs=0.0)
+        assert lift.value > 0.0
+
+
+class TestUnitDenominatorRatioCupedTranslation:
+    """A unit-denominator ratio under CUPED must not move its null when the covariate is shifted
+    by an exact constant.
+
+    The covariate is ``h * tick`` with ``h = 2**-52``. Its within-arm covariance with the outcome
+    fixes theta near ``2**52``, so both adjusted arm means are exactly 9 and the contrast is null.
+    Translating the covariate by 1 leaves every centered covariate difference unchanged, so the
+    adjusted contrast and its sampling p-value must stay at 0 and 1.
+    """
+
+    H = 2.0**-52
+    TICKS = {
+        "control": np.array([0.0, 1.0, 0.0, 1.0]),
+        "treatment": np.array([1.0, 2.0, 1.0, 2.0]),
+    }
+    RESIDUAL = np.array([-1.0, -1.0, 1.0, 1.0]) / 8.0
+
+    @classmethod
+    def _arm(cls, group_id: str, shift: float) -> ArmStats:
+        ticks = cls.TICKS[group_id]
+        y = 8.0 + ticks + cls.RESIDUAL
+        x = cls.H * ticks + shift
+        d = np.ones_like(y)
+        ref_y, ref_x, ref_d = float(y.mean()), float(x.mean()), float(d.mean())
+        ry, rx, rd = y - ref_y, x - ref_x, d - ref_d
+        return ArmStats(
+            study_id="exp1",
+            metric="rpo",
+            group_id=group_id,
+            n=len(y),
+            ref_y=ref_y,
+            cy1=float(ry.sum()),
+            cy2=float((ry * ry).sum()),
+            ref_x=ref_x,
+            cx1=float(rx.sum()),
+            cx2=float((rx * rx).sum()),
+            cxy=float((ry * rx).sum()),
+            x_role="covariate",
+            ref_den=ref_d,
+            cden1=float(rd.sum()),
+            cden2=float((rd * rd).sum()),
+            cden3=float((rd * rd * rd).sum()),
+            cyden=float((ry * rd).sum()),
+            cxden=float((rx * rd).sum()),
+        )
+
+    @pytest.mark.parametrize("shift", [0.0, 1.0])
+    def test_null_contrast_survives_covariate_translation(self, shift: float):
+        control = self._arm("control", shift)
+        treatment = self._arm("treatment", shift)
+        (row,) = estimate_lift(
+            metrics=[_ratio_metric("rpo")],
+            summary=_summary_df([control, treatment]),
+            control_group="control",
+            methods=[Method(name="cuped", variance_reduction="cuped")],
+        ).results
+
+        assert row.abs_diff == pytest.approx(0.0, abs=1e-12)
+        assert row.p_value() == pytest.approx(1.0, abs=1e-9)
+
+
+class TestRatioAbsoluteDifferenceSurvivesLargeOffset:
+    """An unadjusted unit-denominator ratio's absolute contrast is the exact difference of its
+    two arm ratios, not the difference of two ratios each rounded to the origin.
+
+    Same balanced layout as :class:`TestCupedContrastSurvivesLargeOffset` with a denominator of
+    exactly 1 per unit, so each arm's ratio equals its mean outcome: 48 and 144 unit residuals
+    give means 0.03125 and 0.09375 above the origin and the exact contrast is 0.0625. At origin
+    1.7e15 each rounded level is the origin itself, so subtracting the rounded ratios returns 0.
+    """
+
+    N = 1536
+
+    @classmethod
+    def _arm(cls, group_id: str, origin: float, ones: int) -> ArmStats:
+        return ArmStats(
+            study_id="exp1",
+            metric="rpo",
+            group_id=group_id,
+            n=cls.N,
+            ref_y=origin,
+            cy1=float(ones),
+            cy2=float(ones),
+            ref_den=1.0,
+            cden1=0.0,
+            cden2=0.0,
+            cden3=0.0,
+            cyden=0.0,
+        )
+
+    @pytest.mark.parametrize("origin", [10.0, 1.7e15])
+    def test_unadjusted_ratio_difference_is_the_exact_contrast(self, origin: float):
+        control = self._arm("control", origin, 48)
+        treatment = self._arm("treatment", origin, 144)
+        (row,) = estimate_lift(
+            metrics=[_ratio_metric("rpo")],
+            summary=_summary_df([control, treatment]),
+            control_group="control",
+            methods=[Method(name="unadjusted")],
+        ).results
+
+        assert row.abs_diff == pytest.approx(0.0625, rel=1e-9)
+        # Exact relative lift: log((origin + 144/1536) / (origin + 48/1536)), from rationals only.
+        exact_gain = Fraction(144, 1536) - Fraction(48, 1536)
+        expected_log_rr = math.log1p(float(exact_gain / (Fraction(origin) + Fraction(48, 1536))))
+        assert row.require_lift().log_mean == pytest.approx(expected_log_rr, rel=1e-9, abs=0.0)
+        p_value = row.p_value()
+        assert p_value is not None and p_value < 0.05
 
 
 class TestBinomialDirectionalAlphaConvention:

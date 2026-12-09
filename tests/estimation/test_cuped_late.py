@@ -17,7 +17,7 @@ import pytest
 from increment import CupedCovariate
 from increment.errors import IncrementRuntimeWarning, InvalidRequestError, UnsupportedRequestError
 from increment.estimation.armstats import ArmStats, centered_row_from_raw_sums
-from increment.estimation.cuped import cuped_adjust, pooled_theta
+from increment.estimation.cuped import cuped_adjust, fit_cuped, pooled_theta
 from increment.estimation.decision_types import ArmHypothesisKey, MethodHypothesisKey
 from increment.estimation.encouragement import (
     _first_stage,
@@ -145,22 +145,21 @@ def _TOTALS_SCHEMA():
 
 
 def test_cuped_late_numerator_is_exactly_the_cuped_itt_abs_diff():
-    """cuped-LATE == cuped-ITT ``abs_diff`` / compliance, EXACTLY.
+    """cuped-LATE == cuped-ITT ``abs_diff`` / compliance, exactly.
 
-    Both sides build the numerator from the same per-pair pooled theta and
-    the same per-arm-adjusted-THEN-differenced op order, so the two rows in
-    one report never display mutually inconsistent ratios. Float equality
-    (not approx) is the point: it is what pins the shared theta.
+    Both sides take the numerator from one fitted CUPED state
+    (``CupedFit.adjusted_contrast``), so the two rows in one report never
+    display mutually inconsistent ratios. Float equality (not approx) is the
+    point: it is what pins the shared theta and the shared contrast.
     """
     rows = _rows(theta_d=0.05)
     c, t = _arms(rows)
 
     (itt,) = estimate_lift([METRIC], rows, control_group="control", methods=CUPED).results
-    c_adj, t_adj = cuped_adjust([c, t])
-    numerator = t_adj.mean - c_adj.mean
+    numerator = fit_cuped([c, t]).adjusted_contrast(t, c)
 
     assert itt.abs_diff is not None
-    assert itt.abs_diff == numerator, "ITT abs_diff must BE the adjusted-mean difference"
+    assert itt.abs_diff == numerator, "ITT abs_diff is the adjusted contrast"
 
     b, _ = _first_stage(t, c)
     tau, _, _ = _late_additive_cuped(t, c)

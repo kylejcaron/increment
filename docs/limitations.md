@@ -216,7 +216,6 @@ that skew was found. The unchanged interval may under-cover in some measured reg
 
     [Recorded measurements and scope](reference/validation-evidence.md#ratio-denominator-skew-calibration).
 
-
     The check runs where its inputs are defined. `from_definitions`, `from_unit_day_artifact`,
     `from_frame` summaries and panels and current `from_moments` cubes carry the third
     moment through every partition merge (day slices, breakout cells) and reach the same
@@ -279,6 +278,10 @@ is an observational selector, not a general randomized arm-lift option.
     a zero one can leave no finite ratio point. Absolute-scale estimation is supported
     directly by observational adjusted methods, encouragement LATE, switchback contrasts,
     and sitewide impact APIs.
+
+    Scalar CUPED's additive contrast is formed the same way, from exact centered moments
+    and rounded once, so translating its covariate by a constant leaves a true-null
+    contrast at zero.
 
     A randomized experiment is not shut out, though. `sitewide()` derives an additive
     effect directly from enrolled-arm moments, so it is a conditional randomized route for a
@@ -364,6 +367,14 @@ unequal allocation and arm-specific slopes were not tested. Treat these figures 
 evidence for that design, not as a correction factor for your interval.
 
 [Recorded measurements and scope](reference/validation-evidence.md#scalar-cuped-coefficient-measurement).
+
+### Exact contrasts start from stored float moments
+
+The exact ratio absolute differences cover unadjusted, CUPED-adjusted, and clustered ratios; the
+exact ratio log lift covers unadjusted and CUPED-adjusted ratios that are not clustered. Both, and the exact sequential
+covariate centre, are exact over the arm moments as stored. Those moments are
+float sums, so the float rounding inside their computation is not removed; the rationals only
+avoid rounding again after them.
 
 
 ### Mixed-covariate linear CUPED is fixed-horizon approximate

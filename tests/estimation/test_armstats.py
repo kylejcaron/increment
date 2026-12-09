@@ -1857,3 +1857,17 @@ def test_a_unit_frame_and_its_exported_moments_decide_alike_beyond_the_former_ar
         counts = (row.binomial_set.x_c, row.binomial_set.n_c, row.binomial_set.x_t)
         assert counts == (x_c, n_c, x_t) and row.binomial_set.n_t == n_t
     assert from_units[0].binomial_set == from_cube[0].binomial_set
+
+
+class TestMeanDifferenceSaturatesPastFloatRange:
+    """An exact contrast beyond float64 is an infinity of its sign, not an OverflowError."""
+
+    def test_contrast_past_float_range_is_an_infinity(self):
+        hi = ArmStats(
+            study_id="s", metric="rev", group_id="treatment", n=2, ref_y=1e308, cy1=0.0, cy2=0.0
+        )
+        lo = ArmStats(
+            study_id="s", metric="rev", group_id="control", n=2, ref_y=-1e308, cy1=0.0, cy2=0.0
+        )
+        assert hi.mean_y_difference(lo) == math.inf
+        assert lo.mean_y_difference(hi) == -math.inf

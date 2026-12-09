@@ -321,7 +321,7 @@ def test_a_mean_metric_reads_its_moments_as_stored():
     """Nothing declares a mean metric's arms 0/1, so the counts they happen to reconstruct do
     not replace the moments the producer stored."""
     from increment.estimation.inference import infer_lift
-    from increment.estimation.variance import se_log_mean, stable_log_ratio
+    from increment.estimation.variance import se_log_mean, stable_log_ratio_from_difference
 
     control, treatment = _arms("warehouse_producer")
     c, t = control.to_summary(), treatment.to_summary()
@@ -329,7 +329,9 @@ def test_a_mean_metric_reads_its_moments_as_stored():
         metric="conv",
         group_id="treatment",
         method="unadjusted",
-        log_rr=stable_log_ratio(c.mean, t.mean),
+        log_rr=stable_log_ratio_from_difference(
+            treatment.mean_y_difference(control), c.mean, t.mean
+        ),
         se_t=se_log_mean(t.var, t.mean, t.n),
         se_c=se_log_mean(c.var, c.mean, c.n),
         alpha=_alpha(_DRIFT_TAIL, "two-sided"),

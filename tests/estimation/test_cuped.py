@@ -785,6 +785,16 @@ class TestCupedFit:
             expected = arm.mean_y() - fit.theta * (arm.mean_x() - fit.mean_x_pooled)
             assert fit.adjusted_mean(arm) == pytest.approx(expected, rel=1e-14)
 
+    def test_exact_anchor_is_the_rational_pooled_covariate_mean(self):
+        control, treatment = self._pair()
+        fit = fit_cuped([control, treatment])
+        total = control.n + treatment.n
+        exact = (
+            control.n * control.exact_mean_x() + treatment.n * treatment.exact_mean_x()
+        ) / total
+        assert fit.exact_mean_x_pooled == exact
+        assert fit.mean_x_pooled == pytest.approx(float(exact), rel=1e-14)
+
     def test_residual_var_is_the_centered_quadratic_form(self):
         control, treatment = self._pair()
         fit = fit_cuped([control, treatment])
@@ -925,7 +935,10 @@ class TestPooledAnchorProjections:
         assert result.abs_se is not None
         assert result.abs_se == pytest.approx(math.sqrt(v_abs), rel=1e-12)
         assert result.abs_se == pytest.approx(math.sqrt(t_adj.var / t_adj.n + c_adj.var / c_adj.n))
-        assert result.abs_diff == t_adj.mean - c_adj.mean
+        # The contrast is the fit's exact difference of the adjusted arm means, rounded once.
+        assert result.abs_diff == fit_cuped([control, treatment]).adjusted_contrast(
+            treatment, control
+        )
 
     def test_point_estimates_stay_on_their_own_scales(self):
         treatment, control, result = self._result()
@@ -2081,3 +2094,141 @@ def test_cuped_refusal_carries_code(code, build):
     with pytest.raises(InvalidRequestError) as exc_info:
         build()
     assert exc_info.value.code == code
+
+
+class TestCovariateTranslationLeavesNullUnchanged:
+    """A translation of the covariate is a change of units, not of the data, so
+    a true-null adjusted contrast must stay null. The witness has a within-arm
+    slope of 2**52: each arm's covariate mean must enter the adjustment exactly,
+    or its rounding error is multiplied by that slope."""
+
+    H = 2.0**-52
+    NOISE = (-1.0, -1.0, 1.0, 1.0)
+    CONTROL_TICKS = (0, 1, 0, 1)
+    TREATMENT_TICKS = (1, 2, 1, 2)
+
+    @classmethod
+    def _rows(cls, ticks: tuple[int, ...], copies: int) -> list[tuple[float, float]]:
+        """(tick, y) pairs; y = 8 + tick + noise/8 is exact in binary."""
+        return [
+            (float(tick), 8.0 + tick + eps / 8.0)
+            for _ in range(copies)
+            for tick, eps in zip(ticks, cls.NOISE, strict=True)
+        ]
+
+    @classmethod
+    def _arm(
+        cls,
+        ticks: tuple[int, ...],
+        *,
+        shift: float,
+        copies: int,
+        group_id: str,
+        effect: float = 0.0,
+    ) -> ArmStats:
+        rows = cls._rows(ticks, copies)
+        ys = [Fraction(y) + Fraction(effect) for _, y in rows]
+        xs = [Fraction(shift) + Fraction(t) * Fraction(cls.H) for t, _ in rows]
+        n = len(rows)
+        ref_y = float(sum(ys) / n)
+        ref_x = shift
+        return ArmStats(
+            study_id="s",
+            metric="rev",
+            group_id=group_id,
+            n=n,
+            ref_y=ref_y,
+            cy1=float(sum(y - Fraction(ref_y) for y in ys)),
+            cy2=float(sum((y - Fraction(ref_y)) ** 2 for y in ys)),
+            ref_x=ref_x,
+            cx1=float(sum(x - Fraction(ref_x) for x in xs)),
+            cx2=float(sum((x - Fraction(ref_x)) ** 2 for x in xs)),
+            cxy=float(
+                sum(
+                    (y - Fraction(ref_y)) * (x - Fraction(ref_x))
+                    for y, x in zip(ys, xs, strict=True)
+                )
+            ),
+            x_role="covariate",
+        )
+
+    @classmethod
+    def _exact_contrast(cls, *, shift: float, copies_treatment: int) -> Fraction:
+        """Oracle: exact adjusted contrast from exact rationals, no ArmStats."""
+        stats = []
+        for ticks, copies in ((cls.CONTROL_TICKS, 1), (cls.TREATMENT_TICKS, copies_treatment)):
+            rows = cls._rows(ticks, copies)
+            ys = [Fraction(y) for _, y in rows]
+            xs = [Fraction(shift) + Fraction(t) * Fraction(cls.H) for t, _ in rows]
+            n = len(rows)
+            my = sum(ys, Fraction(0)) / n
+            mx = sum(xs, Fraction(0)) / n
+            syx = sum(((y - my) * (x - mx) for y, x in zip(ys, xs, strict=True)), Fraction(0))
+            sxx = sum(((x - mx) ** 2 for x in xs), Fraction(0))
+            stats.append((n, my, mx, syx, sxx))
+        (n_c, my_c, mx_c, syx_c, sxx_c), (n_t, my_t, mx_t, syx_t, sxx_t) = stats
+        theta = ((syx_c / (n_c - 1)) / n_c + (syx_t / (n_t - 1)) / n_t) / (
+            (sxx_c / (n_c - 1)) / n_c + (sxx_t / (n_t - 1)) / n_t
+        )
+        return (my_t - my_c) - theta * (mx_t - mx_c)
+
+    @pytest.mark.parametrize("copies_treatment", [1, 3])
+    @pytest.mark.parametrize("shift", [0.0, 1.0])
+    def test_adjusted_contrast_survives_translation_for_a_true_null(
+        self, shift: float, copies_treatment: int
+    ):
+        control = self._arm(self.CONTROL_TICKS, shift=shift, copies=1, group_id="control")
+        treatment = self._arm(
+            self.TREATMENT_TICKS, shift=shift, copies=copies_treatment, group_id="treatment"
+        )
+        expected = self._exact_contrast(shift=shift, copies_treatment=copies_treatment)
+        assert expected == 0  # the oracle itself: a true null
+        control_adj, treatment_adj = cuped_adjust([control, treatment])
+        assert treatment_adj.mean - control_adj.mean == pytest.approx(0.0, abs=1e-12)
+
+    @pytest.mark.parametrize("shift", [0.0, 1.0])
+    def test_adjusted_contrast_keeps_a_true_effect_under_translation(self, shift: float):
+        """Control: translation must not erase a real effect. The treatment is the null
+        arm lifted by exactly 1, so the adjusted contrast stays 1 at every origin."""
+        control = self._arm(self.CONTROL_TICKS, shift=shift, copies=1, group_id="control")
+        treatment = self._arm(
+            self.TREATMENT_TICKS, shift=shift, copies=1, group_id="treatment", effect=1.0
+        )
+        control_adj, treatment_adj = cuped_adjust([control, treatment])
+        assert treatment_adj.mean - control_adj.mean == pytest.approx(1.0, abs=1e-12)
+
+
+class TestContrastSaturatesPastFloatRange:
+    """An exact contrast beyond float64 is an infinity of its sign, and a
+    non-finite slope reaches the caller as a non-finite value, never as a bare
+    ``OverflowError`` or ``ValueError`` from ``Fraction``."""
+
+    @staticmethod
+    def _arm(group_id: str, ref_y: float) -> ArmStats:
+        return ArmStats(
+            study_id="s",
+            metric="rev",
+            group_id=group_id,
+            n=2,
+            ref_y=ref_y,
+            cy1=0.0,
+            cy2=0.0,
+            ref_x=0.0,
+            cx1=0.0,
+            cx2=0.0,
+            cxy=0.0,
+            x_role="covariate",
+        )
+
+    def test_adjusted_contrast_is_an_infinity_not_an_overflow(self):
+        treatment = self._arm("treatment", 1e308)
+        control = self._arm("control", -1e308)
+        fit = CupedFit(theta=1.0, mean_x_pooled=0.0, arms=(control, treatment))
+        assert fit.adjusted_contrast(treatment, control) == math.inf
+
+    def test_non_finite_slope_yields_non_finite_levels(self):
+        treatment = self._arm("treatment", 1.0)
+        control = self._arm("control", 0.0)
+        fit = CupedFit(theta=math.inf, mean_x_pooled=0.0, arms=(control, treatment))
+        assert not math.isfinite(fit.adjusted_mean(treatment))
+        assert not math.isfinite(fit.adjusted_contrast(treatment, control))

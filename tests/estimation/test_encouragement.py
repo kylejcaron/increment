@@ -1604,6 +1604,40 @@ class TestLateRelativePassesTheConstituentMagnitude:
             assert magnitude > 0.0
 
 
+class TestUnadjustedLateNumeratorIsTheExactItt:
+    """The unadjusted LATE numerator is the exact arm difference, the value the ITT row
+    reports as ``abs_diff``. At origin 1.7e15 each arm mean rounds to the origin, so
+    subtracting rounded means returns 0 for a true difference of 96/1536 = 0.0625.
+    """
+
+    N = 1536
+
+    @classmethod
+    def _arm(cls, group_id: str, ones: int, uptake: int) -> ArmStats:
+        return ArmStats(
+            study_id="exp1",
+            metric="rev",
+            group_id=group_id,
+            n=cls.N,
+            ref_y=1.7e15,
+            cy1=float(ones),
+            cy2=float(ones),
+            sum_d=float(uptake),
+            cyd=0.0,
+            cy2d=0.0,
+        )
+
+    def test_numerator_is_the_itt_abs_diff_over_the_first_stage(self):
+        from increment.estimation.encouragement import _first_stage, _late_additive
+
+        treatment = self._arm("treatment", 144, 768)
+        control = self._arm("control", 48, 384)
+        tau, _ = _late_additive(treatment, control)
+        b, _ = _first_stage(treatment, control)
+        assert tau == treatment.mean_y_difference(control) / b
+        assert tau == 0.0625 / 0.25
+
+
 def _armstats_no_uptake(group_id: str) -> ArmStats:
     """An arm with no materialised uptake family at all -- ``cyd`` stays
     ``None``, the precondition ``_late_relative`` refuses on by name."""
