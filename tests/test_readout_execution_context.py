@@ -3113,7 +3113,8 @@ def test_default_breakout_on_triggered_experiment_reads_declared_populations_onl
 
 
 @pytest.mark.integration
-def test_default_breakout_refuses_triggered_only_provider_before_reads(tmp_path):
+@pytest.mark.parametrize("declared", [("triggered",), ()])
+def test_default_breakout_refuses_provider_without_assigned_before_reads(tmp_path, declared):
     import warnings
     from dataclasses import replace
 
@@ -3122,7 +3123,7 @@ def test_default_breakout_refuses_triggered_only_provider_before_reads(tmp_path)
     from increment.kernel.resolver import run as run_experiment
 
     (experiment, resolver), _ = definitions_source(tmp_path, trigger=True, return_binding=True)
-    provider = _metered_assigned_provider(held_source(resolver), declared=("triggered",))
+    provider = _metered_assigned_provider(held_source(resolver), declared=declared)
     experiment = replace(
         experiment,
         views=(View(view="breakout", grain="total"),),
@@ -3140,6 +3141,7 @@ def test_default_breakout_refuses_triggered_only_provider_before_reads(tmp_path)
             warnings.simplefilter("ignore", IncrementWarning)
             run_experiment(experiment, reader, options={"population": None})
         assert refused.value.code == "evidence.operation_unavailable"
+        assert provider.scope_calls == 0
         assert provider.reads == []
     finally:
         reader.close()

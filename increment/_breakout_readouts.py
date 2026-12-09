@@ -16,7 +16,7 @@ from increment._analysis_config import (
 )
 from increment._day_axis import require_arm_state
 from increment._evidence_loaders import breakout_readout_source
-from increment._evidence_refusals import _TRIGGER_UNSUPPORTED
+from increment._evidence_refusals import _TRIGGER_UNSUPPORTED, require_population
 from increment._evidence_scopes import trigger_scope_populations
 from increment._evidence_types import (
     BreakoutIdentity,
@@ -470,6 +470,8 @@ def run_breakout_rows(
         if population is None and experiment is not None and experiment.trigger is not None
         else (singular,)
     )
+    if not populations:
+        require_population(binding.source, singular)
     if "triggered" in populations:
         if isinstance(binding.state, ContrastAnalysisState):
             _refuse(
