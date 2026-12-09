@@ -4802,7 +4802,7 @@ def test_policy_value_reads_the_residualized_outcome():
     assert rule.policy_value.value == pytest.approx(y[d == 1].mean() - y[d == 0].mean())
 
 
-def _fold_residuals(f, weights, ids):
+def _fold_residuals(f, weights, ids, cluster_weight="member_count"):
     inner = ~outer_split(f["unit_ids"], test_size=0.5, seed=11, stratify=f["d"], cluster_ids=ids)
     y, d, spend = f["y"][inner], f["d"][inner], f["cols"]["spend"][inner]
     ids_in = None if ids is None else ids[inner]
@@ -4819,6 +4819,7 @@ def _fold_residuals(f, weights, ids):
             {"spend": spend[~val]},
             interact=[SPEND],
             cluster_ids=None if ids_in is None else ids_in[~val],
+            cluster_weight=cluster_weight,
         )
         score[val] = model.score_state.score({"spend": spend[val]})
         baseline = model.baseline_index({"spend": spend[val]}, int(val.sum()))
@@ -4862,7 +4863,7 @@ def test_clustered_selection_uses_the_residualized_inner_outcome(cluster_weight,
         cluster_weight=cluster_weight,
     )
     weights = _target_weights(ids, cluster_weight)
-    inner, folds, score, r = _fold_residuals(f, weights, ids)
+    inner, folds, score, r = _fold_residuals(f, weights, ids, cluster_weight)
     y_in, d, ids_in = f["y"][inner], f["d"][inner], ids[inner]
     expected = _cluster_net_benefits(
         score,
