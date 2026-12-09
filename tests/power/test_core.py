@@ -3736,6 +3736,61 @@ class TestBoundedDomain:
         )
         assert code != "power.bounded_metric.rate_above_one"
 
+    @pytest.mark.parametrize("invalid_segment", ["A", "B"])
+    def test_minimum_detectable_effect_refuses_an_invalid_baseline_in_either_segment(
+        self, invalid_segment
+    ):
+        """A bounded baseline outside (0, 1) is refused in either segment, as the lift
+        solvers refuse it, before any minimum detectable effect is computed."""
+        invalid = Baseline(mean=1.5, var=0.1)
+        valid = Baseline.from_proportion(0.5)
+        baseline_a, baseline_b = (invalid, valid) if invalid_segment == "A" else (valid, invalid)
+        with pytest.raises(CodedError) as refusal:
+            segment_pairwise_minimum_detectable_effect(
+                20_000,
+                0.5,
+                0.5,
+                baseline_a,
+                ArmPlanningProcedure.standard("conversion"),
+                baseline_b=baseline_b,
+            )
+        assert refusal.value.code == "power.bounded_metric.baseline"
+
+    def test_wrong_tail_does_not_mask_a_rate_above_one(self):
+        """Segment B at p=0.9 with lift 0.5 implies a rate of 1.35. Refusing the wrong
+        tail first would send the caller to flip the alternative while the rate stays
+        above one."""
+        procedure = ArmPlanningProcedure.standard("conversion", alternative="greater")
+        code = self._refusal_code(
+            lambda: self._segment_plan(
+                "required",
+                0.1,
+                0.5,
+                Baseline.from_proportion(0.5),
+                Baseline.from_proportion(0.9),
+                procedure,
+            )
+        )
+        assert code == "power.bounded_metric.rate_above_one"
+
+    @pytest.mark.parametrize("solver", ["required", "forward"])
+    def test_degenerate_segment_does_not_mask_a_rate_above_one_in_the_other(self, solver):
+        """Segment A at lift 1.0 on p=0.5 is a rate of exactly one, which the count route
+        refuses as degenerate. Segment B at p=0.9 with lift 0.2 implies 1.08, a refusal
+        in its own right that must not be reported as A's degeneracy."""
+        procedure = ArmPlanningProcedure.standard("conversion")
+        code = self._refusal_code(
+            lambda: self._segment_plan(
+                solver,
+                1.0,
+                0.2,
+                Baseline.from_proportion(0.5),
+                Baseline.from_proportion(0.9),
+                procedure,
+            )
+        )
+        assert code == "power.bounded_metric.rate_above_one"
+
 
 class TestFirstCrossingAndUnattainability:
     """In the decreasing direction the noncentrality peaks; the answer is
@@ -5827,6 +5882,23 @@ class TestSegmentStructuralReference:
         code = self._code(lambda: self._call("required", 0, self._bernoulli(), procedure))
         assert code == self.FIXED
 
+    def test_forced_finite_sample_names_an_adjusted_segment_as_unavailable(self):
+        """A factor-absorbed segment B makes the plan adjusted, so the forced finite-sample
+        plan is refused as an unavailable method, not as a route choice."""
+        procedure = self._procedure("finite_sample")
+        code = self._code(
+            lambda: segment_pairwise_required_sample_size(
+                0.2,
+                0.2,
+                0.5,
+                0.5,
+                self._bernoulli(),
+                procedure=procedure,
+                baseline_b=Baseline(mean=0.5, var=0.25, icc=0.2),
+            )
+        )
+        assert code == "estimation.binomial.finite_sample_unavailable"
+
     @pytest.mark.parametrize(
         ("baseline_factory", "n_per_arm"),
         [("_bernoulli", 382), ("_pilot", 800)],
@@ -5861,8 +5933,11 @@ class TestSegmentStructuralReference:
     def test_rate_of_exactly_one_refuses_separately_at_every_size(self, n_per_arm):
         procedure = self._procedure("auto")
         baseline = self._bernoulli()
-        code = self._code(lambda: self._call("forward", n_per_arm, baseline, procedure, r_a=1.0))
-        assert code == self.DEGENERATE
+        with pytest.raises(CodedError) as refusal:
+            self._call("forward", n_per_arm, baseline, procedure, r_a=1.0)
+        assert refusal.value.code == self.DEGENERATE
+        assert type(refusal.value.context["rate"]) is float
+        assert refusal.value.context["rate"] == 1.0
         code = self._code(lambda: self._call("required", 0, baseline, procedure, r_a=1.0))
         assert code == self.DEGENERATE
 

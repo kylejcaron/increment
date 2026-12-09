@@ -258,7 +258,6 @@ def _prepare_pairwise_baseline(
     support = arm_planning_support(procedure, baseline=baseline)
     if isinstance(support, Unsupported):
         refuse_unsupported(support)
-    _require_pairwise_finite_sample_plannable(procedure)
     return procedure, baseline
 
 
@@ -393,6 +392,7 @@ def _prepare_pairwise(
     else:
         procedure, baseline_b = _prepare_pairwise_baseline(procedure, baseline_b, caller)
     _validate_pairwise_baselines(baseline_a, baseline_b)
+    _require_pairwise_finite_sample_plannable(procedure)
 
     if design is None:
         design = PowerDesign()
@@ -452,6 +452,14 @@ def _smallest_splittable(
     return _smallest_admissible_size(2, 2, ceiling, splits) or 2
 
 
+def _refuse_segment_bounded_baselines(
+    procedure: ArmPlanningProcedure, baseline_a: Baseline, baseline_b: Baseline
+) -> None:
+    """Refuse an invalid bounded baseline in either segment before any lift or size is read."""
+    _bounded_preflight(procedure, baseline_a, null_lift=0.0)
+    _bounded_preflight(procedure, baseline_b, null_lift=0.0)
+
+
 def _refuse_segment_rates_above_one(
     procedure: ArmPlanningProcedure,
     baseline_a: Baseline,
@@ -466,18 +474,23 @@ def _refuse_segment_rates_above_one(
     ``mean * (1 + r)``, the rule the single-arm solvers apply to a supplied lift.
     A rate of exactly one leaves no failures in that segment's treatment arm, so
     on the count route no realization supplies the asymptotic reference at any
-    size; that is refused as degenerate.
+    size; that is refused as degenerate once both segments pass the domain check.
     """
     if not _is_bounded_metric(procedure):
         return
+    _refuse_segment_bounded_baselines(procedure, baseline_a, baseline_b)
+    checked = []
     for segment, baseline, lift in (("A", baseline_a, r_a), ("B", baseline_b, r_b)):
-        _bounded_preflight(procedure, baseline, null_lift=0.0)
         rate = _written_rate(baseline.mean, lift, 1.0)
         if rate > 1:
             _refuse_rate_above_one(
                 procedure, baseline, rate, role="alternative", relative_lift=lift
             )
-        if rate == 1.0 and _pairwise_count_routed(procedure):
+        checked.append((segment, rate))
+    if not _pairwise_count_routed(procedure):
+        return
+    for segment, rate in checked:
+        if rate == 1.0:
             _raise(
                 "power.segment_pairwise_reference_degenerate",
                 segment=segment,
@@ -550,12 +563,12 @@ def segment_pairwise_required_sample_size(
     theta = _pairwise_theta(r_a, r_b)
     if decision.null_lift != 0.0:
         _raise("power.segment_pairwise_required", null_lift=decision.null_lift)
+    _refuse_segment_rates_above_one(procedure, baseline_a, baseline_b, r_a, r_b)
     alternative = decision.alternative
     if alternative == "greater" and theta < 0.0:
         _raise("power.r_a_below", r_a=r_a, r_b=r_b, theta=theta)
     if alternative == "less" and theta > 0.0:
         _raise("power.r_a_above", r_a=r_a, r_b=r_b, theta=theta)
-    _refuse_segment_rates_above_one(procedure, baseline_a, baseline_b, r_a, r_b)
 
     if abs(theta) < 1e-15:
         _raise("power.r_a_r", r_a=r_a, r_b=r_b)
@@ -713,6 +726,7 @@ def segment_pairwise_minimum_detectable_effect(
     )
     if decision.null_lift != 0.0:
         _raise("power.segment_pairwise_minimum", null_lift=decision.null_lift)
+    _refuse_segment_bounded_baselines(procedure, baseline_a, baseline_b)
 
     n_t, n_c = _compute_arms(n_per_arm, design)
     try:
