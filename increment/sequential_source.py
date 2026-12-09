@@ -677,6 +677,7 @@ def auto_register_scalar_mean(  # noqa: PLR0913
             "scalar mean requires randomized assignment (randomized or encouragement design; "
             "assignment to encouragement is itself randomized)",
         )
+    _require_independent_assignment(design)
     arms = _treatment_arms(
         design,
         route="scalar registration",
@@ -842,6 +843,7 @@ def auto_register_bernoulli(
             "automatic Bernoulli registration requires randomized assignment (randomized or "
             "encouragement design; assignment to encouragement is itself randomized)",
         )
+    _require_independent_assignment(design)
     arms = _treatment_arms(
         design,
         route="automatic Bernoulli registration",
@@ -942,8 +944,26 @@ def validate_compliance_policy(plan, design, *, required=False):
     )
 
 
+def _require_independent_assignment(design):
+    """Refuse declared assignment schemes that sequential inference does not construct.
+
+    Only independent or undeclared assignment is accepted; treatment proportions never
+    establish independence.
+    """
+    scheme = getattr(design, "allocation_scheme", None)
+    if scheme not in (None, "independent"):
+        sequential_refuse(
+            "route.unsupported",
+            "sequential inference requires independent fixed-probability assignment; the "
+            "declared allocation scheme has no sequential analysis, and fixed-horizon "
+            "analysis also reports it as an unsupported assignment",
+            allocation_scheme=scheme,
+        )
+
+
 def validate_scalar_mean_design(registration, design):
     """Check observable design restrictions; distributional assumptions are declarations."""
+    _require_independent_assignment(design)
     from fractions import Fraction
 
     models = [m for m in registration.models if isinstance(m, ScalarMeanModel)]

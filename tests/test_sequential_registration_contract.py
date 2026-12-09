@@ -116,6 +116,86 @@ def test_initial_native_mapping_mismatch_refuses_before_querying_new_recipe(reci
         connection.disconnect()
 
 
+def _explicit_mean_plan(specs, design):
+    """A caller-written asymptotic registration bound to *design*."""
+    from increment.frame import synthesise_metric
+    from increment.semantics.models import AnalysisPlan, InferenceSpec
+    from increment.sequential_source import frame_observation_mapping, sequential_definition_id
+    from tests.asymptotic_cases import mean_model, mean_registration
+
+    registration = mean_registration(
+        definitions_id=sequential_definition_id(
+            [synthesise_metric(s) for s in specs],
+            design,
+            transformations=specs,
+            source_mapping=frame_observation_mapping(
+                unit="unit", group="arm", date=None, exposure_date="exposure"
+            ),
+        ),
+        models=(mean_model("outcome"),),
+    )
+    return AnalysisPlan(
+        primary="outcome",
+        inference=InferenceSpec(kind="asymptotic_mean", registration=registration),
+    )
+
+
+@pytest.mark.grid("each declared non-independent scheme on both laws and both registration routes")
+@pytest.mark.parametrize("law", ["bernoulli", "scalar_mean"])
+@pytest.mark.parametrize("scheme", ["blocked", "adaptive", "quota", "fixed_counts"])
+@pytest.mark.parametrize("registered", ["automatic", "explicit"])
+def test_non_independent_assignment_refuses_before_frame_access(law, scheme, registered):
+    from increment.semantics.design import Randomized
+    from increment.semantics.models import AnalysisPlan, InferenceSpec
+
+    design = Randomized(
+        control_group="control",
+        allocation={"control": 0.5, "treatment": 0.5},
+        allocation_scheme=scheme,
+    )
+    if law == "bernoulli":
+        specs = [MetricSpec(name="outcome", type="conversion")]
+        kind = "always_valid"
+        explicit = _plan(specs, "bernoulli", design=design)
+    else:
+        specs = [MetricSpec(name="outcome", type="mean")]
+        kind = "asymptotic_mean"
+        explicit = _explicit_mean_plan(specs, design)
+    automatic = AnalysisPlan(primary="outcome", inference=InferenceSpec(kind=kind))
+    plan = explicit if registered == "explicit" else automatic
+    with pytest.raises(CapabilityError) as exc:
+        from_frame(
+            UnreadFrame(),
+            shape="summary",
+            unit="unit",
+            group="arm",
+            exposure_date="exposure",
+            metrics=specs,
+            experiment_id="experiment",
+            plan=plan,
+            design=design,
+        )
+    assert exc.value.code == "sequential.route.unsupported"
+    assert exc.value.context["allocation_scheme"] == scheme
+
+
+@pytest.mark.parametrize("scheme", [None, "independent"])
+def test_independent_or_omitted_assignment_still_registers_automatically(scheme):
+    from increment.semantics.design import Randomized
+    from increment.semantics.models import AnalysisPlan, InferenceSpec
+
+    design = Randomized(
+        control_group="control",
+        allocation={"control": 0.5, "treatment": 0.5},
+        allocation_scheme=scheme,
+    )
+    specs = [MetricSpec(name="outcome", type="conversion")]
+    plan = AnalysisPlan(primary="outcome", inference=InferenceSpec(kind="always_valid"))
+    experiment, resolver = _summary(_arm_rows(("control", "treatment")), specs, plan, design)
+    assert sequential_snapshot(experiment, resolver) is not None
+    assert design.allocation_scheme == scheme
+
+
 def test_negative_bernoulli_null_ratio_refuses_at_registration():
     from tests.sequential_cases import registration
 
