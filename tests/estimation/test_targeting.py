@@ -4417,6 +4417,11 @@ def test_evaluation_population_preserves_post_trim_equal_cluster_weights():
         {"weighting": "equal"},
         {"split": "outer"},
         {"retention": "overlap_trimmed"},
+        {"score_method": "centered_ipw"},
+        {"score_method": "frozen_dr", "baseline_index": (0.0, 0.0)},
+        {"score_method": "custom", "baseline_index": (0.0, 0.0)},
+        {"baseline_index": (0.0,)},
+        {"baseline_index": (float("nan"), 0.0)},
     ],
 )
 def test_evaluation_population_rejects_inconsistent_provenance(overrides):
@@ -4651,6 +4656,17 @@ def test_constant_baseline_leaves_outcome_untouched_and_empty_main_keeps_zero_ro
     assert v.baseline_slope == 0.0
     assert v.evaluation_population is not None
     assert v.evaluation_population.baseline_index == (0.0,) * v.n_holdout
+
+
+def test_arm_constant_baseline_leaves_outcome_untouched():
+    """Catches a spurious slope from float roundoff when the baseline is constant within each arm."""
+    from increment.estimation.targeting import _residualize
+
+    y = np.array([1.0, 2.0, 3.0, 10.0, 10.1, 10.7])
+    d = np.array([0.0, 0.0, 0.0, 1.0, 1.0, 1.0])
+    baseline = np.array([0.0, 0.0, 0.0, 0.7, 0.7, 0.7])
+    r, theta = _residualize(y, baseline, np.ones(6), d)
+    assert theta == 0.0 and np.array_equal(r, y)
 
 
 def test_adjustment_survives_a_large_outcome_offset():

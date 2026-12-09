@@ -1736,18 +1736,18 @@ def _residualize(
     """Arm-only pooled OLS residualization of *y* against *baseline*."""
     if y.size == 0:
         return y.copy(), 0.0
-    yc = y - y[0]
-    bc = baseline - baseline[0]
-    dy = np.empty_like(yc, dtype=float)
-    db = np.empty_like(bc, dtype=float)
+    dy = np.empty_like(y, dtype=float)
+    db = np.empty_like(baseline, dtype=float)
     for arm in np.unique(d):
         mask = d == arm
         w_arm = weights[mask]
         w_sum = float(w_arm.sum())
         if not (math.isfinite(w_sum) and w_sum > 0.0):
             return y.copy(), 0.0
-        dy[mask] = yc[mask] - float(np.average(yc[mask], weights=w_arm))
-        db[mask] = bc[mask] - float(np.average(bc[mask], weights=w_arm))
+        ya = y[mask] - y[mask][0]
+        ba = baseline[mask] - baseline[mask][0]
+        dy[mask] = ya - float(np.average(ya, weights=w_arm))
+        db[mask] = ba - float(np.average(ba, weights=w_arm))
     denom = float(np.sum(weights * db * db))
     num = float(np.sum(weights * db * dy))
     if not (math.isfinite(denom) and math.isfinite(num)) or denom <= 0.0:
@@ -1755,8 +1755,11 @@ def _residualize(
     theta = num / denom
     if not math.isfinite(theta) or theta == 0.0:
         return y.copy(), 0.0
-    bbar_w = float(baseline[0]) + float(np.average(bc, weights=weights))
-    return y - theta * (baseline - bbar_w), float(theta)
+    with np.errstate(over="ignore", invalid="ignore"):
+        residualized = y - theta * (baseline - float(np.average(baseline, weights=weights)))
+    if not np.isfinite(residualized).all():
+        return y.copy(), 0.0
+    return residualized, float(theta)
 
 
 def _adjusted_holdout(holdout: _Holdout) -> tuple[_Holdout, float | None]:
