@@ -2309,7 +2309,10 @@ def test_explicit_temporal_cluster_capability_admits_clustered_daily_moments(tmp
 
 
 @pytest.mark.integration
-def test_artifact_cluster_grain_refuses_without_explicit_temporal_capability(tmp_path):
+@pytest.mark.parametrize("temporal_clusters", [None, False])
+def test_artifact_cluster_grain_refuses_without_explicit_temporal_capability(
+    tmp_path, temporal_clusters
+):
     from dataclasses import replace
 
     from increment._evidence_refusals import require_evidence
@@ -2327,7 +2330,7 @@ def test_artifact_cluster_grain_refuses_without_explicit_temporal_capability(tmp
             return replace(
                 self.source.evidence,
                 kind="artifact",
-                temporal_clusters=False,
+                temporal_clusters=temporal_clusters,
                 count_grains=self.source.evidence.count_grains | frozenset({"cluster"}),
             )
 

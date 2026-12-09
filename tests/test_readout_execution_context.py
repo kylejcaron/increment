@@ -3068,3 +3068,79 @@ def _metered_assigned_provider(source, declared=("assigned",)):
             return adapter.scope(request)
 
     return MeteredProvider()
+
+
+@pytest.mark.integration
+def test_default_breakout_on_triggered_experiment_reads_declared_populations_only(tmp_path):
+    import warnings
+    from dataclasses import replace
+
+    from increment import ExperimentReader
+    from increment.errors import IncrementWarning
+    from increment.kernel.resolver import run as run_experiment
+
+    (experiment, resolver), _ = definitions_source(tmp_path, trigger=True, return_binding=True)
+    provider = _metered_assigned_provider(held_source(resolver))
+    experiment = replace(
+        experiment,
+        views=(View(view="breakout", grain="total"),),
+        source_refs=tuple(
+            replace(ref, expected_digest=None, capabilities=provider.evidence)
+            for ref in experiment.source_refs
+        ),
+    )
+    binding = resolver._binding
+    reader = ExperimentReader(
+        replace(binding, state=replace(binding.state, source=provider)), experiment
+    )
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", IncrementWarning)
+            default = cast(Any, run_experiment(experiment, reader, options={"population": None}))
+            assigned = cast(
+                Any, run_experiment(experiment, reader, options={"population": "assigned"})
+            )
+        assert [request.populations for request in provider.scope_requests] == [
+            ("assigned",),
+            ("assigned",),
+        ]
+        assert len(default) == len(assigned) == 1
+        assert len(default[0].collection) > 0
+        assert default[0].collection.to_frame().equals(assigned[0].collection.to_frame())
+    finally:
+        reader.close()
+        resolver.close()
+
+
+@pytest.mark.integration
+def test_default_breakout_refuses_triggered_only_provider_before_reads(tmp_path):
+    import warnings
+    from dataclasses import replace
+
+    from increment import ExperimentReader
+    from increment.errors import CodedError, IncrementWarning
+    from increment.kernel.resolver import run as run_experiment
+
+    (experiment, resolver), _ = definitions_source(tmp_path, trigger=True, return_binding=True)
+    provider = _metered_assigned_provider(held_source(resolver), declared=("triggered",))
+    experiment = replace(
+        experiment,
+        views=(View(view="breakout", grain="total"),),
+        source_refs=tuple(
+            replace(ref, expected_digest=None, capabilities=provider.evidence)
+            for ref in experiment.source_refs
+        ),
+    )
+    binding = resolver._binding
+    reader = ExperimentReader(
+        replace(binding, state=replace(binding.state, source=provider)), experiment
+    )
+    try:
+        with warnings.catch_warnings(), pytest.raises(CodedError) as refused:
+            warnings.simplefilter("ignore", IncrementWarning)
+            run_experiment(experiment, reader, options={"population": None})
+        assert refused.value.code == "evidence.operation_unavailable"
+        assert provider.reads == []
+    finally:
+        reader.close()
+        resolver.close()

@@ -17,6 +17,7 @@ from increment._analysis_config import (
 from increment._day_axis import require_arm_state
 from increment._evidence_loaders import breakout_readout_source
 from increment._evidence_refusals import _TRIGGER_UNSUPPORTED
+from increment._evidence_scopes import trigger_scope_populations
 from increment._evidence_types import (
     BreakoutIdentity,
     BreakoutSlice,
@@ -463,14 +464,11 @@ def run_breakout_rows(
         if exploratory_metrics:
             select_exploratory(binding, exploratory_metrics, caller="run_breakout")
         return BreakoutEstimates([])
+    singular = "assigned" if population is None else population
     populations = (
-        (population,)
-        if population is not None
-        else (
-            ("assigned", "triggered")
-            if experiment is not None and experiment.trigger is not None
-            else ("assigned",)
-        )
+        trigger_scope_populations(binding.source)
+        if population is None and experiment is not None and experiment.trigger is not None
+        else (singular,)
     )
     if "triggered" in populations:
         if isinstance(binding.state, ContrastAnalysisState):
@@ -523,7 +521,9 @@ def run_breakout_rows(
                 validate_candidate(
                     exploratory_sibling(binding, added, caller="run_breakout"), added
                 )
-        reader.validate_populations(populations)
+        # A default request's singular population is assigned even when the populations
+        # it runs omit assigned, so that refusal happens before any read.
+        reader.validate_populations(tuple(dict.fromkeys((singular, *populations))))
     combined: BreakoutEstimates | None = None
     for selected_population in populations:
         rows = _run_breakout_population(
