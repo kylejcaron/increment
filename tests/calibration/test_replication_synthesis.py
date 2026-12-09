@@ -338,16 +338,44 @@ def _compact_cells() -> dict:
 def test_compact_report_qualifies_exactly_the_shipped_classes_and_policies():
     from calibration.replication_synthesis import (
         ADJUSTED_CHECKS,
+        FILLS,
         primary_lower_bounds,
         qualified,
     )
-    from increment.synthesis import _ADJUSTED_INTERVALS, _QUALIFIED_MISSING_POLICIES
+    from increment.synthesis import synthesize
+    from tests.test_replication_evidence import _CUPED
+    from tests.test_synthesis import _class_set, _filled, _interval, _revenue_record
 
     bounds = primary_lower_bounds(_compact_cells())
     assert len(bounds) == ADJUSTED_CHECKS
     classes, policies = qualified(bounds)
-    assert classes == _ADJUSTED_INTERVALS["replication_v2"]
-    assert policies == _QUALIFIED_MISSING_POLICIES
+
+    # The shipped tables, read from which intervals synthesis gives a CUPED set.
+    shipped_classes = set()
+    for scale in ("difference", "log_ratio"):
+        records = (
+            _revenue_record("checkout-a", scale=scale),
+            _revenue_record("checkout-b", effect=0.0, scale=scale),
+        )
+        for component in ("common", "exchangeable", "prediction"):
+            result = synthesize(_class_set(records, scale, component), records)
+            if _interval(result, component).lower is not None:
+                shipped_classes.add((scale, component))
+    shipped_policies = set()
+    for policy in FILLS:
+        method = _CUPED if policy == "refuse" else _filled(policy)
+        records = (
+            _revenue_record("checkout-a", method=method),
+            _revenue_record("checkout-b", effect=0.0),
+        )
+        result = synthesize(_class_set(records, "difference", "exchangeable"), records)
+        if all(
+            item.context["reason"] != "covariate_missing_not_qualified"
+            for item in result.qualifications
+        ):
+            shipped_policies.add(policy)
+    assert classes == shipped_classes
+    assert policies == shipped_policies
 
 
 def test_no_qualified_class_leaves_only_refuse_as_a_qualified_policy():
