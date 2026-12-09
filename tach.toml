@@ -1317,7 +1317,7 @@ depends_on = [
 [[modules]]
 path = "increment.estimation.confounding"
 layer = "core"
-depends_on = ["increment.errors", "increment.estimation.results"]
+depends_on = ["increment._evidence_types", "increment.errors", "increment._immutable", "increment.estimation.results"]
 
 [[modules]]
 path = "increment._lift_options"
