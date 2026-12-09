@@ -433,3 +433,35 @@ def test_exact_and_asymptotic_policies_cannot_reinterpret_each_others_models():
         AlwaysValid(registration=mean_registration())
     with pytest.raises(InvalidRequestError):
         AsymptoticMean(registration=registration("gaussian"))
+
+
+def test_disconnected_rays_straddling_the_null_ratio_have_no_rejection_side():
+    """C alternating -9/11 and T 29/31 give two rays on opposite sides of ratio 1.
+
+    The contrast sign points at the increase, but the set lies on both sides of the
+    null ratio, so no coordinate side is established.
+    """
+    row, _ = _evaluate([-9, 11] * 16, [29, 31] * 16, alternative="greater", null=F(0))
+    result = row.require_asymptotic_sequential_result()
+    assert result.bounds.rejects()
+    assert result.bounds.status == "disconnected"
+    assert row.rejection_side() == "split"
+
+
+def test_negative_stopped_control_reverses_the_metric_side():
+    """C alternating -10.1/-9.9 and T -12.1/-11.9 give a ratio near 1.2, above the null,
+    so the ratio side is greater. The control is negative, so the metric fell by about
+    two: a decrease, which is the favorable side for alternative less."""
+    row, _ = _evaluate([-10.1, -9.9] * 16, [-12.1, -11.9] * 16, alternative="less", null=F(0))
+    assert row.stat_sig() is True
+    assert row.rejection_side() == "greater"
+    assert row.metric_rejection_side() == "less"
+
+
+def test_unresolved_control_sign_names_no_metric_side():
+    """A zero-mean control leaves the stopped sign unresolved, so the set's rejection
+    names no metric side even though it rejects on both sides of the null ratio."""
+    row, _ = _evaluate([-5.0, 5.0] * 16, [-12.0, -8.0] * 16, alternative="less", null=F(0))
+    assert row.stat_sig() is True
+    assert row.rejection_side() == "split"
+    assert row.metric_rejection_side() == "split"

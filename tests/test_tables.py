@@ -3089,6 +3089,81 @@ def test_result_presentation(row, expected):
     assert _result_presentation(row) == expected
 
 
+@pytest.mark.parametrize(
+    ("role", "metric_side", "expected"),
+    [
+        (None, "less", ("unfavorable", "Decline detected")),
+        ("guardrail", "less", ("unfavorable", "Decline detected")),
+        (None, "split", ("detected", "Difference detected")),
+    ],
+)
+def test_metric_side_decides_result_for_ratio_rows(role, metric_side, expected):
+    row = {
+        "role": role,
+        "stat_sig": True,
+        "decision_available": True,
+        "alternative": "two-sided",
+        "preferred_direction": "increase",
+        "null_lift": 0.0,
+        "lift": 0.2,
+        "metric_rejection_side": metric_side,
+    }
+    assert _result_presentation(row) == expected
+
+
+def test_negative_control_ratio_result_reports_the_metric_decline():
+    from tests.estimation.test_asymptotic_joint import _evaluate_ratio
+
+    control = [(-10, 1), (-9, 1), (-11, 1)] * 40
+    treatment = [(-12, 1), (-11, 1), (-13, 1)] * 40
+    row = _evaluate_ratio(control, treatment)
+    row = row.model_copy(update={"preferred_direction": "increase"})
+    (readout,) = estimates_to_readout([row])
+    assert _rendered_column(readout_table([readout]), "Result") == ["Decline detected"]
+
+
+@pytest.mark.parametrize(
+    ("null_lift", "expected"),
+    [(Fraction(-1, 10), "Above threshold"), (Fraction(1, 10), "Guardrail passed")],
+)
+def test_negative_control_estimate_reads_the_metric_scale_margin(null_lift, expected):
+    from tests.estimation.test_asymptotic_joint import _evaluate_ratio
+
+    control = [(-12, 1), (-11, 1), (-13, 1)] * 40
+    treatment = [(-10, 1), (-9, 1), (-11, 1)] * 40
+    row = _evaluate_ratio(control, treatment, alternative="greater", null_lift=null_lift)
+    row = row.model_copy(update={"preferred_direction": "increase"})
+    (readout,) = estimates_to_readout([row])
+    assert _rendered_column(readout_table([readout]), "Result") == [expected]
+
+
+def test_nan_reversed_flag_from_a_mixed_row_list_is_not_a_reversal():
+    row = {
+        "stat_sig": True,
+        "decision_available": True,
+        "alternative": "greater",
+        "metric_rejection_side": "greater",
+        "preferred_direction": "increase",
+        "null_lift": -0.10,
+        "lift": 0.02,
+        "reversed_control": float("nan"),
+    }
+    assert _result_presentation(row) == ("favorable", "Guardrail passed")
+
+
+def test_two_sided_row_with_a_metric_side_is_not_a_guardrail_pass():
+    row = {
+        "stat_sig": True,
+        "decision_available": True,
+        "alternative": "two-sided",
+        "metric_rejection_side": "greater",
+        "preferred_direction": "increase",
+        "null_lift": -0.05,
+        "lift": 0.02,
+    }
+    assert _result_presentation(row) == ("favorable", "Above threshold")
+
+
 def test_declared_primary_adverse_margin_is_a_threshold_not_a_guardrail_pass():
     primary = {
         "role": "primary",
@@ -3118,6 +3193,25 @@ def test_undeclared_adverse_margin_is_still_inferred_as_a_guardrail_pass(role):
         "lift": -0.01,
     }
     assert _result_presentation(row) == ("favorable", "Guardrail passed")
+
+
+def test_negative_control_guardrail_reads_the_metric_scale_margin():
+    row = {
+        "stat_sig": True,
+        "decision_available": True,
+        "alternative": "greater",
+        "metric_rejection_side": "greater",
+        "preferred_direction": "increase",
+        "null_lift": -0.10,
+        "lift": 0.02,
+    }
+    assert _result_presentation({**row, "reversed_control": False}) == (
+        "favorable",
+        "Guardrail passed",
+    )
+    # A reversed control rejects on the ratio side opposite the metric side.
+    reversed_row = {**row, "alternative": "less", "reversed_control": True}
+    assert _result_presentation(reversed_row) == ("favorable", "Above threshold")
 
 
 @pytest.mark.parametrize(

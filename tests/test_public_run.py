@@ -2532,3 +2532,60 @@ def test_restored_family_with_genuinely_missing_evidence_is_not_evaluated():
         assert all(member.discovery is None for member in family.members)
         assert {"results.operation.unsupported", code} <= set(family.reason_codes)
     assert _bh_family(restored) == _bh_family(live)
+
+
+def _primary_cell(result):
+    return next(cell for cell in result.decisions.cells if cell.role == "primary")
+
+
+def _disconnected_rays_result():
+    import numpy as np
+
+    from increment import InferenceSpec, Randomized
+
+    # Control alternates -9 and 11 (sign unresolved) and treatment 29 and 31, 32 units per arm:
+    # the rejection set is two disconnected rays, one on each side of ratio 1.
+    units = 32
+    arm = np.array(["control", "treatment"] * units)
+    pair = np.arange(2 * units) // 2
+    low = np.where(pair % 2 == 0, -9.0, 11.0)
+    high = np.where(pair % 2 == 0, 29.0, 31.0)
+    experiment, resolver = from_frame(
+        pd.DataFrame(
+            {
+                "unit": [f"u{i}" for i in range(2 * units)],
+                "arm": arm,
+                "exposed": np.arange(2 * units),
+                "value": np.where(arm == "treatment", high, low),
+            }
+        ),
+        shape="summary",
+        unit="unit",
+        group="arm",
+        design=Randomized(
+            control_group="control",
+            allocation={"control": 0.5, "treatment": 0.5},
+            allocation_scheme="independent",
+        ),
+        metrics=[MetricSpec(name="value", type="mean", preferred_direction="increase")],
+        plan=AnalysisPlan(
+            primary="value",
+            alternative="greater",
+            inference=InferenceSpec(kind="asymptotic_mean"),
+        ),
+        experiment_id="seq",
+        exposure_date="exposed",
+    )
+    try:
+        return run(experiment, resolver, run_id="run-disconnected")
+    finally:
+        resolver.close()
+
+
+def test_disconnected_rays_counterexample_is_split_through_the_public_run():
+    result = _disconnected_rays_result()
+
+    primary = _primary_cell(result)
+    assert primary.direction == "not_established"
+    assert result.decisions.program.status == "block"
+    assert "decision.primary.direction_not_established" in result.decisions.program.reason_codes

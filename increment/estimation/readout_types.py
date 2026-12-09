@@ -93,6 +93,20 @@ class ReadoutAssembly:
         return iter(self.rows)
 
 
+def row_metric_side(row: object) -> str | None:
+    """The row's rejection side in its metric's preference order. ``None`` when the
+    row has no such method, or when its sampling reference is refused as legacy; such a
+    row keeps the reading its interval alone supports.
+    """
+    method = getattr(row, "metric_rejection_side", None)
+    if method is None:
+        return None
+    try:
+        return method()
+    except InvalidRequestError:
+        return None
+
+
 _REFUSALS = refusals(
     InvalidRequestError,
     {

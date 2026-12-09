@@ -15,6 +15,7 @@ from increment.estimation.readout_types import (
     CellKey,
     ReadoutMetadata,
     render_readout_failure,
+    row_metric_side,
 )
 from increment.estimation.results import (
     _FAMILY_PROCEDURE_LABELS,
@@ -22,6 +23,7 @@ from increment.estimation.results import (
     contrast_rejection_side,
     contrast_stat_sig,
     row_favorable_side,
+    row_rejection_side,
     row_verdict,
 )
 
@@ -1495,6 +1497,40 @@ def _retained_intervals(row, estimate, scale: str):
     return ((estimate.lb, estimate.ub),), getattr(estimate, "level", None)
 
 
+def _control_reversed(row, direction_side, *, contrast: bool) -> bool:
+    """Whether a negative control turned the ratio's rejection side into the metric's side.
+
+    Only a relative row's metric side can differ from its ratio side, and only by the sign
+    of the control; a contrast decides on its own side.
+    """
+    if contrast or direction_side not in ("greater", "less"):
+        return False
+    ratio_side = row_rejection_side(row)
+    return ratio_side in ("greater", "less") and ratio_side != direction_side
+
+
+def _ratio_directions(intervals, *, reversed_control: bool) -> set[str]:
+    """The directions the ratio-scale intervals establish against zero, on the metric's scale."""
+    directions = set()
+    for lower, upper in intervals:
+        if lower is not None and lower > 0:
+            directions.add("increase")
+        elif upper is not None and upper < 0:
+            directions.add("decrease")
+        else:
+            directions.add("undetermined")
+    if reversed_control:
+        flipped = {"increase": "decrease", "decrease": "increase"}
+        directions = {flipped.get(direction, direction) for direction in directions}
+    return directions
+
+
+def negative_control_reverses(row) -> bool:
+    """Whether a negative control flipped a relative row's metric-scale rejection side."""
+    contrast = hasattr(row, "control_group")
+    return _control_reversed(row, row_metric_side(row), contrast=contrast)
+
+
 def _interval_interpretation(row, estimate, scale: str, *, contrast: bool):
     null_abs = getattr(row, "null_abs", None)
     null_lift = getattr(row, "null_lift", None)
@@ -1515,6 +1551,13 @@ def _interval_interpretation(row, estimate, scale: str, *, contrast: bool):
     # A contrast decides on its own verdict and side: an envelope's outward-rounded
     # interval can still reach the null its p-value rejects.
     rejection_side = contrast_rejection_side(row) if contrast else None
+    # A relative row's direction follows the metric's own preference order; its ratio-scale
+    # side can point the other way under a negative control.
+    direction_side = rejection_side if contrast else row_metric_side(row)
+    # A negative control reverses the ratio's sign: the metric's null is then the negation of
+    # the ratio null, and the ratio-scale interval points the other way.
+    reversed_control = _control_reversed(row, direction_side, contrast=contrast)
+    metric_null = -null if reversed_control else null
     sequential_result = getattr(row, "sequential_result", None)
     if sequential_result is not None and not sequential_result.rejects():
         return (
@@ -1544,7 +1587,7 @@ def _interval_interpretation(row, estimate, scale: str, *, contrast: bool):
         outcome = f"rejects the null{level_note} (margin met)"
 
     alternative_direction = {"greater": "increase", "less": "decrease"}.get(alternative)
-    if alternative_direction is not None and rejection_side is None:
+    if alternative_direction is not None and direction_side is None:
         sides = []
         for lower, upper in intervals:
             if lower is not None and lower > null:
@@ -1566,20 +1609,15 @@ def _interval_interpretation(row, estimate, scale: str, *, contrast: bool):
                 f"interval lies entirely {opposite_side} the tested null."
             )
 
-    zero_directions = set()
-    for lower, upper in intervals:
-        if lower is not None and lower > 0:
-            zero_directions.add("increase")
-        elif upper is not None and upper < 0:
-            zero_directions.add("decrease")
-        else:
-            zero_directions.add("undetermined")
+    zero_directions = _ratio_directions(intervals, reversed_control=reversed_control)
     # A rejection above a null at or above zero establishes an increase, and below one at
     # or below zero a decrease, whatever the displayed interval shows.
-    if rejection_side == "greater" and null >= 0:
+    if direction_side == "greater" and metric_null >= 0:
         zero_directions = {"increase"}
-    elif rejection_side == "less" and null <= 0:
+    elif direction_side == "less" and metric_null <= 0:
         zero_directions = {"decrease"}
+    elif not contrast and direction_side == "split":
+        zero_directions = {"undetermined"}
     if zero_directions == {"increase"}:
         direction_note = "effect direction supported (increase)"
     elif zero_directions == {"decrease"}:
