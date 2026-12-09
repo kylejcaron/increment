@@ -21,12 +21,16 @@ an inner/outer split instead of relaxing that pre-commitment.
 
 Results are on the absolute outcome scale, matching
 :mod:`increment.estimation.cate`. Rank tests follow Yadlowsky, Fleming,
-Shah, Brunskill and Wager (2021); sorted-group and CLAN reports follow
-Chernozhukov, Demirer, Duflo and Fernandez-Val (2018).
+Shah, Brunskill and Wager (2021). Sorted-group and CLAN reports follow
+Chernozhukov, Demirer, Duflo and Fernandez-Val (2018) build a joint band
+for the group effects; this package instead Bonferroni-corrects across the
+reported groups and CLAN rows.
 
-Randomized assignment uses centered inverse-propensity scores. Observational
-comparisons can instead supply cross-fitted doubly robust scores, subject to
-their declared overlap policy.
+Randomized assignment uses centered inverse-propensity scores on an outcome
+residualized on a baseline index fitted on the training half from the
+``interact`` and ``adjust`` covariates (see :class:`CateValidation`).
+Observational comparisons can instead supply cross-fitted doubly robust
+scores, subject to their declared overlap policy.
 """
 
 from __future__ import annotations
@@ -493,13 +497,19 @@ class CateValidation(CodedModel, BaseModel):
     ``passed`` is ``autoc.p_value < alpha``; while false, the only
     defensible number is the average effect, ``holdout_ate`` - the
     effect on the same rows the groups and rank tests use. Randomized
-    sources use a difference in means with a Welch SE; observational
-    sources use the mean cross-fitted doubly robust score with its SE.
+    sources adjust the held-out effect estimates for a baseline index: a main-effect
+    fit on ``interact`` and ``adjust`` from the training half, with one slope
+    (``baseline_slope``) estimated on the holdout within arms. The raw
+    arm contrasts remain in ``unadjusted``, a descriptive twin without
+    intervals. Observational sources use the mean cross-fitted doubly robust
+    score with its SE, and ``unadjusted`` and ``baseline_slope`` are ``None``.
+    Covariates must be measured before exposure: a column that moves with
+    treatment can make the adjusted gate reject with no heterogeneity present.
 
     ``groups``/``clan`` intervals are Bonferroni-corrected across their
     own family (``n_groups`` group intervals, ``len(clan)`` CLAN rows):
     a reader scanning every row for the one excluding zero pays the true
-    familywise error, not the per-row nominal ``alpha`` (CDDF 2018).
+    familywise error, not the per-row nominal ``alpha``.
     ``split_caveat`` names the single-split limitation this correction
     does not address. For declared clusters, top-level ``uncertainty_method``,
     ``reference_df``, and ``unavailable_reason`` describe the holdout ATE;
@@ -864,8 +874,9 @@ class TargetingSelection(CodedModel, BaseModel):
 
     ``inner`` is the selection table: each grid fraction's net benefit
     ``E[1{targeted}(tau - cost)]`` on inner units scored by models that
-    never saw them, using IPW contributions for randomized sources and
-    cross-fitted doubly robust scores for observational sources.
+    never saw them, using IPW contributions on the baseline-adjusted outcome
+    for randomized sources and cross-fitted doubly robust scores for
+    observational sources.
     ``selected_fraction`` is its argmax (ties to the
     smaller fraction), locked before the outer test is read. ``rule``
     is the ordinary :class:`TargetingRule` evaluated once on the outer
@@ -1218,7 +1229,7 @@ def _sorted_groups(
     *z_crit* is the caller's choice of critical value; ``_validation``
     Bonferroni-corrects it across ``n_groups`` so a reader scanning every
     group for the one excluding zero pays the true familywise error, not
-    the per-row nominal alpha (CDDF 2018).
+    the per-row nominal alpha.
     """
     if cluster_ids is not None:
         assert weights is not None
@@ -1347,7 +1358,7 @@ def _clan(
     *z_crit* is the caller's choice of critical value; ``_validation``
     Bonferroni-corrects it across ``_clan_plan``'s row count so a reader
     scanning every row for the one excluding zero pays the true
-    familywise error, not the per-row nominal alpha (CDDF 2018).
+    familywise error, not the per-row nominal alpha.
     """
     return tuple(
         _clan_row(name, values, most, least, z_crit, weights=weights, cluster_ids=cluster_ids)

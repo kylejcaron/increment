@@ -1213,8 +1213,8 @@ class TestValidateCateArrays:
 
     def test_group_intervals_are_bonferroni_corrected_across_n_groups(self):
         """Five group intervals cut at the unadjusted z face
-        ~1-(1-alpha)^5 familywise error; CDDF (2018) Bonferroni-corrects
-        across the reported family instead."""
+        ~1-(1-alpha)^5 familywise error; the reported family is
+        Bonferroni-corrected instead."""
         fixture = _signal_fixture()
         n_groups = 4
         v = validate_cate_arrays(**fixture, interact=[SPEND], n_groups=n_groups, alpha=0.05)

@@ -423,6 +423,8 @@ def _(display_estimate, display_number, mo, validation):
     - **AUTOC:** {display_number(validation.autoc.estimate)} (p={display_number(validation.autoc.p_value, ".2g")})
     - **Qini:** {display_number(validation.qini.estimate)} (p={display_number(validation.qini.p_value, ".2g")})
     - **Holdout ATE:** {display_estimate(validation.holdout_ate)}
+    - **Unadjusted holdout ATE:** {display_estimate(validation.unadjusted.holdout_ate) if validation.unadjusted is not None else "not computed"}
+    - **Baseline slope:** {display_number(validation.baseline_slope)}
     - **Rank uncertainty:** {validation.autoc.unavailable_reason or "available"}
     """)
     return

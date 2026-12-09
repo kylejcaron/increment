@@ -150,6 +150,41 @@ never the metric’s absolute units. Do not infer otherwise from its
 
 DerSimonian-Laird followed by an unmodified Hartung-Knapp-Sidik-Jonkman adjustment, with no variance floor, can be anticonservative with few segments. Read [Meta-analysis can be anticonservative at small K](../limitations.md#meta-analysis-can-be-anticonservative-at-small-k) before trusting a pooled interval from three or four segments.
 
+## Which question each tool answers
+
+| Question | Tool | What it checks |
+|---|---|---|
+| Do segment effects differ? | `segment_heterogeneity` | Effects and tests across the segments you declare. |
+| Does a ranking hold for units the model never saw? | `validate_cate` | Held-out ranking tests, group effects and a covariate profile. |
+| Whom should you target at a fixed fraction? | `targeting_rule` | The held-out gate, then the rule's value on the held-out half. |
+| Which fraction should you target? | `select_targeting_rule` | A fraction chosen on an inner split, then one untouched test. |
+
+`estimate_cate` fits effects as a function of covariates and reports a full-sample
+test that they vary; it uses every unit and is not a held-out check.
+
+## Baseline adjustment in randomized targeting
+
+On randomized sources, `validate_cate`, `targeting_rule` and `select_targeting_rule`
+adjust held-out effect estimates for the covariates you declare with `interact` or
+`adjust`. When those covariates predict the outcome, the adjustment reduces noise:
+
+1. On the training half, the model learns how the outcome depends on those covariates,
+   ignoring treatment. Each unit's fitted prediction is its **baseline index**. It is
+   fixed before the holdout is read.
+2. On the holdout, the outcome is adjusted with one **baseline slope**, estimated within
+   the arms and reported as `validation.baseline_slope`.
+3. Every held-out effect estimate uses the adjusted outcome. If the slope is zero or
+   cannot be estimated, adjusted and raw numbers are the same.
+
+The raw arm contrasts remain in `validation.unadjusted`, which holds the **unadjusted**
+holdout ATE and group effects without intervals. Read it as a check, not as a result.
+Observational and custom scores have no baseline index, so both fields are `None`.
+
+Covariates must be measured before exposure. A column that moves with treatment can make
+the adjusted gate reject when the effect is the same for everyone. See
+[adjustment columns must be measured before exposure](../limitations.md#adjustment-columns-must-be-measured-before-exposure)
+and the [measured scope](../reference/validation-evidence.md#ev-cate-unclustered-cal).
+
 ## Categorical adjustment in individual targeting
 
 `validate_cate`, `targeting_rule` and `select_targeting_rule` take the

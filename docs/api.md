@@ -168,6 +168,18 @@ values.
   of rounding. Invalid statistics and days without a usable denominator
   are still handled as before.
 
+- Randomized `validate_cate`, `targeting_rule`, and `select_targeting_rule` adjust
+  held-out effect estimates for the covariates declared in `interact` or `adjust`.
+  Held-out numbers from these routes (holdout ATE, GATES, AUTOC, Qini, policy value,
+  and uplift) move when those covariates predict the outcome. Covariate-profile
+  (CLAN) contrasts and observational or caller-supplied scores are unchanged.
+  `CateValidation.unadjusted: UnadjustedValidation | None` keeps the raw arm
+  contrasts as a descriptive check, with holdout ATE and groups but no intervals.
+  `CateValidation.baseline_slope: float | None` reports the fitted slope, and
+  `CateEvaluationPopulation.baseline_index: tuple[float, ...] | None` carries the
+  fitted index. See the
+  [baseline adjustment guide](guides/heterogeneity-and-rollout.md#baseline-adjustment-in-randomized-targeting).
+
 - `increment.estimators.RelativeLiftPrior` explicitly declares a Normal,
   zero-centered Student-t, or Normal-mixture distribution on fractional
   relative lift. Eligible randomized fixed-horizon results use a direct
@@ -1385,7 +1397,9 @@ Validation and targeting refit through honest or nested splits; their reports
 give evidence for those procedures, not for a separate `estimate_cate` fit.
 Each operation takes the `(experiment, reader)` pair from a builder, reads
 the experiment's unit-grain rows (triggered units when a trigger is declared),
-and records the source identity on its report.
+and records the source identity on its report. On randomized sources, validation and
+targeting adjust held-out effects for the declared covariates; see
+[baseline adjustment](guides/heterogeneity-and-rollout.md#baseline-adjustment-in-randomized-targeting).
 
 !!! warning "Prediction is not permission to deploy"
     `TargetingRule.predict` scores a candidate; `recommendation` remains the

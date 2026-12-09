@@ -608,6 +608,11 @@ Selection's count describes the inner population, while `selection.rule.n_cluste
 describes the untouched outer holdout. Repeating members under the same cluster
 IDs adds no independent randomizations.
 
+On randomized sources, validation and targeting adjust held-out effects for the
+covariates named in `interact` or `adjust`; the raw arm contrasts remain in
+`validation.unadjusted`. See [baseline adjustment](heterogeneity-and-rollout.md#baseline-adjustment-in-randomized-targeting)
+for how the adjustment works.
+
 Covariates must be available from the source's `unit_frame`. The definitions
 source serves any numeric `pre_exposure` or `static` property by name, resolved
 like a breakout. Unit-day artifacts automatically publish observational

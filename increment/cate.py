@@ -778,7 +778,7 @@ def validate_cate(
 ) -> CateValidation:
     """Fit CATE on one honest partition and validate it on the other.
 
-    The gate for every heterogeneity claim: a CATE fit always hands back
+    The gate for discovered-subgroup numbers and rankings: a CATE fit always hands back
     a winner, so the top group's in-sample effect is not evidence of
     anything. Splits the units by a content hash of their id, fits on
     one half (whole clusters when declared), and reports sorted-group effects,
@@ -786,10 +786,12 @@ def validate_cate(
     ``CateValidation.passed`` is the verdict; while false, the only defensible
     number is the average effect.
 
-    Randomized designs use raw arm contrasts. Observational designs use
-    cross-fitted doubly robust scores over the design's declared adjustment
-    set; a numeric adjustment column enters as it is and a string column as
-    modal-reference level indicators fitted inside every nuisance fit (a
+    Randomized designs adjust the held-out effect estimates for a baseline index
+    fitted on the training half from ``interact`` and ``adjust``; the raw arm
+    contrasts are kept in ``unadjusted`` as a descriptive twin. Observational
+    designs use cross-fitted doubly robust scores over the design's declared
+    adjustment set; a numeric adjustment column enters as it is and a string
+    column as modal-reference level indicators fitted inside every nuisance fit (a
     null level refuses, as this path supports ``missing="refuse"`` only).
     Its overlap gate can refuse or trim the
     reported population. ``n_groups`` sets how many predicted-effect groups
