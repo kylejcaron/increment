@@ -413,28 +413,60 @@ def _dr_holdout_ate_and_gates_effects(
     return ate, gates
 
 
+def _unadjusted_gate_rejects(y, d, cols, ids, interact):
+    """AUTOC rejection on the honest holdout before baseline adjustment."""
+    holdout = _honest_holdout(
+        y, d, cols, ids, interact=interact, adjust=(), n_groups=5, alpha=_ALPHA
+    )
+    psi, kept = _holdout_scores(holdout)
+    if not kept.all():
+        holdout = _trim_holdout(holdout, kept)
+        psi = psi[kept]
+    p = _validation(holdout, psi, n_groups=5, alpha=_ALPHA).autoc.p_value
+    return p is not None and p < _ALPHA
+
+
+def _raw_gate_rejection_rate(reps: int, n: int, p: int, seed: int) -> float:
+    rng = np.random.default_rng(seed)
+    ids, interact = _units(n), _interact(p)
+    rejects = 0
+    for _ in range(reps):
+        y, d, cols = _confounded_draw(rng, n, p)
+        rejects += _unadjusted_gate_rejects(y, d, cols, ids, interact)
+    return rejects / reps
+
+
 @pytest.mark.slow
 @pytest.mark.parameter_recovery
 class TestDrPsiCalibrationUnderConfounding:
     """DR AUTOC rejects 2.8% of 500 reps on a confounded design.
 
-    The nominal acceptance band is the three-MC-SE interval around 5%. DR is
-    the observational route. Baseline adjustment on the randomized score is not
-    a substitute: on this linear DGP it can absorb the confounding, but that
-    does not make it valid for observational designs with nonlinear confounding
-    or for interval validity.
+    The raw-outcome randomized gate rejects 26.4% on the same draws, so the
+    confounding is strong enough to detect. The nominal acceptance band is the
+    three-MC-SE interval around 5%. DR is the observational route. Baseline
+    adjustment on the randomized score is not a substitute: on this linear DGP
+    it can absorb the confounding, but that does not make it valid for
+    observational designs with nonlinear confounding or for interval validity.
     """
 
     @staticmethod
     @functools.cache
-    def _rates() -> float:
+    def _rates() -> tuple[float, float]:
         reps, n, p, seed = 500, 2_000, 5, 20260914
-        return _dr_null_rejection_rate(reps, n, p, seed)
+        return (
+            _dr_null_rejection_rate(reps, n, p, seed),
+            _raw_gate_rejection_rate(reps, n, p, seed),
+        )
 
     def test_dr_autoc_is_nominal(self):
         reps = 500
+        dr_rate, _ = self._rates()
         lo, hi = nominal_band(_ALPHA, reps, k=3)
-        assert lo <= self._rates() <= hi
+        assert lo <= dr_rate <= hi
+
+    def test_plain_ipw_is_miscalibrated(self):
+        _, raw_rate = self._rates()
+        assert raw_rate > 0.15
 
 
 @pytest.mark.slow
@@ -2315,19 +2347,6 @@ def test_clustered_adjusted_null_smoke():
     assert res["rejects"] / res["tested"] <= _ALPHA + 3 * rate_se, res
     cover_se = math.sqrt(0.95 * 0.05 / res["available"])
     assert res["covered"] / res["available"] >= 0.95 - 3 * cover_se, res
-
-
-def _unadjusted_gate_rejects(y, d, cols, ids, interact):
-    """AUTOC rejection on the honest holdout before baseline adjustment."""
-    holdout = _honest_holdout(
-        y, d, cols, ids, interact=interact, adjust=(), n_groups=5, alpha=_ALPHA
-    )
-    psi, kept = _holdout_scores(holdout)
-    if not kept.all():
-        holdout = _trim_holdout(holdout, kept)
-        psi = psi[kept]
-    p = _validation(holdout, psi, n_groups=5, alpha=_ALPHA).autoc.p_value
-    return p is not None and p < _ALPHA
 
 
 def _p1_rates(a, reps, n, seed):
