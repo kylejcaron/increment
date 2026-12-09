@@ -5509,8 +5509,11 @@ PRE_PERIOD_REVENUE = CupedCovariateBinding(
 MEASURED = increment.Method.cuped(covariates=PRE_PERIOD_REVENUE)
 
 
-def _checkout_build(eid, metrics=tuple(CHECKOUT_METRICS), **methods):
-    """A dataframe experiment; each keyword maps a metric to its decision and sensitivity methods."""
+def _checkout_build(eid, metrics=tuple(CHECKOUT_METRICS), *, sequential=False, **methods):
+    """A dataframe experiment; each keyword maps a metric to its decision and sensitivity methods.
+
+    ``sequential`` decides revenue with sequential looks, which reveal units in exposure order.
+    """
     units = pl.DataFrame(
         {
             "unit": [f"{eid}/{i}" for i in range(400)],
@@ -5523,6 +5526,13 @@ def _checkout_build(eid, metrics=tuple(CHECKOUT_METRICS), **methods):
             "conversions": [float(i % 3 == 0) for i in range(400)],
         }
     )
+    plan = exposure_date = None
+    if sequential:
+        units = units.with_columns(exposure=pl.int_range(0, units.height))
+        plan = increment.AnalysisPlan(
+            primary="revenue", inference=increment.InferenceSpec(kind="asymptotic_mean")
+        )
+        exposure_date = "exposure"
     specs = []
     for name in metrics:
         decision, *sensitivity = methods.get(name, (None,))
@@ -5547,6 +5557,8 @@ def _checkout_build(eid, metrics=tuple(CHECKOUT_METRICS), **methods):
             allocation={"current": 1, "new": 1},
             allocation_scheme="independent",
         ),
+        plan=plan,
+        exposure_date=exposure_date,
     )
 
 
@@ -5714,6 +5726,25 @@ def test_unadjusted_ratio_metric_with_a_cuped_row_records_silently(tmp_path):
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize(
+    ("metric", "options"),
+    [("conversion_per_session", {}), ("revenue", {"sequential": True})],
+    ids=["ratio", "sequential"],
+)
+def test_experiment_form_leaves_uncombinable_analyses_unadjusted(tmp_path, metric, options):
+    store = ParquetResultsStore(tmp_path / "runs")
+    archive = ExperimentArchive.create(tmp_path / "archive.json")
+    _add_program(archive, metrics=CHECKOUT_METRICS)
+    experiment, reader = _checkout_build("R", (metric,), **options, **{metric: (CUPED,)})
+    _register_experiment(archive, experiment)
+    (member,) = _replication_set(archive, metric=metric).members
+    assert member.method is None
+    with reader:
+        archive.add_run(store, run(experiment, reader, results_store=store).run)
+    assert _recorded_run(tmp_path, archive, "R") is not None
+
+
+@pytest.mark.integration
 def test_add_run_warning_as_error_changes_nothing(tmp_path):
     store = ParquetResultsStore(tmp_path / "runs")
     archive = _checkout_archive(tmp_path)
@@ -5727,8 +5758,6 @@ def test_add_run_warning_as_error_changes_nothing(tmp_path):
     assert excinfo.value.code == MISMATCH
     archive.save()
     assert (tmp_path / "archive.json").read_bytes() == before
-    # A paired run cannot hold an adjusted decision, so nothing could have been written there.
-    assert not (tmp_path / "paired").exists()
 
 
 @pytest.mark.integration
@@ -5764,7 +5793,10 @@ def test_experiment_methods_are_read_from_the_recorded_plan(tmp_path):
         _register_experiment(
             archive, contradicted, methods={"revenue": increment.Method.unadjusted()}
         )
-    assert _code(excinfo) == "synthesis.target_mismatch"
+    assert (_code(excinfo), excinfo.value.context["metric"]) == (
+        "synthesis.target_mismatch",
+        "revenue",
+    )
     archive.save()
     assert path.read_bytes() == before
 
@@ -5805,6 +5837,21 @@ def test_definitions_declare_the_binding_their_run_reads(tmp_path, merged):
     (member,) = _set_members(archive).values()
     expected = MERGED if merged else ALIAS
     assert member.method == DeclaredMethod(variance_reduction="cuped", covariate=expected)
+
+
+@pytest.mark.integration
+def test_explicit_methods_agreeing_with_the_experiment_register(tmp_path):
+    from tests.test_public_run import _alias_definitions
+
+    # The experiment decides with a bare covariate its run reads through an alias binding.
+    path, con = _alias_definitions(tmp_path / "definitions", BARE_TENURE, (TENURE_COMPANION,))
+    archive = _definitions_archive(tmp_path)
+    experiment, reader = from_definitions(path, con, experiment_name="cov_test")
+    reader.close()
+    con.disconnect()
+    _register_experiment(archive, experiment, methods={"revenue": BARE_TENURE})
+    (member,) = _set_members(archive).values()
+    assert member.method == DeclaredMethod(variance_reduction="cuped", covariate=MERGED)
 
 
 @pytest.mark.integration

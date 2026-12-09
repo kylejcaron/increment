@@ -629,21 +629,47 @@ withheld for the same reason. To register an experiment by ID before it exists,
 pass the same `Method` object its metric will bind:
 `archive.register("checkout-cuped-east", ..., methods={"revenue": cuped})`.
 
-Each run is checked against these declarations when it is added:
+`register(experiment)` declares CUPED only for a mean analyzed at one fixed look,
+without clustering or winsorization, because synthesis combines no other estimate.
+For a ratio metric, or a clustered, sequential or winsorized analysis, it leaves the
+metric unadjusted, so its runs are still added and the experiment still counts in
+the archive's other summaries.
 
-- `synthesis.target_mismatch` or `synthesis.unsupported_evidence` from `add_run`:
-  the run has no estimate made with a metric's declared CUPED method, such as one on
-  another covariate or missing-value policy, and nothing is recorded. Rerun with the
-  declared method bound to the metric, then `add_run` the rerun.
+Each run is checked against these declarations when it is added. When `add_run`
+refuses a run, it records nothing; after the fix, `add_run` the new run. Until an
+experiment has had a run recorded or removed,
+`register(<ID>, replace=True, ..., methods={})` clears its declarations; after
+that they are fixed.
+
+- `synthesis.target_mismatch` from `add_run`: the run has no estimate made with a
+  metric's declared CUPED method. By `reason`:
+    - `declared_method_not_in_run`: the run used another method, covariate or
+      missing-value policy. Rerun with the declared method bound to the metric.
+    - `covariate_not_named`: the run's CUPED estimate names no covariate. Name it
+      ([the YAML before and after](cuped.md#combining-cuped-results-across-experiments))
+      and rerun.
+    - `recorded_before_cuped_hash_format`: the run was saved by an earlier release.
+      Rerun with this release, or, before the experiment's first run is recorded,
+      clear the declaration and add this run, which then contributes its unadjusted
+      estimate if it has one.
+- `synthesis.unsupported_evidence` from `add_run`: a metric declared CUPED with
+  `methods=` has no estimate synthesis can combine, because the run analyzed it as a
+  ratio, or with clustering, sequential looks or winsorization. Rerun it as a mean
+  at one fixed look without clustering or winsorization. When the metric cannot be
+  analyzed that way, such as a ratio metric, clear the declaration before the
+  experiment's first run is recorded, then add the run.
 - `synthesis.identity_conflict` with reason `no_cell_for_member`: the run did not
   analyze a metric the experiment declares. Rerun with that metric analyzed, then
   `add_run`.
 - `portfolio.archive.run_method_mismatch`, a warning: the run is recorded, but a
   metric declared unadjusted has no unadjusted estimate in it, so that metric's sets
-  will refuse it. A call-wide `run(..., decision_method=...)` gives every metric that
-  method and causes this. Bind methods per metric, or add `Method.unadjusted()` as a
-  sensitivity method; rerun; `remove_run` and `add_run`. When the experiment cannot
-  be rerun, combine without it:
+  will refuse it. This happens when the run decided that metric with CUPED without
+  declaring it, for example an experiment registered by ID without `methods=`, or a
+  run given one decision method for every metric with `run(..., decision_method=...)`.
+  Such a run cannot be saved with `results_store=`; it reaches the archive only when
+  saved afterwards with `store.put(result.run)`. Bind methods per metric, or add
+  `Method.unadjusted()` as a sensitivity method; rerun; `remove_run` and `add_run`.
+  When the experiment cannot be rerun, combine without it:
   `combine(..., experiments=[...], inclusion_rule="runs without an unadjusted estimate of this metric")`,
   listing the experiments the warnings did not name.
 - `synthesis.target_mismatch` with reason `covariate_not_named` from `records`: the

@@ -14,7 +14,14 @@ example, last month's spending predicts this month's revenue.
 
 Supply one row per unit with its outcome and pre-experiment measurement
 (the **covariate**). This complete example compares unadjusted inference with
-scalar CUPED as a sensitivity analysis:
+scalar CUPED as a sensitivity analysis. It passes the decision method to `run`,
+which applies it to every metric. To combine experiments through an archive,
+bind each metric's method instead, as in
+[combining CUPED results](#combining-cuped-results-across-experiments): a run
+given a method in `run` cannot be saved with `results_store=`, and if you save it
+afterwards with `store.put(result.run)`, `add_run` warns
+`portfolio.archive.run_method_mismatch` for each metric declared unadjusted that
+the run gave no unadjusted estimate.
 
 ```python
 import numpy as np
@@ -197,11 +204,6 @@ revenue = increment.MetricSpec(
     ),
 )
 ```
-
-Experiments combined through an archive bind methods per metric this way. A
-call-wide `run(decision_method=...)`, as in the first example on this page, gives
-every metric that method, and `add_run` reports each metric whose run then has no
-estimate made with its declared method with `portfolio.archive.run_method_mismatch`.
 
 Synthesis checks a CUPED estimate against the covariate the run names. The implicit
 `n_pre_periods` total names none:

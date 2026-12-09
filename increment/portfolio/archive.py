@@ -45,13 +45,14 @@ from increment._replication_evidence import (
     admit_roster,
     classify_declaration,
     declare_method,
+    declared_ordinary_mean,
     run_not_added_reason,
     select_declared,
 )
 from increment._source_types import merges_alias_overrides, scalar_input_anonymous
 from increment._study import DeclaredArms, declared_arms
 from increment.decide import Registration, decide
-from increment.decision import ArmDecisionProcedure, CompiledDecisionPlan
+from increment.decision import ArmDecisionProcedure, CompiledDecisionPlan, FixedInference
 from increment.declarations import Method
 from increment.errors import (
     MODEL_FIELD_REFUSALS,
@@ -963,8 +964,9 @@ class ExperimentArchive:
         omitted ``methods`` keeps the declarations, a mapping replaces them and ``{}``
         clears them; once the experiment has had a run, recorded or removed, they cannot
         change. From an ``Experiment``, each program metric's method is read from its
-        decision plan: scalar CUPED with a named covariate is declared, and any other
-        method leaves the metric unadjusted; a ``methods`` entry that differs refuses
+        decision plan: scalar CUPED with a named covariate on an unwinsorized mean,
+        analyzed without clustering at one fixed look, is declared, and any other method
+        or analysis leaves the metric unadjusted; a ``methods`` entry that differs refuses
         ``synthesis.target_mismatch``.
         """
         self._register(
@@ -1125,7 +1127,7 @@ class ExperimentArchive:
             {} if current is None or isinstance(experiment, Experiment) else current.methods,
         )
         if isinstance(experiment, Experiment):
-            stored_methods = _experiment_methods(experiment, declared, methods, stored_methods)
+            stored_methods = _experiment_methods(experiment, declared, methods)
         override = _declared_rule(
             method,
             _NO_RULE if current is None else _rule_of(current),
@@ -2710,58 +2712,85 @@ def _dropped_declaration(experiment_id: str, entry: _Entry, metric: str) -> str:
     )
 
 
-def _declared_methods(experiment: Experiment, metrics: Iterable[str]) -> dict[str, DeclaredMethod]:
-    """The scalar CUPED declaration of each of ``metrics`` the experiment decides with.
+def _read_method(
+    method: Method, *, retained: Sequence[Method], merges: bool, anonymous: bool
+) -> DeclaredMethod | None:
+    """A method's scalar CUPED declaration, its covariate named as the run's estimates name it."""
+    classified = classify_declaration(
+        identity_method(
+            method, retained=retained, merges_alias_overrides=merges, anonymous=anonymous
+        )
+    )
+    return classified if isinstance(classified, DeclaredMethod) else None
 
-    Reads the recorded decision plan and names each covariate as the run's estimates
-    do; a metric without an arm procedure, or whose method synthesis cannot combine,
-    stores nothing.
+
+def _experiment_methods(
+    experiment: Experiment, program: _Program, methods: Mapping[str, Method] | None
+) -> dict[str, DeclaredMethod]:
+    """The scalar CUPED declaration of each program metric, read from ``experiment``.
+
+    Each metric's decision method is read from the recorded decision plan. A metric
+    stores nothing without an arm procedure, when synthesis cannot combine its method,
+    or when its declared type or plan cannot give the ordinary fixed-horizon mean
+    synthesis combines (``declared_ordinary_mean``). A ``methods`` entry, read with the
+    same covariate bindings, must equal what its metric stores.
     """
-    recorded = experiment.analysis_context.get("plan")
-    if recorded is None:
-        return {}
-    plan = CompiledDecisionPlan.model_validate(dict(cast("Mapping[str, object]", recorded)))
+    context = experiment.analysis_context
+    recorded = context.get("plan")
+    procedures = (
+        {}
+        if recorded is None
+        else CompiledDecisionPlan.model_validate(
+            dict(cast("Mapping[str, object]", recorded))
+        ).procedures
+    )
     declarations = [
         ref.capabilities for ref in experiment.source_refs if ref.capabilities is not None
     ]
     merges = any(merges_alias_overrides(capabilities) for capabilities in declarations)
-    declared = {}
-    for metric in metrics:
-        procedure = plan.procedures.get(metric)
-        if not isinstance(procedure, ArmDecisionProcedure):
+    declared: dict[str, DeclaredMethod] = {}
+    for metric in program.metrics:
+        procedure = procedures.get(metric)
+        decided = None
+        retained: tuple[Method, ...] = ()
+        if isinstance(procedure, ArmDecisionProcedure):
+            retained = (procedure.decision_method, *procedure.sensitivity_methods)
+            decided = _read_method(
+                procedure.decision_method, retained=retained, merges=merges, anonymous=False
+            )
+            stored = _read_method(
+                procedure.decision_method,
+                retained=retained,
+                merges=merges,
+                anonymous=any(
+                    scalar_input_anonymous(capabilities, metric) for capabilities in declarations
+                ),
+            )
+            ordinary = declared_ordinary_mean(
+                cast("Mapping[str, object]", experiment.metrics.get(metric, {})),
+                clustered=context.get("cluster") is not None,
+                fixed=isinstance(procedure.inference, FixedInference),
+            )
+            if stored is not None and ordinary:
+                declared[metric] = stored
+        if methods is None or metric not in methods:
             continue
-        method = identity_method(
-            procedure.decision_method,
-            retained=(procedure.decision_method, *procedure.sensitivity_methods),
-            merges_alias_overrides=merges,
-            anonymous=any(
-                scalar_input_anonymous(capabilities, metric) for capabilities in declarations
-            ),
-        )
-        classified = classify_declaration(method)
-        if isinstance(classified, DeclaredMethod):
-            declared[metric] = classified
-    return declared
-
-
-def _experiment_methods(
-    experiment: Experiment,
-    program: _Program,
-    methods: Mapping[str, Method] | None,
-    explicit: Mapping[str, DeclaredMethod],
-) -> dict[str, DeclaredMethod]:
-    """The declarations read from ``experiment``; a metric ``methods`` names must agree.
-
-    ``explicit`` is what ``methods`` stores, so an unadjusted entry is absent from it.
-    """
-    declared = _declared_methods(experiment, program.metrics)
-    for metric in methods or ():
-        if explicit.get(metric) != declared.get(metric):
+        given = _read_method(methods[metric], retained=retained, merges=merges, anonymous=False)
+        if given == declared.get(metric):
+            continue
+        if given == decided:
+            reason = (
+                f"register stores no method for {metric!r}, because synthesis cannot combine "
+                "this experiment's estimate of it (a ratio, clustered, sequential or "
+                "winsorized analysis, or a covariate the run does not name); leave it out "
+                "of methods="
+            )
+        else:
             reason = (
                 f"methods= declares another method for {metric!r} than the experiment decides "
                 "it with; leave it out of methods=, which register reads from the experiment"
             )
-            refuse(_TARGET, experiment_id=experiment.experiment_id, reason=reason)
+        refuse(_TARGET, experiment_id=experiment.experiment_id, reason=reason, metric=metric)
     return declared
 
 

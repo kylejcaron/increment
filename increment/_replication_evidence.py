@@ -681,6 +681,20 @@ def _ordinary_mean(cell: ResultCell) -> bool:
     )
 
 
+def declared_ordinary_mean(metric: Mapping[str, object], *, clustered: bool, fixed: bool) -> bool:
+    """Whether a declared metric and plan give the rows ``_ordinary_mean`` accepts.
+
+    ``metric`` is the metric's recorded declaration; ``clustered`` and ``fixed`` say
+    whether the analysis clusters units and decides at one fixed look.
+    """
+    return (
+        metric.get("type") == "mean"
+        and metric.get("winsorization") is None
+        and not clustered
+        and fixed
+    )
+
+
 def _is_reference_decision(cell: ResultCell) -> bool:
     return cell.identity.key.method_role == "decision" and _whole_window_arm_cell(cell.identity)
 
