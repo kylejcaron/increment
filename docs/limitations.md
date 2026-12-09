@@ -371,7 +371,7 @@ evidence for that design, not as a correction factor for your interval.
 ### Exact contrasts start from stored float moments
 
 The exact ratio absolute differences cover unadjusted, CUPED-adjusted, and clustered ratios; the
-exact ratio log lift covers unadjusted, unclustered ratios. Both, and the exact sequential
+exact ratio log lift covers unadjusted and CUPED-adjusted ratios that are not clustered. Both, and the exact sequential
 covariate centre, are exact over the arm moments as stored. Those moments are
 float sums, so the float rounding inside their computation is not removed; the rationals only
 avoid rounding again after them.

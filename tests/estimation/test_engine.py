@@ -2445,6 +2445,8 @@ class TestRatioNeighboringMeans:
         treatment = _ratio_arm("treatment", origin, covariate=True).model_copy(update={"cy1": 10.0})
         result = self._run(control, treatment, cuped=True)
         assert result.abs_diff == pytest.approx(0.1, rel=1e-12, abs=0.0)
+        # The relative lift is 0.1 / origin; a rounded adjusted arm level would erase it.
+        assert result.require_lift().value == pytest.approx(0.1 / origin, rel=1e-12, abs=0.0)
 
 
 class TestLargeOffsetLogRatio:

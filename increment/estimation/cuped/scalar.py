@@ -528,9 +528,16 @@ class RatioCupedFit:
             self._exact_adjusted_ratio(treatment) - self._exact_adjusted_ratio(control)
         )
 
+    def exact_adjusted_components(self, arm: ArmStats) -> tuple[Fraction, Fraction]:
+        """``(adjusted numerator mean, adjusted denominator mean)`` for *arm* in rationals.
+
+        The rational form of :meth:`adjusted_components`. Both slopes must be finite; ``Fraction``
+        rejects an infinite slope, so callers check ``theta`` first.
+        """
+        return self.numerator._exact_adjusted_mean(arm), self.denominator._exact_adjusted_mean(arm)
+
     def _exact_adjusted_ratio(self, arm: ArmStats) -> Fraction:
-        num = self.numerator._exact_adjusted_mean(arm)
-        den = self.denominator._exact_adjusted_mean(arm)
+        num, den = self.exact_adjusted_components(arm)
         return num / den
 
     def _projected(

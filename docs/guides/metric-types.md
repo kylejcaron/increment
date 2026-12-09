@@ -591,7 +591,9 @@ separate mean metrics. The arm-level ratio lift remains supported:
 denominators for each arm and reports their difference on the ratio's own
 scale. For a ratio, whether unadjusted, CUPED-adjusted, or clustered, the absolute difference
 between the two arm ratios is formed from their exact rational values and rounded once, so a
-small contrast at a large metric offset is not lost to the rounding of each arm.
+small contrast at a large metric offset is not lost to the rounding of each arm. For an unclustered ratio,
+unadjusted or CUPED-adjusted, the relative lift is formed the same way from the exact arm ratios, so a
+small relative contrast at a large offset keeps its significance.
 
 #### Cluster identities and intervention grain
 

@@ -2014,7 +2014,7 @@ def _additive_welch_df(
 def _infer_lift_result(
     contrast: tuple[ArmStats, ArmStats],
     method: Method,
-    moments: tuple[float, float, float, float, float, float, float, float] | None,
+    moments: tuple[float, float, float, float, float, float] | None,
     strategy: _LiftVarianceStrategy,
     prior: Prior | None,
     alpha: float,
@@ -2055,7 +2055,7 @@ def _infer_lift_result(
                 }
             )
         return cluster_result, None
-    log_rr, se_t, se_c, abs_t, abs_se_t, abs_c, abs_se_c, abs_diff = moments
+    log_rr, se_t, se_c, abs_se_t, abs_se_c, abs_diff = moments
     abs_se: float | None = math.hypot(abs_se_t, abs_se_c)
     if abs_se == 0.0:
         # Both arms clamped to exactly zero variance (degenerate ratio arm).
@@ -2920,7 +2920,7 @@ def _compute_lift_arm_moments(
     control: ArmStats,
     method_strategy: _LiftMethodStrategy,
     strategy: _LiftVarianceStrategy,
-) -> tuple[float, float, float, float, float, float, float, float]:
+) -> tuple[float, float, float, float, float, float]:
     """Return the joint log lift, arm log-scale SEs, absolute sidecars, and additive contrast.
 
     Mean paths compare raw means; ratio paths preserve the exact cross ratio.
@@ -2933,8 +2933,8 @@ def _compute_lift_arm_moments(
     if method_strategy.use_cuped:
         fit = fit_cuped([control, treatment])
         c_summary, t_summary = fit.adjust()
-        abs_t, abs_se_t = t_summary.mean, math.sqrt(t_summary.var / t_summary.n)
-        abs_c, abs_se_c = c_summary.mean, math.sqrt(c_summary.var / c_summary.n)
+        abs_se_t = math.sqrt(t_summary.var / t_summary.n)
+        abs_se_c = math.sqrt(c_summary.var / c_summary.n)
         abs_diff = fit.adjusted_contrast(treatment, control)
         try:
             check_positive_mean(
@@ -2971,8 +2971,8 @@ def _compute_lift_arm_moments(
         t_summary = treatment.to_summary()
         # sqrt(var/n) equals mean*se_log (see _mean_abs_from_log); computing it directly keeps
         # the absolute SE available when the positivity guard below fails.
-        abs_c, abs_se_c = c_summary.mean, math.sqrt(c_summary.var / c_summary.n)
-        abs_t, abs_se_t = t_summary.mean, math.sqrt(t_summary.var / t_summary.n)
+        abs_se_c = math.sqrt(c_summary.var / c_summary.n)
+        abs_se_t = math.sqrt(t_summary.var / t_summary.n)
         abs_diff = treatment.mean_y_difference(control)
         try:
             check_positive_mean(control.metric, control.group_id, c_summary.mean)
@@ -3011,10 +3011,10 @@ def _compute_lift_arm_moments(
             mean_t = treatment.to_summary().mean
             abs_diff = treatment.mean_y_difference(control)
             log_rr = stable_log_ratio_from_difference(abs_diff, mean_c, mean_t)
-            abs_t, abs_se_t = _mean_abs_from_log(mean_t, se_t)
-            abs_c, abs_se_c = _mean_abs_from_log(mean_c, se_c)
+            _, abs_se_t = _mean_abs_from_log(mean_t, se_t)
+            _, abs_se_c = _mean_abs_from_log(mean_c, se_c)
         else:
-            abs_t, abs_se_t, abs_c, abs_se_c = strategy.absolute_moments
+            _, abs_se_t, _, abs_se_c = strategy.absolute_moments
             abs_diff = _ratio_absolute_difference(treatment, control)
             if strategy.metric_type == "ratio":
                 log_rr = _ratio_log_lift(
@@ -3025,7 +3025,7 @@ def _compute_lift_arm_moments(
                 )
             else:
                 log_rr = log_t - log_c
-    return log_rr, se_t, se_c, abs_t, abs_se_t, abs_c, abs_se_c, abs_diff
+    return log_rr, se_t, se_c, abs_se_t, abs_se_c, abs_diff
 
 
 class _PosteriorGuardFields(TypedDict):
@@ -3238,7 +3238,7 @@ def _relative_unavailable_outcome(
 
 def _ratio_cuped_arm_moments(
     treatment: ArmStats, control: ArmStats
-) -> tuple[float, float, float, float, float, float, float, float]:
+) -> tuple[float, float, float, float, float, float]:
     """A CUPED-adjusted ratio metric's log ratio, per-arm log-scale SEs, and
     absolute-scale sidecars.
 
@@ -3261,11 +3261,17 @@ def _ratio_cuped_arm_moments(
     log_t, se_t = _adjusted_log_mean_se(treatment, rel_t)
     log_c, se_c = _adjusted_log_mean_se(control, rel_c)
     abs_t, abs_c = fit.absolute_moments(treatment, control)
-    ratio_t, abs_se_t = _adjusted_abs_diff_se(abs_t)
-    ratio_c, abs_se_c = _adjusted_abs_diff_se(abs_c)
-    log_rr = _ratio_log_lift(rel_c.num_bar, rel_c.den_bar, rel_t.num_bar, rel_t.den_bar)
+    _, abs_se_t = _adjusted_abs_diff_se(abs_t)
+    _, abs_se_c = _adjusted_abs_diff_se(abs_c)
+    if math.isfinite(fit.numerator.theta) and math.isfinite(fit.denominator.theta):
+        num_t, den_t = fit.exact_adjusted_components(treatment)
+        num_c, den_c = fit.exact_adjusted_components(control)
+    else:
+        num_t, den_t = rel_t.num_bar, rel_t.den_bar
+        num_c, den_c = rel_c.num_bar, rel_c.den_bar
+    log_rr = _ratio_log_lift(num_c, den_c, num_t, den_t)
     abs_contrast = fit.adjusted_absolute_contrast(treatment, control)
-    return log_rr, se_t, se_c, ratio_t, abs_se_t, ratio_c, abs_se_c, abs_contrast
+    return log_rr, se_t, se_c, abs_se_t, abs_se_c, abs_contrast
 
 
 def _adjusted_log_mean_se(arm: ArmStats, moments: AdjustedRatioMoments) -> tuple[float, float]:
