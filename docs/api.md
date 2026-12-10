@@ -173,6 +173,7 @@ values.
   Held-out numbers from these routes (holdout ATE, GATES, AUTOC, Qini, policy value,
   and uplift) move when those covariates predict the outcome. On randomized sources,
   `select_targeting_rule`'s inner net benefits and selected fraction can change too.
+  `validation.holdout_ate` on randomized sources is no longer the plain difference in means and can differ from CUPED and unadjusted readouts.
   Covariate-profile (CLAN) contrasts and observational or caller-supplied scores are unchanged.
   `CateValidation.unadjusted: UnadjustedValidation | None` holds the raw arm
   contrasts (holdout ATE and groups, without intervals) as a diagnostic for
@@ -1860,6 +1861,8 @@ This is truth for the same retained population, not an independent evaluation ba
 ::: increment.results.CateEvaluationPopulation
 
 ::: increment.results.CateValidation
+
+::: increment.results.UnadjustedValidation
 
 ::: increment.results.TargetingRule
 

@@ -176,14 +176,17 @@ adjust held-out effect estimates for the covariates you declare with `interact` 
 3. Every held-out effect estimate uses the adjusted outcome. If the slope is zero or
    cannot be estimated, adjusted and raw numbers are the same.
 
+On randomized sources, `validation.holdout_ate` is therefore not the plain difference in means when the slope is nonzero, and it can differ from the CUPED and unadjusted readouts.
+
 `validation.unadjusted` is a diagnostic for covariate timing, not a result. It holds the
 raw holdout ATE and group effects without intervals. When you suspect a covariate was
 measured after exposure, compare the adjusted group effects with these raw ones; a
 ranking that holds only after adjustment is a warning sign. Observational and custom
 scores have `None` in both `validation.unadjusted` and `validation.baseline_slope`.
 
-Covariates must be measured before exposure. A column that moves with treatment can make
-the adjusted gate reject when the effect is the same for everyone. See
+Covariates must be measured before exposure. The dataframe and array entry points cannot
+check this, so pass only columns fixed before treatment assignment. A column that moves with
+treatment can make the adjusted gate reject when the effect is the same for everyone. See
 [adjustment columns must be measured before exposure](../limitations.md#adjustment-columns-must-be-measured-before-exposure)
 and the [measured scope](../reference/validation-evidence.md#ev-cate-unclustered-cal).
 

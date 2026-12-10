@@ -1534,6 +1534,7 @@ remedy too few independent clusters.
 
 ??? info "Statistical details: scores, clusters and weighting"
     With an `Observational` design, `validate_cate`, `targeting_rule`, and `select_targeting_rule` use doubly-robust scores; `Randomized` keeps IPW scores.
+    On randomized sources with `interact` or `adjust` covariates, held-out numbers (holdout ATE, GATES, AUTOC, Qini, policy value) use the baseline-adjusted outcome, so they are not raw-outcome Welch contrasts. `validation.unadjusted` holds the raw contrasts; see the [baseline adjustment guide](guides/heterogeneity-and-rollout.md#baseline-adjustment-in-randomized-targeting).
     Observational GATES and the holdout ATE summarize score means, not raw-outcome Welch contrasts; identification still requires conditional ignorability and overlap.
     When holdout trimming removes units, `CateValidation.population == "overlap_subpopulation"`: AUTOC, Qini, and GATES describe that retained population, not the full one.
     [`estimate_cate`][increment.estimators.estimate_cate] remains randomized-only (`cate.identification.randomized_only`); its per-unit point predictions are not doubly robust.
@@ -1714,8 +1715,10 @@ guarantee spans the whole workflow.
 
 ### Adjustment columns must be measured before exposure
 
-Targeting validation with `interact=` or `adjust=` columns assumes each column is fixed
-before treatment assignment. On randomized sources those columns also form the baseline
+On the dataframe and array entry points (`validate_cate`, `select_targeting_rule`,
+`validate_cate_arrays`, and `select_targeting_rule_arrays`) you choose the `interact=` and
+`adjust=` columns, and the library cannot check when they were measured. Pass only columns
+fixed before treatment assignment. On randomized sources those columns also form the baseline
 index that adjusts held-out effects, so a column that moves with treatment can make the
 adjusted gate report heterogeneity that is absent. In a simulation with a homogeneous
 effect and a treatment-moved `adjust=` covariate, the adjusted AUTOC gate rejected 400 of
@@ -1723,8 +1726,9 @@ effect and a treatment-moved `adjust=` covariate, the adjusted AUTOC gate reject
 heterogeneity (mean top-minus-bottom contrast -0.004). Compare the adjusted group effects
 with the raw ones in `validation.unadjusted`; a ranking that appears only after adjustment
 is a warning sign. The comparison can flag this but cannot rule it out, so confirm from the
-study design that every column is measured before exposure. The
-[measured evidence](reference/validation-evidence.md#ev-cate-unclustered-cal) records the
+study design that every column is measured before exposure. Definitions sources enforce
+this for the covariates they serve: a property declared `as_of='event_time'` is refused.
+The [measured evidence](reference/validation-evidence.md#ev-cate-unclustered-cal) records the
 scope of the simulation.
 
 
