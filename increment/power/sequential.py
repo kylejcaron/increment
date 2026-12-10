@@ -1020,7 +1020,7 @@ class _SequentialMdeSearch:
 
     def drift(self, point: tuple[float, float]) -> float:
         distance, theta = point
-        return _noncentrality(abs(distance), self.log_se_sq(theta))
+        return _noncentrality(self.search.sigma * distance, self.log_se_sq(theta))
 
     def bounds_at(self, log_se_sq: float) -> tuple[float, ...]:
         return self.bounds
@@ -1035,7 +1035,7 @@ class _SequentialMdeSearch:
         drifts = [self.drift(pa), self.drift(pb)]
         if self.search.sigma < 0.0:
             d_peak = self.search.peak_distance()
-            d_lo, d_hi = sorted((abs(pa[0]), abs(pb[0])))
+            d_lo, d_hi = sorted((-pa[0], -pb[0]))
             if d_lo < d_peak < d_hi:
                 drifts.append(_noncentrality(d_peak, self.log_se_sq(self.search.theta0 - d_peak)))
         return _Box(
@@ -1139,7 +1139,7 @@ class _SequentialMdeSearch:
         assert point is not None
         log_se_sq = self.log_se_sq(point[1])
         bounds = self.bounds_at(log_se_sq)
-        drift = _noncentrality(abs(point[0]), log_se_sq)
+        drift = _noncentrality(self.search.sigma * point[0], log_se_sq)
         if nodes is None:
             cheap = _cheap_enclosure(bounds, self.fractions, drift, self.exit_side)
             if cheap.upper < self.target or cheap.lower >= self.target:

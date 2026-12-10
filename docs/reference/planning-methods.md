@@ -662,7 +662,7 @@ The computed range holding an enumerated binomial power; `None` for a closed-for
 
 ### `mde_relative`
 
-Detectable relative effect at the target power, rescaled for `compliance`, relative to the declared `null_lift`, not to control; the matching `relative_lift` is `(1 + null_lift) * (1 + mde_relative) - 1` at `compliance=1`; `None` when no admissible numeric answer is certified
+Detectable relative effect at the target power, rescaled for `compliance`, relative to the declared `null_lift`, not to control; the matching `relative_lift` is `null_lift + (1 + null_lift) * mde_relative` at `compliance=1`; `None` when no admissible numeric answer is certified
 
 ### `mde_unavailable_reason`
 
@@ -834,7 +834,7 @@ baseline = Baseline(mean=20.0, var=400.0)
 null_lift = 0.03
 shifted = ArmPlanningProcedure.standard("mean", null_lift=null_lift)
 shifted_mde = minimum_detectable_effect(5_000, baseline, shifted)
-relative_lift = (1 + null_lift) * (1 + shifted_mde.mde_relative) - 1
+relative_lift = null_lift + (1 + null_lift) * shifted_mde.mde_relative
 assert math.isclose(
     achieved_power(5_000, relative_lift, baseline, shifted).power, 0.80, abs_tol=1e-9
 )
@@ -843,6 +843,16 @@ assert math.isclose(
 With this positive `null_lift`, passing `mde_relative` back alone plans a
 smaller lift than the one the design detects, at far lower power; under a
 negative `null_lift` it plans a larger one.
+
+Under partial compliance the composed lift is `(null_lift + (1 + null_lift) *
+(mde_relative * compliance)) / compliance`. The search scores each candidate at
+the lift it composes to, so `achieved_power` at that `relative_lift` reports the
+result's own `power`, at or above the target. Where the null's float64 spacing
+is coarser than the detectable distance, that power can exceed the target. A
+composed lift that rounds onto the wrong side of the null counts as the null.
+When `null_lift / compliance` rounds to a lift whose own power already reaches
+the target, no smallest effect is resolved and the solver refuses with
+`power.minimum_detectable_effect.numerical_resolution`.
 
 ## Switchback contrasts
 

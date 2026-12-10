@@ -1651,21 +1651,26 @@ class TestMDETwoSidedRootFind:
         assert shifted == zero
 
     def test_fixed_horizon_result_power_matches_target_under_a_shifted_null(self):
-        """The fixed-horizon MDE result reports power at the solved effect via
-        the noncentrality, not a null-reconstructed absolute effect, so the
-        reported power equals the target even when the null is shifted."""
+        """The fixed-horizon MDE result reports the power of the alternative
+        its ``mde_relative`` replays to, which reaches the target even when
+        the null is shifted."""
         from increment.power.core import minimum_detectable_effect
 
-        # Near-maximum null with a tiny standard error: reconstructing
-        # theta0 + mde_theta rounds the increment away and would report the
-        # null's own power (~alpha) rather than the target.
+        # Near-maximum null with a tiny standard error: the replayed lift
+        # moves in steps of about 2e-16 relative against a distance of
+        # 1.25e-14, so the power at the replayed alternative is not the target.
+        procedure = make_procedure(alpha=0.05, alternative="two-sided", null_lift=1e307)
+        baseline = Baseline(mean=1.0, var=1e-26)
         result = minimum_detectable_effect(
-            procedure=make_procedure(alpha=0.05, alternative="two-sided", null_lift=1e307),
+            procedure=procedure,
             n_per_arm=500,
-            baseline=Baseline(mean=1.0, var=1e-26),
+            baseline=baseline,
             design=PowerDesign(power=0.8),
         )
-        assert result.power == pytest.approx(0.8, rel=1e-9)
+        lift = _replayed_lift(available_mde(result), null_lift=1e307, compliance=1.0)
+        replayed = achieved_power(500, lift, baseline, procedure, PowerDesign(power=0.8)).power
+        assert result.power == replayed
+        assert replayed >= 0.8
 
 
 # Compliance (encouragement designs)
@@ -3366,6 +3371,153 @@ class TestShiftedNullAdmissibleInterval:
         assert sized.mde_unavailable_reason is None
 
 
+def _replayed_lift(mde_relative: float, *, null_lift: float, compliance: float) -> float:
+    """The documented absolute alternative of a shifted-null MDE:
+    ``(null + (1 + null) * (mde * compliance)) / compliance``."""
+    return (null_lift + (1.0 + null_lift) * (mde_relative * compliance)) / compliance
+
+
+class TestShiftedNullMdeReplay:
+    """``mde_relative`` composes against the null as ``(null + (1 + null) *
+    (mde * c)) / c``; passing that lift to ``achieved_power`` must reach the
+    target. A variance of ``1e-34`` puts the continuous minimum distance
+    (about ``3e-18``) far below the float64 spacing of the null, so these
+    cases are decided by how the replayed lift rounds."""
+
+    _N = 100
+    # 15/16 and 31/32 are exact binary64; null / compliance = 31/30 is not,
+    # and its product with the compliance rounds one float above the null.
+    _COMPLIANCE = 0.9375
+    _NULL_LIFT = 0.96875
+
+    def _rounded_null_baseline(self) -> Baseline:
+        return Baseline(mean=1.0, var=1e-34, compliance=self._COMPLIANCE)
+
+    def _replay_power(
+        self, result: PowerResult, baseline: Baseline, procedure: Any, **kw: Any
+    ) -> tuple[float, float]:
+        mde = available_mde(result)
+        lift = _replayed_lift(
+            mde, null_lift=procedure.decision.null_lift, compliance=baseline.compliance
+        )
+        return lift, achieved_power(self._N, lift, baseline, procedure, **kw).power
+
+    def test_mde_replays_above_the_power_of_the_null(self):
+        """Null 0.5 at compliance one: the replayed lift of a distance below
+        the null's float spacing is the null itself, whose power is alpha."""
+        baseline = Baseline(mean=0.5, var=1e-34)
+        procedure = _randomized(null_lift=0.5, alternative="greater")
+        result = minimum_detectable_effect(self._N, baseline, procedure)
+        _, replayed = self._replay_power(result, baseline, procedure)
+        at_null = achieved_power(self._N, 0.5, baseline, procedure).power
+        assert replayed > at_null
+        assert replayed >= 0.8
+
+    def test_bounded_null_at_the_rate_ceiling_stays_unattainable_under_partial_compliance(
+        self,
+    ):
+        """A null of 1.0 on a 0.5 rate is a rate of exactly one: every
+        increase lies above the ceiling, whatever ``null / compliance``
+        rounds to."""
+        baseline = Baseline(mean=0.5, var=0.25, compliance=0.6)
+        procedure = make_procedure(metric_type="conversion", null_lift=1.0, alternative="greater")
+        with pytest.raises(InvalidRequestError) as refusal:
+            minimum_detectable_effect(self._N, baseline, procedure)
+        assert refusal.value.code == "power.minimum_detectable_effect.unattainable"
+        assert refusal.value.context["limiting_condition"] == "bounded_rate_ceiling"
+
+    def test_decrease_from_a_bounded_null_at_the_rate_ceiling_replays_at_target_power(self):
+        """From a null at a rate of exactly one, a decrease whose replayed
+        rate rounds above one is the null itself, not a gap in the domain:
+        the MDE is the first decrease whose replayed lift reaches the target."""
+        baseline = Baseline(mean=0.5, var=0.25, compliance=0.6)
+        procedure = make_procedure(metric_type="conversion", null_lift=1.0, alternative="less")
+        result = minimum_detectable_effect(self._N, baseline, procedure)
+        lift, replayed = self._replay_power(result, baseline, procedure)
+        assert lift * 0.6 < 1.0
+        assert replayed >= 0.8
+        assert replayed == result.power
+
+    def test_sequential_decrease_from_a_bounded_null_at_the_rate_ceiling_replays_at_target_power(
+        self,
+    ):
+        baseline = Baseline(mean=0.5, var=0.25, compliance=0.6)
+        procedure = make_procedure(
+            metric_type="conversion",
+            inference=GaussianScoreMixture(),
+            population="assigned",
+            null_lift=1.0,
+            alternative="less",
+        )
+        result = minimum_detectable_effect(self._N, baseline, procedure, planned_looks=4)
+        lift, replayed = self._replay_power(result, baseline, procedure, planned_looks=4)
+        assert lift * 0.6 < 1.0
+        assert replayed >= 0.8
+
+    def test_increase_from_a_null_whose_log_round_trip_overflows_replays_at_target_power(self):
+        """``expm1(log1p(null)) / compliance`` overflows here while ``null /
+        compliance`` and the lifts just above it are finite: increases are
+        representable, so the MDE exists and replays at the target."""
+        null_lift = 1.3482698511466968e308
+        baseline = Baseline(mean=1.0, var=1e-26, compliance=0.75)
+        procedure = make_procedure(null_lift=null_lift, alternative="greater")
+        assert math.isinf(math.expm1(math.log1p(null_lift)) / 0.75)
+        result = minimum_detectable_effect(self._N, baseline, procedure)
+        lift, replayed = self._replay_power(result, baseline, procedure)
+        assert math.isfinite(lift)
+        assert replayed >= 0.8
+        assert replayed == result.power
+
+    def test_increase_resolved_only_by_the_rounded_null_is_refused(self):
+        """Every positive MDE small enough to matter replays to ``null /
+        compliance`` itself, one float above the null, whose power already
+        reaches the target while the null's own power is alpha: no smallest
+        detectable increase is resolved."""
+        baseline = self._rounded_null_baseline()
+        procedure = make_procedure(null_lift=self._NULL_LIFT, alternative="greater")
+        offset = achieved_power(
+            self._N, self._NULL_LIFT / self._COMPLIANCE, baseline, procedure
+        ).power
+        assert offset >= 0.8
+        with pytest.raises(InvalidRequestError) as refusal:
+            minimum_detectable_effect(self._N, baseline, procedure)
+        assert refusal.value.code == "power.minimum_detectable_effect.numerical_resolution"
+
+    def test_decrease_replays_below_the_null_when_the_null_rounds_above_it(self):
+        baseline = self._rounded_null_baseline()
+        procedure = make_procedure(null_lift=self._NULL_LIFT, alternative="less")
+        result = minimum_detectable_effect(self._N, baseline, procedure)
+        lift, replayed = self._replay_power(result, baseline, procedure)
+        assert lift * self._COMPLIANCE < self._NULL_LIFT
+        assert replayed >= 0.8
+        assert replayed == result.power
+
+    def test_sequential_decrease_replays_below_the_null_when_the_null_rounds_above_it(self):
+        baseline = self._rounded_null_baseline()
+        procedure = make_procedure(
+            inference=GaussianScoreMixture(),
+            population="assigned",
+            null_lift=self._NULL_LIFT,
+            alternative="less",
+        )
+        result = minimum_detectable_effect(self._N, baseline, procedure, planned_looks=4)
+        lift, replayed = self._replay_power(result, baseline, procedure, planned_looks=4)
+        assert lift * self._COMPLIANCE < self._NULL_LIFT
+        assert replayed >= 0.8
+
+    def test_sequential_increase_resolved_only_by_the_rounded_null_is_refused(self):
+        baseline = self._rounded_null_baseline()
+        procedure = make_procedure(
+            inference=GaussianScoreMixture(),
+            population="assigned",
+            null_lift=self._NULL_LIFT,
+            alternative="greater",
+        )
+        with pytest.raises(InvalidRequestError) as refusal:
+            minimum_detectable_effect(self._N, baseline, procedure, planned_looks=4)
+        assert refusal.value.code == "power.minimum_detectable_effect.numerical_resolution"
+
+
 def _randomized(**overrides: Any) -> Any:
     return make_procedure(
         identification="randomized",
@@ -4274,7 +4426,14 @@ class TestNumericalBoundaries:
         baseline = Baseline(mean=1.0, var=1e-26)
         result = minimum_detectable_effect(500, baseline, procedure)
         self._valid(result)
-        assert result.power == pytest.approx(0.8, rel=1e-9)
+        replayed = achieved_power(
+            500,
+            _replayed_lift(available_mde(result), null_lift=1e307, compliance=1.0),
+            baseline,
+            procedure,
+        ).power
+        assert result.power == replayed
+        assert replayed >= 0.8
         self._valid(achieved_power(500, 1.0000000001e307, baseline, procedure))
         self._valid(required_sample_size(1.5e307, Baseline(mean=1.0, var=1.0), procedure))
 

@@ -916,14 +916,16 @@ class PowerResult(CodedModel, BaseModel):
         special-function error allowance, not uniform across builds.
     mde_relative : float | None
         Minimum detectable relative effect on the complier scale, expressed
-        RELATIVE TO the declared null: ``(exp(distance) - 1) /
-        baseline.compliance``, where ``distance`` is the search's own
-        log-scale gap from ``theta0 = log1p(decision.null_lift)``. At
-        ``compliance=1.0`` this is exactly ``exp(distance) - 1``; a lower
-        compliance rescales it up. To recover the implied ABSOLUTE
-        alternative, compose against the null rather than adding lifts:
-        ``expm1(log1p(decision.null_lift) + log1p(mde_relative *
-        baseline.compliance)) / baseline.compliance``. Positive for two-sided and one-sided
+        RELATIVE TO the declared null; a lower compliance rescales it up. Its
+        ABSOLUTE alternative composes against the null rather than adding
+        lifts: ``(decision.null_lift + (1 + decision.null_lift) *
+        (mde_relative * baseline.compliance)) / baseline.compliance``, which
+        is ``null_lift + (1 + null_lift) * mde_relative`` at ``compliance=1``.
+        The search scores each candidate at that composed lift as
+        ``achieved_power`` evaluates it, so it reaches the target power there
+        even where float64 rounding moves it off the exact composition; a
+        composed lift on the null's wrong side counts as the null itself.
+        Positive for two-sided and one-sided
         "greater"; negative for one-sided "less". ``None`` when no minimum
         detectable effect exists at the design's target power -- a valid
         supplied-effect answer can still be reported then -- with the cause
@@ -1985,37 +1987,47 @@ def _refuse_unreached_quantile_power(
     )
 
 
+def _represented_effect(
+    baseline: Baseline, relative_lift: float, *, null_lift: float, bounded: bool
+) -> tuple[float, float] | None:
+    """``(theta, distance)`` of an absolute complier-scale ``relative_lift``:
+    its effective log ratio ``log1p(relative_lift * compliance)`` and its
+    signed log-distance from ``null_lift``. For a bounded metric a rate of
+    one as written takes the boundary log ratio (``_bounded_point``) and a
+    rate above one gives ``None``. Supplied effects and replayed minimum
+    detectable effect candidates share this conversion."""
+    effective_lift = relative_lift * baseline.compliance
+    theta = math.log1p(effective_lift)
+    distance = _distance_from_null(effective_lift, null_lift)
+    if not bounded:
+        return theta, distance
+    return _bounded_point(
+        _written_rate(baseline.mean, relative_lift, baseline.compliance),
+        log_m0=math.log(baseline.mean),
+        theta=theta,
+        distance=distance,
+    )
+
+
 def _supplied_effect(
     procedure: ArmPlanningProcedure, baseline: Baseline, relative_lift: float, *, bounded: bool
 ) -> tuple[float, float]:
-    """``(theta, distance)`` of a supplied complier-scale ``relative_lift``:
-    its absolute effective log ratio ``log1p(relative_lift * compliance)``
-    and its signed log-distance from the null. Validates the public domain
-    and, for a bounded metric, refuses a rate above one as written and gives
-    a rate of one the boundary log ratio (``_bounded_point``) that minimum
-    detectable effect candidates share. Sizing and achieved power share this
+    """``(theta, distance)`` of a supplied complier-scale ``relative_lift``
+    (``_represented_effect``), validating the public domain and refusing a
+    bounded rate above one as written. Sizing and achieved power share this
     conversion, so their supplied effect is the same alternative the
     companion solver measures distance from.
     """
     decision = cast("RelativeDecisionPolicy", procedure.decision)
     _validate_relative_lift(relative_lift)
-    effective_lift = relative_lift * baseline.compliance
-    theta = math.log1p(effective_lift)
-    distance = _distance_from_null(effective_lift, decision.null_lift)
-    if not bounded:
-        return theta, distance
-    rate = _written_rate(baseline.mean, relative_lift, baseline.compliance)
-    point = _bounded_point(
-        rate,
-        log_m0=math.log(baseline.mean),
-        theta=theta,
-        distance=distance,
+    point = _represented_effect(
+        baseline, relative_lift, null_lift=decision.null_lift, bounded=bounded
     )
     if point is None:
         _refuse_rate_above_one(
             procedure,
             baseline,
-            rate,
+            _written_rate(baseline.mean, relative_lift, baseline.compliance),
             role="alternative",
             relative_lift=relative_lift,
             compliance=baseline.compliance,
@@ -2257,12 +2269,16 @@ def _decreasing_noncentrality_peak(r: float, q: float, log_q: float) -> float:
 class _MdeSearch:
     """Candidate space of one fixed-horizon minimum-detectable-effect solve.
 
-    A candidate is a public float ``m`` (the emitted ``mde_relative``);
-    its signed log-distance from the null is ``log1p(m * compliance)`` and
-    its implied absolute alternative ``expm1(theta0 + distance) /
-    compliance`` must itself be a representable relative lift above the
-    ``-1`` floor and, for a bounded metric, a rate at most one as written,
-    judged and placed by the same ``_bounded_point`` as a supplied effect.
+    A candidate is a public float ``m`` (the emitted ``mde_relative``). Zero
+    is the declared null itself, at distance zero; at a zero null ``m`` is
+    its own absolute alternative. Otherwise ``m`` is scored at the absolute
+    lift it replays to (``represented_lift``), converted as a supplied effect
+    is (``_represented_effect``), so its power is the power
+    ``achieved_power`` reports there. A replayed lift on the null's wrong
+    side is scored as the null, keeping ``sigma * distance >= 0``. Every
+    candidate's absolute alternative must be a representable relative lift
+    above the ``-1`` floor and, for a bounded metric, a rate at most one as
+    written, placed by ``_bounded_point``.
     The admissible candidates form one interval along the direction of
     increasing distance; its endpoints are located by bisecting float64
     ordinals between a rejected and an accepted float, as is the first
@@ -2305,18 +2321,24 @@ class _MdeSearch:
     def direction(self) -> str:
         return "decreasing" if self.sigma < 0.0 else "increasing"
 
-    def candidate(self, m: float) -> tuple[float, float] | None:
-        """``(signed distance, theta)`` of public candidate ``m``, or ``None``
-        when it or its implied absolute alternative leaves the public domain."""
-        if not math.isfinite(m) or m <= -1.0:
-            return None
-        if (m < 0.0) if self.sigma > 0.0 else (m > 0.0):
-            return None
+    def represented_lift(self, m: float) -> float:
+        """The absolute complier-scale lift candidate ``m`` replays to,
+        ``(null + (1 + null) * (m * compliance)) / compliance``; ``m`` itself
+        at a zero null."""
+        if self.null_lift == 0.0:
+            return m
+        return (self.null_lift + (1.0 + self.null_lift) * (m * self.compliance)) / self.compliance
+
+    def composed(self, m: float) -> tuple[float, float] | None:
+        """``(signed distance, theta)`` of ``m`` composed exactly with the
+        null, ``theta0 + log1p(m * compliance)``: the null itself at ``m = 0``
+        and the replayed effect at a zero null. The null's own domain check
+        uses the lift it replays to, as every nearby candidate's does."""
         distance = math.log1p(m * self.compliance)
         theta = self.theta0 + distance
         if theta >= _LOG_FLOAT_MAX:
             return None
-        implied = math.expm1(theta) / self.compliance
+        implied = self.represented_lift(0.0) if m == 0.0 else math.expm1(theta) / self.compliance
         if not math.isfinite(implied) or implied <= -1.0:
             return None
         if not self.plan.bounded:
@@ -2331,6 +2353,54 @@ class _MdeSearch:
             return None
         theta, distance = point
         return distance, theta
+
+    def candidate(self, m: float) -> tuple[float, float] | None:
+        """``(signed distance, theta)`` of public candidate ``m``, or ``None``
+        when it or the absolute alternative it replays to leaves the public
+        domain."""
+        if not math.isfinite(m) or m <= -1.0:
+            return None
+        if (m < 0.0) if self.sigma > 0.0 else (m > 0.0):
+            return None
+        if m == 0.0 or self.null_lift == 0.0:
+            return self.composed(m)
+        relative = self.represented_lift(m)
+        if not math.isfinite(relative) or relative <= -1.0:
+            return None
+        point = _represented_effect(
+            self.plan.baseline, relative, null_lift=self.null_lift, bounded=self.plan.bounded
+        )
+        if point is None:
+            # A decrease whose replayed rate rounds above one lies above the
+            # null's rate, which is at most one: it is the null's wrong side.
+            return self.composed(0.0) if self.sigma < 0.0 else None
+        theta, distance = point
+        if theta >= _LOG_FLOAT_MAX:
+            return None
+        if self.sigma * distance < 0.0:
+            # Rounding put the replayed lift past the null: it detects nothing
+            # the null does not.
+            return self.composed(0.0)
+        return distance, theta
+
+    def unresolved_null_replay(self, m: float) -> _MdeRefusal | None:
+        """Refuse an answer ``m`` that replays to the same lift as the null
+        does (``null_lift / compliance`` rounded off the null). Its power is
+        that rounding offset's, so no detectable effect is resolved."""
+        if self.null_lift == 0.0 or self.represented_lift(m) != self.represented_lift(0.0):
+            return None
+        return _MdeRefusal(
+            "numerical_resolution",
+            _MDE_NUMERICAL_RESOLUTION,
+            {
+                "target_power": self.target,
+                "direction": self.direction,
+                "unresolved_interval": (min(0.0, m), max(0.0, m)),
+                "power_enclosure": None,
+                "stopping_reason": "the null's own replayed lift, null_lift / compliance in "
+                "float64, already reaches the target",
+            },
+        )
 
     def admissible(self, m: float) -> bool:
         return self.candidate(m) is not None
@@ -2381,10 +2451,11 @@ class _MdeSearch:
         )
 
     def treatment_mean(self, m: float) -> float:
-        """The treatment mean the runtime receives for candidate ``m``,
-        ``m0 * (1 + null_lift) * (1 + m * compliance)``: at a zero null, the
-        mean ``achieved_power`` plans for ``relative_lift=m``."""
-        return self.plan.baseline.mean * ((1.0 + self.null_lift) * (1.0 + m * self.compliance))
+        """The treatment mean the runtime receives for candidate ``m``: the
+        mean ``achieved_power`` plans for its absolute alternative."""
+        if m == 0.0 or self.null_lift == 0.0:
+            return self.plan.baseline.mean * ((1.0 + self.null_lift) * (1.0 + m * self.compliance))
+        return self.plan.baseline.mean * (1.0 + self.represented_lift(m) * self.compliance)
 
     def decides(self, m: float) -> bool:
         point = self.candidate(m)
@@ -2658,7 +2729,7 @@ def _solve_sequential_mde(
     including a target at or below the null's own certified crossing
     probability when zero is admissible (``at_or_below_null_power``)."""
     search = _MdeSearch.build(plan, target=target, null_lift=null_lift, alternative=alternative)
-    return _SequentialMdeSearch.build(
+    solved = _SequentialMdeSearch.build(
         looks,
         search,
         alpha_seq=alpha_seq,
@@ -2666,6 +2737,9 @@ def _solve_sequential_mde(
         e_value_dual=e_value_dual,
         require_expected=require_expected,
     ).solve()
+    if isinstance(solved, _MdeRefusal):
+        return solved
+    return search.unresolved_null_replay(solved.mde_relative) or solved
 
 
 # prose: allow-long what a runtime-binomial plan's power is
@@ -3486,17 +3560,26 @@ def _fixed_mde(
     target: float,
     decision: RelativeDecisionPolicy,
 ) -> tuple[float, float] | _MdeRefusal:
+    """The fixed-horizon minimum detectable effect, refusing an answer that
+    replays to the null's own replayed lift (``unresolved_null_replay``)."""
     if model is not None:
-        return _solve_binomial_mde(
+        solved = _solve_binomial_mde(
             plan,
             model,
             target=target,
             null_lift=decision.null_lift,
             alternative=decision.alternative,
         )
-    return _solve_arm_mde(
+    else:
+        solved = _solve_arm_mde(
+            plan, target=target, null_lift=decision.null_lift, alternative=decision.alternative
+        )
+    if isinstance(solved, _MdeRefusal):
+        return solved
+    search = _MdeSearch.build(
         plan, target=target, null_lift=decision.null_lift, alternative=decision.alternative
     )
+    return search.unresolved_null_replay(solved[0]) or solved
 
 
 def _companion_mde(

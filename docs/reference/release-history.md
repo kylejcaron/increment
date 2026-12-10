@@ -132,6 +132,13 @@ reading data:
   each arm budget into whole units, so required sizes and companion MDEs can
   shift; shared-schedule switchback planning uses the exact admission
   probability, and an exhausted size search reports `search_budget_exhausted`.
+- A shifted-null MDE is the displacement whose replayed lift,
+  `(null + (1 + null) * (mde_relative * compliance)) / compliance`, reaches
+  the target power in `achieved_power`. At a tiny variance the previous MDE could
+  replay to the null's own power; emitted values can now differ by a few
+  units in the last place, and a request the float grid cannot resolve
+  refuses (`power.minimum_detectable_effect.numerical_resolution`) instead of
+  returning an unpowered MDE.
 - Registered sequential e-BH families select at the exact rational `q` of the
   population's registration; decisions use the metric-side direction under a
   negative control; unavailable sequential and relative rows are
