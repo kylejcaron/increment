@@ -1214,17 +1214,18 @@ experiments:
         period: allocation_period
 """
 
-    def enrolled(unit: str, arm: str) -> dict[str, Any]:
+    def enrolled(unit: str, assigned_arm: str) -> dict[str, Any]:
+        # Exposure groups agree, so the conflict exists only in the assignment ledger.
         return {
             "user_id": unit,
             "subject": unit,
             "store_id": "s1",
             "ts": dt.datetime(2025, 1, 1, 9),
             "event": "enrolled",
-            "group_id": arm,
+            "group_id": "control",
             "value": 10.0,
             "experiment_key": "exp",
-            "arm_name": arm,
+            "arm_name": assigned_arm,
             "allocation_version": 1,
             "allocation_period": "campaign",
         }
@@ -1234,9 +1235,10 @@ experiments:
     experiment, resolver = from_definitions(_write_defs(tmp_path, yaml), con, experiment_name="exp")
     try:
         store = WarehouseArtifactStore(con, schema_name="assignment_cluster_arms")
-        with pytest.raises(InvalidRequestError) as refused:
+        with pytest.raises(CapabilityError) as refused:
             publish_unit_day_artifact(experiment, resolver, store)
-        assert refused.value.code == "query.integrity.cluster_labels"
+        assert refused.value.code == "evidence.assignment.invalid"
+        assert refused.value.context["reason"] == "conflicting_cluster_arms"
     finally:
         cast(Any, resolver).close()
         con.disconnect()
