@@ -1015,7 +1015,13 @@ def _segment_moments(con, literal_outcome, *, reverse):
     ]
     if reverse:
         events, props = events[::-1], props[::-1]
-    fact = con.create_table(f"segment_events_{reverse}", ibis.memtable(events))
+    return _dimension_moments(
+        con, f"segment_events_{reverse}", events, ibis.memtable(props), "country"
+    )
+
+
+def _dimension_moments(con, name, events, props, dim):
+    fact = con.create_table(name, ibis.memtable(events))
     metric = MeanMetric(name="rev", entity="user_id", fact="purchase", aggregation="sum")
     stats = unit_day_stats(metric_events(fact, metric, value_column="revenue"), source_key="events")
     values = period_unit_values(
@@ -1041,7 +1047,7 @@ def _segment_moments(con, literal_outcome, *, reverse):
         end_edge=dt.date(2026, 1, 25),
         periods=periods,
     )
-    by = asof_property_table(ibis.memtable(props), periods, dim="country")
+    by = asof_property_table(props, periods, dim=dim)
     return con.execute(
         period_moments(values, pop, periods, zero_fill=True, by=by).order_by("period")
     )
@@ -1078,6 +1084,32 @@ def test_period_moments_keeps_literal_and_null_dimension_segments_apart(
     assert empty.n.tolist() == [0]
     assert empty.country.isna().tolist() == [True]
     assert empty.ref_y.isna().tolist() == [True]
+
+
+def test_period_moments_dimension_is_text_and_null_stays_null(con):
+    # A non-text dimension comes back as text, the same as a text dimension;
+    # a NULL value stays NULL rather than turning into text.
+    events = [
+        {
+            "unit_id": unit,
+            "ts": dt.datetime(2026, 1, 5, 10),
+            "event": "purchase",
+            "revenue": revenue,
+        }
+        for unit, revenue in [("u1", 10.0), ("u2", 20.0), ("u3", 30.0)]
+    ]
+    props = ibis.memtable(
+        [
+            {"unit_id": "u1", "ts": dt.datetime(2026, 1, 3, 9), "tier": 1},
+            {"unit_id": "u2", "ts": dt.datetime(2026, 1, 3, 9), "tier": None},
+            {"unit_id": "u3", "ts": dt.datetime(2026, 1, 3, 9), "tier": 2},
+        ],
+        schema={"unit_id": "string", "ts": "timestamp", "tier": "int64"},
+    )
+    out = _dimension_moments(con, "tier_events", events, props, "tier")
+    week1 = out[out.period.dt.date == dt.date(2026, 1, 5)]
+    assert sorted(t for t in week1.tier if isinstance(t, str)) == ["1", "2"]
+    assert week1.tier.isna().sum() == 1
 
 
 def test_asof_dimension_takes_latest_within_bound(con):
