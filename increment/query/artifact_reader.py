@@ -3032,7 +3032,13 @@ class ArtifactMomentSource(SequentialSourceMixin):
             ),
             metric_missingness=self.context.metric_missingness,
         )
-        write_moments_table(path, rows, MOMENTS_FORMAT, metric_declared=bool(self.context.metrics))
+        write_moments_table(
+            path,
+            rows,
+            MOMENTS_FORMAT,
+            constructor=type(self).__name__,
+            metric_declared=bool(self.context.metrics),
+        )
 
     def _export_counts(self, compliance: Any) -> dict[str, int] | None:
         """Assignment counts carried by an export, when the artifact certifies them."""
@@ -3095,7 +3101,11 @@ class ArtifactMomentSource(SequentialSourceMixin):
             metric_missingness=self.context.metric_missingness,
         )
         write_moments_table(
-            path, rows, CUPED_EVIDENCE_FORMAT, metric_declared=bool(self.context.metrics)
+            path,
+            rows,
+            CUPED_EVIDENCE_FORMAT,
+            constructor=type(self).__name__,
+            metric_declared=bool(self.context.metrics),
         )
 
     def sql(self, *, grain: Grain = "total") -> dict[str, str]:

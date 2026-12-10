@@ -2418,7 +2418,13 @@ def export_source_moments(
             trigger_name=context.trigger_name,
             metric_missingness=context.metric_missingness,
         )
-    write_moments_table(path, rows, version, metric_declared=bool(context.metrics))
+    write_moments_table(
+        path,
+        rows,
+        version,
+        constructor=type(source).__name__,
+        metric_declared=bool(context.metrics),
+    )
 
 
 def stamp_fixed_rows(
@@ -2526,12 +2532,14 @@ def write_moments_table(
     rows: Sequence[Mapping[str, object]],
     version: int,
     *,
+    constructor: str,
     metric_declared: bool = False,
 ) -> None:
     """Write rows over the union of their columns; envelope and outcome rows differ.
 
     A metric-declared export without outcome rows would reopen without its metrics, so it is
-    refused before the destination is opened. CUPED evidence envelopes are not outcome rows.
+    refused before the destination is opened, naming ``constructor`` as the source that
+    refused. CUPED evidence envelopes are not outcome rows.
     """
     has_outcome_rows = any(row.get("record_kind") != CUPED_EVIDENCE_RECORD for row in rows)
     if metric_declared and not has_outcome_rows:
@@ -2540,11 +2548,11 @@ def write_moments_table(
 
         refuse(
             OPERATION_UNAVAILABLE,
-            constructor="this source",
+            constructor=constructor,
             requested="export_moments",
             offered=(),
             route=(
-                "its declared metrics have no observed rows; analyse this source directly, "
+                "Its declared metrics have no observed rows; analyse this source directly, "
                 "or save its readout instead of exporting moments"
             ),
         )

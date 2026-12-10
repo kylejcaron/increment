@@ -1832,6 +1832,55 @@ def test_all_null_multi_family_cuped_export_refuses_without_overwriting(tmp_path
     with pytest.raises(CapabilityError) as refused:
         export_moments(experiment, resolver, path)
     assert refused.value.code == "evidence.operation_unavailable"
+    assert refused.value.context["constructor"] == "FrameTotalsSource"
+    assert path.read_bytes() == b"previous export"
+
+
+@pytest.mark.parametrize("method_kind", ["multicovariate", "categorical"])
+def test_all_null_skip_categorical_or_multicovariate_cuped_export_refuses_without_overwriting(
+    tmp_path, method_kind
+):
+    import pyarrow as pa
+
+    from increment import Method
+    from increment.frame import CupedCovariate
+
+    if method_kind == "multicovariate":
+        method = Method.cuped_multicovariate(
+            covariates=[
+                CupedCovariate(name="score_history_a", kind="continuous"),
+                CupedCovariate(name="score_history_b", kind="continuous"),
+            ]
+        )
+    else:
+        method = Method.cuped_multicovariate(
+            covariates=CupedCovariate(name="segment", kind="categorical")
+        )
+    records = [
+        {
+            "unit": f"{arm}-{i}",
+            "arm": arm,
+            "score": None,
+            "score_history_a": float(i),
+            "score_history_b": float(2 * i),
+            "segment": "a" if i % 2 else "b",
+        }
+        for arm in ("control", "treatment")
+        for i in range(6)
+    ]
+    experiment, resolver = from_frame(
+        pa.Table.from_pylist(records),
+        shape="summary",
+        unit="unit",
+        group="arm",
+        control="control",
+        metrics=[MetricSpec(name="score", type="mean", missing="skip", decision_method=method)],
+    )
+    path = tmp_path / f"{method_kind}_rowless.parquet"
+    path.write_bytes(b"previous export")
+    with pytest.raises(CapabilityError) as refused:
+        export_moments(experiment, resolver, path)
+    assert refused.value.code == "evidence.operation_unavailable"
     assert path.read_bytes() == b"previous export"
 
 
@@ -1875,10 +1924,13 @@ def test_write_moments_table_refuses_declared_metrics_without_rows(tmp_path):
     path = tmp_path / "empty.parquet"
     path.write_bytes(b"previous export")
     with pytest.raises(CapabilityError) as refused:
-        write_moments_table(path, [], MOMENTS_FORMAT, metric_declared=True)
+        write_moments_table(
+            path, [], MOMENTS_FORMAT, constructor="MomentsSource", metric_declared=True
+        )
     assert refused.value.code == "evidence.operation_unavailable"
+    assert refused.value.context["constructor"] == "MomentsSource"
     assert path.read_bytes() == b"previous export"
 
     metric_free = tmp_path / "metric_free.parquet"
-    write_moments_table(metric_free, [], MOMENTS_FORMAT)
+    write_moments_table(metric_free, [], MOMENTS_FORMAT, constructor="MomentsSource")
     assert metric_free.exists()

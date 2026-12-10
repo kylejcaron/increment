@@ -5905,6 +5905,7 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
                     path,
                     rows,
                     CUPED_EVIDENCE_FORMAT,
+                    constructor=type(self).__name__,
                     metric_declared=bool(self._context.metrics),
                 )
             return
@@ -5919,7 +5920,13 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
             compliance=self._compliance_wire_payload(),
             metric_missingness=self._context.metric_missingness,
         )
-        write_moments_table(path, rows, MOMENTS_FORMAT, metric_declared=bool(self._context.metrics))
+        write_moments_table(
+            path,
+            rows,
+            MOMENTS_FORMAT,
+            constructor=type(self).__name__,
+            metric_declared=bool(self._context.metrics),
+        )
 
     # - integrity/counting helpers ------------------------------------
 

@@ -1146,6 +1146,8 @@ def portable_cuped_rows(
     ]
     if rowless and any(ordinary.values()):
         refuse(_EMPTY_FAMILY, metric=rowless[0])
+    if not any(ordinary.values()):
+        return []
     for metric, scalar, categorical, fitted in requests:
         ordinary_rows = ordinary[metric.name]
         cell_evidence: list[tuple[Any, CategoricalCells]] = []
