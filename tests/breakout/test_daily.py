@@ -738,6 +738,31 @@ class TestDailyMetricValue:
             )
         assert raised.value.code == "breakout.daily_metric.interval_reason_mismatch"
 
+    def test_one_sided_interval_is_not_an_unrepresentable_interval(self):
+        """A one-sided mean that keeps its upper bound has an interval, so no reason applies."""
+        one_sided = Estimate(
+            value=10.0, lb=None, ub=11.0, level=0.95, alpha=0.05, open_side="lower"
+        )
+        val = DailyMetricValue(
+            ds=date(2025, 1, 1),
+            metric="rev",
+            group_id="control",
+            value=one_sided,
+            n=100,
+        )
+        assert val.interval_unavailable_reason is None
+
+        with pytest.raises(InvalidRequestError) as raised:
+            DailyMetricValue(
+                ds=date(2025, 1, 1),
+                metric="rev",
+                group_id="control",
+                value=one_sided,
+                n=100,
+                interval_unavailable_reason="readout.cell.interval_not_representable",
+            )
+        assert raised.value.code == "breakout.daily_metric.interval_reason_mismatch"
+
     def test_dimension_fields_default_to_none(self):
         val = DailyMetricValue(
             ds=date(2025, 1, 1),

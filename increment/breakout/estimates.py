@@ -1316,7 +1316,7 @@ class EstimateList[M: BaseModel](list[M]):
 
 def _unavailable_interval_reason(value: Estimate | None) -> str | None:
     """The refusal code for a present mean whose log-scale interval is unrepresentable."""
-    if value is None or value.lb is not None:
+    if value is None or value.lb is not None or value.ub is not None:
         return None
     return "readout.cell.interval_not_representable"
 
