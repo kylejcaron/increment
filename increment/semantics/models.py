@@ -461,6 +461,9 @@ DEFINITION_REFUSALS: dict[str, RefusalSpec] = {
     "definition.ratio.metric_use_avg": RefusalSpec(
         "definition.ratio.metric_use_avg", DefinitionError, _render_definition_message
     ),
+    "definition.ratio.window_mismatch": RefusalSpec(
+        "definition.ratio.window_mismatch", DefinitionError, _render_definition_message
+    ),
     "definition.ratio_metric.numerator_denominator_differ": RefusalSpec(
         "definition.ratio_metric.numerator_denominator_differ",
         DefinitionError,
@@ -1638,6 +1641,19 @@ class RatioMetric(MetricBase):
                 f"ratio metric '{self.name}': numerator and denominator must "
                 "differ; an identical measure always resolves to a ratio of 1",
                 name=self.name,
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _windows_match(self) -> "RatioMetric":
+        if self.numerator.window_days != self.denominator.window_days:
+            _definition_refusal(
+                "definition.ratio.window_mismatch",
+                f"ratio metric '{self.name}': numerator and denominator must declare the "
+                "same window_days; the numerator window is applied to both parts",
+                name=self.name,
+                numerator_window_days=self.numerator.window_days,
+                denominator_window_days=self.denominator.window_days,
             )
         return self
 

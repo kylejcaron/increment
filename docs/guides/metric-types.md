@@ -534,8 +534,11 @@ per-unit ratios.
     window_days: 7
 ```
 
-Each part is a full measure: its own `fact`, `aggregation`, `window_days`, and
-optional `filters`.
+Each part is a full measure: its own `fact`, `aggregation`, and optional
+`filters`. Both parts share one `window_days`, which the numerator's window
+sets for both. Declaring unequal numerator and denominator windows is refused
+with `definition.ratio.window_mismatch`; declare the same `window_days` on
+both parts, or `null` on both for an unbounded ratio.
 
 A fact's `missing` policy applies to every metric using its value column,
 including counts. Thus purchase `sum` divided by purchase `count` equals mean

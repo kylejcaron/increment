@@ -40,6 +40,7 @@ from increment.query.artifact_contract import (
     ArtifactContractError,
     ArtifactStore,
     open_trusted_manifest_snapshot,
+    surface_ratio_window_mismatch,
     unit_day_artifact_extension_catalog,
 )
 from increment.query.artifact_ports import artifact_query_ports
@@ -633,6 +634,7 @@ def _artifact_source_context(
     except (TypeError, ValueError, AttributeError) as exc:
         if isinstance(exc, CodedError) and exc.code == "design.mechanism_unsupported":
             raise
+        surface_ratio_window_mismatch(exc)
         raise ArtifactContractError(
             "artifact.context.mismatch",
             "artifact context does not contain a valid typed experiment",

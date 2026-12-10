@@ -3477,6 +3477,40 @@ class TestReviewHardening:
             )
         assert exc_info.value.code == "definition.ratio.metric_numerator_denominator"
 
+    @pytest.mark.parametrize(
+        ("numerator_window", "denominator_window"),
+        [(3, 1), (1, 3), (3, None), (None, 3)],
+    )
+    def test_ratio_refuses_unequal_declared_windows(self, numerator_window, denominator_window):
+        from increment.semantics.models import Measure, RatioMetric
+
+        with pytest.raises(DefinitionError) as exc_info:
+            RatioMetric(
+                name="m",
+                entity="user",
+                numerator=Measure(fact="purchase", aggregation="sum", window_days=numerator_window),
+                denominator=Measure(
+                    fact="purchase", aggregation="count", window_days=denominator_window
+                ),
+            )
+        assert exc_info.value.code == "definition.ratio.window_mismatch"
+        assert dict(exc_info.value.context) == {
+            "name": "m",
+            "numerator_window_days": numerator_window,
+            "denominator_window_days": denominator_window,
+        }
+
+    @pytest.mark.parametrize("window_days", [7, None])
+    def test_ratio_accepts_one_shared_declared_window(self, window_days):
+        from increment.semantics.models import Measure, RatioMetric
+
+        RatioMetric(
+            name="m",
+            entity="user",
+            numerator=Measure(fact="purchase", aggregation="sum", window_days=window_days),
+            denominator=Measure(fact="purchase", aggregation="count", window_days=window_days),
+        )
+
     def test_between_accepts_equal_endpoints(self):
         from increment.semantics.models import Filter
 

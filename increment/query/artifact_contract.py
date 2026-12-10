@@ -14,6 +14,8 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Literal, Protocol, cast, runtime_checkable
 from uuid import UUID
 
+from pydantic import ValidationError
+
 from increment._artifact_identity import (
     ARTIFACT_V1_DOMAIN_ROOT,
     context_digest,
@@ -43,6 +45,7 @@ from increment.errors import (
     _ArtifactContractErrorMarker,
     raiser,
     refusals,
+    unwrap_coded,
 )
 from increment.semantics.artifact import RelationRole
 from increment.semantics.design import Encouragement
@@ -50,6 +53,19 @@ from increment.semantics.design import Encouragement
 
 def canonical_json(value: object) -> str:
     return canonical_json_bytes(value).decode()
+
+
+RATIO_WINDOW_MISMATCH = "definition.ratio.window_mismatch"
+
+
+def surface_ratio_window_mismatch(exc: Exception) -> None:
+    """Re-raise the unequal-window refusal a stored metric declaration embeds.
+
+    Any other failure returns unchanged, so the caller keeps its own wrapping.
+    """
+    if not isinstance(exc, ValidationError):
+        return
+    unwrap_coded(exc, code=RATIO_WINDOW_MISMATCH)
 
 
 _BINARY64_U = 2.0**-53
