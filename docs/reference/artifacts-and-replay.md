@@ -34,7 +34,7 @@ One source execution captures facts, exposures, dimensions, triggers and extensi
 
 Percentile-winsorization snapshots, artifact publication, `prepare_dashboard` and sequential capture scope each captured fact/dimension source to enrolled units. For sources bounded by the analysis window, the lower limit is the boundary-local midnight that opens the calendar preperiod (`start_day - n_pre_periods` days), as a UTC instant. There is no pushed upper limit: freshness and breakout/factor/covariate lookups need later rows.
 
-The manifest is written last. It records identity, experiment/day boundary, coverage, freshness, required `exposures` and `measure_stats` relations, metric bindings, trusted `ArtifactContext` and extensions. Every relation reference is bound to that generation and role.
+The manifest is written last. It records identity, experiment/day boundary, coverage, freshness, required `exposures` and `measure_stats` relations, metric bindings, trusted `ArtifactContext` and extensions. Every relation reference is bound to that generation and role. When the source snapshot supplies an observation cutoff, the manifest also records it as `observation_cutoff_ts`. Adopted outcome statistics then include only units whose anchor (first exposure, or first trigger for triggered populations) is at or before that instant, inclusive. Assignment and roster counts are unchanged. Manifests without the field, including artifacts published before it existed, keep the legacy outcome cohort; the cutoff is never inferred from observed edges. The field enters the manifest digest only when present, so existing digests are unchanged.
 
 ### Stored relation digests
 

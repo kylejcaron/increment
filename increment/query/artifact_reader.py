@@ -69,6 +69,7 @@ from increment.query.builders import (
     group_summary,
     join_breakout_dimension,
     join_pre_period_covariate,
+    observed_outcome_cohort,
     panel_spine,
     unit_totals,
     window_bound_stats,
@@ -1777,7 +1778,10 @@ class ArtifactMomentSource(SequentialSourceMixin):
             spine_edge = calendar_end if spine_edge is None else min(spine_edge, calendar_end)
             metric_edge = calendar_end if metric_edge is None else min(metric_edge, calendar_end)
         end_date_expr = _day_edge_scalar(spine_edge)
-        spine = panel_spine(exposures, experiment, end_date=end_date_expr)
+        outcome_exposures = observed_outcome_cohort(
+            exposures, exposures.first_exposure_ts, self._manifest.observation_cutoff_ts
+        )
+        spine = panel_spine(outcome_exposures, experiment, end_date=end_date_expr)
 
         def panel_for(measure_key: str) -> Any:
             # A day axis never includes a late enrollee's null-date
@@ -2797,6 +2801,11 @@ class ArtifactMomentSource(SequentialSourceMixin):
         exposures = self._ensure("exposures")
         if self._population_units is not None:
             exposures = restrict_to_units(exposures, self._population_units)
+        # The compliance cohort is the population the cutoff observed: a unit anchored after
+        # the cutoff must not count as a non-uptaker.
+        exposures = observed_outcome_cohort(
+            exposures, exposures.first_exposure_ts, self._manifest.observation_cutoff_ts
+        )
         if as_of is not None:
             offset = day_boundary_offset(self._manifest.day_boundary)
             as_of_date = cast(dt.date, as_of)

@@ -212,12 +212,19 @@ def _artifact_source(store: Any, reference: Any, context: Any) -> Any:
 
 
 def _triggered_definitions(
-    tmp_path: Path, *, window_days: int | None, observation_end: str | None = None
+    tmp_path: Path,
+    *,
+    window_days: int | None,
+    observation_end: str | None = None,
+    trigger_fact: str = "page_view",
 ) -> Path:
     import yaml
 
     definitions = _definitions(tmp_path, trigger="session_start", observation_end=observation_end)
     payload = yaml.safe_load(definitions.read_text())
+    for exposure in payload["exposures"]:
+        if exposure["name"] == "session_start":
+            exposure["fact"] = trigger_fact
     metric = next(item for item in payload["metrics"] if item["name"] == "purchase_rate")
     metric["window_days"] = window_days
     definitions.write_text(yaml.safe_dump(payload, sort_keys=False))
@@ -2016,6 +2023,90 @@ def test_cutoff_only_publication_bounds_eventless_measure(tmp_path: Path) -> Non
     finally:
         source.close()
         resolver.close()
+
+
+@pytest.mark.filterwarnings("ignore:fetch_arrow_table\\(\\) is deprecated:DeprecationWarning")
+@pytest.mark.parametrize(
+    ("evidence", "retained_cutoff"),
+    [
+        (
+            SourceSnapshotEvidence(datetime(2025, 2, 15, 12, tzinfo=UTC)),
+            datetime(2025, 2, 15, 12, tzinfo=UTC),
+        ),
+        (None, None),
+    ],
+)
+def test_publication_retains_observation_cutoff_only_when_evidence_supplies_it(
+    tmp_path: Path, evidence: SourceSnapshotEvidence | None, retained_cutoff: datetime | None
+) -> None:
+    """A manifest carries the snapshot cutoff it was published under, and none without evidence."""
+    definitions = _triggered_definitions(tmp_path, window_days=5, observation_end="2031-01-01")
+    _connection, (experiment, resolver), context, store = _native(
+        definitions=definitions, source_snapshot_evidence=evidence
+    )
+    reference = publish_unit_day_artifact(experiment, resolver, store)
+    source = _artifact_source(store, reference, context)
+    try:
+        assert source.manifest.observation_cutoff_ts == retained_cutoff
+    finally:
+        source.close()
+        resolver.close()
+
+
+@pytest.mark.filterwarnings("ignore:fetch_arrow_table\\(\\) is deprecated:DeprecationWarning")
+def test_triggered_read_of_cutoff_artifact_matches_native(tmp_path: Path) -> None:
+    """A triggered read of an artifact published under a snapshot cutoff matches the native read."""
+    definitions = _triggered_definitions(
+        tmp_path, window_days=None, observation_end="2031-01-01", trigger_fact="session_start"
+    )
+    cutoff = datetime(2025, 1, 23, 9, tzinfo=UTC)
+    evidence = SourceSnapshotEvidence(cutoff)
+    connection, (native_experiment, native_resolver), context, store = _native(
+        definitions=definitions, source_snapshot_evidence=evidence
+    )
+    event_log = connection.table("event_log", database="analytics")
+    first_seen = (
+        event_log.filter(
+            (event_log.experiment_id == "new_onboarding_v2") & (event_log.event == "page_view")
+        )
+        .group_by("user_id")
+        .agg(first_ts=event_log.event_at.min())
+    )
+    # A unit enrolled before the cutoff is first triggered after it, so only the trigger anchor
+    # excludes its post-cutoff outcomes. Exposure anchoring alone would keep them.
+    triggers = (
+        event_log.filter(event_log.event == "session_start")
+        .group_by("user_id")
+        .agg(first_trigger=event_log.event_at.min())
+    )
+    joined = first_seen.join(triggers, "user_id")
+    straddling = joined.filter(
+        (joined.first_ts <= cutoff.replace(tzinfo=None))
+        & (joined.first_trigger > cutoff.replace(tzinfo=None))
+    )
+    assert connection.to_pyarrow(straddling).to_pylist()
+    requests = _extensions(
+        context, "assignment_counts", "trigger_population", "trigger_measure_stats"
+    )
+    reference = publish_unit_day_artifact(
+        native_experiment, native_resolver, store, extensions=requests
+    )
+    adopted_source = _artifact_source(store, reference, context)
+    try:
+        native_source = bound_source(native_resolver)
+        assert _assignment_counts(adopted_source, population="assigned") == _assignment_counts(
+            native_source, population="assigned"
+        )
+        native_rows = _moments(native_source.triggered_source(), _metric(native_source))
+        adopted_rows = _moments(adopted_source.triggered_source(), _metric(adopted_source))
+        _assert_rows_equal(
+            native_rows,
+            adopted_rows,
+            ignored_fields=frozenset({"ref_x", "cx1", "cx2", "cxy", "cxd", "x_role"}),
+        )
+    finally:
+        adopted_source.close()
+        native_resolver.close()
 
 
 @pytest.mark.filterwarnings("ignore:fetch_arrow_table\\(\\) is deprecated:DeprecationWarning")

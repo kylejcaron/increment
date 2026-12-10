@@ -1067,7 +1067,9 @@ def _extension_relation(ref: ExtensionRefBase, *, artifact_id: UUID, generation_
         )
 
 
-class UnitDayArtifactManifest(_ArtifactBase):
+class UnitDayArtifactManifest(_ExplicitOnlyFields, _ArtifactBase):
+    _explicit_only_fields: ClassVar[frozenset[str]] = frozenset({"observation_cutoff_ts"})
+
     artifact_format: Literal[1] = 1
     artifact_id: UUID
     generation_id: UUID
@@ -1081,6 +1083,7 @@ class UnitDayArtifactManifest(_ArtifactBase):
     metric_measures: tuple[MetricMeasure, ...]
     context: ArtifactContext
     extensions: tuple[ArtifactExtensionRef, ...] = ()
+    observation_cutoff_ts: datetime | None = None
     manifest_sha256: str
 
     _validate_manifest_sha = field_validator("manifest_sha256")(

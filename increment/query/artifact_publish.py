@@ -216,6 +216,7 @@ def _assemble_publication_manifest(
     measure_ref: Any,
     context: Any,
     extension_refs: list[Any],
+    observation_cutoff_ts: dt.datetime | None,
 ) -> UnitDayArtifactManifest:
     measures = tuple(
         MeasureManifest(
@@ -257,6 +258,7 @@ def _assemble_publication_manifest(
         metric_measures=assembly.metric_measures,
         context=context,
         extensions=tuple(extension_refs),
+        **({"observation_cutoff_ts": observation_cutoff_ts} if observation_cutoff_ts else {}),
         manifest_sha256="",
     )
     manifest_body = prototype.model_dump(mode="python")
@@ -1523,5 +1525,10 @@ class ArtifactPublisher:
                 measure_ref=measure_ref,
                 context=context,
                 extension_refs=extension_refs,
+                observation_cutoff_ts=(
+                    None
+                    if self._source_snapshot_evidence is None
+                    else self._source_snapshot_evidence.observation_cutoff_ts
+                ),
             )
             return publication.publish_manifest(manifest)

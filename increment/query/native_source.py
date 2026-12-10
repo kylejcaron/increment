@@ -121,6 +121,7 @@ from increment.query.builders import (
     join_unit_covariates,
     measure_rows,
     metric_events,
+    observed_outcome_cohort,
     outcome_rows,
     panel_rows,
     panel_spine,
@@ -3024,6 +3025,10 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
             if den_events is not None:
                 den_events = self._after_trigger_events(den_events, exposures)
             outcome_exposures = exposures.mutate(first_exposure_ts=exposures.first_trigger_ts)
+        observed_cutoff = None if evidence is None else evidence.observation_cutoff_ts
+        outcome_exposures = observed_outcome_cohort(
+            outcome_exposures, outcome_exposures.first_exposure_ts, observed_cutoff
+        )
         spine_experiment, horizon, spine_end = self._metric_spine_bounds(
             metric, horizon_metrics=horizon_metrics
         )
@@ -3722,6 +3727,13 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
         )
         if cluster is not None:
             self._validate_cluster_labels(exposures, cluster)
+        # The compliance cohort is the population the cutoff observed: a unit anchored after
+        # the cutoff must not count as a non-uptaker.
+        exposures = observed_outcome_cohort(
+            exposures,
+            exposures.first_trigger_ts if triggered else exposures.first_exposure_ts,
+            self._site_observation_cutoff(),
+        )
         if as_of is not None:
             membership_anchor = (
                 exposures.first_trigger_ts if triggered else exposures.first_exposure_ts
@@ -4250,6 +4262,8 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
         if first.population == "triggered":
             anchors = exposures.mutate(first_exposure_ts=exposures.first_trigger_ts)
         evidence = self._session.source_snapshot_evidence
+        observed_cutoff = None if evidence is None else evidence.observation_cutoff_ts
+        anchors = observed_outcome_cohort(anchors, anchors.first_exposure_ts, observed_cutoff)
         experiment = self._experiment
         horizon = self._union_event_horizon(horizon_metrics)
         pinned_end = None
@@ -5461,7 +5475,12 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
             if pinned_edge is not None:
                 horizon = ibis.literal(pinned_edge)
                 outcome_edge = horizon
-                spine = panel_spine(outcome_exposures, spine_experiment, end_date=horizon)
+                outcome_cohort = observed_outcome_cohort(
+                    outcome_exposures,
+                    outcome_exposures.first_exposure_ts,
+                    evidence.observation_cutoff_ts,
+                )
+                spine = panel_spine(outcome_cohort, spine_experiment, end_date=horizon)
                 panel = _dense_unit_days(spine.filter(spine.ds.notnull()), stats).mutate(
                     metric=ibis.literal(metric.name)
                 )

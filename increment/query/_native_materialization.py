@@ -13,6 +13,7 @@ from increment.query._summary_sql import SummarySqlStages
 from increment.query.builders import (
     declared_binary_metrics,
     group_summary,
+    observed_outcome_cohort,
     panel_spine,
     post_exposure_stats,
     pre_period_stats,
@@ -130,7 +131,11 @@ class _NativeMaterializationMixin:
             raw[metric.name] = self._build_panel_for_metric_impl(exposures, metric)
 
         spine_name = cast(Any, self)._temp_name(self._experiment_name, "spine")
-        spine_expr = panel_spine(exposures, self._experiment, end_date=self._union_event_horizon())
+        cutoff = cast(Any, self)._site_observation_cutoff()
+        spine_cohort = observed_outcome_cohort(exposures, exposures.first_exposure_ts, cutoff)
+        spine_expr = panel_spine(
+            spine_cohort, self._experiment, end_date=self._union_event_horizon()
+        )
         spine = cast(Any, self)._materialize_table(spine_name, spine_expr)
 
         measure_tables: dict[tuple[Any, ...], Table] = {}
