@@ -32,11 +32,12 @@ users; refusal codes are listed on the [error-code page](error-codes.md).
   declares, not a fixed 0.05. `DecisionLog.replay` checks each logged threshold
   and `alpha_spent` against that budget and refuses a mismatch with
   `store.decision.reference_invalid`. Logs written under a different plan
-  alpha, a registered finite-sample Bonferroni breakout, or an as-of primary
-  with a procedure alpha other than 0.05 refuse on replay; re-run the analysis
-  and re-log its decisions. This supersedes the earlier note that existing
-  Bonferroni breakout decision logs replay unchanged; fixed-horizon,
-  unregistered breakout logs written at the plan's alpha still replay.
+  alpha than 0.05, a registered finite-sample Bonferroni breakout whose member
+  allocations do not sum to 0.05, or an as-of primary with a procedure alpha
+  other than 0.05 refuse on replay; re-run the analysis and re-log its
+  decisions. This supersedes the earlier note that existing Bonferroni breakout
+  decision logs replay unchanged; existing fixed-horizon, unregistered breakout
+  logs still replay when the plan's alpha is 0.05.
 - Unit-day manifests can record an `observation_cutoff_ts`; outcome statistics
   exclude exposures after it. When the cutoff removes enrolled units, the
   compliance summary records `observation_cutoff`. Releases before this one
@@ -86,10 +87,10 @@ reading data:
   `window_days` on both parts and republish. Covariances that break the
   Cauchy-Schwarz bound, on either sign
   (`estimation.variance.ratio_variance.correlation_not_representable`).
-- Switchback planners refuse a declared `UnitCycleTApproximation` reference on
-  a shared schedule (`unit_cycle.reference_mismatch`, reason
-  `unit_reference_on_shared_schedule`); omit the reference to plan at block
-  grain.
+- The moment-based switchback planners refuse any declared contrast reference
+  (`UnitCycleTApproximation` or a variance envelope) on a shared schedule
+  (`unit_cycle.reference_mismatch`, reason `unit_reference_on_shared_schedule`);
+  omit the reference to plan at block grain.
 - Encouragement requests that pair compliance with ITT or LATE but select no
   outcome metric, on run and as-of views
   (`readout.encouragement.outcome_required`).
@@ -130,9 +131,6 @@ reading data:
   each arm budget into whole units, so required sizes and companion MDEs can
   shift; shared-schedule switchback planning uses the exact admission
   probability, and an exhausted size search reports `search_budget_exhausted`.
-- Clustered sitewide impact no longer claims a direction for ratio metrics:
-  unexposed units in a treated cluster leave a sum or count metric's absolute
-  impact unaffected, but imply no directional bound for a ratio metric.
 - Registered sequential e-BH families select at the exact rational `q` of the
   population's registration; decisions use the metric-side direction under a
   negative control; unavailable sequential and relative rows are
@@ -156,6 +154,11 @@ reading data:
   labels name a nonzero tested boundary; rows that ran no test say "no test
   recorded". Trend lines draw only for matching segment rows, and a segment
   headline skips empty periods.
+- The clustered sitewide warning
+  (`estimation.sitewide.cluster_baseline_assumption`) no longer claims a
+  direction for ratio metrics: unexposed units in a treated cluster leave a sum
+  or count metric's absolute impact unaffected, but imply no directional bound
+  for a ratio metric. Computed impacts are unchanged.
 
 ## Interaction preparation and related corrections
 
