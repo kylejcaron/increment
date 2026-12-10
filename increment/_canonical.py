@@ -195,6 +195,10 @@ def canonical_json_loads(payload: str | bytes) -> Any:
     """Parse canonical JSON while preserving the writer's numeric domain."""
 
     def parse_int(token: str) -> int | float:
+        # A finite float below 1e21 prints in at most 22 characters; longer tokens are out
+        # of range, and int() of a very long token raises a plain ValueError.
+        if len(token) > 22:
+            raise CanonicalNumberError("JSON integer exceeds exact range")
         value = int(token)
         if -(2**53) < value < 2**53:
             return value

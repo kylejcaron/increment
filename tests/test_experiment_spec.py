@@ -134,6 +134,14 @@ def test_integer_tokens_outside_the_exact_range_refuse_at_the_reader():
     assert writer.value.code == "kernel.request.invalid"
 
 
+def test_integer_token_past_the_int_digit_limit_refuses_at_the_reader():
+    encoded = _margin_experiment(window=3).to_json()
+    tampered = encoded.replace('"window":3', '"window":' + "9" * 5000)
+    with pytest.raises(CodedError) as reader:
+        Experiment.from_json(tampered)
+    assert reader.value.code == "kernel.request.invalid"
+
+
 def test_nonfinite_declaration_refuses_to_serialize_with_a_coded_error():
     with pytest.raises(CodedError) as raised:
         _margin_experiment(margin_abs=float("inf")).to_json()
