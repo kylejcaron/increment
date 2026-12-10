@@ -118,8 +118,8 @@ def _canonical_versions(relation: Any, column: str) -> Any:
     if dtype.is_integer():
         invalid = out_of_range
     else:
-        # Rounding integers goes through float64 on some backends and loses precision above 2**53.
-        invalid = out_of_range | (safe.round(0) != safe)
+        # Floor, not round: Postgres cannot round an unconstrained NUMERIC to scale 0.
+        invalid = out_of_range | (safe.floor() != safe)
     if not relation.filter(invalid).limit(1).execute(limit=None).empty:
         refuse_assignment_invalid("invalid_version", details=column)
     return relation.mutate({column: safe.cast("int64")})

@@ -105,6 +105,30 @@ def test_assignment_out_of_scope_versions_do_not_break_selection(postgres_con):
     assert evidence.arm_counts == ((1, None, "control", 1),)
 
 
+def test_assignment_unconstrained_numeric_versions_are_admitted(postgres_con):
+    from increment.query.ledger import Ledger
+
+    name = f"version_numeric_{uuid4().hex}"
+    with postgres_con.begin() as cursor:
+        cursor.execute(
+            f'create table "{name}" (experiment text, unit text, arm text, version numeric)'
+        )
+        cursor.execute(
+            f'insert into "{name}" values '
+            "('exp', 'u1', 'control', 1), ('exp', 'u2', 'treatment', 2)"
+        )
+    try:
+        table = postgres_con.table(name)
+        roles = {"experiment": "experiment", "unit": "unit", "version": "version", "arm": "arm"}
+        ledger = Ledger(table, roles=roles)
+        assert ledger.versions("exp") == (1, 2)
+        evidence = ledger.reduce(experiment="exp", population="assigned", version=1)
+        assert evidence.arm_counts == ((1, None, "control", 1),)
+    finally:
+        with postgres_con.begin() as cursor:
+            cursor.execute(f'drop table if exists "{name}"')
+
+
 @pytest.fixture
 def postgres_nonpublic_con(postgres_con):
     schema = f"cleanup_probe_{uuid4().hex}"

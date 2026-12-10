@@ -208,6 +208,17 @@ def test_frame_ledger_canonicalizes_only_the_selected_version() -> None:
     assert evidence.arm_counts == ((1, None, "control", 1),)
 
 
+def test_frame_ledger_selects_version_before_canonicalizing_periods() -> None:
+    rows = [
+        {**_rows()[0], "version": 1, "period": 17},
+        {**_rows()[0], "unit": "u2", "version": 2, "period": "17"},
+    ]
+    evidence = FrameLedger(pd.DataFrame(rows), roles={name: name for name in rows[0]}).reduce(
+        experiment="exp", population="assigned", version=1
+    )
+    assert evidence.arm_counts == ((1, "17", "control", 1),)
+
+
 @pytest.mark.integration
 def test_query_ledger_normalizes_nullable_periods() -> None:
     import ibis

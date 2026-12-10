@@ -211,16 +211,15 @@ def reduce_rows(
     scoped = [dict(record) for record in records if record.get(mapped["experiment"]) == experiment]
     for row in scoped:
         row[mapped["version"]] = canonical_version(row.get(mapped["version"]))
+    if version is not None:
+        scoped = [row for row in scoped if row[mapped["version"]] == version]
     if period_column is not None:
         _canonicalize_periods(scoped, period_column)
     selected_records = [
         row
         for row in scoped
-        if (version is None or row[mapped["version"]] == version)
-        and (
-            selected_period is None
-            or (period_column is not None and row.get(period_column) == selected_period)
-        )
+        if selected_period is None
+        or (period_column is not None and row.get(period_column) == selected_period)
     ]
     for identity_role in ("unit", "cluster"):
         column = mapped.get(identity_role)
