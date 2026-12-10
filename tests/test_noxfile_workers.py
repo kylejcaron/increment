@@ -60,6 +60,7 @@ def test_warehouse_sessions_expand_only_to_interpreters_with_floor_pins() -> Non
         "tests_floor",
         "tests_slow_floor",
         "tests_floor_full",
+        "tests_core_floor",
     }
     actual = {
         name: {session["python"] for session in sessions if session["name"] == name}
