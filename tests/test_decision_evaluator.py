@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+from fractions import Fraction
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from increment.decide import decide, family_alpha_budget
+from increment.decide.evaluator import _selection_level
 from increment.errors import CodedError
 
 
@@ -55,8 +57,9 @@ def _family(
     q: float | None = None,
     regime: str = "finite_sample",
     members: tuple[Any, ...] | None = None,
+    correction: str | None = None,
 ) -> Any:
-    multiplicity = SimpleNamespace(q=q, validity_regime=regime)
+    multiplicity = SimpleNamespace(q=q, validity_regime=regime, correction=correction)
     return SimpleNamespace(
         family_id="family",
         view=view,
@@ -158,3 +161,23 @@ def test_registered_budget_is_refused_when_no_member_occupies_a_roster_cell():
     with pytest.raises(CodedError) as refusal:
         family_alpha_budget(plan, family, "bonferroni")
     assert refusal.value.code == "store.decision.reference_invalid"
+
+
+def _registered_plan(q: Fraction) -> Any:
+    return _plan(0.20, _procedure(0.05), SimpleNamespace(roster=(), q=q))
+
+
+@pytest.mark.parametrize("view", ["run", "breakout"])
+def test_registered_e_bh_family_selects_at_its_exact_registration_level(view):
+    family = _family("e_bh", view=view, q=0.33, correction="e_bh")
+    assert _selection_level(_registered_plan(Fraction(1, 3)), family) == Fraction(1, 3)
+
+
+def test_as_of_e_bh_family_keeps_its_declared_level():
+    family = _family("e_bh", view="asof", q=0.33, correction="e_bh")
+    assert _selection_level(_registered_plan(Fraction(1, 3)), family) == 0.33
+
+
+def test_e_bh_family_without_a_registration_keeps_its_declared_level():
+    family = _family("e_bh", view="run", q=0.33, correction="e_bh")
+    assert _selection_level(_plan(0.20, _procedure(0.05)), family) == 0.33

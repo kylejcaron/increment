@@ -99,6 +99,9 @@ tests/test_frame_unit_slices.py 5
 # remain covered by the public evidence API contract.
 # Test-only evidence-fixture inspection of retired internal acquisition envelopes.
 tests/evidence_fixtures/capture.py 2
+# Selection-level branches of the decision evaluator have no public surface that isolates
+# them; the registered whole-window boundary is pinned through the public run path.
+tests/test_decision_evaluator.py 1
 # Owner-approved (6h8j): exact conformance oracles with no public equivalent.
 # Warehouse binary64 decomposition matched against the pinned float64 fixture.
 tests/query/test_overlap.py 1

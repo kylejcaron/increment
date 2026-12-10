@@ -1069,7 +1069,6 @@ def test_registered_boundary_q_decides_family_membership_on_every_surface(tmp_pa
     import pyarrow.parquet as pq
 
     from increment.estimators import PredictivePrior, SequentialCell, SequentialRegistration
-    from increment.frame import synthesise_metric
     from increment.semantics.design import Randomized
     from increment.semantics.models import InferenceSpec
     from increment.sequential_source import frame_observation_mapping, sequential_definition_id
