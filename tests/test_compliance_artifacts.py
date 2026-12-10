@@ -2681,6 +2681,78 @@ def test_publication_keeps_canonical_clusters_when_live_exposures_are_corrected(
         con.disconnect()
 
 
+def test_cluster_counts_keep_post_cutoff_enrollee_like_live():
+    """Cluster counts describe every enrolled unit, not only the observation-cutoff cohort."""
+    cutoff = datetime(2025, 1, 9, tzinfo=UTC)
+    con, (experiment, resolver), context, store, _panel = native_fixture(
+        ("full",),
+        clustered=True,
+        open_ended=True,
+        source_snapshot_evidence=SourceSnapshotEvidence(cutoff),
+    )
+    try:
+        con.raw_sql(
+            "INSERT INTO events (user_id, experiment_id, group_id, cluster_id, revenue, event, ts) "
+            "VALUES ('late', 'uptake_test', 'control', 'control12', NULL, 'exposed', "
+            "TIMESTAMPTZ '2025-01-09 18:00:00+00')"
+        )
+        assert _cluster_counts(bound_source(resolver)) == {"control": 13, "treatment": 12}
+        reference = publish_unit_day_artifact(experiment, resolver, store)
+        with open_artifact(store, reference, expected_context=context) as adopted:
+            assert _cluster_counts(adopted) == {"control": 13, "treatment": 12}
+            assert adopted.cluster_counts() == {"control": 13, "treatment": 12}
+    finally:
+        resolver.close()
+        con.disconnect()
+
+
+def test_exported_assignment_counts_keep_post_cutoff_enrollee_without_count_extension(
+    tmp_path, monkeypatch
+):
+    """An export from an artifact without an assignment-counts extension counts every enrolled
+    unit, matching the live export, not only the observation-cutoff cohort."""
+    import pyarrow.parquet as pq
+
+    from increment.sources import ASSIGNMENT_COUNTS_FIELD
+
+    cutoff = datetime(2025, 1, 9, tzinfo=UTC)
+    con, (experiment, resolver), context, store, _panel = native_fixture(
+        ("full",),
+        open_ended=True,
+        source_snapshot_evidence=SourceSnapshotEvidence(cutoff),
+    )
+    try:
+        con.raw_sql(
+            "INSERT INTO events (user_id, experiment_id, group_id, revenue, event, ts) "
+            "VALUES ('late', 'uptake_test', 'control', NULL, 'exposed', "
+            "TIMESTAMPTZ '2025-01-09 18:00:00+00')"
+        )
+        live_path = tmp_path / "live.parquet"
+        bound_source(resolver).export_moments(live_path)
+        live = pq.read_table(live_path).to_pylist()[0][ASSIGNMENT_COUNTS_FIELD]
+        reference = publish_unit_day_artifact(experiment, resolver, store)
+        with open_artifact(store, reference, expected_context=context) as adopted:
+            manifest = adopted._manifest
+            monkeypatch.setattr(
+                adopted,
+                "_manifest",
+                manifest.model_copy(
+                    update={
+                        "extensions": tuple(
+                            ext for ext in manifest.extensions if ext.kind != "assignment_counts"
+                        )
+                    }
+                ),
+            )
+            adopted_path = tmp_path / "adopted.parquet"
+            adopted.export_moments(adopted_path)
+        adopted_counts = pq.read_table(adopted_path).to_pylist()[0][ASSIGNMENT_COUNTS_FIELD]
+        assert adopted_counts == live
+    finally:
+        resolver.close()
+        con.disconnect()
+
+
 def test_design_summary_requires_complete_state_even_with_plan_override(tmp_path):
     import pyarrow.parquet as pq
 

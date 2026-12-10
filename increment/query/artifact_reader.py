@@ -2396,10 +2396,14 @@ class ArtifactMomentSource(SequentialSourceMixin):
         """This reader carries no cluster extension -- only the facade's
         `cluster_identity` extension can answer a cluster-grain count."""
         if isinstance(self.context.design, Encouragement) and self.context.cluster is not None:
+            cluster = self.context.cluster
+            # Assignment counts span every enrolled unit, not the observation-cutoff cohort.
+            exposures = self._with_cluster_identity(self._assigned_exposures(), cluster)
+            counts = exposures.group_by("group_id").aggregate(n=exposures[cluster].nunique())
             return {
-                arm.group_id: arm.n_clusters
-                for arm in self.compliance_summary(self.context.design).arms
-                if arm.n_clusters is not None
+                str(row["group_id"]): int(row["n"])
+                for row in _rows(self._snapshot.execute(counts))
+                if row["group_id"] is not None
             }
         refuse(
             _ARTIFACT_GRAIN,
@@ -2783,7 +2787,16 @@ class ArtifactMomentSource(SequentialSourceMixin):
                 trigger_days[0] + dt.timedelta(days=offset)
                 for offset in range((last - trigger_days[0]).days + 1)
             ]
-        edge = self._declared_observation_end() or extension.observation_edge
+        declared_end = self._declared_observation_end()
+        stored_edge = extension.observation_edge
+        # The stored edge already carries the cutoff cap, so it can only tighten the declared end.
+        edge = (
+            declared_end
+            if stored_edge is None
+            else stored_edge
+            if declared_end is None
+            else min(declared_end, stored_edge)
+        )
         if edge is not None:
             end_date = ibis.literal(edge)
         elif "observation_edge" in extension.model_fields_set:
@@ -2796,6 +2809,48 @@ class ArtifactMomentSource(SequentialSourceMixin):
         spine = panel_spine(exposures, experiment, end_date=cast("ir.Scalar", end_date))
         days = spine.filter(spine.ds.notnull()).select("ds").distinct().order_by("ds")
         return [row["ds"] for row in _rows(self._snapshot.execute(days))]
+
+    def _assigned_exposures(self):
+        """Every enrolled unit in the population, before the observation cutoff."""
+        exposures = self._ensure("exposures")
+        if self._population_units is not None:
+            exposures = restrict_to_units(exposures, self._population_units)
+        return exposures
+
+    def _with_cluster_identity(self, exposures: Any, cluster: str) -> Any:
+        """Attach the certified cluster identity, refusing incomplete or arm-impure identities."""
+        from increment.query.schemas import ARTIFACT_RELATION_SCHEMAS
+
+        matches = [
+            ext
+            for ext in self._manifest.extensions
+            if ext.kind == "cluster_identity" and ext.cluster_name == cluster
+        ]
+        if len(matches) != 1:
+            invalid_compliance_state("clustered compliance requires cluster identity evidence")
+        identities = self._snapshot.verify_relation(
+            matches[0].relation, expected_role="cluster_identity"
+        )
+        if _schema_names(identities) != tuple(
+            field[0] for field in ARTIFACT_RELATION_SCHEMAS["cluster_identity"]
+        ):
+            invalid_compliance_state("invalid cluster identity relation")
+        joined = exposures.left_join(identities, ["experiment_id", "unit_id"])
+        exposures = joined.select(
+            *[exposures[name] for name in exposures.columns], **{cluster: identities.cluster_id}
+        )
+        checks = exposures.aggregate(n=exposures.count(), missing=exposures[cluster].isnull().any())
+        distinct = exposures.select("unit_id").distinct()
+        row = _rows(
+            self._snapshot.execute(checks.cross_join(distinct.aggregate(unique=distinct.count())))
+        )[0]
+        purity = exposures.group_by(cluster).aggregate(arms=exposures.group_id.nunique())
+        mixed = _rows(self._snapshot.execute(purity.aggregate(mixed=(purity.arms > 1).any())))[0][
+            "mixed"
+        ]
+        if row["missing"] or row["n"] != row["unique"] or mixed:
+            invalid_compliance_state("cluster identities must be complete, unique and arm-pure")
+        return exposures
 
     def compliance_summary(
         self,
@@ -2855,41 +2910,7 @@ class ArtifactMomentSource(SequentialSourceMixin):
                 )
         cluster = self.context.cluster
         if cluster is not None:
-            from increment.query.schemas import ARTIFACT_RELATION_SCHEMAS
-
-            matches = [
-                ext
-                for ext in self._manifest.extensions
-                if ext.kind == "cluster_identity" and ext.cluster_name == cluster
-            ]
-            if len(matches) != 1:
-                invalid_compliance_state("clustered compliance requires cluster identity evidence")
-            identities = self._snapshot.verify_relation(
-                matches[0].relation, expected_role="cluster_identity"
-            )
-            if _schema_names(identities) != tuple(
-                field[0] for field in ARTIFACT_RELATION_SCHEMAS["cluster_identity"]
-            ):
-                invalid_compliance_state("invalid cluster identity relation")
-            joined = exposures.left_join(identities, ["experiment_id", "unit_id"])
-            exposures = joined.select(
-                *[exposures[name] for name in exposures.columns], **{cluster: identities.cluster_id}
-            )
-            checks = exposures.aggregate(
-                n=exposures.count(), missing=exposures[cluster].isnull().any()
-            )
-            distinct = exposures.select("unit_id").distinct()
-            row = _rows(
-                self._snapshot.execute(
-                    checks.cross_join(distinct.aggregate(unique=distinct.count()))
-                )
-            )[0]
-            purity = exposures.group_by(cluster).aggregate(arms=exposures.group_id.nunique())
-            mixed = _rows(self._snapshot.execute(purity.aggregate(mixed=(purity.arms > 1).any())))[
-                0
-            ]["mixed"]
-            if row["missing"] or row["n"] != row["unique"] or mixed:
-                invalid_compliance_state("cluster identities must be complete, unique and arm-pure")
+            exposures = self._with_cluster_identity(exposures, cluster)
         joined = exposures.left_join(uptake, ["experiment_id", "unit_id"])
         totals = joined.select(
             *[exposures[name] for name in exposures.columns],
@@ -3005,7 +3026,7 @@ class ArtifactMomentSource(SequentialSourceMixin):
         if any(ext.kind == "assignment_counts" for ext in self._manifest.extensions):
             return self.unit_counts()
         if compliance is not None:
-            return {arm.group_id: arm.n_units for arm in compliance.arms}
+            return self._group_unit_counts(self._assigned_exposures())
         return None
 
     def _export_portable_moments(self, path: str | Path, requests: Any) -> None:

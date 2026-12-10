@@ -35,6 +35,7 @@ from increment import (
     from_unit_day_artifact,
     run,
 )
+from increment._dashboard_capture import dashboard_group_data
 from increment.artifacts import SourceSnapshotEvidence, artifact_context, publish_unit_day_artifact
 from increment.errors import CapabilityError, InvalidRequestError
 from increment.estimators import estimate_cate
@@ -1586,14 +1587,48 @@ def test_adopted_compliance_dates_stop_at_the_cutoff_like_live(tmp_path):
         con.disconnect()
 
 
-def test_population_membership_excludes_post_cutoff_enrollment(tmp_path):
-    """Membership lists only units whose outcome the cutoff observed."""
+def test_compliance_dates_stop_at_the_cutoff_under_a_declared_horizon(tmp_path):
+    """A declared horizon does not extend the compliance day axis past the snapshot cutoff."""
+    con, _, resolver = _cutoff_analysis(tmp_path, dt.datetime(2025, 3, 20, 10))
+    try:
+        days = sorted(str(day) for day in bound_source(resolver).compliance_dates())
+        assert days[-1] == "2025-03-09"
+    finally:
+        resolver.close()
+        con.disconnect()
+
+
+def test_adopted_compliance_dates_match_live_under_a_declared_horizon(tmp_path):
+    con, experiment, resolver = _cutoff_analysis(tmp_path, dt.datetime(2025, 3, 20, 10))
+    adopted = None
+    try:
+        con.raw_sql("CREATE SCHEMA IF NOT EXISTS artifacts")
+        store = WarehouseArtifactStore(con, schema_name="artifacts")
+        context = artifact_context(experiment, resolver)
+        reference = publish_unit_day_artifact(experiment, resolver, store)
+        adopted = from_unit_day_artifact(store, reference, expected_context=context)
+        live_days = sorted(str(day) for day in bound_source(resolver).compliance_dates())
+        adopted_days = sorted(str(day) for day in bound_source(adopted[1]).compliance_dates())
+        assert live_days[-1] == "2025-03-09"
+        assert adopted_days == live_days
+    finally:
+        if adopted is not None:
+            adopted[1].close()
+        resolver.close()
+        con.disconnect()
+
+
+def test_group_data_assigned_counts_keep_post_cutoff_enrollee(tmp_path):
+    """The dashboard's assigned count includes a unit enrolled after the cutoff; that unit has
+    no observed outcome, so it is not eligible."""
     con, _, resolver = _cutoff_analysis(tmp_path, dt.datetime(2025, 3, 9, 10))
     try:
-        source = bound_source(resolver)
-        metric = next(item for item in source.context.metrics if item.name == "revenue")
-        members = {row["unit_id"] for row in source._population_membership(metric).to_pylist()}
-        assert "T3" not in members
+        metric = next(item for item in resolver._binding.metrics if item.name == "revenue")
+        cells = {
+            row.group_id: row for row in dashboard_group_data(resolver._binding, metrics=(metric,))
+        }
+        assert (cells["C"].assigned_units, cells["C"].eligible_units) == (2, 2)
+        assert (cells["T"].assigned_units, cells["T"].eligible_units) == (3, 2)
     finally:
         resolver.close()
         con.disconnect()
