@@ -4882,9 +4882,9 @@ def joint_q_power_fixed(
     ----------
     theta : array-like of float
         Each segment's true log-scale effect (or any per-segment quantity
-        Q is computed over). Only relative differences matter: a common
-        shift that is exact in float64 added to every ``theta_k`` does not
-        change the result.
+        Q is computed over). Only relative differences matter: adding a
+        common shift to every ``theta_k`` does not change the result when
+        the shifted values are exact in float64.
     var : array-like of float
         Each segment's sampling variance, same length and order as ``theta``.
     alpha : float
