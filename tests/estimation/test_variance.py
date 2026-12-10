@@ -624,7 +624,7 @@ def test_positive_variance_clamped_at_ingest_accepts_a_covariance_within_its_flo
     z = np.tile([1.0, -1.0], n // 2)
     y = 5.0 + 2.0 * z
     den = 1e8 + 2.0 * z
-    with pytest.warns(IncrementWarning, match="noise floor"):
+    with pytest.warns(IncrementWarning) as record:
         arm = ArmStats.from_raw_sums(
             study_id="s",
             metric="m",
@@ -636,6 +636,10 @@ def test_positive_variance_clamped_at_ingest_accepts_a_covariance_within_its_flo
             sum_den2=float((den * den).sum()),
             sum_yden=float((y * den).sum()),
         )
+    assert any(
+        getattr(w.message, "code", None) == "estimation.armstats.centered_sum_squares_noise_floor"
+        for w in record
+    )
     num_bar, den_bar, var_num, var_den, cov = ratio_moments(arm)
     assert 0.0 < var_den < 4.0
     _, se_abs = ratio_abs_diff_se(num_bar, den_bar, var_num, var_den, cov, n)
@@ -644,6 +648,17 @@ def test_positive_variance_clamped_at_ingest_accepts_a_covariance_within_its_flo
         num_bar, den_bar, var_num, var_den, cov, n, group_id="g", metric="m"
     )
     assert se_log == pytest.approx(math.sqrt(var_num / n) / num_bar, rel=1e-6)
+
+
+def test_positive_variances_below_their_floor_admit_a_residual_within_it() -> None:
+    # Num and Den are identical, so the true residual Var(Num - Den) is zero and a covariance of
+    # 0.6 is feasible for true variances of 0.6. The stored 0.5s sit 0.1 below that, inside the
+    # ingest floor at a mean of 1e8 over n=1000, so the residual is noise and reads as zero.
+    n = 1000
+    _, se_abs = ratio_abs_diff_se(1e8, 1e8, 0.5, 0.5, 0.6, n)
+    assert se_abs == 0.0
+    _, se_log = ratio_log_mean_se(1e8, 1e8, 0.5, 0.5, 0.6, n, group_id="g", metric="m")
+    assert se_log == 0.0
 
 
 def test_zero_variance_clamped_at_ingest_accepts_a_covariance_up_to_its_noise_floor() -> None:

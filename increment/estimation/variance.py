@@ -224,17 +224,29 @@ def _covariance_beyond_cauchy_schwarz(
 
 
 def _clamp_cancellation_quadratic(
-    quadratic: Fraction, a: Fraction, b: Fraction, n: int, cov_rounding_bound_sq: Fraction
+    quadratic: Fraction,
+    a: Fraction,
+    b: Fraction,
+    num_bar: float,
+    den_bar: float,
+    n: int,
+    cov_rounding_bound_sq: Fraction,
 ) -> Fraction:
-    """Zero a negative quadratic that is within the rounding of its covariance cross term.
+    """Zero a negative quadratic that the rounding of its stored moments can explain.
 
-    The cross term ``2*a*b*cov`` carries an error of at most ``2*|a*b|*tolerance*sqrt(bound)``,
-    so a negative quadratic no larger than that is rounding and is clamped to zero. A zero bound
-    clamps nothing.
+    Two roundings are allowed for. The cross term ``2*a*b*cov`` carries an error of at most
+    ``2*|a*b|*tolerance*sqrt(bound)``. Each stored positive variance may also sit below its true
+    value by its ingest floor, which lowers the quadratic by at most ``a**2*floor_num +
+    b**2*floor_den``. A quadratic within either allowance is rounding and is clamped to zero.
     """
     if quadratic >= 0:
         return quadratic
     tolerance = Fraction(ratio_residual_slack(1.0, n))
+    floor_allowance = a**2 * _ingest_noise_floor(num_bar, n) + b**2 * _ingest_noise_floor(
+        den_bar, n
+    )
+    if -quadratic <= floor_allowance:
+        return Fraction(0)
     if quadratic**2 <= (2 * a * b * tolerance) ** 2 * cov_rounding_bound_sq:
         return Fraction(0)
     return quadratic
@@ -584,7 +596,9 @@ def ratio_log_mean_se(
     b = -Fraction(1) / Fraction(den_bar)
     quadratic, value, magnitude = exact_quadratic(a, b, var_num, cov, var_den)
     if var_num > 0.0 and var_den > 0.0:
-        quadratic = _clamp_cancellation_quadratic(quadratic, a, b, n, cov_rounding_bound_sq)
+        quadratic = _clamp_cancellation_quadratic(
+            quadratic, a, b, num_bar, den_bar, n, cov_rounding_bound_sq
+        )
     # Scaling the quadratic by n scales its value and tolerance alike, so the test is unchanged.
     if quadratic < 0 and -value > ratio_residual_slack(magnitude, n):
         _raise(
@@ -708,7 +722,9 @@ def ratio_abs_diff_se(
     ):
         _refuse_implied_correlation(what, None, None, cov_num_den, var_num, var_den)
     if var_num > 0.0 and var_den > 0.0:
-        quadratic = _clamp_cancellation_quadratic(quadratic, a, b, n, cov_rounding_bound_sq)
+        quadratic = _clamp_cancellation_quadratic(
+            quadratic, a, b, num_bar, den_bar, n, cov_rounding_bound_sq
+        )
     if quadratic < 0 and -value > ratio_residual_slack(magnitude, n):
         _raise("estimation.variance.ratio_residual_variance_negative", what=what, residual=value)
     if quadratic <= 0:
