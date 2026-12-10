@@ -412,7 +412,18 @@ def test_conversion_bounds_do_not_authorize_additive_shift_variance():
 
 
 def _admission_probability(n, p_ct):
-    return 1.0 - p_ct**n - (1.0 - p_ct) ** n
+    """Exact acceptance mass: Binomial(n, p_ct) weight of the count outcomes
+    that both cycle orders occur for and that the float binomial test admits
+    (two-sided p-value >= 1e-6)."""
+    from scipy.stats import binomtest
+
+    p = Fraction(p_ct)
+    mass = sum(
+        math.comb(n, k) * p**k * (1 - p) ** (n - k)
+        for k in range(1, n)
+        if binomtest(k, n, p_ct).pvalue >= 1e-6
+    )
+    return float(mass)
 
 
 def test_independent_order_baseline_admission_probability_is_always_one():
@@ -490,6 +501,101 @@ def test_shared_schedule_mde_is_unattained_when_admission_probability_at_or_belo
     assert row.mde_unavailable_reason == "unattained"
 
 
+def test_shared_admission_matches_exact_enumeration_at_fair_split():
+    b = _shared_baseline(0.5, sd_a=10.0, sd_g=0.0, rho=0.0)
+    p = procedure()
+    assert achieved(25, 20.0, b, p).admission_probability == pytest.approx(
+        16777215 / 16777216, rel=1e-15
+    )
+    assert achieved(26, 20.0, b, p).admission_probability == pytest.approx(
+        33554405 / 33554432, rel=1e-15
+    )
+
+
+def test_shared_admission_is_zero_when_no_count_passes_the_binomial_test():
+    b = _shared_baseline(5e-17, sd_a=10.0, sd_g=0.0, rho=0.0)
+    row = achieved(2, 20.0, b, procedure())
+    assert row.admission_probability == 0.0
+    assert row.power == 0.0
+
+
+def test_shared_admission_at_tiny_probability_and_huge_n_matches_enclosure_value():
+    b = _shared_baseline(5e-17, sd_a=10.0, sd_g=0.0, rho=0.0)
+    row = achieved(2**53, 20.0, b, procedure())
+    assert row.admission_probability == pytest.approx(
+        0.3626008260690354971558086777112365971, rel=1e-12
+    )
+    assert row.admission_probability_unavailable_reason is None
+
+
+def test_shared_admission_at_probability_next_below_one_and_huge_n_matches_enclosure_value():
+    b = _shared_baseline(math.nextafter(1.0, 0.0), sd_a=10.0, sd_g=0.0, rho=0.0)
+    row = achieved(2**53, 20.0, b, procedure())
+    assert row.admission_probability == pytest.approx(
+        0.6321204474030793601056603780064253, rel=1e-12
+    )
+
+
+def test_shared_admission_follows_float_binomial_law_at_rounding_tie():
+    p = float.fromhex("0x1.0c6f7e71455e0p-21")
+    b = _shared_baseline(p, sd_a=10.0, sd_g=0.0, rho=0.0)
+    row = achieved(2, 20.0, b, procedure())
+    assert row.admission_probability == pytest.approx(
+        float(2 * Fraction(p) * (1 - Fraction(p))), rel=1e-12
+    )
+
+
+def test_shared_admission_reports_numerical_resolution_when_count_window_exceeds_budget():
+    b = _shared_baseline(0.5, sd_a=10.0, sd_g=0.0, rho=0.0)
+    row = achieved(2**26, 20.0, b, procedure())
+    assert row.n == 2**26
+    assert row.admission_probability is None
+    assert row.admission_probability_unavailable_reason == "numerical_resolution"
+
+
+def test_shared_mde_is_unattained_when_admission_ceiling_is_below_target_at_n26():
+    b = _shared_baseline(0.5, sd_a=10.0, sd_g=0.0, rho=0.0)
+    row = mde(26, b, procedure(), target_power=0.9999995)
+    assert row.mde_abs is None
+    assert row.mde_unavailable_reason == "unattained"
+
+
+def test_shared_required_size_for_strong_effect_respects_admission_at_n26():
+    b = _shared_baseline(0.5, sd_a=10.0, sd_g=0.0, rho=0.0)
+    sizing = required(20.0, b, procedure(), target_power=0.9999999)
+    assert sizing.n == 25
+    power = achieved(26, 20.0, b, procedure()).power
+    assert power is not None and power < 0.9999999
+
+
+def test_shared_required_size_beyond_scan_limit_uses_conditional_bound():
+    b = _shared_baseline(0.5, sd_a=10.0, sd_g=0.0, rho=0.0)
+    sizing = required(0.3, b, procedure(), target_power=0.8)
+    assert sizing.n is not None and sizing.n > 4096
+    below = achieved(sizing.n - 1, 0.3, b, procedure()).power
+    at = achieved(sizing.n, 0.3, b, procedure()).power
+    assert below is not None and below < 0.8
+    assert at is not None and at >= 0.8
+
+
+def test_shared_required_size_for_skewed_split_uses_both_orders_bound():
+    b = _shared_baseline(1e-4, sd_a=10.0, sd_g=0.0, rho=0.0)
+    sizing = required(20.0, b, procedure(), target_power=0.9)
+    assert sizing.n is not None and sizing.n > 13095
+    below = achieved(sizing.n - 1, 20.0, b, procedure()).power
+    at = achieved(sizing.n, 20.0, b, procedure()).power
+    assert below is not None and below < 0.9
+    assert at is not None and at >= 0.9
+
+
+@pytest.mark.slow
+def test_shared_required_size_scan_exhaustion_reports_search_budget_exhausted():
+    b = _shared_baseline(0.5, sd_a=10.0, sd_g=0.0, rho=0.0)
+    sizing = required(2.0, b, procedure(), target_power=0.9999999)
+    assert sizing.n is None
+    assert sizing.n_unavailable_reason == "search_budget_exhausted"
+
+
 def test_shared_schedule_mde_and_required_blocks_round_trip_under_admission_scaling():
     b = _shared_baseline(0.8, sd_a=10.0, sd_g=0.0, rho=0.0)
     p = procedure()
@@ -550,8 +656,8 @@ def test_shared_roster_counts_blocks_and_copies_input():
     assert row.n == 4 and row.df == 3 and row.planning_grain == "shared_block"
     # The noncentral-t reference itself is identical between the shared and
     # independent laws at the same n (sd_a/sd_g/rho/delta_ref are shared,
-    # unmodified defaults); only the admission-adjusted reported power
-    # differs, by exactly this design's P(both cycle orders occur).
+    # unmodified defaults); only the reported power differs, by the binomial mass of block
+    # counts that realize both cycle orders and pass the 1e-6 split check.
     independent_row = achieved(4, 0.5, baseline(), procedure())
     assert row.admission_probability == pytest.approx(1.0 - 0.75**4 - 0.25**4)
     assert independent_row.admission_probability == 1.0

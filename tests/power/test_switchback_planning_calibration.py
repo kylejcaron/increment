@@ -477,6 +477,15 @@ def _assert_variance_calibration(cell, count, statistics, record_property):
         assert abs(ratio - 1) + margin <= RELATIVE_TOLERANCE, report
 
 
+def _binomial_admission(n, p):
+    """Binomial(n, p) mass of block counts 1..n-1 whose two-sided p-value clears 1e-6."""
+    return sum(
+        math.comb(n, k) * p**k * (1 - p) ** (n - k)
+        for k in range(1, n)
+        if binomtest(k, n, p).pvalue >= 1e-6
+    )
+
+
 @pytest.mark.parametrize("shared,p", list(product((False, True), (0.5, 0.75))))
 def test_population_mde_roundtrip_has_independent_smallest_root(shared, p):
     """The existing test_switchback.py retains its exact two-root/unattainable cases."""
@@ -496,7 +505,7 @@ def test_population_mde_roundtrip_has_independent_smallest_root(shared, p):
     # Shared-baseline achieved power is available power, admission_probability *
     # power_given_admissible, matching the positivity refusal's admission risk.
     # The reference computes power_given_admissible, so it targets target / admission.
-    admission = 1.0 - p**n - (1.0 - p) ** n if shared else 1.0
+    admission = _binomial_admission(n, p) if shared else 1.0
     target_given_admissible = target / admission
     level = brentq(lambda nc: reference_power(nc) - target_given_admissible, 0.0, 20.0, xtol=1e-13)
     va, a, cov = covariance(cell)
@@ -556,9 +565,9 @@ def test_discarding_independent_noise_steps_reduces_fixed_per_step_effect_power(
         assert result.standard_error**2 == pytest.approx(variance / cell.n)
         critical = t.isf(0.025, cell.n - 1)
         nc = 0.05 * math.sqrt(length * roster * independent_cycles * cell.n / 2)
-        # A shared baseline's achieved power already multiplies by the exact
-        # probability its cell.n blocks realize both cycle orders.
-        admission = 1.0 - 0.5**cell.n - 0.5**cell.n if shared else 1.0
+        # A shared baseline's achieved power already multiplies by the binomial mass of block
+        # counts that realize both cycle orders and pass the 1e-6 split check.
+        admission = _binomial_admission(cell.n, 0.5) if shared else 1.0
         expected = admission * (
             nct.sf(critical, cell.n - 1, nc) + nct.cdf(-critical, cell.n - 1, nc)
         )
