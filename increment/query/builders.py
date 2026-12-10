@@ -61,6 +61,7 @@ from increment.semantics.models import (
     QuantileMetric,
     RatioMetric,
     RetentionMetric,
+    TotalMetric,
 )
 from increment.sources import CENSOR_WARN_FRACTION
 
@@ -818,9 +819,15 @@ def metric_events(
     value = filtered[value_column or "value"]
     if value.type().is_boolean():
         value = value.ifelse(1, 0)
-    value = value.cast("float64")
-    if null_policy == "zero":
-        value = ibis.coalesce(value, 0.0)
+    if isinstance(metric, TotalMetric) and metric.aggregation == "count_distinct":
+        # Distinct counts compare raw values; a float64 cast merges distinct
+        # integers above 2**53, so the zero policy coalesces in the value's type.
+        if null_policy == "zero":
+            value = ibis.coalesce(value, ibis.literal(0, type=value.type()))
+    else:
+        value = value.cast("float64")
+        if null_policy == "zero":
+            value = ibis.coalesce(value, 0.0)
     return filtered.mutate(metric=ibis.literal(metric.name), value=value).select(
         "unit_id", "ts", "metric", "value", *keep
     )

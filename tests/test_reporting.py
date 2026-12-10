@@ -2,10 +2,12 @@
 
 import datetime as dt
 import math
+from decimal import Decimal
 from fractions import Fraction
 from typing import Any, cast
 
 import ibis
+import pyarrow as pa
 import pytest
 import yaml
 from pydantic import ValidationError
@@ -1470,6 +1472,338 @@ def test_capped_metric_in_batch_refuses_before_horizon_execution(monkeypatch: py
     assert sum("nope" in message for message in errors) == 1
     assert sum("revenue_capped" in message for message in errors) == 1
     assert executed == []
+
+
+# Raw values per unit and day: u1 [1, 2] on Jan 5 and [3] on Jan 6; u2 [4, 5] and [9].
+DISTINCT_ROWS = [
+    {
+        "user_id": "u1",
+        "ts": dt.datetime(2026, 1, 5, 10),
+        "event": "purchase",
+        "revenue": 1.0,
+        "country_code": "US",
+    },
+    {
+        "user_id": "u1",
+        "ts": dt.datetime(2026, 1, 5, 11),
+        "event": "purchase",
+        "revenue": 2.0,
+        "country_code": "US",
+    },
+    {
+        "user_id": "u1",
+        "ts": dt.datetime(2026, 1, 6, 10),
+        "event": "purchase",
+        "revenue": 3.0,
+        "country_code": "US",
+    },
+    {
+        "user_id": "u2",
+        "ts": dt.datetime(2026, 1, 5, 10),
+        "event": "purchase",
+        "revenue": 4.0,
+        "country_code": "US",
+    },
+    {
+        "user_id": "u2",
+        "ts": dt.datetime(2026, 1, 5, 11),
+        "event": "purchase",
+        "revenue": 5.0,
+        "country_code": "US",
+    },
+    {
+        "user_id": "u2",
+        "ts": dt.datetime(2026, 1, 6, 10),
+        "event": "purchase",
+        "revenue": 9.0,
+        "country_code": "US",
+    },
+]
+# 2**53 and 2**53 + 1 are distinct int64 values that float64 rounds to one value.
+INT_ROWS = [
+    {
+        "user_id": "u1",
+        "ts": dt.datetime(2026, 1, 5, 10),
+        "event": "purchase",
+        "revenue": 9007199254740992,
+        "country_code": "US",
+    },
+    {
+        "user_id": "u1",
+        "ts": dt.datetime(2026, 1, 6, 10),
+        "event": "purchase",
+        "revenue": 9007199254740993,
+        "country_code": "US",
+    },
+    {
+        "user_id": "u2",
+        "ts": dt.datetime(2026, 1, 7, 10),
+        "event": "purchase",
+        "revenue": 9007199254740992,
+        "country_code": "US",
+    },
+    {
+        "user_id": "u2",
+        "ts": dt.datetime(2026, 1, 13, 10),
+        "event": "purchase",
+        "revenue": 9007199254740993,
+        "country_code": "US",
+    },
+]
+INT_SCHEMA = {
+    "user_id": "string",
+    "ts": "timestamp",
+    "event": "string",
+    "revenue": "int64",
+    "country_code": "string",
+}
+
+
+def _total_distinct(name: str) -> dict[str, Any]:
+    return {"type": "total", "name": name, "fact": "purchase", "aggregation": "count_distinct"}
+
+
+def _mean_distinct(name: str) -> dict[str, Any]:
+    return {
+        "type": "mean",
+        "name": name,
+        "entity": "user_id",
+        "fact": "purchase",
+        "aggregation": "count_distinct",
+    }
+
+
+def _ratio_distinct(name: str) -> dict[str, Any]:
+    return {
+        "type": "ratio",
+        "name": name,
+        "entity": "user_id",
+        "numerator": {"fact": "purchase", "aggregation": "count_distinct"},
+        "denominator": {"fact": "purchase", "aggregation": "count"},
+    }
+
+
+def _mean_agg(name: str, aggregation: str) -> dict[str, Any]:
+    return {
+        "type": "mean",
+        "name": name,
+        "entity": "user_id",
+        "fact": "purchase",
+        "aggregation": aggregation,
+    }
+
+
+def _distinct_report(
+    metrics: list[dict[str, Any]],
+    *,
+    con,
+    rows: list[dict[str, Any]] = DISTINCT_ROWS,
+    schema: dict[str, str] | None = None,
+    missing: str | None = None,
+) -> MetricTrends:
+    if schema is None:
+        raw = ibis.memtable(rows)
+    else:
+        # Arrow keeps the declared types: a None in a plain list goes through float64.
+        raw = ibis.memtable(pa.Table.from_pylist(rows, schema=ibis.schema(schema).to_pyarrow()))
+    con.create_table("raw_events", raw)
+    con.create_table("raw_orders", ibis.memtable(ORDER_ROWS))
+    purchase: dict[str, Any] = {"name": "purchase", "column": "revenue"}
+    if missing is not None:
+        purchase["missing"] = missing
+    events = {
+        **DEFS["fact_sources"][0],
+        "facts": [
+            {"name": "page_view", "column": None},
+            purchase,
+            {"name": "refund", "column": "revenue"},
+        ],
+    }
+    defs = {**DEFS, "fact_sources": [events, DEFS["fact_sources"][1]], "metrics": metrics}
+    return MetricTrends.from_definitions(Definitions.model_validate(defs), con)
+
+
+@pytest.mark.integration
+def test_mean_count_distinct_is_refused_before_any_read(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    con = ibis.duckdb.connect()
+    executed = _record_executions(monkeypatch, con)
+    report = _distinct_report([_mean_distinct("unit_distinct")], con=con)
+
+    with pytest.raises(CapabilityError) as raised:
+        report.metric("unit_distinct", **KW)
+    assert raised.value.code == "report.metric.unsupported"
+    errors = cast("tuple[str, ...]", raised.value.context["errors"])
+    assert len(errors) == 1
+    assert "unit_distinct" in errors[0]
+    assert executed == []
+
+
+@pytest.mark.integration
+def test_mean_count_distinct_in_batch_refuses_before_horizon_execution(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    con = ibis.duckdb.connect()
+    executed = _record_executions(monkeypatch, con)
+    report = _distinct_report(
+        [_total_distinct("total_distinct"), _mean_distinct("unit_distinct")], con=con
+    )
+
+    with pytest.raises(CapabilityError) as raised:
+        report.metrics(["total_distinct", "unit_distinct"], grain="week", start=dt.date(2026, 1, 5))
+    assert raised.value.code == "report.metric.unsupported"
+    errors = cast("tuple[str, ...]", raised.value.context["errors"])
+    assert len(errors) == 1
+    assert "unit_distinct" in errors[0]
+    assert executed == []
+
+
+@pytest.mark.integration
+def test_ratio_count_distinct_part_is_refused_before_any_read(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    con = ibis.duckdb.connect()
+    executed = _record_executions(monkeypatch, con)
+    report = _distinct_report([_ratio_distinct("ratio_distinct")], con=con)
+
+    with pytest.raises(CapabilityError) as raised:
+        report.metric("ratio_distinct", **KW)
+    assert raised.value.code == "report.metric.unsupported"
+    errors = cast("tuple[str, ...]", raised.value.context["errors"])
+    assert len(errors) == 1
+    assert "ratio_distinct" in errors[0]
+    assert executed == []
+
+
+@pytest.mark.integration
+def test_total_count_distinct_counts_raw_values_across_days():
+    # Control for the refusal: the same data counts 6 distinct raw values in week 1.
+    report = _distinct_report([_total_distinct("total_distinct")], con=ibis.duckdb.connect())
+    frame = report.metric("total_distinct", **KW).to_frame(backend="pandas")
+    wk = frame[frame.period == dt.date(2026, 1, 5)].iloc[0]
+    assert wk.value == pytest.approx(6.0)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("aggregation", "expected"),
+    [
+        ("sum", 12.0),
+        ("count", 3.0),
+        ("avg_event", 4.0),
+        ("avg_calendar_day", 12.0 / 7.0),  # inclusive 7-day week: (6/7 + 18/7) / 2
+        ("min", 2.5),
+        ("max", 6.0),
+    ],
+)
+def test_mean_controls_on_distinct_fixture_are_unchanged(aggregation: str, expected: float):
+    report = _distinct_report([_mean_agg("unit_mean", aggregation)], con=ibis.duckdb.connect())
+    frame = report.metric("unit_mean", **KW).to_frame(backend="pandas")
+    wk = frame[frame.period == dt.date(2026, 1, 5)].iloc[0]
+    assert wk.value == pytest.approx(expected)
+
+
+@pytest.mark.integration
+def test_total_count_distinct_exact_int64_ordinary_and_rolling():
+    report = _distinct_report(
+        [_total_distinct("total_distinct")],
+        con=ibis.duckdb.connect(),
+        rows=INT_ROWS,
+        schema=INT_SCHEMA,
+    )
+    frame = report.metric("total_distinct", **KW).to_frame(backend="pandas")
+    wk = frame[frame.period == dt.date(2026, 1, 5)].iloc[0]
+    assert wk.value == pytest.approx(2.0)
+
+    rolling = report.metric(
+        "total_distinct",
+        grain="day",
+        window=7,
+        start=dt.date(2026, 1, 11),
+        end=dt.date(2026, 1, 13),
+    ).to_frame(backend="pandas")
+    assert list(rolling.sort_values("period").value) == [2.0, 2.0, 2.0]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(("missing", "expected"), [("skip", 2.0), ("zero", 3.0)])
+def test_total_count_distinct_null_policy_controls(missing: str, expected: float):
+    # The NULL row sits in week 1. skip drops it; zero reads it as 0, which makes 3.
+    rows = [
+        *INT_ROWS[:2],
+        {
+            "user_id": "u2",
+            "ts": dt.datetime(2026, 1, 6, 11),
+            "event": "purchase",
+            "revenue": None,
+            "country_code": "US",
+        },
+    ]
+    report = _distinct_report(
+        [_total_distinct("total_distinct")],
+        con=ibis.duckdb.connect(),
+        rows=rows,
+        schema=INT_SCHEMA,
+        missing=missing,
+    )
+    frame = report.metric("total_distinct", **KW).to_frame(backend="pandas")
+    wk = frame[frame.period == dt.date(2026, 1, 5)].iloc[0]
+    assert wk.value == pytest.approx(expected)
+
+
+@pytest.mark.integration
+def test_total_count_distinct_error_policy_refuses_null_value():
+    rows = [
+        *INT_ROWS[:2],
+        {
+            "user_id": "u2",
+            "ts": dt.datetime(2026, 1, 6, 11),
+            "event": "purchase",
+            "revenue": None,
+            "country_code": "US",
+        },
+    ]
+    report = _distinct_report(
+        [_total_distinct("total_distinct")],
+        con=ibis.duckdb.connect(),
+        rows=rows,
+        schema=INT_SCHEMA,
+        missing="error",
+    )
+    with pytest.raises(InvalidRequestError) as raised:
+        report.metric("total_distinct", **KW).to_frame(backend="pandas")
+    assert raised.value.code == "source.native.fact_null_values"
+    assert raised.value.context["null_rows"] == 1
+
+
+@pytest.mark.integration
+def test_total_count_distinct_exact_decimal_ordinary():
+    rows = [
+        {
+            "user_id": "u1",
+            "ts": dt.datetime(2026, 1, 5, 10),
+            "event": "purchase",
+            "revenue": Decimal("1.000000000000000000"),
+            "country_code": "US",
+        },
+        {
+            "user_id": "u1",
+            "ts": dt.datetime(2026, 1, 6, 10),
+            "event": "purchase",
+            "revenue": Decimal("1.000000000000000001"),
+            "country_code": "US",
+        },
+    ]
+    report = _distinct_report(
+        [_total_distinct("total_distinct")],
+        con=ibis.duckdb.connect(),
+        rows=rows,
+        schema={**INT_SCHEMA, "revenue": "decimal(38,18)"},
+    )
+    frame = report.metric("total_distinct", **KW).to_frame(backend="pandas")
+    wk = frame[frame.period == dt.date(2026, 1, 5)].iloc[0]
+    assert wk.value == pytest.approx(2.0)
 
 
 SESSION_ROWS = [
