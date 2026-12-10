@@ -986,6 +986,20 @@ def test_cube_rejects_compliance_assignment_population_disagreement(tmp_path, co
     assert error.value.code == "source.compliance_summary.invalid_state"
 
 
+def test_uncut_clustered_cube_without_assignment_counts_reports_compliance_clusters(tmp_path):
+    import pyarrow.parquet as pq
+
+    source, _pairs = clustered_source()
+    path = tmp_path / "cube.parquet"
+    source.export_moments(path)
+    rows = pq.read_table(path).to_pylist()
+    for row in rows:
+        row["assignment_counts"] = None
+    cube = MomentsSource(rows, metrics=source.context.metrics, study_id="unequal", design=design())
+    expected = {arm.group_id: arm.n_clusters for arm in _compliance(source, design()).arms}
+    assert cube.cluster_counts() == expected
+
+
 def test_cube_allows_special_assignment_counts_outside_compliance(tmp_path):
     import pyarrow.parquet as pq
 

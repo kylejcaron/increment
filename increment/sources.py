@@ -2162,13 +2162,16 @@ class MomentsSource(SequentialSourceMixin):
     def _exact_cluster_arms(self) -> tuple[ComplianceArm, ...] | None:
         """Compliance arms whose cluster counts equal every enrolled unit's clusters.
 
-        A clustered cube's compliance cohort is the observation-cutoff subset of the
-        enrolled units. Its cluster counts match the enrolled clusters only when each
-        arm's cohort holds all of that arm's enrolled units, so any other cube cannot
-        answer assignment cluster counts.
+        An uncut compliance cohort is the full enrollment, so its arms are exact. A cut
+        cohort is the observation-cutoff subset: its arms answer cluster counts only when
+        each arm holds all of that arm's enrolled units, which requires assignment counts.
         """
         compliance = self._compliance
-        if compliance is None or compliance.cluster is None or self._assignment_counts is None:
+        if compliance is None or compliance.cluster is None:
+            return None
+        if compliance.observation_cutoff is None:
+            return compliance.arms
+        if self._assignment_counts is None:
             return None
         enrolled = {
             group: count
