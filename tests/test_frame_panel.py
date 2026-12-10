@@ -3568,7 +3568,7 @@ def test_panel_covariate_varying_within_unit_refuses(panel_frame: pa.Table) -> N
         ],
     )
     with pytest.raises(InvalidRequestError) as exc:
-        _moments(src, _metric(src, "revenue"), grain="total")
+        _moments(src, _metric(src, "revenue"), grain="total", include_covariate=True)
     assert exc.value.code == "frame.frame_panel.unit_covariate_varies"
 
 
@@ -3601,7 +3601,7 @@ def test_panel_covariate_varies_with_mixed_public_unit_ids() -> None:
     )
 
     with pytest.raises(InvalidRequestError) as exc:
-        _moments(source, _metric(source, "revenue"), grain="total")
+        _moments(source, _metric(source, "revenue"), grain="total", include_covariate=True)
 
     assert exc.value.code == "frame.frame_panel.unit_covariate_varies"
     assert exc.value.context["units"] == ("two", 1)
@@ -3663,11 +3663,16 @@ def test_panel_cuped_moments_and_interval_match_unit_summary() -> None:
         design=_DESIGN,
     )
     panel_moments = {
-        r["group_id"]: r for r in _moments(panel_src, _metric(panel_src, "revenue"), grain="total")
+        r["group_id"]: r
+        for r in _moments(
+            panel_src, _metric(panel_src, "revenue"), grain="total", include_covariate=True
+        )
     }
     summary_moments = {
         r["group_id"]: r
-        for r in _moments(summary_src, _metric(summary_src, "revenue"), grain="total")
+        for r in _moments(
+            summary_src, _metric(summary_src, "revenue"), grain="total", include_covariate=True
+        )
     }
     assert set(panel_moments) == set(summary_moments) == {"control", "treatment"}
     for group_id, got in panel_moments.items():
@@ -3726,7 +3731,7 @@ def test_panel_covariate_varying_within_unit_does_not_block_sibling_metrics(
     rows = _moments(src, _metric(src, "clicks"), grain="total")
     assert {r["group_id"] for r in rows} == {"control", "treatment"}
     with pytest.raises(InvalidRequestError) as exc:
-        _moments(src, _metric(src, "revenue"), grain="total")
+        _moments(src, _metric(src, "revenue"), grain="total", include_covariate=True)
     assert exc.value.code == "frame.frame_panel.unit_covariate_varies"
 
 
@@ -3788,11 +3793,16 @@ def test_panel_cuped_covariate_name_colliding_with_a_metric_column() -> None:
         design=_DESIGN,
     )
     panel_moments = {
-        r["group_id"]: r for r in _moments(panel_src, _metric(panel_src, "revenue"), grain="total")
+        r["group_id"]: r
+        for r in _moments(
+            panel_src, _metric(panel_src, "revenue"), grain="total", include_covariate=True
+        )
     }
     summary_moments = {
         r["group_id"]: r
-        for r in _moments(summary_src, _metric(summary_src, "revenue"), grain="total")
+        for r in _moments(
+            summary_src, _metric(summary_src, "revenue"), grain="total", include_covariate=True
+        )
     }
     for group_id, got in panel_moments.items():
         _assert_moments_agree(
@@ -3993,11 +4003,16 @@ def test_panel_covariate_all_nan_for_a_unit_matches_summary_mean_imputation() ->
         )
     assert "frame.validation.metric_covariate_missing_imputed" in warning_codes(rec_summary)
     panel_moments = {
-        r["group_id"]: r for r in _moments(panel_src, _metric(panel_src, "revenue"), grain="total")
+        r["group_id"]: r
+        for r in _moments(
+            panel_src, _metric(panel_src, "revenue"), grain="total", include_covariate=True
+        )
     }
     summary_moments = {
         r["group_id"]: r
-        for r in _moments(summary_src, _metric(summary_src, "revenue"), grain="total")
+        for r in _moments(
+            summary_src, _metric(summary_src, "revenue"), grain="total", include_covariate=True
+        )
     }
     for group_id, got in panel_moments.items():
         _assert_moments_agree(

@@ -18,6 +18,7 @@ from increment.evidence import (
 )
 from increment.frame import CupedCovariate, FramePanelSource, from_unit_panel, from_unit_summary
 from increment.readouts import breakout, run
+from tests._frame_evidence_requests import _breakout_moments
 from tests._override_warnings import allow_declared_overrides
 from tests.analysis_factory import view_readout
 from tests.warning_codes import warning_codes
@@ -162,8 +163,14 @@ def test_panel_covariate_missing_policy_is_per_metric(by, tmp_path):
             alone = _source(table, [spec], panel=True, breakouts=("segment",))
         joint_metric = next(metric for metric in joint.context.metrics if metric.name == spec.name)
         alone_metric = alone.context.metrics[0]
-        observed = {row["group_id"]: row for row in _moments(joint, joint_metric, by=by)}
-        expected = {row["group_id"]: row for row in _moments(alone, alone_metric, by=by)}
+        observed = {
+            row["group_id"]: row
+            for row in _moments(joint, joint_metric, by=by, include_covariate=True)
+        }
+        expected = {
+            row["group_id"]: row
+            for row in _moments(alone, alone_metric, by=by, include_covariate=True)
+        }
         assert observed.keys() == expected.keys()
         for arm, row in expected.items():
             for key in ("n", "ref_x", "cx1", "cx2", "cxy"):
@@ -211,8 +218,11 @@ def test_summary_breakout_imputes_before_outcome_deletion():
         )
     assert "frame.validation.metric_missing_differs_by_arm" not in warning_codes(recorded)
     metric = source.context.metrics[0]
-    headline = {row["group_id"]: row for row in _moments(source, metric)}
-    breakout = {row["group_id"]: row for row in _moments(source, metric, by=("segment",))}
+    headline = {row["group_id"]: row for row in _moments(source, metric, include_covariate=True)}
+    breakout = {
+        row["group_id"]: row
+        for row in _moments(source, metric, by=("segment",), include_covariate=True)
+    }
     expected_mean = ((0.0 + 100.0 + 10.0) / 3.0 + 10.0) / 2.0
     for observed in (headline, breakout):
         row = observed["treatment"]
@@ -587,3 +597,125 @@ def test_override_preflight_uses_public_covariate_inventory():
     with pytest.raises(CodedError) as raised:
         run(PublicSource(), decision_method=_scalar("override", column="nope"))
     assert raised.value.code == "facade.analysis_config.cuped_linear_covariates"
+
+
+def _pre_table(*, null_pre: bool) -> pa.Table:
+    rows = []
+    for arm in ("control", "treatment"):
+        for i in range(12):
+            rows.append(
+                {
+                    "unit": f"{arm}-{i}",
+                    "arm": arm,
+                    "day": 1,
+                    "segment": "all",
+                    "outcome": 5.0 + i + 0.3 * (i % 3) + 2.0 * (arm == "treatment"),
+                    "pre": None if null_pre and arm == "control" and i == 0 else float(i),
+                }
+            )
+    return pa.Table.from_pylist(rows)
+
+
+def _refusing_pre_spec() -> MetricSpec:
+    scalar = Method.cuped(
+        name="adjusted",
+        covariates=CupedCovariate(name="pre", kind="continuous", missing="refuse"),
+    )
+    return MetricSpec(
+        name="outcome", decision_method=Method.unadjusted(), sensitivity_methods=(scalar,)
+    )
+
+
+@pytest.mark.parametrize("panel", [False, True])
+def test_outcome_only_moments_do_not_acquire_an_unrequested_covariate(panel):
+    source = _source(_pre_table(null_pre=True), [_refusing_pre_spec()], panel=panel)
+    naive = _source(
+        _pre_table(null_pre=True),
+        [MetricSpec(name="outcome", decision_method=Method.unadjusted())],
+        panel=panel,
+    )
+    observed = _moments(source, source.context.metrics[0])
+    expected = _moments(naive, naive.context.metrics[0])
+    assert {row["group_id"]: row["n"] for row in observed} == {"control": 12, "treatment": 12}
+    assert observed == expected
+    for row in observed:
+        assert row["ref_x"] is None and row["cx1"] is None and row["cx2"] is None
+
+
+@pytest.mark.parametrize("panel", [False, True])
+def test_opted_in_covariate_refuses_the_declared_missing_column(panel):
+    source = _source(_pre_table(null_pre=True), [_refusing_pre_spec()], panel=panel)
+    with pytest.raises(CodedError) as raised:
+        _moments(source, source.context.metrics[0], include_covariate=True)
+    assert raised.value.code == "frame.validation.metric_covariate_column"
+    assert raised.value.context["covariate"] == "pre"
+    assert raised.value.context["n_missing"] == 1
+
+
+@pytest.mark.parametrize("panel", [False, True])
+def test_refused_adjusted_request_does_not_poison_a_later_outcome_only_request(panel):
+    source = _source(_pre_table(null_pre=True), [_refusing_pre_spec()], panel=panel)
+    metric = source.context.metrics[0]
+    with pytest.raises(CodedError):
+        _moments(source, metric, include_covariate=True)
+    rows = _moments(source, metric)
+    assert {row["group_id"]: row["n"] for row in rows} == {"control": 12, "treatment": 12}
+    assert all(row["ref_x"] is None for row in rows)
+
+
+@pytest.mark.parametrize("panel", [False, True])
+def test_outcome_only_request_does_not_strip_a_later_covariate_request(panel):
+    source = _source(_pre_table(null_pre=False), [_refusing_pre_spec()], panel=panel)
+    metric = source.context.metrics[0]
+    _moments(source, metric)
+    rows = _moments(source, metric, include_covariate=True)
+    for row in rows:
+        assert row["ref_x"] + row["cx1"] / row["n"] == pytest.approx(5.5, rel=1e-12)
+
+
+@pytest.mark.parametrize("panel", [False, True])
+def test_opted_in_covariate_moments_match_complete_data_oracle(panel):
+    source = _source(_pre_table(null_pre=False), [_refusing_pre_spec()], panel=panel)
+    rows = _moments(source, source.context.metrics[0], include_covariate=True)
+    assert {row["group_id"] for row in rows} == {"control", "treatment"}
+    for row in rows:
+        # pre takes the values 0..11 in each arm: mean 5.5, sum of squared deviations 143.
+        assert row["n"] == 12
+        mean = row["ref_x"] + row["cx1"] / row["n"]
+        centered_ss = row["cx2"] - row["cx1"] ** 2 / row["n"]
+        assert mean == pytest.approx(5.5, rel=1e-12)
+        assert centered_ss == pytest.approx(143.0, rel=1e-12)
+
+
+def test_breakout_refusal_names_the_declared_covariate():
+    table = pa.Table.from_pylist(
+        [
+            {"unit": "c1", "arm": "control", "day": 1, "segment": "A", "outcome": 1.0, "pre": None},
+            {"unit": "c2", "arm": "control", "day": 1, "segment": "A", "outcome": 3.0, "pre": 2.0},
+            {
+                "unit": "t1",
+                "arm": "treatment",
+                "day": 1,
+                "segment": "A",
+                "outcome": 2.0,
+                "pre": 1.0,
+            },
+            {
+                "unit": "t2",
+                "arm": "treatment",
+                "day": 1,
+                "segment": "A",
+                "outcome": 5.0,
+                "pre": 2.0,
+            },
+        ]
+    )
+    source = _source(table, [_refusing_pre_spec()], panel=True, breakouts=("segment",))
+    metric = source.context.metrics[0]
+    scalar = _refusing_pre_spec().sensitivity_methods[0]
+    breakout_rows = _breakout_moments(source, metric, scalar, by=("segment",))
+    ((dimension, segment, refusal, context),) = breakout_rows.refusals
+    assert (dimension, segment) == ("segment", "A")
+    assert refusal.code == "frame.validation.metric_covariate_column"
+    assert context["covariate"] == "pre"
+    assert context["n_missing"] == 1

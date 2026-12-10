@@ -2296,7 +2296,7 @@ def export_source_moments(
         else [
             dict(cast("Mapping[str, object]", raw))
             for metric in context.metrics
-            for raw in source.moments(metric)
+            for raw in source.moments(metric, include_covariate=True)
         ]
     )
     if not raw_rows and not context.metrics:

@@ -108,7 +108,9 @@ total `MomentsRequest` without a method returns outcome moments only. Covariate
 moments require `include_covariate=True`; declaring pre-period data alone does
 not attach them. Method-specific requests retain the moments their method needs,
 and exported moments cubes retain available covariates for later analysis, so a
-source replaying such a cube returns its stored covariate rows as saved.
+source replaying such a cube returns its stored covariate rows as saved. A covariate refusal
+is scoped to the request that needs it: an outcome-only request succeeds regardless of which
+adjusted request ran earlier on the same source.
 
 To check a provider against an experiment's recorded declarations without
 running anything, wrap it in a resolver:

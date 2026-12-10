@@ -825,6 +825,7 @@ def _partitioned_moment_rows(
     outcome_column: str | None,
     denominator_column: str | None,
     covariates: _CovariateReduction,
+    select_covariate: bool,
 ) -> list[dict[str, Any]]:
     assert len(by) == 1 and covariates.cell_failures is not None
     rows = []
@@ -849,6 +850,7 @@ def _partitioned_moment_rows(
                     outcome_column=outcome_column,
                     denominator_column=denominator_column,
                     covariates=replace(covariates, failures=failures, cell_failures=None),
+                    select_covariate=select_covariate,
                 )
             )
         except InvalidRequestError as exc:
@@ -875,6 +877,7 @@ def _moment_rows(
     outcome_column: str | None = None,
     denominator_column: str | None = None,
     covariates: _CovariateReduction | None = None,
+    select_covariate: bool = True,
 ) -> list[dict[str, Any]]:
     """Build centered moments after each metric's pooled unit transform."""
     if covariates is not None and covariates.cell_failures is not None and by:
@@ -889,6 +892,7 @@ def _moment_rows(
             outcome_column=outcome_column,
             denominator_column=denominator_column,
             covariates=covariates,
+            select_covariate=select_covariate,
         )
     covariate_columns = None if covariates is None else covariates.columns
     covariate_means = None if covariates is None else covariates.means
@@ -906,7 +910,7 @@ def _moment_rows(
             ),
             None,
         )
-        has_x = covariate is not None
+        has_x = select_covariate and covariate is not None
         has_den = spec.denominator is not None
         key_cols = ("group_id", *by)
 
@@ -1951,6 +1955,7 @@ def _total_moment_rows(
     fact_max_ds: Mapping[str, Any],
     by: Sequence[str] = (),
     covariates: _CovariateReduction | None = None,
+    select_covariate: bool = True,
 ) -> tuple[list[dict[str, Any]], dict[str, _DeferredRefusal]]:
     """``"total"`` grain moments, split into the unwindowed fast path (one
     shared collapse + group_by) and the per-spec windowed/retention path
@@ -1990,7 +1995,9 @@ def _total_moment_rows(
         collapsed = unit_totals.frame
         # Join caller-resolved per-unit covariates onto the collapsed totals that
         # `from_unit_summary` also uses, so one moment implementation serves both.
-        covariate_aliases: dict[str, str] = {}
+        # Specs keep their declared covariate names; the scratch alias is only the
+        # column the join writes, so refusals and imputation name the declared covariate.
+        covariate_columns: dict[str, str] = {}
         covariate_means: dict[str, float | None] = {}
         imputed_names = {
             covariate.name
@@ -2000,50 +2007,19 @@ def _total_moment_rows(
             for covariate in method.covariates or ()
             if covariate.missing == "impute"
         }
-        for name, per_unit in ((None if covariates is None else covariates.tables) or {}).items():
-            covariate_aliases[name] = _scratch_name(collapsed, f"__covariate__{name}")
+        tables = (None if covariates is None else covariates.tables) or {}
+        for name, per_unit in (tables if select_covariate else {}).items():
+            alias = _scratch_name(collapsed, f"__covariate__{name}")
+            covariate_columns[name] = alias
             if name in imputed_names:
-                covariate_means[covariate_aliases[name]] = _exact_mean(
-                    per_unit.get_column(name).fill_nan(None)
-                )
-            collapsed = collapsed.join(
-                per_unit.rename({name: covariate_aliases[name]}), on="unit_id", how="left"
-            )
-
-        def remap_method(method: Any) -> Any:
-            if not method.covariates:
-                return method
-            return method.model_copy(
-                update={
-                    "covariates": tuple(
-                        covariate.model_copy(update={"name": covariate_aliases[covariate.name]})
-                        if covariate.name in covariate_aliases
-                        else covariate
-                        for covariate in method.covariates
-                    )
-                }
-            )
-
-        moment_specs = [
-            spec.model_copy(
-                update={
-                    "decision_method": (
-                        None if spec.decision_method is None else remap_method(spec.decision_method)
-                    ),
-                    "sensitivity_methods": tuple(
-                        remap_method(method) for method in spec.sensitivity_methods
-                    ),
-                }
-            )
-            for spec in plain
-        ]
+                covariate_means[name] = _exact_mean(per_unit.get_column(name).fill_nan(None))
+            collapsed = collapsed.join(per_unit.rename({name: alias}), on="unit_id", how="left")
         # A conversion is any-occurrence (0/1). The unwindowed sum would
         # silently turn a multi-day converter into a day count - defer the
         # refusal until that metric is selected, while allowing valid siblings
         # to use this shared collapsed frame.
         failures.update(_conversion_total_failures(collapsed, plain))
-        if failures:
-            moment_specs = [spec for spec in moment_specs if spec.name not in failures]
+        moment_specs = [spec for spec in plain if spec.name not in failures]
         rows += _moment_rows(
             collapsed,
             group="group_id",
@@ -2052,10 +2028,12 @@ def _total_moment_rows(
             uptake=unit_totals.uptake,
             by=by,
             covariates=_CovariateReduction(
+                columns=covariate_columns,
                 means=covariate_means,
                 failures=failures,
                 cell_failures=None if covariates is None else covariates.cell_failures,
             ),
+            select_covariate=select_covariate,
         )
     if windowed:
         assert exposure is not None  # enforced by _validate_exposure_date
