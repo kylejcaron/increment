@@ -324,6 +324,16 @@ values.
 
 ### Current changes
 
+- November audit repairs: corrected contrasts, variances and planning numbers;
+  new refusals for requests whose answer depended on input order, rounding or
+  dropped rows; time-zone-independent warehouse windows and periods. Upgrade
+  steps that need action: Ibis 12.0.0 or newer for `increment[warehouse]` and
+  `increment[demo]`; warehouse and artifact sequential checkpoints are now
+  version 3, so continue an earlier one only on the release that wrote it;
+  pass `HistorySelector.contrast` as an ordered `(control, treatment)` pair
+  (joined strings are deprecated and removed in 1.0.0). The full list is in
+  the [November audit repair notes](reference/release-history.md#november-audit-repairs).
+
 - Warehouse definitions and published unit-day artifacts now warn when a
   scalar CUPED covariate with `missing="impute"` or `missing="zero"` has
   missing values, as dataframes already did. The warning
