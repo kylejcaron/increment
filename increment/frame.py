@@ -434,6 +434,7 @@ class FrameTotalsSource(SequentialSourceMixin):
             MappingProxyType(dict(row)) for row in moments
         )
         self._moment_failures = MappingProxyType(dict(moment_failures or {}))
+        self._outcome_moments: dict[str, tuple[Mapping[str, Any], ...]] = {}
         self._specs: tuple[MetricSpec, ...] = tuple(metrics)
         self._specs_by_name: Mapping[str, MetricSpec] = MappingProxyType(
             {s.name: s for s in self._specs}
@@ -574,11 +575,38 @@ class FrameTotalsSource(SequentialSourceMixin):
                 (),
                 route="use a source with a breakout reducer to retrieve segmented rows",
             )
+        if not include_covariate and self._moments and self._declares_scalar_covariate(metric):
+            return [dict(r) for r in self._outcome_only_moments(metric)]
         failure = self._moment_failures.get(metric.name)
         if failure is not None:
             failure_spec, context = failure
             refuse(failure_spec, **context)
         return [dict(r) for r in self._moments if r["metric"] == metric.name]
+
+    def _declares_scalar_covariate(self, metric: Metric) -> bool:
+        spec = self._specs_by_name.get(metric.name)
+        return spec is not None and any(
+            method.variance_reduction == "cuped" for method in spec._methods
+        )
+
+    def _outcome_only_moments(self, metric: Metric) -> tuple[Mapping[str, Any], ...]:
+        """Outcome moments for one metric, without its declared covariate, built on first use."""
+        rows = self._outcome_moments.get(metric.name)
+        if rows is None:
+            rows = tuple(
+                MappingProxyType(dict(row))
+                for row in _moment_rows(
+                    self._frame,
+                    group=self._group,
+                    metrics=(self._specs_by_name[metric.name],),
+                    experiment_id=self._experiment_id,
+                    uptake=self._uptake,
+                    cluster=self._cluster,
+                    select_covariate=False,
+                )
+            )
+            self._outcome_moments[metric.name] = rows
+        return rows
 
     @property
     def available_covariates(self) -> frozenset[str]:
@@ -612,7 +640,7 @@ class FrameTotalsSource(SequentialSourceMixin):
     ) -> list[dict[str, Any]]:
         """Reduce the effective scalar input or reuse compatible outcome moments."""
         if method.variance_reduction == "cuped" and method.covariates is None:
-            return self.moments(metric, by=by)
+            return self.moments(metric, by=by, include_covariate=True)
         spec = self._spec_for(metric)
         if method.variance_reduction != "cuped" and not any(
             declared.variance_reduction == "cuped" for declared in spec._methods
@@ -641,7 +669,7 @@ class FrameTotalsSource(SequentialSourceMixin):
                 None,
             )
             if declared_scalar is not None and method.covariates == declared_scalar.covariates:
-                return self.moments(metric, by=by)
+                return self.moments(metric, by=by, include_covariate=True)
         if self._cluster is not None:
             _reject_cluster_request(
                 (method_spec,), cluster=self._cluster, design=self.design, uptake=self._uptake
@@ -1745,7 +1773,7 @@ class FramePanelSource(SequentialSourceMixin):
         self._unassigned = unassigned
         self._summary_reducer = False
         self._moment_rows_cache: dict[
-            tuple[Grain, str | None, bool, str | None], _MomentCacheEntry
+            tuple[Grain, str | None, bool, str | None, bool], _MomentCacheEntry
         ] = {}
         self._scalar_cell_failures: dict[tuple[str, str, str], _DeferredRefusal] | None = None
         metric_catalog = tuple(
@@ -1948,6 +1976,7 @@ class FramePanelSource(SequentialSourceMixin):
             breakout,
             completed_windows_only if grain == "asof" else False,
             metric.name if self._summary_reducer else None,
+            include_covariate if grain == "total" else False,
         )
         entry = self._moment_rows_cache.get(cache_key)
         if entry is None:
@@ -1988,7 +2017,9 @@ class FramePanelSource(SequentialSourceMixin):
                         if self._summary_reducer and reducer_by and specs[0].missing == "skip"
                         else []
                     )
-                    covariates, covariate_failures = self._total_covariates(specs)
+                    covariates, covariate_failures = self._total_covariates(
+                        specs, include=include_covariate
+                    )
                     if self._summary_reducer and specs[0].missing == "skip":
                         missing = nw.col(specs[0].y_column).is_null()
                         if total_panel.schema[specs[0].y_column] in (nw.Float32, nw.Float64):
@@ -2029,6 +2060,7 @@ class FramePanelSource(SequentialSourceMixin):
                         covariates=_CovariateReduction(
                             tables=covariates, cell_failures=self._scalar_cell_failures
                         ),
+                        select_covariate=include_covariate,
                     )
                     if summary_roster and breakout is not None:
                         _preserve_empty_summary_segments(
@@ -2053,8 +2085,10 @@ class FramePanelSource(SequentialSourceMixin):
         return entry.rows_for(metric.name)
 
     def _total_covariates(
-        self, specs: Sequence[MetricSpec]
+        self, specs: Sequence[MetricSpec], *, include: bool
     ) -> tuple[dict[str, nw.DataFrame[Any]], dict[str, _DeferredRefusal]]:
+        if not include:
+            return {}, {}
         covariate_names = {
             covariate.name
             for spec in specs
@@ -2158,7 +2192,9 @@ class FramePanelSource(SequentialSourceMixin):
                         SCALAR_COVARIATE_REFUSALS[exc.code],
                         exc.context,
                     )
-        rows = tuple(prepared.moments(metric, by=by))
+        rows = tuple(
+            prepared.moments(metric, by=by, include_covariate=method.variance_reduction == "cuped")
+        )
         return ScalarBreakoutRows(
             rows,
             tuple(
@@ -2202,7 +2238,7 @@ class FramePanelSource(SequentialSourceMixin):
                 refuse(failure_spec, **context)
             return rows
         if method.covariates is None:
-            return self.moments(metric, by=by)
+            return self.moments(metric, by=by, include_covariate=True)
         if by:
             from increment._evidence_refusals import refuse_breakout
 
