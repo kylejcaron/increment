@@ -4849,6 +4849,28 @@ def _solve_together(
 # segments' effects are equal; see each solver below for its exact/approximate power formula.
 
 
+def _fixed_q_noncentrality(theta: np.ndarray, var: np.ndarray) -> float:
+    """Cochran's Q noncentrality ``sum_k w_k (theta_k - theta_bar_w)^2`` with ``w = 1/var``.
+
+    Computed relative to the minimum-variance segment (the anchor) using
+    ``r_k = s_min / s_k``, so no absolute centre and no raw reciprocal weight
+    is formed. Returns ``inf`` when a difference or standardized residual
+    overflows float64, i.e. when the noncentrality exceeds float64 range.
+    """
+    s = np.sqrt(var)
+    anchor = int(np.argmin(var))
+    with np.errstate(over="ignore", invalid="ignore"):
+        d = theta - theta[anchor]
+        r = s[anchor] / s
+        big_w = math.fsum(r * r)
+        centre = math.fsum((d * r) * (r / big_w))
+        z = (d - centre) / s
+        if not (np.isfinite(d).all() and np.isfinite(z).all()):
+            return math.inf
+        h = math.hypot(*z)
+        return h * h
+
+
 def joint_q_power_fixed(
     theta: Sequence[float] | np.ndarray,
     var: Sequence[float] | np.ndarray,
@@ -4860,8 +4882,9 @@ def joint_q_power_fixed(
     ----------
     theta : array-like of float
         Each segment's true log-scale effect (or any per-segment quantity
-        Q is computed over). Only relative differences matter: a common
-        shift added to every ``theta_k`` does not change the result.
+        Q is computed over). Only relative differences matter: adding a
+        common shift to every ``theta_k`` does not change the result when
+        the shifted values are exact in float64.
     var : array-like of float
         Each segment's sampling variance, same length and order as ``theta``.
     alpha : float
@@ -4884,15 +4907,15 @@ def joint_q_power_fixed(
     var_arr = np.asarray(var, dtype=float)
     k = _validate_joint_q_inputs(theta_arr, var_arr, alpha)
 
-    w = 1.0 / var_arr
-    # theta_bar_w must be the precision-weighted mean: any other centre
-    # strictly overstates lambda (lambda_w = min_c sum_k w_k (theta_k - c)^2).
-    theta_bar_w = float((w * theta_arr).sum() / w.sum())
-    lam = float((w * (theta_arr - theta_bar_w) ** 2).sum())
+    lam = _fixed_q_noncentrality(theta_arr, var_arr)
     from scipy.stats import chi2 as _chi2
     from scipy.stats import ncx2 as _ncx2
 
     crit = _chi2.isf(alpha, k - 1)
+    # Once sqrt(lam) >= sqrt(crit) + 40, P(Q <= crit) <= Phi(-40) underflows, so power is
+    # exactly 1.0. scipy's ncx2.sf returns NaN for very large lam, so this shortcut is required.
+    if not math.isfinite(lam) or math.sqrt(lam) >= math.sqrt(crit) + 40.0:
+        return 1.0
     return float(_ncx2.sf(crit, k - 1, lam))
 
 

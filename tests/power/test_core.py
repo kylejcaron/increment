@@ -22,6 +22,7 @@ import pandas as pd
 import pytest
 from scipy.optimize import brentq
 from scipy.stats import chi2 as scipy_chi2
+from scipy.stats import ncx2 as scipy_ncx2
 from scipy.stats import norm
 
 from increment import from_frame
@@ -2555,16 +2556,65 @@ class TestJointQPower:
         assert random == pytest.approx(0.10779771684696493, abs=1e-12)
 
     def test_fixed_effects_centre_must_be_precision_weighted(self):
-        """An unweighted centre strictly overstates lambda (and therefore
-        power) relative to the precision-weighted centre, at unequal var."""
+        """The solver centres on the precision-weighted mean. Hand-derived:
+        centre 0.20 with weights 1, 1/4, 1/4 gives lambda = 0.035; the
+        unweighted centre (about 0.077) would overstate it."""
         theta = [0.30, 0.10, -0.10]
         var = [1.0, 4.0, 4.0]
+        crit = scipy_chi2.isf(0.05, 2)
+        power = joint_q_power_fixed(theta, var, alpha=0.05)
+        assert power == pytest.approx(float(scipy_ncx2.sf(crit, 2, 0.035)), rel=1e-12)
         w = [1 / v for v in var]
-        theta_bar_w = sum(wi * ti for wi, ti in zip(w, theta, strict=True)) / sum(w)
         theta_bar_unweighted = sum(theta) / len(theta)
-        lam_w = sum(wi * (ti - theta_bar_w) ** 2 for wi, ti in zip(w, theta, strict=True))
         lam_u = sum(wi * (ti - theta_bar_unweighted) ** 2 for wi, ti in zip(w, theta, strict=True))
-        assert lam_u > lam_w, "unweighted centre must overstate lambda"
+        assert lam_u > 0.035
+        assert power < float(scipy_ncx2.sf(crit, 2, lam_u))
+
+    @pytest.mark.parametrize(
+        ("theta", "var"),
+        [
+            ([0.0, 2.0], [1.0, 1.0]),
+            ([1e16, 1e16 + 2.0], [1.0, 1.0]),
+            ([1e16 + 2.0, 1e16], [1.0, 1.0]),
+            ([-1e16, -1e16 + 2.0], [1.0, 1.0]),
+            ([0.0, 2e-160], [1e-320, 1e-320]),
+        ],
+        ids=["origin", "far_origin", "far_origin_reordered", "far_negative", "tiny_variance"],
+    )
+    def test_two_segment_power_matches_normal_contrast_oracle(self, theta, var):
+        """Two independent Normal segments: lambda = (a-b)^2/(v_a+v_b), so
+        power = P(|Z + m| > z) with m = |a-b|/sqrt(v_a+v_b) and z = norm.isf(alpha/2)."""
+        alpha = 0.05
+        z = norm.isf(alpha / 2)
+        m = abs(theta[0] - theta[1]) / math.sqrt(var[0] + var[1])
+        expected = norm.sf(z - m) + norm.sf(z + m)
+        assert joint_q_power_fixed(theta, var, alpha=alpha) == pytest.approx(expected, rel=1e-9)
+
+    def test_equal_effects_give_alpha_at_any_origin(self):
+        """Equal segment effects give lambda = 0, so power is the Type I rate wherever they sit."""
+        for origin in (0.0, 1e16):
+            power = joint_q_power_fixed([origin] * 3, [1.0, 2.0, 3.0], alpha=0.05)
+            assert power == pytest.approx(0.05, abs=1e-12)
+
+    def test_power_is_invariant_to_representable_translation_and_order(self):
+        """theta = (6, 2, -2) with variances (1, 4, 4) has centre 4 and lambda = 14.
+        Translating by 1e16 (exact in float64) and permuting segments keeps power."""
+        crit = scipy_chi2.isf(0.05, 2)
+        expected = float(scipy_ncx2.sf(crit, 2, 14.0))
+        cases = (
+            ([6.0, 2.0, -2.0], [1.0, 4.0, 4.0]),
+            ([1e16 + 6.0, 1e16 + 2.0, 1e16 - 2.0], [1.0, 4.0, 4.0]),
+            ([1e16 - 2.0, 1e16 + 6.0, 1e16 + 2.0], [4.0, 1.0, 4.0]),
+        )
+        for theta, var in cases:
+            assert joint_q_power_fixed(theta, var) == pytest.approx(expected, rel=1e-9)
+
+    def test_saturates_when_contrast_leaves_float_range(self):
+        """Differences or standardized residuals that overflow float64 imply a
+        noncentrality far beyond any representable power gap: power is one."""
+        assert joint_q_power_fixed([-1e308, 1e308], [1.0, 1.0]) == 1.0
+        assert joint_q_power_fixed([0.0, 1e200], [1e-300, 1e-300]) == 1.0
+        assert joint_q_power_fixed([0.0, 3e154], [1.0, 1.0]) == 1.0
 
     def test_random_effects_equal_variance_is_exact(self):
         """Equal-variance case: Q ~ (1 + tau_b^2/v) * chi2(K-1) exactly.
