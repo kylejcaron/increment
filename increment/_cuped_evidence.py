@@ -28,7 +28,7 @@ from typing import (
 )
 
 from increment._canonical import CanonicalJSONError, canonical_json_bytes
-from increment.errors import CodedError, RefusalSpec, WireFormatError, refuse
+from increment.errors import CapabilityError, CodedError, RefusalSpec, WireFormatError, refuse
 from increment.estimation.cuped.types import (
     CategoricalCells,
     FitState,
@@ -95,6 +95,16 @@ _UNSUPPORTED = RefusalSpec(
         "Upgrade increment, or re-export the cube from its original source."
     ),
     keys=frozenset({"field", "received", "supported"}),
+)
+
+_EMPTY_FAMILY = RefusalSpec(
+    "moments.cuped_evidence.empty_family",
+    CapabilityError,
+    template=(
+        "CUPED evidence for metric {metric!r} has no rows, so it cannot be exported as portable "
+        "evidence. Analyse this source directly, or save its readout instead of exporting moments."
+    ),
+    keys=frozenset({"metric"}),
 )
 
 
@@ -1153,6 +1163,8 @@ def portable_cuped_rows(
         rows.extend(ordinary_rows)
         for method in scalar:
             family = source.moments_for_method(metric, method)
+            if not family:
+                refuse(_EMPTY_FAMILY, metric=metric.name)
             rows.append(
                 {
                     "record_kind": CUPED_EVIDENCE_RECORD,

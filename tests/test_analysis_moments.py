@@ -1787,30 +1787,37 @@ def test_rowless_moments_export_refuses_without_writing_or_overwriting(tmp_path)
     assert not absent.exists()
 
 
-def test_all_null_multi_family_cuped_export_refuses_without_overwriting(tmp_path):
+def test_all_null_cuped_metric_refuses_mixed_export_without_overwriting(tmp_path):
+    from typing import Literal
+
     import pyarrow as pa
 
     from increment import Method
     from increment.frame import CupedCovariate
 
-    methods = tuple(
-        Method.cuped(name=column, covariates=CupedCovariate(name=column, kind="continuous"))
-        for column in ("history_a", "history_b")
-    )
-    spec = MetricSpec(
-        name="score",
-        type="mean",
-        missing="skip",
-        decision_method=methods[0],
-        sensitivity_methods=methods[1:],
-    )
+    def cuped_metric(name: str, missing: Literal["error", "skip"]) -> MetricSpec:
+        methods = tuple(
+            Method.cuped(name=column, covariates=CupedCovariate(name=column, kind="continuous"))
+            for column in (f"{name}_history_a", f"{name}_history_b")
+        )
+        return MetricSpec(
+            name=name,
+            type="mean",
+            missing=missing,
+            decision_method=methods[0],
+            sensitivity_methods=methods[1:],
+        )
+
     records = [
         {
             "unit": f"{arm}-{i}",
             "arm": arm,
+            "observed": float(i % 3),
             "score": None,
-            "history_a": float(i),
-            "history_b": float(2 * i),
+            "observed_history_a": float(i),
+            "observed_history_b": float(2 * i),
+            "score_history_a": float(i),
+            "score_history_b": float(2 * i),
         }
         for arm in ("control", "treatment")
         for i in range(6)
@@ -1821,13 +1828,13 @@ def test_all_null_multi_family_cuped_export_refuses_without_overwriting(tmp_path
         unit="unit",
         group="arm",
         control="control",
-        metrics=[spec],
+        metrics=[cuped_metric("observed", "error"), cuped_metric("score", "skip")],
     )
     path = tmp_path / "cuped_rowless.parquet"
     path.write_bytes(b"previous export")
     with pytest.raises(CapabilityError) as refused:
         export_moments(experiment, resolver, path)
-    assert refused.value.code == "evidence.operation_unavailable"
+    assert refused.value.code == "moments.cuped_evidence.empty_family"
     assert path.read_bytes() == b"previous export"
 
 

@@ -18970,6 +18970,22 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Registering modules:** `increment._cuped_evidence`
 
+<span id="moments.cuped_evidence.empty_family"></span>
+
+### `moments.cuped_evidence.empty_family`
+
+**Cause and message:**
+
+<p>CUPED evidence for metric {metric!r} has no rows, so it cannot be exported as portable evidence. Analyse this source directly, or save its readout instead of exporting moments.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `CapabilityError`
+
+**Context keys:** `metric`
+
+**Registering modules:** `increment._cuped_evidence`
+
 <span id="moments.cuped_evidence.invalid"></span>
 
 ### `moments.cuped_evidence.invalid`
