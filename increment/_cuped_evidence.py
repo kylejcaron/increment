@@ -101,8 +101,9 @@ _EMPTY_FAMILY = RefusalSpec(
     "moments.cuped_evidence.empty_family",
     CapabilityError,
     template=(
-        "CUPED evidence for metric {metric!r} has no rows, so it cannot be exported as portable "
-        "evidence. Analyse this source directly, or save its readout instead of exporting moments."
+        "CUPED metric {metric!r} has no observed rows, so its evidence cannot be exported "
+        "beside metrics that have them. Remove that metric from the export, or analyse this "
+        "source directly."
     ),
     keys=frozenset({"metric"}),
 )
@@ -1134,7 +1135,19 @@ def portable_cuped_rows(
         identity = source_identity(source)
     population, trigger_name = _source_coordinates(source)
     rows: list[dict[str, object]] = []
+    ordinary = {
+        metric.name: [dict(row) for row in source.moments_for_method(metric, Method.unadjusted())]
+        for metric, _scalar, _categorical, _fitted in requests
+    }
+    rowless = [
+        metric.name
+        for metric, scalar, categorical, fitted in requests
+        if not ordinary[metric.name] and (scalar or categorical or fitted)
+    ]
+    if rowless and any(ordinary.values()):
+        refuse(_EMPTY_FAMILY, metric=rowless[0])
     for metric, scalar, categorical, fitted in requests:
+        ordinary_rows = ordinary[metric.name]
         cell_evidence: list[tuple[Any, CategoricalCells]] = []
         fitted_methods = list(fitted)
         for method in categorical:
@@ -1157,14 +1170,9 @@ def portable_cuped_rows(
                 fitted_methods.append(method)
             else:
                 cell_evidence.append((method, evidence))
-        ordinary_rows = [
-            dict(row) for row in source.moments_for_method(metric, Method.unadjusted())
-        ]
         rows.extend(ordinary_rows)
         for method in scalar:
             family = source.moments_for_method(metric, method)
-            if not family:
-                refuse(_EMPTY_FAMILY, metric=metric.name)
             rows.append(
                 {
                     "record_kind": CUPED_EVIDENCE_RECORD,

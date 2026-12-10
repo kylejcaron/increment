@@ -18976,7 +18976,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-<p>CUPED evidence for metric {metric!r} has no rows, so it cannot be exported as portable evidence. Analyse this source directly, or save its readout instead of exporting moments.</p>
+<p>CUPED metric {metric!r} has no observed rows, so its evidence cannot be exported beside metrics that have them. Remove that metric from the export, or analyse this source directly.</p>
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 

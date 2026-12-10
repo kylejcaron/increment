@@ -371,6 +371,11 @@ is left unchanged. A cube whose export records a `missing="skip"` metric
 reopens with that metric's enrolled and observed units per arm, each unit
 counted once, so the missing-value cell is still reported after reload.
 
+A CUPED metric with no observed rows cannot share an export with metrics that have
+rows: the reader cannot reopen the adjusted families it declares, so the export
+refuses with `moments.cuped_evidence.empty_family` before any file is opened. Remove
+that metric from the export, or analyse the source directly.
+
 An empty-metric fixed-horizon Encouragement export carries one current
 format-12 `design_summary` envelope instead of outcome rows. It includes
 the experiment identity, complete assignment counts and compliance state,
