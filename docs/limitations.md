@@ -1715,10 +1715,11 @@ guarantee spans the whole workflow.
 
 ### Adjustment columns must be measured before exposure
 
-On the dataframe and array entry points (`validate_cate`, `select_targeting_rule`,
-`validate_cate_arrays`, and `select_targeting_rule_arrays`) you choose the `interact=` and
-`adjust=` columns, and the library cannot check when they were measured. Pass only columns
-fixed before treatment assignment. On randomized sources those columns also form the baseline
+On dataframe sources (`validate_cate`, `targeting_rule`, `select_targeting_rule`) and the array
+entry points (`validate_cate_arrays`, `targeting_rule_arrays`, `select_targeting_rule_arrays`)
+you choose the `interact=` and `adjust=` columns, and the library cannot check when they were
+measured. Pass only columns fixed before treatment assignment. On randomized sources those
+columns also form the baseline
 index that adjusts held-out effects, so a column that moves with treatment can make the
 adjusted gate report heterogeneity that is absent. In a simulation with a homogeneous
 effect and a treatment-moved `adjust=` covariate, the adjusted AUTOC gate rejected 400 of
