@@ -1028,7 +1028,6 @@ class WarehouseArtifactStore:
 
     def _digest_table_for_write(self, table: ir.Table, role: str):
         """Write only the warehouse-verifiable format-4 codec."""
-        self._require_warehouse_digest_verifier(relation=role, digest_format=BUCKETED_DIGEST_FORMAT)
         return self._digest_table(table, role, digest_format=SQL_DIGEST_FORMAT)
 
     def _write_relation(
@@ -1038,6 +1037,7 @@ class WarehouseArtifactStore:
             _raise("query.session.warehouse_artifact.unknown_relation_role", role=role)
         if generation.manifest is not None:
             _raise("query.session.warehouse_artifact.publication_handle_sealed")
+        self._require_warehouse_digest_verifier(relation=role, digest_format=BUCKETED_DIGEST_FORMAT)
         self._retry_pending_cleanup()
 
         relation_suffix = role
@@ -1074,6 +1074,7 @@ class WarehouseArtifactStore:
                 database=cast("Any", self._create_database),
                 overwrite=False,
             )
+            _validate_artifact_schema(persisted, role)
             digest = self._digest_table_for_write(persisted, role)
         except BaseException:
             try:

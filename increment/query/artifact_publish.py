@@ -1276,8 +1276,8 @@ class ArtifactPublisher:
         joined = exposures.left_join(first, "unit_id")
         first_uptake_ts = _wire_uptake_timestamp(first.first_uptake_ts, self._experiment)
         query = joined.select(
-            exposures.experiment_id,
-            exposures.unit_id,
+            experiment_id=exposures.experiment_id.cast("string"),
+            unit_id=exposures.unit_id.cast("string"),
             uptake=first.first_uptake_ts.notnull(),
             first_uptake_ts=_as_utc_timestamp(first_uptake_ts).cast("timestamp('UTC')"),
         )

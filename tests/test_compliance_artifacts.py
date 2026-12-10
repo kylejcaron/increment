@@ -62,7 +62,14 @@ def _both_populations(experiment, resolver, **options):
     return [*result.readout(_ASSIGNED), *result.readout(_TRIGGERED)]
 
 
-def native_fixture(
+def _event_user_id(unit, unit_numbers, numeric_ids):
+    """String unit keys by default; integer keys are assigned in first-seen order."""
+    if not numeric_ids:
+        return unit
+    return unit_numbers.setdefault(unit, len(unit_numbers) + 1)
+
+
+def native_fixture(  # noqa: PLR0913
     order=("full", "drop"),
     *,
     clustered=False,
@@ -76,6 +83,7 @@ def native_fixture(
     warehouse_connection=None,
     declared=False,
     source_snapshot_evidence=None,
+    numeric_ids=False,
 ):
     timing = timing or ClickTiming()
     uptake_window = timing.uptake_window
@@ -84,13 +92,15 @@ def native_fixture(
     outcome_day, full_aggregation, outcome_window = outcome
     events = []
     panel = []
+    unit_numbers = {}
     pairs = [(2, 0), (4, 1), (7, 5), (12, 11)] * 3 if clustered else [(20, 10)]
     for group in ("control", "treatment"):
         for g, (size, n_uptake) in enumerate(pairs):
             for i in range(size):
                 unit = f"{group}{g}_{i}"
+                user_id = _event_user_id(unit, unit_numbers, numeric_ids)
                 event = {
-                    "user_id": unit,
+                    "user_id": user_id,
                     "experiment_id": "uptake_test",
                     "group_id": group,
                     "cluster_id": f"{group}{g}",
@@ -135,7 +145,7 @@ def native_fixture(
                 for day in range(10):
                     panel.append(
                         {
-                            "unit": unit,
+                            "unit": user_id,
                             "arm": group,
                             "ds": start.date() + timedelta(days=day),
                             "exposed": start.date(),
@@ -273,6 +283,7 @@ def _shared_compliance_publications():
         open_ended=False,
         outcome_state="present",
         declared=False,
+        numeric_ids=False,
         source_snapshot_evidence=None,
     ):
         timing = timing or ClickTiming()
@@ -298,6 +309,7 @@ def _shared_compliance_publications():
             open_ended,
             outcome_state,
             declared,
+            numeric_ids,
             snapshot_key,
         )
         if key not in publications:
@@ -312,6 +324,7 @@ def _shared_compliance_publications():
                 open_ended=open_ended,
                 outcome_state=outcome_state,
                 declared=declared,
+                numeric_ids=numeric_ids,
                 source_snapshot_evidence=source_snapshot_evidence,
             )
             try:
@@ -378,10 +391,11 @@ def test_native_artifact_original_witness_and_matching_late(
         resolver.close()
 
 
+@pytest.mark.parametrize("numeric_ids", [False, True], ids=["string-ids", "integer-ids"])
 @pytest.mark.parametrize("declared", [False, True], ids=["supplied-design", "declared-design"])
 @pytest.mark.xdist_group("compliance_readonly")
 def test_native_and_artifact_agree_for_each_supported_design_form(
-    declared, readonly_compliance_publications
+    declared, numeric_ids, readonly_compliance_publications
 ):
     """Both input forms keep the full typed design, every compliance row and interval,
     and one shared sequential source recipe and definition identity."""
@@ -390,7 +404,7 @@ def test_native_and_artifact_agree_for_each_supported_design_form(
     from increment.sequential_source import sequential_definition_id
 
     con, (experiment, resolver), context, store, _panel, ref = readonly_compliance_publications(
-        declared=declared
+        declared=declared, numeric_ids=numeric_ids
     )
     try:
         native = bound_source(resolver)
@@ -412,6 +426,9 @@ def test_native_and_artifact_agree_for_each_supported_design_form(
                 keyed.append(rows)
             assert {key[2] for key in keyed[0]} >= {"compliance", "late"}
             assert keyed[0].keys() == keyed[1].keys()
+            for key, (value, _lb, _ub) in keyed[0].items():
+                if key[2] == "compliance":
+                    assert value == pytest.approx(0.5), key
             for key, native_values in keyed[0].items():
                 assert keyed[1][key] == pytest.approx(native_values, rel=1e-9, abs=1e-12), key
             mappings = [native._sequential_observation_mapping()]
