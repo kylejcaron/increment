@@ -1172,6 +1172,78 @@ experiments:
         con.disconnect()
 
 
+def test_cluster_assignment_publication_refuses_a_cluster_on_two_arms(tmp_path):
+    from increment.query.session import WarehouseArtifactStore
+
+    yaml = """
+fact_sources:
+  - name: events
+    sql: SELECT * FROM events
+    timestamp_column: ts
+    entities: [user_id]
+    facts:
+      - name: enrolled
+        column: null
+      - name: purchase
+        column: value
+exposures:
+  - name: enrolled
+    fact: enrolled
+metrics:
+  - name: revenue
+    type: mean
+    entity: user_id
+    fact: purchase
+    window_days: 7
+experiments:
+  - name: exp
+    exposure: enrolled
+    unit: user_id
+    cluster: store_id
+    start: 2025-01-01T00:00:00
+    control_group: control
+    plan: {secondaries: [revenue]}
+    assignment_ledger:
+      sql: SELECT * FROM events
+      roles:
+        unit: subject
+        cluster: store_id
+        experiment: experiment_key
+        arm: arm_name
+        version: allocation_version
+        period: allocation_period
+"""
+
+    def enrolled(unit: str, assigned_arm: str) -> dict[str, Any]:
+        # Exposure groups agree, so the conflict exists only in the assignment ledger.
+        return {
+            "user_id": unit,
+            "subject": unit,
+            "store_id": "s1",
+            "ts": dt.datetime(2025, 1, 1, 9),
+            "event": "enrolled",
+            "group_id": "control",
+            "value": 10.0,
+            "experiment_key": "exp",
+            "arm_name": assigned_arm,
+            "allocation_version": 1,
+            "allocation_period": "campaign",
+        }
+
+    con = ibis.duckdb.connect()
+    con.create_table("events", obj=[enrolled("u1", "control"), enrolled("u2", "treatment")])
+    experiment, resolver = from_definitions(_write_defs(tmp_path, yaml), con, experiment_name="exp")
+    try:
+        store = WarehouseArtifactStore(con, schema_name="assignment_cluster_arms")
+        with pytest.raises(CapabilityError) as refused:
+            publish_unit_day_artifact(experiment, resolver, store)
+        assert refused.value.code == "evidence.assignment.invalid"
+        assert refused.value.context["reason"] == "conflicting_cluster_arms"
+    finally:
+        cast(Any, resolver).close()
+        con.disconnect()
+
+
 _ORACLE_RELATIVE_LIFT = 13 / 7.5 - 1
 
 

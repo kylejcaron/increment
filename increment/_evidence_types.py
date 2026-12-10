@@ -337,7 +337,10 @@ class ComplianceRequest:
 
 @dataclass(frozen=True, slots=True)
 class AssignmentRequest:
-    """Select one experiment's assignment evidence without pooling identities."""
+    """Select one experiment's assignment evidence without pooling identities.
+
+    ``period`` is compared against the canonical string form of each period identity.
+    """
 
     experiment: str
     version: int | None = None

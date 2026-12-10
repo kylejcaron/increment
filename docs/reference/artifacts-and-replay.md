@@ -459,6 +459,20 @@ identity key `(unit or cluster, experiment, version, period)`; a period is not
 the panel's outcome date. Allocation, first exposure and trigger timestamps are
 separate nullable fields. Unknown times remain null.
 
+Versions must be finite integral values in the int64 range; fractional, boolean,
+string, non-finite, and missing versions refuse with `evidence.assignment.invalid`
+before any grouping. Periods are compared by their canonical string form, so null
+and empty periods stay distinct. Integral periods render as their integer string, so a
+nullable integer column gives `17` on the dataframe and warehouse paths alike. Dates render
+as ISO `yyyy-mm-dd` on every backend, independent of session settings. Warehouse periods
+must be string, integer, or date values; other period types refuse with
+`evidence.assignment.invalid` (reason `unsupported_period_type`) because their text
+rendering is not portable across backends.
+On the dataframe path, identities that
+render identically refuse with `estimation.crossfit.identity_collision`.
+Cluster grain requires one arm per cluster, version and period; unit grain admits units
+that share a cluster on different arms.
+
 When a source retains no assignment relation or exact reduced assignment
 evidence, the typed request refuses with `evidence.assignment.unavailable`.
 Do not infer assignment identities from aggregate counts. Mixed allocation
