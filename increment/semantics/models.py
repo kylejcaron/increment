@@ -2158,11 +2158,12 @@ class MethodSpec(_Base):
     @model_validator(mode="after")
     def _validate_declaration(self) -> "MethodSpec":
         _validate_method_covariates(self.name, self.variance_reduction, self.covariates)
-        if self.name == "cuped" and self.variance_reduction != "cuped":
+        if self.name in {"cuped", "cuped_multicovariate"} and self.variance_reduction != self.name:
             _definition_refusal(
                 "definition.method.methodspec_name_cuped",
-                "MethodSpec(name='cuped') without variance_reduction='cuped' "
-                "would label an unadjusted estimate as CUPED-adjusted",
+                f"MethodSpec(name={self.name!r}) requires variance_reduction={self.name!r}; "
+                "a missing or different reduction would label an estimate with an adjustment "
+                "it does not apply",
             )
         if self.conversion_inference == "finite_sample" and self.variance_reduction in (
             "cuped",

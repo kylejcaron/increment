@@ -73,7 +73,7 @@ _REFUSALS = refusals(
         "frame.metric.type_but_sets": "metric {name!r} has type={type!r} but sets numerator/denominator; those belong to type='ratio'",
         "frame.metric.missing_impute": "metric {metric!r}: missing='impute' would fill the outcome with its own mean, shrinking variance and biasing the estimate. Route: {route}",
         "frame.metric.missing_drop_renamed": "metric {metric!r}: missing='drop' is now spelled missing='skip' (the metric uses only units with a value; the units stay in every other metric). Route: declare {route}",
-        "frame.metric.method_name_cuped": "metric {name!r}: Method(name='cuped') without variance_reduction='cuped' would label an unadjusted estimate as CUPED-adjusted; use Method.cuped(...) or choose a different result label.",
+        "frame.metric.method_name_cuped": "metric {name!r}: a Method named 'cuped' or 'cuped_multicovariate' requires variance_reduction equal to that name, otherwise the result would carry an adjustment label it does not apply; use Method.cuped(...) or Method.cuped_multicovariate(...), or choose a different result label.",
         "frame.metric.declares_cuped_method": "metric {name!r} declares a scalar CUPED method without its required method-owned covariate.",
         "frame.metrics_empty_supply": "metrics is empty; supply at least one metric to estimate",
         "frame.metric.declares_cuped_linear": "metric {name!r} requests cuped_multicovariate without declaring covariates on that method",
@@ -195,7 +195,9 @@ class MetricSpec(CodedModel, BaseModel):
         methods = self._methods
         _validate_unique_method_names(methods, caller=f"metric {self.name!r}")
         for method in methods:
-            if method.name == "cuped" and method.variance_reduction != "cuped":
+            if method.name in {"cuped", "cuped_multicovariate"} and (
+                method.variance_reduction != method.name
+            ):
                 _raise("frame.metric.method_name_cuped", name=self.name)
         wants_cuped = any(method.variance_reduction == "cuped" for method in methods)
         wants_multicovariate = any(

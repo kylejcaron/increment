@@ -21,6 +21,7 @@ from increment.estimation.engine import (
 from increment.estimation.variance import VARIANCE_MODELS, MeanVarianceModel
 from increment.semantics.models import (
     ConversionMetric,
+    CupedCovariate,
     MeanMetric,
     Measure,
     RatioMetric,
@@ -1973,8 +1974,9 @@ class TestReservedMethodNames:
 
 class TestMethodConstructionTimeValidation:
     """Rules true on EVERY estimation path belong on the model, so a typo
-    fails where it was typed rather than at dispatch. The reserved-name
-    rule is deliberately NOT here - see TestReservedMethodNames."""
+    fails where it was typed rather than at dispatch. Reserved CUPED labels are
+    constructor rules because the label is stamped on every path; observational
+    names stay out because estimate_ate requires them."""
 
     def test_unregistered_variance_reduction_refused_at_construction(self):
         with pytest.raises(UnsupportedRequestError) as exc_info:
@@ -1985,10 +1987,30 @@ class TestMethodConstructionTimeValidation:
     def test_registered_variance_reductions_construct(self):
         assert Method(name="unadjusted").variance_reduction == "none"
         assert Method(name="cuped", variance_reduction="cuped").variance_reduction == "cuped"
+        assert (
+            Method.cuped_multicovariate(
+                covariates=[
+                    CupedCovariate(name="pre", kind="continuous"),
+                    CupedCovariate(name="country", kind="categorical"),
+                ]
+            ).variance_reduction
+            == "cuped_multicovariate"
+        )
 
-    def test_cuped_label_without_cuped_reduction_refused_at_construction(self):
+    @pytest.mark.parametrize(
+        ("name", "variance_reduction", "covariates"),
+        [
+            ("cuped", "none", None),
+            ("cuped_multicovariate", "none", None),
+            ("cuped_multicovariate", "cuped", [CupedCovariate(name="pre", kind="continuous")]),
+            ("cuped", "cuped_multicovariate", [CupedCovariate(name="pre", kind="continuous")]),
+        ],
+    )
+    def test_reserved_label_without_matching_reduction_refused_at_construction(
+        self, name, variance_reduction, covariates
+    ):
         with pytest.raises(InvalidRequestError) as exc_info:
-            Method(name="cuped")
+            Method(name=name, variance_reduction=variance_reduction, covariates=covariates)
         assert exc_info.value.code == "estimation.engine.method.name_without_variance"
 
     def test_free_text_label_still_constructs(self):
