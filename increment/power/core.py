@@ -1712,12 +1712,16 @@ def _assigned_minimum_per_arm(procedure: ArmPlanningProcedure, baseline: Baselin
     return math.ceil(_minimum_per_arm(procedure) / baseline.trigger_rate)
 
 
+def _refuse_non_integer_n_per_arm(n_per_arm: object) -> NoReturn:
+    _raise("power.core.n_per_arm_int", n_per_arm=n_per_arm)
+
+
 def _validate_per_arm_floor(
     n_per_arm: object, procedure: ArmPlanningProcedure, baseline: Baseline
 ) -> int:
     count = _as_count(n_per_arm)
     if count is None:
-        _raise("power.core.n_per_arm_int", n_per_arm=n_per_arm)
+        _refuse_non_integer_n_per_arm(n_per_arm)
     minimum = _assigned_minimum_per_arm(procedure, baseline)
     if count < minimum:
         _raise(

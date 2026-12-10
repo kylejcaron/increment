@@ -387,6 +387,30 @@ not share the arm solver's t reference or its numerical power model. Do
 not use the three arm solvers as numerical oracles for that model. Mixed
 power/MDE curves apply the CUPED rule independently to each procedure.
 
+Segment-pairwise integer allocation is one convention. Within each arm's total,
+cell counts come from a single Jefferson highest-averages apportionment over
+the weights A, B and the unselected remainder `max(0, 1 - q_A - q_B)`, normalized
+within the share tolerance; ties break A, then B, then remainder. The counts conserve
+each reported arm total and are monotone in each margin. Every variance, forward,
+required-size and MDE calculation uses those same counts. Each cell must hold two units
+and any cluster floor on its actual count, without topping up. Required sizing searches
+upward for the smallest per-arm size whose forward power under that allocation reaches
+the target.
+
+The two-sided noncentrality solves `Phi(nc - z) + Phi(-nc - z) = target`, with `z` the
+survival-tail critical value and `nc` the noncentrality `mde_theta` solves at unit
+variance. The search seed is evaluated in log scale. A nonzero contrast whose required
+size leaves float64 refuses with `power.segment_pairwise_contrast_range`; it is never
+reported as equality. A variance that underflows to zero in float64 refuses with
+`power.segment_pairwise_variance_underflow` from required sizing, achieved power, and the
+minimum detectable effect alike. `power.r_a_r` is reserved for equal rates. Minimum detectable
+effects are returned as `expm1` of the solved log contrast, moved over representable floats to
+the first magnitude whose `log1p` replay at the same variance reaches the target. The search
+moves outward (galloping, then bisection) when the `expm1` start falls short and inward (bisection)
+when it already reaches. The effect is absent with reason `unrepresentable` when the solved log
+contrast is below about -37 (`expm1` rounds to -1, where no representable lift is left) or above
+about 709.78 (`expm1` overflows the float range).
+
 For a fixed-horizon conversion or retention plan that the runtime decides by
 binomial counts, the pairwise solvers also require every allocated
 segment-by-arm cell to hold the dense-reference floor of
