@@ -5,6 +5,8 @@ error probabilities from the fixed design instead of choosing them.
 from __future__ import annotations
 
 import math
+from fractions import Fraction
+from itertools import product
 
 import numpy as np
 import pytest
@@ -196,9 +198,9 @@ class TestSequentialStopping:
         )
 
     def test_its_power_curve_returns_exactly_those_error_probabilities(self, design):
-        # The inheritance claim is only worth anything if the rule really has
-        # those errors: Wald's operating characteristic at the two hypotheses
-        # must come back as 1 - alpha and beta.
+        # The no-overshoot approximation reproduces the error probabilities it was
+        # built from at the two hypotheses; this checks that construction, not an
+        # exact operating characteristic.
         rule = SequentialStopping(design)
         assert rule.acceptance_probability(NOMINAL_ERROR) == pytest.approx(
             1.0 - design.type_i_error, rel=1e-9
@@ -206,8 +208,8 @@ class TestSequentialStopping:
         assert rule.acceptance_probability(design.error_upper_limit) == pytest.approx(
             design.type_ii_error, rel=1e-6
         )
-        # At the indifference rate the walk has no drift and the two
-        # boundaries split the outcome by their distances.
+        # At the indifference rate the no-overshoot approximation splits the outcome
+        # by the boundary distances. This is the approximation, not the exact split.
         span = rule.reject_boundary - rule.accept_boundary
         assert rule.acceptance_probability(rule.indifference_rate) == pytest.approx(
             rule.reject_boundary / span
@@ -245,8 +247,8 @@ class TestSequentialStopping:
 
     def test_the_draw_cap_reports_unresolved_instead_of_accepting(self, design):
         rule = SequentialStopping(design)
-        # At the indifference rate the untruncated test needs more draws than
-        # the fixed budget, so the cap is a real outcome, not a formality.
+        # At the indifference rate the approximate expected draws exceed the fixed
+        # budget, so the cap is a real outcome, not a formality.
         assert rule.expected_draws(rule.indifference_rate) > rule.max_draws
         assert rule.run(_paced_stream(rule.indifference_rate, rule.max_draws)) == "unresolved"
         assert rule.draws == rule.max_draws
@@ -319,3 +321,138 @@ class TestRuleConstruction:
         assert rule.run(iter(lambda: True, None)) == "reject"
         with pytest.raises(StoppingError):
             rule.observe(miss=True)
+
+
+# Twelve draws at nominal .25 against the .75 edge: each miss adds log(3), each
+# hit subtracts it. The walk stops at the first lattice point past each Wald
+# boundary (-3 below, +4 above), so the no-overshoot figures are approximate.
+LATTICE_NOMINAL = 0.25
+LATTICE_TOLERANCE = 0.5
+LATTICE_ETA = 0.2
+LATTICE_DRAWS = 12
+
+
+def _lattice_design() -> FixedDesign:
+    return FixedDesign.resolve(
+        nominal_error=LATTICE_NOMINAL,
+        tolerance=LATTICE_TOLERANCE,
+        eta=LATTICE_ETA,
+        repetitions=LATTICE_DRAWS,
+    )
+
+
+def _lattice_thresholds(design: FixedDesign) -> tuple[int, int]:
+    """Absorbing lattice points from the design's error probabilities alone.
+
+    The walk position is misses minus hits. It accepts once
+    ``position * log(3) <= log(beta / (1 - alpha))`` and rejects once
+    ``position * log(3) >= log((1 - beta) / alpha)``.
+    """
+    step = math.log(3.0)
+    alpha, beta = design.type_i_error, design.type_ii_error
+    accept = math.floor(math.log(beta / (1.0 - alpha)) / step)
+    reject = math.ceil(math.log((1.0 - beta) / alpha) / step)
+    return accept, reject
+
+
+def _lattice_oracle(rate: Fraction, draws: int, accept: int, reject: int):
+    """Exact accept, reject, unresolved masses and E[min(T, draws)] by recursion."""
+    alive = {0: Fraction(1)}
+    accepted = rejected = expected = Fraction(0)
+    for _ in range(draws):
+        expected += sum(alive.values())
+        nxt: dict[int, Fraction] = {}
+        for position, mass in alive.items():
+            for step, weight in ((1, rate), (-1, 1 - rate)):
+                moved = position + step
+                branch = mass * weight
+                if moved <= accept:
+                    accepted += branch
+                elif moved >= reject:
+                    rejected += branch
+                else:
+                    nxt[moved] = nxt.get(moved, 0) + branch
+        alive = nxt
+    return accepted, rejected, sum(alive.values()), expected
+
+
+def _enumerated_outcomes(rate: Fraction, draws: int, design: FixedDesign):
+    """Run every draw sequence through the rule and weight it exactly."""
+    accepted = rejected = unresolved = expected = Fraction(0)
+    for path in product((False, True), repeat=draws):
+        weight = Fraction(1)
+        for miss in path:
+            weight *= rate if miss else 1 - rate
+        rule = SequentialStopping(design)
+        decision = "continue"
+        for miss in path:
+            decision = rule.observe(miss=miss)
+            if decision != "continue":
+                break
+        expected += weight * rule.draws
+        if decision == "accept":
+            accepted += weight
+        elif decision == "reject":
+            rejected += weight
+        else:
+            unresolved += weight
+    return accepted, rejected, unresolved, expected
+
+
+class TestSequentialLatticeOracle:
+    """Exact lattice checks: the rule's cap and decisions against enumeration."""
+
+    def test_the_boundaries_land_on_the_expected_lattice_points(self):
+        design = _lattice_design()
+        assert _lattice_thresholds(design) == (-3, 4)
+
+    def test_three_hits_accept_and_four_misses_reject(self):
+        design = _lattice_design()
+        assert SequentialStopping(design).run(iter(lambda: False, None)) == "accept"
+        rule = SequentialStopping(design)
+        assert [rule.observe(miss=False) for _ in range(3)] == ["continue", "continue", "accept"]
+        rule = SequentialStopping(design)
+        assert [rule.observe(miss=True) for _ in range(4)] == [
+            "continue",
+            "continue",
+            "continue",
+            "reject",
+        ]
+
+    def test_enumerated_capped_outcomes_match_the_lattice_recursion(self):
+        design = _lattice_design()
+        accept, reject = _lattice_thresholds(design)
+        rate = Fraction(1, 4)
+        exact = _lattice_oracle(rate, LATTICE_DRAWS, accept, reject)
+        enumerated = _enumerated_outcomes(rate, LATTICE_DRAWS, design)
+        assert enumerated[0] == exact[0]
+        assert enumerated[1] == exact[1]
+        assert enumerated[2] == exact[2]
+        assert enumerated[3] == exact[3]
+        assert sum(enumerated[:3]) == 1
+
+    def test_the_reported_expected_draws_understate_the_capped_cost(self):
+        design = _lattice_design()
+        accept, reject = _lattice_thresholds(design)
+        rule = SequentialStopping(design)
+        capped_cost = _lattice_oracle(Fraction(1, 4), LATTICE_DRAWS, accept, reject)[3]
+        assert float(capped_cost) > rule.expected_draws(LATTICE_NOMINAL)
+
+    def test_the_reported_acceptance_is_an_approximation_at_the_indifference_rate(self):
+        # Gambler's ruin on the symmetric lattice from 0 with absorbing
+        # points -3 and +4 gives exactly 4/7; the reported no-overshoot
+        # value is not that number.
+        design = _lattice_design()
+        rule = SequentialStopping(design)
+        assert rule.indifference_rate == pytest.approx(0.5)
+        assert float(Fraction(4, 7)) != pytest.approx(rule.acceptance_probability(0.5), abs=1e-3)
+
+
+class TestSequentialApproximationLabels:
+    def test_parameters_mark_the_expected_draws_as_no_overshoot_approximations(self, design):
+        parameters = SequentialStopping(design).parameters()
+        assert parameters["advisory_approximations"] == {
+            "expected_draws_at_nominal": "wald_no_overshoot",
+            "expected_draws_at_tolerance": "wald_no_overshoot",
+        }
+        assert parameters["expected_draws_upper_bound"] is False
