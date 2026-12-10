@@ -160,3 +160,36 @@ def test_null_boolean_unit_projects_to_null_not_false(con):
         assert frame["unit_id"].isna().all()
     finally:
         drop_identity_table(con, "w18_null_boolean_unit")
+
+
+@pytest.mark.parametrize(
+    ("column", "value", "arrow_type"),
+    [("version", 1.5, pa.float64()), ("arm", 1, pa.int64())],
+)
+def test_projection_refuses_unproved_dtypes_instead_of_casting(con, column, value, arrow_type):
+    columns = {
+        "experiment": pa.array(["exp"]),
+        "unit": pa.array(["u1"]),
+        "version": pa.array([1]),
+        "period": pa.array(["p"]),
+        "arm": pa.array(["A"]),
+    }
+    columns[column] = pa.array([value], type=arrow_type)
+    name = f"w18_refuse_{column}"
+    table = con.create_table(name, obj=pa.table(columns), overwrite=True)
+    try:
+        with pytest.raises(ValueError):
+            project_assignment_identity(table, experiment="exp", roles=ROLES)
+    finally:
+        drop_identity_table(con, name)
+
+
+def test_projection_refuses_when_unit_role_is_absent(con):
+    case = IdentityCase("no_unit_role", pa.string(), pa.string(), [("exp", "u1", 1, "p", "A")])
+    table = create_identity_table(con, "w18_no_unit_role", case)
+    roles = {key: value for key, value in ROLES.items() if key != "unit"}
+    try:
+        with pytest.raises(ValueError):
+            project_assignment_identity(table, experiment="exp", roles=roles)
+    finally:
+        drop_identity_table(con, "w18_no_unit_role")

@@ -39,24 +39,14 @@ def _identity(column: Any) -> Any:
         return column
     if dtype.is_integer():
         return column.cast("string")
-    if dtype.is_boolean():
-        return column.isnull().ifelse(
-            ibis.null("string"),
-            column.ifelse(
-                ibis.literal("True", type="string"), ibis.literal("False", type="string")
-            ),
-        )
-    raise ValueError(f"uncovered identity dtype {dtype}; see uncovered_reasons")
+    return column.isnull().ifelse(
+        ibis.null("string"),
+        column.ifelse(ibis.literal("True", type="string"), ibis.literal("False", type="string")),
+    )
 
 
 def _period(column: Any) -> Any:
-    dtype = column.type()
-    if dtype.is_string():
-        text = column
-    elif dtype.is_integer():
-        text = column.cast("string")
-    else:
-        raise ValueError(f"uncovered period dtype {dtype}; see uncovered_reasons")
+    text = column if column.type().is_string() else column.cast("string")
     return column.isnull().ifelse(ibis.literal("null", type="string"), _json_string(text))
 
 
@@ -85,7 +75,13 @@ def uncovered_reasons(schema: Mapping[str, Any], roles: Mapping[str, str]) -> tu
 
 
 def project_assignment_identity(relation: Any, *, experiment: str, roles: Mapping[str, str]) -> Any:
-    """Project one experiment's rows to the published wire columns. Proved domain only."""
+    """Project one experiment's rows to the published wire columns.
+
+    Raises ValueError with the uncovered_reasons when the relation falls outside the proved domain.
+    """
+    reasons = uncovered_reasons(relation.schema(), roles)
+    if reasons:
+        raise ValueError("; ".join(reasons))
     scoped = relation.filter(relation[roles["experiment"]] == experiment)
     return scoped.select(
         experiment_id=ibis.literal(experiment, type="string"),
