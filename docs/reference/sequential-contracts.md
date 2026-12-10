@@ -94,14 +94,38 @@ design, `MetricSpec` transformations and required `source_mapping` before
 constructing the source. A panel mapping is
 `{"unit": "user_id", "group": "variant", "uptake": None, "date": "ds", "exposure_date": "enrolled_on"}`.
 Summary frames also require an `exposure_date` role. Uptake must name its
-resolved column. Reveal order is ascending exposure date, then canonical
-string unit ID; null exposure follows `on_unassigned`.
+resolved column. Reveal order is ascending exposure (chronological for typed columns; string
+exposures use the panel day-axis label order), then canonical string unit ID. Null exposure
+follows `on_unassigned`, which refuses or excludes the unit before capture. Frame sources
+record the first exposure as the string form of the exposure value, such as `2025-01-01` for
+a date column. They are not normalized to UTC and have no sub-microsecond refusal; frame
+checkpoints stay version 2. The UTC proof rules below apply only to warehouse and artifact
+capture.
 
 Native registrations bind the full exposure, fact, dimension, timestamp,
 entity and experiment recipes. Artifacts retain the same digest in saved
 context, not the recipes themselves. A mismatch refuses **initial capture**,
 not just continuation. Bind a manual registration with
 `AnalysisPlan(inference=InferenceSpec(kind="always_valid", registration=registration))`.
+
+Warehouse and artifact exposure instants are each proved as one UTC text with microseconds,
+such as `2025-01-01T00:00:00.000000Z`. A naive source timestamp is read as UTC, so naive and
+aware forms of the same instant prove identically. Reveal order is ascending instant, then
+unit ID. Native warehouse capture refuses an instant with sub-microsecond precision with
+`sequential.source.invalid`, because it cannot be proved without rounding. Artifact
+publication already rounds each exposure to the microsecond within its local day (up, or down
+when rounding up would cross local midnight), so an artifact never carries a sub-microsecond
+instant. Every warehouse or artifact checkpoint
+written before this release is version 2 and refuses continuation with
+`sequential.continuation.legacy`. This is the upgrade boundary, not evidence that the source
+changed. Continue the checkpoint only on the release that wrote it. Otherwise replay its
+stored records without continuing: export the checkpoint, reload it with `from_moments`, and
+do not pass it as `previous=` to `capture_sequential`; see
+[checkpoint encoding](#checkpoint-encoding). Then stop monitoring that registration. A new
+registration is a new experiment with its own alpha and
+must not re-test outcomes that the old registration already inspected. A version 3
+checkpoint from warehouse or artifact data that continues from a frame source refuses with
+`sequential.continuation.rewrite`.
 
 ## Capture and continuation
 
@@ -228,8 +252,9 @@ cluster-grain inference remains fixed-horizon.
 ## Checkpoint encoding
 
 `increment.workflows.export_moments(experiment, reader, path)` writes a format-10
-sequential envelope containing version-2 registration/snapshot/checkpoint,
-version-3 compiled plan and originating source identity. Use the reader that
+sequential envelope containing a version-2 registration and checkpoint, a snapshot (version
+2 from dataframe sources, version 3 from warehouse or artifact sources), and a version-3
+compiled plan and originating source identity. Use the reader that
 captured or adopted the checkpoint; a fresh `from_definitions(...)` pair does
 not own it. Reload with `from_moments`.
 

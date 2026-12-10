@@ -1502,14 +1502,17 @@ def _link_population_snapshot(snapshot, previous):
         return snapshot
     if snapshot.registration_id != previous.registration_id:
         sequential_refuse("continuation.rewrite", "registration changed")
-    if snapshot.prefix_id == previous.prefix_id:
-        return _with_cursor(previous, snapshot.reveal_cursor)
     from increment.sequential_state import (
         SequentialAncestor,
         _PrefixContent,
         _refuse_rewritten_records,
+        _refuse_version_mismatch,
         declare_sequential_freeze_cells,
     )
+
+    _refuse_version_mismatch(previous, snapshot.version)
+    if snapshot.prefix_id == previous.prefix_id:
+        return _with_cursor(previous, snapshot.reveal_cursor)
 
     parent = SequentialAncestor(
         prefix_id=previous.prefix_id,
