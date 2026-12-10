@@ -15,9 +15,6 @@ from increment.estimation.sequential import AlwaysValid
 from increment.semantics.models import (
     ConversionMetric,
     MeanMetric,
-    Measure,
-    RatioMetric,
-    RetentionMetric,
 )
 
 # Two-arm group_summary rows: n=400 each, mean 10 vs 11, modest variance.
@@ -35,8 +32,7 @@ _ROWS = [
     for g, s, q in [("control", 4000.0, 41600.0), ("treatment", 4400.0, 50000.0)]
 ]
 
-# Ratio-metric rows: denominator.window_days left None (numerator windowed) -
-# exercises the "one or both windows unset" ratio branch of the open-ended warning.
+# Ratio-shaped moments rows carrying denominator sums, for the rounded-moments refusal.
 _RATIO_ROWS = [
     centered_row_from_raw_sums(
         {
@@ -57,8 +53,7 @@ _RATIO_ROWS = [
     ]
 ]
 
-# Retention-metric rows: same two-arm shape, binary y (y2 == y) - exercises the
-# "unbounded band" retention branch, and its bounded-band non-warning counterpart.
+# Binary-outcome moments rows (y2 == y), for the rounded-moments refusal.
 _RETENTION_ROWS = [
     centered_row_from_raw_sums(
         {
@@ -74,23 +69,8 @@ _RETENTION_ROWS = [
 ]
 
 
-def _ratio_metric() -> RatioMetric:
-    return RatioMetric(
-        name="conv_rate",
-        entity="user_id",
-        numerator=Measure(fact="spend", window_days=7),
-        denominator=Measure(fact="visit", window_days=None),
-    )
-
-
 def _mean_metric(window_days: int | None) -> MeanMetric:
     return MeanMetric(name="revenue", fact="spend", entity="user_id", window_days=window_days)
-
-
-def _retention_metric(threshold_days: int | tuple[int, int]) -> RetentionMetric:
-    return RetentionMetric(
-        name="d7_retention", entity="user_id", fact="return_visit", threshold_days=threshold_days
-    )
 
 
 def _registered_case(*, alternative="two-sided", alpha=None):

@@ -589,13 +589,14 @@ def warn(
         warnings.warn(instance, stacklevel=stacklevel + 1)
 
 
-def unwrap_coded(exc: ValidationError) -> None:
+def unwrap_coded(exc: ValidationError, *, code: str | None = None) -> None:
     """Re-raise the first coded refusal buried in a pydantic ``ValidationError``.
 
     Use this at schema boundaries such as ``TypeAdapter`` or an ordinary
     ``BaseModel`` containing a ``CodedModel``. Returns (does nothing) if no
     coded error is found, so the caller can re-raise the original
     ``ValidationError`` unchanged.
+    When ``code`` is given, only a refusal carrying that code is raised.
 
     The raised refusal is a copy of the one ``exc`` holds, carrying the
     validator's traceback and notes; every error ``exc`` holds is then left
@@ -605,7 +606,14 @@ def unwrap_coded(exc: ValidationError) -> None:
     process.
     """
     held = [err.get("ctx", {}).get("error") for err in exc.errors()]
-    inner = next((error for error in held if isinstance(error, CodedError)), None)
+    inner = next(
+        (
+            error
+            for error in held
+            if isinstance(error, CodedError) and (code is None or error.code == code)
+        ),
+        None,
+    )
     if inner is None:
         return
     surfaced = copy.copy(inner).with_traceback(inner.__traceback__)

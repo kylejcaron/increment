@@ -249,7 +249,7 @@ tests/power/test_switchback.py 10
 tests/power/test_unit_cycle_power.py 9
 tests/property/test_sitewide_combination.py 2
 tests/property/test_tails.py 1
-tests/query/test_artifact_contract.py 9
+tests/query/test_artifact_contract.py 11
 tests/query/test_artifact_reader.py 1
 tests/query/test_builders.py 7
 tests/query/test_fact_resolution.py 4

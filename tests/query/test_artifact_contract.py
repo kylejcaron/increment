@@ -863,3 +863,39 @@ def test_legacy_trigger_anchor_versions_are_rejected_and_require_republish(legac
     }
     with pytest.raises(ValidationError, match="extension_version"):
         TriggerPopulationExtension.model_validate(payload)
+
+
+def _tampered_unequal_ratio_context() -> Any:
+    payload = _secret_payload()
+    payload["metrics"][0] = {
+        "name": "revenue",
+        "type": "ratio",
+        "entity": "unit_id",
+        "numerator": {"fact": "purchase", "aggregation": "sum", "window_days": 7},
+        "denominator": {"fact": "purchase", "aggregation": "count", "window_days": 7},
+    }
+    context = _compile(payload, "breakout_test")
+
+    def widen_denominator(stored: dict[str, Any]) -> None:
+        metric = next(m for m in stored["definitions"]["metrics"] if m["name"] == "revenue")
+        metric["denominator"]["window_days"] = 1
+
+    return _reseal(context, widen_denominator)
+
+
+def test_admission_refuses_an_unequal_ratio_window_from_a_stored_context() -> None:
+    from increment.errors import DefinitionError
+    from increment.query.source import _artifact_source_context
+
+    with pytest.raises(DefinitionError) as refused:
+        _artifact_source_context(_tampered_unequal_ratio_context())
+    assert refused.value.code == "definition.ratio.window_mismatch"
+
+
+def test_reader_refuses_an_unequal_ratio_window_before_reconstruction() -> None:
+    from increment.errors import DefinitionError
+    from increment.query.artifact_reader import _declared_metric_definitions
+
+    with pytest.raises(DefinitionError) as refused:
+        _declared_metric_definitions(_tampered_unequal_ratio_context().canonical_json)
+    assert refused.value.code == "definition.ratio.window_mismatch"

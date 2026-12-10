@@ -52,6 +52,7 @@ from increment.query.artifact_contract import (
     ArtifactStore,
     _with_sum_within_extrema_sql,
     open_trusted_manifest_snapshot,
+    surface_ratio_window_mismatch,
 )
 from increment.query.artifact_publish import _effective_snapshot_edge
 from increment.query.builders import (
@@ -738,6 +739,7 @@ def _declared_metric_definitions(canonical_json: str) -> dict[str, Mapping[str, 
     except (KeyError, TypeError, ValueError, AttributeError) as exc:
         if isinstance(exc, CodedError) and exc.code == "design.mechanism_unsupported":
             raise
+        surface_ratio_window_mismatch(exc)
         invalid = True
     if invalid:
         _relation_refuse(

@@ -1108,7 +1108,11 @@ def _analysis_with_boundary_sensitive_denominator(con, day_boundary) -> tuple[An
                     "name": "revenue_per_session",
                     "entity": "unit_id",
                     "numerator": {"fact": "purchase", "aggregation": "sum", "window_days": 1},
-                    "denominator": {"fact": "session_end", "aggregation": "count"},
+                    "denominator": {
+                        "fact": "session_end",
+                        "aggregation": "count",
+                        "window_days": 1,
+                    },
                 }
             ],
             "experiments": [
