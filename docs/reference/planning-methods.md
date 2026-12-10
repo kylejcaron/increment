@@ -923,7 +923,7 @@ reports or targets *available* power. The independent-order model sets this
 factor to `1.0`. Unlike a profile simulation, this calculation does not replay
 every order split or failed fit.
 
-A shared-block required-size search checks at most 4096 candidates past its lower bounds; when none reaches the target, the result is `search_budget_exhausted`, which does not prove the target is unattainable.
+A shared-block required-size search checks at most 4096 candidates past a joint lower bound, the first size where conditional power times the probability of realizing both orders reaches the target; when none reaches the target, the result is `search_budget_exhausted`, which does not prove the target is unattainable.
 
 !!! warning "A pilot fit is an approximation, not a certificate"
     The noncentral-t reference is a planning approximation, not an exact

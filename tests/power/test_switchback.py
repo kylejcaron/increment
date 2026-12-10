@@ -588,6 +588,16 @@ def test_shared_required_size_for_skewed_split_uses_both_orders_bound():
     assert at is not None and at >= 0.9
 
 
+def test_shared_required_size_reaches_target_when_power_and_both_orders_bind_jointly():
+    b = _shared_baseline(1e-4, sd_a=10.0, sd_g=0.0, rho=0.0)
+    sizing = required(0.2, b, procedure(), target_power=0.8)
+    assert sizing.n is not None and sizing.n_unavailable_reason is None
+    below = achieved(sizing.n - 1, 0.2, b, procedure()).power
+    at = achieved(sizing.n, 0.2, b, procedure()).power
+    assert below is not None and below < 0.8
+    assert at is not None and at >= 0.8
+
+
 @pytest.mark.slow
 def test_shared_required_size_scan_exhaustion_reports_search_budget_exhausted():
     b = _shared_baseline(0.5, sd_a=10.0, sd_g=0.0, rho=0.0)

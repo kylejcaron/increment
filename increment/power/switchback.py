@@ -1135,51 +1135,46 @@ class _PowerUnavailable(Exception):
         self.reason = reason
 
 
-def _conditional_requirement(
+def _both_orders_probability(probability: float, count: int) -> float:
+    """Probability that count blocks realize both cycle orders, in binary64.
+
+    Logarithms keep tiny and large powers accurate.
+    """
+    all_ct = math.exp(count * math.log(probability))
+    all_control = math.exp(count * math.log1p(-probability))
+    return 1.0 - all_ct - all_control
+
+
+def _joint_requirement(
     delta: float,
     baseline: SwitchbackBaseline,
     procedure: ContrastDecisionProcedure,
+    probability: float,
     target_power: float,
 ) -> int:
-    """Smallest n whose power before admission meets target, for a favorable effect.
+    """Smallest n whose conditional power times both-orders probability reaches target.
 
-    Admission only lowers power, so this bounds the shared-schedule requirement from below.
-    Conditional power is nondecreasing in n for favorable effects, so doubling and bisection apply.
+    Achieved shared-schedule power is conditional power times admission, and admission is at
+    most the probability that both cycle orders occur. Both factors are nondecreasing in n for
+    favorable effects, so their product is too, and this bounds the requirement from below.
+    The margin absorbs floating-point rounding so the bound never exceeds the true requirement.
     """
     variance = _variance(Fraction(delta), baseline)
     distance = Fraction(delta) - Fraction(procedure.null_abs)
-
-    def accepts(count: int) -> bool:
-        power = _power(_nc(distance, variance, count), count, procedure)
-        if power is None:
-            raise _PowerUnavailable("numerical_resolution")
-        return power >= target_power
-
-    low, high = 2, 4
-    while not accepts(high):
-        if high == 2**53:
-            raise _PowerUnavailable("unrepresentable")
-        low, high = high, min(2**53, high * 2)
-    return bisect_first_true(low + 1, high, accepts)
-
-
-def _both_orders_requirement(probability: float, target_power: float) -> int:
-    """Smallest n whose both-orders probability reaches target, less a rounding margin.
-
-    Admission is at most the probability that both cycle orders occur, which is
-    nondecreasing in n. Logarithms keep tiny and large powers accurate; the margin
-    absorbs their rounding error so the bound never exceeds the true requirement.
-    """
     threshold = target_power - 1e-9
 
     def reaches(count: int) -> bool:
-        all_ct = math.exp(count * math.log(probability))
-        all_control = math.exp(count * math.log1p(-probability))
-        return 1.0 - all_ct - all_control >= threshold
+        power = _power(_nc(distance, variance, count), count, procedure)
+        if power is None:
+            raise _PowerUnavailable("numerical_resolution")
+        return power * _both_orders_probability(probability, count) >= threshold
 
-    if not reaches(2**53):
-        raise _PowerUnavailable("unrepresentable")
-    return bisect_first_true(2, 2**53, reaches)
+    low, high = 2, 4
+    while not reaches(high):
+        if high == 2**53:
+            raise _PowerUnavailable("unrepresentable")
+        low, high = high, min(2**53, high * 2)
+    return bisect_first_true(low + 1, high, reaches)
 
 
 def switchback_required_blocks_or_units(
@@ -1198,8 +1193,8 @@ def switchback_required_blocks_or_units(
     test at N+1 with the old power; optimality therefore proves nondecreasing
     power. This argument is for the planning reference, not the branch law.
     Independent-order doubling and bisection use that property for favorable effects.
-    Shared-schedule admission breaks it: the admission-free and both-orders requirements
-    bound the search from below, and candidates from the larger bound are scanned in order.
+    Shared-schedule admission breaks it: the product of conditional power and the both-orders
+    probability bounds the search from below, and candidates from that bound are scanned in order.
     The exact-integer float reference range is capped at 2**53.
     """
     _check_target(target_power)
@@ -1223,20 +1218,17 @@ def switchback_required_blocks_or_units(
     if first.power >= target_power:
         return first
     if baseline.planning_grain == "shared_block":
-        # Admission is at most the both-orders probability and at most conditional power.
-        # Both are nondecreasing in n, so their requirements bound the search from below.
-        # Admission is not monotone, so candidates from that bound are checked in order.
+        # Achieved power is at most conditional power times the both-orders probability. That
+        # product is nondecreasing in n, so its first crossing of the target bounds the search
+        # from below. Admission is not monotone, so candidates from that bound are checked in order.
         sequence = baseline.assignment.sequence
         assert sequence.scheme == "shared_schedule"
-        probability = float(sequence.probability_ct)
         try:
-            conditional = _conditional_requirement(delta, baseline, procedure, target_power)
-            both_orders = _both_orders_requirement(probability, target_power)
+            start = _joint_requirement(
+                delta, baseline, procedure, float(sequence.probability_ct), target_power
+            )
         except _PowerUnavailable as error:
             return failed(error.reason)
-        start = max(2, conditional, both_orders)
-        if start > 2**53:
-            return failed("unrepresentable")
         for count in range(start, min(2**53, start + _REQUIRED_SCAN_LIMIT - 1) + 1):
             row = switchback_achieved_power(count, delta, baseline, procedure)
             if row.power is None:
