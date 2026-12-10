@@ -587,7 +587,13 @@ def reconstruct_reporting(
         refuse(_INVALID, reason="reporting reconstruction requires frozen observational nuisances")
     if not observational:
         if roster.baseline_index is None:
-            refuse(_INVALID, reason="randomized reconstruction requires a baseline index")
+            refuse(
+                _INVALID,
+                reason=(
+                    "randomized reconstruction requires a baseline index; re-run validation "
+                    "with this release so the evaluation population records a baseline index"
+                ),
+            )
         y = _residualized_outcome(y, np.asarray(roster.baseline_index, dtype=float), w, d)
     psi = _psi(y, d, w, roster.nuisances)
     ids = None if roster.cluster_ids is None else np.asarray(roster.cluster_ids)

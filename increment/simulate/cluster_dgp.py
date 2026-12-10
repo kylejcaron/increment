@@ -806,7 +806,13 @@ def reconstruct_affine_point(  # noqa: PLR0915
         and population.scenario.assignment != "observational"
     ):
         if population.baseline_index is None:
-            refuse(_INVALID, reason="randomized roster lacks its baseline index")
+            refuse(
+                _INVALID,
+                reason=(
+                    "randomized roster lacks its baseline index; re-run validation with this "
+                    "release so the evaluation population records a baseline index"
+                ),
+            )
         baseline = _point_vector(population.baseline_index, n, "baseline")
         centered = _centered_baseline(baseline, w)
         ell = ell - float(np.dot(ell, centered)) * _adjustment_weights(baseline, w, d)
