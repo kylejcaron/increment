@@ -265,6 +265,17 @@ def _validated_envelope(run: RunRecord, handle: RunHandlePort) -> Any:
     return envelope
 
 
+def _canonical_program_key(key: Any) -> Any:
+    """The key whose verdict the program gates on.
+
+    A relative LATE row restates the additive LATE null on a different scale, so the
+    program gates on the additive hypothesis alone; the relative row stays auxiliary.
+    """
+    if key.estimand == "late" and key.value_scale == "relative":
+        return key.model_copy(update={"value_scale": "absolute"})
+    return key
+
+
 def _missing_decision_roles(
     metadata: Any, cells: tuple[Any, ...], procedures: Mapping[str, Any]
 ) -> set[str]:
@@ -287,7 +298,11 @@ def _missing_decision_roles(
     cells_by_source_population: dict[tuple[str | None, str], set[str]] = {}
     for cell in cells:
         key = cell.identity.key
-        if key.method_role != "decision" or key.estimand == "compliance":
+        if (
+            key.method_role != "decision"
+            or key.estimand == "compliance"
+            or _canonical_program_key(key) != key
+        ):
             continue
         cells_by_source_population.setdefault(
             (cell.identity.source_snapshot_id, key.analysis_population), set()
@@ -624,10 +639,19 @@ def decide(  # noqa: PLR0915
         and cell.identity.key.estimand != "compliance"
         and (cell.identity.scope is None or cell.identity.scope.view in {"run", "switchback"})
     }
+    # The program gates on canonical hypotheses only: a relative LATE row restates the
+    # additive null, so it keeps its own verdict as an auxiliary result.
+    canonical_hashes = {
+        cell.identity.hash()
+        for cell in envelope.cells
+        if _canonical_program_key(cell.identity.key) == cell.identity.key
+    }
     primary = [
         verdict
         for verdict in verdicts.values()
-        if verdict.role == "primary" and verdict.identity_hash in decision_hashes
+        if verdict.role == "primary"
+        and verdict.identity_hash in decision_hashes
+        and verdict.identity_hash in canonical_hashes
     ]
     # A LATE row carries no margin verdict (the margin applies to the ITT row), so it does not
     # certify a guardrail and is not evaluated for the guardrail decision.
