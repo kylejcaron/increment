@@ -1618,7 +1618,7 @@ class MomentsSource(SequentialSourceMixin):
         count_grains: set[Literal["unit", "cluster", "assignment", "triggered"]] = set()
         if self._assignment_counts is not None:
             count_grains.add("unit")
-        if self._compliance is not None and self._compliance.cluster is not None:
+        if self._exact_cluster_arms() is not None:
             count_grains.add("cluster")
         return EvidenceCapabilities(
             kind="moments",
@@ -2155,13 +2155,30 @@ class MomentsSource(SequentialSourceMixin):
             _refuse(_MOMENTS_COUNTS)
         return dict(self._assignment_counts)
 
+    def _exact_cluster_arms(self) -> tuple[ComplianceArm, ...] | None:
+        """Compliance arms whose cluster counts equal every enrolled unit's clusters.
+
+        A clustered cube's compliance cohort is the observation-cutoff subset of the
+        enrolled units. Its cluster counts match the enrolled clusters only when each
+        arm's cohort holds all of that arm's enrolled units, so any other cube cannot
+        answer assignment cluster counts.
+        """
+        compliance = self._compliance
+        if compliance is None or compliance.cluster is None or self._assignment_counts is None:
+            return None
+        enrolled = {
+            group: count
+            for group, count in self._assignment_counts.items()
+            if group not in {MIXED_ASSIGNMENT_LABEL, UNASSIGNED_LABEL}
+        }
+        if any(arm.n_units != enrolled[arm.group_id] for arm in compliance.arms):
+            return None
+        return compliance.arms
+
     def cluster_counts(self) -> dict[str, int]:
-        if self._compliance is not None and self._compliance.cluster is not None:
-            return {
-                arm.group_id: arm.n_clusters
-                for arm in self._compliance.arms
-                if arm.n_clusters is not None
-            }
+        arms = self._exact_cluster_arms()
+        if arms is not None:
+            return {arm.group_id: arm.n_clusters for arm in arms if arm.n_clusters is not None}
         from increment._evidence_refusals import refuse_cluster, require_evidence
 
         require_evidence(self, cluster=True)

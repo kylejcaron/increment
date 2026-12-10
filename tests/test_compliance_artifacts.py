@@ -2791,6 +2791,44 @@ def test_post_cutoff_enrollee_export_replays_to_the_live_compliance_readout(tmp_
         con.disconnect()
 
 
+def test_replayed_cluster_counts_refuse_when_post_cutoff_enrollee_is_unrecoverable(tmp_path):
+    """A moments export cannot carry all-enrolled cluster counts, so replay refuses
+    cluster-grain assignment evidence rather than returning observation-cutoff clusters."""
+    import pyarrow.parquet as pq
+
+    from increment.sources import MomentsSource
+
+    cutoff = datetime(2025, 1, 9, tzinfo=UTC)
+    con, (experiment, resolver), context, store, _panel = native_fixture(
+        ("full",),
+        clustered=True,
+        open_ended=True,
+        source_snapshot_evidence=SourceSnapshotEvidence(cutoff),
+    )
+    try:
+        con.raw_sql(
+            "INSERT INTO events (user_id, experiment_id, group_id, cluster_id, revenue, event, ts) "
+            "VALUES ('late', 'uptake_test', 'control', 'control12', NULL, 'exposed', "
+            "TIMESTAMPTZ '2025-01-09 18:00:00+00')"
+        )
+        live_source = bound_source(resolver)
+        assert _cluster_counts(live_source) == {"control": 13, "treatment": 12}
+        path = tmp_path / "cube.parquet"
+        live_source.export_moments(path)
+        reloaded = MomentsSource(
+            pq.read_table(path).to_pylist(),
+            metrics=live_source.context.metrics,
+            study_id="uptake_test",
+            design=design(7),
+        )
+        with pytest.raises(CodedError) as raised:
+            _cluster_counts(reloaded)
+        assert raised.value.code == "evidence.cluster_unavailable"
+    finally:
+        resolver.close()
+        con.disconnect()
+
+
 def test_design_summary_requires_complete_state_even_with_plan_override(tmp_path):
     import pyarrow.parquet as pq
 
