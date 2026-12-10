@@ -79,7 +79,9 @@ instructions for the current API.
   a registered finite-sample Bonferroni breakout, or an as-of primary with a
   procedure alpha other than 0.05 refuse on replay; re-run the analysis and
   re-log its decisions.
-  This supersedes the earlier note on Bonferroni breakout replay.
+  This replaces the earlier note's statement that existing Bonferroni breakout
+  decision logs replay unchanged. Fixed-horizon, unregistered breakout logs written
+  at the plan's alpha still replay.
 
 ## Earlier release notes
 
