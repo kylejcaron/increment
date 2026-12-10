@@ -129,6 +129,27 @@ def test_assignment_unconstrained_numeric_versions_are_admitted(postgres_con):
             cursor.execute(f'drop table if exists "{name}"')
 
 
+def test_assignment_constrained_decimal_versions_refuse_out_of_range_negatives(postgres_con):
+    from increment.errors import CapabilityError
+    from increment.query.ledger import Ledger
+
+    name = f"version_decimal_{uuid4().hex}"
+    with postgres_con.begin() as cursor:
+        cursor.execute(
+            f'create table "{name}" (experiment text, unit text, arm text, version numeric(3, 2))'
+        )
+        cursor.execute(f"insert into \"{name}\" values ('exp', 'u1', 'control', -9.50)")
+    try:
+        roles = {"experiment": "experiment", "unit": "unit", "version": "version", "arm": "arm"}
+        with pytest.raises(CapabilityError) as refused:
+            Ledger(postgres_con.table(name), roles=roles).versions("exp")
+        assert refused.value.code == "evidence.assignment.invalid"
+        assert refused.value.context["reason"] == "invalid_version"
+    finally:
+        with postgres_con.begin() as cursor:
+            cursor.execute(f'drop table if exists "{name}"')
+
+
 @pytest.fixture
 def postgres_nonpublic_con(postgres_con):
     schema = f"cleanup_probe_{uuid4().hex}"
