@@ -369,11 +369,7 @@ def iter_asymptotic_retention_cells() -> Iterator[Cell]:
 class Runs:
     """The ingress produces rows. A matched-arm ingress's rows are compared with every other
     running matched-arm ingress; ``from_switchback_panel`` (a different estimand with its own
-    reference) is run on its own and its rows are only required to exist. ``limited`` names
-    the row fields the ingress cannot supply: they are left out of its comparison and make the
-    verdict source-limited."""
-
-    limited: tuple[str, ...] = ()
+    reference) is run on its own and its rows are only required to exist."""
 
 
 @dataclass(frozen=True)
