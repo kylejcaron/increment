@@ -1845,6 +1845,42 @@ class TestSegmentPairwise:
             segment_pairwise_minimum_detectable_effect(100, 0.5, 0.5, b, p, design=d)
         assert exc_info.value.code == "power.segment_pairwise_variance_underflow"
 
+    def test_pairwise_required_size_survives_a_gallop_probe_whose_variance_underflows(self):
+        """A gallop probe past the answer can underflow to zero variance. The search
+        must still return the smallest split-feasible size, whose variance is
+        representable and reaches target, rather than refusing on the overshoot."""
+        baseline_a = Baseline(mean=1e154, var=5e-16)
+        baseline_b = Baseline(mean=1e154, var=1e-17)
+        procedure = make_procedure(alpha=0.05)
+        design = PowerDesign(power=0.8, allocation=0.25)
+        result = segment_pairwise_required_sample_size(
+            0.2,
+            0.05,
+            0.5,
+            0.5,
+            baseline_a,
+            procedure=procedure,
+            baseline_b=baseline_b,
+            design=design,
+        )
+        assert result.power >= design.power
+        try:
+            below = segment_pairwise_achieved_power(
+                result.n_per_arm - 1,
+                0.2,
+                0.05,
+                0.5,
+                0.5,
+                baseline_a,
+                procedure,
+                baseline_b=baseline_b,
+                design=design,
+            )
+        except InvalidRequestError as exc:
+            assert exc.code == "power.segment_pairwise_achieved_n_per_arm_too_small"
+        else:
+            assert below.power < design.power
+
     def test_reported_budget_uses_the_best_feasible_split(self):
         # eppw: a 5/5 margin cannot hold four cells of three; every feasible
         # split puts the two segments on 3+2 units in each arm.
@@ -5018,6 +5054,24 @@ class TestCodedRefusals:
         b = Baseline(mean=0.01, var=40.0)
         procedure = make_procedure(alpha=0.05)
         result = segment_pairwise_minimum_detectable_effect(4, 0.5, 0.5, b, procedure)
+        assert result.mde_relative is None
+        assert result.mde_unavailable_reason == "unrepresentable"
+
+    def test_pairwise_mde_reports_an_unrepresentable_lift_when_the_variance_overflows(self):
+        b = Baseline(mean=1.0, var=1e308)
+        procedure = make_procedure(alpha=0.05)
+        result = segment_pairwise_minimum_detectable_effect(4, 0.5, 0.5, b, procedure)
+        assert result.mde_relative is None
+        assert result.mde_unavailable_reason == "unrepresentable"
+
+    def test_pairwise_achieved_power_reports_an_unrepresentable_companion_for_a_less_alternative(
+        self,
+    ):
+        # The companion lift has no float64 representation under a less alternative.
+        b = Baseline(mean=1.0, var=200.0)
+        procedure = make_procedure(alpha=0.05, alternative="less")
+        result = segment_pairwise_achieved_power(4, 0.0, 0.0, 0.5, 0.5, b, procedure)
+        assert 0.0 < result.power < 1.0
         assert result.mde_relative is None
         assert result.mde_unavailable_reason == "unrepresentable"
 

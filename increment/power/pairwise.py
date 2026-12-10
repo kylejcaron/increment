@@ -695,7 +695,10 @@ def segment_pairwise_required_sample_size(
             if exc.code not in _SPLIT_FLOORS:
                 raise
             return False
-        _require_representable_se(se2, n_t, q_a, q_b)
+        if se2 == 0.0:
+            # Zero variance has unbounded power, so the search may pass through it;
+            # the size the search settles on is refused below if it is still zero.
+            return True
         return _power_at(theta, se2, design, procedure) >= design.power
 
     n_t = _smallest_admissible_size(seed, 2, ceiling, meets_target)
@@ -703,6 +706,7 @@ def segment_pairwise_required_sample_size(
         _raise("power.segment_pairwise_contrast_range", r_a=r_a, r_b=r_b, theta=theta)
     n_t, n_c = _compute_arms(n_t, design)
     se2 = _pairwise_se_sq(n_t, n_c, q_a, q_b, baseline_a, baseline_b, procedure)
+    _require_representable_se(se2, n_t, q_a, q_b)
     mde_relative, mde_unavailable_reason = _companion_mde(se2, design, procedure)
     return PowerResult(
         n_per_arm=n_t,
@@ -863,11 +867,16 @@ def segment_pairwise_minimum_detectable_effect(
             target=design.power,
         )
     mde_relative = _replayed_relative(mde_theta, se2, design, procedure)
-    replay_theta = mde_theta if mde_relative is None else math.log1p(mde_relative)
+    if mde_relative is None and not math.isfinite(mde_theta):
+        # Neither a finite lift nor a finite noncentrality exists, so there is no replay power.
+        power = design.power
+    else:
+        replay_theta = mde_theta if mde_relative is None else math.log1p(mde_relative)
+        power = min(_power_at(replay_theta, se2, design, procedure), 1.0)
     return PowerResult(
         n_per_arm=n_t,
         n_total=n_t + n_c,
-        power=min(_power_at(replay_theta, se2, design, procedure), 1.0),
+        power=power,
         power_basis="asymptotic",
         mde_relative=mde_relative,
         mde_unavailable_reason=None if mde_relative is not None else "unrepresentable",
