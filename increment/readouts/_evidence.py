@@ -701,7 +701,8 @@ def day_axis_metric_objects_supported(source: EvidenceSource) -> bool:
 
 def load_missing_value_account(src: EvidenceSource, metric: Any) -> MissingValueAccount | None:
     """The enrolled and observed units per arm a ``missing="skip"`` metric was reduced
-    over, or None when the source did not count them (a moments cube, a custom provider)."""
+    over, or None when the source did not count them (a custom provider, or a moments cube
+    whose export did not record that the metric skips)."""
     source = loader_source(src)
     if not is_builtin_source(source):
         return None

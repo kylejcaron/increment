@@ -364,6 +364,13 @@ such an object, names another policy, or differs between rows is refused
 with `moments.format.invalid`, and one that repeats a metric with
 `moments.duplicate_key`.
 
+A source that declares metrics but has no moment rows, such as a summary frame
+whose metric is missing for every unit, refuses export with
+`evidence.operation_unavailable` before any file is opened, so an existing file
+is left unchanged. A cube whose export records a `missing="skip"` metric
+reopens with that metric's enrolled and observed units per arm, each unit
+counted once, so the missing-value cell is still reported after reload.
+
 An empty-metric fixed-horizon Encouragement export carries one current
 format-12 `design_summary` envelope instead of outcome rows. It includes
 the experiment identity, complete assignment counts and compliance state,

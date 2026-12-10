@@ -252,7 +252,7 @@ def _observed_population_label(account: MissingValueAccount | None) -> str:
     """Name the observed-only population of a ``missing="skip"`` metric.
 
     States the metric and, per arm, its observed out of enrolled units. Without an
-    account (a moments cube records no enrolled units) the label says so.
+    account (a clustered moments cube records no enrolled units) the label says so.
     """
     if account is None:
         return _SOURCE_LIMITED_POPULATION

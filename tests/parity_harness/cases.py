@@ -215,9 +215,6 @@ class ParityCase:
     population: Literal["assigned", "triggered"] = "assigned"
     refusal_only: bool = False
     expected_absence: Mapping[str, Absence] = field(default_factory=dict)
-    # Per ingress, row fields it cannot supply as the counted source does (a source-limited
-    # field); they are checked against that ingress's own form instead of equality.
-    limited_fields: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     # Explicitly classified synthetic or legacy outputs that intentionally have no source scope.
     unscoped_outputs: Mapping[str, str] = field(default_factory=dict)
     marks: tuple[pytest.MarkDecorator, ...] = ()

@@ -3002,7 +3002,11 @@ class ArtifactMomentSource(SequentialSourceMixin):
             return
         from increment._source_identity import source_identity
         from increment.decision_wire import compiled_plan_to_json
-        from increment.sources import MOMENTS_FORMAT, stamp_fixed_rows, write_moments_table
+        from increment.sources import (
+            MOMENTS_FORMAT,
+            stamp_fixed_rows,
+            write_moments_table,
+        )
 
         compliance = (
             self.compliance_summary(self.context.design)
@@ -3028,7 +3032,7 @@ class ArtifactMomentSource(SequentialSourceMixin):
             ),
             metric_missingness=self.context.metric_missingness,
         )
-        write_moments_table(path, rows, MOMENTS_FORMAT)
+        write_moments_table(path, rows, MOMENTS_FORMAT, metric_declared=bool(self.context.metrics))
 
     def _export_counts(self, compliance: Any) -> dict[str, int] | None:
         """Assignment counts carried by an export, when the artifact certifies them."""
@@ -3090,7 +3094,9 @@ class ArtifactMomentSource(SequentialSourceMixin):
             ),
             metric_missingness=self.context.metric_missingness,
         )
-        write_moments_table(path, rows, CUPED_EVIDENCE_FORMAT)
+        write_moments_table(
+            path, rows, CUPED_EVIDENCE_FORMAT, metric_declared=bool(self.context.metrics)
+        )
 
     def sql(self, *, grain: Grain = "total") -> dict[str, str]:
         from increment._evidence_refusals import refuse_operation

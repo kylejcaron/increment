@@ -5901,7 +5901,12 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
                     compliance=cast("DefinitionsMomentSource", pinned)._compliance_wire_payload(),
                     metric_missingness=self._context.metric_missingness,
                 )
-                write_moments_table(path, rows, CUPED_EVIDENCE_FORMAT)
+                write_moments_table(
+                    path,
+                    rows,
+                    CUPED_EVIDENCE_FORMAT,
+                    metric_declared=bool(self._context.metrics),
+                )
             return
         moments = self._moments_for_metrics().to_pylist()
         counts = json.dumps(self.unit_counts(), sort_keys=True, separators=(",", ":"))
@@ -5914,7 +5919,7 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
             compliance=self._compliance_wire_payload(),
             metric_missingness=self._context.metric_missingness,
         )
-        write_moments_table(path, rows, MOMENTS_FORMAT)
+        write_moments_table(path, rows, MOMENTS_FORMAT, metric_declared=bool(self._context.metrics))
 
     # - integrity/counting helpers ------------------------------------
 

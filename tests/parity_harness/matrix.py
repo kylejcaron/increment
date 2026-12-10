@@ -17,8 +17,7 @@ and an authority independent of the refusal itself. The statuses are
 ``supported``            runs; a matched-arm ingress also agrees with every other running
                          matched-arm ingress within the runner's 1e-9 relative tolerance, while
                          ``from_switchback_panel`` (a different estimand) runs on its own
-``source_limited``       the ingress cannot supply the input (``SOURCE:``), or runs without a
-                         row field it cannot supply (that field is left out of its comparison)
+``source_limited``       the ingress cannot supply the input (``SOURCE:``)
 ``construction_limited`` the estimator or readout is not defined for the combination
                          (``CONSTRUCTION:``/``COMBINATION:``)
 ``not_expressible``      the axis value cannot be declared on that ingress; the outcome is
@@ -369,9 +368,10 @@ def iter_asymptotic_retention_cells() -> Iterator[Cell]:
 @dataclass(frozen=True)
 class Runs:
     """The ingress produces rows. A matched-arm ingress's rows are compared with every other
-    running matched-arm ingress; switchback contrasts have their own estimand and reference.
-    ``limited`` names the row fields the ingress cannot supply: they are left out of its
-    comparison and make the verdict source-limited."""
+    running matched-arm ingress; ``from_switchback_panel`` (a different estimand with its own
+    reference) is run on its own and its rows are only required to exist. ``limited`` names
+    the row fields the ingress cannot supply: they are left out of its comparison and make the
+    verdict source-limited."""
 
     limited: tuple[str, ...] = ()
 
@@ -419,10 +419,7 @@ class Verdict:
             raise ValueError("an unfinished verdict needs a tracker")
         if self.status == "unsound" and not self.derivation:
             raise ValueError("an unsound verdict needs a cited derivation")
-        if isinstance(self.outcome, Runs) and self.outcome.limited:
-            if self.status != "source_limited":
-                raise ValueError("a running ingress that cannot supply a field is source-limited")
-        elif isinstance(self.outcome, Runs) != (self.status == "supported"):
+        if isinstance(self.outcome, Runs) != (self.status == "supported"):
             raise ValueError("only a running ingress is supported")
 
 
@@ -482,8 +479,7 @@ class Disposition:
 class Box:
     """A region of (metric, view, option, missing); ``None`` on an axis matches every value.
 
-    ``why`` is the observed signature the region records (``RUNS``, ``RUNS#<field>`` for a run
-    without a field the ingress cannot supply, ``REF:<code>[#reason]`` or
+    ``why`` is the observed signature the region records (``RUNS``, ``REF:<code>[#reason]`` or
     ``EXC:<type>[#field]``); ``_SPECS`` explains it.
     """
 
@@ -643,12 +639,6 @@ _SPECS: dict[str, Spec] = {
         "(unit, day) row would silently mean zero",
         "increment/_frame_validation.py::_PANEL_MISSING_SKIP",
         "declaration",
-    ),
-    "RUNS#population": Spec(
-        "source_limited",
-        "a moments cube records no enrolled or observed unit counts, so a skip row agrees on "
-        "every number while its population states that the counts were not recorded",
-        "increment/readouts/_run.py::_observed_population_label",
     ),
     "REF:source.frame.constructor#window": Spec(
         "source_limited",
@@ -954,8 +944,6 @@ _SPECS: dict[str, Spec] = {
 def _outcome(why: str, spec: Spec) -> Outcome:
     if why == "RUNS":
         return Runs()
-    if why.startswith("RUNS#"):
-        return Runs(limited=tuple(why.removeprefix("RUNS#").split(",")))
     kind, _, rest = why.partition(":")
     name, _, field = rest.partition("#")
     if kind == "REF":
@@ -1387,7 +1375,7 @@ RULES: dict[str, tuple[Box, ...]] = {
         box("REF:evidence.breakout_unavailable", "mean conversion ratio quantile retention windowed_mean windowed_conversion windowed_ratio", "breakout", "none cuped winsor_fixed winsor_percentile observational ni_margin", "error zero skip", "rows"),
         box("REF:evidence.cluster_unavailable", "retention windowed_mean windowed_conversion windowed_ratio windowed_total windowed_active", "run breakout", "cluster", "*", "rows"),
         box("REF:evidence.covariate_unavailable", "mean conversion retention windowed_mean windowed_conversion", "run", "observational", "error zero skip", "rows"),
-        box("RUNS#population", "mean conversion ratio retention windowed_mean windowed_conversion windowed_ratio", "run", "none cuped winsor_fixed ni_margin", "skip", "rows"),
+        box("RUNS", "mean conversion ratio retention windowed_mean windowed_conversion windowed_ratio", "run", "none cuped winsor_fixed ni_margin", "skip", "rows"),
         box("RUNS", "mean conversion ratio retention windowed_mean windowed_conversion windowed_ratio", "run", "none cuped winsor_fixed sequential ni_margin", "error zero", "rows"),
         box("REF:frame.metric_unknown_type", "total active windowed_total windowed_active", "run breakout", "*", "*", "rows"),
         box("REF:definition.retention.metric_window_days", "windowed_retention", "daily asof", "none cuped cluster sequential observational ni_margin", "*", "values"),
