@@ -507,8 +507,8 @@ def _paired_bm_dof(q, weights, coefficients, covariance, block_size=65_536):
     are admissible.
 
     Returns NaN when the degrees of freedom are unavailable: a unit has leverage
-    of at least 1 - 1e-6, the trace is non-finite or not positive, or the trace
-    square is not positive.
+    of at least 1 - 1e-6, the trace or trace square is non-finite, or the trace
+    or trace square is not positive.
     """
     factor = _paired_factor(covariance)
     rank = factor.shape[1]
@@ -520,9 +520,14 @@ def _paired_bm_dof(q, weights, coefficients, covariance, block_size=65_536):
         return float("nan")
     t = (sqrt_w[None, :] * (coefficients @ q.T)) / np.sqrt(1.0 - leverage)[None, :]
     v = t.T @ factor
+    scale = float(np.max(np.abs(v), initial=0.0))
+    if not (np.isfinite(scale) and scale > 0.0):
+        return float("nan")
+    v /= scale
     d = np.einsum("ir,ir->i", v, v)
     gram = np.zeros((rank * dim, rank * dim))
     weighted_gram = np.zeros((rank * dim, rank * dim))
+    u_gram = np.zeros((k, k))
     for start in range(0, len(weights), block_size):
         stop = min(start + block_size, len(weights))
         g = np.hstack(
@@ -531,7 +536,7 @@ def _paired_bm_dof(q, weights, coefficients, covariance, block_size=65_536):
         feature = (v[start:stop, :, None] * g[:, None, :]).reshape(stop - start, rank * dim)
         gram += feature.T @ feature
         weighted_gram += feature.T @ (feature * d[start:stop, None])
-    u_gram = (q * weights[:, None]).T @ q
+        u_gram += g[:, :k].T @ g[:, :k]
     low = np.zeros((dim, dim))
     low[:k, k:] = -np.eye(k)
     low[k:, :k] = -np.eye(k)
@@ -540,6 +545,8 @@ def _paired_bm_dof(q, weights, coefficients, covariance, block_size=65_536):
     trace, trace_square = _finalize_bm_trace(
         float(d.sum()), float((d * d).sum()), gram, weighted_gram, operator
     )
-    if not (np.isfinite(trace) and trace > 0.0 and trace_square > 0.0):
+    if not (
+        np.isfinite(trace) and np.isfinite(trace_square) and trace > 0.0 and trace_square > 0.0
+    ):
         return float("nan")
     return trace * trace / trace_square

@@ -127,6 +127,17 @@ def test_paired_kernel_is_invariant_to_unit_order(arm_order, sizes, scale, singu
     assert kernel_perm == pytest.approx(kernel, rel=1e-9)
 
 
+@pytest.mark.parametrize("scale", [1e-160, 1e160])
+def test_paired_kernel_is_invariant_to_covariance_scale(scale):
+    arm_order = ("c", "t")
+    data = _scenario(arm_order, (11, 15), seed=1, singular=False)
+    parts = _dense_parts(data, arm_order, "t", "c", "log")
+    q, coefficients = _kernel_inputs(parts)
+    base = _paired_bm_dof(q, parts["weights"], coefficients, parts["covariance"])
+    scaled = _paired_bm_dof(q, parts["weights"], coefficients, parts["covariance"] * scale)
+    assert scaled == pytest.approx(base, rel=1e-9)
+
+
 def test_correlated_covariance_is_not_stacked_as_independent():
     arm_order = ("c", "t")
     data = _scenario(arm_order, (11, 15), seed=5, singular=False)
@@ -148,8 +159,7 @@ def test_single_unit_arm_reports_unavailable_degrees_of_freedom():
     weights = np.ones(arm.size)
     q, r = np.linalg.qr(np.sqrt(weights)[:, None] * z)
     coefficients = np.linalg.solve(r.T, np.array([[1.0, -1.0], [0.5, 0.5]]).T).T
-    with np.errstate(divide="ignore", invalid="ignore"):
-        dof = _paired_bm_dof(q, weights, coefficients, np.eye(2))
+    dof = _paired_bm_dof(q, weights, coefficients, np.eye(2))
     assert np.isnan(dof)
 
 
@@ -164,6 +174,5 @@ def test_singleton_arm_with_covariate_reports_unavailable_degrees_of_freedom():
     leverage = np.einsum("ij,ij->i", q, q)
     assert 1.0 - 1e-6 <= leverage.max() < 1.0
     coefficients = np.array([[1.0, -1.0], [0.5, 1.0]])
-    with np.errstate(divide="ignore", invalid="ignore"):
-        dof = _paired_bm_dof(q, weights, coefficients, np.eye(2))
+    dof = _paired_bm_dof(q, weights, coefficients, np.eye(2))
     assert np.isnan(dof)
