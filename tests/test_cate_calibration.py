@@ -449,24 +449,16 @@ class TestDrPsiCalibrationUnderConfounding:
     observational designs with nonlinear confounding or for interval validity.
     """
 
-    @staticmethod
-    @functools.cache
-    def _rates() -> tuple[float, float]:
-        reps, n, p, seed = 500, 2_000, 5, 20260914
-        return (
-            _dr_null_rejection_rate(reps, n, p, seed),
-            _raw_gate_rejection_rate(reps, n, p, seed),
-        )
+    reps, n, p, seed = 500, 2_000, 5, 20260914
 
     def test_dr_autoc_is_nominal(self):
-        reps = 500
-        dr_rate, _ = self._rates()
-        lo, hi = nominal_band(_ALPHA, reps, k=3)
-        assert lo <= dr_rate <= hi
+        rate = _dr_null_rejection_rate(self.reps, self.n, self.p, self.seed)
+        lo, hi = nominal_band(_ALPHA, self.reps, k=3)
+        assert lo <= rate <= hi
 
     def test_plain_ipw_is_miscalibrated(self):
-        _, raw_rate = self._rates()
-        assert raw_rate > 0.15
+        rate = _raw_gate_rejection_rate(self.reps, self.n, self.p, self.seed)
+        assert rate > 0.15
 
 
 @pytest.mark.slow
