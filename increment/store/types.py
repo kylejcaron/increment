@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Iterable
 from dataclasses import dataclass
 from dataclasses import field as dataclass_field
 from datetime import datetime
@@ -9,7 +10,7 @@ from typing import Protocol, cast
 import pyarrow as pa
 
 from increment._canonical import canonical_json_bytes
-from increment.errors import WireFormatError
+from increment.errors import IncrementDeprecationWarning, WarningSpec, WireFormatError, warn
 from increment.estimation.readout_types import ReadoutMetadata
 from increment.kernel.contracts import (
     BreakoutIdentity,
@@ -310,35 +311,141 @@ class RunHandle(Protocol):
 
 @dataclass(frozen=True, slots=True)
 class HistorySelector:
+    """Select saved cells across runs.
+
+    ``contrast`` is an ordered ``(control, treatment)`` pair. A joined
+    ``"control:treatment"`` string is deprecated: it resolves only when every
+    saved candidate names one distinct pair, and otherwise refuses.
+    """
+
     metric_hash: str
     estimator_id: str
     method_config_hash: str
     method_instance_id: str
     scope_hash: str
-    contrast: str | None = None
+    contrast: tuple[str, str] | str | None = None
     role: str | None = None
 
+    def __post_init__(self) -> None:
+        contrast = self.contrast
+        if contrast is None or isinstance(contrast, str):
+            return
+        if not (
+            isinstance(contrast, tuple)
+            and len(contrast) == 2
+            and all(isinstance(part, str) for part in contrast)
+        ):
+            refuse_store(
+                "store.history.contrast_invalid",
+                "HistorySelector.contrast must be a (control, treatment) pair of strings",
+            )
 
-def _matches_contrast(run: Run, cell: ResultCell, contrast: str) -> bool:
+
+_CONTRAST_STRING = WarningSpec(
+    "store.history.contrast_string_deprecated",
+    IncrementDeprecationWarning,
+    lambda *, contrast: (
+        f"HistorySelector.contrast={contrast!r} is a joined string; pass a "
+        "(control, treatment) pair instead. Joined strings are removed in 1.0.0."
+    ),
+)
+
+
+def _matches_coordinates(cell: ResultCell, selector: HistorySelector) -> bool:
+    identity = cell.identity
+    return (
+        identity.metric_hash == selector.metric_hash
+        and identity.estimator_id == selector.estimator_id
+        and identity.method_config_hash == selector.method_config_hash
+        and identity.method_instance_id == selector.method_instance_id
+        and identity.scope is not None
+        and identity.scope.hash() == selector.scope_hash
+        and (selector.role is None or identity.key.method_role == selector.role)
+    )
+
+
+def _cell_pairs(run: Run, cell: ResultCell) -> tuple[tuple[str, str], ...]:
+    """Ordered (control, treatment) pairs that select this cell by contrast."""
     key = cell.identity.key
     if key.kind == "contrast":
-        return (
-            key.control_group is not None
-            and key.treatment_group is not None
-            and f"{key.control_group}:{key.treatment_group}" == contrast
-        )
-    if key.kind not in {"arm", "segment"} or run.metadata is None:
-        return False
+        if key.control_group is None or key.treatment_group is None:
+            return ()
+        return ((key.control_group, key.treatment_group),)
+    if key.kind not in {"arm", "segment"} or key.group_id is None or run.metadata is None:
+        return ()
     source = run.metadata.scope.by_source.get(cell.source_snapshot_id)
     if source is None:
-        return False
-    return any(
-        roster.analysis_population == key.analysis_population
-        and roster.control_group is not None
-        and key.group_id is not None
-        and f"{roster.control_group}:{key.group_id}" == contrast
+        return ()
+    return tuple(
+        (roster.control_group, key.group_id)
         for roster in source.rosters
+        if roster.analysis_population == key.analysis_population
+        and roster.control_group is not None
     )
+
+
+def _wanted_pairs(
+    scoped: list[tuple[Run, list[tuple[ResultCell, tuple[tuple[str, str], ...]]]]],
+    contrast: tuple[str, str] | str | None,
+) -> frozenset[tuple[str, str]] | None:
+    if contrast is None:
+        return None
+    if isinstance(contrast, tuple):
+        return frozenset({contrast})
+    pairs = frozenset(
+        pair
+        for _, cells in scoped
+        for _, cell_pairs in cells
+        for pair in cell_pairs
+        if f"{pair[0]}:{pair[1]}" == contrast
+    )
+    if len(pairs) > 1:
+        refuse_store(
+            "store.history.ambiguous",
+            "History selector resolves ambiguously",
+            contrast=contrast,
+            pairs=tuple(sorted(pairs)),
+            matches=len(pairs),
+        )
+    return pairs
+
+
+def select_history(runs: Iterable[Run], selector: HistorySelector) -> list[tuple[Run, ResultCell]]:
+    """Return the selected cell from each run whose history matches ``selector``.
+
+    A joined-string contrast is resolved across every run's candidates before any
+    cell is chosen, so a string that names two different pairs refuses rather than
+    mixing their histories.
+    """
+    if isinstance(selector.contrast, str):
+        warn(_CONTRAST_STRING, stacklevel=3, context={"contrast": selector.contrast})
+    scoped: list[tuple[Run, list[tuple[ResultCell, tuple[tuple[str, str], ...]]]]] = []
+    for run in runs:
+        cells = [
+            (cell, _cell_pairs(run, cell))
+            for cell in run.cells
+            if _matches_coordinates(cell, selector)
+        ]
+        if cells:
+            scoped.append((run, cells))
+    wanted = _wanted_pairs(scoped, selector.contrast)
+    records: list[tuple[Run, ResultCell]] = []
+    for run, cells in scoped:
+        found = [
+            cell
+            for cell, cell_pairs in cells
+            if wanted is None or any(pair in wanted for pair in cell_pairs)
+        ]
+        if len(found) > 1:
+            refuse_store(
+                "store.history.ambiguous",
+                "History selector resolves ambiguously",
+                run_id=run.run_id,
+                matches=len(found),
+            )
+        if found:
+            records.append((run, found[0]))
+    return records
 
 
 def history_table(records: list[tuple[Run, ResultCell]]) -> pa.Table:
