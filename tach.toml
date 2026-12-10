@@ -1540,6 +1540,7 @@ depends_on = [
   "increment.errors", "increment.query", "increment.query.artifact_digest",
   "increment.semantics",
   "increment._source_types", "increment._evidence_types",
+  "increment._canonical",
 ]
 
 [[modules]]
@@ -1550,6 +1551,7 @@ depends_on = [
   "increment.query._timestamps",
   "increment.semantics",
   "increment.sources", "increment._evidence_types", "increment.query.artifact_extensions",
+  "increment._canonical",
 ]
 
 [[modules]]
@@ -1559,6 +1561,7 @@ depends_on = ["increment.query", "increment.query.artifact_publish",
   "increment.query._timestamps",
   "increment.query.sequential_capture", "increment.semantics",
   "increment._labels", "increment._evidence_types", "increment._frame_validation", "increment._metric_specs",
+  "increment._canonical",
   "increment._moment_plan", "increment._source_types", "increment._window",
   "increment.errors", "increment.sequential_source", "increment.sources",
   "increment._evidence_refusals", "increment._analysis_config", "increment.plan",

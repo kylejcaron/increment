@@ -252,13 +252,14 @@ tests/power/test_unit_cycle_power.py 9
 tests/property/test_sitewide_combination.py 2
 tests/property/test_tails.py 1
 tests/query/test_artifact_contract.py 11
-tests/query/test_artifact_reader.py 1
+tests/query/test_artifact_reader.py 2
 tests/query/test_builders.py 7
 tests/query/test_fact_resolution.py 4
 tests/query/test_integrity.py 1
 tests/query/test_report_builders.py 1
 tests/semantics/test_models.py 1
-tests/semantics/test_unit_day_artifact.py 4
+# test_unit_day_artifact: canonical_json_loads pins the admitted-JSON loader, which has no public export.
+tests/semantics/test_unit_day_artifact.py 5
 tests/sequential_cases.py 2
 tests/simulate/test_clustered_cate.py 26
 tests/simulate/test_dgp.py 4

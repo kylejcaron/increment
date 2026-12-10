@@ -108,6 +108,66 @@ def test_experiment_round_trips_canonical_json_and_hash():
     assert restored.hash() == experiment.hash()
 
 
+@pytest.mark.parametrize(
+    ("margin", "token"),
+    [(1e16, "10000000000000000"), (1e10, "10000000000"), (float(2**53), "9007199254740992")],
+)
+def test_finite_float_declarations_round_trip_through_canonical_json(margin, token):
+    experiment = _margin_experiment(margin_abs=margin)
+    encoded = experiment.to_json()
+    assert f'"margin_abs":{token}' in encoded
+    for payload in (encoded, encoded.encode("utf-8")):
+        restored = Experiment.from_json(payload)
+        assert restored.to_json() == encoded
+        assert restored.hash() == experiment.hash()
+
+
+def test_integer_tokens_outside_the_exact_range_refuse_at_the_reader():
+    encoded = _margin_experiment(window=3).to_json()
+    tampered = encoded.replace('"window":3', '"window":9007199254740993')
+    assert tampered != encoded
+    with pytest.raises(CodedError) as reader:
+        Experiment.from_json(tampered)
+    assert reader.value.code == "kernel.request.invalid"
+    with pytest.raises(CodedError) as writer:
+        _margin_experiment(window=2**60).to_json()
+    assert writer.value.code == "kernel.request.invalid"
+
+
+def test_nonfinite_declaration_refuses_to_serialize_with_a_coded_error():
+    with pytest.raises(CodedError) as raised:
+        _margin_experiment(margin_abs=float("inf")).to_json()
+    assert raised.value.code == "kernel.request.invalid"
+    assert "not portable" in repr(_margin_experiment(margin_abs=float("inf")))
+
+
+@pytest.mark.parametrize("token", ["NaN", "Infinity", "-Infinity", "1e999", "-1e999"])
+def test_nonfinite_tokens_refuse_at_the_reader(token):
+    encoded = _margin_experiment(margin_abs=1e10).to_json()
+    tampered = encoded.replace('"margin_abs":10000000000', f'"margin_abs":{token}')
+    assert tampered != encoded
+    with pytest.raises(CodedError) as reader:
+        Experiment.from_json(tampered)
+    assert reader.value.code == "kernel.request.invalid"
+
+
+def test_unsupported_declaration_values_keep_the_callable_refusal():
+    with pytest.raises(CodedError) as raised:
+        _margin_experiment(window=object()).to_json()
+    assert raised.value.code == "kernel.method.implementation_ref_missing"
+
+
+def _margin_experiment(**orders):
+    return Experiment(
+        experiment_id="checkout",
+        design={"mechanism": "randomized"},
+        metrics={"orders": {"kind": "mean", **orders}},
+        registration=Registration(registration_hash="registration-hash"),
+        source_refs=(SourceReference(name="events", uri="warehouse://events"),),
+        views=(View(view="run", grain="total"),),
+    )
+
+
 def test_recorded_schema_does_not_change_experiment_identity():
     def declared(schema):
         return Experiment(

@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import datetime as dt
-import json
 from contextlib import ExitStack
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal, cast
@@ -12,6 +11,7 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 import ibis
 import ibis.expr.datatypes as ibis_dt
 
+from increment._canonical import canonical_json_loads
 from increment.errors import CapabilityError
 from increment.errors import refuse as _refuse
 from increment.query._timestamps import _naive_utc, _utc_timestamp_literal
@@ -1264,7 +1264,7 @@ class ArtifactPublisher:
         self, entry: Any, request: Any, exposures: ir.Table
     ) -> _PublicationExtensionSpec:
         """Persist the first qualifying uptake timestamp for every enrolled unit."""
-        definition = json.loads(entry.canonical_definition_json)
+        definition = canonical_json_loads(entry.canonical_definition_json)
         events = self._uptake_cache[request.uptake_name]
         joined = exposures.inner_join(events, exposures.unit_id == events.unit_id)
         eligible = joined.filter(events.ts >= exposures.first_exposure_ts)
@@ -1432,7 +1432,7 @@ class ArtifactPublisher:
             if spec.kind == "encouragement_uptake":
                 from increment.semantics.artifact import EncouragementUptakeExtension
 
-                definition = json.loads(spec.entry.canonical_definition_json)
+                definition = canonical_json_loads(spec.entry.canonical_definition_json)
                 relation = publication.write_relation("encouragement_uptake", spec.rows)
                 extension_refs.append(
                     EncouragementUptakeExtension(
@@ -1467,8 +1467,8 @@ class ArtifactPublisher:
                 publication,
                 context=context,
                 rows=encoded_rows,
-                definition=json.loads(spec.entry.canonical_definition_json),
-                source_recipe=json.loads(spec.entry.canonical_source_recipe_json),
+                definition=canonical_json_loads(spec.entry.canonical_definition_json),
+                source_recipe=canonical_json_loads(spec.entry.canonical_source_recipe_json),
                 experiment_id=self._experiment.name,
                 execute=self._con.to_pyarrow,
             )

@@ -27,6 +27,7 @@ import ibis
 import ibis.expr.types as ir
 
 from increment._analysis_config import effective_methods
+from increment._canonical import CanonicalJSONError, canonical_json_loads
 from increment._compile_gaps import translating_compile_gaps
 from increment._frame_validation import _reject_windowed_specs, warn_covariate_filled
 from increment._metric_specs import MetricsArg, MetricSpec, coerce_metrics, synthesise_metric
@@ -566,8 +567,8 @@ def _artifact_source_context(
 
     validate_artifact_context(expected_context)
     try:
-        payload = json.loads(expected_context.canonical_json)
-    except json.JSONDecodeError as exc:
+        payload = canonical_json_loads(expected_context.canonical_json)
+    except (json.JSONDecodeError, CanonicalJSONError) as exc:
         raise ArtifactContractError(
             "artifact.context.mismatch",
             "artifact context canonical JSON is invalid",
@@ -858,7 +859,7 @@ class _ArtifactFacadeSource(_ArtifactBase):
                     if entry.request.kind == "site_volume"
                     and entry.definition_sha256 == extension.definition_sha256
                     and entry.source_provenance_sha256 == extension.source_provenance_sha256
-                    and tuple(json.loads(entry.canonical_definition_json)["measure_keys"])
+                    and tuple(canonical_json_loads(entry.canonical_definition_json)["measure_keys"])
                     == tuple(extension.measure_keys)
                 ]
             else:
@@ -1834,7 +1835,7 @@ class _ArtifactFacadeSource(_ArtifactBase):
         property_name = name
         source_name = None
         measure_bound = False
-        context = json.loads(self._manifest.context.canonical_json)
+        context = canonical_json_loads(self._manifest.context.canonical_json)
         experiment_context = context.get("experiment", {})
         design = experiment_context.get("design") or {}
         design_covariate = next(

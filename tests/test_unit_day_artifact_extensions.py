@@ -511,6 +511,54 @@ def test_encode_writes_through_explicit_publication_handle_and_uses_exact_catalo
     )
 
 
+@pytest.mark.integration
+def test_encode_reads_catalog_float_domain_without_integer_refusal():
+    request = _valid_request()
+    definition = {
+        "kind": "site_volume",
+        "metric_names": ["revenue"],
+        "measure_keys": ["revenue"],
+        "first_ds": "2024-01-01",
+        "last_ds": "2024-01-02",
+        "freshness": {"loaded_through": "2024-01-02", "declared_complete": True},
+        "unit_weight": 1e16,
+    }
+    source_recipe = _recipe({"source": "facts", "measure_keys": ["revenue"]})
+    context = _context(request, definition, source_recipe)
+    rows = [
+        {
+            "experiment_id": "exp",
+            "ds": date(2024, 1, 1),
+            "measure_key": "revenue",
+            "n_events": 1,
+            "sum_value": 0.0,
+            "min_value": 0.0,
+            "max_value": 0.0,
+        },
+        {
+            "experiment_id": "exp",
+            "ds": date(2024, 1, 2),
+            "measure_key": "revenue",
+            "n_events": 1,
+            "sum_value": 0.0,
+            "min_value": 0.0,
+            "max_value": 0.0,
+        },
+    ]
+    publication = _Publication()
+    extension = encode_extension(
+        _SiteSource(),
+        request,
+        publication,
+        context=context,
+        definition=definition,
+        rows=rows,
+        experiment_id="exp",
+    )
+    assert isinstance(extension, SiteVolumeExtension)
+    assert publication.calls[0][0] == "site_volume"
+
+
 def test_read_validates_relation_and_returns_site_volume_rows():
     request = _valid_request()
     relation = ArtifactRelationRef(
