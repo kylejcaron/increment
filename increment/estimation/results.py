@@ -3107,7 +3107,13 @@ def row_decision_scale(row: DecisionRow) -> Literal["relative", "absolute"]:
 
 
 def row_construction_cause(row: DecisionRow) -> str | None:
-    """A stable code for why a retained row has no decision construction, if any."""
+    """A stable code for why a retained row has no decision construction, if any.
+
+    ``None`` when the row carries a usable decision (:func:`row_decision_available`)
+    or records no cause.
+    """
+    if row_decision_available(row):
+        return None
     if row.relative_unavailable_reason is not None:
         return row.relative_unavailable_reason
     sequential = row.sequential_result
@@ -3116,13 +3122,10 @@ def row_construction_cause(row: DecisionRow) -> str | None:
     if sequential is None:
         return None
     endpoints = (sequential.bounds.lower_certificate, sequential.bounds.upper_certificate)
-    if any(end.status == "unresolved" for end in endpoints):
-        return "sequential.endpoint.unresolved"
-    endpoint = next(
-        (end for end in endpoints if end.status != "finite" and end.reason is not None),
-        None,
-    )
-    return None if endpoint is None else f"sequential.endpoint.{endpoint.status}"
+    for status in ("unresolved", "abstained"):
+        if any(end.status == status for end in endpoints):
+            return f"sequential.endpoint.{status}"
+    return None
 
 
 def row_decision_available(row: DecisionRow, *, verdict: bool | None = None) -> bool:

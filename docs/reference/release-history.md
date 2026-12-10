@@ -12,6 +12,10 @@ instructions for the current API.
 
 ## Interaction preparation and related corrections
 
+- Exact sequential rows with an arm that has no retained observations now abstain
+  and carry no individual decision, so their `stat_sig()` is not a non-rejection.
+  Saved runs with such a cell were estimated under the earlier bounds and no
+  longer reopen (`sequential.source.invalid`); re-estimate them from source data.
 - Interaction tables name a mean metric's unit from `DashboardConfig.metric_units`.
   Reports prepared from shared history no longer show the outcome fact's name
   as a unit; without a label they show none. Estimates and saved results are
