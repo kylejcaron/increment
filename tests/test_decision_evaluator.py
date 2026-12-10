@@ -181,3 +181,10 @@ def test_as_of_e_bh_family_keeps_its_declared_level():
 def test_e_bh_family_without_a_registration_keeps_its_declared_level():
     family = _family("e_bh", view="run", q=0.33, correction="e_bh")
     assert _selection_level(_plan(0.20, _procedure(0.05)), family) == 0.33
+
+
+def test_registered_e_bh_family_on_an_uptake_member_uses_the_plan_registration():
+    family = _family(
+        "e_bh", view="run", q=0.33, correction="e_bh", members=(_member(metric="uptake"),)
+    )
+    assert _selection_level(_registered_plan(Fraction(1, 3)), family) == Fraction(1, 3)
