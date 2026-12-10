@@ -2,8 +2,10 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
+from fractions import Fraction
+from typing import TYPE_CHECKING, Any, Literal, NoReturn, Protocol, cast
 
+from increment._multiplicity import registered_cell, registered_member_cell
 from increment.errors import CodedError
 from increment.kernel.contracts import CompiledPlanBinding, Registration, contract_hash
 from increment.kernel.ports import RunHandlePort, RunRecord
@@ -84,6 +86,8 @@ def _integrity_by_scope(metadata: object, source_id: str | None) -> tuple[str, .
 
 
 class _DecisionPlan(Protocol):
+    alpha: float
+    inference: Any
     procedures: Mapping[str, Any]
 
 
@@ -130,6 +134,81 @@ def _validated_plan(
             run_id=run.run_id,
         )
     return cast(_DecisionPlan, plan)
+
+
+def _selection_level(plan: _DecisionPlan, family: Any) -> float | Fraction | None:
+    """The level a family's selection runs at, or None when none is declared.
+
+    A registered whole-window or breakout e-BH family runs at the exact rational ``q`` of its
+    population registration. The display float on the family is that ``q`` rounded, and the
+    rounding can cross a selection boundary. As-of families, other procedures, and populations
+    without a registration keep their declared float level.
+    """
+    multiplicity = family.family
+    if multiplicity is None or multiplicity.q is None:
+        return None
+    if multiplicity.correction != "e_bh" or family.view not in {"run", "breakout"}:
+        return multiplicity.q
+    if not family.members:
+        return multiplicity.q
+    registration = _family_registration(plan, family)
+    return multiplicity.q if registration is None else registration.q
+
+
+def family_alpha_budget(plan: _DecisionPlan, family: Any, procedure: str) -> float:
+    """The alpha a family spends, derived from its bound compiled plan alone.
+
+    Benjamini-Hochberg and e-BH families spend the level their selection runs at, the
+    family's ``q``. A Bonferroni family spends, in order: its registration's own
+    allocation (``q`` when asymptotic, otherwise the sum of the registered cell
+    allocations its members occupy); the plan's alpha for a breakout, which the
+    eligible-cell split divides per cell; the procedure's alpha for a primary or
+    exploratory metric, and the plan's alpha for a secondary one. No family falls
+    back to a fixed level.
+    """
+    multiplicity = family.family
+    if procedure in {"bh", "e_bh"}:
+        if multiplicity is None or multiplicity.q is None:
+            _refuse_undeclared_budget(family)
+        return float(multiplicity.q)
+    if procedure != "bonferroni" or multiplicity is None or not family.members:
+        _refuse_undeclared_budget(family)
+    registration = _family_registration(plan, family)
+    if registration is not None:
+        if multiplicity.validity_regime == "asymptotic_sequential":
+            return float(multiplicity.q)
+        members = {registered_member_cell(member) for member in family.members}
+        allocations = [
+            cell.alpha for cell in registration.roster if registered_cell(cell) in members
+        ]
+        if not allocations:
+            _refuse_undeclared_budget(family)
+        return float(sum(allocations))
+    if family.view == "breakout":
+        return float(plan.alpha)
+    cell_procedure = plan.procedures[family.members[0].metric]
+    if cell_procedure.role == "secondary":
+        return float(plan.alpha)
+    return float(cell_procedure.alpha)
+
+
+def _family_registration(plan: _DecisionPlan, family: Any) -> Any:
+    """The registration a family's population carries, read from the plan's inference.
+
+    Every procedure shares the plan's inference, and a registered uptake cell has no procedure
+    of its own, so the registration is not looked up by metric.
+    """
+    if str(family.analysis_population) == "triggered":
+        return getattr(plan.inference, "triggered_registration", None)
+    return getattr(plan.inference, "registration", None)
+
+
+def _refuse_undeclared_budget(family: Any) -> NoReturn:
+    refuse_store(
+        "store.decision.reference_invalid",
+        "Decision family alpha budget is not declared by its bound compiled plan",
+        family_id=family.family_id,
+    )
 
 
 def _contrast_verdict(cell: Any, procedures: Mapping[str, Any]) -> Verdict:
@@ -509,7 +588,8 @@ def decide(  # noqa: PLR0915
             selection_failed = False
             if procedure in {"bh", "e_bh"}:
                 selection_evidence = ()
-                if family.family is None or family.family.q is None:
+                selection_level = _selection_level(plan, family)
+                if selection_level is None:
                     selection_error = "decision.family.level_missing"
                     selected_hashes = None
                 else:
@@ -536,7 +616,7 @@ def decide(  # noqa: PLR0915
                             selected_hashes = combine_family_evidence(
                                 selection_evidence,
                                 procedure=procedure,
-                                level=family.family.q,
+                                level=selection_level,
                             )
                             selection_error = None
                         except CodedError as exc:

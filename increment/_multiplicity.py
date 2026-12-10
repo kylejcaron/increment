@@ -36,6 +36,16 @@ def registered_cell(cell: Any) -> RegisteredCell:
     return cell.metric, cell.group_id, cell.estimand, tuple(cell.segment)
 
 
+def registered_member_cell(member: Any) -> RegisteredCell:
+    """A family member's roster coordinates, carrying its segment only when it has one."""
+    segment = (
+        ((member.dimension, member.dimension_value),)
+        if member.dimension is not None and member.dimension_value is not None
+        else ()
+    )
+    return member.metric, member.group_id, member.estimand, segment
+
+
 def registered_family_members(
     registration: Any, *, secondary_keys: Iterable[RegisteredCell]
 ) -> tuple[RegisteredCell, ...]:

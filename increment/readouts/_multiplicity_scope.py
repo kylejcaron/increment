@@ -8,9 +8,10 @@ from typing import Any, Literal, cast
 
 from increment._evidence_types import ArtifactProvenance
 from increment._multiplicity import (
-    RegisteredCell,
     guarantee_for_correction,
+    registered_cell,
     registered_family_members,
+    registered_member_cell,
 )
 from increment.decision import MultiplicityFamily, evidence_request_procedure
 from increment.estimation.family import sequential_family_guarantee
@@ -240,16 +241,6 @@ def _registered_level(
     return family
 
 
-def _registered_coordinates(cell: CellKey) -> RegisteredCell:
-    """An arm or segment cell's registration roster coordinates."""
-    segment = (
-        ((cell.dimension, cell.dimension_value),)
-        if cell.dimension is not None and cell.dimension_value is not None
-        else ()
-    )
-    return cell.metric, cast(str, cell.group_id), cast(str, cell.estimand), segment
-
-
 def _join_registered_family(
     cells: Sequence[CellKey],
     plan: Any,
@@ -285,7 +276,7 @@ def _join_registered_family(
             registered_family_members(
                 registration,
                 secondary_keys=(
-                    _registered_coordinates(cell)
+                    registered_member_cell(cell)
                     for key in secondary.values()
                     for cell in family_cells[key]
                 ),
@@ -297,7 +288,7 @@ def _join_registered_family(
                 or cell.estimand != "compliance"
                 or cell.method_role != "decision"
                 or cell_family[cell] is not None
-                or _registered_coordinates(cell) not in members
+                or registered_member_cell(cell) not in members
             ):
                 continue
             look = cell.ds if view == "asof" else None
@@ -350,7 +341,7 @@ def _attach_breakout_scope(
     )
     registered_members = (
         {
-            (member.metric, member.group_id, member.estimand, member.segment)
+            registered_cell(member)
             for member in registration.roster
             if member.family or correction == "bonferroni"
         }
@@ -372,12 +363,7 @@ def _attach_breakout_scope(
         if cell.method_role != "decision" or cell in count_excluded:
             continue
         if registered_members is not None:
-            segment = (
-                ((cell.dimension, cell.dimension_value),)
-                if cell.dimension is not None and cell.dimension_value is not None
-                else ()
-            )
-            if (cell.metric, cell.group_id, cell.estimand, segment) not in registered_members:
+            if registered_member_cell(cell) not in registered_members:
                 continue
         metric = cell.metric if metric_local else None
         cells_by_family.setdefault((cell.analysis_population, metric), []).append(cell)

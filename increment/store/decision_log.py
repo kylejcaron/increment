@@ -117,7 +117,7 @@ class DecisionLog:
                 "store.decision.reference_invalid",
                 "Compiled plan differs from registration during replay",
             )
-        from increment.decide.evaluator import decide
+        from increment.decide.evaluator import decide, family_alpha_budget
 
         results: list[object] = []
         for event in self.events:
@@ -231,8 +231,11 @@ class DecisionLog:
                 "e_bh": "ebh",
                 "bonferroni": "bonferroni",
             }.get(family.procedure)
-            family_q = None if scope_family.family is None else scope_family.family.q
-            expected_alpha = 0.05 if family_q is None else family_q
+            expected_alpha = (
+                None
+                if expected_rule is None
+                else family_alpha_budget(event_plan, scope_family, family.procedure)
+            )
             source = scope.by_source.get(family.source_snapshot_id)
             expected_integrity = (
                 "unknown"
@@ -248,16 +251,27 @@ class DecisionLog:
                 )
                 or "unknown"
             )
-            if (
-                expected_rule != event.rule
-                or event.threshold != expected_alpha
-                or event.alpha_spent != expected_alpha
-                or event.integrity_status != expected_integrity
-            ):
+            if expected_rule != event.rule or event.integrity_status != expected_integrity:
                 refuse_store(
                     "store.decision.reference_invalid",
-                    "Decision rule, allocation, or integrity differs from the resolved run",
+                    "Decision rule or integrity differs from the resolved run",
                     family_id=event.family_id,
+                )
+            if event.threshold != expected_alpha:
+                refuse_store(
+                    "store.decision.reference_invalid",
+                    "Decision threshold differs from the bound plan budget",
+                    family_id=event.family_id,
+                    expected_alpha=expected_alpha,
+                    recorded_threshold=event.threshold,
+                )
+            if event.alpha_spent != expected_alpha:
+                refuse_store(
+                    "store.decision.reference_invalid",
+                    "Decision alpha spent differs from the bound plan budget",
+                    family_id=event.family_id,
+                    expected_alpha=expected_alpha,
+                    recorded_alpha_spent=event.alpha_spent,
                 )
             if (family.status, family.reason_codes) != (event.outcome, event.reason_codes):
                 refuse_store(

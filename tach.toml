@@ -2319,7 +2319,7 @@ expose = ["_FrozenMapping"]
 from = ["increment._multiplicity"]
 expose = [
   "MultiplicityFamily", "RegisteredCell", "guarantee_for_correction", "registered_cell",
-  "registered_family_members",
+  "registered_family_members", "registered_member_cell",
 ]
 
 [[interfaces]]
@@ -2451,7 +2451,7 @@ depends_on = [
 [[modules]]
 path = "increment.decide.evaluator"
 layer = "core"
-depends_on = ["increment.errors", "increment.kernel.contracts", "increment.kernel.ports", "increment.kernel.program_refusals", "increment.result_envelope"]
+depends_on = ["increment._multiplicity", "increment.errors", "increment.kernel.contracts", "increment.kernel.ports", "increment.kernel.program_refusals", "increment.result_envelope"]
 
 [[modules]]
 path = "increment.decide.family"

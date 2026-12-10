@@ -424,6 +424,9 @@ def _contrast_context(binding: SourceBinding) -> Any | None:
 
 def _events(run: RunRecord, decisions: Decisions, binding: CompiledPlanBinding) -> tuple[Any, ...]:
     operations = program_store_operations()
+    from increment.decide import family_alpha_budget
+
+    plan = binding.resolve()
     cells_by_hash = {cell.identity.hash(): cell for cell in run.cells}
     metadata = run.metadata
     if metadata is None:
@@ -455,8 +458,7 @@ def _events(run: RunRecord, decisions: Decisions, binding: CompiledPlanBinding) 
                 code="store.run.roster_mismatch",
                 context={"family_id": verdict.family_id},
             )
-        family_q = family_scope.family.q if family_scope.family is not None else None
-        alpha_spent = float(family_q or 0.05)
+        alpha_spent = family_alpha_budget(plan, family_scope, verdict.procedure)
         threshold = alpha_spent
         source = scope.by_source.get(verdict.source_snapshot_id)
         integrity = (
