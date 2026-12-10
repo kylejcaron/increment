@@ -121,7 +121,7 @@ def absorb_factor(
     pooling: Literal["partial", "hard", "none"] = "partial",
     alpha: float = 0.05,
 ) -> AbsorptionResult:
-    """Absorb *factor* and return the sharpened average treatment effect.
+    """Absorb *factor* and return the average treatment effect with a level-clustered interval.
 
     Parameters
     ----------
@@ -141,6 +141,9 @@ def absorb_factor(
     -------
     AbsorptionResult
         Effect on the absolute scale, with a level-clustered interval.
+        ``se_reduction`` compares ``se`` with the independent-unit SE of the
+        unadjusted difference in means on the same cells. Absorption does not
+        guarantee a positive value, and ``pooling="none"`` can show a nonzero one.
 
     Raises
     ------

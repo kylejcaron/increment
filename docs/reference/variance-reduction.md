@@ -1280,6 +1280,21 @@ including scalar companions, so estimates, intervals and roles replay. The
 cube has no breakout dimension, so a breakout view refuses with
 `evidence.breakout_unavailable`.
 
+## Absorbed factors
+
+`absorb_factor` estimates the treatment effect with one factor's level means
+absorbed. Its `AbsorptionResult.se_reduction` compares the reported `se`
+with `se_unadjusted`, the independent-unit Welch SE of the unadjusted difference
+in means on the same retained cells. The two standard errors differ in more than
+absorption: the reported SE clusters at the factor level, and the reference
+treats units as independent. Read `se_reduction` as that comparison, not as the
+precision gained from absorbing the factor alone.
+
+With `pooling="none"` absorption is off, but the value can still be nonzero
+because the factor-level clustering stays active. A negative value means the
+reported SE is larger than the reference; it does not by itself show that
+absorbing the factor cost precision.
+
 
 ## References and assumptions
 
