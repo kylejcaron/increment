@@ -652,7 +652,7 @@ string, such as `columns="lift"`, raises `results.frame.columns_string`; pass
   names the reason.
 - A fixed-horizon mean row whose arm summaries block the log scale:
   `r.relative_unavailable_reason` is `"nonpositive_arm_mean"` (an arm mean is
-  zero or negative), `"delta_method_unreliable"` (an arm mean is close to zero
+  zero or negative; for a CUPED ratio, an adjusted numerator counts), `"delta_method_unreliable"` (an arm mean is close to zero
   relative to its standard error) or `"zero_variance"` (one arm's outcomes are
   constant). There is **no** relative lift and **no** relative set. An otherwise
   estimable row keeps its additive difference in `r.abs_diff`; check `r.abs_lb`

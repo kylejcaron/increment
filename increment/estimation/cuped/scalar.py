@@ -555,16 +555,57 @@ class RatioCupedFit:
         metric, applied once per component with that component's own
         Jacobian, and it collapses to the fitted thetas when the two arms'
         adjusted ratios agree.
+
+        A denominator Jacobian entry of zero (an adjusted numerator of zero on the absolute
+        scale) leaves that arm's per-component slope undefined, so both arms take
+        :meth:`_anchored_projected` instead.
         """
         num_t, den_t = self.adjusted_components(treatment)
         num_c, den_c = self.adjusted_components(control)
         a_t, b_t = jacobian(num_t, den_t)
         a_c, b_c = jacobian(num_c, den_c)
+        if b_t == 0.0 or b_c == 0.0:
+            return self._anchored_projected(treatment, control, jacobian)
         slope_num_t, slope_num_c = self.numerator.contrast_slopes(treatment, control, a_t, -a_c)
         slope_den_t, slope_den_c = self.denominator.contrast_slopes(treatment, control, -b_t, b_c)
         return (
             self._arm_moments(treatment, num_t, den_t, slope_num_t, slope_den_t),
             self._arm_moments(control, num_c, den_c, slope_num_c, slope_den_c),
+        )
+
+    def _anchored_projected(
+        self,
+        treatment: ArmStats,
+        control: ArmStats,
+        jacobian: Callable[[float, float], tuple[float, float]],
+    ) -> tuple[AdjustedRatioMoments, AdjustedRatioMoments]:
+        """Adjusted moments with the whole residual slope on the numerator.
+
+        Each arm contributes ``j_N * Y_N + j_D * Y_D + kappa * X`` to the contrast, where
+        ``(j_N, j_D)`` is the signed Jacobian in the adjusted components and ``kappa`` carries the
+        shared pooled anchor: ``kappa_a = -j_a . theta + w_a * sum_b j_b . theta`` with
+        ``w_a = n_a / N``. The numerator takes the residual slope ``-kappa / j_N`` and the
+        denominator keeps its raw residual, so the arm's variance is that of the same linear form
+        as :meth:`_projected`. ``j_N`` is ``1/den`` here, nonzero wherever the projection is
+        defined. The denominator entry ``j_D`` can be zero at a zero ratio, so no slope divides
+        by it. The reported component covariance differs from :meth:`_projected`'s; only the
+        quadratic form the variance reductions read is the same.
+        """
+        num_t, den_t = self.adjusted_components(treatment)
+        num_c, den_c = self.adjusted_components(control)
+        a_t, b_t = jacobian(num_t, den_t)
+        a_c, b_c = jacobian(num_c, den_c)
+        theta_num, theta_den = self.numerator.theta, self.denominator.theta
+        # Signed Jacobians of the contrast: the control arm enters with a minus sign.
+        dot_t = a_t * theta_num - b_t * theta_den
+        dot_c = -a_c * theta_num + b_c * theta_den
+        n = treatment.n + control.n
+        total = dot_t + dot_c
+        kappa_t = -dot_t + (treatment.n / n) * total
+        kappa_c = -dot_c + (control.n / n) * total
+        return (
+            self._arm_moments(treatment, num_t, den_t, -kappa_t / a_t, 0.0),
+            self._arm_moments(control, num_c, den_c, kappa_c / a_c, 0.0),
         )
 
     def at_fitted_slopes(self, arm: ArmStats) -> AdjustedRatioMoments:

@@ -239,6 +239,8 @@ relative lift is unavailable, and the additive difference with its Welch `t` int
 row's result. `r.relative_unavailable_reason` names the cause:
 
 - `"nonpositive_arm_mean"`: an arm mean is zero or negative, so the log ratio is undefined.
+  For a CUPED ratio metric, an arm whose CUPED-adjusted numerator is zero or negative takes
+  this reason and keeps its additive row; a non-positive adjusted denominator is still refused.
 - `"delta_method_unreliable"`: an arm mean is close to zero relative to its standard error
   (a combined log-scale standard error of 0.5 or more), where the log-scale approximation
   no longer holds.
