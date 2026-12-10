@@ -234,7 +234,7 @@ tests/power/_sequential.py 11
 tests/power/test_binomial_planning.py 27
 tests/power/test_calibration.py 1
 tests/power/test_cluster_design_effect.py 2
-tests/power/test_core.py 27
+tests/power/test_core.py 26
 tests/power/test_curve.py 2
 tests/power/test_evaluation_budget.py 6
 tests/power/test_hybrid_planning.py 6
