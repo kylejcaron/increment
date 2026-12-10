@@ -11,7 +11,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, fields
 from datetime import date, datetime
 from hashlib import sha256
-from typing import TYPE_CHECKING, Any, Literal, NoReturn, cast
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple, NoReturn, cast
 
 from pydantic import Field, PrivateAttr, field_serializer, field_validator, model_validator
 from pydantic_core import PydanticCustomError
@@ -534,6 +534,17 @@ class SourceReadoutScope(_ReadoutModel):
     rosters: tuple[PopulationRoster, ...]
     decision_complete_by_population: Mapping[Population, bool]
     integrity: tuple[IntegrityResult, ...] = ()
+
+
+class CheckpointAccounting(NamedTuple):
+    """A registered checkpoint's assigned-population integrity and rosters.
+
+    An as-of projection carries these forward so the projected collection reports
+    the checkpoint's own assignment check and declared roster.
+    """
+
+    integrity: tuple[IntegrityResult, ...]
+    rosters: tuple[PopulationRoster, ...]
 
 
 class ReadoutScope(_ReadoutModel):

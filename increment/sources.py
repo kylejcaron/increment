@@ -594,6 +594,50 @@ def _cube_assignment_counts(
     return candidate
 
 
+def _checkpoint_assignment_counts(
+    rows: Sequence[Mapping[str, object]],
+    *,
+    boolean_count_aliases: Mapping[str, str],
+    version: int,
+) -> dict[str, int] | None:
+    """Counts for a registered checkpoint: the sealed snapshot is the authority.
+
+    The outer stamp mirrors the snapshot. It may be absent, equal the snapshot
+    counts, or equal them without accounting labels (the arms-only projection
+    written before labels were stamped). Anything else is an inconsistent envelope.
+    A stamp over a snapshot without counts is accepted only from the previous sequential
+    format, whose snapshots predate sealed counts; the stamp is dropped. The current format
+    must carry counts alongside its stamp.
+    """
+    from increment.sequential_state import sequential_refuse, snapshot_from_json
+
+    snapshot = snapshot_from_json(cast("str", rows[0][SEQUENTIAL_SNAPSHOT_FIELD]))
+    snapshot_counts = (
+        None if snapshot.assignment_counts is None else dict(snapshot.assignment_counts)
+    )
+    if rows[0].get(ASSIGNMENT_COUNTS_FIELD) is None:
+        return snapshot_counts
+    stamped = _cube_assignment_counts(rows, boolean_count_aliases=boolean_count_aliases)
+    if stamped is None:
+        sequential_refuse("source.invalid", "checkpoint assignment-count stamp is malformed")
+    if snapshot_counts is None:
+        if version != SEQUENTIAL_MOMENTS_FORMAT:
+            return None
+        sequential_refuse(
+            "source.invalid", "checkpoint assignment-count stamp has no snapshot counts"
+        )
+    arms_only = {
+        group: count
+        for group, count in snapshot_counts.items()
+        if group not in {MIXED_ASSIGNMENT_LABEL, UNASSIGNED_LABEL}
+    }
+    if stamped not in (snapshot_counts, arms_only):
+        sequential_refuse(
+            "source.invalid", "checkpoint assignment-count stamp disagrees with the snapshot"
+        )
+    return snapshot_counts
+
+
 def _validated_cube_assignment_counts(
     rows: Sequence[Mapping[str, object]],
     *,
@@ -950,10 +994,16 @@ def _check_moments_format(
             _refuse(_MOMENTS_DUPLICATE_ROWS, key=key)
         seen_keys.add(key)
     evidence = _cube_evidence(evidence_payloads, version, cube_identity, out)
-    assignment_counts = _validated_cube_assignment_counts(
-        rows,
-        boolean_count_aliases=boolean_count_aliases,
-        design_summary=envelope_identity is not None,
+    assignment_counts = (
+        _checkpoint_assignment_counts(
+            rows, boolean_count_aliases=boolean_count_aliases, version=version
+        )
+        if sequential_checkpoint
+        else _validated_cube_assignment_counts(
+            rows,
+            boolean_count_aliases=boolean_count_aliases,
+            design_summary=envelope_identity is not None,
+        )
     )
     if trigger_rows not in {0, len(rows)}:
         _refuse(
@@ -2235,13 +2285,8 @@ def export_source_moments(
             SOURCE_IDENTITY_FIELD: identity_payload,
         }
         if snapshot.assignment_counts is not None:
-            accounting_labels = {MIXED_ASSIGNMENT_LABEL, UNASSIGNED_LABEL}
             row[ASSIGNMENT_COUNTS_FIELD] = json.dumps(
-                {
-                    group: count
-                    for group, count in snapshot.assignment_counts.items()
-                    if group not in accounting_labels
-                },
+                dict(snapshot.assignment_counts),
                 sort_keys=True,
                 separators=(",", ":"),
             )

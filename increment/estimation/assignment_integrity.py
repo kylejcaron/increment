@@ -195,7 +195,14 @@ def assignment_integrity(
             status="not_checked_missing_declaration",
             code="integrity.allocation_missing_or_nonconstant",
         )
-    if counts is None or not cumulative or not _enrolled_arm_units(counts):
+    if counts is None or not cumulative:
+        return IntegrityResult(
+            **common,
+            status="not_checked_missing_counts",
+            code="integrity.counts_missing",
+        )
+    if not _enrolled_arm_units(counts):
+        common["observed"] = {}
         return IntegrityResult(
             **common,
             status="not_checked_missing_counts",

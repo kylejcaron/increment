@@ -225,6 +225,8 @@ Scoped result collections also carry qualifications in their default
 qualifications, availability, multiplicity, advisories, and row qualifications.
 A failed integrity check remains visible beside the results, and
 `not_rejected` means no detected mismatch, not proof of valid randomization.
+An as-of result keeps the failed integrity check of the finalized assigned checkpoint it
+reads, together with that checkpoint's declared roster.
 The collection display includes retained scope even when filtering leaves no
 visible rows.
 

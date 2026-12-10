@@ -184,6 +184,73 @@ def test_independent_assignment_with_unequal_expected_shares_uses_declared_ratio
     assert result.expected == {"control": 0.8, "treatment": 0.2}
 
 
+@pytest.mark.parametrize(
+    "counts",
+    [
+        {},
+        {"control": 0, "treatment": 0},
+        {"control": 0, "treatment": 0, "(unassigned)": 3},
+    ],
+)
+def test_known_empty_assigned_counts_are_unevaluated_with_declared_roster(counts):
+    from increment.estimation.assignment_integrity import assignment_integrity
+
+    result = assignment_integrity(_design(), counts)
+    assert result.status == "not_checked_missing_counts"
+    assert result.code == "integrity.counts_missing"
+    assert result.analysis_population == "assigned"
+    assert result.construction == "none"
+    assert result.observed == {}
+    assert result.expected == {"control": 0.5, "treatment": 0.5}
+
+
+def test_stray_undeclared_arm_with_units_still_refuses():
+    from increment.errors import InvalidRequestError
+    from increment.estimation.assignment_integrity import assignment_integrity
+
+    with pytest.raises(InvalidRequestError) as refused:
+        assignment_integrity(_design(), {"control": 0, "treatment": 0, "holdout": 5})
+    assert refused.value.code == "estimation.diagnostics.expected_keys_do"
+
+
+def test_direct_zero_total_srm_still_refuses():
+    from increment.errors import InvalidRequestError
+    from increment.estimation.diagnostics import sample_ratio_mismatch
+
+    with pytest.raises(InvalidRequestError) as refused:
+        sample_ratio_mismatch(
+            {"control": 0, "treatment": 0},
+            expected={"control": 0.5, "treatment": 0.5},
+        )
+    assert refused.value.code == "estimation.diagnostics.total_observed_count"
+
+
+@pytest.mark.parametrize(
+    "design,code",
+    [
+        (_design(None), "integrity.allocation_scheme_missing"),
+        (_design("adaptive"), "integrity.allocation_scheme_unsupported"),
+    ],
+)
+def test_declaration_precedence_holds_for_known_empty_counts(design, code):
+    from increment.estimation.assignment_integrity import assignment_integrity
+
+    result = assignment_integrity(design, {"control": 0, "treatment": 0})
+    assert result.code == code
+    assert result.expected == {"control": 0.5, "treatment": 0.5}
+
+
+def test_positive_enrollment_with_an_empty_arm_keeps_srm_classification():
+    from increment.estimation.assignment_integrity import assignment_integrity
+    from increment.estimation.diagnostics import sample_ratio_mismatch
+
+    counts = {"control": 30, "treatment": 0}
+    expected = sample_ratio_mismatch(counts, expected={"control": 0.5, "treatment": 0.5})
+    result = assignment_integrity(_design(), counts)
+    assert result.code != "integrity.counts_missing"
+    assert (result.status == "failed") == expected.is_srm
+
+
 def test_experiment_declaration_round_trips_and_resolves_to_randomized_design():
     import datetime as dt
 

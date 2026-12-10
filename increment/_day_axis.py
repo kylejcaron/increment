@@ -1381,6 +1381,7 @@ def _scope_day_axis_rows(  # noqa: PLR0913
     identity_rows: Sequence[Any] | None = None,
     advisories: CellAdvisories | None = None,
     family_cells: Sequence[CellKey] = (),
+    checkpoint_accounting: Any = None,
 ):
     """Attach source-local scope, and a skip metric's population to its lift rows.
 
@@ -1437,6 +1438,7 @@ def _scope_day_axis_rows(  # noqa: PLR0913
         artifact_provenance=artifact_provenance(source),
         advisories={} if advisories is None else advisories,
         family_cells=family_cells,
+        checkpoint_accounting=checkpoint_accounting,
     )
     if result.metadata is not None:
         from increment._immutable import _FrozenMapping
@@ -1810,6 +1812,7 @@ class DayAxisReadouts:
             correction = normalize_display_correction(asof_policy.correction)
             checkpoint_advisories: dict[CellKey, tuple[ReadoutAdvisory, ...]] = {}
             unrequested: list[Any] = []
+            checkpoint: list[Any] = []
             rows = readouts.asof_lift(
                 self._src,
                 metrics=[m.name for m in req.metrics],
@@ -1821,6 +1824,7 @@ class DayAxisReadouts:
                 _population=req.population,
                 _cell_advisories=checkpoint_advisories,
                 _unrequested=unrequested,
+                _checkpoint=checkpoint,
             )
             source_by_dimension = {
                 breakout.property: breakout.source
@@ -1846,6 +1850,7 @@ class DayAxisReadouts:
                     execution_context=self._metadata_context,
                     scope=scope,
                     family_cells=tuple(CellKey.from_row(row) for row in unrequested_projected),
+                    checkpoint_accounting=checkpoint[0] if checkpoint else None,
                     advisories=carried_advisories(
                         checkpoint_advisories, zip(rows, projected, strict=True)
                     ),

@@ -48,6 +48,7 @@ if TYPE_CHECKING:
     from increment.declarations import CellKey
     from increment.estimation.advisory import ReadoutAdvisory
     from increment.estimation.inference import Prior
+    from increment.estimation.readout_types import CheckpointAccounting
     from increment.semantics.design import Randomized
     from increment.semantics.models import Metric
 
@@ -278,6 +279,7 @@ def _sequential_asof_rows(
     configs: Sequence[Any],
     advisories: dict[CellKey, tuple[ReadoutAdvisory, ...]] | None,
     unrequested: list[LiftEstimate] | None = None,
+    checkpoint: list[CheckpointAccounting] | None = None,
 ) -> list[LiftEstimate]:
     """One population's current checkpoint rows, labelled with that chain's reveal cursor.
 
@@ -286,9 +288,15 @@ def _sequential_asof_rows(
     *advisories*, when given, receives the labelled rows' typed advisories.
     *unrequested*, when given, receives the population's other checkpoint rows, labelled
     the same way, so the look's families list members the request leaves out.
+    *checkpoint*, when given, receives the population's assignment check and roster.
     """
     from increment._sequential_readouts import sequential_readout
-    from increment.estimation.readout_types import CellKey, carried_advisories, cell_advisories
+    from increment.estimation.readout_types import (
+        CellKey,
+        CheckpointAccounting,
+        carried_advisories,
+        cell_advisories,
+    )
     from increment.readouts._evidence import current_source_snapshot
     from increment.readouts._sequential_scope import scope_sequential_results
     from increment.sequential_state import sequential_refuse
@@ -316,6 +324,22 @@ def _sequential_asof_rows(
     if advisories is not None and rows.metadata is not None:
         recorded = {record.cell: record.advisories for record in rows.metadata.cells}
         advisories.update(carried_advisories(recorded, zip(scoped, labelled, strict=True)))
+    if checkpoint is not None and rows.metadata is not None:
+        source_scope = next(iter(rows.metadata.scope.by_source.values()))
+        checkpoint.append(
+            CheckpointAccounting(
+                integrity=tuple(
+                    result
+                    for result in source_scope.integrity
+                    if result.analysis_population == population
+                ),
+                rosters=tuple(
+                    roster
+                    for roster in source_scope.rosters
+                    if roster.analysis_population == population
+                ),
+            )
+        )
     if unrequested is not None:
         population_rows = (
             checkpoint_rows
@@ -352,6 +376,7 @@ def asof_lift(
     _population: Literal["assigned", "triggered"] = "assigned",
     _cell_advisories: dict[CellKey, tuple[ReadoutAdvisory, ...]] | None = None,
     _unrequested: list[LiftEstimate] | None = None,
+    _checkpoint: list[CheckpointAccounting] | None = None,
 ) -> list[LiftEstimate]:
     """As-of relative lift under the source's declared plan.
 
@@ -419,6 +444,7 @@ def asof_lift(
             configs=resolved_configs,
             advisories=_cell_advisories,
             unrequested=_unrequested,
+            checkpoint=_checkpoint,
         )
     if design.mechanism == "encouragement":
         refuse_encouragement_asof_margin(selected, plan)
