@@ -238,8 +238,6 @@ tests/oracles/test_winsor_positive_roots_oracle.py 1
 # The existing two imports support sentinel and label contracts. The third lets
 # this parity case derive frame inputs from exact prepared unit slices.
 tests/parity_harness/cases.py 3
-# A moments replay's skip population is checked against the one private label formatter.
-tests/parity_harness/runner.py 1
 tests/power/_sequential.py 11
 tests/power/test_binomial_planning.py 27
 tests/power/test_calibration.py 1

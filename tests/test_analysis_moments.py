@@ -632,14 +632,17 @@ def test_portable_subset_validates_only_selected_winsorization_declarations(tmp_
     assert global_refusal.value.code == "moments.format.mixed"
 
 
-def _score_spec(*, cuped: bool, missing: Any = "error") -> MetricSpec:
-    """``score``, with two scalar CUPED families when ``cuped``: those export in format 13."""
+def _score_spec(*, cuped: bool, missing: Any = "error", families: int = 2) -> MetricSpec:
+    """``score``, with ``families`` scalar CUPED families when ``cuped``.
+
+    Two families export in format 13; one exports in format 12.
+    """
     from increment import Method
     from increment.frame import CupedCovariate
 
     methods = tuple(
         Method.cuped(name=column, covariates=CupedCovariate(name=column, kind="continuous"))
-        for column in (("history_a", "history_b") if cuped else ())
+        for column in (("history_a", "history_b")[:families] if cuped else ())
     )
     return MetricSpec(
         name="score",
@@ -651,7 +654,7 @@ def _score_spec(*, cuped: bool, missing: Any = "error") -> MetricSpec:
 
 
 def _exported_score_rows(
-    tmp_path, *, cuped: bool, zero_filled: bool = False
+    tmp_path, *, cuped: bool, zero_filled: bool = False, families: int = 2
 ) -> list[dict[str, Any]]:
     """Export a unit summary of 40 units per arm whose every tenth ``score`` is missing.
 
@@ -680,7 +683,7 @@ def _exported_score_rows(
         group="arm",
         control="control",
         metrics=[
-            _score_spec(cuped=cuped, missing="skip"),
+            _score_spec(cuped=cuped, missing="skip", families=families),
             *(
                 [MetricSpec(name="filled", value_column="score", missing="zero")]
                 if zero_filled
@@ -691,7 +694,7 @@ def _exported_score_rows(
     path = tmp_path / "score.parquet"
     export_moments(experiment, resolver, path)
     rows = pq.read_table(path).to_pylist()
-    assert {row["moments_format"] for row in rows} == {13 if cuped else 12}
+    assert {row["moments_format"] for row in rows} == {13 if cuped and families > 1 else 12}
     return rows
 
 
@@ -721,6 +724,170 @@ def test_cuped_evidence_moments_export_preserves_skip_missingness(tmp_path):
     # Each outcome row and evidence envelope carries the same canonical map.
     assert {row.get("record_kind") for row in rows} == {None, "cuped_evidence"}
     assert {row.get("metric_missingness") for row in rows} == {'{"score":"skip"}'}
+
+
+def _control_skipped_table():
+    """Six units per arm; every control ``score`` is missing and the metric skips it."""
+    import math
+
+    import pyarrow as pa
+
+    return pa.Table.from_pylist(
+        [
+            {
+                "unit": f"{arm}-{i}",
+                "arm": arm,
+                "score": None if arm == "control" else 5.0 + math.sin(i),
+            }
+            for arm in ("control", "treatment")
+            for i in range(6)
+        ]
+    )
+
+
+def _outcome_cells(readouts: object) -> dict[tuple[str, str], tuple[object, ...]]:
+    return {
+        (row.metric, row.group_id): (row.failure_code, row.family_size, row.discovery)
+        for row in cast(list[Any], readouts)
+    }
+
+
+def test_all_control_skipped_moments_export_reopens_to_the_live_missing_cell(tmp_path):
+    import pyarrow.parquet as pq
+
+    spec = MetricSpec(name="score", type="mean", missing="skip")
+    experiment, resolver = from_frame(
+        _control_skipped_table(),
+        shape="summary",
+        unit="unit",
+        group="arm",
+        control="control",
+        metrics=[spec],
+    )
+    live = _outcome_cells(run(experiment, resolver).readout())
+    path = tmp_path / "control_skipped.parquet"
+    export_moments(experiment, resolver, path)
+
+    replay_experiment, replay_resolver = from_moments(
+        pq.read_table(path).to_pylist(), metrics=[spec], control="control"
+    )
+    replay = _outcome_cells(run(replay_experiment, replay_resolver).readout())
+
+    assert live[("score", "treatment")][0] == "readout.cell.missing_metric_observations"
+    assert replay == live
+
+
+@pytest.mark.filterwarnings("ignore::increment.errors.IncrementWarning")
+def test_healthy_secondary_keeps_its_family_when_a_sibling_skips_all_control(tmp_path):
+    import math
+
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    records = [
+        {
+            "unit": f"{arm}-{i}",
+            "arm": arm,
+            "revenue": float(i % 5) + (1.0 if arm == "treatment" else 0.0),
+            "score": None if arm == "control" else 5.0 + math.sin(i),
+            "score2": float(i % 7) + 1.0 + (3.0 if arm == "treatment" else 0.0),
+        }
+        for arm in ("control", "treatment")
+        for i in range(40)
+    ]
+    metrics = [
+        MetricSpec(name="revenue", type="mean"),
+        MetricSpec(name="score", type="mean", missing="skip"),
+        MetricSpec(name="score2", type="mean"),
+    ]
+    plan = AnalysisPlan(primary="revenue", secondaries=["score", "score2"], q=0.10)
+    experiment, resolver = from_frame(
+        pa.Table.from_pylist(records),
+        shape="summary",
+        unit="unit",
+        group="arm",
+        control="control",
+        metrics=metrics,
+        plan=plan,
+    )
+    live = _outcome_cells(run(experiment, resolver).readout())
+    path = tmp_path / "family.parquet"
+    export_moments(experiment, resolver, path)
+
+    replay_experiment, replay_resolver = from_moments(
+        pq.read_table(path).to_pylist(), metrics=metrics, control="control", plan=plan
+    )
+    replay = _outcome_cells(run(replay_experiment, replay_resolver).readout())
+
+    assert replay == live
+    assert live[("score2", "treatment")][1:] == (2, True)
+    assert live[("score", "treatment")][0] == "readout.cell.missing_metric_observations"
+
+
+@pytest.mark.parametrize("cuped", [False, True], ids=["format-12", "format-13"])
+def test_moments_missing_value_account_counts_each_unit_once(tmp_path, cuped):
+    from increment.frame import synthesise_metric
+    from increment.sources import MomentsSource
+
+    spec = _score_spec(cuped=cuped, missing="skip")
+    rows = _exported_score_rows(tmp_path, cuped=cuped)
+    source = MomentsSource(rows, metrics=[synthesise_metric(spec)], study_id="moments")
+
+    account = source.missing_value_account(synthesise_metric(spec))
+
+    # Every tenth unit is missing: four per arm of forty, however many envelopes ride along.
+    assert account is not None
+    assert account.units_by_arm == {"control": 40, "treatment": 40}
+    assert account.observed_by_arm == {"control": 36, "treatment": 36}
+
+
+def test_single_cuped_family_moments_account_counts_outcome_rows(tmp_path):
+    from increment.frame import synthesise_metric
+    from increment.sources import MomentsSource
+
+    spec = _score_spec(cuped=True, missing="skip", families=1)
+    rows = _exported_score_rows(tmp_path, cuped=True, families=1)
+    source = MomentsSource(rows, metrics=[synthesise_metric(spec)], study_id="moments")
+
+    account = source.missing_value_account(synthesise_metric(spec))
+
+    # One CUPED family leaves the outcome rows in format 12, tagged with the covariate role.
+    assert account is not None
+    assert account.units_by_arm == {"control": 40, "treatment": 40}
+    assert account.observed_by_arm == {"control": 36, "treatment": 36}
+
+    experiment, resolver = from_moments(rows, metrics=[spec], control="control")
+    replay = [
+        row for row in _lift_rows(view_readout(experiment, resolver)) if row.metric == "score"
+    ]
+    assert replay and all(row.failure_code is None for row in replay)
+
+
+def test_all_control_skipped_moments_account_reports_zero_observed_control(tmp_path):
+    import pyarrow.parquet as pq
+
+    from increment.frame import synthesise_metric
+    from increment.sources import MomentsSource
+
+    spec = MetricSpec(name="score", type="mean", missing="skip")
+    experiment, resolver = from_frame(
+        _control_skipped_table(),
+        shape="summary",
+        unit="unit",
+        group="arm",
+        control="control",
+        metrics=[spec],
+    )
+    path = tmp_path / "control_skipped.parquet"
+    export_moments(experiment, resolver, path)
+    rows = pq.read_table(path).to_pylist()
+    source = MomentsSource(rows, metrics=[synthesise_metric(spec)], study_id="moments")
+
+    account = source.missing_value_account(synthesise_metric(spec))
+
+    assert account is not None
+    assert account.units_by_arm == {"control": 6, "treatment": 6}
+    assert account.observed_by_arm == {"control": 0, "treatment": 6}
 
 
 @pytest.mark.parametrize("cuped", [False, True], ids=["format-12", "format-13"])
@@ -1590,3 +1757,180 @@ def test_boolean_moment_control_preserves_count_only_literal_false(tmp_path):
         row["group_id"] = True if row["group_id"] == "treatment" else "treatment"
     replay_experiment, replay_resolver = from_moments(rows, metrics={"y": "mean"}, control="False")
     assert unit_counts(replay_experiment, replay_resolver) == expected_counts
+
+
+def test_rowless_moments_export_refuses_without_writing_or_overwriting(tmp_path):
+    import pyarrow as pa
+
+    records = [
+        {"unit": f"{arm}-{i}", "arm": arm, "score": None}
+        for arm in ("control", "treatment")
+        for i in range(6)
+    ]
+    experiment, resolver = from_frame(
+        pa.Table.from_pylist(records),
+        shape="summary",
+        unit="unit",
+        group="arm",
+        control="control",
+        metrics=[MetricSpec(name="score", type="mean", missing="skip")],
+    )
+    path = tmp_path / "rowless.parquet"
+    path.write_bytes(b"previous export")
+    with pytest.raises(CapabilityError) as refused:
+        export_moments(experiment, resolver, path)
+    assert refused.value.code == "evidence.operation_unavailable"
+    assert path.read_bytes() == b"previous export"
+    absent = tmp_path / "absent.parquet"
+    with pytest.raises(CapabilityError):
+        export_moments(experiment, resolver, absent)
+    assert not absent.exists()
+
+
+def _cuped_metric(name: str, missing: Any) -> MetricSpec:
+    """``name`` with two scalar CUPED families, each adjusting on its own history column."""
+    from increment import Method
+    from increment.frame import CupedCovariate
+
+    methods = tuple(
+        Method.cuped(name=column, covariates=CupedCovariate(name=column, kind="continuous"))
+        for column in (f"{name}_history_a", f"{name}_history_b")
+    )
+    return MetricSpec(
+        name=name,
+        type="mean",
+        missing=missing,
+        decision_method=methods[0],
+        sensitivity_methods=methods[1:],
+    )
+
+
+def test_all_null_multi_family_cuped_export_refuses_without_overwriting(tmp_path):
+    import pyarrow as pa
+
+    records = [
+        {
+            "unit": f"{arm}-{i}",
+            "arm": arm,
+            "score": None,
+            "score_history_a": float(i),
+            "score_history_b": float(2 * i),
+        }
+        for arm in ("control", "treatment")
+        for i in range(6)
+    ]
+    experiment, resolver = from_frame(
+        pa.Table.from_pylist(records),
+        shape="summary",
+        unit="unit",
+        group="arm",
+        control="control",
+        metrics=[_cuped_metric("score", "skip")],
+    )
+    path = tmp_path / "cuped_rowless.parquet"
+    path.write_bytes(b"previous export")
+    with pytest.raises(CapabilityError) as refused:
+        export_moments(experiment, resolver, path)
+    assert refused.value.code == "evidence.operation_unavailable"
+    assert refused.value.context["constructor"] == "FrameTotalsSource"
+    assert path.read_bytes() == b"previous export"
+
+
+@pytest.mark.parametrize("method_kind", ["multicovariate", "categorical"])
+def test_all_null_skip_categorical_or_multicovariate_cuped_export_refuses_without_overwriting(
+    tmp_path, method_kind
+):
+    import pyarrow as pa
+
+    from increment import Method
+    from increment.frame import CupedCovariate
+
+    if method_kind == "multicovariate":
+        method = Method.cuped_multicovariate(
+            covariates=[
+                CupedCovariate(name="score_history_a", kind="continuous"),
+                CupedCovariate(name="score_history_b", kind="continuous"),
+            ]
+        )
+    else:
+        method = Method.cuped_multicovariate(
+            covariates=CupedCovariate(name="segment", kind="categorical")
+        )
+    records = [
+        {
+            "unit": f"{arm}-{i}",
+            "arm": arm,
+            "score": None,
+            "score_history_a": float(i),
+            "score_history_b": float(2 * i),
+            "segment": "a" if i % 2 else "b",
+        }
+        for arm in ("control", "treatment")
+        for i in range(6)
+    ]
+    experiment, resolver = from_frame(
+        pa.Table.from_pylist(records),
+        shape="summary",
+        unit="unit",
+        group="arm",
+        control="control",
+        metrics=[MetricSpec(name="score", type="mean", missing="skip", decision_method=method)],
+    )
+    path = tmp_path / f"{method_kind}_rowless.parquet"
+    path.write_bytes(b"previous export")
+    with pytest.raises(CapabilityError) as refused:
+        export_moments(experiment, resolver, path)
+    assert refused.value.code == "evidence.operation_unavailable"
+    assert path.read_bytes() == b"previous export"
+
+
+def test_mixed_export_with_rowless_cuped_metric_refuses_without_overwriting(tmp_path):
+    import pyarrow as pa
+
+    metrics = [_cuped_metric("observed", "error"), _cuped_metric("score", "skip")]
+    records = [
+        {
+            "unit": f"{arm}-{i}",
+            "arm": arm,
+            "observed": float(i % 3),
+            "score": None,
+            "observed_history_a": float(i),
+            "observed_history_b": float(2 * i),
+            "score_history_a": float(i),
+            "score_history_b": float(2 * i),
+        }
+        for arm in ("control", "treatment")
+        for i in range(6)
+    ]
+    experiment, resolver = from_frame(
+        pa.Table.from_pylist(records),
+        shape="summary",
+        unit="unit",
+        group="arm",
+        control="control",
+        metrics=metrics,
+    )
+    path = tmp_path / "mixed_cuped.parquet"
+    path.write_bytes(b"previous export")
+    with pytest.raises(CapabilityError) as refused:
+        export_moments(experiment, resolver, path)
+    assert refused.value.code == "moments.cuped_evidence.empty_family"
+    assert path.read_bytes() == b"previous export"
+
+
+def test_write_moments_table_refuses_declared_metrics_without_rows(tmp_path):
+    from increment.sources import MOMENTS_FORMAT, write_moments_table
+
+    path = tmp_path / "empty.parquet"
+    path.write_bytes(b"previous export")
+    with pytest.raises(CapabilityError) as refused:
+        write_moments_table(
+            path, [], MOMENTS_FORMAT, constructor="MomentsSource", metric_declared=True
+        )
+    assert refused.value.code == "evidence.operation_unavailable"
+    assert refused.value.context["constructor"] == "MomentsSource"
+    assert path.read_bytes() == b"previous export"
+
+    metric_free = tmp_path / "metric_free.parquet"
+    write_moments_table(metric_free, [], MOMENTS_FORMAT, constructor="MomentsSource")
+    assert metric_free.exists()

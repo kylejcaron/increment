@@ -35,6 +35,7 @@ from increment._evidence_types import (
     ComplianceArm,
     ComplianceSummary,
     EvidenceSource,
+    MissingValueAccount,
     SourceContext,
     invalid_compliance_state,
     validate_compliance_design_match,
@@ -1744,6 +1745,7 @@ class MomentsSource(SequentialSourceMixin):
         )
         self._rows = stripped
         self._assignment_counts = assignment_counts
+        self._recorded_missingness: dict[str, str] = dict(recorded_missingness or {})
         self._compliance = _validated_compliance_payload(
             compliance_payload,
             study_id=study_id,
@@ -2182,6 +2184,34 @@ class MomentsSource(SequentialSourceMixin):
             return None
         return compliance.arms
 
+    def missing_value_account(self, metric: Metric) -> MissingValueAccount | None:
+        """Enrolled and observed units per arm for a ``missing="skip"`` metric the export recorded.
+
+        Observed counts come from the unit-grain rows of that metric alone, each unit counted
+        once. A skip policy the replay declares without a recorded export has no counts, so it
+        yields no account. A clustered export counts clusters rather than units, so it yields no
+        account either.
+        """
+        if self._recorded_missingness.get(metric.name) != "skip" or self._assignment_counts is None:
+            return None
+        if self._compliance is not None and self._compliance.cluster is not None:
+            return None
+        units = {
+            group: count
+            for group, count in self._assignment_counts.items()
+            if group not in (MIXED_ASSIGNMENT_LABEL, UNASSIGNED_LABEL)
+        }
+        observed = dict.fromkeys(units, 0)
+        for row in self._rows:
+            if row["metric"] != metric.name:
+                continue
+            if row.get("x_role") in (X_SLOT_ROLES["size"], X_SLOT_ROLES["uptake"]):
+                return None
+            group = str(row["group_id"])
+            if group in observed:
+                observed[group] += int(str(row["n"]))
+        return MissingValueAccount(metric.name, units, observed)
+
     def cluster_counts(self) -> dict[str, int]:
         arms = self._exact_cluster_arms()
         if arms is not None:
@@ -2388,7 +2418,13 @@ def export_source_moments(
             trigger_name=context.trigger_name,
             metric_missingness=context.metric_missingness,
         )
-    write_moments_table(path, rows, version)
+    write_moments_table(
+        path,
+        rows,
+        version,
+        constructor=type(source).__name__,
+        metric_declared=bool(context.metrics),
+    )
 
 
 def stamp_fixed_rows(
@@ -2492,9 +2528,34 @@ _MOMENTS_COLUMNS: tuple[tuple[str, str | None], ...] = (
 
 
 def write_moments_table(
-    path: str | Path, rows: Sequence[Mapping[str, object]], version: int
+    path: str | Path,
+    rows: Sequence[Mapping[str, object]],
+    version: int,
+    *,
+    constructor: str,
+    metric_declared: bool = False,
 ) -> None:
-    """Write rows over the union of their columns; envelope and outcome rows differ."""
+    """Write rows over the union of their columns; envelope and outcome rows differ.
+
+    A metric-declared export without outcome rows would reopen without its metrics, so it is
+    refused before the destination is opened, naming ``constructor`` as the source that
+    refused. CUPED evidence envelopes are not outcome rows.
+    """
+    has_outcome_rows = any(row.get("record_kind") != CUPED_EVIDENCE_RECORD for row in rows)
+    if metric_declared and not has_outcome_rows:
+        from increment._evidence_refusals import OPERATION_UNAVAILABLE
+        from increment.errors import refuse
+
+        refuse(
+            OPERATION_UNAVAILABLE,
+            constructor=constructor,
+            requested="export_moments",
+            offered=(),
+            route=(
+                "Its declared metrics have no observed rows; analyse this source directly, "
+                "or save its readout instead of exporting moments"
+            ),
+        )
     import pyarrow as pa
     import pyarrow.parquet as pq
 

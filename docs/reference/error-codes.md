@@ -18970,6 +18970,22 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Registering modules:** `increment._cuped_evidence`
 
+<span id="moments.cuped_evidence.empty_family"></span>
+
+### `moments.cuped_evidence.empty_family`
+
+**Cause and message:**
+
+<p>CUPED metric {metric!r} has no observed rows, so its evidence cannot be exported beside metrics that have them. Remove that metric from the export, or analyse this source directly.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `CapabilityError`
+
+**Context keys:** `metric`
+
+**Registering modules:** `increment._cuped_evidence`
+
 <span id="moments.cuped_evidence.invalid"></span>
 
 ### `moments.cuped_evidence.invalid`
@@ -19120,7 +19136,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/sources.py#L307).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/sources.py#L308).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -23532,7 +23548,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/sources.py#L378).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/sources.py#L379).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
