@@ -634,6 +634,176 @@ def test_checkpoint_export_preserves_captured_assignment_counts_and_omits_legacy
     assert integrity.status == "not_checked_missing_counts"
 
 
+@pytest.mark.parametrize(
+    ("moments_format", "replays"),
+    [
+        pytest.param(10, False, id="current-format-refuses"),
+        pytest.param(9, True, id="legacy-format-replays"),
+    ],
+)
+def test_checkpoint_stamp_over_snapshot_without_counts_follows_moments_format(
+    tmp_path, moments_format, replays
+):
+    import pyarrow.parquet as pq
+
+    from increment.estimators import capture_sequential_snapshot
+    from increment.semantics.design import Randomized
+    from increment.sources import ASSIGNMENT_COUNTS_FIELD, SOURCE_IDENTITY_FIELD
+
+    specs = [MetricSpec(name="outcome", type="conversion")]
+    design = Randomized(
+        control_group="control",
+        allocation={"control": 0.5, "treatment": 0.5},
+        allocation_scheme="independent",
+    )
+    frame = _frame([0, 1] * 24, [1, 1] * 24)
+    analysis = _analysis(frame, specs, _plan(specs, "bernoulli"))
+    _row(analysis)
+    snapshot = sequential_snapshot(*analysis)
+    path = tmp_path / "stamped-without-snapshot-counts.parquet"
+    export_moments(*analysis, path=path)
+    payload = pq.read_table(path).to_pylist()
+    assert payload[0][ASSIGNMENT_COUNTS_FIELD] is not None
+
+    countless_snapshot = capture_sequential_snapshot(
+        snapshot.registration,
+        [
+            {
+                "unit_id": row["unit"],
+                "group_id": row["arm"],
+                "values": {"outcome": row["outcome"]},
+                "segments": {},
+            }
+            for row in frame.to_dict(orient="records")
+        ],
+        source_id=snapshot.registration.source_id,
+        definitions_id=snapshot.registration.definitions_id,
+        finalized=True,
+        reveal_cursor=snapshot.reveal_cursor,
+    )
+    payload[0]["sequential_snapshot"] = countless_snapshot.model_dump_json()
+    payload[0]["moments_format"] = moments_format
+    if replays:
+        payload[0].pop(SOURCE_IDENTITY_FIELD, None)
+
+    if not replays:
+        with pytest.raises(CapabilityError) as refused:
+            from_moments(payload, metrics=specs, design=design)
+        assert refused.value.code == "sequential.source.invalid"
+        return
+
+    replay_experiment, replay_resolver = from_moments(payload, metrics=specs, design=design)
+    assert sequential_snapshot(replay_experiment, replay_resolver).assignment_counts is None
+    readout = view_readout(replay_experiment, replay_resolver)
+    assert readout.metadata is not None
+    integrity = next(iter(readout.metadata.scope.by_source.values())).integrity[0]
+    assert integrity.status == "not_checked_missing_counts"
+
+
+def _accounted_checkpoint_payload(tmp_path):
+    """A registered checkpoint of 20/20 assigned units plus two unassigned audit units."""
+    import pandas as pd
+    import pyarrow.parquet as pq
+
+    from increment.sources import UNASSIGNED_LABEL
+    from tests.binary_sequential_cases import ROUTES, unit_rows
+
+    design = Randomized(
+        control_group="control",
+        allocation={"control": 0.5, "treatment": 0.5},
+        allocation_scheme="independent",
+    )
+    rows = unit_rows(seed=17, n=20)
+    enrollment = rows[0]["enrollment"]
+    rows += [
+        {"user_id": f"unassigned-{i}", "variant": None, "purchase": 0, "enrollment": enrollment}
+        for i in (1, 2)
+    ]
+    specs = [MetricSpec(name="purchase", type="conversion")]
+    analysis = from_frame(
+        pd.DataFrame(rows),
+        shape="summary",
+        unit="user_id",
+        group="variant",
+        design=design,
+        on_unassigned="exclude",
+        metrics=specs,
+        plan=AnalysisPlan(primary="purchase", inference=ROUTES["always_valid"].inference),
+        experiment_id="exp",
+        exposure_date="enrollment",
+    )
+    snapshot = sequential_snapshot(*analysis)
+    assert snapshot.assignment_counts == {"control": 20, "treatment": 20, UNASSIGNED_LABEL: 2}
+    path = tmp_path / "accounted-checkpoint.parquet"
+    export_moments(*analysis, path=path)
+    payload = pq.read_table(path).to_pylist()
+    return payload, design, specs, snapshot
+
+
+def test_checkpoint_export_replays_every_captured_assignment_count(tmp_path):
+    import json
+
+    from increment.sources import ASSIGNMENT_COUNTS_FIELD
+
+    payload, design, specs, snapshot = _accounted_checkpoint_payload(tmp_path)
+    assert json.loads(payload[0][ASSIGNMENT_COUNTS_FIELD]) == dict(snapshot.assignment_counts)
+
+    replay_experiment, replay_resolver = from_moments(payload, metrics=specs, design=design)
+    assert cast(Any, held_source(replay_resolver)).unit_counts() == dict(snapshot.assignment_counts)
+    assert (
+        sequential_snapshot(replay_experiment, replay_resolver).assignment_counts
+        == snapshot.assignment_counts
+    )
+
+
+@pytest.mark.parametrize(
+    "stamp",
+    [
+        pytest.param("not json", id="malformed"),
+        pytest.param({"control": 21, "treatment": 20}, id="disagrees-with-snapshot"),
+        pytest.param({"control": 20, "treatment": 20, "extra": 1}, id="extra-label"),
+    ],
+)
+def test_checkpoint_assignment_stamp_that_disagrees_with_snapshot_is_refused(tmp_path, stamp):
+    import json
+
+    from increment.sources import ASSIGNMENT_COUNTS_FIELD
+
+    payload, design, specs, _ = _accounted_checkpoint_payload(tmp_path)
+    payload[0][ASSIGNMENT_COUNTS_FIELD] = stamp if isinstance(stamp, str) else json.dumps(stamp)
+
+    with pytest.raises(CapabilityError) as refused:
+        from_moments(payload, metrics=specs, design=design)
+    assert refused.value.code == "sequential.source.invalid"
+
+
+def test_checkpoint_arms_only_assignment_stamp_recovers_snapshot_counts(tmp_path):
+    """Checkpoints stamped before accounting labels were exported still replay their full counts."""
+    import json
+
+    from increment.sources import ASSIGNMENT_COUNTS_FIELD
+
+    payload, design, specs, snapshot = _accounted_checkpoint_payload(tmp_path)
+    payload[0][ASSIGNMENT_COUNTS_FIELD] = json.dumps({"control": 20, "treatment": 20})
+
+    replay_experiment, replay_resolver = from_moments(payload, metrics=specs, design=design)
+    assert cast(Any, held_source(replay_resolver)).unit_counts() == dict(snapshot.assignment_counts)
+
+
+def test_checkpoint_without_assignment_stamp_replays_sealed_snapshot_counts(tmp_path):
+    from increment.sources import ASSIGNMENT_COUNTS_FIELD
+
+    payload, design, specs, snapshot = _accounted_checkpoint_payload(tmp_path)
+    del payload[0][ASSIGNMENT_COUNTS_FIELD]
+
+    replay_experiment, replay_resolver = from_moments(payload, metrics=specs, design=design)
+    assert cast(Any, held_source(replay_resolver)).unit_counts() == dict(snapshot.assignment_counts)
+    assert (
+        sequential_snapshot(replay_experiment, replay_resolver).assignment_counts
+        == snapshot.assignment_counts
+    )
+
+
 def test_checkpoint_assignment_counts_are_immutable_after_validation():
     from typing import cast
 
@@ -1355,7 +1525,7 @@ def test_panel_common_window_only_reveals_finalized_units_and_current_asof(axis,
 
 
 @pytest.mark.parametrize("axis", ["calendar", "nullable_unsigned", "string"])
-def test_empty_registered_panel_with_observation_end_can_capture_before_enrollment(axis):
+def test_empty_registered_panel_with_observation_end_can_capture_before_enrollment(axis, tmp_path):
     """A registered panel with no rows yet keeps its declared observation end, and a capture
     before enrollment reveals no unit through the requested day."""
     import pandas as pd
@@ -1385,6 +1555,11 @@ def test_empty_registered_panel_with_observation_end_can_capture_before_enrollme
             }
         )
         as_of, end = (date(2026, 1, 1), date(2026, 1, 4)) if axis == "calendar" else ("d1", "d4")
+    design = Randomized(
+        control_group="control",
+        allocation={"control": 0.5, "treatment": 0.5},
+        allocation_scheme="independent",
+    )
     experiment, resolver = from_frame(
         frame,
         shape="panel",
@@ -1392,15 +1567,30 @@ def test_empty_registered_panel_with_observation_end_can_capture_before_enrollme
         group="arm",
         date="day",
         exposure_date="exposed",
-        control="control",
         metrics=specs,
         experiment_id="experiment",
         observation_end=end,
-        plan=_plan(specs, "bernoulli", date="day", exposure_date="exposed"),
+        plan=_plan(specs, "bernoulli", date="day", exposure_date="exposed", design=design),
+        design=design,
     )
     snapshot = workflows.capture_sequential(experiment, resolver, finalized=True, as_of=as_of)
     assert not snapshot.records
     assert snapshot.reveal_cursor == as_of
+    import pyarrow.parquet as pq
+
+    from increment import run
+
+    path = tmp_path / "empty-checkpoint.parquet"
+    export_moments(experiment, resolver, path=path)
+    replay_experiment, replay_resolver = from_moments(
+        pq.read_table(path).to_pylist(), metrics=specs, design=design
+    )
+    result = run(replay_experiment, replay_resolver, estimands=("itt",))
+    assert result is not None
+    readout = view_readout(replay_experiment, replay_resolver)
+    integrity = next(iter(readout.metadata.scope.by_source.values())).integrity[0]
+    assert integrity.status == "not_checked_missing_counts"
+    assert integrity.code == "integrity.counts_missing"
 
 
 @pytest.mark.parametrize("backend", ["pandas", "polars", "pyarrow"])
@@ -3196,3 +3386,98 @@ def test_zero_event_enrolled_control_keeps_its_decision():
 
 
 pytestmark = pytest.mark.integration
+
+
+def _finalized_checkpoint_panel(controls):
+    """One finalized assigned checkpoint: `controls` control units and two treatment units."""
+    import pyarrow as pa
+
+    specs = [MetricSpec(name="outcome", type="conversion", window_days=2)]
+    units = [f"c{i}" for i in range(controls)] + ["t0", "t1"]
+    arms = ["control"] * controls + ["treatment"] * 2
+    frame = pa.table(
+        {
+            "unit": pa.array(units, pa.string()),
+            "arm": pa.array(arms, pa.string()),
+            "day": pa.array(["d1"] * len(units), pa.string()),
+            "exposed": pa.array(["d1"] * len(units), pa.string()),
+            "outcome": pa.array([0.0] * len(units), pa.float64()),
+        }
+    )
+    design = Randomized(
+        control_group="control",
+        allocation={"control": 0.5, "treatment": 0.5},
+        allocation_scheme="independent",
+    )
+    experiment, resolver = from_frame(
+        frame,
+        shape="panel",
+        unit="unit",
+        group="arm",
+        date="day",
+        exposure_date="exposed",
+        metrics=specs,
+        experiment_id="experiment",
+        observation_end="d4",
+        plan=_plan(specs, "bernoulli", date="day", exposure_date="exposed", design=design),
+        design=design,
+    )
+    workflows.capture_sequential(experiment, resolver, finalized=True, as_of="d4")
+    return experiment, resolver
+
+
+@pytest.mark.parametrize(("controls", "failed"), [(21, True), (20, False)])
+def test_registered_asof_projection_keeps_checkpoint_integrity_and_roster(controls, failed):
+    """The as-of projection of one finalized assigned checkpoint keeps that checkpoint's
+    integrity result and its declared roster."""
+    experiment, resolver = _finalized_checkpoint_panel(controls)
+    rows = view_readout(
+        experiment, resolver, View(view="asof", grain="asof", completion_policy=True)
+    )
+    scope = next(iter(rows.metadata.scope.by_source.values()))
+    (integrity,) = scope.integrity
+    assert (integrity.status == "failed") == failed
+    assert integrity.observed == {"control": controls, "treatment": 2}
+    assert integrity.expected == {"control": 0.5, "treatment": 0.5}
+    checkpoint = view_readout(experiment, resolver)
+    (checkpoint_integrity,) = next(iter(checkpoint.metadata.scope.by_source.values())).integrity
+    assert integrity == checkpoint_integrity
+    roster = next(r for r in scope.rosters if r.analysis_population == "assigned")
+    checkpoint_roster = next(
+        r
+        for r in next(iter(checkpoint.metadata.scope.by_source.values())).rosters
+        if r.analysis_population == "assigned"
+    )
+    assert roster == checkpoint_roster
+
+
+def test_registered_asof_checkpoint_integrity_and_roster_survive_reopen(tmp_path):
+    """A saved as-of-only run reopens with the checkpoint's failed assignment check and roster."""
+    from dataclasses import replace
+
+    from increment import RunResult, run
+    from increment.store import ParquetResultsStore
+
+    experiment, resolver = _finalized_checkpoint_panel(21)
+    asof = View(view="asof", grain="asof", completion_policy=True)
+    store = ParquetResultsStore(tmp_path)
+    result = run(
+        replace(experiment, views=(asof,)),
+        resolver,
+        results_store=store,
+    )
+    handle = store.open_run(
+        result.run.experiment_id, result.run.analysis_spec_hash, result.run.run_id
+    )
+    reopened = RunResult.from_handle(handle, registration=experiment.registration)
+
+    assert result.metadata is not None
+    assert reopened.metadata is not None
+    saved_scope = next(iter(result.metadata.scope.by_source.values()))
+    reopened_scope = next(iter(reopened.metadata.scope.by_source.values()))
+    (integrity,) = reopened_scope.integrity
+    assert integrity.status == "failed"
+    assert reopened_scope.integrity == saved_scope.integrity
+    assert reopened_scope.rosters == saved_scope.rosters
+    assert reopened.decisions.program.status == "not_evaluated"
+    assert reopened.decisions.program.reason_codes == ("decision.primary.not_evaluated",)

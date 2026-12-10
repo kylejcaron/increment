@@ -122,6 +122,20 @@ matures. A unit first assigned after the horizon therefore does not change the p
 enrollment counts of an earlier capture. Mixed-assignment and unassigned totals
 stay whole-source, so a later unit of either kind can still change them.
 
+A capture whose assigned counts total zero, such as a registered panel that has no
+enrolled units yet, is not checked for assignment integrity. Its status is
+`not_checked_missing_counts` with code `integrity.counts_missing`; the observed
+counts are empty and the declared allocation is kept. That status is neither a pass
+nor a failure. A positive enrollment with an empty arm is still checked, and a direct
+sample-ratio check on a zero total still refuses. Declaration and unsupported-scheme
+refusals take precedence over the zero-total status.
+
+A registered as-of look over a finalized assigned checkpoint keeps that checkpoint's
+assignment check and declared roster, including a failed check, in the as-of result and in
+a saved run reopened from the store. The as-of view stays monitoring only: the check does
+not become a program verdict, which stays `not_evaluated`. Generic daily rows, triggered
+as-of rows, and unsupported historical rows do not carry the assigned checkpoint's check.
+
 Retrieve the exact prefix with `increment.workflows.sequential_snapshot`.
 Pass it as `previous=` when continuing from a new source object. This complete
 example saves four units, then proves that the eight-unit source extends them:

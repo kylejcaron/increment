@@ -380,6 +380,10 @@ format 9 remains readable. See
 [Sequential inference](../guides/sequential-inference.md) for explicit finalization,
 idempotent replay and append-only continuation.
 
+A saved as-of-only run keeps the assigned checkpoint's assignment check and declared roster
+when it is reopened from the store, including a failed check. The as-of view stays monitoring
+only, so the program verdict remains `not_evaluated`.
+
 ## Versioned assignment evidence
 
 `AssignmentRequest` acquires reduced assignment evidence separately from the

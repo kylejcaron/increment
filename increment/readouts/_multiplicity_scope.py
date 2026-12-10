@@ -23,8 +23,10 @@ from increment.estimation.readout_types import (
     CellAdvisories,
     CellFailure,
     CellKey,
+    CheckpointAccounting,
     FamilyScope,
     Population,
+    PopulationRoster,
     cell_order,
     family_identity,
 )
@@ -580,6 +582,7 @@ def scoped_collection(  # noqa: PLR0913
     artifact_provenance: ArtifactProvenance | None = None,
     advisories: CellAdvisories = _NO_ADVISORIES,
     family_cells: Sequence[CellKey] = (),
+    checkpoint_accounting: CheckpointAccounting | None = None,
 ):
     """Return rows with a source snapshot and source-local readout metadata.
 
@@ -601,7 +604,6 @@ def scoped_collection(  # noqa: PLR0913
     from increment.estimation.readout_types import (
         CellKey,
         CellRecord,
-        PopulationRoster,
         PosteriorInference,
         ReadoutMetadata,
         ReadoutScope,
@@ -688,8 +690,15 @@ def scoped_collection(  # noqa: PLR0913
     control = getattr(design, "control_group", None)
     if control is not None:
         groups.add(control)
+    carried = (
+        {}
+        if checkpoint_accounting is None
+        else {roster.analysis_population: roster for roster in checkpoint_accounting.rosters}
+    )
     rosters = tuple(
-        PopulationRoster(
+        carried[population]
+        if population in carried
+        else PopulationRoster(
             analysis_population=population,
             arms=tuple(sorted(groups)),
             source="observed_union",
@@ -715,7 +724,7 @@ def scoped_collection(  # noqa: PLR0913
         decision_cells=decision_cells,
         rosters=rosters,
         decision_complete_by_population=completeness,
-        integrity=(),
+        integrity=() if checkpoint_accounting is None else checkpoint_accounting.integrity,
     )
     scope = ReadoutScope(
         snapshot_id=snapshot_id,

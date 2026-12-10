@@ -72,6 +72,7 @@ def assignment_integrity(
     cumulative: bool = True,
     constant_allocation: bool = True,
     order_draws: tuple[tuple[str, str], ...] = (),
+    accounting_labels: frozenset[str] = frozenset(),
 ) -> IntegrityResult:
     """Classify a declared assignment law using only its matching randomization grain."""
     from increment.estimation.readout_types import IntegrityResult
@@ -196,6 +197,13 @@ def assignment_integrity(
             code="integrity.allocation_missing_or_nonconstant",
         )
     if counts is None or not cumulative or not _enrolled_arm_units(counts):
+        return IntegrityResult(
+            **common,
+            status="not_checked_missing_counts",
+            code="integrity.counts_missing",
+        )
+    if all(count == 0 for arm, count in counts.items() if arm not in accounting_labels):
+        common["observed"] = {}
         return IntegrityResult(
             **common,
             status="not_checked_missing_counts",
