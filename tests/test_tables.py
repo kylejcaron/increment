@@ -2225,6 +2225,68 @@ def test_trend_table_renders_html():
     assert "purchase_rate" in html
 
 
+def test_trend_table_null_segment_headline_skips_empty_placeholder():
+    # The NULL segment has no observed row in the latest complete period, so its
+    # only row there is an n=0 placeholder. Its headline must be the latest real
+    # value (week of 2026-01-05), not the blank placeholder. US has data in both
+    # periods and is present only to show the segments stay separate.
+    pytest.importorskip("coeftable")
+    import datetime as dt
+    import re
+
+    import pandas as pd
+
+    from increment.tables import trend_table
+
+    frame = pd.DataFrame(
+        {
+            "metric": ["rev"] * 4,
+            "grain": ["week"] * 4,
+            "period": [dt.date(2026, 1, 5), dt.date(2026, 1, 12)] * 2,
+            "period_complete": [True, True, True, True],
+            "country": [None, None, "US", "US"],
+            "n": [5, 0, 3, 3],
+            "value": [42.5, float("nan"), 7.25, 8.125],
+            "ci_lb": [40.0, float("nan"), 6.0, 7.0],
+            "ci_ub": [45.0, float("nan"), 8.0, 9.0],
+        }
+    )
+    html = trend_table(frame).gt().as_raw_html()
+    body = html[html.find("<tbody") : html.find("</tbody>")]
+    cells = [c.strip() for c in re.findall(r">([^<>]*)<", body) if c.strip()]
+    assert "42.50" in cells
+    assert "[40.00, 45.00]" in cells
+
+
+def test_trend_table_overall_headline_keeps_empty_latest_period_blank():
+    # Undimensioned trends keep their headline on the latest complete period:
+    # an empty latest period renders blank rather than an earlier value.
+    pytest.importorskip("coeftable")
+    import datetime as dt
+    import re
+
+    import pandas as pd
+
+    from increment.tables import trend_table
+
+    frame = pd.DataFrame(
+        {
+            "metric": ["rev"] * 2,
+            "grain": ["week"] * 2,
+            "period": [dt.date(2026, 1, 5), dt.date(2026, 1, 12)],
+            "period_complete": [True, True],
+            "n": [5, 0],
+            "value": [42.5, float("nan")],
+            "ci_lb": [40.0, float("nan")],
+            "ci_ub": [45.0, float("nan")],
+        }
+    )
+    html = trend_table(frame).gt().as_raw_html()
+    body = html[html.find("<tbody") : html.find("</tbody>")]
+    cells = [c.strip() for c in re.findall(r">([^<>]*)<", body) if c.strip()]
+    assert "42.50" not in cells
+
+
 def test_trend_table_rejects_missing_columns():
     pytest.importorskip("coeftable")
     import pandas as pd

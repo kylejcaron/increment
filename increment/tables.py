@@ -2544,9 +2544,11 @@ def trend_table[V](
 
     The headline row per metric (nested by segment when a dimension
     column is present) shows the latest complete period's value and CI;
-    the full period series - incomplete tail included - renders as a
-    sparkline beside it. A frame with no complete period falls back to
-    the latest period available.
+    in a dimensioned trend a segment's headline skips empty-period
+    placeholders (n=0) and shows its latest period with data. The full
+    period series - incomplete tail included - renders as a sparkline
+    beside it. A frame with no complete period falls back to the latest
+    period available.
     """
     require_tables("trend_table")
     import coeftable as ct
@@ -2587,8 +2589,14 @@ def trend_table[V](
 
     # Prefer the latest complete period per (metric, nest), falling back to
     # the latest period overall; ascending sort + keep-last works since True sorts after False.
-    headline = frame.sort(["period_complete", "period"]).unique(
-        subset=["metric", nest_column], keep="last"
+    # In a dimensioned trend an empty period's placeholder (n=0) shares its NULL
+    # dimension with a real NULL segment, so observed rows rank above placeholders.
+    observed = (nw.col("n") > 0).fill_null(False) if dims and "n" in frame.columns else nw.lit(True)
+    headline = (
+        frame.with_columns(observed.alias("_observed"))
+        .sort(["_observed", "period_complete", "period"])
+        .unique(subset=["metric", nest_column], keep="last")
+        .drop("_observed")
     )
 
     has_ci = "ci_lb" in frame.columns and not headline["ci_lb"].is_null().all()

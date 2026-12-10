@@ -1189,6 +1189,129 @@ def test_asof_dimension_no_lookahead(con):
     }
 
 
+def _segment_moments(con, literal_outcome, *, reverse):
+    # u1-u4 buy in the week of Jan 5; u1 and u2 buy again in the week of Jan 12.
+    # Country: u1 "<missing>" then DE, u2 NULL then DE, u3 "known", u4 "\<missing>".
+    events = [
+        {
+            "unit_id": "u1",
+            "ts": dt.datetime(2026, 1, 5, 10),
+            "event": "purchase",
+            "revenue": literal_outcome,
+        },
+        {"unit_id": "u2", "ts": dt.datetime(2026, 1, 5, 10), "event": "purchase", "revenue": 10.0},
+        {"unit_id": "u3", "ts": dt.datetime(2026, 1, 5, 10), "event": "purchase", "revenue": 5.0},
+        {"unit_id": "u4", "ts": dt.datetime(2026, 1, 5, 10), "event": "purchase", "revenue": 7.0},
+        {"unit_id": "u1", "ts": dt.datetime(2026, 1, 12, 10), "event": "purchase", "revenue": 1.0},
+        {"unit_id": "u2", "ts": dt.datetime(2026, 1, 12, 10), "event": "purchase", "revenue": 4.0},
+    ]
+    props = [
+        {"unit_id": "u1", "ts": dt.datetime(2026, 1, 3, 9), "country": "<missing>"},
+        {"unit_id": "u1", "ts": dt.datetime(2026, 1, 13, 9), "country": "DE"},
+        {"unit_id": "u2", "ts": dt.datetime(2026, 1, 3, 9), "country": None},
+        {"unit_id": "u2", "ts": dt.datetime(2026, 1, 13, 9), "country": "DE"},
+        {"unit_id": "u3", "ts": dt.datetime(2026, 1, 3, 9), "country": "known"},
+        {"unit_id": "u4", "ts": dt.datetime(2026, 1, 3, 9), "country": "\\<missing>"},
+    ]
+    if reverse:
+        events, props = events[::-1], props[::-1]
+    return _dimension_moments(
+        con, f"segment_events_{reverse}", events, ibis.memtable(props), "country"
+    )
+
+
+def _dimension_moments(con, name, events, props, dim):
+    fact = con.create_table(name, ibis.memtable(events))
+    metric = MeanMetric(name="rev", entity="user_id", fact="purchase", aggregation="sum")
+    stats = unit_day_stats(metric_events(fact, metric, value_column="revenue"), source_key="events")
+    values = period_unit_values(
+        stats,
+        aggregation="sum",
+        grain="week",
+        week_start="monday",
+        start=dt.date(2026, 1, 5),
+        end_edge=dt.date(2026, 1, 25),
+    )
+    periods = calendar_periods(
+        dt.date(2026, 1, 5),
+        end_edge=dt.date(2026, 1, 25),
+        data_horizon=ibis.literal(dt.date(2026, 1, 25)),
+        grain="week",
+        week_start="monday",
+    )
+    pop = period_population(
+        fact,
+        grain="week",
+        week_start="monday",
+        start=dt.date(2026, 1, 5),
+        end_edge=dt.date(2026, 1, 25),
+        periods=periods,
+    )
+    by = asof_property_table(props, periods, dim=dim)
+    return con.execute(
+        period_moments(values, pop, periods, zero_fill=True, by=by).order_by("period")
+    )
+
+
+def _cells(frame):
+    return {
+        (c if isinstance(c, str) else None): (int(n), ref_y)
+        for c, n, ref_y in zip(frame.country, frame.n, frame.ref_y, strict=True)
+    }
+
+
+@pytest.mark.parametrize("literal_outcome", [90.0, 2.0])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_period_moments_keeps_literal_and_null_dimension_segments_apart(
+    con, literal_outcome, reverse
+):
+    # Pooling the literal "<missing>" units with the NULL unit would give n=2
+    # with one interval; each unit must instead be its own n=1 segment.
+    out = _segment_moments(con, literal_outcome, reverse=reverse)
+    week1 = out[out.period.dt.date == dt.date(2026, 1, 5)]
+    assert len(week1) == 4
+    assert _cells(week1) == {
+        "<missing>": (1, literal_outcome),
+        None: (1, 10.0),
+        "known": (1, 5.0),
+        "\\<missing>": (1, 7.0),
+    }
+    week2 = out[out.period.dt.date == dt.date(2026, 1, 12)]
+    assert _cells(week2) == {"DE": (2, 2.5)}
+    # Dense empty week: one row with no segment, n=0 and NULL moments.
+    empty = out[out.period.dt.date == dt.date(2026, 1, 19)]
+    assert len(empty) == 1
+    assert empty.n.tolist() == [0]
+    assert empty.country.isna().tolist() == [True]
+    assert empty.ref_y.isna().tolist() == [True]
+
+
+def test_period_moments_dimension_is_text_and_null_stays_null(con):
+    # A non-text dimension comes back as text, the same as a text dimension;
+    # a NULL value stays NULL rather than turning into text.
+    events = [
+        {
+            "unit_id": unit,
+            "ts": dt.datetime(2026, 1, 5, 10),
+            "event": "purchase",
+            "revenue": revenue,
+        }
+        for unit, revenue in [("u1", 10.0), ("u2", 20.0), ("u3", 30.0)]
+    ]
+    props = ibis.memtable(
+        [
+            {"unit_id": "u1", "ts": dt.datetime(2026, 1, 3, 9), "tier": 1},
+            {"unit_id": "u2", "ts": dt.datetime(2026, 1, 3, 9), "tier": None},
+            {"unit_id": "u3", "ts": dt.datetime(2026, 1, 3, 9), "tier": 2},
+        ],
+        schema={"unit_id": "string", "ts": "timestamp", "tier": "int64"},
+    )
+    out = _dimension_moments(con, "tier_events", events, props, "tier")
+    week1 = out[out.period.dt.date == dt.date(2026, 1, 5)]
+    assert sorted(t for t in week1.tier if isinstance(t, str)) == ["1", "2"]
+    assert week1.tier.isna().sum() == 1
+
+
 def test_asof_dimension_takes_latest_within_bound(con):
     props = ibis.memtable(
         [

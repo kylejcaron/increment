@@ -334,7 +334,7 @@ def period_moments(
     intersected with the population. Dense over periods: an empty period
     keeps its row with ``n=0`` and NULL centered fields. ``by`` (optional,
     from :func:`asof_property_table`) has columns ``unit_id``, ``period``,
-    and one dimension column; NULLs are surfaced as ``'<missing>'``.
+    and one dimension column; a NULL value is its own segment, never merged with a literal label.
     """
     if zero_fill:
         joined = population.left_join(values, ["unit_id", "period"]).select(
@@ -354,7 +354,7 @@ def period_moments(
             "unit_id",
             "period",
             "y",
-            **{dim: ibis.coalesce(by[dim].cast("string"), "<missing>")},
+            **{dim: by[dim].cast("string")},
         )
         keys = ["period", dim]
     centered = joined.mutate(ref_y=joined.y.mean().over(ibis.window(group_by=keys)))
