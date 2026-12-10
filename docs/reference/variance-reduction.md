@@ -553,8 +553,10 @@ sequential guarantee unchanged.
     ([paper](https://svenschmit.com/assets/pdf/code_2022_ci.pdf)).
 
     Although $\theta$ is not predictable, its estimation error multiplies the
-    covariate imbalance. Both vanish at the law-of-the-iterated-logarithm
-    rate, so their product is smaller in order than the boundary width.
+    covariate imbalance. The coefficient converges almost surely, and the
+    imbalance shrinks at the law-of-the-iterated-logarithm rate, so their product
+    is smaller in order than that rate. At fixed tuning the boundary width is of
+    order $\sqrt{\log n / n}$, which is larger still.
     Retained state and boundary coefficients are exact rationals; the
     linearization and boundary are asymptotic.
 

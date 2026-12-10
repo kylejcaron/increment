@@ -75,6 +75,14 @@ def test_directional_boundary_spends_its_alpha_on_one_tail(alternative):
         assert result.bounds.lower is None and result.bounds.upper is not None
 
 
+def test_count_boundary_grows_like_log_n_at_fixed_tuning():
+    # K_N = (1 + lambda/N)(log(1 + N/lambda) - 2 log alpha) with lambda = 1/rho^2 fixed.
+    # Squaring the count roughly doubles the log term; a log-log boundary would
+    # change by a factor near 1.2 over the same step.
+    ratio = count_boundary(2**80, F(1, 20), F(1)) / count_boundary(2**40, F(1, 20), F(1))
+    assert 1.8 < float(ratio) < 1.9
+
+
 @pytest.mark.parametrize("alternative,endpoint", [("greater", "lower"), ("less", "upper")])
 def test_one_sided_endpoint_equals_the_two_sided_endpoint_at_twice_alpha(alternative, endpoint):
     one, _ = _evaluate([1, 2, 3] * 40, [8, 10, 12] * 40, alpha=F(1, 20), alternative=alternative)
