@@ -13,14 +13,16 @@ pytestmark = pytest.mark.tooling
 
 
 def _project_metadata(
-    monkeypatch: pytest.MonkeyPatch, requires: list[str], installed: dict[str, str]
+    monkeypatch: pytest.MonkeyPatch,
+    requires: dict[str, list[str]],
+    installed: dict[str, str],
 ) -> None:
-    """Expose one project distribution with ``requires`` and the given installed versions."""
+    """Expose project distributions with the given ``requires`` and installed versions."""
 
     def distribution(name: str) -> SimpleNamespace:
-        if name != "increment":
+        if name not in requires:
             raise metadata.PackageNotFoundError(name)
-        return SimpleNamespace(version="1.0.0", requires=requires)
+        return SimpleNamespace(version="1.0.0", requires=requires[name])
 
     def version(name: str) -> str:
         if name not in installed:
@@ -41,7 +43,7 @@ def _project_metadata(
 def test_violated_requirement_gated_on_selected_extra_is_reported(monkeypatch):
     _project_metadata(
         monkeypatch,
-        ['duckdb>=1.4; extra == "demo"'],
+        {"increment": ['duckdb>=1.4; extra == "demo"']},
         {"duckdb": "1.3.1"},
     )
 
@@ -51,7 +53,7 @@ def test_violated_requirement_gated_on_selected_extra_is_reported(monkeypatch):
 def test_requirement_gated_on_unselected_extra_is_not_evaluated(monkeypatch):
     _project_metadata(
         monkeypatch,
-        ['duckdb>=1.4; extra == "demo"'],
+        {"increment": ['duckdb>=1.4; extra == "demo"']},
         {"duckdb": "1.3.1"},
     )
 
@@ -61,14 +63,44 @@ def test_requirement_gated_on_unselected_extra_is_not_evaluated(monkeypatch):
 def test_satisfied_requirement_gated_on_selected_extra_is_not_reported(monkeypatch):
     _project_metadata(
         monkeypatch,
-        ['duckdb>=1.4; extra == "demo"'],
+        {"increment": ['duckdb>=1.4; extra == "demo"']},
         {"duckdb": "1.4.3"},
     )
 
     assert floor_requirements.find_conflicts(("demo",)) == []
 
 
+def test_requirement_gated_on_extra_pulled_in_by_selected_extra_is_reported(monkeypatch):
+    _project_metadata(
+        monkeypatch,
+        {
+            "increment": [
+                'increment[warehouse]; extra == "demo"',
+                'sqlglot>=30.14,<30.18; extra == "warehouse"',
+            ]
+        },
+        {"sqlglot": "30.18.0"},
+    )
+
+    assert len(floor_requirements.find_conflicts(("demo",))) == 1
+
+
+def test_self_extra_is_not_activated_without_the_extra_that_pulls_it_in(monkeypatch):
+    _project_metadata(
+        monkeypatch,
+        {
+            "increment": [
+                'increment[warehouse]; extra == "demo"',
+                'sqlglot>=30.14,<30.18; extra == "warehouse"',
+            ]
+        },
+        {"sqlglot": "30.18.0"},
+    )
+
+    assert floor_requirements.find_conflicts(("tables",)) == []
+
+
 def test_violated_unconditional_requirement_is_reported_without_extras(monkeypatch):
-    _project_metadata(monkeypatch, ["pydantic>=2.14"], {"pydantic": "2.13.0"})
+    _project_metadata(monkeypatch, {"increment": ["pydantic>=2.14"]}, {"pydantic": "2.13.0"})
 
     assert len(floor_requirements.find_conflicts()) == 1

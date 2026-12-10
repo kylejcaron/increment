@@ -14,29 +14,63 @@ from collections.abc import Iterable
 from importlib import metadata
 
 from packaging.requirements import Requirement
+from packaging.utils import canonicalize_name
 
 PROJECT_DISTRIBUTIONS = ("increment", "increment-metrics")
 
 
-def _applies(requirement: Requirement, extras: tuple[str, ...]) -> bool:
-    """Return whether the requirement applies to the base install or a selected extra."""
+def _applies(requirement: Requirement, extras: set[str]) -> bool:
+    """Return whether the requirement applies to the base install or an active extra."""
     if requirement.marker is None:
         return True
     return any(requirement.marker.evaluate({"extra": extra}) for extra in ("", *extras))
 
 
-def find_conflicts(extras: Iterable[str] = ()) -> list[str]:
-    """Return one line per requirement the installed version violates, for the selected extras."""
-    selected = tuple(extras)
-    conflicts: list[str] = []
+def _installed_project_distributions() -> dict[str, metadata.Distribution]:
+    dists: dict[str, metadata.Distribution] = {}
     for name in PROJECT_DISTRIBUTIONS:
         try:
-            dist = metadata.distribution(name)
+            dists[name] = metadata.distribution(name)
         except metadata.PackageNotFoundError:
             continue
+    return dists
+
+
+def _active_extras(
+    dists: dict[str, metadata.Distribution], extras: set[str]
+) -> dict[str, set[str]]:
+    """Return the extras active on each project distribution.
+
+    The selected extras activate on ``increment``. A project requirement that names
+    its own distribution with extras (``increment[warehouse]; extra == "demo"``)
+    activates those extras too, so their requirements are checked as well.
+    """
+    active: dict[str, set[str]] = {name: set() for name in PROJECT_DISTRIBUTIONS}
+    active["increment"] = set(extras)
+    changed = True
+    while changed:
+        changed = False
+        for name, dist in dists.items():
+            for raw in dist.requires or ():
+                requirement = Requirement(raw)
+                target = canonicalize_name(requirement.name)
+                if target not in active or not _applies(requirement, active[name]):
+                    continue
+                if not requirement.extras <= active[target]:
+                    active[target] |= requirement.extras
+                    changed = True
+    return active
+
+
+def find_conflicts(extras: Iterable[str] = ()) -> list[str]:
+    """Return one line per requirement the installed version violates, for the selected extras."""
+    dists = _installed_project_distributions()
+    active = _active_extras(dists, set(extras))
+    conflicts: list[str] = []
+    for name, dist in dists.items():
         for raw in dist.requires or ():
             requirement = Requirement(raw)
-            if not _applies(requirement, selected):
+            if not _applies(requirement, active[name]):
                 continue
             try:
                 installed = metadata.version(requirement.name)
