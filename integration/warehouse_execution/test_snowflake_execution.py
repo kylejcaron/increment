@@ -226,6 +226,14 @@ def test_snowflake_float64_token_matches_pinned_python_binary64(snowflake_con):
     run_float_token_probe(snowflake_con, dialect="snowflake")
 
 
+def test_assignment_identity_matches_legacy_oracle_snowflake(snowflake_con):
+    from integration.warehouse_execution._assignment_identity import (
+        run_assignment_identity_probe,
+    )
+
+    run_assignment_identity_probe(snowflake_con)
+
+
 def test_scratch_schema_helpers_qualify_with_the_database():
     class Connection:
         current_catalog = "RELEASE_DB"

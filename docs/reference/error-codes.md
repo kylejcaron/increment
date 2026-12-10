@@ -21730,6 +21730,22 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Registering modules:** `increment.query.artifact_reader`
 
+<span id="query.assignment_identity.dtype_uncovered"></span>
+
+### `query.assignment_identity.dtype_uncovered`
+
+**Cause and message:**
+
+<p>assignment identity columns outside the supported types: {reasons}; cast them to string or integer columns</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `CapabilityError`
+
+**Context keys:** `reasons`
+
+**Registering modules:** `increment.query._assignment_identity`
+
 <span id="query.backend.compiler_unavailable"></span>
 
 ### `query.backend.compiler_unavailable`
