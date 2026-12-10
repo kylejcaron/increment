@@ -822,7 +822,8 @@ re-materialization remedy.
 
 LATE divides additive ITT by the compliance first stage. Relative LATE uses
 the complier control mean; its `p_value()` reads its own log-scale reference
-and agrees with its interval. It adds no decision evidence beyond additive LATE.
+and agrees with its interval. It adds no decision evidence beyond additive LATE. Among
+LATE rows the program verdict gates on additive LATE alone.
 
 Secondary discovery and BH/e-BH interval correction are ITT-based. Selected
 LATE rows are re-estimated at ITT's corrected level (same null), but only ITT

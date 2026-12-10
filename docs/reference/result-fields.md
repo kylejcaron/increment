@@ -560,6 +560,8 @@ metric declares no direction). `direction` is `None` when the cell does not reje
 
 An unavailable primary or guardrail keeps its reason on the cell and in the program's reason codes. A cell whose relative decision cannot be computed reports `decision.evidence.unavailable` together with the reason, such as `zero_arm_variance`, `insufficient_arm_observations`, `nonpositive_arm_mean` or `missing_arm`. A sequential row with no decision because an endpoint is abstained or unresolved reports `sequential.endpoint.abstained` or `sequential.endpoint.unresolved`, the unresolved code taking precedence. The program reports the same reason beside its `not_evaluated` code. Available additive sampling stays on the row and does not make an unavailable relative decision available.
 
+Among LATE rows of an encouragement design, the program gates on the additive LATE hypothesis only. A relative LATE row restates the same null on the relative scale; it stays in `result.decisions.cells` as an auxiliary verdict, so a relative `retain` does not block the program. ITT rows still gate as usual, and LATE rows never gate guardrails.
+
 When several causes apply, the first of these sets the status: an unavailable
 primary, a primary code that blocks, a rejecting primary with no declared
 direction, an unavailable guardrail, a guardrail that is not certified, then

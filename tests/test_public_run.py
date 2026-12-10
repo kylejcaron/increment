@@ -2394,6 +2394,84 @@ def test_public_run_binds_design_level_encouragement_compliance_identity():
     assert compliance.identity.method_instance_id == "uptake:decision:unadjusted"
 
 
+def _late_witness(treatment_values=(5.9375, 3.0625)):
+    """Four units, two per arm, one-sided full uptake; a decrease is the favorable direction."""
+    from increment import Encouragement, ExclusionRestriction, UptakeSpec
+    from increment.frame import MetricSpec
+
+    experiment, resolver = from_frame(
+        pd.DataFrame(
+            {
+                "unit": ["c1", "c2", "t1", "t2"],
+                "arm": ["control", "control", "treatment", "treatment"],
+                "uptake": [0, 0, 1, 1],
+                "value": [8.125, 7.875, *treatment_values],
+            }
+        ),
+        shape="summary",
+        unit="unit",
+        group="arm",
+        metrics=[MetricSpec(name="value", type="mean", preferred_direction="decrease")],
+        design=Encouragement(
+            control_group="control",
+            uptake=UptakeSpec(fact="uptake", window_days=1),
+            exclusion_restriction=ExclusionRestriction(
+                justification="Assignment affects the outcome only through uptake"
+            ),
+            one_sided=True,
+            allocation={"control": 0.5, "treatment": 0.5},
+            allocation_scheme="independent",
+        ),
+        uptake="uptake",
+        plan=AnalysisPlan(primary="value"),
+        experiment_id="encouragement-late",
+    )
+    try:
+        result = run(experiment, resolver, run_id="run-late", estimands=("late",))
+    finally:
+        resolver.close()
+    return experiment, result
+
+
+def test_encouragement_program_gates_on_canonical_additive_late():
+    """The program verdict gates on additive LATE; the relative presentation is auxiliary."""
+    experiment, result = _late_witness()
+
+    effects = {effect.value_scale: effect for effect in result.effects}
+    # Control mean is 8, so the relative LATE is the additive LATE divided by 8.
+    assert effects["absolute"].point == pytest.approx(-3.5)
+    assert effects["relative"].point == pytest.approx(-3.5 / 8)
+
+    assert result.decisions.program.status == "pass"
+    restored = _decide_restored(experiment, result)
+    assert restored.program.status == "pass"
+    assert restored.program == result.decisions.program
+
+
+def test_encouragement_program_still_blocks_a_non_rejected_additive_late():
+    # Treatment mean 6 against control mean 8; treatment SE 1.4375 gives additive p about 0.166.
+    experiment, result = _late_witness(treatment_values=(7.4375, 4.5625))
+
+    assert result.decisions.program.status == "block"
+    assert "decision.primary.not_rejected" in result.decisions.program.reason_codes
+    restored = _decide_restored(experiment, result)
+    assert restored.program == result.decisions.program
+
+
+def test_encouragement_program_keeps_failed_integrity_blocking():
+    from dataclasses import replace
+
+    from increment.decide import decide
+    from increment.store.types import pinned_run
+
+    experiment, result = _late_witness()
+    metadata = _integrity_metadata(result.run.metadata, "failed")
+    decided = decide(pinned_run(replace(result.run, metadata=metadata)), experiment.registration)
+
+    assert decided.program.status == "block"
+    assert any(code.startswith("integrity.") for code in decided.program.reason_codes)
+
+
 def test_unicode_daily_metadata_order_roundtrips_after_run():
     from dataclasses import replace
 
