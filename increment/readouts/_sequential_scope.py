@@ -6,7 +6,6 @@ from hashlib import sha256
 from typing import TYPE_CHECKING, Any, Literal
 
 from increment._canonical import canonical_digest_bytes, canonical_json_bytes
-from increment._labels import MIXED_ASSIGNMENT_LABEL, UNASSIGNED_LABEL
 from increment._source_identity import source_identity
 from increment.breakout.estimates import LiftEstimates
 from increment.estimation.assignment_integrity import assignment_integrity
@@ -456,7 +455,6 @@ def scope_sequential_results(
             design,
             integrity_counts,
             randomization_grain="cluster" if getattr(src.context, "cluster", None) else "unit",
-            accounting_labels=frozenset({MIXED_ASSIGNMENT_LABEL, UNASSIGNED_LABEL}),
         )
     )
     output = [

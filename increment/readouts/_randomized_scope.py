@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from increment._labels import MIXED_ASSIGNMENT_LABEL, UNASSIGNED_LABEL
 from increment.breakout.estimates import LiftEstimates
 from increment.decision import evidence_request_procedure
 from increment.estimation.assignment_integrity import assignment_integrity
@@ -643,7 +642,6 @@ def _scoped_randomized_results(  # noqa: PLR0913, PLR0915
         integrity_counts,
         population=population,
         randomization_grain="cluster" if getattr(src.context, "cluster", None) else "unit",
-        accounting_labels=frozenset({MIXED_ASSIGNMENT_LABEL, UNASSIGNED_LABEL}),
     )
     source_scope = SourceReadoutScope(
         source_snapshot_id=snapshot_id,

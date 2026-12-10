@@ -195,9 +195,7 @@ def test_independent_assignment_with_unequal_expected_shares_uses_declared_ratio
 def test_known_empty_assigned_counts_are_unevaluated_with_declared_roster(counts):
     from increment.estimation.assignment_integrity import assignment_integrity
 
-    result = assignment_integrity(
-        _design(), counts, accounting_labels=frozenset({"(unassigned)", "(mixed assignment)"})
-    )
+    result = assignment_integrity(_design(), counts)
     assert result.status == "not_checked_missing_counts"
     assert result.code == "integrity.counts_missing"
     assert result.analysis_population == "assigned"
