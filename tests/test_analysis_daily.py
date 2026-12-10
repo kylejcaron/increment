@@ -2778,4 +2778,128 @@ def test_combined_run_with_unrepresentable_log_interval_completes():
     assert overall.abs_diff == pytest.approx(6.5 - 0.001)
 
 
+def _gap_row_binding(con) -> tuple[Any, Any]:
+    """Control is first exposed on day 2, where its mean has an unrepresentable interval, so
+    control has no day-1 observations. Day 1 is a missing-observation gap filled from the day-2
+    template. The experiment's observation horizon spans both days."""
+    if "gap_row_events" not in con.list_tables():
+        control_revenue = [-1.0, 1.002] * 3
+        treatment_revenue = [4.0, 5.0, 6.0, 7.0, 8.0, 9.0]
+        day1, day2 = datetime(2026, 2, 1, 9), datetime(2026, 2, 2, 9)
+        rows: list[dict[str, Any]] = []
+        for unit, amount in enumerate(control_revenue):
+            rows.append(
+                {
+                    "user_id": f"c{unit}",
+                    "ts": day2,
+                    "event": "page_view",
+                    "group_id": "control",
+                    "revenue": None,
+                    "experiment_id": "gap_row_exp",
+                }
+            )
+            rows += [
+                {
+                    "user_id": f"c{unit}",
+                    "ts": datetime(ts.year, ts.month, ts.day, 10),
+                    "event": "purchase",
+                    "group_id": None,
+                    "revenue": amount,
+                    "experiment_id": None,
+                }
+                for ts in (datetime(2026, 2, 2), datetime(2026, 2, 3))
+            ]
+        for unit in range(len(treatment_revenue)):
+            rows.append(
+                {
+                    "user_id": f"t{unit}",
+                    "ts": day1,
+                    "event": "page_view",
+                    "group_id": "treatment",
+                    "revenue": None,
+                    "experiment_id": "gap_row_exp",
+                }
+            )
+            for ts in (datetime(2026, 2, 1, 10), datetime(2026, 2, 2, 10)):
+                rows.append(
+                    {
+                        "user_id": f"t{unit}",
+                        "ts": ts,
+                        "event": "purchase",
+                        "group_id": None,
+                        "revenue": treatment_revenue[unit],
+                        "experiment_id": None,
+                    }
+                )
+        con.create_table("gap_row_events", obj=rows)
+
+    defs = Definitions.model_validate(
+        {
+            "dialect": "duckdb",
+            "fact_sources": [
+                {
+                    "name": "events",
+                    "sql": "SELECT * FROM gap_row_events",
+                    "timestamp_column": "ts",
+                    "entities": ["user_id"],
+                    "facts": [
+                        {"name": "page_view", "column": None},
+                        {"name": "purchase", "column": "revenue"},
+                    ],
+                }
+            ],
+            "exposures": [{"name": "e", "fact": "page_view"}],
+            "metrics": [
+                {
+                    "type": "mean",
+                    "name": "revenue",
+                    "entity": "user_id",
+                    "fact": "purchase",
+                    "aggregation": "sum",
+                }
+            ],
+            "experiments": [
+                {
+                    "name": "gap_row_exp",
+                    "exposure": "e",
+                    "unit": "user_id",
+                    "start": "2026-02-01",
+                    "end": "2026-02-03",
+                    "observation_end": "2026-02-03",
+                    "control_group": "control",
+                    "plan": {"primary": "revenue"},
+                }
+            ],
+        }
+    )
+    return make_binding(con, defs)
+
+
+def test_gap_row_for_an_arm_without_observations_carries_no_interval_reason(con):
+    """Day 1 is a missing-observation gap for control, filled from control's unrepresentable
+    day-2 template. The gap must not inherit the day-2 reason, and must survive a JSON round trip."""
+    experiment, resolver = _gap_row_binding(con)
+    rows = view_readout(experiment, resolver, View.daily(values=True))
+    values = [row for row in rows if isinstance(row, DailyMetricValue)]
+
+    gap = next(
+        row
+        for row in values
+        if row.metric == "revenue" and row.group_id == "control" and row.ds == date(2026, 2, 1)
+    )
+    assert gap.value is None
+    assert gap.unavailable == "missing_metric_observations"
+    assert gap.interval_unavailable_reason is None
+
+    affected = next(
+        row
+        for row in values
+        if row.metric == "revenue" and row.group_id == "control" and row.ds == date(2026, 2, 2)
+    )
+    assert affected.interval_unavailable_reason == "readout.cell.interval_not_representable"
+
+    restored = DailyMetricValue.model_validate_json(gap.model_dump_json())
+    assert restored.interval_unavailable_reason is None
+
+
 pytestmark = pytest.mark.integration
