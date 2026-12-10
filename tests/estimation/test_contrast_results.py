@@ -3,6 +3,7 @@ from typing import Any, cast
 import pytest
 
 from increment.decision import ContrastDecisionProcedure
+from increment.errors import InvalidRequestError
 from increment.estimation.contrast import ContrastStats, estimate_contrast
 from increment.estimation.contrast_results import ContrastResult, ContrastResults
 from increment.semantics.unit_cycle import UnitCycleTApproximation
@@ -487,3 +488,38 @@ def test_order_count_sum_is_required_at_every_public_entry(shared, model, entry,
     }
     with pytest.raises(TypeError):
         cast("dict[str, object]", raised.value.context)[field] = 0
+
+
+def test_shared_schedule_refuses_explicit_unit_reference_before_estimating():
+    stats = ContrastStats(
+        metric="orders",
+        aggregation="any",
+        probability_ct=0.8,
+        randomization_law="shared_schedule",
+        independence_grain="shared_block",
+        carryover_order=0,
+        observation_steps=3,
+        retained_steps=3,
+        control_group="control",
+        treatment_group="treatment",
+        n_units=100,
+        n_cycles=300,
+        n_blocks=3,
+        ct_cycles=2,
+        tc_cycles=1,
+        reference_delta=0.2,
+        mean_residual=0.1,
+        m2_delta=0.03,
+    )
+    procedure = ContrastDecisionProcedure(
+        reference=UnitCycleTApproximation(),
+        metric="orders",
+        role="secondary",
+        alternative="greater",
+        null_abs=0.0,
+        alpha=0.025,
+    )
+    with pytest.raises(InvalidRequestError) as caught:
+        estimate_contrast(stats, procedure)
+    assert caught.value.code == "unit_cycle.reference_mismatch"
+    assert caught.value.context["reason"] == "unit_reference_on_shared_schedule"

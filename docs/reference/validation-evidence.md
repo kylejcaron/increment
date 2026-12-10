@@ -764,6 +764,8 @@ computed enclosure resolves to absolute error at most `1e-6` conditional on that
 
 **Basis and evidence limits:** One slow paired-schedule parameter-recovery cell exercises the shared-schedule block-t path (`tests/simulate/test_switchback.py::test_shared_schedule_block_t_refuses_degenerate_cycle_order_and_recovers_coverage`): 3 units, 6 blocks, `probability_ct=0.8`, 400 replications, null treatment effect. About a quarter of replications realize a single cycle order and are refused (`source.frame.switchback.schedule`); the asserted bound is coverage of at least 0.85 conditional on an interval being produced, a floor and not nominal coverage. The [fixed-count checks above](#switchback-unit-cycle-t) and [coverage record](switchback-inference.md#unadjusted-means-and-conversions) cover a different schedule. Neither inherits the independent unit-cycle calibration, which declares independent Bernoulli unit-cycle orders only.
 
+The end-to-end switchback evaluator (`run_switchback_end_to_end`) labels its result `reference_kind="block_t"` for a shared schedule and `reference_kind="unit_t_approximation"` for independent orders, matching the reference its planning and estimation routes use.
+
 **Entry points and parity:** [matrix](capabilities-by-entry-point.md#what-runs-where): no matrix row (the matrix declares independent Bernoulli orders only)
 
 

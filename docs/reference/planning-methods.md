@@ -943,6 +943,8 @@ reports or targets *available* power. The independent-order model sets this
 factor to `1.0`. Unlike a profile simulation, this calculation does not replay
 every order split or failed fit.
 
+All three planners refuse any declared contrast reference (a `UnitCycleTApproximation` or a variance envelope) on a shared schedule with `unit_cycle.reference_mismatch` (`reason="unit_reference_on_shared_schedule"`) before any numerical work. A shared schedule is always planned at block grain with `df = n - 1`; omit the reference to use it.
+
 A shared-block required-size search checks at most 4096 candidates past a joint lower bound, the first size where conditional power times the probability of realizing both orders reaches the target; when none reaches the target, the result is `search_budget_exhausted`, which does not prove the target is unattainable.
 
 !!! warning "A pilot fit is an approximation, not a certificate"
