@@ -298,6 +298,11 @@ class EvidenceScope:
     interaction_facts: bool = False
 
 
+def scope_populations(scope: EvidenceScope) -> tuple[Literal["assigned", "triggered"], ...]:
+    """Every population a scope names; the plural field replaces the singular default."""
+    return scope.populations or (scope.population,)
+
+
 EVIDENCE_REQUEST_DEPENDENCIES: tuple[tuple[str, str, Callable[[Any], str] | None], ...] = (
     ("outcomes", "metrics", lambda metric: str(getattr(metric, "name", metric))),
     ("horizons", "horizon_metrics", lambda metric: str(getattr(metric, "name", metric))),

@@ -22,6 +22,7 @@ from increment._evidence_types import (
     EvidenceScope,
     EvidenceSource,
     EvidenceStream,
+    scope_populations,
 )
 from increment._source_types import EvidenceProvider
 from increment.errors import _advisory_run_scope
@@ -183,7 +184,7 @@ class EvidenceExecutionContext:
         self._source_aliases[id(owner)] = owner
 
     def validate_population(self, population: str) -> None:
-        declared_populations = set(self.scope.populations) or {self.scope.population}
+        declared_populations = set(scope_populations(self.scope))
         if population not in declared_populations:
             _refuse("kernel.context.undeclared_stream", stream=f"population:{population}")
 

@@ -72,10 +72,20 @@ must use catalog-declared metrics, and `"any"` when they may select other
 metrics. Omitted values keep the legacy defaults. A native moments declaration
 is a non-artifact declaration whose `operations` include `moments_source`.
 For these declarations, temporal quantiles are unavailable and dimensioned
-daily requests require catalog-declared metrics. Temporal clusters are
+daily requests require catalog-declared metrics. Temporal clusters default to
 unavailable for these declarations and for artifact or definitions declarations.
-Explicit values override these defaults; new providers should declare these
-semantic capabilities explicitly.
+Explicit values override these defaults; an artifact declaration with
+`temporal_clusters=True` supplies clustered daily and as-of evidence. New
+providers should declare these semantic capabilities explicitly.
+
+For custom providers, the singular `population` and every entry in `populations=`
+must all be offered by the declaration. Each is checked before `scope()` runs, so
+an undeclared population refuses without calling the provider. On a triggered
+experiment, a request that names no population still names `assigned` as its
+singular population; its sequential and operation scopes add only the other
+populations the custom provider declares, so a provider without `assigned` must
+be asked for `triggered` explicitly. Whole-window runs still require both.
+Built-in loaders check the single requested population.
 
 Native moments declarations accept undeclared metric definitions through
 `metrics=` on day-axis views without creating an exploratory sibling.
