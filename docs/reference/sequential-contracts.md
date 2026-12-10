@@ -111,8 +111,11 @@ not just continuation. Bind a manual registration with
 Warehouse and artifact exposure instants are each proved as one UTC text with microseconds,
 such as `2025-01-01T00:00:00.000000Z`. A naive source timestamp is read as UTC, so naive and
 aware forms of the same instant prove identically. Reveal order is ascending instant, then
-unit ID. An instant with sub-microsecond precision cannot be proved without rounding, so
-capture refuses it with `sequential.source.invalid`. Every warehouse or artifact checkpoint
+unit ID. Native warehouse capture refuses an instant with sub-microsecond precision with
+`sequential.source.invalid`, because it cannot be proved without rounding. Artifact
+publication already rounds each exposure to the microsecond within its local day (up, or down
+when rounding up would cross local midnight), so an artifact never carries a sub-microsecond
+instant. Every warehouse or artifact checkpoint
 written before this release is version 2 and refuses continuation with
 `sequential.continuation.legacy`. This is the upgrade boundary, not evidence that the source
 changed. Continue the checkpoint only on the release that wrote it. Otherwise replay its

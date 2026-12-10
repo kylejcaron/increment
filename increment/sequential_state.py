@@ -1041,8 +1041,8 @@ def _refuse_version_mismatch(previous: SequentialSnapshot | None, version: int) 
 
     A version 2 checkpoint cannot continue into version 3 (warehouse or artifact data): its
     exposure proofs use the earlier instant text. A version 3 checkpoint cannot continue into
-    version 2 (frame data): the sources differ. Both refusals happen before any record is
-    compared.
+    version 2 proof data, a dataframe source or a checkpoint saved before canonical proofs.
+    Both refusals happen before any record is compared.
     """
     if previous is None:
         return

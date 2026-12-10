@@ -288,12 +288,6 @@ def capture_relations(  # noqa: PLR0913
         position = 0
         for batch in batches(joint.order_by("reveal_order", "unit_id")):
             exact = batch.column("reveal_exact").to_pylist()
-            if any(flag is None for flag in exact):
-                sequential_refuse(
-                    "source.invalid",
-                    "exposure instants must be present; a null instant cannot be ordered",
-                    hazard="null_instant",
-                )
             if any(flag is False for flag in exact):
                 sequential_refuse(
                     "source.invalid",
