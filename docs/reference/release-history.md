@@ -28,12 +28,24 @@ users; refusal codes are listed on the [error-code page](error-codes.md).
   `sequential.continuation.legacy`; keep the writing release to continue it,
   or register a new protocol. Never restart monitoring on the same data.
   Dataframe checkpoints are unchanged.
-- Decision logs recorded with the old 0.05 family budget no longer replay
-  against a plan with a different registered budget; this supersedes the
-  earlier note that existing decision logs replay unchanged.
+- Decision events record the family budget that the bound analysis plan
+  declares, not a fixed 0.05. `DecisionLog.replay` checks each logged threshold
+  and `alpha_spent` against that budget and refuses a mismatch with
+  `store.decision.reference_invalid`. Logs written under a different plan
+  alpha, a registered finite-sample Bonferroni breakout, or an as-of primary
+  with a procedure alpha other than 0.05 refuse on replay; re-run the analysis
+  and re-log its decisions. This supersedes the earlier note that existing
+  Bonferroni breakout decision logs replay unchanged; fixed-horizon,
+  unregistered breakout logs written at the plan's alpha still replay.
 - Unit-day manifests can record an `observation_cutoff_ts`; outcome statistics
-  exclude exposures after it. Releases before this one reject a manifest that
-  records a cutoff.
+  exclude exposures after it. When the cutoff removes enrolled units, the
+  compliance summary records `observation_cutoff`. Releases before this one
+  reject a manifest or compliance summary that records a cutoff.
+- Saved exact sequential runs with an arm that has no retained observations
+  were estimated under the earlier bounds and no longer reopen
+  (`sequential.source.invalid`); re-estimate them from source data.
+- Moments exports and their replay keep a metric's recorded `missing="skip"`
+  policy, so replayed rows report the same enrolled and observed units.
 - Experiment JSON and artifact contexts accept a finite float written as an
   integer (`1e16` as `10000000000000000`). Other integers of magnitude 2^53 or
   more refuse (`kernel.request.invalid`, `definition.artifact_json_values`).
@@ -68,9 +80,15 @@ reading data:
   `power.solved_too_small` is retired in favour of
   `power.segment_pairwise_contrast_range`.
 - Ratio metrics whose numerator and denominator windows differ
-  (`definition.ratio.window_mismatch`); covariances that break the
+  (`definition.ratio.window_mismatch`), including previously published
+  unit-day artifacts that store such a declaration; declare the same
+  `window_days` on both parts and republish. Covariances that break the
   Cauchy-Schwarz bound, on either sign
   (`estimation.variance.ratio_variance.correlation_not_representable`).
+- Switchback planners refuse a declared `UnitCycleTApproximation` reference on
+  a shared schedule (`unit_cycle.reference_mismatch`, reason
+  `unit_reference_on_shared_schedule`); omit the reference to plan at block
+  grain.
 - Encouragement requests that pair compliance with ITT or LATE but select no
   outcome metric, on run and as-of views
   (`readout.encouragement.outcome_required`).
@@ -103,12 +121,14 @@ reading data:
 - Ratio, log-ratio, CUPED residual and planning variances are exact rational
   quadratics; standard errors at subnormal scale no longer underflow to missing.
 - Quantile p-values below about 1e-150 resolve toward their true value.
-- Joint-Q fixed power centres on an observed anchor; shifted-null MDEs replay
-  to a powered alternative; exact-binomial sizing seeds from the two rates;
-  segment allocation splits each arm budget into whole units, so required sizes
-  and companion MDEs can shift; shared-schedule switchback planning uses the
-  exact admission probability, and an exhausted size search reports
-  `search_budget_exhausted`.
+- Joint-Q fixed power centres on an observed anchor; exact-binomial sizing
+  depends only on the two rates, not `Baseline.var`; segment allocation splits
+  each arm budget into whole units, so required sizes and companion MDEs can
+  shift; shared-schedule switchback planning uses the exact admission
+  probability, and an exhausted size search reports `search_budget_exhausted`.
+- Clustered sitewide impact no longer claims a direction for ratio metrics:
+  unexposed units in a treated cluster leave a sum or count metric's absolute
+  impact unaffected, but imply no directional bound for a ratio metric.
 - Registered sequential e-BH families select at the exact rational `q` of the
   population's registration; decisions use the metric-side direction under a
   negative control; unavailable sequential and relative rows are
