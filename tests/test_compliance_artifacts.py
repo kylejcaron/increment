@@ -2753,6 +2753,44 @@ def test_exported_assignment_counts_keep_post_cutoff_enrollee_without_count_exte
         con.disconnect()
 
 
+def test_post_cutoff_enrollee_export_replays_to_the_live_compliance_readout(tmp_path):
+    """A moments export that includes a post-cutoff enrollee replays through from_moments and
+    reproduces the live compliance readout, for live and adopted sources alike."""
+    import pyarrow.parquet as pq
+
+    cutoff = datetime(2025, 1, 9, tzinfo=UTC)
+    con, (experiment, resolver), context, store, _panel = native_fixture(
+        ("full",),
+        open_ended=True,
+        source_snapshot_evidence=SourceSnapshotEvidence(cutoff),
+    )
+    try:
+        con.raw_sql(
+            "INSERT INTO events (user_id, experiment_id, group_id, revenue, event, ts) "
+            "VALUES ('late', 'uptake_test', 'control', NULL, 'exposed', "
+            "TIMESTAMPTZ '2025-01-09 18:00:00+00')"
+        )
+        live = lift_rows(view_readout(experiment, resolver, estimands=["compliance"]))[0]
+        reference = publish_unit_day_artifact(experiment, resolver, store)
+        with open_artifact(store, reference, expected_context=context) as adopted:
+            sources = (bound_source(resolver), adopted)
+            for i, source in enumerate(sources):
+                path = tmp_path / f"cube{i}.parquet"
+                source.export_moments(path)
+                replay_experiment, replay_resolver = from_moments(
+                    pq.read_table(path).to_pylist(), metrics=[], design=design(7)
+                )
+                replayed = lift_rows(
+                    view_readout(replay_experiment, replay_resolver, estimands=["compliance"])
+                )[0]
+                assert replayed.require_lift().value == pytest.approx(live.require_lift().value)
+                assert replayed.require_lift().lb == pytest.approx(live.require_lift().lb)
+                assert replayed.require_lift().ub == pytest.approx(live.require_lift().ub)
+    finally:
+        resolver.close()
+        con.disconnect()
+
+
 def test_design_summary_requires_complete_state_even_with_plan_override(tmp_path):
     import pyarrow.parquet as pq
 
