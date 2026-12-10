@@ -201,6 +201,16 @@ def _declared_capabilities(experiment: Any) -> tuple[EvidenceCapabilities, ...] 
     return cast("tuple[EvidenceCapabilities, ...]", capabilities)
 
 
+def _declares_day_axis_metric_objects(experiment: Any, operation: str) -> bool:
+    """Whether every declared source permits direct metric objects on this day-axis operation."""
+    if operation not in {"run_daily", "run_daily_lift", "run_asof", "run_asof_lift"}:
+        return False
+    capabilities = _declared_capabilities(experiment)
+    return capabilities is not None and all(
+        declared_day_axis_metric_objects_supported(evidence) for evidence in capabilities
+    )
+
+
 def _refuse_trigger(experiment: Any, scope: Any, operation: str) -> None:
     """Refuse a triggered view that no source can read.
 
@@ -380,8 +390,7 @@ def operation_options(
                 experiment,
                 explicit_metrics,
                 caller=operation,
-                allow_undeclared_objects=operation
-                in {"run_daily", "run_daily_lift", "run_asof", "run_asof_lift"},
+                allow_undeclared_objects=_declares_day_axis_metric_objects(experiment, operation),
             )
         values["metrics"] = []
     if scope.view == "asof":

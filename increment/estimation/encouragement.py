@@ -193,14 +193,15 @@ def _require_exclusion_for_late(design: Encouragement, estimands: Sequence[str])
         )
 
 
-def _require_outcome_for_mixed_run(request: ReadoutRequest) -> None:
+def _require_outcome_for_mixed_run(
+    view: str, estimands: Sequence[str] | None, metrics: Sequence[object]
+) -> None:
     """Refuse a whole-window or as-of run that pairs compliance with an outcome
     estimand when no outcome metric is selected; the outcome rows would silently vanish."""
-    estimands = request.estimands
     if (
-        request.view in ("run", "asof")
+        view in ("run", "asof")
         and estimands is not None
-        and not request.metrics
+        and not metrics
         and "compliance" in estimands
         and {"itt", "late"} & set(estimands)
     ):
@@ -211,12 +212,22 @@ def _require_outcome_for_mixed_run(request: ReadoutRequest) -> None:
         )
 
 
+def validate_day_axis_lift_identification(
+    design: object, estimands: Sequence[str] | None, metrics: Sequence[object]
+) -> None:
+    """Validate an as-of lift's encouragement identification before any source read
+    or borrowed execution context, so every day-axis route refuses the same hazard."""
+    if isinstance(design, Encouragement):
+        _require_exclusion_for_late(design, ESTIMANDS if estimands is None else estimands)
+        _require_outcome_for_mixed_run("asof", estimands, metrics)
+
+
 def validate_readout_encouragement_identification(request: ReadoutRequest) -> None:
     """Validate encouragement assumptions before compatibility or source checks."""
     if request.view != "daily" and isinstance(request.design, Encouragement):
         estimands = ESTIMANDS if request.estimands is None else request.estimands
         _require_exclusion_for_late(request.design, estimands)
-        _require_outcome_for_mixed_run(request)
+        _require_outcome_for_mixed_run(request.view, request.estimands, request.metrics)
 
 
 def _clamp_variance(value: float, *, magnitude: float, n: int, what: str) -> float:

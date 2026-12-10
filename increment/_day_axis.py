@@ -56,7 +56,11 @@ from increment.errors import (
     UnsupportedRequestError,
     refuse,
 )
-from increment.estimation.encouragement import ESTIMANDS, estimate_compliance
+from increment.estimation.encouragement import (
+    ESTIMANDS,
+    estimate_compliance,
+    validate_day_axis_lift_identification,
+)
 from increment.estimation.engine import (
     UNBOUNDED_RETENTION_DAILY_REMEDY,
     _validate_methods,
@@ -2106,6 +2110,8 @@ def _validate_day_axis_before_context(
     binding: SourceBinding, req: DayAxisRequest, execution_context=None
 ) -> None:
     source = binding.source
+    if req.caller == "run_asof_lift":
+        validate_day_axis_lift_identification(binding.design, req.estimands, req.metrics)
 
     if day_axis_requires_preflight(source, req, execution_active=execution_context is not None):
         validate_day_axis(

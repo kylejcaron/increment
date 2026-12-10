@@ -152,6 +152,17 @@ def _whole_window_operation_scope(
     )
 
 
+def _split_member_estimands(estimands, *, declared: bool, has_metrics: bool, split: bool):
+    """With an exploratory sibling, compliance belongs to the declared member and outcomes to the sibling."""
+    if not split or estimands is None or "compliance" not in estimands:
+        return estimands
+    if not declared:
+        return tuple(estimand for estimand in estimands if estimand != "compliance") or estimands
+    if has_metrics:
+        return estimands
+    return ("compliance",)
+
+
 def _day_axis_scope_dependencies(binding: SourceBinding, request):
     """Retain completion evidence separately from requested uptake moments."""
     if request.grain != "asof":
@@ -229,6 +240,12 @@ def operation_scope(
                 sensitivity_methods=overrides["sensitivity_methods"],
                 prior_override=overrides["prior"],
             )
+        member_estimands = _split_member_estimands(
+            options.get("estimands"),
+            declared=candidate is binding,
+            has_metrics=bool(metrics),
+            split=bool(added),
+        )
         if operation == "run_breakout":
             metrics, configs = planner.breakout(
                 candidate,
@@ -248,9 +265,7 @@ def operation_scope(
                 grain=grain,
                 metrics=tuple(metrics),
                 dimension=options.get("dimension"),
-                estimands=tuple(options["estimands"])
-                if options.get("estimands") is not None
-                else None,
+                estimands=tuple(member_estimands) if member_estimands is not None else None,
                 population=population,
                 experiment=_arm_experiment(candidate),
                 completed_windows_only=options.get("completed_windows_only", False),
@@ -287,7 +302,7 @@ def operation_scope(
         for config in configs:
             _config_snapshot(config, candidate.design)
         compliance_only = operation != "run_breakout" and _compliance_only(
-            candidate, options.get("estimands"), options.get("dimension")
+            candidate, member_estimands, options.get("dimension")
         )
         requests.append(
             EvidenceScope(
