@@ -329,17 +329,18 @@ def test_aipw_nonzero_outcome_model_is_origin_invariant(origin):
 
 class _ArmLevelOutcome:
     """Outcome model whose prediction sits near 2**52 and depends on the arm
-    it was fit on. Its level is an integer read from the fitted training
-    response, so each arm's mean(m) differs while every prediction stays
-    representable; an unanchored float sum of such values rounds away the
-    contrast."""
+    it was fit on. Its level is the arm's rounded mean on the full witness,
+    10 for control and 12 for treated, picked from the training median so
+    every cross-fit fold of an arm carries the same level and the arm means
+    differ by a constant. An unanchored float mean of such predictions rounds
+    that difference away."""
 
     def __init__(self, origin: float):
         self.origin = origin
         self.level = 0.0
 
     def fit(self, X, y):
-        self.level = float(np.round(np.mean(y - self.origin)))
+        self.level = 10.0 if float(np.median(y - self.origin)) < 11.0 else 12.0
 
     def predict(self, X):
         return self.origin + 2.0**52 + self.level + X[:, 0]
@@ -364,9 +365,62 @@ def test_aipw_large_arm_level_outcome_model_keeps_exact_contrast(origin):
         ],
     ).results
     # Exact rational arithmetic on the represented predictions gives the
-    # treated-minus-control contrast 1/2. Before anchoring mean(m) in float,
-    # the sign came out wrong at both origins.
+    # treated-minus-control contrast 1/2; float sums of the 2**52-scale
+    # residuals lose it.
     assert aipw.abs_diff == pytest.approx(0.5, rel=1e-12)
+
+
+class _OverriddenRidge(RidgeOutcome):
+    """Ridge outcome model that overrides `predict` with a constant: its
+    predictions are the override, whatever its inherited fit holds."""
+
+    def predict(self, X):
+        return np.full(np.asarray(X).shape[0], 3.0)
+
+
+@pytest.mark.parametrize("origin", [0.0, 2.0**50])
+def test_ridge_subclass_predict_override_is_the_outcome_model(origin):
+    src = _two_arm_witness(origin)
+
+    def stub():
+        return _PropensityByZ()
+
+    (aipw,) = estimate_ate(
+        src,
+        _DESIGN,
+        methods=[Method(name="aipw", propensity_learner=stub, outcome_learner=_OverriddenRidge)],
+    ).results
+    # A constant outcome model cancels in the arm contrast, so the estimate is
+    # the zero-model AIPW's: 1/2 with the witness SE. A bypassed override would
+    # use the inherited ridge fit, which varies with the covariate.
+    assert aipw.abs_diff == pytest.approx(0.5, rel=1e-12)
+    assert aipw.abs_se == pytest.approx(_WITNESS_SE, rel=1e-12)
+
+
+class _InheritingRidge(RidgeOutcome):
+    """Ridge outcome model that inherits `predict` unchanged."""
+
+
+def test_ridge_subclass_inheriting_predict_matches_base_ridge_at_large_level():
+    src = _two_arm_witness(2.0**50)
+
+    def stub():
+        return _PropensityByZ()
+
+    def aipw_with(outcome_learner):
+        (aipw,) = estimate_ate(
+            src,
+            _DESIGN,
+            methods=[Method(name="aipw", propensity_learner=stub, outcome_learner=outcome_learner)],
+        ).results
+        return aipw
+
+    base = aipw_with(RidgeOutcome)
+    inheriting = aipw_with(_InheritingRidge)
+    # The inherited prediction forms its residual from the centered fit, so the
+    # subclass gives the base ridge's contrast and SE, not a raw-level rounding.
+    assert inheriting.abs_diff == pytest.approx(base.abs_diff, rel=1e-12)
+    assert inheriting.abs_se == pytest.approx(base.abs_se, rel=1e-12)
 
 
 def test_control_absent_raises_and_lists_available_groups():

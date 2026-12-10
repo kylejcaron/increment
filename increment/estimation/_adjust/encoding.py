@@ -370,11 +370,12 @@ def predictions(learner: Learner, X: np.ndarray, origin: float | None = None) ->
     """The learner's predictions for the rows of `X`: raw values, or with an
     `origin`, values minus it. A ridge outcome forms that difference inside
     its own centered fit, so a large response level never rounds a residual.
+    A subclass that overrides `predict` keeps its own predictions.
     """
     if origin is None:
         return learner.predict(X)
     inner = unwrap(learner)
-    if type(inner) is RidgeOutcome:
+    if isinstance(inner, RidgeOutcome) and type(inner).predict is RidgeOutcome.predict:
         return inner.predict_relative(fitted_design(learner, X), origin)
     return np.asarray(learner.predict(X), dtype=float) - origin
 
