@@ -167,12 +167,14 @@ def _clipped_logistic_normal_rate(mu: float, sigma: float) -> tuple[float, float
     The clip is at ``+-_INV_LOGIT_MAX``. With ``g(x) = invlogit(clip(x))`` and
     ``g'(t) = invlogit(t) * invlogit(-t)``, the expectation equals
     ``g(-c) + int_{-c}^{c} g'(t) Phi((mu - t) / sigma) dt``. The integral is split at
-    the kinks 0 and ``mu`` and integrated adaptively. The bound is the summed
-    quadrature error plus a floating-point allowance.
+    the kinks 0 and ``mu`` and integrated adaptively to a relative tolerance, so small
+    rates keep their relative accuracy. The bound is the summed quadrature error plus a
+    relative floating-point allowance on the rate.
     """
     lo, hi = -_INV_LOGIT_MAX, _INV_LOGIT_MAX
     if sigma == 0.0:
-        return _inv_logit_scalar(min(max(mu, lo), hi)), _FLOAT_ALLOWANCE
+        rate = _inv_logit_scalar(min(max(mu, lo), hi))
+        return rate, _FLOAT_ALLOWANCE * rate
     root_two_sigma = math.sqrt(2.0) * sigma
 
     def integrand(t: float) -> float:
@@ -181,13 +183,13 @@ def _clipped_logistic_normal_rate(mu: float, sigma: float) -> tuple[float, float
 
     kinks = sorted({lo, 0.0, hi} | ({mu} if lo < mu < hi else set()))
     total = _inv_logit_scalar(lo)
-    error = _FLOAT_ALLOWANCE
+    error = 0.0
     for a, b in zip(kinks[:-1], kinks[1:], strict=True):
         result = quad(
             integrand,
             a,
             b,
-            epsabs=_RATE_QUAD_TOL,
+            epsabs=0.0,
             epsrel=_RATE_QUAD_TOL,
             limit=_RATE_QUAD_LIMIT,
             full_output=1,
@@ -196,6 +198,7 @@ def _clipped_logistic_normal_rate(mu: float, sigma: float) -> tuple[float, float
             _raise("simulate.dgp.conversion_calibration_unresolved", reason="integration")
         total += result[0]
         error += result[1]
+    error += _FLOAT_ALLOWANCE * total
     return total, error
 
 

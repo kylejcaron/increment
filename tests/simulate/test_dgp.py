@@ -6,6 +6,7 @@ import copy
 import inspect
 import math
 import pickle
+from types import SimpleNamespace
 
 import numpy as np
 import pyarrow.compute as pc
@@ -965,7 +966,7 @@ def _zspace_clipped_rate(mu: float, sigma: float) -> float:
 
     total = 0.0
     for lo, hi in zip(points[:-1], points[1:], strict=True):
-        total += quad(integrand, lo, hi, epsabs=1e-14, epsrel=1e-13, limit=500)[0]
+        total += quad(integrand, lo, hi, epsabs=0.0, epsrel=1e-13, limit=500)[0]
     return total
 
 
@@ -990,6 +991,17 @@ def test_conversion_logit_shift_realizes_lift_beyond_the_old_search_bracket(lift
     assert abs(treated / control - 1.0 - lift) <= 1e-10
 
 
+@pytest.mark.parametrize("p0", [1e-5, 1e-6])
+@pytest.mark.parametrize("lift", [-0.5, 0.2])
+def test_conversion_logit_shift_realizes_the_declared_lift_at_small_rates(p0, lift):
+    het_sd, interaction = 0.5, 1.0
+    shift = _conversion_logit_shift(lift, p0, het_sd, interaction**2)
+    mu0 = math.log(p0 / (1.0 - p0))
+    control = _zspace_clipped_rate(mu0, het_sd)
+    treated = _zspace_clipped_rate(mu0 + shift, math.hypot(het_sd, interaction))
+    assert abs(treated / control - 1.0 - lift) <= 1e-10
+
+
 def test_conversion_logit_shift_refuses_a_target_below_the_clip_floor():
     # The treated logit is clipped at +-35, so no shift takes the rate below expit(-35).
     with pytest.raises(InvalidRequestError) as exc_info:
@@ -1001,6 +1013,32 @@ def test_conversion_logit_shift_refuses_a_target_below_the_clip_floor():
 def test_conversion_logit_shift_refuses_a_non_finite_treatment_variance():
     with pytest.raises(InvalidRequestError) as exc_info:
         _conversion_logit_shift(0.2, 0.15, 0.5, math.inf)
+    assert exc_info.value.code == "simulate.dgp.conversion_calibration_unresolved"
+    assert exc_info.value.context["reason"] == "representability"
+
+
+def test_conversion_calibration_refuses_when_quadrature_reports_an_error(monkeypatch):
+    monkeypatch.setattr(dgp, "quad", lambda *args, **kwargs: (0.0, 1.0, {}, "roundoff"))
+    with pytest.raises(InvalidRequestError) as exc_info:
+        _conversion_logit_shift(0.2, 0.15, 0.5, 1.0)
+    assert exc_info.value.code == "simulate.dgp.conversion_calibration_unresolved"
+    assert exc_info.value.context["reason"] == "integration"
+
+
+def test_conversion_calibration_refuses_a_root_search_that_does_not_converge(monkeypatch):
+    not_converged = SimpleNamespace(converged=False)
+    monkeypatch.setattr(dgp, "brentq", lambda *args, **kwargs: (0.0, not_converged))
+    with pytest.raises(InvalidRequestError) as exc_info:
+        _conversion_logit_shift(0.2, 0.15, 0.5, 1.0)
+    assert exc_info.value.code == "simulate.dgp.conversion_calibration_unresolved"
+    assert exc_info.value.context["reason"] == "convergence"
+
+
+def test_conversion_calibration_refuses_a_root_that_misses_the_declared_lift(monkeypatch):
+    converged_at_control = SimpleNamespace(converged=True)
+    monkeypatch.setattr(dgp, "brentq", lambda *args, **kwargs: (0.0, converged_at_control))
+    with pytest.raises(InvalidRequestError) as exc_info:
+        _conversion_logit_shift(0.2, 0.15, 0.5, 1.0)
     assert exc_info.value.code == "simulate.dgp.conversion_calibration_unresolved"
     assert exc_info.value.context["reason"] == "representability"
 
