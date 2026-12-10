@@ -850,6 +850,9 @@ outcome margin. Refused combinations:
 - Sequential margins: `plan.encouragement.margin`.
 - Design-level compliance-only `run(..., by=...)`:
   `readout.run.segment_unsupported`. Per-segment breakout-view compliance works.
+- Unknown explicit `metrics=` on a compliance-only request: `facade.analysis_config.unknown_metric_declared`.
+- On the whole-window `run` and as-of views, ITT or LATE with compliance and no selected outcome metric: `readout.encouragement.outcome_required`.
+- Breakout LATE without exclusion: `identification.encouragement.exclusion_required`; the message names the whole-window ITT/compliance route.
 
 The [notebook](../examples/encouragement.md)'s registered uptake sequence uses
 **ratio coordinates**, not lift. The display shows bounds, confidence level

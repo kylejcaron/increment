@@ -159,6 +159,12 @@ _REFUSALS: dict[str, RefusalSpec] = refusals(
             UnsupportedRequestError,
             template="metric(s) {names} declare a non-inferiority margin (Metric.margin/margin_abs, or a plan-bound ExperimentMetric.margin), which applies to the ITT row under an encouragement design; this request excludes 'itt', so nothing would apply it; add 'itt' to estimands",
         ),
+        "readout.encouragement.outcome_required": RefusalSpec(
+            "readout.encouragement.outcome_required",
+            InvalidRequestError,
+            template="estimands={estimands!r} with no outcome metric selected: an encouragement run that requests itt or late with compliance reads outcomes, so the result would be empty; select an outcome metric, or request estimands=('compliance',) alone for the uptake contrast",
+            keys=frozenset({"available_estimands"}),
+        ),
         "readout.run.segment_unsupported": RefusalSpec(
             "readout.run.segment_unsupported",
             UnsupportedRequestError,

@@ -114,9 +114,10 @@ _REFUSALS = refusals(
             IdentificationError,
             template=(
                 "LATE requires an ExclusionRestriction with a non-empty "
-                "justification; request "
-                "estimands=('itt', 'compliance') or declare exclusion_restriction "
-                "on the encouragement design (requested estimands={estimands!r})"
+                "justification; for ITT and compliance without LATE, run the whole-window "
+                "view with views=(View(view='run', grain='total'),) and "
+                "estimands=('itt', 'compliance'), or declare exclusion_restriction on the "
+                "encouragement design (requested estimands={estimands!r})"
             ),
             keys=frozenset({"available_estimands", "required_assumption"}),
         ),
@@ -171,7 +172,11 @@ _REFUSALS[RETENTION_UNDER_ENCOURAGEMENT.code] = RETENTION_UNDER_ENCOURAGEMENT
 _REFUSALS.update(
     {
         code: _READOUT_REFUSALS[code]
-        for code in ("readout.estimands.unknown", "readout.encouragement.margin")
+        for code in (
+            "readout.estimands.unknown",
+            "readout.encouragement.margin",
+            "readout.encouragement.outcome_required",
+        )
     }
 )
 _refuse = raiser(_REFUSALS)
@@ -188,11 +193,30 @@ def _require_exclusion_for_late(design: Encouragement, estimands: Sequence[str])
         )
 
 
+def _require_outcome_for_mixed_run(request: ReadoutRequest) -> None:
+    """Refuse a whole-window or as-of run that pairs compliance with an outcome
+    estimand when no outcome metric is selected; the outcome rows would silently vanish."""
+    estimands = request.estimands
+    if (
+        request.view in ("run", "asof")
+        and estimands is not None
+        and not request.metrics
+        and "compliance" in estimands
+        and {"itt", "late"} & set(estimands)
+    ):
+        _refuse(
+            "readout.encouragement.outcome_required",
+            estimands=tuple(estimands),
+            available_estimands=("compliance",),
+        )
+
+
 def validate_readout_encouragement_identification(request: ReadoutRequest) -> None:
     """Validate encouragement assumptions before compatibility or source checks."""
     if request.view != "daily" and isinstance(request.design, Encouragement):
         estimands = ESTIMANDS if request.estimands is None else request.estimands
         _require_exclusion_for_late(request.design, estimands)
+        _require_outcome_for_mixed_run(request)
 
 
 def _clamp_variance(value: float, *, magnitude: float, n: int, what: str) -> float:

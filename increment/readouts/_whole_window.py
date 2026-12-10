@@ -12,7 +12,7 @@ _breakout_readouts.py and _sitewide.py both need, so neither imports the other.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Literal
 
 from increment._analysis_config import UNSET, _Unset
@@ -145,6 +145,24 @@ class WholeWindowFamilyRequest:
     capture_requested: bool = False
 
 
+def _outcome_only(request: WholeWindowRequest) -> WholeWindowRequest:
+    """Exploratory members read outcome estimands; the declared member owns compliance."""
+    if request.estimands is None:
+        return request
+    outcome = tuple(estimand for estimand in request.estimands if estimand != "compliance")
+    return replace(request, estimands=outcome) if outcome else request
+
+
+def _declared_member(family: WholeWindowFamilyRequest) -> WholeWindowRequest:
+    """With an exploratory sibling, a declared member without metrics runs compliance alone."""
+    request = family.declared
+    if family.exploratory is None or request.metrics or request.estimands is None:
+        return request
+    if "compliance" not in request.estimands:
+        return request
+    return replace(request, estimands=("compliance",))
+
+
 @dataclass(frozen=True, slots=True)
 class WholeWindowPreparation:
     """Declaration-validated request and typed whole-window integrity reads."""
@@ -250,9 +268,9 @@ class WholeWindowReadouts:
     ) -> tuple[PreparedRunAcquisition, ...]:
         from increment.readouts._run_acquisition import RunAcquisitionOwner, RunAcquisitionRequest
 
-        members = [(self, family.declared)]
+        members = [(self, _declared_member(family))]
         if family.exploratory is not None:
-            members.append((family.exploratory.reader, family.exploratory.request))
+            members.append((family.exploratory.reader, _outcome_only(family.exploratory.request)))
 
         prepared = []
         for reader, request in members:
@@ -303,28 +321,29 @@ class WholeWindowReadouts:
         prepared = self.prepare_family(family)
 
         def execute(context: EvidenceExecutionContext | None) -> LiftEstimates:
+            declared = _declared_member(family)
             rows = (
                 self.run(
-                    family.declared,
+                    declared,
                     execution_context=context,
                     _prepared=prepared[0],
                 )
                 if (
-                    family.declared.metrics
-                    or _design_compliance_only(self._src.context, family.declared.estimands)
+                    declared.metrics
+                    or _design_compliance_only(self._src.context, declared.estimands)
                     or (
                         getattr(self._plan.inference, "registration", None) is not None
                         and _default_sequential_compliance_requested(
                             self._src.context,
-                            family.declared.metrics,
-                            family.declared.estimands,
+                            declared.metrics,
+                            declared.estimands,
                         )
                     )
                 )
                 else LiftEstimates()
             )
             if family.exploratory is not None:
-                request = family.exploratory.request
+                request = _outcome_only(family.exploratory.request)
                 reader = family.exploratory.reader
                 if context is not None:
                     context.declare_source_alias(reader._src, parent=self._src)

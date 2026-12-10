@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Literal, cast
@@ -328,6 +328,24 @@ def default_metrics(experiment: Any, scope: Any) -> list[Any]:
     return list(scope.metrics) or list(experiment.metrics)
 
 
+def _refuse_undeclared_selected_metrics(
+    experiment: Any, selected: Sequence[Any], *, caller: str, allow_undeclared_objects: bool
+) -> None:
+    """Refuse a metric selector naming nothing the experiment declares.
+
+    Compliance-only reads prune the metric selection, so the selector must be
+    checked against the declared catalogue before it is cleared.
+    """
+    from increment.semantics.models import Metric
+
+    declared = TypeAdapter(tuple[Metric, ...]).validate_python(
+        thaw(tuple(experiment.metrics.values()))
+    )
+    select_metrics(
+        declared, selected, caller=caller, allow_undeclared_objects=allow_undeclared_objects
+    )
+
+
 def operation_options(
     experiment: Any, scope: Any, overrides: Mapping[str, Any] | None = None
 ) -> dict[str, Any]:
@@ -337,7 +355,8 @@ def operation_options(
     coherence of its own reads under the run's, so it is not a view argument.
     """
     values = {**typed_request_options(experiment.request_options), **(overrides or {})}
-    if values.get("metrics") is None:
+    explicit_metrics = values.get("metrics")
+    if explicit_metrics is None:
         values["metrics"] = default_metrics(experiment, scope)
     if "population" not in values:
         values["population"] = scope.population
@@ -348,6 +367,7 @@ def operation_options(
     mechanism = design_payload.get("mechanism")
     if mechanism is not None and mechanism not in SUPPORTED_DESIGN_MECHANISMS:
         parse_design(design_payload)
+    operation = scope_operation(experiment, scope)
     is_encouragement = mechanism == "encouragement"
     if (
         is_encouragement
@@ -355,10 +375,17 @@ def operation_options(
         and tuple(estimands) == ("compliance",)
         and not values.get("dimension")
     ):
+        if explicit_metrics:
+            _refuse_undeclared_selected_metrics(
+                experiment,
+                explicit_metrics,
+                caller=operation,
+                allow_undeclared_objects=operation
+                in {"run_daily", "run_daily_lift", "run_asof", "run_asof_lift"},
+            )
         values["metrics"] = []
     if scope.view == "asof":
         values["completed_windows_only"] = scope.completion_policy
-    operation = scope_operation(experiment, scope)
     declaration = experiment.analysis_context.get("operation_parameters", {}).get(operation)
     if declaration is not None:
         if not declaration["variadic"] and "coherence" not in declaration["accepted"]:
