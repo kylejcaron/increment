@@ -80,6 +80,8 @@ tests/test_unit_day_artifact_adoption.py 1
 tests/test_unit_day_artifact_digest_v2.py 1
 tests/test_unit_day_artifact_facade.py 2
 tests/test_unit_day_artifact_parity.py 5
+# The direct-writer test on an unverified backend empties the verifier allowlist to reach the gate.
+tests/test_unit_day_artifact_production.py 1
 tests/test_warehouse_cuped_parity.py 2
 tests/test_evidence_identity_parity.py 1
 tests/test_metric_evidence.py 1

@@ -18,6 +18,7 @@ from examples._seed import seed_event_log
 from increment import from_definitions, from_unit_day_artifact
 from increment.artifacts import publish_unit_day_artifact
 from increment.errors import CapabilityError, CodedError
+from increment.query import session as session_module
 from increment.query.artifact_contract import (
     ARTIFACT_DOMAIN_ROOT,
     ArtifactContractError,
@@ -1642,6 +1643,21 @@ def test_writer_refuses_a_relation_with_non_canonical_column_types() -> None:
             publication.write_relation("exposures", ibis.memtable([integer_unit]))
     assert raised.value.code == "artifact.digest.type"
     assert store.visible_manifests == ()
+    assert _publication_relation_names(con) == set()
+
+
+def test_direct_writer_refuses_unverified_backend_before_checking_column_types(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An unverified warehouse refuses the relation before any column type is checked."""
+    monkeypatch.setattr(session_module, "_SQL_DIGEST_BACKENDS", frozenset())
+    con = ibis.duckdb.connect()
+    store = WarehouseArtifactStore(con, schema_name="artifact")
+    integer_unit = {**_BASE_ROWS["exposures"], "unit_id": 1}
+    with pytest.raises(CodedError) as raised:
+        with store.begin_publication(expected_context=_context()) as publication:
+            publication.write_relation("exposures", ibis.memtable([integer_unit]))
+    assert raised.value.code == "query.session.warehouse_artifact.verification_unavailable"
     assert _publication_relation_names(con) == set()
 
 
