@@ -68,6 +68,17 @@ instructions for the current API.
   no pair of experiments overlaps in the analysis window.
 - Dashboard rendering avoids repeated searches through the same saved results.
   Estimates, intervals and saved-data formats are unchanged.
+- Sequential e-BH families with a registration select at the registration's exact
+  `q` in run and breakout views, so a discovery at the boundary follows the
+  registered level rather than a rounded float. As-of families keep their
+  declared level.
+- Decision events record the family budget that the bound analysis plan
+  declares, not a fixed 0.05. `DecisionLog.replay` checks each logged threshold
+  and `alpha_spent` against that budget and refuses a mismatch with
+  `store.decision.reference_invalid`. Logs written under a different plan alpha,
+  a registered finite-sample Bonferroni breakout, or an as-of primary with a
+  procedure alpha other than 0.05 refuse on replay; re-run the analysis and
+  re-log its decisions.
 
 ## Earlier release notes
 
