@@ -518,10 +518,15 @@ def _paired_bm_dof(q, weights, coefficients, covariance, block_size=65_536):
     leverage = np.einsum("ij,ij->i", q, q)
     if float(leverage.max(initial=0.0)) >= 1.0 - 1e-6:
         return float("nan")
-    t = (sqrt_w[None, :] * (coefficients @ q.T)) / np.sqrt(1.0 - leverage)[None, :]
-    v = t.T @ factor
+    coefficient_scale = float(np.max(np.abs(coefficients), initial=0.0))
+    factor_scale = float(np.max(np.abs(factor), initial=0.0))
+    if not (0.0 < coefficient_scale < np.inf and 0.0 < factor_scale < np.inf):
+        return float("nan")
+    unit_coefficients = coefficients / coefficient_scale
+    t = (sqrt_w[None, :] * (unit_coefficients @ q.T)) / np.sqrt(1.0 - leverage)[None, :]
+    v = t.T @ (factor / factor_scale)
     scale = float(np.max(np.abs(v), initial=0.0))
-    if not (np.isfinite(scale) and scale > 0.0):
+    if not (0.0 < scale < np.inf):
         return float("nan")
     v /= scale
     d = np.einsum("ir,ir->i", v, v)

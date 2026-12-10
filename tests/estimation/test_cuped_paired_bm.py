@@ -138,6 +138,16 @@ def test_paired_kernel_is_invariant_to_covariance_scale(scale):
     assert scaled == pytest.approx(base, rel=1e-9)
 
 
+def test_paired_kernel_is_invariant_to_joint_coefficient_and_covariance_scale():
+    arm_order = ("c", "t")
+    data = _scenario(arm_order, (11, 15), seed=1, singular=False)
+    parts = _dense_parts(data, arm_order, "t", "c", "log")
+    q, coefficients = _kernel_inputs(parts)
+    base = _paired_bm_dof(q, parts["weights"], coefficients, parts["covariance"])
+    scaled = _paired_bm_dof(q, parts["weights"], coefficients * 1e200, parts["covariance"] * 1e240)
+    assert scaled == pytest.approx(base, rel=1e-9)
+
+
 def test_correlated_covariance_is_not_stacked_as_independent():
     arm_order = ("c", "t")
     data = _scenario(arm_order, (11, 15), seed=5, singular=False)
