@@ -422,7 +422,7 @@ The set that owns the row's interval, if the row has one. A `None` upper bound o
 
 `r.stat_sig()`
 
-Tri-state: `True` meets the row's decision rule, `False` does not, and `None` has no usable sampling evidence. Honors one-sided tests, nonzero nulls, and the row's own inference. A [low-reliability](#small-segments-are-flagged-not-withheld) row decides the same way. `None` when the row has no usable sampling evidence (a failed cell, or `r.sampling_available` False, as for a percentile-winsorized primary), matching the readout frame's `stat_sig`; never read `None` as a non-rejection. `BreakoutEstimate` and `DailyLiftEstimate` rows carry the same `stat_sig()` and `p_value()`.
+Tri-state: `True` meets the row's decision rule, `False` does not, and `None` has no usable sampling evidence. Honors one-sided tests, nonzero nulls, and the row's own inference. A [low-reliability](#small-segments-are-flagged-not-withheld) row decides the same way. `None` when the row has no usable sampling evidence (a failed cell, `r.sampling_available` False, as for a percentile-winsorized primary, or an asymptotic sequential row whose confidence bounds are unavailable), matching the readout frame's `stat_sig`; never read `None` as a non-rejection. An exact sequential row whose endpoint is abstained or unresolved reports `False` with `r.decision_available()` False and no individual decision. `BreakoutEstimate` and `DailyLiftEstimate` rows carry the same `stat_sig()` and `p_value()`.
 
 ### Was it selected within a family?
 
@@ -558,6 +558,8 @@ metric declares no direction). `direction` is `None` when the cell does not reje
 | `not_evaluated` | `decision.primary.direction_unspecified` | A primary rejects under a two-sided plan but declares no `preferred_direction`, so neither side is favorable. Declare the direction, or a one-sided `alternative` that names the favorable side. |
 | `not_evaluated` | `decision.guardrail.not_evaluated` | A guardrail result is unavailable. |
 
+An unavailable primary or guardrail keeps its reason on the cell and in the program's reason codes. A cell whose relative decision cannot be computed reports `decision.evidence.unavailable` together with the reason, such as `zero_arm_variance`, `insufficient_arm_observations`, `nonpositive_arm_mean` or `missing_arm`. A sequential row with no decision because an endpoint is abstained or unresolved reports `sequential.endpoint.abstained` or `sequential.endpoint.unresolved`, the unresolved code taking precedence. The program reports the same reason beside its `not_evaluated` code. Available additive sampling stays on the row and does not make an unavailable relative decision available.
+
 When several causes apply, the first of these sets the status: an unavailable
 primary, a primary code that blocks, a rejecting primary with no declared
 direction, an unavailable guardrail, a guardrail that is not certified, then
@@ -675,8 +677,9 @@ string, such as `columns="lift"`, raises `results.frame.columns_string`; pass
   that evidence and, when selected, has its additive interval reissued at the
   family level. A row with no additive interval, or one that declares a
   relative margin (which has no additive counterpart), keeps
-  `r.p_value() == 1.0` and `r.stat_sig()` False: a non-rejection, never a
-  discovery. A declared prior leaves this row unchanged and marks only its
+  `r.p_value() == 1.0` and `r.stat_sig()` False, but its verdict is unavailable
+  rather than a non-rejection: `r.decision_available()` is False, and it is never
+  a discovery. A declared prior leaves this row unchanged and marks only its
   posterior unavailable (`r.posterior_reason_code == "estimation.engine.lift_guard"`).
   A ratio metric's additive difference depends on its denominator means as
   well, so when either arm's denominator mean is too noisy (the condition of

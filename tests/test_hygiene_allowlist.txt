@@ -156,7 +156,8 @@ tests/dashboard_snapshots.py 5
 tests/estimation/_i13_adapters.py 1
 tests/estimation/_sequential_acceptance.py 4
 tests/estimation/_sequential_events.py 5
-tests/estimation/_sequential_simulation.py 10
+# Mirrors the deployed missing-arm abstention, which no public route exposes without the envelope.
+tests/estimation/_sequential_simulation.py 11
 tests/estimation/test_abs_scale.py 4
 tests/estimation/test_absorption.py 1
 tests/estimation/test_adjust.py 8

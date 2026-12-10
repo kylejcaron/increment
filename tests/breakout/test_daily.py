@@ -1775,6 +1775,40 @@ class TestDailyLiftEstimate:
         assert "status='unavailable'" in rendered
         assert "readout.legacy.sampling_unreconstructible" in rendered
 
+    def test_unavailable_sampling_leaves_the_daily_row_without_an_individual_decision(self):
+        est = DailyLiftEstimate(
+            metric="rev",
+            group_id="treatment",
+            method="unadjusted",
+            method_role="decision",
+            ds=date(2025, 1, 1),
+            lift=Estimate(value=0.2, lb=0.1, ub=0.3, level=0.95),
+            sampling_available=False,
+            sampling_reason_code="readout.legacy.sampling_unreconstructible",
+        )
+
+        assert est.decision_available(verdict=est.stat_sig()) is False
+        assert est.stat_sig() is None
+
+    def test_unmarked_daily_row_refuses_decision_availability_and_cause(self):
+        est = DailyLiftEstimate(
+            metric="rev",
+            group_id="treatment",
+            method="unadjusted",
+            method_role="decision",
+            ds=date(2025, 1, 1),
+            lift=Estimate(value=0.2, lb=0.1, ub=0.3, level=0.95),
+            sampling_available=None,
+        )
+
+        code = "readout.legacy.sampling_unreconstructible"
+        with pytest.raises(InvalidRequestError) as exc_info:
+            est.decision_available()
+        assert exc_info.value.code == code
+        with pytest.raises(InvalidRequestError) as exc_info:
+            est.construction_cause()
+        assert exc_info.value.code == code
+
     def test_row_pickled_before_family_size_loads_outside_a_family(self):
         import io
         import pickle

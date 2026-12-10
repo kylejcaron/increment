@@ -3085,8 +3085,7 @@ def test_confidence_set_only_report_cells_stay_available():
             None,
         )
         assert dict(again.supports) == dict(cell.supports)
-        # A report verdict is reject or retain exactly when the cell's portable row carries
-        # a test result and lies in its decision scope, live and reopened alike.
+        # The portable row keeps its test result and decision scope, live and reopened alike.
         for projected in portable:
             assert projected[index].stat_sig() == rows[index].stat_sig()
             assert projected[index].decision_scope_complete is not False

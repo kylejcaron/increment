@@ -4721,3 +4721,20 @@ def test_small_bernoulli_segment_uses_its_sequential_decision(rejects):
     (displayed,) = estimates_to_readout(result)
     assert displayed["stat_sig"] is rejects
     assert displayed["decision_available"] is True
+
+
+def test_unavailable_sampling_leaves_the_breakout_row_without_an_individual_decision():
+    row = BreakoutEstimate(
+        metric="rev",
+        group_id="treatment",
+        method="unadjusted",
+        method_role="decision",
+        dimension="country",
+        dimension_value="US",
+        lift=Estimate(value=0.2, lb=0.1, ub=0.3, level=0.95),
+        sampling_available=False,
+        sampling_reason_code="readout.legacy.sampling_unreconstructible",
+    )
+
+    assert row.decision_available(verdict=row.stat_sig()) is False
+    assert row.stat_sig() is None

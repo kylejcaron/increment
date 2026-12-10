@@ -1635,3 +1635,31 @@ def test_balance_advisory_abstains_on_unready_checkpoint():
         for advisory in record.advisories
         if advisory.code == "estimation.cuped.covariate_imbalance"
     ]
+
+
+def _unusable_arm_decisions(control, treatment):
+    from increment import run
+
+    specs = [MetricSpec(name="outcome", type="mean")]
+    plan = _plan(specs, cells=None)
+    return run(*_analysis(_frame(control, treatment), specs, plan)).decisions
+
+
+@pytest.mark.parametrize(
+    ("control", "cause"),
+    [([1.0] * 32, "zero_arm_variance"), ([1.0], "insufficient_arm_observations")],
+)
+def test_sequential_row_with_an_unusable_arm_is_not_evaluated(control, cause):
+    decisions = _unusable_arm_decisions(control, [10.0, 12.0] * 16)
+    (cell,) = decisions.cells
+    assert cell.status == "not_evaluated"
+    assert cell.reason_codes == (cause, "decision.evidence.unavailable")
+    assert decisions.program.status == "not_evaluated"
+    assert {"decision.primary.not_evaluated", cause} <= set(decisions.program.reason_codes)
+
+
+def test_sequential_row_with_both_arms_observed_keeps_a_decision():
+    decisions = _unusable_arm_decisions([7.0, 9.0] * 16, [8.0, 10.0] * 16)
+    (cell,) = decisions.cells
+    assert cell.status in {"reject", "retain"}
+    assert "decision.evidence.unavailable" not in cell.reason_codes
