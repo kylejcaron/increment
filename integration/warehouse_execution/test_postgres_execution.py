@@ -571,6 +571,14 @@ def test_postgres_float64_token_matches_duckdb_random_binary64(postgres_con):
     run_float_token_probe(postgres_con, dialect="postgres", random_count=10_000)
 
 
+def test_assignment_identity_matches_legacy_oracle_postgres(postgres_con):
+    from integration.warehouse_execution._assignment_identity import (
+        run_assignment_identity_probe,
+    )
+
+    run_assignment_identity_probe(postgres_con)
+
+
 @pytest.mark.parametrize("damage", ["none", "tamper", "duplicate", "domain", "exposure"])
 def test_postgres_cuped_artifact_integrity_is_warehouse_only(
     postgres_con, monkeypatch, tmp_path, damage

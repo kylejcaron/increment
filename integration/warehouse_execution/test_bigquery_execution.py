@@ -274,6 +274,14 @@ def test_bigquery_float64_token_matches_pinned_python_binary64(bigquery_con):
     run_float_token_probe(bigquery_con, dialect="bigquery")
 
 
+def test_assignment_identity_matches_legacy_oracle_bigquery(bigquery_con):
+    from integration.warehouse_execution._assignment_identity import (
+        run_assignment_identity_probe,
+    )
+
+    run_assignment_identity_probe(bigquery_con)
+
+
 def test_artifact_cleanup_qualifies_bigquery_metadata_tables():
     class Connection:
         current_catalog = "release-project"
