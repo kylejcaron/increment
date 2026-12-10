@@ -1054,6 +1054,40 @@ def test_cube_rejects_valid_compliance_arm_with_wrong_member_count(tmp_path):
     assert error.value.code == "source.compliance_summary.invalid_state"
 
 
+def test_uncut_cube_rejects_compliance_cohort_below_enrolled_counts(tmp_path):
+    import pyarrow.parquet as pq
+
+    source = witness(("full",))
+    path = tmp_path / "cube.parquet"
+    source.export_moments(path)
+    rows = pq.read_table(path).to_pylist()
+    payload = json.loads(rows[0]["compliance_summary"])
+    assert "observation_cutoff" not in payload
+    payload["arms"][1]["n_units"] -= 1
+    for row in rows:
+        row["compliance_summary"] = payload
+    with pytest.raises(CodedError) as error:
+        MomentsSource(rows, metrics=source.context.metrics, study_id="witness", design=design())
+    assert error.value.code == "source.compliance_summary.invalid_state"
+
+
+@pytest.mark.parametrize("cutoff", ["2025-01-01T00:00:00", "not-a-timestamp", 1735689600])
+def test_cube_rejects_malformed_compliance_observation_cutoff(tmp_path, cutoff):
+    import pyarrow.parquet as pq
+
+    source = witness(("full",))
+    path = tmp_path / "cube.parquet"
+    source.export_moments(path)
+    rows = pq.read_table(path).to_pylist()
+    payload = json.loads(rows[0]["compliance_summary"])
+    payload["observation_cutoff"] = cutoff
+    for row in rows:
+        row["compliance_summary"] = payload
+    with pytest.raises(CodedError) as error:
+        MomentsSource(rows, metrics=source.context.metrics, study_id="witness", design=design())
+    assert error.value.code == "source.compliance_summary.invalid_state"
+
+
 @pytest.mark.parametrize("axis", ["date", "datetime", "numeric", "structured"])
 @pytest.mark.parametrize("path", ["analysis", "readouts"])
 @pytest.mark.parametrize("outcome_window", [3, 5])
