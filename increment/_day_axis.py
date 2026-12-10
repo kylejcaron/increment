@@ -210,7 +210,10 @@ def validate_lift_request(
         route=route,
         experiment=experiment,
     )
-    return _resolve_lift_estimands(req.estimands, design)
+    normalized = _resolve_lift_estimands(req.estimands, design)
+    if req.caller == "run_asof_lift":
+        validate_day_axis_lift_identification(design, req.estimands, req.metrics)
+    return normalized
 
 
 def _compliance_readouts(
@@ -2110,11 +2113,9 @@ def _validate_day_axis_before_context(
     binding: SourceBinding, req: DayAxisRequest, execution_context=None
 ) -> None:
     source = binding.source
-    if req.caller == "run_asof_lift":
-        validate_day_axis_lift_identification(binding.design, req.estimands, req.metrics)
-
     if day_axis_requires_preflight(source, req, execution_active=execution_context is not None):
-        validate_day_axis(
+        validate = validate_lift_request if req.caller.endswith("_lift") else validate_day_axis
+        validate(
             req,
             src=source,
             design=binding.design,

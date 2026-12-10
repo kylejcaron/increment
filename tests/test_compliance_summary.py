@@ -1496,6 +1496,43 @@ def test_asof_supplied_context_refuses_mixed_request_without_outcomes():
     assert caught.value.code == "readout.encouragement.outcome_required"
 
 
+def test_asof_lift_without_exclusion_refuses_with_a_code_runnable_predicts():
+    rows = [
+        {"unit": "c0", "arm": "control", "clicked": 0.0, "out": 1.0},
+        {"unit": "c1", "arm": "control", "clicked": 0.0, "out": 2.0},
+        {"unit": "t0", "arm": "treatment", "clicked": 0.0, "out": 3.0},
+        {"unit": "t1", "arm": "treatment", "clicked": 1.0, "out": 4.0},
+    ]
+    design = Encouragement(
+        control_group="control",
+        uptake=UptakeSpec(fact="clicked"),
+        one_sided=True,
+        min_first_stage_z=0.001,
+    )
+    experiment, reader = from_frame(
+        pa.Table.from_pylist(rows),
+        shape="summary",
+        unit="unit",
+        group="arm",
+        metrics=[MetricSpec(name="out", type="mean")],
+        design=design,
+        uptake="clicked",
+        experiment_id="asof_exclusion_parity",
+    )
+    experiment = replace(experiment, views=(View(view="asof", grain="asof"),))
+    try:
+        predicted = {
+            refusal.code
+            for runnable_cell in runnable(experiment, "out").values()
+            for refusal in runnable_cell.static_refusals
+        }
+        with pytest.raises(CodedError) as caught:
+            run(experiment, reader)
+    finally:
+        reader.close()
+    assert caught.value.code in predicted
+
+
 @pytest.mark.integration
 def test_mixed_request_with_exploratory_outcome_across_views_is_not_refused(tmp_path):
     import json
