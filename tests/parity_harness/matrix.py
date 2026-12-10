@@ -154,6 +154,208 @@ REPLICATION_INGRESSES = (
 )
 REPLICATION_SWITCHBACK_REFUSAL = "synthesis.unsupported_evidence"
 
+# A prior learned from past experiments (``HistoricalPrior.as_relative_lift_prior``), declared
+# on one metric, for each effect distribution it can be fitted with.
+HISTORICAL_RELATIVE_FAMILIES = ("normal", "student_t")
+
+
+@dataclass(frozen=True)
+class LearnedPriorVerdict:
+    """What a learned prior gets in one variant, and the test that measures it.
+
+    ``stage`` places ``code``: ``declaration`` and ``request`` refuse before any read, and
+    ``posterior`` keeps the row's sampling result while reporting ``code`` as the reason its
+    learned posterior is unavailable. A supported variant has neither; any other names
+    ``route``, the supported way forward.
+    """
+
+    status: Status
+    reason: str
+    evidence: str
+    code: str | None = None
+    stage: Literal["declaration", "request", "posterior"] | None = None
+    route: str = ""
+
+    def __post_init__(self) -> None:
+        if (self.status == "supported") == (self.code is not None):
+            raise ValueError("exactly the variants that are not supported carry a code")
+        if (self.code is None) != (self.stage is None) or (self.code is None) != (not self.route):
+            raise ValueError("a coded variant names its stage and a route forward")
+
+
+_LEARNED_PARITY = (
+    "tests/test_parity_matrix.py::"
+    "test_historical_relative_rows_agree_where_every_assigned_unit_is_counted"
+)
+_LEARNED_VARIANT = (
+    "tests/test_parity_matrix.py::test_historical_relative_variant_matches_its_record"
+)
+_LEARNED_OVERRIDE = (
+    "tests/test_parity_matrix.py::test_historical_relative_call_time_prior_replaces_or_clears_it"
+)
+_LEARNED_COVERAGE = (
+    "tests/test_frame_missing.py::test_learned_posterior_needs_an_outcome_for_every_assigned_unit"
+)
+_LEARNED_SCOPE = "plan.learned_prior.scope"
+_OVERALL_VIEW = "read the metric in the overall view of assigned units, or pass prior=None"
+_SCOPE_VIEWS = "tests/test_kernel_runnable.py::test_learned_prior_on_a_subgroup_or_day_view_refuses_before_reads"
+_SCOPE_TRIGGERED = (
+    "tests/test_kernel_runnable.py::"
+    "test_learned_prior_on_the_triggered_population_refuses_before_reads"
+)
+
+# Per ingress: the parity case ``cases.historical_relative_case``, whose outcomes cover every
+# assigned unit. Each running route reads every arm's assigned units from its own roster,
+# independently of outcomes, so the learned posterior needs no other evidence.
+HISTORICAL_RELATIVE_INGRESSES: Mapping[str, LearnedPriorVerdict] = {
+    **{
+        ingress: LearnedPriorVerdict(
+            "supported",
+            "the assignment roster counts every unit the likelihood covers",
+            _LEARNED_PARITY,
+        )
+        for ingress in (
+            "from_unit_summary",
+            "from_unit_panel",
+            "from_definitions",
+            "from_unit_day_artifact",
+        )
+    },
+    "from_moments": LearnedPriorVerdict(
+        "supported", "an exported cube carries each arm's assigned-unit counts", _LEARNED_PARITY
+    ),
+    "from_switchback_panel": LearnedPriorVerdict(
+        "source_limited",
+        "a switchback panel is a different design whose procedures apply no metric prior",
+        _LEARNED_VARIANT,
+        "source.frame.switchback.metric",
+        "declaration",
+        "analyze an experiment that randomizes independent units",
+    ),
+}
+# A cube without its assigned-unit counts cannot show that every assigned unit is counted.
+HISTORICAL_RELATIVE_UNCOUNTED_MOMENTS = LearnedPriorVerdict(
+    "source_limited",
+    "portable moments without assigned-unit counts do not show the enrolled units",
+    _LEARNED_COVERAGE,
+    "readout.learned_prior.coverage_unknown",
+    "posterior",
+    "export the moments with their assignment counts, or analyze unit-level data",
+)
+HISTORICAL_RELATIVE_INTERACTIONS: Mapping[str, LearnedPriorVerdict] = {
+    **{
+        name: LearnedPriorVerdict("supported", reason, _LEARNED_PARITY)
+        for name, reason in (
+            ("ratio", "a ratio metric's relative lift has the same Normal likelihood"),
+            ("cuped_sensitivity", "a CUPED sensitivity row updates the prior with its likelihood"),
+            ("fixed_winsorization", "fixed caps keep every assigned unit's outcome"),
+            ("multiplicity_roles", "primary, secondary and guardrail rows each use their prior"),
+            ("favorable_direction", "the history keeps its treatment/control orientation"),
+            ("undeclared_sibling", "a metric without the declaration gets no learned posterior"),
+        )
+    },
+    "call_time_replacement": LearnedPriorVerdict(
+        "supported", "an ordinary prior passed to run replaces the declaration", _LEARNED_OVERRIDE
+    ),
+    "call_time_clear": LearnedPriorVerdict(
+        "supported", "prior=None passed to run clears the declaration", _LEARNED_OVERRIDE
+    ),
+    "omitted_outcomes": LearnedPriorVerdict(
+        "source_limited",
+        "outcomes missing for some assigned units cover only part of the population",
+        _LEARNED_COVERAGE,
+        "readout.learned_prior.coverage_incomplete",
+        "posterior",
+        "record an outcome for every assigned unit",
+    ),
+    "exact_conversion": LearnedPriorVerdict(
+        "construction_limited",
+        "a sparse conversion's exact row keeps no large-sample measurement to bind it to",
+        "tests/estimation/test_engine.py::"
+        "test_learned_prior_on_an_exact_conversion_row_keeps_its_sampling_result",
+        "readout.learned_prior.exact_conversion",
+        "posterior",
+        "analyze more conversions per arm, or declare a RelativeLiftPrior",
+    ),
+    **{
+        name: LearnedPriorVerdict(
+            "construction_limited",
+            "an adjusted decision fit does not record which assigned units it covers",
+            _LEARNED_VARIANT,
+            "readout.learned_prior.coverage_unknown",
+            "posterior",
+            "keep the decision unadjusted and declare CUPED as a sensitivity method",
+        )
+        for name in ("cuped_decision", "multicovariate_cuped_decision")
+    },
+    "percentile_winsorization": LearnedPriorVerdict(
+        "construction_limited",
+        "no prior combines with caps estimated from the pooled outcomes",
+        _LEARNED_VARIANT,
+        "readout.metric.percentile_winsorization",
+        "request",
+        "declare fixed winsorization caps",
+    ),
+    "clustering": LearnedPriorVerdict(
+        "construction_limited",
+        "no prior update is defined against a cluster-robust reference",
+        _LEARNED_VARIANT,
+        "arm.adjustment.cluster_prior",
+        "request",
+        "analyze unit-randomized data without clusters",
+    ),
+    "sequential": LearnedPriorVerdict(
+        "construction_limited",
+        "a prior would void the frequentist guarantee of sequential monitoring",
+        _LEARNED_VARIANT,
+        "sequential.route.unsupported",
+        "declaration",
+        "use fixed-horizon inference",
+    ),
+    "switchback": HISTORICAL_RELATIVE_INGRESSES["from_switchback_panel"],
+    "observational": LearnedPriorVerdict(
+        "construction_limited",
+        "the adjusted observational estimators take no prior",
+        _LEARNED_VARIANT,
+        "estimation.adjust.prior.type",
+        "request",
+        "use a randomized design",
+    ),
+    "encouragement": LearnedPriorVerdict(
+        "construction_limited",
+        "the encouragement estimators take no prior",
+        _LEARNED_VARIANT,
+        "estimation.adjust.prior.type",
+        "request",
+        "use a randomized design",
+    ),
+    "absolute_margin": LearnedPriorVerdict(
+        "construction_limited",
+        "a relative prior does not inform a decision on the additive scale",
+        "tests/test_plan_resolver.py::"
+        "test_relative_prior_refuses_absolute_procedure_before_execution",
+        "plan.metric_priors_relative",
+        "declaration",
+        "declare a relative margin",
+    ),
+    **{
+        scope: LearnedPriorVerdict(
+            "construction_limited",
+            "the history describes the whole-window effect on all assigned units",
+            evidence,
+            _LEARNED_SCOPE,
+            "request",
+            _OVERALL_VIEW,
+        )
+        for scope, evidence in (
+            ("breakout", _SCOPE_VIEWS),
+            ("daily", _SCOPE_VIEWS),
+            ("asof", _SCOPE_VIEWS),
+            ("triggered", _SCOPE_TRIGGERED),
+        )
+    },
+}
+
 
 @dataclass(frozen=True)
 class Cell:

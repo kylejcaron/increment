@@ -467,7 +467,7 @@ ReadoutResults: Reopen a saved readout collection.
 [increment.historical_prior]
 ExperimentEffect: Supply one experiment's raw estimate and sampling standard error.
 fit_treatment_effect_prior: Learn a prior from comparable past experiments.
-HistoricalPrior: Summarize a learned prior or update it with a new experiment.
+HistoricalPrior: Summarize a learned prior, update it with a new experiment, or declare it as a metric's prior.
 EffectSummary: Read an interval and a probability for the new experiment's true effect.
 Baseline: Declare the benchmark effect distribution before training begins.
 Cohort: Register a set of comparable experiments and its registration date.

@@ -4254,3 +4254,20 @@ def test_restored_collection_keeps_recorded_query_failure_in_table_and_csv():
     assert json.loads(exported["posterior_queries"]) == [query]
     assert pd.isna(exported["posterior_query_0_value"])
     assert json.loads(exported["posterior_query_0_context"]) == query["context"]
+
+
+def test_readout_table_carries_learned_state_only_on_the_learned_row():
+    """The learned posterior's saved measurement and digest reach its table row; a row without
+    a learned prior gains no column."""
+    import json
+
+    from tests._learned_prior import frame_report, learned_prior, outcome_frame, value_metrics
+
+    rows = frame_report(outcome_frame(), value_metrics(learned_prior()))
+    learned, legacy = estimates_to_readout([rows["value"], rows["other"]])
+    state = rows["value"].posterior_historical_state
+    assert state is not None
+    encoded = learned["posterior_historical_state"]
+    assert isinstance(encoded, str)
+    assert json.loads(encoded) == state.model_dump(mode="json")
+    assert "posterior_historical_state" not in legacy

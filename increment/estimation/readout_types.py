@@ -130,8 +130,34 @@ _CELL_FAILURE_REFUSALS = refusals(
             "values available in that arm, then correct the data or policy and rerun"
         ),
         "readout.cell.unsupported_request": "Requested cell is unsupported: {reason}",
+        # A prior learned from past experiments describes every assigned unit's effect, so its
+        # posterior needs a measurement that includes every assigned unit; sampling is unchanged.
+        "readout.learned_prior.coverage_incomplete": (
+            "The prior learned from past experiments was not applied to {metric}: some "
+            "assigned units have no outcome (assigned units per arm: {enrolled_by_arm}; with "
+            "an outcome: {observed_by_arm}). The estimate and interval do not use the prior; "
+            "record an outcome for every assigned unit to use it"
+        ),
+        "readout.learned_prior.coverage_unknown": (
+            "The prior learned from past experiments was not applied to {metric}: this data "
+            "does not show that every assigned unit's outcome is included. The estimate and "
+            "interval do not use the prior; load unit-level data or each arm's assigned-unit "
+            "counts with the data to use it"
+        ),
+        "readout.learned_prior.exact_conversion": (
+            "The prior learned from past experiments was not applied to {metric}: its "
+            "conversion counts are too sparse for the large-sample interval, so the row reports "
+            "an exact interval and keeps no large-sample measurement for the learned prior to "
+            "update. The estimate and interval do not use the prior; analyze more conversions "
+            "and non-conversions in each arm to use it, or declare a RelativeLiftPrior you choose"
+        ),
     },
 )
+LEARNED_PRIOR_COVERAGE_INCOMPLETE = _CELL_FAILURE_REFUSALS[
+    "readout.learned_prior.coverage_incomplete"
+]
+LEARNED_PRIOR_COVERAGE_UNKNOWN = _CELL_FAILURE_REFUSALS["readout.learned_prior.coverage_unknown"]
+LEARNED_PRIOR_EXACT_CONVERSION = _CELL_FAILURE_REFUSALS["readout.learned_prior.exact_conversion"]
 _WIRE_REFUSALS = refusals(
     WireFormatError,
     {
@@ -196,7 +222,7 @@ SamplingInference.model_rebuild(
 
 class PosteriorInference(_ReadoutModel):
     available: bool | None = None
-    model: Literal["normal", "mixture", "student_t_normal"] | None = None
+    model: Literal["normal", "mixture", "student_t_normal", "historical_relative"] | None = None
     scale: Literal["log", "linear"] | None = None
     prior: Prior | None = None
     reason_code: str | None = None

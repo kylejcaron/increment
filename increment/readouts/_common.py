@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 from increment._analysis_config import effective_methods
@@ -8,7 +9,7 @@ from increment._labels import MIXED_ASSIGNMENT_LABEL, UNASSIGNED_LABEL
 from increment._readout_request import _raise as _raise_readout_request
 from increment._window import resolve_window_days
 from increment.compatibility import Unsupported, refuse_unsupported
-from increment.declarations import Method
+from increment.declarations import Method, freeze
 from increment.errors import (
     IncrementWarning,
     InvalidRequestError,
@@ -28,6 +29,10 @@ from increment.estimation.encouragement import (
     ESTIMATION_ENCOURAGEMENT_UNKNOWN_ESTIMAND_SUPPORTED,
     READOUT_ENCOURAGEMENT_VALUE_SCALE,
 )
+from increment.estimation.readout_types import (
+    LEARNED_PRIOR_COVERAGE_INCOMPLETE,
+    LEARNED_PRIOR_COVERAGE_UNKNOWN,
+)
 from increment.estimation.results import LiftEstimate
 from increment.estimation.sequential import (
     SEQUENTIAL_POLICIES,
@@ -36,12 +41,14 @@ from increment.estimation.sequential import (
     MixedFamily,
 )
 from increment.semantics.design import Encouragement
+from increment.semantics.models import RelativeHistoricalSpec
 from increment.sources import EvidenceSource
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
 
     from increment._analysis_config import ResolvedMetricConfig
+    from increment._evidence_types import LikelihoodCoverage
     from increment.decision import CompiledDecisionPlan
     from increment.readouts._design_scope import ResolvedRoster
     from increment.semantics.design import Observational, Randomized
@@ -222,6 +229,64 @@ def _runtime_method_roles(
         method.name: ("decision" if index == 0 else "sensitivity")
         for index, method in enumerate(methods)
     }
+
+
+@dataclass(frozen=True, slots=True)
+class WithheldLearnedPrior:
+    """Why a metric's prior learned from past experiments gets no posterior in this pass."""
+
+    code: str
+    context: Mapping[str, object]
+
+
+def withhold_learned_prior(
+    config: ResolvedMetricConfig, coverage: LikelihoodCoverage
+) -> tuple[ResolvedMetricConfig, WithheldLearnedPrior | None]:
+    """Estimate without a learned prior unless the measurement covers every assigned unit.
+
+    A learned prior predicts the effect on every assigned unit, so only a ``complete``
+    coverage fact may update it. Otherwise the prior is withheld from estimation, whose
+    sampling results are those of the same metric without a prior, and the reason
+    distinguishes a known omission from coverage the evidence cannot show.
+    """
+    learned = isinstance(getattr(config.prior, "distribution", None), RelativeHistoricalSpec)
+    if not learned or coverage.status == "complete":
+        return config, None
+    metric = config.metric.name
+    if coverage.status == "incomplete":
+        withheld = WithheldLearnedPrior(
+            LEARNED_PRIOR_COVERAGE_INCOMPLETE.code,
+            freeze(
+                {
+                    "metric": metric,
+                    "enrolled_by_arm": dict(sorted(coverage.enrolled_by_arm.items())),
+                    "observed_by_arm": dict(sorted(coverage.observed_by_arm.items())),
+                }
+            ),
+        )
+    else:
+        withheld = WithheldLearnedPrior(
+            LEARNED_PRIOR_COVERAGE_UNKNOWN.code, freeze({"metric": metric})
+        )
+    return replace(config, prior=None), withheld
+
+
+def mark_withheld_posterior(
+    rows: Sequence[LiftEstimate], withheld: WithheldLearnedPrior | None
+) -> list[LiftEstimate]:
+    """Keep each row's sampling result and record why its learned posterior is unavailable."""
+    if withheld is None:
+        return list(rows)
+    return [
+        row.model_copy(
+            update={
+                "posterior_available": False,
+                "posterior_reason_code": withheld.code,
+                "posterior_reason_context": withheld.context,
+            }
+        )
+        for row in rows
+    ]
 
 
 def _validate_encouragement_asof_inference(

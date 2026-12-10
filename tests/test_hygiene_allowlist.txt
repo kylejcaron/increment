@@ -75,6 +75,14 @@ tests/test_warehouse_cuped_parity.py 2
 tests/test_evidence_identity_parity.py 1
 tests/test_metric_evidence.py 1
 tests/test_warehouse_cuped_qr.py 5
+# Learned priors: force the posterior's arithmetic failure, which no public input reaches, count
+# how often a row builds its posterior, shrink the likelihood workspace to exercise its column
+# blocks, and observe the internal coverage fact handed to estimation.
+tests/_learned_prior.py 1
+tests/estimation/test_historical_relative.py 1
+tests/estimation/test_results.py 1
+tests/test_evidence_level_parity.py 1
+tests/test_frame_missing.py 1
 # H4: imports of increment private modules or names
 # Narrow allowances for tests of the internal compound evidence-acquisition
 # request boundary. Primitive custom-provider requests and EvidenceProvider
@@ -82,11 +90,12 @@ tests/test_warehouse_cuped_qr.py 5
 # Test-only evidence-fixture inspection of retired internal acquisition envelopes.
 tests/evidence_fixtures/capture.py 2
 # Captured declarations and genuine data-only family, alpha, identity and readout consumers.
-tests/test_evidence_level_parity.py 40
+tests/test_evidence_level_parity.py 45
 # Pinned acquisition, genuine slice routes, qualified fit/frame receipts and source identity.
 tests/evidence_fixtures/scenarios.py 22
 # Closed request/answer codecs and genuine pinned warehouse input source identity.
-tests/evidence_fixtures/transcript.py 8
+# Replay recomputes likelihood coverage from the recorded roster with the source-free helper.
+tests/evidence_fixtures/transcript.py 10
 # Retained CUPED envelopes and full method-fit identity for pure estimators.
 tests/evidence_fixtures/replay.py 5
 # Source-free observational and result-row assembly consumers.
@@ -153,6 +162,12 @@ tests/estimation/test_quantile_recovery.py 2
 # that public readout methods cannot express; keep these import counts bounded.
 tests/estimation/test_relative_conjugate.py 4
 tests/estimation/test_relative_posterior.py 7
+# Direct checks of the learned-prior posterior against frozen references, and the
+# canonical bytes and runtime prior of a learned declaration.
+tests/estimation/test_historical_relative.py 3
+tests/test_historical_prior.py 2
+# Forces the learned posterior's arithmetic failure inside the ordinary report.
+tests/_learned_prior.py 1
 tests/estimation/test_results.py 8
 tests/estimation/test_scorestats.py 2
 tests/estimation/test_sequential.py 1
@@ -254,8 +269,8 @@ tests/test_experiment_health.py 4
 tests/test_exploratory_metrics.py 2
 tests/test_frame_exact_successes.py 4
 # The skip tests compare a row's population with the one private label formatter applied to
-# per-arm counts written from the specification.
-tests/test_frame_missing.py 5
+# per-arm counts written from the specification, and read the internal likelihood coverage fact.
+tests/test_frame_missing.py 7
 tests/test_frame_panel.py 2
 tests/test_frame_specs.py 2
 tests/test_frame_switchback.py 3

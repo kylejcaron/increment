@@ -275,6 +275,7 @@ class ReadoutRequest:
     grain_route: str | None = None
     source_breakouts: tuple[str, ...] = ()
     source_name: str = "source"
+    source_kind: str | None = None
     shape: Shape | None = None
     cluster: str | None = None
     population: Literal["assigned", "triggered"] = "assigned"
@@ -338,6 +339,7 @@ class ReadoutRequest:
             grain_route=evidence.grain_route,
             source_breakouts=evidence.breakouts,
             source_name=source_class_name(source),
+            source_kind=evidence.kind,
             shape=evidence.shape,
             cluster=context.cluster,
             population=population,
@@ -488,7 +490,7 @@ def validate_request(request: ReadoutRequest) -> None:
         validate_readout_engine,
     )
     from increment.estimation.inference import validate_readout_inference
-    from increment.plan import validate_readout_plan
+    from increment.plan import validate_readout_plan, validate_readout_priors
     from increment.sequential_source import validate_sequential_request
     from increment.sources import validate_readout_source
 
@@ -503,6 +505,7 @@ def validate_request(request: ReadoutRequest) -> None:
     # breakout dimension.
     validate_readout_engine(request)
     if request.view == "daily":
+        validate_readout_priors(request)
         validate_readout_source(request)
         return
     _validate_typed_arm_compatibility(request)
@@ -510,6 +513,7 @@ def validate_request(request: ReadoutRequest) -> None:
     validate_readout_adjustment(request)
     validate_readout_encouragement(request)
     validate_readout_inference(request)
+    validate_readout_priors(request)
     if getattr(request.design, "mechanism", None) == "observational" and request.source is not None:
         from increment.estimation.adjust import validate_observational_routes
 

@@ -232,6 +232,10 @@ values.
   Choose Normal or heavy-tailed Student-t true effects. The
   [prior guide](guides/priors-and-decisions.md#historical-evidence-predict-the-next-true-effect)
   shows the workflow and explains when experiments are comparable.
+  `HistoricalPrior.as_relative_lift_prior` puts a fit on one metric so the
+  regular report [uses it](guides/priors-and-decisions.md#use-a-learned-prior-in-the-regular-report).
+  The report and `HistoricalPrior.update` use one calculation, with the same
+  accuracy for both effect models.
   The optional archived-run workflow checks a frozen Normal prior on later
   experiments and estimates the number of true wins in its training cohort.
 
@@ -1798,7 +1802,8 @@ way to load data.
 
 Learn a prior from comparable completed experiments and apply it to a new
 estimate. This works on estimates and standard errors, not warehouse data
-or an experiment's decision rules.
+or an experiment's decision rules. To use a fit in the regular report,
+declare `HistoricalPrior.as_relative_lift_prior(...)` as one metric's prior.
 
 ::: increment.historical_prior.ExperimentEffect
 

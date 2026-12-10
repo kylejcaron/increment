@@ -187,7 +187,83 @@ predict the next true effect. `update` conditions that prediction on the
 new experiment's estimate and standard error. Both report an equal-tailed
 interval for the true effect and the probability it exceeds `threshold`.
 These are model-based results, not confidence intervals or guarantees.
-The learned distribution is not converted to a `Prior` for `run`.
+`as_relative_lift_prior` exports the fitted model, unchanged, as one metric's
+prior for `run`; see [learned priors in the report](#learned-priors-in-the-report).
+
+### Learned priors in the report
+
+`HistoricalPrior.as_relative_lift_prior(experiment_id=, metric=, treatment=, control=)`
+returns a `RelativeLiftPrior` holding a version-1 historical declaration:
+`effect_distribution` (`normal` or `student_t`), `prior_scale`, the `target`
+(experiment, metric, treatment arm and control arm) and the original past
+estimates and standard errors in experiment-ID order. There are no solver
+settings; an unknown version, effect distribution or field is refused.
+Changing the family, the scale or one past estimate changes the analysis
+specification, not the metric definition sampling uses.
+
+**Binding.** Before reading data, `runnable()` and `run()` check the effective
+per-metric prior against the experiment: its ID (frames and moments need an
+explicit `experiment_id`), the metric, and a declared allocation of exactly
+two arms whose control and treatment match the target. The codes are
+`plan.learned_prior.target_mismatch`, `plan.learned_prior.experiment_unnamed`,
+`plan.learned_prior.allocation_required` and, when the experiment is in its
+own history, `historical_prior.duplicate_experiment`. Passing a learned prior
+to `run` for every metric refuses with `plan.learned_prior.global_override`;
+a breakout, daily or as-of view or the triggered population refuses with
+`plan.learned_prior.scope`. With an absolute margin the plan refuses with
+`plan.metric_priors_relative`. An ordinary call-time prior or `prior=None`
+replaces or clears the declaration for one run without checking it.
+
+**Update.** The row's log-ratio estimate $L$ with standard error $s$ becomes
+the fractional measurement $x=e^{L}-1$ with standard error $e^{L}s$, which
+enters once. The posterior is the one `update` computes from that
+measurement. With Normal effects, the new true effect is
+$r\mid\mu,\tau\sim N(\mu,\tau^2)$ and the measurement reweights $(\mu,\tau)$.
+With Student-t effects, $r\mid\mu,\tau,\lambda\sim N(\mu,\tau^2/\lambda)$
+with the new experiment's own $\lambda\sim\operatorname{Gamma}(2,\text{rate }2)$,
+so the measurement reweights $\mu$, $\tau$ and $\lambda$ together. Queries are
+on the linear fractional scale and are checked against independent references
+(`calibration/protocols/learned_relative_priors.md`). Sampling fields,
+decisions and multiplicity never use the posterior.
+
+**Availability.** The learned prior describes the effect on every assigned
+unit, so the posterior needs evidence that the metric's measurement includes
+every assigned unit in each arm. Otherwise the row keeps its sampling result
+and reports why the posterior is missing:
+
+| Reason code | When |
+|---|---|
+| `readout.learned_prior.coverage_incomplete` | Some assigned units have no outcome; the context gives assigned and observed units per arm. |
+| `readout.learned_prior.coverage_unknown` | The data cannot show coverage: portable moments without assigned-unit counts, or a CUPED-adjusted decision fit. A CUPED sensitivity row beside an unadjusted decision is updated. |
+| `readout.learned_prior.exact_conversion` | The conversion counts are too sparse for the large-sample interval. |
+| `estimation.posterior.numerical_unavailable` | The posterior cannot be resolved to its accuracy budget. |
+
+**Saved results.** A learned row has `posterior_model="historical_relative"`,
+`posterior_scale="linear"`, the declaration once in `prior_spec`, and
+`posterior_historical_state` with `version`, `likelihood_point`,
+`likelihood_se` and `digest`: `"sha256:"` and the SHA-256 of a domain tag and
+the canonical JSON of the version, the whole declaration and the measurement.
+JSON and Arrow readers recompute the digest and the measurement from the row's
+own log-ratio statistics and refuse a mismatch with
+`estimation.results.lift.posterior_components_invalid`. This detects
+inconsistent fields, not a rewrite of the whole record. Saved rows keep their
+reported answers; asking a new question of a reopened run is not supported.
+On a live row, later queries reuse the posterior the report built; a pickled
+or copied row builds it again on its first query and answers identically.
+The Student-t model takes about 3 s per row with 3 past experiments and about
+25 s with 150, on one core.
+
+**Data sources and methods.** Unit summaries, unit panels, definitions,
+unit-day artifacts and portable moments with assigned-unit counts give the
+same rows, including ratio metrics, CUPED sensitivity rows, fixed
+winsorization, primary, secondary and guardrail roles and either favorable
+direction; see the [capability table](capabilities-by-entry-point.md).
+A switchback panel refuses any metric prior
+(`source.frame.switchback.metric`). As for every prior, clustering
+(`arm.adjustment.cluster_prior`), sequential inference
+(`sequential.route.unsupported`), percentile winsorization
+(`readout.metric.percentile_winsorization`) and observational or
+encouragement designs (`estimation.adjust.prior.type`) refuse.
 
 ### Student-t spread and transformed historical models
 

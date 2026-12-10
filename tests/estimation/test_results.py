@@ -2367,3 +2367,86 @@ def test_arm_facts_are_optional_and_round_trip_in_saved_rows():
         lift=Estimate(value=0.1),
     )
     assert "n_control" not in empty.model_dump()
+
+
+def test_learned_posterior_digest_is_the_pinned_version_one_hash():
+    """SHA-256 of ``increment.historical_relative.v1\\0`` and the canonical JSON of version 1,
+    the whole relative-lift declaration and the once-used measurement. The literal was
+    computed from that definition with plain ``hashlib`` and ``json``, not by this package."""
+    from increment.estimation.results import historical_relative_digest
+    from tests._learned_prior import learned_prior
+
+    assert historical_relative_digest(learned_prior("student_t"), 0.07, 0.025) == (
+        "sha256:61bcd6d56ca74c08ca72bec84c86fe87c81dd4baacdf680d8cbfc3e85f836c03"
+    )
+
+
+def _counted_learned_builds(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """Count learned-posterior constructions while delegating to the real one."""
+    from increment.estimation import results
+
+    builds = [0]
+    build = results.historical_relative_posterior
+
+    def counted(*args: Any, **kwargs: Any) -> Any:
+        builds[0] += 1
+        return build(*args, **kwargs)
+
+    monkeypatch.setattr(results, "historical_relative_posterior", counted)
+    return builds
+
+
+def _learned_answers(row: LiftEstimate) -> tuple[float | None, ...]:
+    return (
+        row.chance_to_beat(),
+        row.prob_beyond(0.025),
+        row.prob_within(0.01),
+        row.risk_if_shipped(),
+    )
+
+
+def test_learned_row_reuses_its_report_posterior_and_never_saves_or_compares_it(monkeypatch):
+    """Queries on a live learned row reuse the posterior its report built. A pickled or
+    deep-copied row carries none of it: it rebuilds once on its first query, answers
+    identically and still equals the original row."""
+    from tests._learned_prior import frame_report, learned_prior, outcome_frame, value_metrics
+
+    row = frame_report(outcome_frame(), value_metrics(learned_prior()))["value"]
+    builds = _counted_learned_builds(monkeypatch)
+    answers = _learned_answers(row)
+    assert _learned_answers(row) == answers
+    assert builds[0] == 0
+    for restored in (pickle.loads(pickle.dumps(row)), copy.deepcopy(row)):
+        unbuilt = pickle.dumps(restored)
+        builds[0] = 0
+        assert restored == row and hash(restored) == hash(row)
+        assert _learned_answers(restored) == answers
+        assert builds[0] == 1
+        assert pickle.dumps(restored) == unbuilt
+
+
+def test_a_repeated_question_on_a_learned_row_is_not_integrated_again():
+    """The second identical query returns the first answer without asking the posterior."""
+    from tests._learned_prior import frame_report, learned_prior, outcome_frame, value_metrics
+
+    row = frame_report(outcome_frame(), value_metrics(learned_prior()))["value"]
+    from increment.estimation.priors import LiftPosterior
+    from increment.estimation.results import HistoricalRelativePosterior
+
+    posterior = row._posterior()
+    assert isinstance(posterior, HistoricalRelativePosterior)
+    first = posterior.quantile(0.3)
+    built = posterior._built
+    assert built is not None
+    asked = [0]
+
+    class Counting:
+        def quantile(self, probability: float) -> float:
+            asked[0] += 1
+            return built.quantile(probability)
+
+    posterior._built = cast("LiftPosterior", Counting())
+    assert posterior.quantile(0.3) == first
+    assert asked[0] == 0
+    posterior.quantile(0.31)
+    assert asked[0] == 1

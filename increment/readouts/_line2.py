@@ -13,6 +13,7 @@ from increment._exploratory import exploratory_sibling, select_exploratory
 from increment._source_admission import _arm_experiment
 from increment._source_types import declared_evidence
 from increment.kernel.context import ExecutionMode
+from increment.plan import validate_readout_priors
 from increment.readouts._evidence import declared_day_axis_dimensions
 from increment.semantics.models import Metric
 
@@ -531,6 +532,7 @@ def run_standalone_day_axis_lift(
         )
         validate_readout_encouragement(request)
         validate_sequential_request(request)
+        validate_readout_priors(request)
     if validate_only:
         return None
     from increment.estimation.encouragement import ESTIMANDS
