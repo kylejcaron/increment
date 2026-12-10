@@ -35,7 +35,6 @@ from increment import (
     from_unit_day_artifact,
     run,
 )
-from increment._dashboard_capture import dashboard_group_data
 from increment.artifacts import SourceSnapshotEvidence, artifact_context, publish_unit_day_artifact
 from increment.errors import CapabilityError, InvalidRequestError
 from increment.estimators import estimate_cate
@@ -1625,7 +1624,8 @@ def test_group_data_assigned_counts_keep_post_cutoff_enrollee(tmp_path):
     try:
         metric = next(item for item in resolver._binding.metrics if item.name == "revenue")
         cells = {
-            row.group_id: row for row in dashboard_group_data(resolver._binding, metrics=(metric,))
+            row.group_id: row
+            for row in bound_source(resolver).dashboard_group_data(metrics=(metric,))
         }
         assert (cells["C"].assigned_units, cells["C"].eligible_units) == (2, 2)
         assert (cells["T"].assigned_units, cells["T"].eligible_units) == (3, 2)
