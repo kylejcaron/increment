@@ -352,6 +352,13 @@ including each arm the design's allocation declares: an arm with no units on a
 day is an unavailable row with `no_treatment_arm`, counted among the view's
 required cells, not a missing row.
 
+A daily arm mean whose log-scale interval has an endpoint that is not finite (for example,
+the upper bound overflows the float range) keeps its point, has null `lb` and `ub`, is not
+sampling-available, and
+carries `interval_unavailable_reason='readout.cell.interval_not_representable'` (also
+`sampling_reason_code` in the readout table).
+A lower bound that underflows to 0.0 is reported as `0`, and the interval stays available.
+
 ## Row representations and raw-outcome sets
 
 Ordinary `str(row)` and `repr(row)` use the same compact semantic display for

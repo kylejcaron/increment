@@ -17,6 +17,7 @@ numerator-only mean `sum_y / n`."""
 from __future__ import annotations
 
 import math
+import pickle
 import warnings
 from datetime import date
 from fractions import Fraction
@@ -466,6 +467,80 @@ class TestRunDailyUnavailableRows:
         by_arm = {r.group_id: r for r in result}
         assert by_arm["treatment"].value is None
 
+    def test_log_interval_past_float_range_keeps_point_and_nulls_interval(self):
+        """A near-zero mean with wide spread has a log-scale interval whose upper
+        endpoint overflows the float range: exp(log mean + z*se) overflows. The point
+        stays, the interval is null with its reason, and the healthy arm keeps its
+        finite interval."""
+        control = _make_daily_row(
+            n=6, mean=0.001, var=1.2024012, ds=date(2025, 1, 1), group_id="control"
+        )
+        treatment = _make_daily_row(
+            n=6, mean=6.5, var=3.5, ds=date(2025, 1, 1), group_id="treatment"
+        )
+
+        result = run_daily([control, treatment], [_mean_metric()])
+
+        z = norm.isf(0.025)
+        log_mean = math.log(0.001)
+        se = math.sqrt(1.2024012 / (6 * 0.001**2))
+        assert log_mean + z * se > math.log(np.finfo(float).max)
+        assert log_mean - z * se < math.log(np.nextafter(0.0, 1.0))
+
+        by_arm = {r.group_id: r for r in result}
+        affected = by_arm["control"]
+        assert affected.value is not None
+        assert affected.value.value == pytest.approx(0.001)
+        assert affected.value.lb is None and affected.value.ub is None
+        assert affected.interval_unavailable_reason == "readout.cell.interval_not_representable"
+        assert affected.unavailable is None
+
+        healthy = by_arm["treatment"]
+        assert healthy.value is not None
+        se_treatment = math.sqrt(3.5 / (6 * 6.5**2))
+        assert healthy.value.lb == pytest.approx(
+            math.exp(math.log(6.5) - z * se_treatment), rel=1e-12
+        )
+        assert healthy.value.ub == pytest.approx(
+            math.exp(math.log(6.5) + z * se_treatment), rel=1e-12
+        )
+        assert healthy.interval_unavailable_reason is None
+
+        frame = pd.DataFrame(result.to_frame()).set_index("group_id")
+        assert frame.loc["control", "interval_unavailable_reason"] == (
+            "readout.cell.interval_not_representable"
+        )
+        assert pd.isna(frame.loc["treatment", "interval_unavailable_reason"])
+
+    def test_estimable_arm_mean_dump_omits_the_reason_key(self):
+        """An arm mean with a log-scale interval serializes exactly as it did before the
+        reason was a field; the key appears only on a mean whose interval is unrepresentable."""
+        healthy_row = _make_daily_row(
+            n=100, mean=5.0, var=4.0, ds=date(2025, 1, 1), group_id="control"
+        )
+        healthy = next(r for r in run_daily([healthy_row], [_mean_metric()]))
+        assert "interval_unavailable_reason" not in healthy.model_dump(mode="json")
+
+        affected_row = _make_daily_row(
+            n=6, mean=0.001, var=1.2024012, ds=date(2025, 1, 1), group_id="control"
+        )
+        affected = next(r for r in run_daily([affected_row], [_mean_metric()]))
+        assert affected.model_dump(mode="json")["interval_unavailable_reason"] == (
+            "readout.cell.interval_not_representable"
+        )
+
+    def test_pickle_without_the_reason_field_rederives_it(self):
+        """A row pickled before the reason was stored still reports its interval reason."""
+        control = _make_daily_row(
+            n=6, mean=0.001, var=1.2024012, ds=date(2025, 1, 1), group_id="control"
+        )
+        affected = next(
+            r for r in run_daily([control], [_mean_metric()]) if r.group_id == "control"
+        )
+        del affected.__dict__["interval_unavailable_reason"]
+        restored = pickle.loads(pickle.dumps(affected))
+        assert restored.interval_unavailable_reason == "readout.cell.interval_not_representable"
+
     def test_estimable_rows_are_completely_unaffected(self):
         """Anti-drift: a fully estimable input returns exactly what it did
         before NaN rows existed - same count, same values, no NaN."""
@@ -640,6 +715,53 @@ class TestDailyMetricValue:
                 value=Estimate(value=10.0),
             )  # ty: ignore[missing-argument]  # proving `ds`/`n` are required
         assert raised.value.code == "model.field.missing"
+
+    def test_interval_reason_must_match_the_value_bounds(self):
+        with pytest.raises(InvalidRequestError) as raised:
+            DailyMetricValue(
+                ds=date(2025, 1, 1),
+                metric="rev",
+                group_id="control",
+                value=Estimate(value=10.0),
+                n=100,
+            )
+        assert raised.value.code == "breakout.daily_metric.interval_reason_mismatch"
+
+        with pytest.raises(InvalidRequestError) as raised:
+            DailyMetricValue(
+                ds=date(2025, 1, 1),
+                metric="rev",
+                group_id="control",
+                value=Estimate(value=10.0, lb=9.0, ub=11.0, level=0.95),
+                n=100,
+                interval_unavailable_reason="readout.cell.interval_not_representable",
+            )
+        assert raised.value.code == "breakout.daily_metric.interval_reason_mismatch"
+
+    def test_one_sided_interval_is_not_an_unrepresentable_interval(self):
+        """A one-sided mean that keeps its upper bound has an interval, so no reason applies."""
+        one_sided = Estimate(
+            value=10.0, lb=None, ub=11.0, level=0.95, alpha=0.05, open_side="lower"
+        )
+        val = DailyMetricValue(
+            ds=date(2025, 1, 1),
+            metric="rev",
+            group_id="control",
+            value=one_sided,
+            n=100,
+        )
+        assert val.interval_unavailable_reason is None
+
+        with pytest.raises(InvalidRequestError) as raised:
+            DailyMetricValue(
+                ds=date(2025, 1, 1),
+                metric="rev",
+                group_id="control",
+                value=one_sided,
+                n=100,
+                interval_unavailable_reason="readout.cell.interval_not_representable",
+            )
+        assert raised.value.code == "breakout.daily_metric.interval_reason_mismatch"
 
     def test_dimension_fields_default_to_none(self):
         val = DailyMetricValue(

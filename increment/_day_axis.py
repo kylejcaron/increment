@@ -1271,6 +1271,7 @@ def _fill_daily_domain_gaps(rows: list[Any], req: DayAxisRequest) -> list[Any]:
                         update={
                             "ds": day,
                             "value": None,
+                            "interval_unavailable_reason": None,
                             "unavailable": "missing_metric_observations",
                             "n": 0,
                         }

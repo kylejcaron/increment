@@ -141,6 +141,26 @@ def _assert_replay_rows_close(expected, actual):
     )
 
 
+def _without_unavailable_reason_column(expected_rows, actual_rows):
+    """``actual_rows`` without ``interval_unavailable_reason`` where it is ``None`` and the
+    expected row does not carry the key.
+
+    The as-of frame has an ``interval_unavailable_reason`` column on every row, so a row with
+    an available interval reports ``None`` there, while the frozen rows predate the column.
+    A reason set on any row is kept, so it still compares.
+    """
+    return [
+        {
+            key: value
+            for key, value in actual_row.items()
+            if not (
+                key == "interval_unavailable_reason" and value is None and key not in expected_row
+            )
+        }
+        for expected_row, actual_row in zip(expected_rows, actual_rows, strict=True)
+    ]
+
+
 def _without_platform_sensitive_identity_hashes(value, *, allow_raw_moments=False):
     if isinstance(value, list):
         return [
@@ -607,9 +627,12 @@ def test_identity_fixtures_unchanged(tmp_path):  # noqa: PLR0915
                     key: expected_continuation[key] for key in actual_snapshot
                 }
                 expected_rows = _CONTINUATION_SNAPSHOT.applied_to(expected_continuation["rows"])
+                actual_rows = _frame_rows(read(continued, "asof"))
                 _assert_replay_rows_close(
                     expected_rows,
-                    without_value_row_scale(expected_rows, _frame_rows(read(continued, "asof"))),
+                    _without_unavailable_reason_column(
+                        expected_rows, without_value_row_scale(expected_rows, actual_rows)
+                    ),
                 )
                 continuation.verify_parent(parent_snapshot)
             finally:

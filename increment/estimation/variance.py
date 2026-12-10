@@ -186,6 +186,22 @@ def se_log_mean(var: float, mean: float, n: float) -> float:
     return se
 
 
+def log_mean_interval(log_mean: float, se: float, z: float) -> tuple[float, float] | None:
+    """Return ``(exp(log_mean - z*se), exp(log_mean + z*se))``, or None when an endpoint is
+    not finite. A lower endpoint that underflows to 0.0 is kept: ``[0, ub]`` still contains
+    the true interval. Nothing is clipped; the caller keeps the point estimate and reports the
+    interval as unavailable when None is returned.
+    """
+    try:
+        lb = math.exp(log_mean - z * se)
+        ub = math.exp(log_mean + z * se)
+    except OverflowError:
+        return None
+    if not (math.isfinite(lb) and math.isfinite(ub)):
+        return None
+    return lb, ub
+
+
 # Shared by RatioVarianceModel.log_mean_se (log scale) and
 # engine._ratio_abs_diff_se (absolute scale); same ddof=1 convention.
 

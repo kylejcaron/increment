@@ -509,6 +509,7 @@ def _report_projection_to_readout(est: Any) -> dict[str, ReadoutValue]:
     qualification = None
     arm_mean = None
     sampling_available = False
+    sampling_reason = None
     descriptive = isinstance(est, DailyMetricValue)
     if descriptive:
         # An arm mean is a level, not a contrast: it has no lift or decision.
@@ -522,6 +523,7 @@ def _report_projection_to_readout(est: Any) -> dict[str, ReadoutValue]:
         scale = "absolute"
         reason = est.unavailable
         sampling_available = lower is not None and upper is not None
+        sampling_reason = est.interval_unavailable_reason
     else:
         effect = project_effect(est)
         point, lower, upper, alpha = effect.point, effect.lower, effect.upper, effect.alpha
@@ -561,7 +563,7 @@ def _report_projection_to_readout(est: Any) -> dict[str, ReadoutValue]:
         "unavailable": reason,
         "relative_unavailable_reason": reason,
         "sampling_available": sampling_available,
-        "sampling_reason_code": None,
+        "sampling_reason_code": sampling_reason,
         "sampling_reason_context": None,
         "posterior_available": None,
         "posterior_chance_to_beat": None,

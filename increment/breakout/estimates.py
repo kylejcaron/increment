@@ -147,7 +147,7 @@ from increment.estimation.sequential import (
     MixedFamily,
 )
 from increment.estimation.sequential_result import SequentialResult
-from increment.estimation.variance import VARIANCE_MODELS
+from increment.estimation.variance import VARIANCE_MODELS, log_mean_interval
 from increment.semantics.design import Encouragement, Observational, Randomized
 from increment.semantics.models import Metric, RetentionMetric
 from increment.semantics.sequential import ASYMPTOTIC_LAWS
@@ -189,6 +189,7 @@ _REFUSALS = refusals(
         ),
         "breakout.breakout.point_unavailable": "a finite point estimate is unavailable for this breakout row",
         "breakout.daily_metric.exactly_one_value": "exactly one of value or unavailable must be set",
+        "breakout.daily_metric.interval_reason_mismatch": "interval_unavailable_reason must be the not-representable code exactly when a present value has no interval bounds, and None otherwise",
         "breakout.daily_lift.exactly_one_unavailable": "exactly one of lift or unavailable must be set",
         "breakout.daily_lift.point_unavailable": "a finite point estimate is unavailable for this daily lift row",
         "breakout.run_breakout_duplicate": "run_breakout: duplicate summary row for segment {dimension}={value!r}, metric={metric!r}, group_id={group_id!r}; each (segment, metric, arm) cell's moments must arrive as one pre-aggregated row; duplicates would silently discard one row's units (duplicate control: last row wins the control lookup) or double-count the segment downstream (duplicate treatment: two output rows for one cell inflate segment_heterogeneity's k).",
@@ -1313,6 +1314,13 @@ class EstimateList[M: BaseModel](list[M]):
         self._mutation("imul")
 
 
+def _unavailable_interval_reason(value: Estimate | None) -> str | None:
+    """The refusal code for a present mean whose log-scale interval is unrepresentable."""
+    if value is None or value.lb is not None or value.ub is not None:
+        return None
+    return "readout.cell.interval_not_representable"
+
+
 class DailyMetricValue(CodedModel, BaseModel):
     """One arm's absolute metric mean (with CI) for ONE day.
 
@@ -1345,7 +1353,7 @@ class DailyMetricValue(CodedModel, BaseModel):
     ds: date
     metric: str
     group_id: str
-    value: Estimate | None  # absolute mean; Wald CI: mean +/- z * sqrt(var / n)
+    value: Estimate | None  # absolute mean; CI: exp of the log-scale Wald interval
     value_scale: Literal["absolute"] = "absolute"
     unavailable: ExclusionReason | None = None
     n: int
@@ -1353,6 +1361,10 @@ class DailyMetricValue(CodedModel, BaseModel):
     dimension: str | None = None  # the breakout column name, e.g. "country"
     dimension_value: str | None = None  # the segment, e.g. "US"
     source: str | None = None  # resolved FactSource name, when known
+    #: The refusal code for a present mean whose log-scale interval has no bounds.
+    interval_unavailable_reason: Literal["readout.cell.interval_not_representable"] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @model_validator(mode="after")
     def _value_or_unavailable(self):
@@ -1374,11 +1386,18 @@ class DailyMetricValue(CodedModel, BaseModel):
             object.__setattr__(
                 self, "decision_scope_reason_context", freeze(self.decision_scope_reason_context)
             )
+        if self.interval_unavailable_reason != _unavailable_interval_reason(self.value):
+            _refuse("breakout.daily_metric.interval_reason_mismatch")
         return self
 
     def __setstate__(self, state: dict[str, object]) -> None:
-        # A value pickled before ``value_scale`` was a field has no entry for it.
-        cast("dict[str, object]", state["__dict__"]).setdefault("value_scale", "absolute")
+        # A value pickled before ``value_scale`` or the interval reason was a field has no entry.
+        dict_state = cast("dict[str, object]", state["__dict__"])
+        dict_state.setdefault("value_scale", "absolute")
+        dict_state.setdefault(
+            "interval_unavailable_reason",
+            _unavailable_interval_reason(cast("Estimate | None", dict_state.get("value"))),
+        )
         super().__setstate__(state)
 
 
@@ -5112,20 +5131,28 @@ def run_daily(
         metric_type = metric_types[metric]
         variance_model = VARIANCE_MODELS.get(metric_type)
         log_mean, se = variance_model.log_mean_se(arm)
+        interval = log_mean_interval(log_mean, se, z)
+        if interval is None:
+            estimate = Estimate(value=math.exp(log_mean), lb=None, ub=None, level=None, alpha=None)
+            interval_reason = "readout.cell.interval_not_representable"
+        else:
+            estimate = Estimate(
+                value=math.exp(log_mean),
+                lb=interval[0],
+                ub=interval[1],
+                level=math.fsum((1.0, -alpha)),
+                alpha=alpha,
+            )
+            interval_reason = None
         results.append(
             DailyMetricValue(
                 ds=_coerce_date(row["ds"]),
                 metric=metric,
                 group_id=group_id,
-                value=Estimate(
-                    value=math.exp(log_mean),
-                    lb=math.exp(log_mean - z * se),
-                    ub=math.exp(log_mean + z * se),
-                    level=math.fsum((1.0, -alpha)),
-                    alpha=alpha,
-                ),
+                value=estimate,
                 n=n,
                 ds_basis=ds_basis,
+                interval_unavailable_reason=interval_reason,
                 dimension=dimension,
                 dimension_value=str(row[dimension]) if dimension is not None else None,
                 source=source,

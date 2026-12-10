@@ -16,6 +16,7 @@ from increment.estimation.variance import (
     VarianceModel,
     cluster_outcome_moments,
     cluster_uptake_moments,
+    log_mean_interval,
     ratio_abs_diff_se,
     ratio_moments,
     ratio_residual_slack,
@@ -696,3 +697,12 @@ def test_cluster_uptake_and_outcome_nonpositive_size_share_canonical_code() -> N
         == via_cluster_outcome.value.code
         == ("estimation.variance.cluster_outcome_moments_nonpositive_size")
     )
+
+
+def test_underflowing_lower_endpoint_keeps_a_zero_lower_bound() -> None:
+    # exp(-780) underflows to 0.0 while exp(700) stays finite, so the interval is [0, ub].
+    assert log_mean_interval(-40.0, 740.0, 1.0) == (0.0, math.exp(700.0))
+
+
+def test_overflowing_endpoint_still_withholds_the_interval() -> None:
+    assert log_mean_interval(800.0, 0.0, 1.0) is None

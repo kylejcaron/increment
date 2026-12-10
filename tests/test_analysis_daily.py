@@ -2646,4 +2646,260 @@ def test_daily_values_pickled_without_value_scale_load_as_absolute():
     assert restored.to_frame(backend="polars").equals(values.to_frame(backend="polars"))
 
 
+def _unrepresentable_interval_run(*, overall: bool):
+    """One day, two metrics. Control ``rev`` has mean 0.001 with spread wide enough that
+    its log-scale interval leaves float range; ``healthy`` is the same ``[4..9]`` in both arms.
+    Returns the result and the experiment's views (overall first when requested)."""
+    import dataclasses
+
+    import polars as pl
+
+    from increment import MetricSpec, Randomized, from_frame, run
+
+    day = date(2026, 2, 1)
+    control_rev = [-1.0, 1.002] * 3
+    treatment = [4.0, 5.0, 6.0, 7.0, 8.0, 9.0]
+    rows = [
+        {
+            "user_id": f"{arm[0]}{unit}",
+            "variant": arm,
+            "day": day,
+            "exposed": day,
+            "rev": rev,
+            "healthy": healthy,
+        }
+        for arm, revs in (("control", control_rev), ("treatment", treatment))
+        for unit, (rev, healthy) in enumerate(zip(revs, treatment, strict=True))
+    ]
+    experiment, reader = from_frame(
+        pl.DataFrame(rows),
+        shape="panel",
+        unit="user_id",
+        group="variant",
+        date="day",
+        exposure_date="exposed",
+        design=Randomized(
+            control_group="control",
+            allocation=dict.fromkeys(("control", "treatment"), 0.5),
+            allocation_scheme="independent",
+        ),
+        metrics=[MetricSpec(name="rev"), MetricSpec(name="healthy")],
+        plan=AnalysisPlan(primary="rev"),
+    )
+    values_view = View.daily(values=True)
+    if overall:
+        experiment = experiment.with_views(values_view)
+    else:
+        experiment = dataclasses.replace(experiment, views=(values_view,))
+    with reader:
+        result = run(experiment, reader)
+    return result, experiment.views
+
+
+def test_unrepresentable_log_interval_envelope_reports_sampling_unavailable():
+    """The envelope reports sampling unavailable with the same code and reason as the readout."""
+    result, _ = _unrepresentable_interval_run(overall=False)
+    unavailable = [
+        cell
+        for cell in result.envelope.cells
+        if cell.components["sampling"][0].code == "readout.cell.interval_not_representable"
+    ]
+    assert len(unavailable) == 1
+    sampling = unavailable[0].components["sampling"][0]
+    assert sampling.state == "unavailable"
+    assert sampling.reason
+
+
+def test_unrepresentable_log_interval_keeps_point_and_nulls_interval():
+    result, (values_view,) = _unrepresentable_interval_run(overall=False)
+    by_key = {(row.metric, row.group_id): row for row in result.readout(values_view)}
+
+    control = by_key[("rev", "control")]
+    assert control.value.value == pytest.approx(0.001)
+    assert control.value.lb is None and control.value.ub is None
+    assert control.interval_unavailable_reason == "readout.cell.interval_not_representable"
+    assert "interval unavailable: its bounds are too extreme to represent" in str(
+        result.readout(values_view)
+    )
+
+    from increment.tables import estimates_to_readout
+
+    rows = {
+        (row["metric"], row["group_id"]): row
+        for row in estimates_to_readout(list(result.readout(values_view)))
+    }
+    assert rows[("rev", "control")]["sampling_available"] is False
+    assert (
+        rows[("rev", "control")]["sampling_reason_code"]
+        == "readout.cell.interval_not_representable"
+    )
+    assert rows[("healthy", "control")]["sampling_reason_code"] is None
+    flags = {
+        (metric, group): available
+        for metric, group, available in (
+            result.readout(values_view)
+            .to_frame(backend="polars")
+            .select(["metric", "group_id", "sampling_available"])
+            .iter_rows()
+        )
+    }
+    assert flags[("rev", "control")] is False
+    assert flags[("healthy", "control")] is True
+    failures = {
+        (metric, group): (code, message)
+        for metric, group, code, message in (
+            result.readout(values_view)
+            .to_frame(backend="polars")
+            .select(["metric", "group_id", "failure_code", "failure_message"])
+            .iter_rows()
+        )
+    }
+    code, message = failures[("rev", "control")]
+    assert code == "readout.cell.interval_not_representable"
+    assert message is not None and "reason unavailable" not in message
+
+    healthy = by_key[("healthy", "control")]
+    assert healthy.value.lb is not None and healthy.value.ub is not None
+    assert healthy.interval_unavailable_reason is None
+
+
+def test_combined_run_with_unrepresentable_log_interval_completes():
+    """The overall additive net is the arm-mean difference 6.5 - 0.001 = 6.499 and is
+    unaffected by the daily log interval, which the combined run still emits."""
+    result, (overall_view, values_view) = _unrepresentable_interval_run(overall=True)
+    by_key = {(row.metric, row.group_id): row for row in result.readout(values_view)}
+    assert by_key[("rev", "control")].value.value == pytest.approx(0.001)
+    assert by_key[("rev", "control")].value.lb is None
+    overall = next(
+        row
+        for row in result.readout(overall_view)
+        if row.metric == "rev" and row.group_id == "treatment"
+    )
+    assert overall.abs_diff == pytest.approx(6.5 - 0.001)
+
+
+def _gap_row_binding(con) -> tuple[Any, Any]:
+    """Control is first exposed on day 2, where its mean has an unrepresentable interval, so
+    control has no day-1 observations. Day 1 is a missing-observation gap filled from the day-2
+    template. The experiment's observation horizon spans both days."""
+    if "gap_row_events" not in con.list_tables():
+        control_revenue = [-1.0, 1.002] * 3
+        treatment_revenue = [4.0, 5.0, 6.0, 7.0, 8.0, 9.0]
+        day1, day2 = datetime(2026, 2, 1, 9), datetime(2026, 2, 2, 9)
+        rows: list[dict[str, Any]] = []
+        for unit, amount in enumerate(control_revenue):
+            rows.append(
+                {
+                    "user_id": f"c{unit}",
+                    "ts": day2,
+                    "event": "page_view",
+                    "group_id": "control",
+                    "revenue": None,
+                    "experiment_id": "gap_row_exp",
+                }
+            )
+            rows += [
+                {
+                    "user_id": f"c{unit}",
+                    "ts": datetime(ts.year, ts.month, ts.day, 10),
+                    "event": "purchase",
+                    "group_id": None,
+                    "revenue": amount,
+                    "experiment_id": None,
+                }
+                for ts in (datetime(2026, 2, 2), datetime(2026, 2, 3))
+            ]
+        for unit in range(len(treatment_revenue)):
+            rows.append(
+                {
+                    "user_id": f"t{unit}",
+                    "ts": day1,
+                    "event": "page_view",
+                    "group_id": "treatment",
+                    "revenue": None,
+                    "experiment_id": "gap_row_exp",
+                }
+            )
+            for ts in (datetime(2026, 2, 1, 10), datetime(2026, 2, 2, 10)):
+                rows.append(
+                    {
+                        "user_id": f"t{unit}",
+                        "ts": ts,
+                        "event": "purchase",
+                        "group_id": None,
+                        "revenue": treatment_revenue[unit],
+                        "experiment_id": None,
+                    }
+                )
+        con.create_table("gap_row_events", obj=rows)
+
+    defs = Definitions.model_validate(
+        {
+            "dialect": "duckdb",
+            "fact_sources": [
+                {
+                    "name": "events",
+                    "sql": "SELECT * FROM gap_row_events",
+                    "timestamp_column": "ts",
+                    "entities": ["user_id"],
+                    "facts": [
+                        {"name": "page_view", "column": None},
+                        {"name": "purchase", "column": "revenue"},
+                    ],
+                }
+            ],
+            "exposures": [{"name": "e", "fact": "page_view"}],
+            "metrics": [
+                {
+                    "type": "mean",
+                    "name": "revenue",
+                    "entity": "user_id",
+                    "fact": "purchase",
+                    "aggregation": "sum",
+                }
+            ],
+            "experiments": [
+                {
+                    "name": "gap_row_exp",
+                    "exposure": "e",
+                    "unit": "user_id",
+                    "start": "2026-02-01",
+                    "end": "2026-02-03",
+                    "observation_end": "2026-02-03",
+                    "control_group": "control",
+                    "plan": {"primary": "revenue"},
+                }
+            ],
+        }
+    )
+    return make_binding(con, defs)
+
+
+def test_gap_row_for_an_arm_without_observations_carries_no_interval_reason(con):
+    """Day 1 is a missing-observation gap for control, filled from control's unrepresentable
+    day-2 template. The gap must not inherit the day-2 reason, and must survive a JSON round trip."""
+    experiment, resolver = _gap_row_binding(con)
+    rows = view_readout(experiment, resolver, View.daily(values=True))
+    values = [row for row in rows if isinstance(row, DailyMetricValue)]
+
+    gap = next(
+        row
+        for row in values
+        if row.metric == "revenue" and row.group_id == "control" and row.ds == date(2026, 2, 1)
+    )
+    assert gap.value is None
+    assert gap.unavailable == "missing_metric_observations"
+    assert gap.interval_unavailable_reason is None
+
+    affected = next(
+        row
+        for row in values
+        if row.metric == "revenue" and row.group_id == "control" and row.ds == date(2026, 2, 2)
+    )
+    assert affected.interval_unavailable_reason == "readout.cell.interval_not_representable"
+
+    restored = DailyMetricValue.model_validate_json(gap.model_dump_json())
+    assert restored.interval_unavailable_reason is None
+
+
 pytestmark = pytest.mark.integration
