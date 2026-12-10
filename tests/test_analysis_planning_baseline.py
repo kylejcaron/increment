@@ -124,7 +124,11 @@ class TestPlanningBaselineOnDataframeRoutes:
         """Mean, conversion and ratio pilots share one pilot-uncertainty policy:
         the control arm's variance (a ratio's linearized one) at its 80%
         one-sided chi-square upper bound on n - 1 degrees of freedom."""
-        from increment.power.core import ratio_linearized_variance
+
+        def _residual_ratio_variance(num, den):
+            """Var(N - R*D)/E[D]**2 over the unit values, with R = E[N]/E[D] and ddof=1."""
+            r = num.mean() / den.mean()
+            return float(np.var(num - r * den, ddof=1) / den.mean() ** 2)
 
         rng = np.random.default_rng(7)
         n = 50
@@ -153,17 +157,10 @@ class TestPlanningBaselineOnDataframeRoutes:
                 {"name": "rps", "type": "ratio", "numerator": "revenue", "denominator": "sessions"},
             ],
         )
-        cov = np.cov(revenue, sessions, ddof=1)
         raw = {
             "revenue": revenue.var(ddof=1),
             "converted": converted.var(ddof=1),
-            "rps": ratio_linearized_variance(
-                float(revenue.mean()),
-                float(sessions.mean()),
-                float(cov[0, 0]),
-                float(cov[1, 1]),
-                float(cov[0, 1]),
-            ),
+            "rps": _residual_ratio_variance(revenue, sessions),
         }
         for metric, variance in raw.items():
             assert _plan(pilot, metric).var / variance == pytest.approx(

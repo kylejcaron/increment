@@ -102,6 +102,18 @@ likely; it is not a verdict for every numerator/denominator relationship. A
 `ratio_denominator_skew: unavailable` note means the check could not be computed, not
 that skew was found. The unchanged interval may under-cover in some measured regimes.
 
+The log-ratio and absolute-scale standard errors are computed from the stored numerator and
+denominator variances and covariance directly. Before either is computed, the stored covariance is
+screened against the Cauchy-Schwarz bound: a covariance whose magnitude exceeds
+`sqrt(var_num * var_den)` beyond the moments' own rounding refuses by code, on either sign, because
+no sample produces it. The implied correlation never enters the SE. The screen also applies when
+either variance is zero: a covariance beyond the rounding of the moments refuses by the same code,
+and a rounding-scale covariance is zeroed, since a zero variance forces a zero covariance.
+A near-proportional cell therefore keeps only the covariance deficit that those
+float moments represent. Deficits smaller than the moments' own rounding are not
+recoverable, and a result whose scale cannot be represented refuses by code rather
+than returning a rounded value.
+
 Mean and CUPED-adjusted arms whose variance is below about 2.2e-308 still get an absolute-scale
 standard error, but with reduced precision. A variance too small to store rounds to exactly zero,
 and the arm is then read as constant.

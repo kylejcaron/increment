@@ -138,8 +138,12 @@ from increment.estimation.armstats import (
     _float_or_inf,
     assert_cauchy_schwarz,
     clamp_negative_variance,
+    exact_quadratic,
 )
-from increment.estimation.variance import require_positive_denominator_mean
+from increment.estimation.variance import (
+    refuse_non_finite_moment,
+    require_positive_denominator_mean,
+)
 
 _REFUSALS = refusals(
     InvalidRequestError,
@@ -148,6 +152,7 @@ _REFUSALS = refusals(
         "estimation.cuped.arm_no_covariate": "Arm {arm_group}/{arm_metric} has no covariate data (ref_x/cx1/cx2/cxy is None). The covariate must be materialised before requesting cuped: from a definitions path, set n_pre_periods > 0 on the experiment; from from_unit_summary, declare the column with Method.cuped(covariates=...).",
         "estimation.cuped.covariate_zero_variance": "Covariate has zero variance (inverse-n weighted within-arm variance={weighted_var_x}). Cannot compute CUPED theta. Ensure the covariate is not constant; if it varies but sits at a large offset (|mean| >> spread), floating-point cancellation destroyed its variance before this seam; centre the covariate (subtract a constant) before aggregation.",
         "estimation.cuped.cuped_adjusted_variance": "CUPED-adjusted variance for arm {arm_group!r}/{arm_metric!r} is {naive_var:.6g}, negative beyond floating-point rounding; the slope implies an impossible {pair} correlation for this arm (Cauchy-Schwarz: {cross_label} cannot exceed sqrt(Var(Y)*Var(X))); the moments are corrupt or were not produced together",
+        "estimation.cuped.cuped_adjusted_variance_not_representable": "CUPED-adjusted variance for arm {arm_group!r}/{arm_metric!r} is not representable in float64 (naive_var={naive_var!r}): the exact {pair} residual variance exceeds the float64 range at this slope",
         "estimation.cuped.ratio_arm_no_denominator_cross": "Arm {arm_group}/{arm_metric} carries a covariate and a ratio denominator but no cross moment between them (cxden is None), so the denominator's CUPED slope is not identified. Ratio CUPED needs Cov(covariate, denominator); supply moments in the centered (format-2) shape, which carries cxden, rather than the raw-sum (format-1) shape, which has no column for it.",
         "estimation.cuped.ratio_arm_covariate_role": "Arm {arm_group}/{arm_metric} declares x_role={x_role!r}, so its x family is not a CUPED covariate and its cross moment with the denominator means something else. Ratio CUPED needs x_role='covariate'.",
     },
@@ -284,19 +289,31 @@ class CupedFit:
         quadratic form ``Var(Y) - 2*slope*Cov(Y,X) + slope^2*Var(X)``, never
         the ``(1 - rho^2)`` shortcut (exact only at the arm's own slope).
 
-        A deficit inside the rounding tolerance of its constituent terms is
-        cancellation and clamps to zero; a material deficit means the moments
-        were not produced together and is refused by name.
+        The form is evaluated exactly over the stored moments, so a small
+        positive residual variance is returned as computed rather than lost to
+        float cancellation. A deficit inside the rounding tolerance of its
+        constituent terms is cancellation and clamps to zero; a material
+        deficit means the moments were not produced together and is refused by
+        name.
         """
         var_y = self.family.var(arm)
-        cross_product = slope * self.family.cross(arm)
-        cross = cross_product + cross_product
-        square_scale = slope * math.sqrt(arm.var_x())
-        square = square_scale * square_scale
-        naive_var = var_y - cross + square
-        magnitude = abs(var_y) + abs(cross) + abs(square)
-        adjusted_var = clamp_negative_variance(naive_var, magnitude=magnitude, n=arm.n)
-        if adjusted_var is None:
+        cross = self.family.cross(arm)
+        var_x = arm.var_x()
+        if not all(math.isfinite(x) for x in (slope, var_y, cross, var_x)):
+            refuse_non_finite_moment(
+                what=f"CUPED-adjusted variance ({self.family.pair_label}) for arm {arm.group_id!r}/{arm.metric!r}",
+                group_id=arm.group_id,
+                metric=arm.metric,
+                slope=slope,
+                var_y=var_y,
+                cross=cross,
+                var_x=var_x,
+            )
+        quadratic, value, magnitude = exact_quadratic(
+            Fraction(1), -Fraction(slope), var_y, cross, var_x
+        )
+        naive_var = _float_or_inf(quadratic)
+        if clamp_negative_variance(value, magnitude=magnitude, n=arm.n) is None:
             _raise(
                 "estimation.cuped.cuped_adjusted_variance",
                 arm_group=arm.group_id,
@@ -305,7 +322,15 @@ class CupedFit:
                 pair=self.family.pair_label,
                 cross_label=self.family.cross_label,
             )
-        return adjusted_var
+        if not math.isfinite(naive_var):
+            _raise(
+                "estimation.cuped.cuped_adjusted_variance_not_representable",
+                arm_group=arm.group_id,
+                arm_metric=arm.metric,
+                naive_var=naive_var,
+                pair=self.family.pair_label,
+            )
+        return max(naive_var, 0.0)
 
     def adjust(self) -> list[SummaryStats]:
         """Per-arm adjusted mean and ``Var(Y - theta*X)``, in ``arms`` order.
@@ -458,6 +483,9 @@ class AdjustedRatioMoments:
     var_den: float
     cov_num_den: float
     n: int
+    # Exact bound on the square of the terms ``cov_num_den`` is summed from. The covariance
+    # screens and the negative-residual clamp take their rounding tolerance from this bound.
+    cov_rounding_bound_sq: Fraction
 
 
 @dataclass(frozen=True, slots=True)
@@ -632,7 +660,31 @@ class RatioCupedFit:
             var_den=self.denominator.residual_var(arm, slope_den),
             cov_num_den=_adjusted_cross_cov(arm, slope_num, slope_den),
             n=arm.n,
+            cov_rounding_bound_sq=_adjusted_cross_cov_bound_sq(arm, slope_num, slope_den),
         )
+
+
+def _adjusted_cross_cov_bound_sq(arm: ArmStats, slope_num: float, slope_den: float) -> Fraction:
+    """Exact bound on the square of the terms :func:`_adjusted_cross_cov` sums.
+
+    ``Cov(Num - s_n*X, Den - s_d*X)`` is ``Cov(Num, Den) - s_d*Cov(Num, X) - s_n*Cov(X, Den)
+    + s_n*s_d*Var(X)``. Each term is bounded by Cauchy-Schwarz on the arm's moments, and the
+    square of a sum of four terms is at most four times the sum of their squares. The bound is
+    built in exact rationals, so no intermediate can overflow or underflow.
+    """
+    var_x = Fraction(arm.var_x())
+    var_y = Fraction(arm.var_y())
+    var_den = Fraction(arm.var_den())
+    raw_num = var_y + Fraction(arm.mean_y()) ** 2
+    raw_den = var_den + Fraction(arm.mean_den()) ** 2
+    s_n = Fraction(slope_num)
+    s_d = Fraction(slope_den)
+    return 4 * (
+        raw_num * raw_den
+        + s_d * s_d * var_y * var_x
+        + s_n * s_n * var_x * var_den
+        + (s_n * s_d) ** 2 * var_x * var_x
+    )
 
 
 def _log_ratio_jacobian(num_bar: float, den_bar: float) -> tuple[float, float]:

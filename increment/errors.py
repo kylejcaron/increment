@@ -1068,6 +1068,12 @@ RETIRED_CODES: Mapping[str, str | tuple[str, ...] | None] = MappingProxyType(
         "estimation.targeting.treatment_binary": "estimation.cate.treatment_binary",
         "estimation.variance.cluster_outcome_moments_needs_ref_den": "estimation.variance.ratio_moments_needs_ref_den",
         "estimation.variance.cluster_uptake_moments_nonpositive_size": "estimation.variance.cluster_outcome_moments_nonpositive_size",
+        "estimation.variance.ratio_residual_variance": (
+            "estimation.variance.non_finite_moment",
+            "estimation.variance.ratio_se_final_not_representable",
+        ),
+        "estimation.variance.ratio_se_sqrt_not_representable": "estimation.variance.ratio_se_final_not_representable",
+        "estimation.variance.ratio_variance_term": "estimation.variance.ratio_se_final_not_representable",
         "estimation.winsor.bootstrap_replicate_failure": None,
         "estimation.winsor.bootstrap_tail_unresolved": None,
         "estimation.winsor.empty_region": None,

@@ -127,6 +127,15 @@ $-2\,\mathrm{Cov}$ term, as the unadjusted ratio. The interval retains its
 Welch-Satterthwaite $t$ reference and degrees of freedom. Keeping the raw
 $\mathrm{Cov}(N,D)$ instead would understate uncertainty.
 
+The ratio standard error is the delta-method variance of the residual
+$N - R D$ with $R = \bar N/\bar D$, evaluated from the stored moments as an
+exact rational quadratic over their float values, so only the final square root
+is rounded, within about one ulp for normal results. Subnormal results are
+coarser. A residual that is identically zero, such as
+a numerator proportional to its denominator, reports zero uncertainty; a residual
+that is small but nonzero keeps its positive variance. The same quadratic drives
+the CUPED-adjusted scalar residual.
+
 ## Comparing scalar and multicovariate procedures
 
 The example below uses a single continuous covariate with three arms. The
