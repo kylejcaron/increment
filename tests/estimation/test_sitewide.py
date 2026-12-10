@@ -10,7 +10,6 @@ from scipy.stats import t as _t
 from increment.errors import IncrementRuntimeWarning, IncrementWarning, InvalidRequestError
 from increment.estimation.armstats import ArmStats, welch_satterthwaite_df
 from increment.estimation.sitewide import (
-    _CLUSTER_BASELINE_CAVEAT,
     SitewideContrast,
     SitewideRatioContrast,
     _Arm,
@@ -1858,11 +1857,105 @@ class TestClusterBaselineCaveat:
             for w in caught
         )
 
-    def test_caveat_names_the_biased_direction(self):
-        # The message must state WHICH way the bias goes, so a reader knows
-        # relative impact is a lower bound on the true value, not just "uncertain".
-        assert "biased upward" in _CLUSTER_BASELINE_CAVEAT
-        assert "lower bound on the true value" in _CLUSTER_BASELINE_CAVEAT
+
+class TestClusterSpilloverArithmeticControls:
+    """Numeric controls for the clustered sitewide consumers.
+
+    Each expected value is derived by hand from the no-treatment totals, not
+    read back from the implementation, so these controls stay valid whatever
+    the caveat text says.
+    """
+
+    @staticmethod
+    def _ratio_contrast() -> SitewideRatioContrast:
+        # Control: 2 clusters x 10 units, numerator 4 and denominator 4 per unit.
+        # Target: numerator 4 and denominator 3 per unit (a denominator-only effect).
+        control = _cluster_ratio_arm(
+            n=2,
+            num_mean=40.0,
+            num_var=0.0,
+            den_mean=40.0,
+            den_var=0.0,
+            m_mean=10.0,
+            m_var=0.0,
+            cov_num_den=0.0,
+            cov_num_m=0.0,
+            cov_den_m=0.0,
+            group_id="C",
+        )
+        target = _cluster_ratio_arm(
+            n=2,
+            num_mean=40.0,
+            num_var=0.0,
+            den_mean=30.0,
+            den_var=0.0,
+            m_mean=10.0,
+            m_var=0.0,
+            cov_num_den=0.0,
+            cov_num_m=0.0,
+            cov_den_m=0.0,
+            group_id="T",
+        )
+        return SitewideRatioContrast.from_clusters(control, target, cluster="store")
+
+    def test_denominator_only_spillover_moves_both_ratio_impacts(self):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            result = sitewide_impact_ratio(
+                self._ratio_contrast(),
+                site_total_numerator=1000.0,
+                site_total_denominator=880.0,
+            )
+        # Enrolled-only baseline: D0 = 880 + 20 = 900; shipped: D1 = D0 - 40 = 860.
+        assert result.baseline_denominator == pytest.approx(900.0)
+        assert result.shipped_denominator == pytest.approx(860.0)
+        assert result.absolute_impact == pytest.approx(20 / 387)
+        assert result.relative_impact == pytest.approx(2 / 43)
+        # No-treatment truth for this design is 1/24; both estimates exceed it.
+        assert result.absolute_impact > 1 / 24
+        assert result.relative_impact > 1 / 24
+
+    def test_removing_unenrolled_effects_recovers_the_truth(self):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            result = sitewide_impact_ratio(
+                self._ratio_contrast(),
+                site_total_numerator=1000.0,
+                site_total_denominator=980.0,
+            )
+        assert result.absolute_impact == pytest.approx(1 / 24)
+        assert result.relative_impact == pytest.approx(1 / 24)
+
+    @staticmethod
+    def _additive_contrast() -> SitewideContrast:
+        # Per-unit mean 5.0 in control and 5.5 in target; 25 clusters x 20 units per arm.
+        control = _cluster_arm(
+            n=25, g_mean=100.0, g_var=64.0, m_mean=20.0, m_var=4.0, cov_gm=8.0, group_id="C"
+        )
+        target = _cluster_arm(
+            n=25, g_mean=110.0, g_var=64.0, m_mean=20.0, m_var=4.0, cov_gm=8.0, group_id="T"
+        )
+        return SitewideContrast.from_clusters(control, target, cluster="store")
+
+    def test_additive_absolute_is_enrolled_count_times_the_per_unit_effect(self):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            result = sitewide_impact(self._additive_contrast(), site_total_volume=50_000.0)
+        # Per-unit effect 5.5 - 5.0 = 0.5 over 500 + 500 enrolled units.
+        assert result.absolute_impact == pytest.approx(0.5 * 1000)
+
+    def test_unenrolled_treated_volume_understates_the_additive_relative_impact(self):
+        # Baseline = site total less the enrolled lift (0.5 * 500 = 250). Adding 1000
+        # units of unenrolled lift to the observed total leaves the absolute impact
+        # unchanged and raises the baseline that the relative impact divides by.
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            clean = sitewide_impact(self._additive_contrast(), site_total_volume=50_000.0)
+            spilled = sitewide_impact(self._additive_contrast(), site_total_volume=51_000.0)
+        assert spilled.absolute_impact == pytest.approx(clean.absolute_impact)
+        assert clean.relative_impact == pytest.approx(500 / 49_750)
+        assert spilled.relative_impact == pytest.approx(500 / 50_750)
+        assert spilled.relative_impact < clean.relative_impact
 
 
 class TestIidRatioRefusesEveryClusterGrainRole:
