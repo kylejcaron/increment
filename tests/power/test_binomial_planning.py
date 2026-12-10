@@ -10,6 +10,7 @@ law at the analyzed integer counts. Every plan here pins ``finite_sample``: the 
 
 from __future__ import annotations
 
+import functools
 import json
 import math
 import tracemalloc
@@ -24,9 +25,11 @@ from scipy.optimize import brentq, minimize_scalar
 from scipy.stats import binom
 
 from calibration.binomial_oracle import Binomial, precise
+from increment import from_frame
 from increment.errors import InvalidRequestError
 from increment.estimation import binomial_rr
 from increment.estimation.arm_contract import ArmPlanningProcedure, RelativeDecisionPolicy
+from increment.frame import AnalysisPlan, MetricSpec
 from increment.power import (
     Baseline,
     PowerDesign,
@@ -204,6 +207,116 @@ class TestConversionExample:
         assert sized.power == pytest.approx(0.8001957842538467, abs=1e-11)
         smaller = achieved_power(sized.n_per_arm - 1, 0.5, self._BASELINE, self._PROCEDURE)
         assert smaller.power < 0.8
+
+
+class TestNormalVarianceDoesNotDecideExactSizing:
+    """The exact route decides from the rates alone. A manual baseline variance, which the
+    public decision never reads, must change neither the exact size nor the exact power, and
+    must not make sizing refuse."""
+
+    _PROCEDURE = ArmPlanningProcedure.standard(
+        "conversion", alpha=0.2, conversion_inference="finite_sample"
+    )
+    _DESIGN = PowerDesign(power=0.4)
+
+    @pytest.mark.slow
+    def test_exact_power_is_the_public_rejection_mass(self):
+        mass = float(_public_rejection_mass(5))
+        for baseline in (Baseline.from_proportion(0.25), Baseline(mean=0.25, var=1e308)):
+            result = achieved_power(5, 2.0, baseline, self._PROCEDURE, self._DESIGN)
+            assert result.power_basis == "exact"
+            assert result.power == pytest.approx(mass, abs=1e-12)
+
+    @pytest.mark.slow
+    def test_sizing_ignores_the_manual_variance(self):
+        ordinary = required_sample_size(
+            2.0, Baseline.from_proportion(0.25), self._PROCEDURE, self._DESIGN
+        )
+        inflated = required_sample_size(
+            2.0, Baseline(mean=0.25, var=1e308), self._PROCEDURE, self._DESIGN
+        )
+        assert ordinary.power_basis == inflated.power_basis == "exact"
+        assert ordinary.n_per_arm == 5
+        assert inflated.n_per_arm == ordinary.n_per_arm
+        assert inflated.power == pytest.approx(ordinary.power, abs=1e-12)
+        # The size is the smallest per-arm count whose public rejection mass reaches the target.
+        assert _public_rejection_mass(4) < 0.4 <= _public_rejection_mass(5)
+
+    def test_auto_sizing_refuses_a_variance_beyond_the_closed_form_range(self):
+        # Auto's closed-form route reads Baseline.var, so an inflated variance sizes past
+        # what the planner can evaluate; that must be a coded refusal, not a raw numeric error.
+        auto = ArmPlanningProcedure.standard("conversion", alpha=0.2)
+        with pytest.raises(InvalidRequestError) as exc_info:
+            required_sample_size(0.1, Baseline(mean=0.25, var=1e308), auto, PowerDesign(power=0.8))
+        assert exc_info.value.code == "power.sample_size_detecting"
+
+    def test_auto_sizing_refuses_a_lift_past_the_closed_form_range(self):
+        # The required size of a tiny lift lies past the closed-form range: the refusal names
+        # that range, not a replay bound.
+        auto = ArmPlanningProcedure.standard("conversion", alpha=0.2)
+        with pytest.raises(InvalidRequestError) as exc_info:
+            required_sample_size(
+                1e-7, Baseline(mean=0.25, var=0.1875), auto, PowerDesign(power=0.8)
+            )
+        assert exc_info.value.code == "power.sample_size_detecting"
+
+    def test_auto_sizing_refuses_a_skewed_control_arm_past_the_closed_form_range(self):
+        # At allocation 0.1 the control arm is nine times the treatment arm. Its analyzed count
+        # passes the closed-form range while the treatment arm does not, so the refusal is coded.
+        auto = ArmPlanningProcedure.standard("conversion", alpha=0.2)
+        with pytest.raises(InvalidRequestError) as exc_info:
+            required_sample_size(
+                7e-8, Baseline(mean=0.5, var=0.25), auto, PowerDesign(power=0.8, allocation=0.1)
+            )
+        assert exc_info.value.code == "power.sample_size_detecting"
+
+    @pytest.mark.parametrize("variance", [0.1875, 1.0, 1e6, 1e308])
+    def test_every_admitted_variance_sizes_as_the_ordinary_baseline(self, variance):
+        sized = required_sample_size(
+            2.0, Baseline(mean=0.25, var=variance), self._PROCEDURE, self._DESIGN
+        )
+        assert sized.power_basis == "exact"
+        assert sized.n_per_arm == 5
+
+
+@functools.cache
+def _public_rejection_mass(n: int) -> Fraction:
+    """Exact rejection probability of the public two-sided decision at ``n`` units per arm.
+
+    Sums every count pair of a Binomial(n, 1/4) control and a Binomial(n, 3/4) treatment,
+    each weighted by its exact mass, where the decision is the readout's own ``stat_sig``.
+    It shares no code with the planner."""
+    import pandas as pd
+
+    from tests.analysis_factory import view_readout
+
+    mass = Fraction(0)
+    for x_c in range(n + 1):
+        for x_t in range(n + 1):
+            frame = pd.DataFrame(
+                [
+                    {"unit_id": f"{group}{i}", "group_id": group, "converted": int(i < x)}
+                    for group, x in (("control", x_c), ("treatment", x_t))
+                    for i in range(n)
+                ]
+            )
+            readout = view_readout(
+                *from_frame(
+                    frame,
+                    shape="summary",
+                    unit="unit_id",
+                    group="group_id",
+                    control="control",
+                    metrics=[MetricSpec(name="converted", type="conversion")],
+                    plan=AnalysisPlan(alpha=0.2),
+                )
+            )
+            (row,) = [r for r in readout if r.metric == "converted"]
+            if row.stat_sig() is True:
+                mass += Fraction(math.comb(n, x_c) * 3 ** (n - x_c), 4**n) * Fraction(
+                    math.comb(n, x_t) * 3**x_t, 4**n
+                )
+    return mass
 
 
 def _first_rejecting(reject, guess: int, low: int, high: int) -> int:

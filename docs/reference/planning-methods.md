@@ -125,8 +125,15 @@ the runtime's count-based decision. With the default
 `conversion_inference="auto"`, the runtime uses a delta-method test for dense
 arm success/failure counts and the exact Berger–Boos risk-ratio test
 otherwise. The planner sums the combined decision's rejection probability
-over the count law. This route uses the baseline rate, not `Baseline.var`;
-other supported binary plans retain the model-based calculation.
+over the count law. Where the planner enumerates that law (`power_basis` `"exact"`
+or `"lower_bound"`), it uses the baseline rate, not `Baseline.var`, for achieved
+power and required sample size: any valid (positive, finite) `Baseline.var`
+neither changes the enumerated size nor triggers a sizing refusal there. Where
+the count law is too large to enumerate (`power_basis` `"asymptotic"`), the
+model-based calculation still reads `Baseline.var`, and a variance that pushes
+the size past the model's evaluable range is refused with
+`power.sample_size_detecting`.
+Other supported binary plans retain the model-based calculation.
 
 - **`power_basis="exact"`:** `power` is the enumerated rejection mass, with the
   computed point within `1e-6` of each endpoint. The range is reported in

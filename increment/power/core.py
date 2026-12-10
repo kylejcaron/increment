@@ -330,7 +330,7 @@ _REFUSALS = refusals(
         "power.relative_lift_lies": "relative_lift={relative_lift} lies below the null boundary (null_lift={null_lift}) but alternative='greater'; no sample size gives this design more than alpha power; flip the alternative or the sign of relative_lift",
         "power.relative_lift_lies_above_null": "relative_lift={relative_lift} lies above the null boundary (null_lift={null_lift}) but alternative='less'; no sample size gives this design more than alpha power; flip the alternative or the sign of relative_lift",
         "power.size_design_relative": "cannot size a design for a relative_lift exactly at the null boundary (relative_lift={relative_lift}, null_lift={null_lift}): the distance to detect is zero, so no finite sample size reaches any power above alpha; pass a lift away from the null (the same refusal segment_pairwise_required_sample_size makes for theta=0)",
-        "power.sample_size_detecting": "the sample size detecting relative_lift={relative_lift} against null_lift={null_lift} at this baseline exceeds the float64 range: the log-scale distance is too small for the planning variance",
+        "power.sample_size_detecting": "the sample size detecting relative_lift={relative_lift} against null_lift={null_lift} at this baseline exceeds the sizes the planner can evaluate: the log-scale distance is too small for the planning variance, or the required per-arm count is beyond the closed-form search's range",
         "power.sequential_design_more": "sequential design requires more than 1024x the fixed-horizon sample size to reach power={power}; check the InferenceSpec(kind='asymptotic_mean') declared on ArmPlanningProcedure.standard() for a mismatch with the target relative_lift",
         "power.tau_b": "tau_b must be >= 0, got {tau_b}",
         "power.theta_var_one": "theta and var must be 1-D (one value per segment), got shapes {theta_shape} and {var_shape}",
@@ -1464,6 +1464,27 @@ def _arm_log_se_sq(
     else:
         treatment = per_unit - math.log(n_T) - 2.0 * theta
     return float(np.logaddexp(treatment, control))
+
+
+def _bernoulli_log_se_sq(allocation: float, mean_c: float, mean_t: float) -> float:
+    """``log`` of the per-unit log-ratio variance of two Bernoulli arms at the allocation.
+
+    Each arm contributes ``(1 - p) / p`` over its own count, so the total is set by the two
+    rates and the allocation alone. A treatment rate of zero gives ``+inf``, which the caller
+    refuses; a rate of one gives ``-inf`` for that arm, and the control term keeps the total.
+    """
+    treatment = _bernoulli_log_odds(mean_t) - math.log(allocation)
+    control = _bernoulli_log_odds(mean_c) - math.log1p(-allocation)
+    return float(np.logaddexp(treatment, control))
+
+
+def _bernoulli_log_odds(rate: float) -> float:
+    """``log((1 - rate) / rate)`` on ``[0, 1]``, with the boundary rates as infinities."""
+    if rate <= 0.0:
+        return math.inf
+    if rate >= 1.0:
+        return -math.inf
+    return math.log1p(-rate) - math.log(rate)
 
 
 def _distance_from_null(effective_lift: float, null_lift: float) -> float:
@@ -3688,6 +3709,8 @@ def _binomial_size(
     distance: float,
     bounded: bool,
     proposal: int,
+    relative_lift: float,
+    null_lift: float,
     cache: _GeometryCache,
 ) -> tuple[int, int, _BinomialPlan, BinomialPower]:
     """Assigned ``(n_T, n_C)`` whose enclosure certifies the target (its lower end reaches it)
@@ -3711,8 +3734,9 @@ def _binomial_size(
 
     z_alpha = float(_norm.isf(procedure.compiled_tail_alpha))
     rate = _alternative_rate(math.log(baseline.mean), theta)
+    dense_ceiling = _analyzed_count_ceiling(design, floor, baseline, _MAX_DENSE_COUNT)
     dense_from = (
-        _dense_size(procedure, baseline, design, floor, rate, proposal)
+        _dense_size(procedure, baseline, design, floor, rate, proposal, dense_ceiling)
         if _conversion_mode(procedure) == "auto"
         else None
     )
@@ -3722,9 +3746,9 @@ def _binomial_size(
         )
         ceiling = _binomial_replay_ceiling(procedure, baseline, design, floor, arm_ceiling, rate)
     else:
-        # From `dense_from` the runtime takes the delta-method route at this effect's
-        # rates: no replay, no arm ceiling and no nuisance budget bound the search.
-        arm_ceiling = ceiling = _MAX_PLANNED_ARM
+        # From `dense_from` the runtime takes the delta-method route at this effect's rates,
+        # which has no replay or nuisance budget; the search stops at `dense_ceiling`.
+        arm_ceiling = ceiling = dense_ceiling
     powers: dict[int, BinomialPower] = {}
 
     def plan_at(n: int, route: Route = "exact") -> _BinomialPlan:
@@ -3743,6 +3767,8 @@ def _binomial_size(
         (nothing is established either way, so the probability is refused as unresolved), the
         replay bound when it stopped the search short of the arm ceiling, or the arm ceiling
         itself; the power named by the last two is the enclosure's published end."""
+        if dense_from is not None:
+            _raise("power.sample_size_detecting", relative_lift=relative_lift, null_lift=null_lift)
         n_T, n_C = _analyzed_counts(*_compute_arms(lo, design, minimum_per_arm=floor), baseline)
         if reached is _UNDECIDED:
             _refuse_undecided(
@@ -3914,8 +3940,10 @@ class _SizeBracket:
         return 2 ** max(0, strides - 2)
 
 
-# Largest assigned treatment size a planning search considers, far past any real arm.
-_MAX_PLANNED_ARM = 2**62
+# Largest analyzed count, in either arm, the closed-form search evaluates. Beyond it scipy's
+# binomial quantiles (the window bounds) turn NaN at some rates (a count of 9 * 2**50 at rate
+# 0.5), so the search refuses there as undetectable.
+_MAX_DENSE_COUNT = 2**50
 
 
 def _dense_size(
@@ -3925,10 +3953,12 @@ def _dense_size(
     floor: int,
     rate: float,
     start: int,
+    ceiling: int,
 ) -> int | None:
     """Smallest assigned treatment size from which the runtime takes the delta-method
     route with certainty (``planning_route`` is ``dense``) at treatment rate ``rate``, or
-    ``None`` when no size does (a rate of exactly one has no failures to count). Growing
+    ``None`` when no size up to ``ceiling`` does (a rate of exactly one has no
+    failures to count). Growing
     arms only raise each expected count against the fixed dense threshold, so the
     classification flips once."""
 
@@ -3946,12 +3976,12 @@ def _dense_size(
             == "dense"
         )
 
-    hi = max(start, floor)
+    hi = min(max(start, floor), ceiling)
     lo = floor - 1
     while not dense(hi):
-        lo, hi = hi, hi * 2
-        if hi > _MAX_PLANNED_ARM:
+        if hi == ceiling:
             return None
+        lo, hi = hi, min(2 * hi, ceiling)
     while hi - lo > 1:
         mid = lo + (hi - lo) // 2
         if dense(mid):
@@ -3962,13 +3992,18 @@ def _dense_size(
 
 
 def _binomial_arm_ceiling(design: PowerDesign, floor: int, baseline: Baseline) -> int:
-    """Largest assigned treatment size whose analyzed arms both stay within
-    the runtime's arm ceiling (beyond it every count pair is refused)."""
-    lo, hi = floor, math.ceil(FINITE_SAMPLE_MAX_ARM_SIZE / baseline.trigger_rate) + 1
+    """Largest assigned treatment size whose analyzed arms both stay within the runtime's
+    arm ceiling (beyond it every count pair is refused)."""
+    return _analyzed_count_ceiling(design, floor, baseline, FINITE_SAMPLE_MAX_ARM_SIZE)
+
+
+def _analyzed_count_ceiling(design: PowerDesign, floor: int, baseline: Baseline, limit: int) -> int:
+    """Largest assigned treatment size whose analyzed arms both stay within ``limit``."""
+    lo, hi = floor, math.ceil(limit / baseline.trigger_rate) + 1
     while lo < hi:
         mid = (lo + hi + 1) // 2
         arms = _compute_arms(mid, design, minimum_per_arm=floor)
-        if max(_analyzed_counts(*arms, baseline)) <= FINITE_SAMPLE_MAX_ARM_SIZE:
+        if max(_analyzed_counts(*arms, baseline)) <= limit:
             lo = mid
         else:
             hi = mid - 1
@@ -4328,17 +4363,19 @@ def required_sample_size(  # noqa: PLR0915
         if z_sum == 0.0:
             n_total_float = 0.0
         else:
-            log_n_total = (
-                _arm_log_se_sq(
+            if binomial:
+                # The binomial seed takes the Bernoulli variance of the two rates, not the
+                # baseline's manual variance; the search that follows verifies the size.
+                log_se_sq = _bernoulli_log_se_sq(design.allocation, baseline.mean, mean_t)
+            else:
+                log_se_sq = _arm_log_se_sq(
                     design.allocation,
                     1.0 - design.allocation,
                     baseline,
                     theta=theta,
                     bounded=bounded,
                 )
-                + 2.0 * math.log(z_sum)
-                - 2.0 * math.log(abs(distance))
-            )
+            log_n_total = log_se_sq + 2.0 * math.log(z_sum) - 2.0 * math.log(abs(distance))
             if log_n_total >= _LOG_FLOAT_MAX:
                 _raise(
                     "power.sample_size_detecting",
@@ -4360,6 +4397,8 @@ def required_sample_size(  # noqa: PLR0915
                 distance=distance,
                 bounded=bounded,
                 proposal=math.ceil(n_T / baseline.trigger_rate),
+                relative_lift=relative_lift,
+                null_lift=decision.null_lift,
                 cache={},
             )
         elif looks is not None:
