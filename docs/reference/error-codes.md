@@ -10668,7 +10668,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-<p>Method(name={self!r}) without its matching variance_reduction would label an unadjusted estimate as CUPED-adjusted.</p>
+<p>Method(name={self!r}) requires variance_reduction={self!r}; a missing or different reduction would label an estimate with an adjustment it does not apply.</p>
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -16876,7 +16876,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-<p>metric {name!r}: Method(name=&#x27;cuped&#x27;) without variance_reduction=&#x27;cuped&#x27; would label an unadjusted estimate as CUPED-adjusted; use Method.cuped(...) or choose a different result label.</p>
+<p>metric {name!r}: a Method named &#x27;cuped&#x27; or &#x27;cuped_multicovariate&#x27; requires variance_reduction equal to that name, otherwise the result would carry an adjustment label it does not apply; use Method.cuped(...) or Method.cuped_multicovariate(...), or choose a different result label.</p>
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 

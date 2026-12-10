@@ -713,6 +713,40 @@ def test_metric_spec_cuped_method_accepted_on_ratio_with_covariate() -> None:
     assert set(spec.source_columns) == {"rev", "pre_rpo", "orders"}
 
 
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"name": "orders", "decision_method": {"name": "cuped_multicovariate"}},
+        {"name": "orders", "sensitivity_methods": [{"name": "cuped_multicovariate"}]},
+        {"name": "orders", "sensitivity_methods": [{"name": "cuped"}]},
+    ],
+)
+def test_metric_spec_mapping_ingress_rejects_reserved_label_without_reduction(payload) -> None:
+    with pytest.raises(InvalidRequestError) as exc_info:
+        MetricSpec.model_validate(payload)
+    assert exc_info.value.code == "estimation.engine.method.name_without_variance"
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {
+            "name": "orders",
+            "decision_method": {
+                "name": "cuped_multicovariate",
+                "variance_reduction": "cuped_multicovariate",
+                "covariates": [{"name": "pre", "kind": "continuous", "missing": "refuse"}],
+            },
+        },
+        {"name": "orders", "decision_method": {"name": "custom_unadjusted"}},
+    ],
+)
+def test_metric_spec_mapping_ingress_accepts_matching_or_custom_labels(payload) -> None:
+    spec = MetricSpec.model_validate(payload)
+    assert spec.decision_method is not None
+    assert spec.decision_method.name == payload["decision_method"]["name"]
+
+
 def test_metric_spec_ratio_cuped_still_needs_a_covariate() -> None:
     with pytest.raises(InvalidRequestError) as exc_info:
         MetricSpec(

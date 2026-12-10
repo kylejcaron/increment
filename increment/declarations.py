@@ -85,7 +85,7 @@ _VARIANCE_REGISTRY_REFUSAL = RefusalSpec(
 _REFUSALS = refusals(
     InvalidRequestError,
     {
-        "estimation.engine.method.name_without_variance": "Method(name={self!r}) without its matching variance_reduction would label an unadjusted estimate as CUPED-adjusted.",
+        "estimation.engine.method.name_without_variance": "Method(name={self!r}) requires variance_reduction={self!r}; a missing or different reduction would label an estimate with an adjustment it does not apply.",
         "estimation.engine.method_covariates": "method {method!r} has an invalid CUPED covariate declaration for its variance-reduction procedure",
         "estimation.engine.method.name_iptw_does": "Method(name='iptw') does not accept outcome_learner/folds; IPTW fits one propensity model with no cross-fitting; set propensity_learner (mapped to iptw_estimate's learner=) instead, or use Method(name='dml') / Method(name='aipw') for cross-fit outcome-model pluggability.",
         "estimation.variance.registry.no_registered_available": _VARIANCE_REGISTRY_REFUSAL,
@@ -744,7 +744,7 @@ class Method(CodedModel, BaseModel):
             "cuped_multicovariate",
         ):
             refuse_finite_sample_cuped(self.name)
-        if self.name == "cuped" and self.variance_reduction != "cuped":
+        if self.name in {"cuped", "cuped_multicovariate"} and self.variance_reduction != self.name:
             _refuse("estimation.engine.method.name_without_variance", self=self.name)
         if self.name == "iptw" and (self.outcome_learner is not None or self.folds is not None):
             _refuse("estimation.engine.method.name_iptw_does")
