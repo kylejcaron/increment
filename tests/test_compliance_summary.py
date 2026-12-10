@@ -23,12 +23,15 @@ from increment.evidence import (
     ComplianceRequest,
     CountEvidence,
     CountsRequest,
+    EvidenceScope,
     MomentsRequest,
     evidence_provider,
     request_evidence,
 )
 from increment.frame import MetricSpec, from_unit_panel, from_unit_summary
+from increment.kernel.context import EvidenceExecutionContext
 from increment.semantics.design import Encouragement, ExclusionRestriction, UptakeSpec
+from increment.semantics.models import MeanMetric
 from increment.sources import ComplianceArm, ComplianceSummary, MomentsSource
 from increment.workflows import experiment_definition, export_moments
 from tests.analysis_factory import bound_source, make_binding, view_readout
@@ -1197,3 +1200,371 @@ def test_late_suppression_uses_outcome_cohort(strong_design, estimands, order):
     design_rows = [row for row in results if row.metric == "uptake"]
     assert len(design_rows) == int("compliance" in estimands)
     assert all("late suppressed" not in (row.note or "") for row in design_rows)
+
+
+def _public_compliance_frame():
+    """Two control and two treatment units; only treatment uptake differs."""
+    rows = [
+        {"unit": "c0", "arm": "control", "clicked": 0.0, "out": 1.0},
+        {"unit": "c1", "arm": "control", "clicked": 0.0, "out": 2.0},
+        {"unit": "t0", "arm": "treatment", "clicked": 0.0, "out": 3.0},
+        {"unit": "t1", "arm": "treatment", "clicked": 1.0, "out": 4.0},
+    ]
+    design = Encouragement(
+        control_group="control",
+        uptake=UptakeSpec(fact="clicked"),
+        exclusion_restriction=ExclusionRestriction(justification="only uptake moves the outcome"),
+        one_sided=True,
+        min_first_stage_z=0.001,
+    )
+    return from_frame(
+        pa.Table.from_pylist(rows),
+        shape="summary",
+        unit="unit",
+        group="arm",
+        metrics=[MetricSpec(name="out", type="mean")],
+        design=design,
+        uptake="clicked",
+        experiment_id="compliance_selector",
+    )
+
+
+def test_compliance_only_refuses_unknown_explicit_metric_before_pruning():
+    experiment, reader = _public_compliance_frame()
+    with pytest.raises(CodedError) as caught:
+        run(experiment, reader, metrics=["outt"], estimands=["compliance"])
+    assert caught.value.code == "facade.analysis_config.unknown_metric_declared"
+
+
+def test_compliance_only_keeps_declared_or_omitted_selector_without_outcome_reads():
+    experiment, reader = _public_compliance_frame()
+    for result in (
+        run(experiment, reader, estimands=["compliance"]),
+        run(experiment, reader, estimands=["compliance"], metrics=["out"]),
+    ):
+        cells = {cell.identity.key.estimand: cell for cell in result.cells}
+        assert set(cells) == {"compliance"}
+        assert cells["compliance"].identity.key.metric == "uptake"
+
+
+def test_mixed_request_without_outcomes_refuses_before_empty_results():
+    experiment, reader = _public_compliance_frame()
+    with pytest.raises(CodedError) as caught:
+        run(experiment, reader, metrics=[], estimands=["itt", "compliance"])
+    assert caught.value.code == "readout.encouragement.outcome_required"
+    assert caught.value.context["available_estimands"] == ("compliance",)
+
+
+def test_asof_mixed_request_without_outcomes_refuses_before_partial_results():
+    from tests.analysis_factory import held_source
+
+    rows = [
+        {
+            "user_id": "c1",
+            "variant": "control",
+            "day": "2026-01-01",
+            "exposed_on": "2026-01-01",
+            "revenue": 2.0,
+            "clicked": 0.0,
+        },
+        {
+            "user_id": "c2",
+            "variant": "control",
+            "day": "2026-01-01",
+            "exposed_on": "2026-01-01",
+            "revenue": 4.0,
+            "clicked": 0.0,
+        },
+        {
+            "user_id": "t1",
+            "variant": "treatment",
+            "day": "2026-01-01",
+            "exposed_on": "2026-01-01",
+            "revenue": 6.0,
+            "clicked": 1.0,
+        },
+        {
+            "user_id": "t2",
+            "variant": "treatment",
+            "day": "2026-01-01",
+            "exposed_on": "2026-01-01",
+            "revenue": 8.0,
+            "clicked": 0.0,
+        },
+    ]
+    design = Encouragement(
+        control_group="control",
+        uptake=UptakeSpec(fact="clicked"),
+        exclusion_restriction=ExclusionRestriction(
+            justification="assignment only moves revenue via uptake"
+        ),
+    )
+    experiment, reader = from_frame(
+        pa.Table.from_pylist(rows),
+        shape="panel",
+        unit="user_id",
+        group="variant",
+        date="day",
+        metrics={"revenue": "mean"},
+        design=design,
+        uptake="clicked",
+        exposure_date="exposed_on",
+    )
+    source: Any = held_source(reader)
+    try:
+        with pytest.raises(CodedError) as caught:
+            readouts.asof_lift(source, metrics=[], estimands=["itt", "compliance"])
+        assert caught.value.code == "readout.encouragement.outcome_required"
+        assert caught.value.context["available_estimands"] == ("compliance",)
+        compliance_only = readouts.asof_lift(source, metrics=[], estimands=["compliance"])
+        assert {row.estimand for row in compliance_only} == {"compliance"}
+    finally:
+        reader.close()
+
+
+def test_day_axis_lift_identification_refuses_outcome_free_mixed_request():
+    from increment.estimation.encouragement import validate_day_axis_lift_identification
+
+    design = Encouragement(
+        control_group="control",
+        uptake=UptakeSpec(fact="clicked"),
+        exclusion_restriction=ExclusionRestriction(
+            justification="assignment only moves revenue via uptake"
+        ),
+    )
+    with pytest.raises(CodedError) as caught:
+        validate_day_axis_lift_identification(design, ("itt", "compliance"), ())
+    assert caught.value.code == "readout.encouragement.outcome_required"
+    assert caught.value.context["available_estimands"] == ("compliance",)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("coherence", ["captured", "live"])
+def test_mixed_request_refuses_across_views_before_evidence_reads(coherence, monkeypatch):
+    (experiment, resolver), con = _warehouse_compliance_analysis("retention")
+    source = bound_source(resolver)
+
+    def fail_on_read(*args, **kwargs):
+        raise AssertionError("run() read evidence before refusing the mixed request")
+
+    for name in (
+        "moments",
+        "compliance_summary",
+        "validate_populations",
+        "validate_scope_capture",
+        "readout_snapshot",
+        "evidence_scope_streams",
+        "evidence_scope_breakout_streams",
+        "evidence_scope_covariate_streams",
+    ):
+        monkeypatch.setattr(source, name, fail_on_read)
+    scopes = (View(view="run", grain="total"), View(view="asof", grain="asof"))
+    try:
+        with pytest.raises(CodedError) as caught:
+            run(
+                replace(experiment, views=scopes),
+                resolver,
+                metrics=[],
+                estimands=["itt", "compliance"],
+                coherence=coherence,
+            )
+        assert caught.value.code == "readout.encouragement.outcome_required"
+    finally:
+        resolver.close()
+        con.disconnect()
+
+
+@pytest.mark.integration
+def test_mixed_request_with_exploratory_outcome_is_not_refused_as_outcome_free(tmp_path):
+    import json
+
+    from increment.builders import from_definitions
+
+    (_, warehouse), con = _warehouse_compliance_analysis("retention")
+    try:
+        payload = warehouse._binding.definitions.model_dump(mode="json")
+        payload["metrics"].append(
+            {
+                "type": "mean",
+                "name": "extra",
+                "entity": "user_id",
+                "fact": "purchase",
+                "window_days": 1,
+            }
+        )
+        path = tmp_path / "definitions.json"
+        path.write_text(json.dumps(payload), encoding="utf-8")
+        experiment, resolver = from_definitions(path, con, experiment_name="exp", store="none")
+        result = run(
+            experiment,
+            resolver,
+            metrics=[],
+            exploratory_metrics=["extra"],
+            estimands=["itt", "compliance"],
+        )
+        keys = {(cell.identity.key.estimand, cell.identity.key.metric) for cell in result.cells}
+        assert ("itt", "extra") in keys
+        assert {estimand for estimand, _ in keys} == {"itt", "compliance"}
+    finally:
+        warehouse.close()
+        con.disconnect()
+
+
+def test_mixed_request_with_declared_outcome_keeps_compliance_and_itt():
+    experiment, reader = _public_compliance_frame()
+    result = run(experiment, reader, metrics=["out"], estimands=["itt", "compliance"])
+    estimands = {cell.identity.key.estimand for cell in result.cells}
+    assert estimands == {"itt", "compliance"}
+    compliance = next(cell for cell in result.cells if cell.identity.key.estimand == "compliance")
+    assert compliance.identity.key.metric == "uptake"
+
+
+def _panel_compliance_frame(views):
+    """A panel where only treatment uptake moves revenue; views are set on the declaration."""
+    rows = [
+        {
+            "user_id": unit,
+            "variant": arm,
+            "day": "2026-01-01",
+            "exposed_on": "2026-01-01",
+            "clicked": clicked,
+            "revenue": revenue,
+        }
+        for unit, arm, clicked, revenue in (
+            ("c1", "control", 0.0, 2.0),
+            ("c2", "control", 0.0, 4.0),
+            ("t1", "treatment", 1.0, 6.0),
+            ("t2", "treatment", 0.0, 8.0),
+        )
+    ]
+    design = Encouragement(
+        control_group="control",
+        uptake=UptakeSpec(fact="clicked"),
+        exclusion_restriction=ExclusionRestriction(
+            justification="assignment only moves revenue via uptake"
+        ),
+    )
+    experiment, reader = from_frame(
+        pa.Table.from_pylist(rows),
+        shape="panel",
+        unit="user_id",
+        group="variant",
+        date="day",
+        metrics={"revenue": "mean"},
+        design=design,
+        uptake="clicked",
+        exposure_date="exposed_on",
+    )
+    return replace(experiment, views=views), reader
+
+
+def test_asof_compliance_only_refuses_undeclared_metric_object_on_panel():
+    experiment, reader = _panel_compliance_frame((View(view="asof", grain="asof"),))
+    ghost = MeanMetric(type="mean", name="ghost", entity="user_id", fact="revenue", window_days=1)
+    try:
+        with pytest.raises(CodedError) as caught:
+            run(experiment, reader, metrics=[ghost], estimands=["compliance"])
+        assert caught.value.code == "facade.analysis_config.unknown_metric_declared"
+    finally:
+        reader.close()
+
+
+def test_asof_supplied_context_refuses_mixed_request_without_outcomes():
+    experiment, reader = _panel_compliance_frame((View(view="asof", grain="asof"),))
+    with reader:
+        context = EvidenceExecutionContext(
+            evidence_provider(reader._source),
+            EvidenceScope(
+                metrics=tuple(reader._source.context.metrics),
+                configs=tuple(reader._source.context.configs),
+                execution=True,
+            ),
+            run_id="asof-mixed-supplied-context",
+        )
+        context.open()
+        try:
+            with pytest.raises(CodedError) as caught:
+                run(
+                    experiment,
+                    reader,
+                    metrics=[],
+                    estimands=["itt", "compliance"],
+                    execution_context=context,
+                )
+        finally:
+            context.close()
+    assert caught.value.code == "readout.encouragement.outcome_required"
+
+
+def test_asof_lift_without_exclusion_refuses_with_a_code_runnable_predicts():
+    rows = [
+        {"unit": "c0", "arm": "control", "clicked": 0.0, "out": 1.0},
+        {"unit": "c1", "arm": "control", "clicked": 0.0, "out": 2.0},
+        {"unit": "t0", "arm": "treatment", "clicked": 0.0, "out": 3.0},
+        {"unit": "t1", "arm": "treatment", "clicked": 1.0, "out": 4.0},
+    ]
+    design = Encouragement(
+        control_group="control",
+        uptake=UptakeSpec(fact="clicked"),
+        one_sided=True,
+        min_first_stage_z=0.001,
+    )
+    experiment, reader = from_frame(
+        pa.Table.from_pylist(rows),
+        shape="summary",
+        unit="unit",
+        group="arm",
+        metrics=[MetricSpec(name="out", type="mean")],
+        design=design,
+        uptake="clicked",
+        experiment_id="asof_exclusion_parity",
+    )
+    experiment = replace(experiment, views=(View(view="asof", grain="asof"),))
+    try:
+        predicted = {
+            refusal.code
+            for runnable_cell in runnable(experiment, "out").values()
+            for refusal in runnable_cell.static_refusals
+        }
+        with pytest.raises(CodedError) as caught:
+            run(experiment, reader)
+    finally:
+        reader.close()
+    assert caught.value.code in predicted
+
+
+@pytest.mark.integration
+def test_mixed_request_with_exploratory_outcome_across_views_is_not_refused(tmp_path):
+    import json
+
+    from increment.builders import from_definitions
+
+    (_, warehouse), con = _warehouse_compliance_analysis("retention")
+    try:
+        payload = warehouse._binding.definitions.model_dump(mode="json")
+        payload["metrics"].append(
+            {
+                "type": "mean",
+                "name": "extra",
+                "entity": "user_id",
+                "fact": "purchase",
+                "window_days": 1,
+            }
+        )
+        path = tmp_path / "definitions.json"
+        path.write_text(json.dumps(payload), encoding="utf-8")
+        experiment, resolver = from_definitions(path, con, experiment_name="exp", store="none")
+        views = (View(view="run", grain="total"), View(view="asof", grain="asof"))
+        result = run(
+            replace(experiment, views=views),
+            resolver,
+            metrics=[],
+            exploratory_metrics=["extra"],
+            estimands=["itt", "compliance"],
+        )
+        keys = {(cell.identity.key.estimand, cell.identity.key.metric) for cell in result.cells}
+        assert ("itt", "extra") in keys
+        assert ("compliance", "uptake") in keys
+    finally:
+        warehouse.close()
+        con.disconnect()

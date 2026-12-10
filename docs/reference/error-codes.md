@@ -17620,7 +17620,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-<p>LATE requires an ExclusionRestriction with a non-empty justification; request estimands=(&#x27;itt&#x27;, &#x27;compliance&#x27;) or declare exclusion_restriction on the encouragement design (requested estimands={estimands!r})</p>
+<p>LATE requires an ExclusionRestriction with a non-empty justification; for ITT and compliance without LATE, run the whole-window view with views=(View(view=&#x27;run&#x27;, grain=&#x27;total&#x27;),) and estimands=(&#x27;itt&#x27;, &#x27;compliance&#x27;), or declare exclusion_restriction on the encouragement design (requested estimands={estimands!r})</p>
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -22892,7 +22892,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/estimation/_readout_refusals.py#L170).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/estimation/_readout_refusals.py#L176).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -22908,7 +22908,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/estimation/_readout_refusals.py#L180).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/estimation/_readout_refusals.py#L186).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -22940,7 +22940,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/estimation/_readout_refusals.py#L190).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/estimation/_readout_refusals.py#L196).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -23267,6 +23267,22 @@ The cause depends on the supplied context; read the raised message. [Message rul
 **Error class:** `UnsupportedRequestError`
 
 **Context keys:** `names`
+
+**Registering modules:** `increment._readout_request`, `increment.breakout.estimates`, `increment.estimation._readout_refusals`, `increment.estimation.adjust`, `increment.estimation.encouragement`, `increment.estimation.engine`, `increment.power.core`, `increment.power.pairwise`
+
+<span id="readout.encouragement.outcome_required"></span>
+
+### `readout.encouragement.outcome_required`
+
+**Cause and message:**
+
+<p>estimands={estimands!r} with no outcome metric selected: an encouragement run that requests itt or late with compliance reads outcomes, so the result would be empty; select an outcome metric, or request estimands=(&#x27;compliance&#x27;,) alone for the uptake contrast</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `available_estimands`, `estimands`
 
 **Registering modules:** `increment._readout_request`, `increment.breakout.estimates`, `increment.estimation._readout_refusals`, `increment.estimation.adjust`, `increment.estimation.encouragement`, `increment.estimation.engine`, `increment.power.core`, `increment.power.pairwise`
 
