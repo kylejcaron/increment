@@ -102,6 +102,10 @@ likely; it is not a verdict for every numerator/denominator relationship. A
 `ratio_denominator_skew: unavailable` note means the check could not be computed, not
 that skew was found. The unchanged interval may under-cover in some measured regimes.
 
+Mean and CUPED-adjusted arms whose variance is below about 2.2e-308 still get an absolute-scale
+standard error, but with reduced precision. A variance too small to store rounds to exactly zero,
+and the arm is then read as constant.
+
 ??? info "Statistical details: how each family estimates uncertainty"
     - **Conversion and retention arm lift (unadjusted, unit-grain), all four
       success and failure counts dense:** delta-method log-scale uncertainty
