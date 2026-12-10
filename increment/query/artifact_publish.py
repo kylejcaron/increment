@@ -34,6 +34,7 @@ from increment.query.builders import (
     canonical_dimension_value,
     compliance_event_horizon,
     metric_events,
+    observed_outcome_cohort,
     post_exposure_stats,
     pre_period_stats,
     resolved_measure_key,
@@ -1283,7 +1284,16 @@ class ArtifactPublisher:
             uptake=first.first_uptake_ts.notnull(),
             first_uptake_ts=_as_utc_timestamp(first_uptake_ts).cast("timestamp('UTC')"),
         )
-        edge = compliance_event_horizon(exposures, events, self._experiment)
+        cutoff = (
+            None
+            if self._source_snapshot_evidence is None
+            else self._source_snapshot_evidence.observation_cutoff_ts
+        )
+        edge = compliance_event_horizon(
+            observed_outcome_cohort(exposures, exposures.first_exposure_ts, cutoff),
+            events,
+            self._experiment,
+        )
         coverage = ibis.literal(1).name("_one").as_table().select(edge=edge)
         observation_edge = self._con.to_pyarrow(coverage).to_pylist()[0]["edge"]
         certified_edge = None

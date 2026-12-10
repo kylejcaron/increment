@@ -1451,7 +1451,10 @@ def _cutoff_event(uid: str, arm: str, event: str, value: float, ts: dt.datetime)
 
 
 def _cutoff_analysis(
-    tmp_path, late_enrolled_at: dt.datetime, store: Literal["auto", "always", "none"] = "auto"
+    tmp_path,
+    late_enrolled_at: dt.datetime,
+    store: Literal["auto", "always", "none"] = "auto",
+    definitions_yaml: str = _CUTOFF_YAML,
 ):
     """Two pre-cutoff units per arm, plus one treatment enrollment at *late_enrolled_at*.
 
@@ -1474,7 +1477,7 @@ def _cutoff_analysis(
     con = ibis.duckdb.connect()
     con.create_table("events", obj=rows)
     experiment, resolver = from_definitions(
-        _write_defs(tmp_path, _CUTOFF_YAML),
+        _write_defs(tmp_path, definitions_yaml),
         con,
         experiment_name="exp",
         source_snapshot_evidence=SourceSnapshotEvidence(_CUTOFF),
@@ -1540,6 +1543,57 @@ def test_compliance_excludes_post_cutoff_enrollment_like_outcomes(tmp_path):
     try:
         summary = bound_source(resolver).compliance_summary(_CUTOFF_DESIGN)
         assert _cutoff_compliance_arms(summary) == {"C": (2, 0.0), "T": (2, 1.0)}
+    finally:
+        resolver.close()
+        con.disconnect()
+
+
+# An open-ended experiment has no declared horizon, so the day axis follows the data.
+_OPEN_ENDED_CUTOFF_YAML = _CUTOFF_YAML.replace("    end: 2025-03-31T00:00:00\n", "")
+
+
+def test_compliance_dates_stop_at_the_cutoff_for_post_cutoff_enrollment(tmp_path):
+    """A post-cutoff enrollee does not extend the compliance day axis past the cutoff."""
+    con, _, resolver = _cutoff_analysis(
+        tmp_path, dt.datetime(2025, 3, 20, 10), definitions_yaml=_OPEN_ENDED_CUTOFF_YAML
+    )
+    try:
+        days = sorted(str(day) for day in bound_source(resolver).compliance_dates())
+        assert days[-1] == "2025-03-01"
+    finally:
+        resolver.close()
+        con.disconnect()
+
+
+def test_adopted_compliance_dates_stop_at_the_cutoff_like_live(tmp_path):
+    con, experiment, resolver = _cutoff_analysis(
+        tmp_path, dt.datetime(2025, 3, 20, 10), definitions_yaml=_OPEN_ENDED_CUTOFF_YAML
+    )
+    adopted = None
+    try:
+        con.raw_sql("CREATE SCHEMA IF NOT EXISTS artifacts")
+        store = WarehouseArtifactStore(con, schema_name="artifacts")
+        context = artifact_context(experiment, resolver)
+        reference = publish_unit_day_artifact(experiment, resolver, store)
+        adopted = from_unit_day_artifact(store, reference, expected_context=context)
+        live_days = sorted(str(day) for day in bound_source(resolver).compliance_dates())
+        adopted_days = sorted(str(day) for day in bound_source(adopted[1]).compliance_dates())
+        assert adopted_days == live_days
+    finally:
+        if adopted is not None:
+            adopted[1].close()
+        resolver.close()
+        con.disconnect()
+
+
+def test_population_membership_excludes_post_cutoff_enrollment(tmp_path):
+    """Membership lists only units whose outcome the cutoff observed."""
+    con, _, resolver = _cutoff_analysis(tmp_path, dt.datetime(2025, 3, 9, 10))
+    try:
+        source = bound_source(resolver)
+        metric = next(item for item in source.context.metrics if item.name == "revenue")
+        members = {row["unit_id"] for row in source._population_membership(metric).to_pylist()}
+        assert "T3" not in members
     finally:
         resolver.close()
         con.disconnect()

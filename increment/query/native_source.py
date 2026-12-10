@@ -3492,10 +3492,13 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
         table = self._get_fact_table(uptake_fs)
         uptake = self._uptake_source_events(table, design.uptake.fact)
         exposures = self._get_exposures()
+        observed = observed_outcome_cohort(
+            exposures, exposures.first_exposure_ts, self._site_observation_cutoff()
+        )
         spine = panel_spine(
-            exposures,
+            observed,
             self._experiment,
-            end_date=compliance_event_horizon(exposures, uptake, self._experiment),
+            end_date=compliance_event_horizon(observed, uptake, self._experiment),
         )
         days = spine.filter(spine.ds.notnull()).select("ds").distinct().order_by("ds")
         return [row["ds"] for row in self._session.fetch_arrow(days).to_pylist()]
@@ -6134,7 +6137,10 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
                 enrolled_counts = pinned._enrolled_counts(
                     population, through=as_of, arms=registered_arms(selected_registration)
                 )
-                cohort = anchors.filter(final_day(anchors) <= ibis.literal(as_of))
+                observed = observed_outcome_cohort(
+                    anchors, anchors.first_exposure_ts, pinned._site_observation_cutoff()
+                )
+                cohort = observed.filter(final_day(observed) <= ibis.literal(as_of))
                 metrics = {metric.name: metric for metric in pinned.context.metrics}
                 outcomes = [
                     metrics[model.metric]
@@ -6469,9 +6475,9 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
                 if spine_experiment.observation_horizon is not None
                 else horizon
             )
-            anchors = exposures.mutate(
-                first_exposure_date=_local_date(exposures.first_exposure_ts, self._experiment)
-            )
+            anchors = observed_outcome_cohort(
+                exposures, exposures.first_exposure_ts, self._site_observation_cutoff()
+            ).mutate(first_exposure_date=_local_date(exposures.first_exposure_ts, self._experiment))
             # Zero-defined outcomes keep every mature unit with an observed day.
             # Its last spine day suffices; no day expansion or outcome join is needed.
             anchors = anchors.mutate(

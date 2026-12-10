@@ -2201,7 +2201,10 @@ class ArtifactMomentSource(SequentialSourceMixin):
         def final_day(table):
             return _local_date(table.first_exposure_ts, experiment) + window
 
-        cohort = exposures.filter(final_day(exposures) <= ibis.literal(as_of))
+        observed = observed_outcome_cohort(
+            exposures, exposures.first_exposure_ts, self._manifest.observation_cutoff_ts
+        )
+        cohort = observed.filter(final_day(observed) <= ibis.literal(as_of))
 
         def uptake():
             design = self.context.design
@@ -2225,8 +2228,13 @@ class ArtifactMomentSource(SequentialSourceMixin):
             inputs = trigger_source._triggered_reduction_inputs(
                 metrics[triggered_registration.models[0].metric]
             )
-            trigger_cohort = inputs.exposures.filter(
-                final_day(inputs.exposures) <= ibis.literal(as_of)
+            observed_trigger = observed_outcome_cohort(
+                inputs.exposures,
+                inputs.exposures.first_exposure_ts,
+                self._manifest.observation_cutoff_ts,
+            )
+            trigger_cohort = observed_trigger.filter(
+                final_day(observed_trigger) <= ibis.literal(as_of)
             )
 
             def trigger_outcome(model):
@@ -2708,6 +2716,9 @@ class ArtifactMomentSource(SequentialSourceMixin):
         """Enrollment dates, or a dense trigger-entry history through uptake."""
         design = cast(Encouragement, self.context.design)
         exposures = self._ensure("exposures")
+        exposures = observed_outcome_cohort(
+            exposures, exposures.first_exposure_ts, self._manifest.observation_cutoff_ts
+        )
         uptake = self._uptake_relation(design)
         extension = next(
             ext for ext in self._manifest.extensions if ext.kind == "encouragement_uptake"

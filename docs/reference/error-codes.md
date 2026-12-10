@@ -5678,6 +5678,22 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Registering modules:** `increment.semantics.loader`, `increment.semantics.models`
 
+<span id="definition.unit_day.observation_cutoff_timezone"></span>
+
+### `definition.unit_day.observation_cutoff_timezone`
+
+**Cause and message:**
+
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/semantics/models.py#L79).
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `DefinitionError`
+
+**Context keys:** `message`
+
+**Registering modules:** `increment.semantics.loader`, `increment.semantics.models`
+
 <span id="definition.unit_day.ratio_metric_references"></span>
 
 ### `definition.unit_day.ratio_metric_references`

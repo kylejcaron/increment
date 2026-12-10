@@ -128,6 +128,24 @@ def test_valid_manifest_is_frozen_and_round_trips_deterministically():
         manifest.experiment_id = "changed"
 
 
+def test_observation_cutoff_must_be_timezone_aware_and_is_normalized_to_utc():
+    from datetime import UTC, datetime, timedelta, timezone
+
+    manifest = _manifest()
+    naive = manifest.model_copy(update={"observation_cutoff_ts": datetime(2025, 3, 9, 9)})
+    with pytest.raises(DefinitionError) as exc_info:
+        UnitDayArtifactManifest.model_validate(naive.model_dump())
+    assert exc_info.value.code == "definition.unit_day.observation_cutoff_timezone"
+
+    offset = datetime(2025, 3, 9, 11, tzinfo=timezone(timedelta(hours=2)))
+    shifted = manifest.model_copy(update={"observation_cutoff_ts": offset, "manifest_sha256": _SHA})
+    shifted = shifted.model_copy(update={"manifest_sha256": _artifact_manifest_digest(shifted)})
+    normalized = UnitDayArtifactManifest.model_validate(shifted.model_dump()).observation_cutoff_ts
+    assert normalized is not None
+    assert normalized == datetime(2025, 3, 9, 9, tzinfo=UTC)
+    assert normalized.utcoffset() == timedelta(0)
+
+
 def test_relation_locator_alias_and_identifier_syntax_are_strict():
     locator = RelationLocator(catalog="warehouse", schema="analytics", name="unit_day")
     assert locator.model_dump() == {

@@ -1105,6 +1105,18 @@ class UnitDayArtifactManifest(_ExplicitOnlyFields, _ArtifactBase):
             )
         return value.astimezone(UTC)
 
+    @field_validator("observation_cutoff_ts")
+    @classmethod
+    def _observation_cutoff_utc(cls, value: datetime | None) -> datetime | None:
+        if value is None:
+            return None
+        if value.tzinfo is None or value.utcoffset() is None:
+            _definition_refusal(
+                "definition.unit_day.observation_cutoff_timezone",
+                "observation_cutoff_ts must be timezone-aware",
+            )
+        return value.astimezone(UTC)
+
     @field_validator("day_boundary")
     @classmethod
     def _manifest_day_boundary(cls, value: str) -> str:

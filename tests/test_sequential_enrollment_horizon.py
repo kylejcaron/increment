@@ -197,8 +197,9 @@ def _adopted_artifact_snapshot(
     kinds=("assignment_counts",),
     source_snapshot_evidence=None,
     policy="error",
+    as_of=date(2025, 1, 16),
 ):
-    """Publish the native fixture as an artifact, adopt it, and capture it at the horizon."""
+    """Publish the native fixture as an artifact, adopt it, and capture it at *as_of*."""
     from increment import from_unit_day_artifact
     from increment.artifacts import publish_unit_day_artifact
     from increment.query.artifact_contract import unit_day_artifact_extension_catalog
@@ -225,7 +226,7 @@ def _adopted_artifact_snapshot(
     adopted_experiment, adopted = from_unit_day_artifact(store, reference, expected_context=context)
     with adopted:
         return workflows.capture_sequential(
-            adopted_experiment, adopted, finalized=True, as_of=date(2025, 1, 16)
+            adopted_experiment, adopted, finalized=True, as_of=as_of
         )
 
 
@@ -479,3 +480,52 @@ def test_frame_arm_enrolled_after_the_horizon_leaves_an_earlier_capture_unchange
     assert recaptured.assignment_counts == {"control": 32, "treatment": 0}
     assert recaptured.assignment_counts == earlier.assignment_counts
     assert recaptured.prefix_id == earlier.prefix_id
+
+
+@pytest.mark.parametrize(
+    ("window_days", "as_of"),
+    [
+        (2, date(2025, 1, 16)),
+        # A one-day window finalizes each unit on its enrollment day, so the late enrollee
+        # enters an enrollment-only cohort by this as-of date while lacking an outcome.
+        (1, date(2025, 1, 16)),
+    ],
+)
+def test_artifact_capture_drops_post_cutoff_enrollee_like_native_capture(window_days, as_of):
+    """A unit enrolled after the snapshot cutoff has no observed outcome; adopted capture drops it.
+
+    The late enrollees fall inside the horizon by enrollment day, so an enrollment-only cohort
+    keeps them and fails on missing outcomes; native capture excludes them.
+    """
+    from datetime import UTC, datetime
+
+    from increment.artifacts import SourceSnapshotEvidence
+    from tests.analysis_factory import make_binding
+    from tests.test_sequential_public_sources import _native_inputs
+
+    connection, defs, design = _native_inputs("bernoulli", window_days=window_days)
+    try:
+        enrolled = connection.table("enrolled").execute()
+        index = enrolled["unit_id"].str[:8].astype(int)
+        late = (index >= 24) & (index < 48)
+        enrolled.loc[late, "ts"] = pd.Timestamp("2025-01-02 10:00", tz="UTC")
+        connection.create_table("enrolled", enrolled, overwrite=True)
+        evidence = SourceSnapshotEvidence(datetime(2025, 1, 2, 9, tzinfo=UTC))
+        native = workflows.capture_sequential(
+            *make_binding(
+                connection,
+                defs,
+                experiment=defs.experiments[0],
+                design=design,
+                source_snapshot_evidence=evidence,
+            ),
+            finalized=True,
+            as_of=as_of,
+        )
+        adopted = _adopted_artifact_snapshot(
+            connection, defs, design, source_snapshot_evidence=evidence, as_of=as_of
+        )
+        assert adopted.assignment_counts == native.assignment_counts
+        assert adopted.records == native.records
+    finally:
+        connection.disconnect()
