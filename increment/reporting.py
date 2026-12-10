@@ -378,6 +378,19 @@ class MetricTrends:
                     "is a fixed-horizon experiment rule, so read it through captured "
                     "experiment reads in from_definitions"
                 )
+            if isinstance(m, RatioMetric):
+                parts = [m.numerator, m.denominator]
+            elif isinstance(m, MeanMetric):
+                parts = [m]
+            else:
+                parts = []
+            if any(part.aggregation == "count_distinct" for part in parts):
+                errors.append(
+                    f"'{name}': count_distinct is not reported on calendar trends; "
+                    "calendar parts keep only daily sums, which cannot recover the distinct "
+                    "raw values per unit. Use total count_distinct for distinct raw values "
+                    "over the period"
+                )
             errors.extend(_entity_admission_errors(name, m, self._defs))
             if by:
                 if m.type == "ratio":

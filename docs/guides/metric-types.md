@@ -85,6 +85,13 @@ event-value sum by the qualifying event count; `avg_calendar_day` divides the
 sum by the inclusive admitted calendar-day count, treating eventless days as
 zero. Bare `avg` is rejected.
 
+Calendar reports refuse `count_distinct` on a mean, or on a ratio's numerator or
+denominator, with `report.metric.unsupported`, before any data is read. Their
+per-unit values keep only daily sums, which cannot recover the distinct raw values
+per unit. For distinct raw values over a period, use a total `count_distinct`: it
+compares exact raw values, so integers above 2^53 and decimals stay distinct. Its
+NULL handling follows `missing`.
+
 ```yaml
 - type: mean
   name: avg_session_duration

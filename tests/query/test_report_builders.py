@@ -1,10 +1,12 @@
 """Calendar-period builders for reports. DuckDB in-memory only."""
 
 import datetime as dt
+from decimal import Decimal
 from typing import Literal, cast
 
 import ibis
 import ibis.expr.types as ir
+import pyarrow as pa
 import pytest
 
 from increment.errors import InvalidRequestError
@@ -567,6 +569,28 @@ def test_period_unit_values_min_max_count_distinct(con, fact_table):
         (distinct_vals.unit_id == "u2") & (distinct_vals.period.dt.date == dt.date(2026, 1, 5))
     ].iloc[0]
     assert u2_wk1.y == pytest.approx(1.0)  # distinct daily sums {5}
+    # Equal daily sums: raw values [1, 2] on Jan 5 and [3] on Jan 6 give daily sums {3, 3}.
+    # The per-unit statistic counts distinct daily sums (1), not the three raw values.
+    # Public calendar means refuse count_distinct (tests/test_reporting.py); this pins only
+    # the internal daily-sum contract that period_unit_values retains.
+    equal_rows = [
+        ("u1", dt.datetime(2026, 1, 5, 10), "purchase", 1.0),
+        ("u1", dt.datetime(2026, 1, 5, 11), "purchase", 2.0),
+        ("u1", dt.datetime(2026, 1, 6, 10), "purchase", 3.0),
+    ]
+    equal_fact = _typed_fact_table(con, equal_rows, "float64", name="equal_events")
+    distinct_metric = MeanMetric(
+        name="m", entity="unit_id", fact="purchase", aggregation="count_distinct"
+    )
+    distinct_stats = unit_day_stats(
+        metric_events(equal_fact, distinct_metric, value_column="revenue"),
+        source_key="events",
+    )
+    equal_vals = con.execute(period_unit_values(distinct_stats, aggregation="count_distinct", **kw))
+    eq_u1 = equal_vals[
+        (equal_vals.unit_id == "u1") & (equal_vals.period.dt.date == dt.date(2026, 1, 5))
+    ].iloc[0]
+    assert eq_u1.y == pytest.approx(1.0)  # distinct daily sums {3}, not raw distinct 3
 
 
 def test_period_population_time_varying(con, fact_table):
@@ -948,6 +972,122 @@ def test_total_count_count_distinct_min_max(con, dimmed_fact_table):
     maxs = _run("max")
     wk1_max = maxs[maxs.period.dt.date == dt.date(2026, 1, 5)].iloc[0]
     assert wk1_max.value == pytest.approx(20.0)
+
+
+# 2**53 and 2**53 + 1 are distinct int64 values that float64 rounds to one value.
+EXACT_INT_EVENTS = [
+    ("u1", dt.datetime(2026, 1, 5, 10), "purchase", 9007199254740992),
+    ("u1", dt.datetime(2026, 1, 6, 10), "purchase", 9007199254740993),
+    ("u2", dt.datetime(2026, 1, 7, 10), "purchase", 9007199254740992),
+    ("u2", dt.datetime(2026, 1, 13, 10), "purchase", 9007199254740993),
+]
+DECIMAL_EVENTS = [
+    ("u1", dt.datetime(2026, 1, 5, 10), "purchase", Decimal("1.000000000000000000")),
+    ("u1", dt.datetime(2026, 1, 6, 10), "purchase", Decimal("1.000000000000000001")),
+]
+
+
+def _typed_fact_table(con, events, revenue_type, name="events"):
+    # Arrow keeps the declared type: a None in a plain list goes through float64
+    # and rounds integers above 2**53 before the table exists.
+    schema = ibis.schema(
+        {"unit_id": "string", "ts": "timestamp", "event": "string", "revenue": revenue_type}
+    )
+    records = [{"unit_id": u, "ts": ts, "event": e, "revenue": v} for (u, ts, e, v) in events]
+    table = pa.Table.from_pylist(records, schema=schema.to_pyarrow())
+    return con.create_table(name, ibis.memtable(table))
+
+
+def _distinct_events(fact, null_policy="error"):
+    metric = TotalMetric(name="distinct_rev", fact="purchase", aggregation="count_distinct")
+    return metric_events(fact, metric, value_column="revenue", null_policy=null_policy)
+
+
+def _total_distinct(con, events):
+    return con.execute(
+        total_period_values(
+            events,
+            _periods_3wk(con),
+            aggregation="count_distinct",
+            grain="week",
+            week_start="monday",
+            start=dt.date(2026, 1, 5),
+            end_edge=dt.date(2026, 1, 25),
+        ).order_by("period")
+    )
+
+
+def test_total_count_distinct_counts_exact_int64_values(con):
+    # Oracle: week 1 holds {2**53, 2**53 + 1}; week 2 holds {2**53 + 1}; week 3 is empty.
+    fact = _typed_fact_table(con, EXACT_INT_EVENTS, "int64")
+    out = _total_distinct(con, _distinct_events(fact))
+    assert list(out.value) == [2.0, 1.0, 0.0]
+
+
+def test_rolling_total_count_distinct_counts_exact_int64_values(con):
+    # Each trailing 7-day window ending Jan 11-13 holds both 2**53 and 2**53 + 1.
+    fact = _typed_fact_table(con, EXACT_INT_EVENTS, "int64")
+    periods = _daily_periods(con, dt.date(2026, 1, 11), dt.date(2026, 1, 13))
+    out = con.execute(
+        rolling_total_values(
+            _distinct_events(fact),
+            periods,
+            window=7,
+            aggregation="count_distinct",
+            start=dt.date(2026, 1, 11),
+            end_edge=dt.date(2026, 1, 13),
+        ).order_by("period")
+    )
+    assert list(out.value) == [2.0, 2.0, 2.0]
+
+
+def test_total_count_distinct_counts_exact_decimal_values(con):
+    # Decimal(...000) and Decimal(...001) are distinct at scale 18.
+    fact = _typed_fact_table(con, DECIMAL_EVENTS, "decimal(38,18)")
+    out = _total_distinct(con, _distinct_events(fact))
+    assert list(out.value) == [2.0, 0.0, 0.0]
+
+
+def test_total_count_distinct_repeated_values_count_once(con):
+    # Control: [1, 2, 2] has two distinct values. A value repeated across days counts once.
+    rows = [
+        ("u1", dt.datetime(2026, 1, 5, 10), "purchase", 1),
+        ("u1", dt.datetime(2026, 1, 6, 10), "purchase", 2),
+        ("u2", dt.datetime(2026, 1, 7, 10), "purchase", 2),
+        ("u2", dt.datetime(2026, 1, 8, 10), "purchase", 1),
+    ]
+    fact = _typed_fact_table(con, rows, "int64")
+    out = _total_distinct(con, _distinct_events(fact))
+    assert list(out.value) == [2.0, 0.0, 0.0]
+
+
+@pytest.mark.parametrize(("null_policy", "week1"), [("skip", 2.0), ("zero", 3.0)])
+def test_total_count_distinct_null_policy_selects_raw_events(con, null_policy, week1):
+    # The NULL row sits in week 1. skip drops it (2 distinct values); zero reads it
+    # as 0, which is absent from the other values and so makes 3.
+    rows = [
+        *EXACT_INT_EVENTS[:2],
+        ("u3", dt.datetime(2026, 1, 8, 10), "purchase", None),
+    ]
+    fact = _typed_fact_table(con, rows, "int64")
+    out = _total_distinct(con, _distinct_events(fact, null_policy=null_policy))
+    assert list(out.value) == [week1, 0.0, 0.0]
+
+
+@pytest.mark.parametrize("dialect", ["duckdb", "postgres", "snowflake", "bigquery"])
+def test_total_count_distinct_compiles_on_portable_dialects(con, dialect):
+    # Compilation only: this does not execute on those backends.
+    fact = _typed_fact_table(con, EXACT_INT_EVENTS, "int64")
+    expr = total_period_values(
+        _distinct_events(fact),
+        _periods_3wk(con),
+        aggregation="count_distinct",
+        grain="week",
+        week_start="monday",
+        start=dt.date(2026, 1, 5),
+        end_edge=dt.date(2026, 1, 25),
+    )
+    assert "DISTINCT" in ibis.to_sql(expr, dialect=dialect).upper()
 
 
 def test_asof_dimension_no_lookahead(con):
