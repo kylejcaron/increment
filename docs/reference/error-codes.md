@@ -24638,19 +24638,35 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Registering modules:** `increment.simulate.dgp`
 
+<span id="simulate.dgp.conversion_calibration_unresolved"></span>
+
+### `simulate.dgp.conversion_calibration_unresolved`
+
+**Cause and message:**
+
+<p>conversion calibration did not resolve ({reason}). Reduce covariate_interaction, covariate_sd or unit_heterogeneity, or move true_lift toward zero.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `reason`
+
+**Registering modules:** `increment.simulate.dgp`
+
 <span id="simulate.dgp.conversion_lift_unattainable"></span>
 
 ### `simulate.dgp.conversion_lift_unattainable`
 
 **Cause and message:**
 
-<p>conversion lift {lift} is unattainable: it requires a marginal rate of {target:.4f} &gt;= 1 (control rate {p_control:.4f})</p>
+<p>conversion lift {lift} is unattainable: the treated rate would need to be {target:.4f}, but logit clipping caps every rate at {ceiling:.4f} (control rate {p_control:.4f})</p>
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
 **Error class:** `InvalidRequestError`
 
-**Context keys:** `lift`, `p_control`, `target`
+**Context keys:** `ceiling`, `lift`, `p_control`, `target`
 
 **Registering modules:** `increment.simulate.dgp`
 

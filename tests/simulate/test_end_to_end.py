@@ -23,7 +23,7 @@ import pytest
 from pydantic import ValidationError
 
 from increment.errors import InvalidRequestError
-from increment.simulate.dgp import Scenario
+from increment.simulate.dgp import Scenario, simulate_raw_logs
 from increment.simulate.runner import EvalResult, _KeyOutcome, _reduce_key, run_end_to_end
 
 # Step 2: fast end-to-end smoke (always runs)
@@ -256,6 +256,49 @@ def test_whole_run_failure_counts_as_failed_for_every_attempted_key_including_br
         assert result.breakout_attempted[key] == 4
         assert result.breakout_failed[key] == 2
         assert result.breakout_failure_reasons[key] == {"test.runner.boom": 2}
+
+
+def test_conversion_calibration_refusal_is_counted_as_failed_by_the_runner():
+    """An unresolvable conversion calibration is a coded refusal, so the runner
+    counts that replication as failed instead of aborting the run."""
+    scenario = Scenario(
+        n_units=500,
+        n_days=7,
+        true_lift={"conversion": 0.2},
+        covariate_sd=1.0,
+        covariate_interaction=1e200,
+        seed=5,
+    )
+    result = run_end_to_end(scenario, replications=2)
+
+    assert result.attempted["conversion"] == 2
+    assert result.failed["conversion"] == 2
+    assert result.failure_reasons["conversion"] == {
+        "simulate.dgp.conversion_calibration_unresolved": 2
+    }
+    assert result.point_estimable["conversion"] == 0
+    assert result.bias["conversion"] is None
+
+
+@pytest.mark.parametrize(
+    ("covariate_interaction", "lift"), [(12.0, -0.2), (12.0, 0.2), (20.0, -0.8)]
+)
+def test_conversion_calibration_generates_log_at_large_covariate_interaction(
+    covariate_interaction, lift
+):
+    """Public log generation succeeds at covariate interactions the former
+    calibration missed, including a lift below the old shift bracket."""
+    scenario = Scenario(
+        n_units=2000,
+        n_days=7,
+        true_lift={"conversion": lift},
+        covariate_sd=1.0,
+        covariate_interaction=covariate_interaction,
+        seed=3,
+    )
+    table = simulate_raw_logs(scenario)
+
+    assert "conversion" in set(table["event"].to_pylist())
 
 
 # Step 3: calibration test (parameter_recovery mark)
