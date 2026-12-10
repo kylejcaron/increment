@@ -1787,6 +1787,50 @@ def test_rowless_moments_export_refuses_without_writing_or_overwriting(tmp_path)
     assert not absent.exists()
 
 
+def test_all_null_multi_family_cuped_export_refuses_without_overwriting(tmp_path):
+    import pyarrow as pa
+
+    from increment import Method
+    from increment.frame import CupedCovariate
+
+    methods = tuple(
+        Method.cuped(name=column, covariates=CupedCovariate(name=column, kind="continuous"))
+        for column in ("history_a", "history_b")
+    )
+    spec = MetricSpec(
+        name="score",
+        type="mean",
+        missing="skip",
+        decision_method=methods[0],
+        sensitivity_methods=methods[1:],
+    )
+    records = [
+        {
+            "unit": f"{arm}-{i}",
+            "arm": arm,
+            "score": None,
+            "history_a": float(i),
+            "history_b": float(2 * i),
+        }
+        for arm in ("control", "treatment")
+        for i in range(6)
+    ]
+    experiment, resolver = from_frame(
+        pa.Table.from_pylist(records),
+        shape="summary",
+        unit="unit",
+        group="arm",
+        control="control",
+        metrics=[spec],
+    )
+    path = tmp_path / "cuped_rowless.parquet"
+    path.write_bytes(b"previous export")
+    with pytest.raises(CapabilityError) as refused:
+        export_moments(experiment, resolver, path)
+    assert refused.value.code == "evidence.operation_unavailable"
+    assert path.read_bytes() == b"previous export"
+
+
 def test_write_moments_table_refuses_declared_metrics_without_rows(tmp_path):
     from increment.sources import MOMENTS_FORMAT, write_moments_table
 

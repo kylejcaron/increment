@@ -2530,10 +2530,11 @@ def write_moments_table(
 ) -> None:
     """Write rows over the union of their columns; envelope and outcome rows differ.
 
-    A metric-declared export with no rows would reopen without its metrics, so it is
-    refused before the destination is opened.
+    A metric-declared export without outcome rows would reopen without its metrics, so it is
+    refused before the destination is opened. CUPED evidence envelopes are not outcome rows.
     """
-    if metric_declared and not rows:
+    has_outcome_rows = any(row.get("record_kind") != CUPED_EVIDENCE_RECORD for row in rows)
+    if metric_declared and not has_outcome_rows:
         from increment._evidence_refusals import OPERATION_UNAVAILABLE
         from increment.errors import refuse
 
