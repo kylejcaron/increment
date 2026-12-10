@@ -164,7 +164,11 @@ def test_null_boolean_unit_projects_to_null_not_false(con):
 
 @pytest.mark.parametrize(
     ("column", "value", "arrow_type"),
-    [("version", 1.5, pa.float64()), ("arm", 1, pa.int64())],
+    [
+        ("version", 1.5, pa.float64()),
+        ("arm", 1, pa.int64()),
+        ("experiment", 1, pa.int64()),
+    ],
 )
 def test_projection_refuses_unproved_dtypes_instead_of_casting(con, column, value, arrow_type):
     columns = {

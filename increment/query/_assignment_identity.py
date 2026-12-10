@@ -2,7 +2,8 @@
 
 The projection renders the five published wire fields for the proved DuckDB domain only:
 string, integral or boolean unit identities; string or integral periods, rendered in base 10
-by the SQL string cast; signed integral versions within the int64 range; and string arms.
+by the SQL string cast; signed integral versions within the int64 range; string arms; and
+string experiment identifiers.
 
 Dtypes outside that domain are named by uncovered_reasons. The classifier checks dtypes
 only. It does not check refusal parity or nullability: null identities, null or empty arms,
@@ -53,6 +54,9 @@ def _period(column: Any) -> Any:
 def uncovered_reasons(schema: Mapping[str, Any], roles: Mapping[str, str]) -> tuple[str, ...]:
     """Name every column whose dtype the projection does not prove, so callers can report it."""
     reasons: list[str] = []
+    experiment = schema[roles["experiment"]]
+    if not experiment.is_string():
+        reasons.append(f"experiment dtype {experiment} is not proved")
     identity = roles.get("unit")
     if identity is None:
         reasons.append("unit role is absent; the projection requires one")
