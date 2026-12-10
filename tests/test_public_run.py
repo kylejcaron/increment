@@ -1173,7 +1173,6 @@ def test_registered_breakout_family_decides_at_its_exact_boundary_q(side):
 
     from increment.estimators import PredictivePrior, SequentialCell, SequentialRegistration
     from increment.evidence import BreakoutIdentity, SequentialCaptureRequest
-    from increment.frame import synthesise_metric
     from increment.semantics.design import Randomized
     from increment.semantics.models import InferenceSpec
     from increment.sequential_source import frame_observation_mapping, sequential_definition_id
