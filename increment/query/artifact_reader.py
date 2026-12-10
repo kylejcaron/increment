@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any, Literal, NoReturn, Self, cast
 import ibis
 import ibis.expr.types as ir
 
+from increment._canonical import canonical_json_loads
 from increment._evidence_types import (
     BreakoutIdentity,
     ComplianceArm,
@@ -715,7 +716,7 @@ def _declared_metric_definitions(canonical_json: str) -> dict[str, Mapping[str, 
     invalid = False
     declared: dict[str, Mapping[str, Any]] = {}
     try:
-        payload = json.loads(canonical_json)
+        payload = canonical_json_loads(canonical_json)
         items = payload["definitions"]["metrics"]
         adapter: TypeAdapter[Metric] = TypeAdapter(Metric)
         for item in items:
@@ -935,13 +936,16 @@ class ArtifactMomentSource(SequentialSourceMixin):
             population=request.population,
             versions=reduced.versions,
             periods=(
-                tuple(None if period is None else json.loads(period) for period in reduced.periods)
+                tuple(
+                    None if period is None else canonical_json_loads(period)
+                    for period in reduced.periods
+                )
                 if json_periods
                 else tuple(None if period == "" else period for period in reduced.periods)
             ),
             arm_counts=(
                 tuple(
-                    (version, None if period is None else json.loads(period), arm, count)
+                    (version, None if period is None else canonical_json_loads(period), arm, count)
                     for version, period, arm, count in reduced.arm_counts
                 )
                 if json_periods
@@ -957,7 +961,6 @@ class ArtifactMomentSource(SequentialSourceMixin):
 
     def declaration_identity(self) -> Mapping[str, Any]:
         """Return artifact schema declarations, excluding generation identity."""
-        import json
 
         def relation_schema(reference):
             return {
@@ -971,7 +974,7 @@ class ArtifactMomentSource(SequentialSourceMixin):
             "artifact_format": self._manifest.artifact_format,
             "experiment_id": self._manifest.experiment_id,
             "day_boundary": self._manifest.day_boundary,
-            "context": json.loads(self._manifest.context.canonical_json),
+            "context": canonical_json_loads(self._manifest.context.canonical_json),
             "base_relations": {
                 "exposures": relation_schema(self._manifest.base.exposures),
                 "measure_stats": relation_schema(self._manifest.base.measure_stats),
@@ -1408,7 +1411,7 @@ class ArtifactMomentSource(SequentialSourceMixin):
 
     def _declared_observation_end(self) -> dt.date | None:
         """The experiment's declared observation edge day, from the admitted context."""
-        stored = json.loads(self._manifest.context.canonical_json)["window_days"]
+        stored = canonical_json_loads(self._manifest.context.canonical_json)["window_days"]
         horizon = stored["observation_horizon"]
         return None if horizon is None else dt.date.fromisoformat(horizon)
 

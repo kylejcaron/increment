@@ -5,12 +5,11 @@ Documented artifact workflows are exposed by `increment.artifacts`.
 
 from __future__ import annotations
 
-import json
 import math
 import re
 from collections.abc import Mapping
 from datetime import UTC, date, datetime
-from typing import Annotated, Any, ClassVar, Literal, cast
+from typing import Annotated, Any, ClassVar, Literal, NoReturn, cast
 from uuid import UUID
 
 from pydantic import (
@@ -27,7 +26,12 @@ from increment._artifact_identity import (
     extension_digest,
     manifest_digest,
 )
-from increment._canonical import canonical_json_bytes
+from increment._canonical import (
+    CanonicalJSONError,
+    CanonicalNumberError,
+    canonical_json_bytes,
+    canonical_json_loads,
+)
 from increment.errors import CodedValidationMixin, InvalidRequestError, raiser, refusals
 from increment.semantics.models import (
     RelationLocator as RelationLocator,
@@ -147,23 +151,47 @@ def _artifact_manifest_digest(value: UnitDayArtifactManifest) -> str:
     return manifest_digest(_artifact_manifest_body(value))
 
 
+def _refuse_json_value(exc: Exception, field_name: str) -> NoReturn:
+    """Map a canonical JSON failure to its registered definition refusal."""
+    if isinstance(exc, CanonicalNumberError):
+        _definition_refusal(
+            "definition.artifact_json_values",
+            "artifact JSON numbers must be finite; integers of magnitude 2^53 or more "
+            "must be written the way their float prints (e.g. 10000000000000000)",
+            field_name=field_name,
+        )
+    _definition_refusal(
+        "definition.json",
+        f"{field_name} must be valid JSON",
+        field_name=field_name,
+    )
+
+
 def _validate_json_payload(value: str, field_name: str) -> str:
     value = _artifact_scalar(value, field_name)
     try:
-        parsed = json.loads(value)
-    except (TypeError, ValueError):
-        _definition_refusal(
-            "definition.json",
-            f"{field_name} must be valid JSON",
-            field_name=field_name,
-        )
+        parsed = canonical_json_loads(value)
+    except CanonicalJSONError as exc:
+        if exc.code == "artifact.digest.recanonicalize":
+            _definition_refusal(
+                "definition.already_canonical_json",
+                f"{field_name} must already be canonical JSON",
+                field_name=field_name,
+            )
+        _refuse_json_value(exc, field_name)
+    except (TypeError, ValueError) as exc:
+        _refuse_json_value(exc, field_name)
     if not isinstance(parsed, dict):
         _definition_refusal(
             "definition.encode_json_object",
             f"{field_name} must encode a JSON object",
             field_name=field_name,
         )
-    if _artifact_canonical_json_bytes(parsed).decode("utf-8") != value:
+    try:
+        rendered = _artifact_canonical_json_bytes(parsed).decode("utf-8")
+    except CanonicalJSONError as exc:
+        _refuse_json_value(exc, field_name)
+    if rendered != value:
         _definition_refusal(
             "definition.already_canonical_json",
             f"{field_name} must already be canonical JSON",
@@ -440,7 +468,10 @@ class ArtifactContext(_ArtifactBase):
                 "definition.artifact.context_sha256_does",
                 "context sha256 does not match canonical_json",
             )
-        if self.context_format == 2 and json.loads(self.canonical_json).get("context_format") != 2:
+        if (
+            self.context_format == 2
+            and canonical_json_loads(self.canonical_json).get("context_format") != 2
+        ):
             _definition_refusal(
                 "definition.artifact.context_format_disagrees",
                 "context canonical_json must carry the same context_format as the model",
@@ -1420,7 +1451,7 @@ def _extension_matches_catalog(
         if entry.get("source_provenance_sha256") != extension.source_provenance_sha256:
             continue
         try:
-            definition = json.loads(entry["canonical_definition_json"])
+            definition = canonical_json_loads(entry["canonical_definition_json"])
         except (KeyError, TypeError, ValueError):
             continue
         if _extension_matches_definition(extension, request, definition):
@@ -1432,7 +1463,7 @@ def _extension_catalog_entries(
     context: ArtifactContext,
 ) -> list[dict[str, Any]] | None:
     try:
-        raw_entries = json.loads(context.canonical_json)["extension_catalog"]
+        raw_entries = canonical_json_loads(context.canonical_json)["extension_catalog"]
         entries: list[dict[str, Any]] = []
         previous: tuple[int, bytes] | None = None
         for raw in raw_entries:

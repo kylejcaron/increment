@@ -1,3 +1,4 @@
+import hashlib
 import json
 from datetime import UTC, date, datetime
 from typing import Any
@@ -6,7 +7,7 @@ from uuid import uuid4
 import pytest
 from pydantic import ValidationError
 
-from increment._canonical import canonical_json_bytes
+from increment._canonical import canonical_json_bytes, canonical_json_loads
 from increment.errors import DefinitionError
 from increment.semantics.artifact import (
     ArtifactContext,
@@ -255,6 +256,59 @@ def test_context_and_extension_catalog_hashes_refuse_recanonicalization_and_tamp
             definition_sha256=_SHA,
             source_provenance_sha256=_SHA,
         )
+
+
+_DOMAIN_ROOT = b"increment.unit-day-artifact\x00v1\x00"
+
+
+def _domain_digest(domain: bytes, text: str) -> str:
+    """Independent SHA-256 preimage: artifact root, domain label, then the canonical text."""
+    return hashlib.sha256(_DOMAIN_ROOT + domain + text.encode("utf-8")).hexdigest()
+
+
+@pytest.mark.parametrize("number", ["10000000000000000", "-10000000000000000", "9007199254740992"])
+def test_finite_float_domain_is_admitted_by_context_hashes(number: str) -> None:
+    raw = '{"context_format":2,"number":' + number + "}"
+    digest = _domain_digest(b"context\x00", raw)
+    context = ArtifactContext(canonical_json=raw, sha256=digest)
+    assert (context.canonical_json, context.sha256) == (raw, digest)
+
+
+def test_finite_float_domain_is_admitted_by_extension_catalog_hashes() -> None:
+    definition_json = '{"kind":"site_volume","number":10000000000000000}'
+    source_json = '{"number":10000000000000000,"recipe":"site"}'
+    entry = ArtifactExtensionCatalogEntry(
+        request=SiteVolumeRequest(metric_names=("conversion",)),
+        canonical_definition_json=definition_json,
+        canonical_source_recipe_json=source_json,
+        definition_sha256=_domain_digest(
+            b"extension-definition\x00site_volume\x00", definition_json
+        ),
+        source_provenance_sha256=_domain_digest(
+            b"extension-source\x00site_volume\x00", source_json
+        ),
+    )
+    assert entry.canonical_definition_json == definition_json
+    assert entry.canonical_source_recipe_json == source_json
+    loaded = canonical_json_loads(entry.canonical_definition_json)
+    assert isinstance(loaded["number"], float)
+    assert canonical_json_bytes(loaded).decode() == definition_json
+
+
+@pytest.mark.parametrize("number", ["9007199254740993", "-9007199254740993"])
+def test_nonrepresentable_integer_tokens_still_refuse_in_context(number: str) -> None:
+    raw = '{"context_format":2,"number":' + number + "}"
+    with pytest.raises(DefinitionError) as exc_info:
+        ArtifactContext(canonical_json=raw, sha256=_domain_digest(b"context\x00", raw))
+    assert exc_info.value.code == "definition.artifact_json_values"
+    assert exc_info.value.context["field_name"] == "canonical_json"
+
+
+def test_nonfinite_tokens_refuse_in_context_with_the_json_values_code() -> None:
+    raw = '{"context_format":2,"number":NaN}'
+    with pytest.raises(DefinitionError) as exc_info:
+        ArtifactContext(canonical_json=raw, sha256=_domain_digest(b"context\x00", raw))
+    assert exc_info.value.code == "definition.artifact_json_values"
 
 
 def test_site_volume_extension_binds_declared_simple_and_ratio_measures() -> None:

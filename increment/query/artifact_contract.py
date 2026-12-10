@@ -770,7 +770,7 @@ def _require_hashed_recipe(recipe: Any) -> None:
 def artifact_source_mapping(context: Any) -> dict[str, Any]:
     """Return the validated digest envelope a context stores for its native source recipe."""
     validate_artifact_context(context)
-    mapping = json.loads(context.canonical_json).get("source_mapping")
+    mapping = canonical_json_loads(context.canonical_json).get("source_mapping")
     if (
         not isinstance(mapping, dict)
         or set(mapping) != {"source_mapping_format", "recipe_sha256"}
@@ -790,7 +790,7 @@ def unit_day_artifact_extension_catalog(
     """Validate and expose the immutable extension catalog in a context."""
     validate_artifact_context(context)
     try:
-        raw_entries = json.loads(context.canonical_json)["extension_catalog"]
+        raw_entries = canonical_json_loads(context.canonical_json)["extension_catalog"]
     except (KeyError, TypeError, ValueError) as exc:
         raise ArtifactContractError(
             "artifact.extension.invalid", "context lacks extension_catalog"

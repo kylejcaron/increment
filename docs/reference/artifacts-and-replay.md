@@ -244,6 +244,8 @@ UTF-16BE code units. Its `sha256` is
 `SHA256(b"increment.unit-day-artifact\x00v1\x00context\x00" +
 canonical_json_bytes)`, where `\x00` denotes the actual NUL separator byte.
 
+Canonical JSON numbers have one value domain at every boundary. An integer token is accepted when its magnitude is below 2^53, or when it is how a finite binary64 value prints, such as `10000000000000000` for `1e16`. Other integer tokens of magnitude 2^53 or more, and non-finite values, refuse. The Experiment JSON reader applies these value rules and accepts any finite float spelling, such as `1.50` or `1E5`. Artifact JSON must additionally be byte-for-byte canonical, so those spellings refuse there.
+
 A format-2 context carries the typed experiment (including the effective
 encouragement design), the complete selected metric roster, the dialect
 and day boundary, and the extension catalog. It never carries fact,
