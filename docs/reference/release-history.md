@@ -104,7 +104,8 @@ reading data:
   assignment (`sequential.route.unsupported`), and grafted or rewritten
   checkpoints (`sequential.continuation.rewrite`).
 - Moments exports whose declared metrics have no observed outcome rows
-  (`evidence.operation_unavailable`), and a CUPED metric with no observed rows
+  (`evidence.operation_unavailable`), and a portable CUPED family
+  (multi-family scalar, multicovariate or categorical) with no observed rows
   exported beside metrics that have rows (`moments.cuped_evidence.empty_family`);
   calendar trends of winsorized means, entity-less facts and `count_distinct`
   means or ratio parts (`report.metric.unsupported`); rollout pricing of
