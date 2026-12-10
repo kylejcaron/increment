@@ -75,6 +75,22 @@ def _validate_key(roles: Mapping[str, str], key: str | None) -> None:
         refuse_assignment_invalid("missing_unit_role")
 
 
+def _validate_request(
+    roles: Mapping[str, str],
+    *,
+    key: str | None,
+    population: str,
+    all_periods: bool,
+    period: str | None,
+) -> None:
+    """Refuse a malformed request before any warehouse relation is read."""
+    _validate_key(roles, key)
+    if population not in {"assigned", "triggered"}:
+        refuse_assignment_invalid("invalid_population", details=population)
+    if all_periods and period is not None:
+        refuse_assignment_invalid("period_and_all_periods_conflict")
+
+
 def _canonical_versions(relation: Any, column: str) -> Any:
     """Refuse versions that are not integral int64 values, then cast the column to int64."""
     values = relation[column]
@@ -89,16 +105,24 @@ def _canonical_versions(relation: Any, column: str) -> Any:
     if dtype.is_floating():
         missing = missing | values.isnan()
         out_of_range = (values >= 2.0**63) | (values < -(2.0**63)) | values.isinf()
+    elif dtype.is_integer():
+        # Only uint64 can exceed the int64 range; signed integers are integral already.
+        out_of_range = values > INT64_MAX
     else:
         out_of_range = (values > INT64_MAX) | (values < INT64_MIN)
     if not relation.filter(missing).limit(1).execute(limit=None).empty:
         refuse_assignment_invalid("missing_version")
-    # Missing and out-of-range rows are replaced first, so round() only casts in-range values.
+    # Missing and out-of-range rows are replaced before any comparison or cast, so rows outside
+    # the selection cannot make the backend's int64 cast fail.
     safe = (missing | out_of_range).ifelse(0, values)
-    fractional = safe.round(0) != safe
-    if not relation.filter(out_of_range | fractional).limit(1).execute(limit=None).empty:
+    if dtype.is_integer():
+        invalid = out_of_range
+    else:
+        # Rounding integers goes through float64 on some backends and loses precision above 2**53.
+        invalid = out_of_range | (safe.round(0) != safe)
+    if not relation.filter(invalid).limit(1).execute(limit=None).empty:
         refuse_assignment_invalid("invalid_version", details=column)
-    return relation.mutate({column: values.cast("int64")})
+    return relation.mutate({column: safe.cast("int64")})
 
 
 def _canonical_periods(relation: Any, column: str) -> Any:
@@ -166,11 +190,13 @@ class Ledger:
         key: str | None = None,
     ) -> ReducedAssignment:
         """Filter and aggregate assignment counts in the warehouse."""
-        _validate_key(self.roles, key)
-        if population not in {"assigned", "triggered"}:
-            refuse_assignment_invalid("invalid_population", details=population)
-        if all_periods and period is not None:
-            refuse_assignment_invalid("period_and_all_periods_conflict")
+        _validate_request(
+            self.roles,
+            key=key,
+            population=population,
+            all_periods=all_periods,
+            period=period,
+        )
         selected = self._selected(experiment, version, period)
         identity, version_column, period_column, arm_column = _validate_selected(
             selected, self.roles, key
@@ -256,7 +282,13 @@ class Ledger:
         key: str | None = None,
     ) -> ReducedAssignment:
         """Materialize full assignment rows only for callers that explicitly request them."""
-        _validate_key(self.roles, key)
+        _validate_request(
+            self.roles,
+            key=key,
+            population=population,
+            all_periods=all_periods,
+            period=period,
+        )
         selected = self._selected(experiment, version, period)
         return FrameLedger(selected.execute(limit=None), self.roles).reduce(
             experiment=experiment,

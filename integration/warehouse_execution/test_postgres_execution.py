@@ -71,6 +71,40 @@ def test_date_periods_render_iso_under_non_iso_datestyle(postgres_con):
     assert offered.periods == ("2026-11-01",)
 
 
+def test_assignment_versions_above_double_precision_keep_their_identity(postgres_con):
+    import pandas as pd
+
+    from increment.query.ledger import Ledger
+
+    frame = pd.DataFrame(
+        [
+            {"unit": "u1", "experiment": "exp", "arm": "control", "version": 2**53 + 1},
+            {"unit": "u2", "experiment": "exp", "arm": "treatment", "version": 2**63 - 1},
+        ]
+    )
+    table = postgres_con.create_table(f"version_probe_{uuid4().hex}", obj=frame, temp=True)
+    ledger = Ledger(table, roles={name: name for name in frame.columns})
+    assert ledger.versions("exp") == (2**53 + 1, 2**63 - 1)
+
+
+def test_assignment_out_of_scope_versions_do_not_break_selection(postgres_con):
+    import pandas as pd
+
+    from increment.query.ledger import Ledger
+
+    frame = pd.DataFrame(
+        [
+            {"unit": "u1", "experiment": "exp", "arm": "control", "version": 1},
+            {"unit": "u2", "experiment": "other", "arm": "control", "version": 1e300},
+        ]
+    )
+    table = postgres_con.create_table(f"version_scope_{uuid4().hex}", obj=frame, temp=True)
+    evidence = Ledger(table, roles={name: name for name in frame.columns}).reduce(
+        experiment="exp", population="assigned", version=1
+    )
+    assert evidence.arm_counts == ((1, None, "control", 1),)
+
+
 @pytest.fixture
 def postgres_nonpublic_con(postgres_con):
     schema = f"cleanup_probe_{uuid4().hex}"

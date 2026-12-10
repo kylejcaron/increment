@@ -503,6 +503,20 @@ def test_query_ledger_refuses_unportable_period_types(period: object, version: o
     assert refused.value.context["reason"] == "unsupported_period_type"
 
 
+@pytest.mark.integration
+def test_query_ledger_rows_refuses_bad_population_before_reading_versions() -> None:
+    import ibis
+
+    from increment.query.ledger import Ledger
+
+    frame = pd.DataFrame([{**_rows()[0], "version": "1"}])
+    with pytest.raises(CapabilityError) as refused:
+        Ledger(ibis.memtable(frame), roles=_unit_roles(frame)).rows(
+            experiment="exp", population="sometimes"
+        )
+    assert refused.value.context["reason"] == "invalid_population"
+
+
 def test_frame_ledger_treats_integral_float_version_as_its_integer() -> None:
     frame = pd.DataFrame([{**_rows()[0], "version": 1.0}])
     evidence = FrameLedger(frame, roles=_unit_roles(frame)).reduce(
