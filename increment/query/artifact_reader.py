@@ -2944,6 +2944,7 @@ class ArtifactMomentSource(SequentialSourceMixin):
             cluster=cluster,
             as_of=as_of,
             arms=tuple(ComplianceArm(**row) for row in rows.values()),
+            observation_cutoff=self._manifest.observation_cutoff_ts,
         )
 
     def _refuse_bound_observational_quantile(self, metric: Metric) -> NoReturn:

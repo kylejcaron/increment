@@ -1459,11 +1459,15 @@ def _validated_compliance_payload(
             for group, count in assignment_counts.items()
             if group not in {MIXED_ASSIGNMENT_LABEL, UNASSIGNED_LABEL}
         }
-        # Compliance covers the observation-cutoff cohort, a subset of every enrolled unit.
+        # A cut cohort is a subset of every enrolled unit; an uncut cohort is the full enrollment.
         cohort_counts = {arm.group_id: arm.n_units for arm in compliance.arms}
-        if set(real_counts) != set(cohort_counts) or any(
-            cohort_counts[group] > real_counts[group] for group in cohort_counts
-        ):
+        if compliance.observation_cutoff is None:
+            agrees = real_counts == cohort_counts
+        else:
+            agrees = set(real_counts) == set(cohort_counts) and all(
+                cohort_counts[group] <= real_counts[group] for group in cohort_counts
+            )
+        if not agrees:
             invalid_compliance_state("assignment counts differ from compliance unit counts")
     clustered = compliance.cluster is not None
     for row in rows:

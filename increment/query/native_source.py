@@ -3882,6 +3882,7 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
             cluster=cluster,
             as_of=as_of,
             arms=tuple(ComplianceArm(**row) for row in rows.values()),
+            observation_cutoff=self._site_observation_cutoff(),
         )
 
     def _preflight_breakout(self, breakout: Breakout, *, operation: str) -> FactSource:

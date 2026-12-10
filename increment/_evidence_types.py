@@ -940,6 +940,9 @@ class ComplianceSummary:
     combining or reloading summaries validates them before use rather than
     trusting a numerically-agreeing-by-accident pair.
 
+    ``observation_cutoff`` is set when the cohort was cut at an observation
+    instant; only such a cohort may hold fewer units than the enrolled counts.
+
     Frozen and duplicate-checked at construction: mutating a caller's own
     nested arms sequence after passing it in cannot alter this summary
     (``arms`` is copied into an immutable tuple), and reassigning any field
@@ -954,6 +957,7 @@ class ComplianceSummary:
     as_of: object | None
     arms: tuple[ComplianceArm, ...]
     control_group: str = "control"
+    observation_cutoff: datetime | None = None
 
     def __post_init__(self) -> None:
         if not all(
@@ -977,6 +981,11 @@ class ComplianceSummary:
             invalid_compliance_state(
                 "as_of must be a calendar, string or finite numeric day scalar"
             )
+        if self.observation_cutoff is not None and (
+            not isinstance(self.observation_cutoff, datetime)
+            or self.observation_cutoff.utcoffset() is None
+        ):
+            invalid_compliance_state("observation_cutoff must be a timezone-aware datetime or null")
         if not isinstance(self.arms, Sequence) or not all(
             isinstance(arm, ComplianceArm) for arm in self.arms
         ):
@@ -1028,7 +1037,7 @@ class ComplianceSummary:
         Total cubes require as_of=null. Direct summary serialization retains
         ISO dates and numbers; strings and datetimes are tagged to retain their type.
         """
-        return {
+        payload: dict[str, object] = {
             "version": 1,
             "study_id": self.study_id,
             "control_group": self.control_group,
@@ -1047,6 +1056,9 @@ class ComplianceSummary:
             "cluster": self.cluster,
             "arms": [arm.to_wire() for arm in self.arms],
         }
+        if self.observation_cutoff is not None:
+            payload["observation_cutoff"] = self.observation_cutoff.isoformat()
+        return payload
 
     @classmethod
     def from_wire(cls, payload: Mapping[str, object], *, study_id: str) -> ComplianceSummary:
@@ -1063,8 +1075,9 @@ class ComplianceSummary:
             "cluster",
             "arms",
         }
+        optional = {"observation_cutoff"}
         if (
-            set(payload) != expected
+            not expected <= set(payload) <= expected | optional
             or type(payload["version"]) is not int
             or payload["version"] != 1
         ):
@@ -1094,6 +1107,11 @@ class ComplianceSummary:
                 cluster=payload["cluster"],
                 as_of=as_of,
                 arms=tuple(ComplianceArm.from_wire(cast_mapping(row)) for row in arms_payload),
+                observation_cutoff=(
+                    None
+                    if "observation_cutoff" not in payload
+                    else datetime.fromisoformat(payload["observation_cutoff"])
+                ),
             )
         except CodedError:
             raise
