@@ -156,6 +156,7 @@ def test_null_boolean_unit_projects_to_null_not_false(con):
     table = create_identity_table(con, "w18_null_boolean_unit", case)
     try:
         frame = project_assignment_identity(table, experiment="exp", roles=ROLES).execute()
+        assert len(frame) == 1
         assert frame["unit_id"].isna().all()
     finally:
         drop_identity_table(con, "w18_null_boolean_unit")
