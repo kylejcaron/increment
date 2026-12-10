@@ -891,6 +891,8 @@ def test_switchback_evaluator_labels_the_reference_its_replications_used(shared,
     )
     result = run_switchback_end_to_end(scenario, replications=1)
 
+    assert result.failed == 0
+    assert result.point_estimable == 1
     assert result.reference_kind == reference_kind
     restored = SwitchbackEvalResult.model_validate_json(result.model_dump_json())
     assert restored.reference_kind == reference_kind
