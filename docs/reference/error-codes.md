@@ -21736,13 +21736,13 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-<p>uncovered {role} dtype {dtype}; see uncovered_reasons</p>
+<p>uncovered assignment identity: {reasons}; see uncovered_reasons</p>
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
 **Error class:** `CapabilityError`
 
-**Context keys:** `dtype`, `role`
+**Context keys:** `reasons`
 
 **Registering modules:** `increment.query._assignment_identity`
 
