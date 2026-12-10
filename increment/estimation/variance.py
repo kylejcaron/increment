@@ -542,8 +542,11 @@ def ratio_log_mean_se(
     exact, and the implied correlation never enters the SE. The screen applies when a variance is
     zero or negative too: a covariance beyond the rounding of the raw second moments is refused
     there with the same code, and a rounding-scale covariance is zeroed when a variance is exactly
-    zero, since a zero variance forces a zero covariance. Only the square root is formed in float,
-    held as a mantissa and exponent so a representable standard error is never lost to scale.
+    zero, since a zero variance forces a zero covariance. When both variances are positive, a
+    negative quadratic within the ingest noise floor of the stored variances is clamped to zero, as
+    is one within the cross-term rounding that a positive ``cov_rounding_bound_sq`` allows. Only the
+    square root is formed in float, held as a mantissa and exponent so a representable standard
+    error is never lost to scale.
     """
     if not all(math.isfinite(x) for x in (num_bar, den_bar, var_num, var_den, cov_num_den)):
         # Non-finite moments would reach the rational arithmetic below as a bare exception.
@@ -661,9 +664,10 @@ def ratio_abs_diff_se(
     that is identically zero (a numerator proportional to its denominator)
     gives exactly zero, and a small positive residual is the genuine answer and
     is not zeroed. A negative residual is refused or clamped by the
-    magnitude-relative rounding tolerance of :func:`ratio_residual_slack`. When
-    ``cov_rounding_bound_sq`` is positive and both variances are positive, a negative
-    residual within the cross-term rounding that bound allows is clamped to zero too.
+    magnitude-relative rounding tolerance of :func:`ratio_residual_slack`. When both variances are
+    positive, a negative residual within the ingest noise floor of the stored variances (see
+    :func:`_clamp_cancellation_quadratic`) is clamped to zero too, as is one within the cross-term
+    rounding that a positive ``cov_rounding_bound_sq`` allows.
 
     Refuses by code, never returning ``inf``, when the ratio ``R`` or its SE is
     not representable in float64, the stored moments are non-finite, or the covariance
