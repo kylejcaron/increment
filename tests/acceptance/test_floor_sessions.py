@@ -45,7 +45,7 @@ print("FLOOR_PROBE=" + json.dumps(report))
 def test_floor_session_environment_installs_exact_floor_pins(tmp_path, python):
     import noxfile
 
-    pins = [Requirement(pin) for pin in noxfile._floor_pins(python, ("demo", "dashboard"))]
+    pins = [Requirement(pin) for pin in noxfile._floor_pins(python, noxfile.FAST_FLOOR_EXTRAS)]
     names = sorted({pin.name for pin in pins})
     probe = tmp_path / "test_probe_floor_versions.py"
     probe.write_text(

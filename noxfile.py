@@ -98,6 +98,10 @@ DASHBOARD_FLOORS: dict[str, tuple[str, ...]] = {
     "3.13": ("marimo==0.25.2", "anywidget==0.9.0"),
     "3.14": ("marimo==0.25.2", "anywidget==0.9.0"),
 }
+
+# Extras installed by the fast floor session; the floor probe test reads them from here.
+FAST_FLOOR_EXTRAS = ("demo", "dashboard")
+
 DUCKDB_FLOORS: dict[str, str] = {
     "3.12": "duckdb==1.3.1",
     "3.13": "duckdb==1.3.1",
@@ -210,13 +214,14 @@ def _install_floor_environment(
 
     A single resolution makes conflicting floors fail instead of silently
     shadowing installed distributions. ``scripts.floor_requirements`` then checks
-    the project's own requirements; dev-group tools are outside the floor contract.
+    the project's own requirements for the base install and each selected extra;
+    dev-group tools are outside the floor contract.
     """
     python_bin = str(Path(session.bin) / "python")
     target = f".[{','.join(extras)}]" if extras else "."
     targets = ["-e", target]
     session.run("uv", "pip", "install", "--python", python_bin, *targets, *pins)
-    session.run(python_bin, "-m", "scripts.floor_requirements")
+    session.run(python_bin, "-m", "scripts.floor_requirements", *extras)
 
 
 def _run_pytest_at_floor(
@@ -490,7 +495,7 @@ def tests_core_floor(session: nox.Session) -> None:
 @nox.session(python=PYTHON_VERSIONS)
 def tests_floor(session: nox.Session) -> None:
     """Run the fast suite at dependency floors on every supported interpreter."""
-    _run_pytest_at_floor(session, "fast", "-q", *PYTEST_ARGS, extras=("demo", "dashboard"))
+    _run_pytest_at_floor(session, "fast", "-q", *PYTEST_ARGS, extras=FAST_FLOOR_EXTRAS)
 
 
 @nox.session(python=PYTHON_VERSIONS)
