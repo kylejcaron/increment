@@ -216,7 +216,7 @@ tests/estimation/test_sequential_proof_acceptance.py 4
 tests/estimation/test_sequential_screen_acceptance.py 3
 tests/estimation/test_sequential_simulation.py 3
 tests/estimation/test_sequential_validity.py 7
-tests/estimation/test_sitewide.py 2
+tests/estimation/test_sitewide.py 1
 tests/estimation/test_sitewide_cluster_coverage.py 1
 tests/estimation/test_tails.py 7
 tests/estimation/test_targeting.py 109
