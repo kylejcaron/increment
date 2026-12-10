@@ -462,12 +462,8 @@ def _bm_reductions(
     return s2, s4, gram, weighted_gram, u_gram
 
 
-def _bm_trace_reductions(s2, s4, gram, weighted_gram, u_gram):
-    p = u_gram.shape[0]
-    operator = np.zeros((2 * p, 2 * p))
-    operator[:p, p:] = -np.eye(p)
-    operator[p:, :p] = -np.eye(p)
-    operator[p:, p:] = u_gram
+def _finalize_bm_trace(s2, s4, gram, weighted_gram, operator):
+    """Return the trace and trace-square reductions of the BM operator."""
     wide = np.longdouble
     operator_wide = operator.astype(wide)
     gram_wide = gram.astype(wide)
@@ -479,3 +475,71 @@ def _bm_trace_reductions(s2, s4, gram, weighted_gram, u_gram):
         + np.trace(operator_wide @ gram_wide @ operator_wide @ gram_wide)
     )
     return trace, trace_square
+
+
+def _bm_trace_reductions(s2, s4, gram, weighted_gram, u_gram):
+    p = u_gram.shape[0]
+    operator = np.zeros((2 * p, 2 * p))
+    operator[:p, p:] = -np.eye(p)
+    operator[p:, :p] = -np.eye(p)
+    operator[p:, p:] = u_gram
+    return _finalize_bm_trace(s2, s4, gram, weighted_gram, operator)
+
+
+def _paired_factor(covariance):
+    """Return R with R @ R.T equal to the PSD part of ``covariance``, without inversion."""
+    values, vectors = np.linalg.eigh(np.asarray(covariance, dtype=float))
+    return vectors * np.sqrt(np.clip(values, 0.0, None))
+
+
+def _paired_kappa(q, weights):
+    """Return tr(M M^T) = N - 2k + tr(H H^T) for the orthonormal-basis form."""
+    u_gram = (q * weights[:, None]).T @ q
+    p_gram = (q / weights[:, None]).T @ q
+    return float(len(weights) - 2 * q.shape[1] + np.trace(u_gram @ p_gram))
+
+
+def _paired_bm_dof(q, weights, coefficients, covariance, block_size=65_536):
+    """Return joint BM degrees of freedom for paired responses.
+
+    ``coefficients`` has one row per response, ``g_f = R^-T c_f``, and the
+    covariance is factored through ``_paired_factor`` so singular matrices
+    are admissible.
+
+    Returns NaN when the degrees of freedom are unavailable: a unit has leverage
+    of at least 1 - 1e-6, the trace is non-finite or not positive, or the trace
+    square is not positive.
+    """
+    factor = _paired_factor(covariance)
+    rank = factor.shape[1]
+    k = q.shape[1]
+    dim = 2 * k
+    sqrt_w = np.sqrt(weights)
+    leverage = np.einsum("ij,ij->i", q, q)
+    if float(leverage.max(initial=0.0)) >= 1.0 - 1e-6:
+        return float("nan")
+    t = (sqrt_w[None, :] * (coefficients @ q.T)) / np.sqrt(1.0 - leverage)[None, :]
+    v = t.T @ factor
+    d = np.einsum("ir,ir->i", v, v)
+    gram = np.zeros((rank * dim, rank * dim))
+    weighted_gram = np.zeros((rank * dim, rank * dim))
+    for start in range(0, len(weights), block_size):
+        stop = min(start + block_size, len(weights))
+        g = np.hstack(
+            [q[start:stop] * sqrt_w[start:stop, None], q[start:stop] / sqrt_w[start:stop, None]]
+        )
+        feature = (v[start:stop, :, None] * g[:, None, :]).reshape(stop - start, rank * dim)
+        gram += feature.T @ feature
+        weighted_gram += feature.T @ (feature * d[start:stop, None])
+    u_gram = (q * weights[:, None]).T @ q
+    low = np.zeros((dim, dim))
+    low[:k, k:] = -np.eye(k)
+    low[k:, :k] = -np.eye(k)
+    low[k:, k:] = u_gram
+    operator = np.kron(np.eye(rank), low)
+    trace, trace_square = _finalize_bm_trace(
+        float(d.sum()), float((d * d).sum()), gram, weighted_gram, operator
+    )
+    if not (np.isfinite(trace) and trace > 0.0 and trace_square > 0.0):
+        return float("nan")
+    return trace * trace / trace_square

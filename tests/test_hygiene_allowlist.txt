@@ -176,6 +176,7 @@ tests/estimation/test_cuped.py 1
 tests/estimation/test_cuped_compact.py 2
 tests/estimation/test_cuped_late.py 2
 tests/estimation/test_cuped_late_recovery.py 1
+tests/estimation/test_cuped_paired_bm.py 2
 tests/estimation/test_decision_bundle.py 7
 tests/estimation/test_dml.py 3
 # Late-relative, variance-clamp and first-stage primitives pinned directly; no public route exposes them.
