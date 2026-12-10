@@ -2540,10 +2540,13 @@ def write_moments_table(
 
         refuse(
             OPERATION_UNAVAILABLE,
-            constructor="write_moments_table",
+            constructor="this source",
             requested="export_moments",
             offered=(),
-            route="analyse this source directly, or save its readout instead of exporting moments",
+            route=(
+                "its declared metrics have no observed rows; analyse this source directly, "
+                "or save its readout instead of exporting moments"
+            ),
         )
     import pyarrow as pa
     import pyarrow.parquet as pq
