@@ -1690,7 +1690,7 @@ def test_encouragement_itt_conversion_keeps_binomial_reference():
     moment does not change the ITT's sufficient statistics."""
     import pandas as pd
 
-    from increment._metric_specs import MetricSpec
+    from increment import MetricSpec
     from increment.estimation.results import LiftEstimate
     from increment.semantics.design import ExclusionRestriction, UptakeSpec
 
