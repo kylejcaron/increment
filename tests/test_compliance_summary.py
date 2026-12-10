@@ -1000,6 +1000,24 @@ def test_uncut_clustered_cube_without_assignment_counts_reports_compliance_clust
     assert cube.cluster_counts() == expected
 
 
+def test_cut_clustered_cube_without_assignment_counts_refuses_cluster_counts(tmp_path):
+    import pyarrow.parquet as pq
+
+    source, _pairs = clustered_source()
+    path = tmp_path / "cube.parquet"
+    source.export_moments(path)
+    rows = pq.read_table(path).to_pylist()
+    payload = json.loads(rows[0]["compliance_summary"])
+    payload["observation_cutoff"] = "2025-01-09T00:00:00+00:00"
+    for row in rows:
+        row["compliance_summary"] = payload
+        row["assignment_counts"] = None
+    cube = MomentsSource(rows, metrics=source.context.metrics, study_id="unequal", design=design())
+    with pytest.raises(CodedError) as error:
+        cube.cluster_counts()
+    assert error.value.code == "evidence.cluster_unavailable"
+
+
 def test_cube_allows_special_assignment_counts_outside_compliance(tmp_path):
     import pyarrow.parquet as pq
 
