@@ -144,6 +144,23 @@ def report():
     return MetricTrends.from_definitions(Definitions.model_validate(DEFS), con)
 
 
+def _gap_trends(rows: list[dict[str, Any]]) -> MetricTrends:
+    con = ibis.duckdb.connect()
+    con.create_table("raw_events", ibis.memtable(rows))
+    con.create_table("raw_orders", ibis.memtable(ORDER_ROWS))
+    return MetricTrends.from_definitions(Definitions.model_validate(DEFS), con)
+
+
+def _purchase(ts: dt.datetime, revenue: float | None, *, user: str = "u1") -> dict[str, Any]:
+    return {
+        "user_id": user,
+        "ts": ts,
+        "event": "purchase",
+        "revenue": revenue,
+        "country_code": "US",
+    }
+
+
 @pytest.mark.integration
 def test_metric_trends_is_the_root_trend_entry_point(report):
     frame = report.metric("purchase_rate", **KW).to_frame(backend="pandas")
@@ -1243,6 +1260,150 @@ def test_rolling_total_revenue(report):
     # only Jan5 on Jan10-11, neither on Jan12, only Jan13 on Jan13-16.
     assert list(frame.sort_values("period").value) == [10.0, 10.0, 0.0, 4.0, 4.0, 4.0, 4.0]
     assert (frame.window == 7).all()
+
+
+@pytest.mark.integration
+def test_weekly_rolling_total_reads_only_its_emitted_window():
+    # Jan 6-12 2025 is one Monday-start week. A one-day trailing window emits only the
+    # Sunday, so the Wednesday NULL is never read, and the value matches a direct Sunday read.
+    trends = _gap_trends(
+        [_purchase(dt.datetime(2025, 1, 8, 10), None), _purchase(dt.datetime(2025, 1, 12, 10), 1.0)]
+    )
+    weekly = trends.metric(
+        "total_revenue",
+        grain="week",
+        window=1,
+        start=dt.date(2025, 1, 6),
+        end=dt.date(2025, 1, 12),
+    )
+    assert list(weekly.to_frame(backend="pandas").value) == [1.0]
+    assert list(weekly.to_table().execute().value) == [1.0]
+    direct = trends.metric(
+        "total_revenue",
+        grain="day",
+        window=1,
+        start=dt.date(2025, 1, 12),
+        end=dt.date(2025, 1, 12),
+    )
+    assert list(direct.to_frame(backend="pandas").value) == [1.0]
+
+
+@pytest.mark.integration
+def test_monthly_rolling_total_reads_only_month_end_windows():
+    # A two-day trailing window emits Jan 30-31 and Feb 27-28 only, so the mid-month NULLs
+    # are never read.
+    trends = _gap_trends(
+        [
+            _purchase(dt.datetime(2025, 1, 15, 10), None),
+            _purchase(dt.datetime(2025, 1, 31, 10), 1.0),
+            _purchase(dt.datetime(2025, 2, 14, 10), None),
+            _purchase(dt.datetime(2025, 2, 28, 10), 2.0),
+        ]
+    )
+    monthly = trends.metric(
+        "total_revenue",
+        grain="month",
+        window=2,
+        start=dt.date(2025, 1, 1),
+        end=dt.date(2025, 2, 28),
+    )
+    assert list(monthly.to_frame(backend="pandas").sort_values("period").value) == [1.0, 2.0]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("rows", "kwargs", "null_rows"),
+    [
+        # Control: a NULL inside the Sunday window still refuses, with its exact count.
+        (
+            [
+                _purchase(dt.datetime(2025, 1, 8, 10), 1.0),
+                _purchase(dt.datetime(2025, 1, 12, 10), None),
+            ],
+            {
+                "grain": "week",
+                "window": 1,
+                "start": dt.date(2025, 1, 6),
+                "end": dt.date(2025, 1, 12),
+            },
+            1,
+        ),
+        # Control: a pre-start lookback NULL is inside the first daily window and refuses.
+        (
+            [
+                _purchase(dt.datetime(2025, 1, 6, 10), None),
+                _purchase(dt.datetime(2025, 1, 12, 10), 1.0),
+            ],
+            {
+                "grain": "day",
+                "window": 7,
+                "start": dt.date(2025, 1, 12),
+                "end": dt.date(2025, 1, 12),
+            },
+            1,
+        ),
+        # Control: a NULL in the first month-end window refuses in the gapped monthly read.
+        (
+            [
+                _purchase(dt.datetime(2025, 1, 30, 10), None),
+                _purchase(dt.datetime(2025, 1, 31, 10), 1.0),
+                _purchase(dt.datetime(2025, 2, 28, 10), 2.0),
+            ],
+            {
+                "grain": "month",
+                "window": 2,
+                "start": dt.date(2025, 1, 1),
+                "end": dt.date(2025, 2, 28),
+            },
+            1,
+        ),
+        # Control: one NULL shared by three overlapping daily windows counts once.
+        (
+            [
+                _purchase(dt.datetime(2025, 1, 8, 10), None),
+                _purchase(dt.datetime(2025, 1, 9, 10), 1.0),
+            ],
+            {
+                "grain": "day",
+                "window": 3,
+                "start": dt.date(2025, 1, 8),
+                "end": dt.date(2025, 1, 10),
+            },
+            1,
+        ),
+        # Control: two physical NULL rows on one day count twice, as duplicates are kept.
+        (
+            [
+                _purchase(dt.datetime(2025, 1, 8, 10), None, user="u1"),
+                _purchase(dt.datetime(2025, 1, 8, 11), None, user="u2"),
+                _purchase(dt.datetime(2025, 1, 9, 10), 1.0),
+            ],
+            {
+                "grain": "day",
+                "window": 3,
+                "start": dt.date(2025, 1, 8),
+                "end": dt.date(2025, 1, 10),
+            },
+            2,
+        ),
+    ],
+)
+def test_rolling_null_refusal_counts_rows_in_emitted_windows(rows, kwargs, null_rows):
+    trend = _gap_trends(rows).metric("total_revenue", **kwargs)
+    reads = {
+        "frame": lambda: trend.to_frame(backend="pandas"),
+        "table": trend.to_table,
+        "sql": trend.sql,
+    }
+    for read in reads.values():
+        with pytest.raises(InvalidRequestError) as refused:
+            read()
+        assert refused.value.code == "source.native.fact_null_values"
+        assert dict(refused.value.context) == {
+            "fact": "purchase",
+            "column": "revenue",
+            "null_rows": null_rows,
+        }
 
 
 @pytest.mark.integration

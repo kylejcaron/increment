@@ -508,6 +508,7 @@ class MetricTrends:
             unit_day_stats,
         )
         from increment.query.calendar import (
+            _rolling_spine,
             active_period_values,
             asof_property_table,
             calendar_periods,
@@ -671,7 +672,7 @@ class MetricTrends:
                 ci_lb=null_f64,
                 ci_ub=null_f64,
             )
-            # A rolling trend also reads the days its first window looks back over.
+            # A rolling trend reads only the days inside the windows it emits.
             return self._with_null_counts(
                 MetricTrend(
                     self._finalize(out, dim_names),
@@ -689,6 +690,7 @@ class MetricTrends:
                 first_day=start - dt.timedelta(days=(window or 1) - 1),
                 edge=edge,
                 offset=offset,
+                windows=_rolling_spine(periods, window) if window is not None else None,
             )
 
         denominator: Literal["active", "population"] = (
@@ -885,11 +887,13 @@ class MetricTrends:
         edge: dt.date,
         offset: dt.timedelta,
         population: ir.Table | None = None,
+        windows: ir.Table | None = None,
     ) -> MetricTrend:
         """*trend*, counting the NULL values of facts without a declared ``missing`` rule
         among the rows it reads: each ref's rows dated ``[first_day, edge]`` under the day
-        boundary, within the (unit, period) rows of the trend's *population*, which leaves
-        out a row without a unit. A total or active trend has no unit layer and passes none.
+        boundary, within *windows* when given (a rolling trend's emitted windows), and within
+        the (unit, period) rows of the trend's *population*, which leaves out a row without a
+        unit. A total or active trend has no unit layer and passes none.
 
         A range holding no day reads no row, so the trend carries no count. Its count row
         would also be lost: DuckDB before 1.4 returns no row for a statement whose shared
@@ -921,6 +925,14 @@ class MetricTrends:
                 (rows._trend_day >= ibis.literal(first_day))
                 & (rows._trend_day <= ibis.literal(edge))
             )
+            if windows is not None:
+                rows = rows.semi_join(
+                    windows,
+                    [
+                        rows._trend_day >= windows.window_start,
+                        rows._trend_day <= windows.period_end,
+                    ],
+                )
             if population is not None:
                 period = period_start_expr(
                     rows._trend_day,
