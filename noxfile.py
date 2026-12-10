@@ -52,10 +52,10 @@ COMMON_FLOORS = (
     "narwhals==2.28.0",
 )
 IBIS_FLOORS: dict[str, str] = {
-    "3.12": "ibis-framework==12.0.0",
-    "3.13": "ibis-framework==12.0.0",
     # Ibis 10.1 through 11.1 require pandas<3 under the duckdb extra, which
     # conflicts with the pandas 3.0.5 floor; 12.0.0 is the lowest that resolves.
+    "3.12": "ibis-framework==12.0.0",
+    "3.13": "ibis-framework==12.0.0",
     # Ibis 10.1 imports duckdb.functional, but no DuckDB release that both
     # exposes that module and ships CPython 3.14 Linux wheels exists.
     "3.14": "ibis-framework==12.0.0",
