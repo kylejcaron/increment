@@ -1083,7 +1083,7 @@ RETIRED_CODES: Mapping[str, str | tuple[str, ...] | None] = MappingProxyType(
         "power.alpha": "estimation.diagnostics.alpha",
         "power.segment_pairwise_minimum_n_per_arm_too_small": "power.segment_pairwise_achieved_n_per_arm_too_small",
         "power.sequential_power_enclosure_se_full_finite": "power.se_full_finite",
-        "power.solved_too_small": "power.segment_pairwise_contrast_range",
+        "power.solved_too_small": None,
         "power.units_per_week": "power.units_per_week_finite_positive",
         "power.var_finite_strictly": "estimation.meta.var_finite_strictly",
         "query.builder.operation": (
