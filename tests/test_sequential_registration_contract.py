@@ -1594,6 +1594,176 @@ def test_automatic_segments_on_a_unit_panel_match_the_manual_registration():
     assert {row.dimension_value for row in auto_rows} == set(levels)
 
 
+@pytest.mark.slow
+@pytest.mark.parametrize("key", ["safe", "v0"])
+def test_panel_segment_named_like_a_scratch_column_keeps_occupied_and_absent_cells(key):
+    """A declared segment key may match a model scratch column name.
+
+    Eight units, four per arm, all observed at level x; z is declared and unobserved.
+    Expected counts come from the event table below, not from the implementation.
+    """
+    import pyarrow as pa
+
+    from increment.semantics.design import Randomized
+    from increment.semantics.models import AnalysisPlan, InferenceSpec
+
+    design = Randomized(control_group="control", allocation={"control": 0.5, "treatment": 0.5})
+    specs = [MetricSpec(name="outcome", type="conversion", window_days=2)]
+    levels = ("x", "z")
+    automatic = AnalysisPlan(
+        primary="outcome",
+        inference=InferenceSpec(kind="always_valid", segments={key: levels}),
+    )
+    roster = tuple(
+        SequentialCell(
+            metric="outcome",
+            group_id="treatment",
+            segment=((key, level),),
+            family=True,
+            alpha=Fraction(0.05),
+        )
+        for level in levels
+    )
+    manual = AnalysisPlan(
+        primary="outcome",
+        inference=InferenceSpec(
+            kind="always_valid",
+            registration=_explicit_bernoulli(specs, roster, design=design, date="day"),
+        ),
+    )
+    converted = {0, 1, 4, 5, 6}
+    rows = []
+    for i in range(8):
+        arm = "control" if i < 4 else "treatment"
+        for day in range(3):
+            rows.append(
+                {
+                    "unit": f"{i:04d}-{arm}",
+                    "arm": arm,
+                    "day": day,
+                    "exposed": 0,
+                    key: "x",
+                    "outcome": int(day == 1 and i in converted),
+                }
+            )
+    table = pa.Table.from_pylist(rows)
+
+    def panel(plan):
+        return from_frame(
+            table,
+            shape="panel",
+            unit="unit",
+            group="arm",
+            date="day",
+            exposure_date="exposed",
+            design=design,
+            metrics=specs,
+            experiment_id="experiment",
+            plan=plan,
+            observation_end=10,
+        )
+
+    def chained(plan):
+        experiment, resolver = panel(plan)
+        early = capture_sequential(experiment, resolver, finalized=True, as_of=1)
+        continued = capture_sequential(
+            experiment, resolver, finalized=True, as_of=2, previous=early
+        )
+        return experiment, resolver, early, continued
+
+    experiment, resolver, early, snapshot = chained(automatic)
+    assert (early.reveal_cursor, snapshot.reveal_cursor) == (1, 2)
+    assert snapshot == chained(manual)[3]
+    assert {(state.segment, state.n > 0) for state in snapshot.states} == {
+        (((key, "x"),), True),
+        (((key, "z"),), False),
+    }
+    for group, successes in (("control", 2), ("treatment", 3)):
+        state = snapshot.arm("outcome", group, ((key, "x"),))
+        assert (state.n, state.successes) == (4, successes)
+        assert snapshot.arm("outcome", group, ((key, "z"),)).n == 0
+
+    rows = view_readout(experiment, resolver, View(view="breakout", grain="total"))
+    by_level = {row.dimension_value: row for row in rows}
+    assert set(by_level) == set(levels)
+    assert by_level["z"].discovery is False
+    assert by_level["z"].sequential_result.checkpoint.status == "missing"
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("key", ["safe", "d0"])
+def test_panel_ratio_segment_named_like_a_denominator_column_keeps_every_cell(key):
+    """A ratio model's denominator scratch column must not collide with a declared key.
+
+    Eight units, four per arm, observed at level x only; z is declared and unobserved.
+    The ratio metric and a conversion metric share the panel, so both model roles run.
+    """
+    import pyarrow as pa
+
+    from increment.semantics.design import Randomized
+    from increment.semantics.models import AnalysisPlan, InferenceSpec
+
+    design = Randomized(control_group="control", allocation={"control": 0.5, "treatment": 0.5})
+    specs = [
+        MetricSpec(name="amount", type="ratio", numerator="num", denominator="den", window_days=2),
+        MetricSpec(name="conv", type="conversion", window_days=2),
+    ]
+    levels = ("x", "z")
+    plan = AnalysisPlan(
+        primary="amount",
+        inference=InferenceSpec(kind="asymptotic_mean", segments={key: levels}),
+    )
+    converted = {0, 1, 4, 5, 6}
+    rows = []
+    for i in range(8):
+        arm = "control" if i < 4 else "treatment"
+        for day in range(3):
+            rows.append(
+                {
+                    "unit": f"{i:04d}-{arm}",
+                    "arm": arm,
+                    "day": day,
+                    "exposed": 0,
+                    key: "x",
+                    "num": 1 + i % 3 if day == 1 else 0,
+                    "den": 2 if day == 1 else 0,
+                    "conv": int(day == 1 and i in converted),
+                }
+            )
+    table = pa.Table.from_pylist(rows)
+    experiment, resolver = from_frame(
+        table,
+        shape="panel",
+        unit="unit",
+        group="arm",
+        date="day",
+        exposure_date="exposed",
+        design=design,
+        metrics=specs,
+        experiment_id="experiment",
+        plan=plan,
+        observation_end=10,
+    )
+    snapshot = capture_sequential(experiment, resolver, finalized=True, as_of=2)
+    occupied = {
+        (metric, group, ((key, "x"),), True)
+        for metric in ("amount", "conv")
+        for group in ("control", "treatment")
+    }
+    absent = {
+        (metric, group, ((key, "z"),), False)
+        for metric in ("amount", "conv")
+        for group in ("control", "treatment")
+    }
+    assert {
+        (state.metric, state.group_id, state.segment, state.n > 0) for state in snapshot.states
+    } == occupied | absent
+    for group, successes in (("control", 2), ("treatment", 3)):
+        state = snapshot.arm("conv", group, ((key, "x"),))
+        assert (state.n, state.mean) == (4, (Fraction(successes, 4),))
+        assert snapshot.arm("amount", group, ((key, "x"),)).n == 4
+
+
 @pytest.mark.integration
 def test_automatic_segments_under_an_explicit_bh_view_read_out_at_the_view_level():
     """A declared BH breakout view selects at its own q, and the readout requires

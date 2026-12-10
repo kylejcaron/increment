@@ -381,9 +381,9 @@ def capture_frame_panel(source, *, as_of, finalized, previous=None):
                 by=dimensions,
                 day_index=day_index,
             )
-        rename = {"__y__": f"v{i}"}
+        rename = {"__y__": _scratch_name(joint, f"v{i}")}
         if model.law in ("gaussian_ratio", "ratio_mean"):
-            rename["__y_den__"] = f"d{i}"
+            rename["__y_den__"] = _scratch_name(joint, f"d{i}")
         keys = ["unit_id", "group_id", *dimensions]
         part = totals.select(*keys, *rename).rename(rename)
         joint = joint.join(part, on=keys, how="left")
