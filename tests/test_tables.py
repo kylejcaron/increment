@@ -2226,9 +2226,10 @@ def test_trend_table_renders_html():
 
 
 def test_trend_table_null_segment_headline_skips_empty_placeholder():
-    # The latest complete period is empty for every segment, so the NULL
-    # segment's only row there is an n=0 placeholder. Its headline must be the
-    # latest real value, not the blank placeholder.
+    # The NULL segment has no observed row in the latest complete period, so its
+    # only row there is an n=0 placeholder. Its headline must be the latest real
+    # value (week of 2026-01-05), not the blank placeholder. US has data in both
+    # periods and is present only to show the segments stay separate.
     pytest.importorskip("coeftable")
     import datetime as dt
     import re
