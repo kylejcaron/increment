@@ -62,8 +62,8 @@ users; refusal codes are listed on the [error-code page](error-codes.md).
   Joined `"control:treatment"` strings warn
   (`store.history.contrast_string_deprecated`), refuse with
   `store.history.ambiguous` when saved runs name more than one pair, and are
-  removed in 1.0.0. Any other contrast value refuses with
-  `store.history.contrast_invalid`.
+  removed in 1.0.0. A contrast that is neither `None`, a string nor a pair of
+  strings refuses with `store.history.contrast_invalid`.
 
 ### New refusals
 
@@ -77,7 +77,8 @@ reading data:
   (`readout.metric.percentile_winsorization`); segment alternatives that imply
   a rate above one, and segment contrasts whose cells cannot reach the dense
   reference; non-integer `n_per_arm` (`power.core.n_per_arm_int`).
-  `power.solved_too_small` is retired in favour of
+  `power.solved_too_small` is retired without replacement; a segment log
+  contrast too small to size in float64 refuses with
   `power.segment_pairwise_contrast_range`.
 - Ratio metrics whose numerator and denominator windows differ
   (`definition.ratio.window_mismatch`), including previously published
@@ -101,11 +102,14 @@ reading data:
 - Sequential registration of blocked, adaptive, quota or fixed-count
   assignment (`sequential.route.unsupported`), and grafted or rewritten
   checkpoints (`sequential.continuation.rewrite`).
-- Moments exports of a metric with no rows (`evidence.operation_unavailable`);
+- Moments exports whose declared metrics have no observed outcome rows
+  (`evidence.operation_unavailable`), and a CUPED metric with no observed rows
+  exported beside metrics that have rows (`moments.cuped_evidence.empty_family`);
   calendar trends of winsorized means, entity-less facts and `count_distinct`
   means or ratio parts (`report.metric.unsupported`); rollout pricing of
   metrics that are not increase-oriented (`breakout.price_rollout_metrics`);
-  open raw segment-contrast rows without persisted moments
+  LATE or absolute-compliance segment-contrast rows, open or closed, without
+  persisted sampling moments
   (`breakout.segment_contrast_raw_evidence_unavailable`); warehouse periods of
   timestamp, float, boolean or decimal type (`evidence.assignment.invalid`,
   reason `unsupported_period_type`).
