@@ -443,6 +443,12 @@ martingale, so Ville's inequality bounds their union by `alpha`.
 `row.stat_sig()` tests whether the registered null lies outside that sequence.
 See [result fields](result-fields.md#sequential-inference-two-coordinate-systems).
 
+An exact sequential row (Bernoulli or Gaussian law) with an arm that has no retained observations abstains. Its
+sequence is the vacuous set `[0, ∞)` for a Bernoulli ratio and the whole real line for a Gaussian one, its `status` is `abstained`, and it carries no individual
+decision: its `decision_available` field is false. The observations already captured are kept, the
+missing arm stays in its family as an unselected member, and revealing that arm later restores
+inference. An enrolled arm with zero events is observed, so its row keeps its decision.
+
 ## Adjusted means and ratio metrics: the joint laws
 
 | Law | Per-unit vector | Compared quantity |

@@ -2,13 +2,16 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from typing import Any, Literal, Protocol, cast
+from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
 
 from increment.errors import CodedError
 from increment.kernel.contracts import CompiledPlanBinding, Registration, contract_hash
 from increment.kernel.ports import RunHandlePort, RunRecord
 from increment.kernel.program_refusals import refuse_store
-from increment.result_envelope import combine_family_evidence, family_evidence
+from increment.result_envelope import ComponentStatus, combine_family_evidence, family_evidence
+
+if TYPE_CHECKING:
+    from increment.estimation.results import LiftEstimate
 
 
 @dataclass(frozen=True, slots=True)
@@ -196,54 +199,7 @@ def _contrast_verdict(cell: Any, procedures: Mapping[str, Any]) -> Verdict:
     )
 
 
-def _report_verdict(cell: Any, procedures: Mapping[str, Any]) -> Verdict:
-    row = cell._projection_row()
-
-    procedure = procedures.get(cell.identity.key.metric)
-    if (
-        row is None
-        or procedure is None
-        or row.metric != procedure.metric
-        or row.method != cell.identity.key.method
-        or row.alternative != procedure.alternative
-        or getattr(row, "null_lift", 0.0) != procedure.null_lift
-        or getattr(row, "null_abs", None) != getattr(procedure, "null_abs", None)
-    ):
-        refuse_store(
-            "store.decision.reference_invalid",
-            "Report estimate differs from its registered decision procedure",
-            run_id=cell.provenance.run_id,
-        )
-    stat_sig = row.stat_sig()
-    available = stat_sig is not None
-    in_scope = getattr(row, "decision_scope_complete", None) is not False
-    status: Literal["reject", "retain", "not_evaluated"] = (
-        "not_evaluated" if not available or not in_scope else "reject" if stat_sig else "retain"
-    )
-    reason_codes = (
-        (getattr(row, "decision_scope_reason_code", None) or "decision.scope.incomplete",)
-        if not in_scope
-        else (getattr(row, "sampling_reason_code", None) or "evidence.p_value.unavailable",)
-        if not available
-        else ()
-    )
-    return Verdict(
-        cell.identity.hash(),
-        str(getattr(procedure.role, "value", procedure.role)),
-        status,
-        getattr(row, "discovery", None),
-        reason_codes,
-        cell.family.family_id if cell.family is not None else None,
-        "member" if cell.family is not None else "nonmember",
-        _direction(
-            row.metric_rejection_side() if status == "reject" else None, procedure.favorable_side
-        ),
-    )
-
-
 def _special_verdict(cell: Any, procedures: Mapping[str, Any]) -> Verdict | None:
-    if cell.row_kind in {"breakout", "daily_lift", "asof_lift"}:
-        return _report_verdict(cell, procedures)
     if cell.identity.key.kind == "contrast":
         return _contrast_verdict(cell, procedures)
     return None
@@ -415,6 +371,34 @@ def _decision_integrity_reasons(
     )
 
 
+def _unavailable_reasons(row: Any) -> list[str]:
+    """Why a retained row decides nothing: its sampling reason alone, else its construction
+    cause with the generic evidence code, else the generic code alone."""
+    sampling = getattr(row, "sampling_reason_code", None)
+    if sampling:
+        return [sampling]
+    cause = row.construction_cause()
+    if cause is None:
+        return ["decision.evidence.unavailable"]
+    return [cause, "decision.evidence.unavailable"]
+
+
+def _cell_evidence(
+    status: ComponentStatus, row: LiftEstimate | None
+) -> tuple[bool | None, list[str]]:
+    """The verdict on a cell's retained row, ``None`` when the row decides nothing, and the
+    reasons it decides nothing. A ``False`` verdict without a decision construction is the
+    absence of a test, not a genuine non-rejection."""
+    if status.state == "unavailable":
+        return None, [status.code or "results.component.unavailable"]
+    if row is None:
+        return None, ["decision.evidence.unavailable"]
+    stat = row.stat_sig()
+    if row.decision_available(verdict=stat):
+        return stat, []
+    return None, _unavailable_reasons(row)
+
+
 def decide(  # noqa: PLR0915
     handle: RunHandlePort, registration: Registration, plan: object | None = None
 ) -> Decisions:
@@ -450,16 +434,8 @@ def decide(  # noqa: PLR0915
             if row is None or row.role is None
             else getattr(row.role, "value", row.role)
         )
-        stat = None if row is None or status.state == "unavailable" else row.stat_sig()
-        reasons: list[str] = []
-        if status.state == "unavailable":
-            reasons.append(status.code or "results.component.unavailable")
-        if stat is None:
-            result = "not_evaluated"
-            if not reasons:
-                reasons.append("decision.evidence.unavailable")
-        else:
-            result = "reject" if stat else "retain"
+        stat, reasons = _cell_evidence(status, row)
+        result = "not_evaluated" if stat is None else "reject" if stat else "retain"
         family_id = None if cell.family is None else cell.family.family_id
         verdicts[(cell.identity.source_snapshot_id, cell.identity.hash())] = Verdict(
             cell.identity.hash(),
@@ -668,6 +644,12 @@ def decide(  # noqa: PLR0915
     missing_roles = _missing_decision_roles(metadata, envelope.cells, plan.procedures)
     integrity_reasons = _decision_integrity_reasons(metadata, envelope.cells, verdicts)
     reasons = list(integrity_reasons)
+    primary_causes = {
+        code for v in primary if v.status == "not_evaluated" for code in v.reason_codes
+    }
+    guardrail_causes = {
+        code for v in guardrails if v.status == "not_evaluated" for code in v.reason_codes
+    }
     if (
         "primary" not in roles
         or not primary
@@ -675,7 +657,8 @@ def decide(  # noqa: PLR0915
         or any(v.status == "not_evaluated" for v in primary)
     ):
         program = ProgramVerdict(
-            "not_evaluated", tuple(sorted(set(reasons + ["decision.primary.not_evaluated"])))
+            "not_evaluated",
+            tuple(sorted(set(reasons) | primary_causes | {"decision.primary.not_evaluated"})),
         )
     elif primary_codes := (
         {"decision.primary.adverse" for v in primary if v.direction == "adverse"}
@@ -698,7 +681,8 @@ def decide(  # noqa: PLR0915
         or any(v.status == "not_evaluated" for v in guardrails)
     ):
         program = ProgramVerdict(
-            "not_evaluated", tuple(sorted(set(reasons + ["decision.guardrail.not_evaluated"])))
+            "not_evaluated",
+            tuple(sorted(set(reasons) | guardrail_causes | {"decision.guardrail.not_evaluated"})),
         )
     elif any(
         v.status != "reject" or v.direction in ("adverse", "not_established") for v in guardrails

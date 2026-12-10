@@ -273,6 +273,44 @@ def test_unavailable_primary_or_guardrail_is_not_evaluated():
         assert reason in program.reason_codes
 
 
+def test_primary_not_evaluated_program_omits_guardrail_only_causes():
+    from dataclasses import replace
+
+    from increment.decide import decide
+    from increment.result_envelope import ComponentStatus
+    from increment.store.types import pinned_run
+
+    result, registration, compiled = _guardrail_case_result()
+    cells = _unavailable_sampling(result.run.cells, "value")
+    cells = tuple(
+        replace(
+            cell,
+            components={
+                **cell.components,
+                "sampling": (
+                    ComponentStatus(
+                        "unavailable",
+                        "decision.guardrail_only.unavailable",
+                        "guardrail evidence intentionally unavailable",
+                    ),
+                    None,
+                ),
+            },
+        )
+        if cell.identity.key.metric == "guard"
+        else cell
+        for cell in cells
+    )
+    metadata = result.run.metadata
+    assert metadata is not None
+    altered = replace(result.run, cells=cells, metadata=metadata)
+    program = decide(pinned_run(altered), registration, compiled).program
+
+    assert program.status == "not_evaluated"
+    assert "decision.primary.not_evaluated" in program.reason_codes
+    assert "decision.guardrail_only.unavailable" not in program.reason_codes
+
+
 def test_primary_nonrejection_or_uncertified_guardrail_blocks_program():
     result, registration, compiled = _guardrail_case_result()
     for metric, reason in (
@@ -1176,6 +1214,9 @@ def test_breakout_declared_analysis_run_matches_legacy_whole_window_results():
     assert result.cells[0].identity.key.dimension is None
     assert result.cells[0].identity.key.dimension_value is None
     assert result.cells[0].retained_row().stat_sig() is legacy_row.stat_sig()
+    breakout = breakout_rows[0]
+    assert breakout.construction_cause() is None
+    assert breakout.decision_available(verdict=breakout.stat_sig()) is True
 
 
 @pytest.mark.integration
@@ -2701,3 +2742,59 @@ def test_adverse_negative_control_guardrail_does_not_certify_the_program():
     assert guardrail.direction == "adverse"
     assert result.decisions.program.status == "block"
     assert "decision.guardrail.not_certified" in result.decisions.program.reason_codes
+
+
+def _relative_guardrail_decisions(
+    guard_control, guard_treatment, *, value_control=_LOWER, value_treatment=_HIGHER
+):
+    from increment import ExperimentMetric, Randomized
+
+    plan = AnalysisPlan(
+        primary="value",
+        guardrails=[ExperimentMetric(metric="guard", margin=0.125)],
+    )
+    specs = [
+        MetricSpec(name="value", type="mean", preferred_direction="increase"),
+        MetricSpec(name="guard", type="mean", preferred_direction="increase"),
+    ]
+    frame = pd.DataFrame(
+        {
+            "unit": [f"u{i}" for i in range(8)],
+            "arm": ["control"] * 4 + ["treatment"] * 4,
+            "value": value_control + value_treatment,
+            "guard": guard_control + guard_treatment,
+        }
+    )
+    return run(
+        *from_frame(
+            frame,
+            shape="summary",
+            unit="unit",
+            group="arm",
+            design=Randomized(
+                control_group="control",
+                allocation={"control": 0.5, "treatment": 0.5},
+                allocation_scheme="independent",
+            ),
+            metrics=specs,
+            plan=plan,
+            experiment_id="exp",
+        )
+    ).decisions
+
+
+def test_relative_guardrail_with_a_nonpositive_control_mean_is_not_evaluated():
+    decisions = _relative_guardrail_decisions([-1.0, 1.0, -1.0, 1.0], [-1.0, 1.0, -1.0, 1.0])
+    guard = next(cell for cell in decisions.cells if cell.role == "guardrail")
+    assert guard.status == "not_evaluated"
+    assert "nonpositive_arm_mean" in guard.reason_codes
+    assert decisions.program.status == "not_evaluated"
+    assert "decision.guardrail.not_evaluated" in decisions.program.reason_codes
+
+
+def test_relative_guardrail_with_a_positive_control_mean_keeps_its_decision():
+    decisions = _relative_guardrail_decisions([7.0, 9.0, 7.0, 9.0], [6.0, 8.0, 6.0, 8.0])
+    guard = next(cell for cell in decisions.cells if cell.role == "guardrail")
+    assert guard.status == "retain"
+    assert "decision.evidence.unavailable" not in guard.reason_codes
+    assert decisions.program.status == "block"

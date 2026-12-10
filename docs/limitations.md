@@ -247,7 +247,8 @@ row's result. `r.relative_unavailable_reason` names the cause:
 
 With no declared margin, the additive difference tested against zero decides the row: its
 `p_value()`, `stat_sig()` and family selection. A declared relative margin has no additive
-counterpart, so such a row stays a conservative non-rejection with `p_value()` 1.0. A declared
+counterpart, so such a row has no individual decision: its `p_value()` is 1.0 and its
+`stat_sig()` is false, but its verdict is unavailable rather than a non-rejection. A declared
 prior marks only the posterior unavailable and leaves an otherwise estimable sampling row
 unchanged. When both arms are constant, neither scale has uncertainty: the cell has
 `estimation.engine.lift_guard` with reason `"zero_variance"`, whether its means are positive,
@@ -348,8 +349,9 @@ t reference alone does not correct it.
     difference tested against zero under the reference its additive interval was cut
     from, so `p_value()`, `stat_sig()` and family selection read that scale. A
     declared relative margin also prevents this zero-reference fallback; in that
-    case the row remains a conservative non-rejection. Without an additive interval,
-    it likewise remains a conservative non-rejection. A directional row decided this way
+    case the row has no individual decision: its `p_value()` is 1.0 and `stat_sig()` is
+    false, but its verdict is unavailable rather than a non-rejection. Without an additive
+    interval, it likewise has no individual decision. A directional row decided this way
     and selected by its family has that interval reissued
     centrally (each tail at half the family level), so it can show `discovery=True`
     beside `stat_sig()` False when its p-value lies between half the family level and

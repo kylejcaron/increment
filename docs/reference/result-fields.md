@@ -551,6 +551,8 @@ metric declares no direction). `direction` is `None` when the cell does not reje
 | `not_evaluated` | `decision.primary.direction_unspecified` | A primary rejects under a two-sided plan but declares no `preferred_direction`, so neither side is favorable. Declare the direction, or a one-sided `alternative` that names the favorable side. |
 | `not_evaluated` | `decision.guardrail.not_evaluated` | A guardrail result is unavailable. |
 
+An unavailable primary or guardrail keeps its reason on the cell and in the program's reason codes. A cell whose relative decision cannot be computed reports `decision.evidence.unavailable` together with the reason, such as `zero_arm_variance`, `insufficient_arm_observations`, `nonpositive_arm_mean` or `missing_arm`. A sequential endpoint with no finite bound reports `sequential.endpoint.<status>`, for example `sequential.endpoint.abstained` or `sequential.endpoint.unresolved`. The program reports the same reason beside its `not_evaluated` code. Available additive sampling stays on the row and does not make an unavailable relative decision available.
+
 When several causes apply, the first of these sets the status: an unavailable
 primary, a primary code that blocks, a rejecting primary with no declared
 direction, an unavailable guardrail, a guardrail that is not certified, then

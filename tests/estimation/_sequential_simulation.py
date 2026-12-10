@@ -574,10 +574,17 @@ def _bounds(plan: _CellPlan, control, treatment, alpha: Fraction):
     from increment.estimation._sequential_inversion import (
         bernoulli_confidence_sequence,
         gaussian_confidence_sequence,
+        missing_arm_confidence_sequence,
     )
     from increment.estimation.sequential_result import _beta_prior, _gaussian_prior
 
     model = plan.model
+    if not control.n or not treatment.n:
+        return missing_arm_confidence_sequence(
+            alpha=alpha,
+            alternative=plan.alternative,
+            nonnegative=model.law == "bernoulli",
+        )
     if model.law == "bernoulli":
         return bernoulli_confidence_sequence(
             control,

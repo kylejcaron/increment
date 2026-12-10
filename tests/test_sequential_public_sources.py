@@ -3131,4 +3131,68 @@ def test_encouragement_sequential_allocation_keeps_its_design_and_recovers():
     assert rows[0].metric == "outcome"
 
 
+def _arm_frame(arm, outcomes):
+    import pandas as pd
+
+    return pd.DataFrame(
+        [
+            {"unit": f"{i:08d}-{arm}", "arm": arm, "outcome": value, "exposure": i}
+            for i, value in enumerate(outcomes)
+        ]
+    )
+
+
+def test_treatment_only_bernoulli_frame_abstains_and_replays_without_a_decision(tmp_path):
+    import pyarrow.parquet as pq
+
+    from increment.estimation.results import row_decision_available
+
+    specs = [MetricSpec(name="outcome", type="conversion")]
+    plan = _plan(specs, "bernoulli")
+    analysis = _analysis(_arm_frame("treatment", [1] * 12), specs, plan)
+    original = _row(analysis)
+    assert original.stat_sig() is False
+    assert original.require_sequential_result().bounds.status == "abstained"
+    assert row_decision_available(original) is False
+
+    path = tmp_path / "checkpoint.parquet"
+    export_moments(*analysis, path=path)
+    payload = pq.read_table(path).to_pylist()
+    replay = from_moments(payload, metrics=specs, control="control")
+    replayed = _row(replay)
+    assert replayed.require_sequential_result() == original.require_sequential_result()
+    assert row_decision_available(replayed) is False
+
+
+def test_bernoulli_control_revealed_later_restores_the_decision():
+    import pandas as pd
+
+    from increment.estimation.results import row_decision_available
+
+    specs = [MetricSpec(name="outcome", type="conversion")]
+    plan = _plan(specs, "bernoulli")
+    before = _row(_analysis(_arm_frame("treatment", [1] * 12), specs, plan))
+    assert row_decision_available(before) is False
+
+    revealed = pd.concat([_arm_frame("treatment", [1] * 12), _arm_frame("control", [0] * 12)])
+    after = _row(_analysis(revealed, specs, plan))
+    assert after.stat_sig() is True
+    assert after.require_sequential_result().bounds.status == "interval"
+    assert row_decision_available(after) is True
+
+
+def test_zero_event_enrolled_control_keeps_its_decision():
+    import pandas as pd
+
+    from increment.estimation.results import row_decision_available
+
+    specs = [MetricSpec(name="outcome", type="conversion")]
+    plan = _plan(specs, "bernoulli")
+    frame = pd.concat([_arm_frame("treatment", [1] * 12), _arm_frame("control", [0] * 12)])
+    row = _row(_analysis(frame, specs, plan))
+    assert row.stat_sig() is True
+    assert row.require_sequential_result().bounds.lower > 0
+    assert row_decision_available(row) is True
+
+
 pytestmark = pytest.mark.integration

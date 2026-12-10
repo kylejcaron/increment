@@ -2488,7 +2488,8 @@ class LiftEstimate(_RowIdentity):
     def stat_sig(self) -> bool | None:
         """Whether this row's own interval excludes its own null, honoring
         ``alternative``; ``None`` when the row carries no usable sampling
-        evidence (a failed cell, or sampling marked unavailable). The same
+        evidence (a failed cell, sampling marked unavailable, or an asymptotic
+        sequential row whose confidence bounds are unavailable). The same
         verdict ``BreakoutEstimate``/``DailyLiftEstimate`` and the readout
         frame report: see :func:`row_stat_sig`. Independent of, and never
         gated by, this row's family ``discovery`` verdict (see
@@ -2498,6 +2499,16 @@ class LiftEstimate(_RowIdentity):
         selection never demotes it to match.
         """
         return row_stat_sig(self)
+
+    def decision_available(self, *, verdict: bool | None = None) -> bool:
+        """Whether this row carries a usable decision construction; see
+        :func:`row_decision_available`."""
+        return row_decision_available(self, verdict=verdict)
+
+    def construction_cause(self) -> str | None:
+        """The recorded reason this row has no decision construction, if any; see
+        :func:`row_construction_cause`."""
+        return row_construction_cause(self)
 
     def rejection_side(self) -> RejectionSide | None:
         """The side of its null this row's significant result lies on; ``None``
@@ -2631,7 +2642,9 @@ def _set_side(
     return "split"
 
 
-def _sequential_decision(result: SequentialResult) -> RejectionSide | Literal[False]:
+def _sequential_decision(result: SequentialResult) -> RejectionSide | Literal[False] | None:
+    if isinstance(result, AsymptoticSequentialResult) and not result.bounds.available:
+        return None
     if not result.rejects():
         return False
     if isinstance(result, AsymptoticSequentialResult):
@@ -2652,10 +2665,11 @@ def _additive_decision(row: DecisionRow, null: float) -> RejectionSide | Literal
 
 
 def _row_decision(row: DecisionRow) -> RejectionSide | Literal[False] | None:
-    """The row's own verdict: the side of a rejection, ``False`` for a genuine
-    non-rejection, ``None`` for no usable sampling verdict. Both
-    :func:`row_stat_sig` and :func:`row_rejection_side` project it, so a
-    rejection always names its side."""
+    """The row's own verdict: the side of a rejection, ``False`` for a non-rejection,
+    ``None`` for no usable sampling verdict. ``False`` is a genuine non-rejection only
+    when :func:`row_decision_available` holds; otherwise the row has no individual
+    decision. Both :func:`row_stat_sig` and :func:`row_rejection_side` project it, so
+    a rejection always names its side."""
     if row.failure_code is not None or _sampling_availability(row) is False:
         return None
     if row.sequential_result is not None:
@@ -2702,8 +2716,12 @@ def row_stat_sig(row: DecisionRow) -> bool | None:
     report.
 
     ``None`` means no usable sampling verdict: an explicit producer failure,
-    sampling marked unavailable, or a breakout cell excluded before estimation.
-    ``False`` is a genuine non-rejection. A ``low_reliability`` cell decides the
+    sampling marked unavailable, an asymptotic sequential row whose confidence
+    bounds are unavailable, or a breakout cell excluded before estimation.
+    ``False`` is a non-rejection; it is a genuine one only when
+    :func:`row_decision_available` holds (a relative-margin row with no additive
+    counterpart, or an abstained or unresolved sequential row, reports ``False``
+    without an individual decision). A ``low_reliability`` cell decides the
     same way: the flag is a caveat, not a verdict.
 
     A ``null_abs`` row decides against the additive interval
@@ -3040,12 +3058,12 @@ def _additive_zero_reference(row: DecisionRow) -> tuple[float, float, float | No
     arm mean is not positive, one arm is constant, or an arm mean is close to
     zero relative to its standard error), the row's declared null is the
     unshifted zero on both scales (no absolute margin, no relative margin -- a
-    declared relative margin has no additive counterpart, so such a row stays a
-    conservative non-rejection), and the additive sidecar carries an interval
+    declared relative margin has no additive counterpart, so such a row has no
+    individual decision), and the additive sidecar carries an interval
     with its own reference. The reference is the one the interval was cut from
     -- Welch or cluster ``t`` at ``abs_reference_df``, Normal otherwise -- so
     ``p_value()`` and ``stat_sig()`` read the same construction. ``None`` leaves
-    the row a conservative non-rejection."""
+    the row without an individual decision."""
     if (
         row.relative_unavailable_reason not in _ADDITIVE_DECISION_REASONS
         or row.null_abs is not None
@@ -3086,6 +3104,25 @@ def row_decision_scale(row: DecisionRow) -> Literal["relative", "absolute"]:
     if row.value_scale == "absolute" or _additive_sidecar_decides(row):
         return "absolute"
     return "relative"
+
+
+def row_construction_cause(row: DecisionRow) -> str | None:
+    """A stable code for why a retained row has no decision construction, if any."""
+    if row.relative_unavailable_reason is not None:
+        return row.relative_unavailable_reason
+    sequential = row.sequential_result
+    if isinstance(sequential, AsymptoticSequentialResult):
+        return None if sequential.bounds.available else sequential.bounds.reason
+    if sequential is None:
+        return None
+    endpoints = (sequential.bounds.lower_certificate, sequential.bounds.upper_certificate)
+    if any(end.status == "unresolved" for end in endpoints):
+        return "sequential.endpoint.unresolved"
+    endpoint = next(
+        (end for end in endpoints if end.status != "finite" and end.reason is not None),
+        None,
+    )
+    return None if endpoint is None else f"sequential.endpoint.{endpoint.status}"
 
 
 def row_decision_available(row: DecisionRow, *, verdict: bool | None = None) -> bool:

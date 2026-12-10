@@ -135,7 +135,9 @@ from increment.estimation.results import (
     metric_rejection_side,
     open_bound_from_two_sided_at_target,
     require_selected_widening,
+    row_construction_cause,
     row_control_sign,
+    row_decision_available,
     row_p_value,
     row_rejection_side,
     row_stat_sig,
@@ -833,6 +835,16 @@ class BreakoutEstimate(_RowIdentity):
         excluded or failed cell. Sequential cells use their retained confidence-sequence
         verdict. The same verdict ``LiftEstimate.stat_sig()`` and the readout frame report."""
         return row_stat_sig(self)
+
+    def decision_available(self, *, verdict: bool | None = None) -> bool:
+        """Whether this cell carries a usable decision construction; see
+        :func:`row_decision_available`."""
+        return row_decision_available(self, verdict=verdict)
+
+    def construction_cause(self) -> str | None:
+        """The recorded reason this cell has no decision construction, if any; see
+        :func:`row_construction_cause`."""
+        return row_construction_cause(self)
 
     def rejection_side(self) -> RejectionSide | None:
         """The side of its null this cell's significant result lies on; ``None``
@@ -1618,6 +1630,18 @@ class DailyLiftEstimate(_RowIdentity):
         ``LiftEstimate.stat_sig()`` and the readout frame report."""
         self._require_sampling_marker()
         return row_stat_sig(self)
+
+    def decision_available(self, *, verdict: bool | None = None) -> bool:
+        """Whether this day carries a usable decision construction; see
+        :func:`row_decision_available`."""
+        self._require_sampling_marker()
+        return row_decision_available(self, verdict=verdict)
+
+    def construction_cause(self) -> str | None:
+        """The recorded reason this day has no decision construction, if any; see
+        :func:`row_construction_cause`."""
+        self._require_sampling_marker()
+        return row_construction_cause(self)
 
     def rejection_side(self) -> RejectionSide | None:
         """The side of its null this day's significant result lies on; ``None``
