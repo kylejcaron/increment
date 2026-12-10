@@ -11,7 +11,10 @@ import ibis
 import pyarrow as pa
 import pytest
 
-from increment.query._assignment_identity import uncovered_reasons
+from increment.query._assignment_identity import (
+    project_assignment_identity,
+    uncovered_reasons,
+)
 from integration.warehouse_execution._assignment_identity import (
     ROLES,
     IdentityCase,
@@ -120,3 +123,39 @@ def test_uncovered_reasons_names_absent_period_role():
     )
     roles = {"experiment": "experiment", "unit": "unit", "version": "version", "arm": "arm"}
     assert len(uncovered_reasons(schema, roles)) == 1
+
+
+def test_uncovered_reasons_names_absent_unit_role():
+    schema = ibis.schema(
+        {
+            "experiment": "string",
+            "cluster": "string",
+            "version": "int64",
+            "period": "string",
+            "arm": "string",
+        }
+    )
+    roles = {
+        "experiment": "experiment",
+        "cluster": "cluster",
+        "version": "version",
+        "period": "period",
+        "arm": "arm",
+    }
+    reasons = uncovered_reasons(schema, roles)
+    assert any("unit" in reason for reason in reasons)
+
+
+def test_null_boolean_unit_projects_to_null_not_false(con):
+    case = IdentityCase(
+        "null_boolean_unit",
+        pa.bool_(),
+        pa.string(),
+        [("exp", None, 1, "p", "A")],
+    )
+    table = create_identity_table(con, "w18_null_boolean_unit", case)
+    try:
+        frame = project_assignment_identity(table, experiment="exp", roles=ROLES).execute()
+        assert frame["unit_id"].isna().all()
+    finally:
+        drop_identity_table(con, "w18_null_boolean_unit")

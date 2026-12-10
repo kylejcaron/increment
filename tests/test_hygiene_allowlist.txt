@@ -118,7 +118,7 @@ tests/evidence_fixtures/scenarios.py 22
 # Closed request/answer codecs and genuine pinned warehouse input source identity.
 tests/evidence_fixtures/transcript.py 8
 # Conformance of the private assignment identity projection against the legacy row oracle.
-tests/query/test_assignment_identity_conformance.py 1
+tests/query/test_assignment_identity_conformance.py 2
 # Retained CUPED envelopes and full method-fit identity for pure estimators.
 tests/evidence_fixtures/replay.py 5
 # Source-free observational and result-row assembly consumers.

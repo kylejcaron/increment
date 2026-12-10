@@ -40,8 +40,11 @@ def _identity(column: Any) -> Any:
     if dtype.is_integer():
         return column.cast("string")
     if dtype.is_boolean():
-        return column.ifelse(
-            ibis.literal("True", type="string"), ibis.literal("False", type="string")
+        return column.isnull().ifelse(
+            ibis.null("string"),
+            column.ifelse(
+                ibis.literal("True", type="string"), ibis.literal("False", type="string")
+            ),
         )
     raise ValueError(f"uncovered identity dtype {dtype}; see uncovered_reasons")
 
@@ -60,8 +63,10 @@ def _period(column: Any) -> Any:
 def uncovered_reasons(schema: Mapping[str, Any], roles: Mapping[str, str]) -> tuple[str, ...]:
     """Name every column whose dtype the projection does not prove, so callers can report it."""
     reasons: list[str] = []
-    identity = roles["unit"]
-    if not (
+    identity = roles.get("unit")
+    if identity is None:
+        reasons.append("unit role is absent; the projection requires one")
+    elif not (
         schema[identity].is_string()
         or schema[identity].is_integer()
         or schema[identity].is_boolean()
