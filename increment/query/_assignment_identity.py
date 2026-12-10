@@ -28,7 +28,7 @@ _REFUSALS = refusals(
     CapabilityError,
     {
         "query.assignment_identity.dtype_uncovered": (
-            "uncovered assignment identity: {reasons}; see uncovered_reasons"
+            "assignment identity columns outside the supported types: {reasons}; cast them to string or integer columns"
         ),
     },
 )

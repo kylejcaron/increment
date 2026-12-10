@@ -21736,7 +21736,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-<p>uncovered assignment identity: {reasons}; see uncovered_reasons</p>
+<p>assignment identity columns outside the supported types: {reasons}; cast them to string or integer columns</p>
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
