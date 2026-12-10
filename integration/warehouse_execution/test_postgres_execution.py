@@ -46,6 +46,31 @@ def test_summary_sql_preview(postgres_con):
     run_summary_sql_probe(postgres_con, dialect="postgres")
 
 
+def test_date_periods_render_iso_under_non_iso_datestyle(postgres_con):
+    import pandas as pd
+
+    from increment.query.ledger import Ledger
+
+    with postgres_con.raw_sql("SET DateStyle = 'SQL, DMY'"):
+        pass
+    frame = pd.DataFrame(
+        [
+            {
+                "unit": "u1",
+                "experiment": "exp",
+                "arm": "control",
+                "version": 1,
+                "period": dt.date(2026, 11, 1),
+            }
+        ]
+    )
+    table = postgres_con.create_table(f"period_probe_{uuid4().hex}", obj=frame, temp=True)
+    offered = Ledger(table, roles={name: name for name in frame.columns}).reduce(
+        experiment="exp", population="assigned", all_periods=True
+    )
+    assert offered.periods == ("2026-11-01",)
+
+
 @pytest.fixture
 def postgres_nonpublic_con(postgres_con):
     schema = f"cleanup_probe_{uuid4().hex}"

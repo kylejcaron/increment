@@ -1361,18 +1361,16 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
         if "unit" not in binding.roles:
             return None
 
-        source_relation = self._session.source_sql(binding.sql)
-        relation = source_relation.filter(
-            source_relation[binding.roles["experiment"]] == self._experiment.name
-        )
-        versions = relation.select(binding.roles["version"]).distinct().execute(limit=None)
+        ledger = Ledger(self._session.source_sql(binding.sql), binding.roles)
+        key = "cluster" if self._experiment.cluster is not None else None
         rows = []
-        for version in sorted(int(value) for value in versions[binding.roles["version"]]):
-            reduced = Ledger(relation, binding.roles).rows(
+        for version in ledger.versions(self._experiment.name):
+            reduced = ledger.rows(
                 experiment=self._experiment.name,
                 population="assigned",
                 version=version,
                 all_periods=True,
+                key=key,
             )
             rows.extend(
                 {

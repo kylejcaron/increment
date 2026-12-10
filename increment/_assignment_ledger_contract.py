@@ -6,6 +6,7 @@ from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
+from decimal import Decimal
 from typing import Any
 
 import numpy as np
@@ -15,12 +16,58 @@ from increment._identity import canonical_id_strings
 
 
 def _is_missing(value: object) -> bool:
-    if value is None:
+    if value is None or type(value).__name__ in {"NAType", "NaTType"}:
         return True
     try:
         return bool(value != value)
     except (TypeError, ValueError):
         return False
+
+
+INT64_MIN = -(2**63)
+INT64_MAX = 2**63 - 1
+
+
+def canonical_version(value: object) -> int:
+    """Return the integral allocation version a native value denotes, or refuse."""
+    if _is_missing(value):
+        refuse_assignment_invalid("missing_version")
+    if isinstance(value, (bool, np.bool_, str, bytes)):
+        refuse_assignment_invalid("invalid_version", details=value)
+    if isinstance(value, (int, np.integer)):
+        integer = int(value)
+    elif isinstance(value, (float, np.floating, Decimal)):
+        number = value if isinstance(value, Decimal) else Decimal(float(value))
+        if not number.is_finite() or number != number.to_integral_value():
+            refuse_assignment_invalid("invalid_version", details=value)
+        integer = int(number)
+    else:
+        refuse_assignment_invalid("invalid_version", details=value)
+    if not INT64_MIN <= integer <= INT64_MAX:
+        refuse_assignment_invalid("invalid_version", details=value)
+    return integer
+
+
+def _integral_period(value: object) -> object:
+    """Render an integral float period as its integer, matching nullable integer columns."""
+    if isinstance(value, (float, np.floating)) and float(value).is_integer():
+        if INT64_MIN <= float(value) <= INT64_MAX:
+            return int(value)
+    return value
+
+
+def _canonicalize_periods(records: list[dict[str, Any]], column: str) -> None:
+    """Render present periods as canonical identity strings and missing periods as None."""
+    positions = [index for index, row in enumerate(records) if not _is_missing(row.get(column))]
+    native = np.asarray(
+        [_integral_period(records[index][column]) for index in positions], dtype=object
+    )
+    canonical = canonical_id_strings(native, what="assignment period identities")
+    for row in records:
+        if _is_missing(row.get(column)):
+            row[column] = None
+    for index, value in zip(positions, canonical, strict=True):
+        records[index][column] = value
 
 
 _REQUIRED = frozenset({"experiment", "arm", "version"})
@@ -57,8 +104,6 @@ class ReducedAssignment:
 @dataclass(frozen=True, slots=True)
 class _Selection:
     experiment: str
-    version: int | None
-    period: str | None
     key: str | None
 
 
@@ -74,18 +119,9 @@ def _project_record(
     roles: Mapping[str, str],
     selection: _Selection,
     state: _ValidationState,
-) -> AssignmentRow | None:
-    if record.get(roles["experiment"]) != selection.experiment:
-        return None
-    row_version = record.get(roles["version"])
-    if row_version is None:
-        refuse_assignment_invalid("missing_version")
-    raw_period = record.get(roles["period"]) if "period" in roles else None
-    period = None if _is_missing(raw_period) else raw_period
-    if selection.version is not None and row_version != selection.version:
-        return None
-    if selection.period is not None and period != selection.period:
-        return None
+) -> AssignmentRow:
+    row_version = int(record[roles["version"]])
+    period = record.get(roles["period"]) if "period" in roles else None
     unit = record.get(roles["unit"]) if "unit" in roles else None
     cluster = record.get(roles["cluster"]) if "cluster" in roles else None
     identity = cluster if selection.key == "cluster" else unit
@@ -103,10 +139,11 @@ def _project_record(
             previous = state.unit_cluster.setdefault(str(unit), str(cluster))
             if previous != str(cluster):
                 refuse_assignment_invalid("inconsistent_unit_cluster_membership")
-        cluster_key = (str(cluster), selection.experiment, row_version, period)
-        previous_arm = state.cluster_arms.setdefault(cluster_key, arm)
-        if previous_arm != arm:
-            refuse_assignment_invalid("conflicting_cluster_arms", details=cluster_key)
+        if selection.key == "cluster":
+            cluster_key = (str(cluster), selection.experiment, row_version, period)
+            previous_arm = state.cluster_arms.setdefault(cluster_key, arm)
+            if previous_arm != arm:
+                refuse_assignment_invalid("conflicting_cluster_arms", details=cluster_key)
     times: dict[str, datetime | date | None] = {}
     for name in _TIMES:
         raw_value = record.get(roles[name]) if name in roles else None
@@ -119,8 +156,8 @@ def _project_record(
         unit=str(unit) if unit is not None else "",
         experiment=selection.experiment,
         arm=arm,
-        period=str(period) if period is not None else None,
-        version=int(row_version),
+        period=None if period is None else str(period),
+        version=row_version,
         layer=str(layer) if layer is not None else None,
         allocated_at=times["allocated_at"],
         exposed_at=times["exposed_at"],
@@ -168,21 +205,23 @@ def reduce_rows(
         refuse_assignment_invalid("invalid_population", details=population)
     if all_periods and period is not None:
         refuse_assignment_invalid("period_and_all_periods_conflict")
-    selection = _Selection(experiment, version, period, key)
-    selected_records = []
-    for record in records:
-        if record.get(mapped["experiment"]) != experiment:
-            continue
-        row_version = record.get(mapped["version"])
-        if row_version is None:
-            refuse_assignment_invalid("missing_version")
-        if version is not None and row_version != version:
-            continue
-        raw_period = record.get(mapped["period"]) if "period" in mapped else None
-        row_period = None if _is_missing(raw_period) else raw_period
-        if period is not None and row_period != period:
-            continue
-        selected_records.append(dict(record))
+    selection = _Selection(experiment, key)
+    selected_period = None if period is None else str(period)
+    period_column = mapped.get("period")
+    scoped = [dict(record) for record in records if record.get(mapped["experiment"]) == experiment]
+    for row in scoped:
+        row[mapped["version"]] = canonical_version(row.get(mapped["version"]))
+    if period_column is not None:
+        _canonicalize_periods(scoped, period_column)
+    selected_records = [
+        row
+        for row in scoped
+        if (version is None or row[mapped["version"]] == version)
+        and (
+            selected_period is None
+            or (period_column is not None and row.get(period_column) == selected_period)
+        )
+    ]
     for identity_role in ("unit", "cluster"):
         column = mapped.get(identity_role)
         if column is None:
@@ -195,11 +234,7 @@ def reduce_rows(
         for index, value in zip(positions, canonical, strict=True):
             selected_records[index][column] = value
     state = _ValidationState(set(), {}, {})
-    projected = [
-        row
-        for record in selected_records
-        if (row := _project_record(record, mapped, selection, state)) is not None
-    ]
+    projected = [_project_record(record, mapped, selection, state) for record in selected_records]
     if not projected:
         refuse_assignment_invalid("empty_assignment_selection")
     versions = tuple(sorted({row.version for row in projected}))
@@ -220,8 +255,8 @@ def reduce_rows(
     else:
         counts = Counter((row.version, row.period, row.arm) for row in projected)
 
-    def order(row: AssignmentRow) -> tuple[int, str, str, str]:
-        return (row.version, row.period or "", row.unit, row.cluster or "")
+    def order(row: AssignmentRow) -> tuple[int, bool, str, str, str]:
+        return (row.version, row.period is not None, row.period or "", row.unit, row.cluster or "")
 
     projected.sort(key=order)
     return ReducedAssignment(
@@ -270,6 +305,11 @@ def exposure_rows(
                 else None
             )
             output.append(
-                (identity, period, arm, assignments.get(following) if following else None)
+                (
+                    identity,
+                    period,
+                    arm,
+                    assignments.get(following) if following is not None else None,
+                )
             )
     return tuple(output)

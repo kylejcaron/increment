@@ -6,6 +6,8 @@ from collections.abc import Mapping
 from typing import Any
 
 from increment._assignment_ledger_contract import (
+    INT64_MAX,
+    INT64_MIN,
     ReducedAssignment,
     _is_missing,
     validate_roles,
@@ -64,6 +66,57 @@ def _validate_selected(
     return identity, version_column, period_column, arm_column
 
 
+def _validate_key(roles: Mapping[str, str], key: str | None) -> None:
+    if key not in (None, "unit", "cluster"):
+        refuse_assignment_invalid("invalid_key", details=key)
+    if key == "cluster" and "cluster" not in roles:
+        refuse_assignment_invalid("missing_cluster_role")
+    if key != "cluster" and "unit" not in roles:
+        refuse_assignment_invalid("missing_unit_role")
+
+
+def _canonical_versions(relation: Any, column: str) -> Any:
+    """Refuse versions that are not integral int64 values, then cast the column to int64."""
+    values = relation[column]
+    dtype = values.type()
+    if not (dtype.is_integer() or dtype.is_floating() or dtype.is_decimal() or dtype.is_null()):
+        refuse_assignment_invalid("invalid_version", details=str(dtype))
+    if dtype.is_null():
+        if not relation.limit(1).execute(limit=None).empty:
+            refuse_assignment_invalid("missing_version")
+        return relation.mutate({column: values.cast("int64")})
+    missing = values.isnull()
+    if dtype.is_floating():
+        missing = missing | values.isnan()
+        out_of_range = (values >= 2.0**63) | (values < -(2.0**63)) | values.isinf()
+    else:
+        out_of_range = (values > INT64_MAX) | (values < INT64_MIN)
+    if not relation.filter(missing).limit(1).execute(limit=None).empty:
+        refuse_assignment_invalid("missing_version")
+    # Missing and out-of-range rows are replaced first, so round() only casts in-range values.
+    safe = (missing | out_of_range).ifelse(0, values)
+    fractional = safe.round(0) != safe
+    if not relation.filter(out_of_range | fractional).limit(1).execute(limit=None).empty:
+        refuse_assignment_invalid("invalid_version", details=column)
+    return relation.mutate({column: values.cast("int64")})
+
+
+def _canonical_periods(relation: Any, column: str) -> Any:
+    """Render period values as strings so selection matches the frame canonical identity.
+
+    Only dtypes whose backend text rendering equals Python's str() are admitted. Dates use an
+    explicit ISO format because backend date-to-text casts depend on session settings.
+    """
+    dtype = relation[column].type()
+    if not (dtype.is_string() or dtype.is_integer() or dtype.is_date() or dtype.is_null()):
+        refuse_assignment_invalid("unsupported_period_type", details=str(dtype))
+    if dtype.is_date():
+        rendered = relation[column].strftime("%Y-%m-%d")
+    else:
+        rendered = relation[column].cast("string")
+    return relation.mutate({column: rendered})
+
+
 class Ledger:
     """Validate and reduce an identity-bearing warehouse assignment relation."""
 
@@ -78,16 +131,29 @@ class Ledger:
         if missing:
             refuse_assignment_invalid("relation_columns_missing", details=sorted(missing))
 
-    def _selected(self, experiment: str, version: int | None, period: str | None) -> Any:
+    def _scoped(self, experiment: str) -> Any:
         relation = self._relation.filter(self._relation[self.roles["experiment"]] == experiment)
+        if "period" in self.roles:
+            relation = _canonical_periods(relation, self.roles["period"])
+        relation = _canonical_versions(relation, self.roles["version"])
+        return relation
+
+    def _selected(self, experiment: str, version: int | None, period: str | None) -> Any:
+        relation = self._scoped(experiment)
         if version is not None:
             relation = relation.filter(relation[self.roles["version"]] == version)
         if period is not None:
             if "period" in self.roles:
-                relation = relation.filter(relation[self.roles["period"]] == period)
+                relation = relation.filter(relation[self.roles["period"]] == str(period))
             else:
                 relation = relation.limit(0)
         return relation
+
+    def versions(self, experiment: str) -> tuple[int, ...]:
+        """Return the distinct canonical allocation versions present for the experiment."""
+        column = self.roles["version"]
+        values = self._scoped(experiment).select(column).distinct().execute(limit=None)[column]
+        return tuple(sorted(int(value) for value in values))
 
     def reduce(
         self,
@@ -100,12 +166,7 @@ class Ledger:
         key: str | None = None,
     ) -> ReducedAssignment:
         """Filter and aggregate assignment counts in the warehouse."""
-        if key not in (None, "unit", "cluster"):
-            refuse_assignment_invalid("invalid_key", details=key)
-        if key == "cluster" and "cluster" not in self.roles:
-            refuse_assignment_invalid("missing_cluster_role")
-        if key != "cluster" and "unit" not in self.roles:
-            refuse_assignment_invalid("missing_unit_role")
+        _validate_key(self.roles, key)
         if population not in {"assigned", "triggered"}:
             refuse_assignment_invalid("invalid_population", details=population)
         if all_periods and period is not None:
@@ -195,6 +256,7 @@ class Ledger:
         key: str | None = None,
     ) -> ReducedAssignment:
         """Materialize full assignment rows only for callers that explicitly request them."""
+        _validate_key(self.roles, key)
         selected = self._selected(experiment, version, period)
         return FrameLedger(selected.execute(limit=None), self.roles).reduce(
             experiment=experiment,
