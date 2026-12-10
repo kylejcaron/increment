@@ -231,8 +231,9 @@ _register_warning(
     lambda: _CLUSTER_BASELINE_CAVEAT,
 )
 
-# Emitted on the clustered sitewide path: a treated unit with no exposure
-# row is invisible to the enrolled count, so the baseline omits its volume.
+# Emitted on the clustered sitewide path: a treated unit with no exposure row is invisible
+# to the enrolled count, so the baseline subtraction omits its treatment effect while its
+# treated volume stays in the counterfactual baseline.
 _CLUSTER_BASELINE_CAVEAT = (
     "sitewide under a declared cluster: the whole-site baseline assumes the "
     "enrolled units exhaust the treated population. Under cluster "
