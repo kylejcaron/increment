@@ -24,11 +24,12 @@ from integration.warehouse_execution._assignment_identity import (
     legacy_wire_rows,
     run_assignment_identity_probe,
 )
+from tests._unit_boundary import backend_fixture
 
 pytestmark = pytest.mark.integration
 
 
-@pytest.fixture
+@backend_fixture()
 def con():
     connection = ibis.duckdb.connect()
     yield connection
