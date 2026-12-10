@@ -549,6 +549,11 @@ DEFINITION_REFUSALS: dict[str, RefusalSpec] = {
     "definition.unit_day.created_at_timezone": RefusalSpec(
         "definition.unit_day.created_at_timezone", DefinitionError, _render_definition_message
     ),
+    "definition.unit_day.observation_cutoff_timezone": RefusalSpec(
+        "definition.unit_day.observation_cutoff_timezone",
+        DefinitionError,
+        _render_definition_message,
+    ),
     "definition.unit_day.manifest_extension_absent": RefusalSpec(
         "definition.unit_day.manifest_extension_absent", DefinitionError, _render_definition_message
     ),

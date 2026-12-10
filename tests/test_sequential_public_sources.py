@@ -1881,7 +1881,13 @@ def _certified_fixture_evidence():
 
 
 def _native_inputs(
-    law, *, uptake_only=False, unbounded_retention=False, triggered=False, registration_q=None
+    law,
+    *,
+    uptake_only=False,
+    unbounded_retention=False,
+    triggered=False,
+    registration_q=None,
+    window_days=2,
 ):
     from datetime import UTC, datetime
 
@@ -1917,7 +1923,7 @@ def _native_inputs(
                 "type": "conversion" if law == "bernoulli" else "mean",
                 "entity": "unit_id",
                 "fact": "outcome_event",
-                "window_days": 2,
+                "window_days": window_days,
                 "preferred_direction": "increase",
                 **({"aggregation": "sum"} if law in ("gaussian", "scalar_mean") else {}),
             }
@@ -1957,11 +1963,15 @@ def _native_inputs(
                 "name": "outcome",
                 "type": "ratio",
                 "entity": "unit_id",
-                "numerator": {"fact": "outcome_event", "aggregation": "sum", "window_days": 2},
+                "numerator": {
+                    "fact": "outcome_event",
+                    "aggregation": "sum",
+                    "window_days": window_days,
+                },
                 "denominator": {
                     "fact": "denominator_event",
                     "aggregation": "sum",
-                    "window_days": 2,
+                    "window_days": window_days,
                 },
                 "preferred_direction": "increase",
             }
@@ -1974,7 +1984,7 @@ def _native_inputs(
             {
                 "control_group": "control",
                 "one_sided": False,
-                "uptake": {"fact": "clicked", "window_days": 2},
+                "uptake": {"fact": "clicked", "window_days": window_days},
                 "exclusion_restriction": {"justification": "inert encouragement"},
             }
         )

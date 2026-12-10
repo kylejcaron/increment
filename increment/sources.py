@@ -1459,8 +1459,15 @@ def _validated_compliance_payload(
             for group, count in assignment_counts.items()
             if group not in {MIXED_ASSIGNMENT_LABEL, UNASSIGNED_LABEL}
         }
-        compliance_counts = {arm.group_id: arm.n_units for arm in compliance.arms}
-        if real_counts != compliance_counts:
+        # A cut cohort is a subset of every enrolled unit; an uncut cohort is the full enrollment.
+        cohort_counts = {arm.group_id: arm.n_units for arm in compliance.arms}
+        if compliance.observation_cutoff is None:
+            agrees = real_counts == cohort_counts
+        else:
+            agrees = set(real_counts) == set(cohort_counts) and all(
+                cohort_counts[group] <= real_counts[group] for group in cohort_counts
+            )
+        if not agrees:
             invalid_compliance_state("assignment counts differ from compliance unit counts")
     clustered = compliance.cluster is not None
     for row in rows:
@@ -1615,7 +1622,7 @@ class MomentsSource(SequentialSourceMixin):
         count_grains: set[Literal["unit", "cluster", "assignment", "triggered"]] = set()
         if self._assignment_counts is not None:
             count_grains.add("unit")
-        if self._compliance is not None and self._compliance.cluster is not None:
+        if self._exact_cluster_arms() is not None:
             count_grains.add("cluster")
         return EvidenceCapabilities(
             kind="moments",
@@ -2152,13 +2159,33 @@ class MomentsSource(SequentialSourceMixin):
             _refuse(_MOMENTS_COUNTS)
         return dict(self._assignment_counts)
 
+    def _exact_cluster_arms(self) -> tuple[ComplianceArm, ...] | None:
+        """Compliance arms whose cluster counts equal every enrolled unit's clusters.
+
+        An uncut compliance cohort is the full enrollment, so its arms are exact. A cut
+        cohort is the observation-cutoff subset: its arms answer cluster counts only when
+        each arm holds all of that arm's enrolled units, which requires assignment counts.
+        """
+        compliance = self._compliance
+        if compliance is None or compliance.cluster is None:
+            return None
+        if compliance.observation_cutoff is None:
+            return compliance.arms
+        if self._assignment_counts is None:
+            return None
+        enrolled = {
+            group: count
+            for group, count in self._assignment_counts.items()
+            if group not in {MIXED_ASSIGNMENT_LABEL, UNASSIGNED_LABEL}
+        }
+        if any(arm.n_units != enrolled[arm.group_id] for arm in compliance.arms):
+            return None
+        return compliance.arms
+
     def cluster_counts(self) -> dict[str, int]:
-        if self._compliance is not None and self._compliance.cluster is not None:
-            return {
-                arm.group_id: arm.n_clusters
-                for arm in self._compliance.arms
-                if arm.n_clusters is not None
-            }
+        arms = self._exact_cluster_arms()
+        if arms is not None:
+            return {arm.group_id: arm.n_clusters for arm in arms if arm.n_clusters is not None}
         from increment._evidence_refusals import refuse_cluster, require_evidence
 
         require_evidence(self, cluster=True)

@@ -1067,7 +1067,9 @@ def _extension_relation(ref: ExtensionRefBase, *, artifact_id: UUID, generation_
         )
 
 
-class UnitDayArtifactManifest(_ArtifactBase):
+class UnitDayArtifactManifest(_ExplicitOnlyFields, _ArtifactBase):
+    _explicit_only_fields: ClassVar[frozenset[str]] = frozenset({"observation_cutoff_ts"})
+
     artifact_format: Literal[1] = 1
     artifact_id: UUID
     generation_id: UUID
@@ -1081,6 +1083,7 @@ class UnitDayArtifactManifest(_ArtifactBase):
     metric_measures: tuple[MetricMeasure, ...]
     context: ArtifactContext
     extensions: tuple[ArtifactExtensionRef, ...] = ()
+    observation_cutoff_ts: datetime | None = None
     manifest_sha256: str
 
     _validate_manifest_sha = field_validator("manifest_sha256")(
@@ -1099,6 +1102,18 @@ class UnitDayArtifactManifest(_ArtifactBase):
             _definition_refusal(
                 "definition.unit_day.created_at_timezone",
                 "created_at must be timezone-aware",
+            )
+        return value.astimezone(UTC)
+
+    @field_validator("observation_cutoff_ts")
+    @classmethod
+    def _observation_cutoff_utc(cls, value: datetime | None) -> datetime | None:
+        if value is None:
+            return None
+        if value.tzinfo is None or value.utcoffset() is None:
+            _definition_refusal(
+                "definition.unit_day.observation_cutoff_timezone",
+                "observation_cutoff_ts must be timezone-aware",
             )
         return value.astimezone(UTC)
 

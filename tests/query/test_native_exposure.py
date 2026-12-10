@@ -17,8 +17,9 @@ from __future__ import annotations
 import datetime as dt
 import warnings
 from collections.abc import Callable, Iterable, Mapping
+from pathlib import Path
 from statistics import fmean
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 import ibis
 import pyarrow as pa
@@ -34,13 +35,16 @@ from increment import (
     from_unit_day_artifact,
     run,
 )
-from increment.artifacts import artifact_context, publish_unit_day_artifact
+from increment.artifacts import SourceSnapshotEvidence, artifact_context, publish_unit_day_artifact
 from increment.errors import CapabilityError, InvalidRequestError
 from increment.estimators import estimate_cate
 from increment.query.fact_resolution import NullValueCount, null_value_count
+from increment.query.session import WarehouseArtifactStore
 from increment.results import LiftEstimate
+from increment.semantics.design import Encouragement, ExclusionRestriction, UptakeSpec
 from increment.semantics.models import Fact
 from increment.workflows import allocation_history, metrics
+from tests._evidence_requests import _moments
 from tests.analysis_factory import bound_source, held_source, view_readout
 from tests.source_conformance import _captured_source_session
 from tests.warning_codes import warning_codes, warning_context
@@ -1388,3 +1392,323 @@ def test_local_start_day_capture_opens_at_preperiod_midnight(tmp_path):
     finally:
         cast(Any, resolver).close()
         con.disconnect()
+
+
+_CUTOFF_YAML = """
+dialect: duckdb
+fact_sources:
+  - name: events
+    sql: SELECT * FROM events
+    timestamp_column: ts
+    entities: [user_id]
+    facts:
+      - name: revenue
+        column: value
+      - name: enrolled
+        column: null
+      - name: clicked
+        column: null
+exposures:
+  - name: assignment
+    fact: enrolled
+metrics:
+  - name: revenue
+    type: mean
+    entity: user_id
+    fact: revenue
+    aggregation: sum
+    window_days: 1
+experiments:
+  - name: exp
+    exposure: assignment
+    unit: user_id
+    start: 2025-03-01T00:00:00
+    end: 2025-03-31T00:00:00
+    control_group: C
+    plan:
+      secondaries: [revenue]
+    design:
+      mechanism: encouragement
+      uptake:
+        fact: clicked
+      one_sided: true
+      exclusion_restriction:
+        justification: Only uptake changes the outcome
+"""
+
+_CUTOFF = dt.datetime(2025, 3, 9, 9, 0, tzinfo=dt.UTC)
+
+
+def _cutoff_event(uid: str, arm: str, event: str, value: float, ts: dt.datetime) -> dict[str, Any]:
+    return {
+        "user_id": uid,
+        "group_id": arm,
+        "ts": ts,
+        "event": event,
+        "value": value,
+        "experiment_id": "exp",
+    }
+
+
+def _cutoff_analysis(
+    tmp_path,
+    late_enrolled_at: dt.datetime,
+    store: Literal["auto", "always", "none"] = "auto",
+    definitions_yaml: str = _CUTOFF_YAML,
+):
+    """Two pre-cutoff units per arm, plus one treatment enrollment at *late_enrolled_at*.
+
+    Pre-cutoff outcomes are C=[2, 4] and T=[6, 8], all inside the one-day window.
+    """
+    enrolled = dt.datetime(2025, 3, 1, 10)
+    revenue = dt.datetime(2025, 3, 1, 12)
+    rows = [
+        _cutoff_event("C1", "C", "enrolled", 0.0, enrolled),
+        _cutoff_event("C2", "C", "enrolled", 0.0, enrolled),
+        _cutoff_event("T1", "T", "enrolled", 0.0, enrolled),
+        _cutoff_event("T2", "T", "enrolled", 0.0, enrolled),
+        _cutoff_event("C1", "C", "revenue", 2.0, revenue),
+        _cutoff_event("C2", "C", "revenue", 4.0, revenue),
+        _cutoff_event("T1", "T", "revenue", 6.0, revenue),
+        _cutoff_event("T2", "T", "revenue", 8.0, revenue),
+        _cutoff_event("T1", "T", "clicked", 0.0, revenue),
+        _cutoff_event("T3", "T", "enrolled", 0.0, late_enrolled_at),
+    ]
+    con = ibis.duckdb.connect()
+    con.create_table("events", obj=rows)
+    experiment, resolver = from_definitions(
+        _write_defs(tmp_path, definitions_yaml),
+        con,
+        experiment_name="exp",
+        source_snapshot_evidence=SourceSnapshotEvidence(_CUTOFF),
+        store=store,
+    )
+    return con, experiment, resolver
+
+
+def _outcome_arms(resolver) -> dict[str, tuple[int, float]]:
+    """Per-arm (outcome n, outcome mean) from the live moments the readout consumes."""
+    source = bound_source(resolver)
+    metric = next(item for item in source.context.metrics if item.name == "revenue")
+    return {
+        row["group_id"]: (row["n"], row["ref_y"] + row["cy1"] / row["n"])
+        for row in _moments(source, metric, grain="total")
+    }
+
+
+def test_materialized_outcomes_exclude_post_cutoff_enrollment_on_repeat_reads(tmp_path):
+    """A materialized spine built from the cutoff cohort drops late enrollees on each read."""
+    con, _experiment, resolver = _cutoff_analysis(
+        tmp_path, dt.datetime(2025, 3, 9, 10), store="always"
+    )
+    try:
+        assert _outcome_arms(resolver) == {"C": (2, 3.0), "T": (2, 7.0)}
+        assert _outcome_arms(resolver) == {"C": (2, 3.0), "T": (2, 7.0)}
+    finally:
+        resolver.close()
+        con.disconnect()
+
+
+def test_adopted_outcomes_exclude_post_cutoff_enrollment_like_live(tmp_path):
+    con, experiment, resolver = _cutoff_analysis(tmp_path, dt.datetime(2025, 3, 9, 10))
+    adopted = None
+    try:
+        con.raw_sql("CREATE SCHEMA IF NOT EXISTS artifacts")
+        store = WarehouseArtifactStore(con, schema_name="artifacts")
+        context = artifact_context(experiment, resolver)
+        reference = publish_unit_day_artifact(experiment, resolver, store)
+        adopted = from_unit_day_artifact(store, reference, expected_context=context)
+        assert _outcome_arms(adopted[1]) == {"C": (2, 3.0), "T": (2, 7.0)}
+    finally:
+        if adopted is not None:
+            adopted[1].close()
+        resolver.close()
+        con.disconnect()
+
+
+_CUTOFF_DESIGN = Encouragement(
+    control_group="C",
+    uptake=UptakeSpec(fact="clicked"),
+    exclusion_restriction=ExclusionRestriction(justification="Only uptake changes the outcome"),
+    one_sided=True,
+)
+
+
+def _cutoff_compliance_arms(summary) -> dict[str, tuple[int, float]]:
+    return {arm.group_id: (arm.n_units, arm.uptake_total) for arm in summary.arms}
+
+
+def test_compliance_excludes_post_cutoff_enrollment_like_outcomes(tmp_path):
+    con, _, resolver = _cutoff_analysis(tmp_path, dt.datetime(2025, 3, 9, 10))
+    try:
+        summary = bound_source(resolver).compliance_summary(_CUTOFF_DESIGN)
+        assert _cutoff_compliance_arms(summary) == {"C": (2, 0.0), "T": (2, 1.0)}
+    finally:
+        resolver.close()
+        con.disconnect()
+
+
+# An open-ended experiment has no declared horizon, so the day axis follows the data.
+_OPEN_ENDED_CUTOFF_YAML = _CUTOFF_YAML.replace("    end: 2025-03-31T00:00:00\n", "")
+
+
+def test_compliance_dates_stop_at_the_cutoff_for_post_cutoff_enrollment(tmp_path):
+    """A post-cutoff enrollee does not extend the compliance day axis past the cutoff."""
+    con, _, resolver = _cutoff_analysis(
+        tmp_path, dt.datetime(2025, 3, 20, 10), definitions_yaml=_OPEN_ENDED_CUTOFF_YAML
+    )
+    try:
+        days = sorted(str(day) for day in bound_source(resolver).compliance_dates())
+        assert days[-1] == "2025-03-01"
+    finally:
+        resolver.close()
+        con.disconnect()
+
+
+def test_adopted_compliance_dates_stop_at_the_cutoff_like_live(tmp_path):
+    con, experiment, resolver = _cutoff_analysis(
+        tmp_path, dt.datetime(2025, 3, 20, 10), definitions_yaml=_OPEN_ENDED_CUTOFF_YAML
+    )
+    adopted = None
+    try:
+        con.raw_sql("CREATE SCHEMA IF NOT EXISTS artifacts")
+        store = WarehouseArtifactStore(con, schema_name="artifacts")
+        context = artifact_context(experiment, resolver)
+        reference = publish_unit_day_artifact(experiment, resolver, store)
+        adopted = from_unit_day_artifact(store, reference, expected_context=context)
+        live_days = sorted(str(day) for day in bound_source(resolver).compliance_dates())
+        adopted_days = sorted(str(day) for day in bound_source(adopted[1]).compliance_dates())
+        assert adopted_days == live_days
+    finally:
+        if adopted is not None:
+            adopted[1].close()
+        resolver.close()
+        con.disconnect()
+
+
+def test_compliance_dates_stop_at_the_cutoff_under_a_declared_horizon(tmp_path):
+    """A declared horizon does not extend the compliance day axis past the snapshot cutoff."""
+    con, _, resolver = _cutoff_analysis(tmp_path, dt.datetime(2025, 3, 20, 10))
+    try:
+        days = sorted(str(day) for day in bound_source(resolver).compliance_dates())
+        assert days[-1] == "2025-03-09"
+    finally:
+        resolver.close()
+        con.disconnect()
+
+
+def test_adopted_compliance_dates_match_live_under_a_declared_horizon(tmp_path):
+    con, experiment, resolver = _cutoff_analysis(tmp_path, dt.datetime(2025, 3, 20, 10))
+    adopted = None
+    try:
+        con.raw_sql("CREATE SCHEMA IF NOT EXISTS artifacts")
+        store = WarehouseArtifactStore(con, schema_name="artifacts")
+        context = artifact_context(experiment, resolver)
+        reference = publish_unit_day_artifact(experiment, resolver, store)
+        adopted = from_unit_day_artifact(store, reference, expected_context=context)
+        live_days = sorted(str(day) for day in bound_source(resolver).compliance_dates())
+        adopted_days = sorted(str(day) for day in bound_source(adopted[1]).compliance_dates())
+        assert live_days[-1] == "2025-03-09"
+        assert adopted_days == live_days
+    finally:
+        if adopted is not None:
+            adopted[1].close()
+        resolver.close()
+        con.disconnect()
+
+
+def test_group_data_assigned_counts_keep_post_cutoff_enrollee(tmp_path):
+    """The dashboard's assigned count includes a unit enrolled after the cutoff; that unit has
+    no observed outcome, so it is not eligible."""
+    con, _, resolver = _cutoff_analysis(tmp_path, dt.datetime(2025, 3, 9, 10))
+    try:
+        metric = next(item for item in resolver._binding.metrics if item.name == "revenue")
+        cells = {
+            row.group_id: row
+            for row in bound_source(resolver).dashboard_group_data(metrics=(metric,))
+        }
+        assert (cells["C"].assigned_units, cells["C"].eligible_units) == (2, 2)
+        assert (cells["T"].assigned_units, cells["T"].eligible_units) == (3, 2)
+    finally:
+        resolver.close()
+        con.disconnect()
+
+
+def test_adopted_compliance_excludes_post_cutoff_enrollment_like_live(tmp_path):
+    con, experiment, resolver = _cutoff_analysis(tmp_path, dt.datetime(2025, 3, 9, 10))
+    adopted = None
+    try:
+        con.raw_sql("CREATE SCHEMA IF NOT EXISTS artifacts")
+        store = WarehouseArtifactStore(con, schema_name="artifacts")
+        context = artifact_context(experiment, resolver)
+        reference = publish_unit_day_artifact(experiment, resolver, store)
+        adopted = from_unit_day_artifact(store, reference, expected_context=context)
+        summary = bound_source(adopted[1]).compliance_summary(_CUTOFF_DESIGN)
+        assert _cutoff_compliance_arms(summary) == {"C": (2, 0.0), "T": (2, 1.0)}
+    finally:
+        if adopted is not None:
+            adopted[1].close()
+        resolver.close()
+        con.disconnect()
+
+
+@pytest.mark.parametrize(
+    ("late_enrolled_at", "treatment_outcome_n"),
+    [
+        # Exactly at the cutoff is still observed, so the unit is an eligible zero.
+        (dt.datetime(2025, 3, 9, 9, 0), 3),
+        # One microsecond after the cutoff is excluded from outcomes.
+        (dt.datetime(2025, 3, 9, 9, 0, 0, 1), 2),
+        # Earlier the same day is observed, so the unit stays eligible.
+        (dt.datetime(2025, 3, 9, 8, 0), 3),
+        # Later the same day is after the cutoff, so the unit is excluded.
+        (dt.datetime(2025, 3, 9, 10, 0), 2),
+        # The next day is after the cutoff, so the unit is excluded.
+        (dt.datetime(2025, 3, 10, 8, 0), 2),
+    ],
+)
+def test_cutoff_boundary_controls_decide_outcome_eligibility(
+    tmp_path, late_enrolled_at, treatment_outcome_n
+):
+    """Control: only exposures strictly after the observation cutoff leave the outcome cohort."""
+    con, experiment, resolver = _cutoff_analysis(tmp_path, late_enrolled_at)
+    try:
+        outcomes = _outcome_arms(resolver)
+        assert outcomes["C"] == (2, pytest.approx(3.0))
+        treatment_n, treatment_mean = outcomes["T"]
+        assert treatment_n == treatment_outcome_n
+        # The third treatment unit contributes a zero when it is eligible.
+        expected_mean = 7.0 if treatment_n == 2 else 14.0 / 3.0
+        assert treatment_mean == pytest.approx(expected_mean)
+        assert _enrolled_by_arm((experiment, resolver)) == {"C": 2, "T": 3}
+    finally:
+        cast(Any, resolver).close()
+        con.disconnect()
+
+
+def _asof_cells(directory: Path, late_enrolled_at: dt.datetime) -> dict[tuple[str, Any], Any]:
+    """Per-arm, per-day as-of outcome values from the live as-of view."""
+    con, experiment, resolver = _cutoff_analysis(directory, late_enrolled_at)
+    try:
+        rows = view_readout(experiment, resolver, View(view="asof", grain="asof", values=True))
+        return {
+            (row.group_id, row.ds): None if row.value is None else row.value.value for row in rows
+        }
+    finally:
+        cast(Any, resolver).close()
+        con.disconnect()
+
+
+def test_asof_view_excludes_same_day_post_cutoff_enrollment_like_next_day(tmp_path):
+    """A same-day enrollment after the cutoff adds no as-of outcome row, as a next-day one does."""
+    same_day = tmp_path / "same_day"
+    next_day = tmp_path / "next_day"
+    same_day.mkdir()
+    next_day.mkdir()
+    observed = _asof_cells(same_day, dt.datetime(2025, 3, 9, 10))
+    excluded = _asof_cells(next_day, dt.datetime(2025, 3, 10, 8))
+    assert observed
+    assert observed == excluded
+    by_group = sorted(observed.items(), key=lambda item: item[0][1])
+    latest = {group: value for (group, _ds), value in by_group}
+    assert latest == pytest.approx({"C": 3.0, "T": 7.0})

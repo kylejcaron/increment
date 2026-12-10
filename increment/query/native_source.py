@@ -121,6 +121,7 @@ from increment.query.builders import (
     join_unit_covariates,
     measure_rows,
     metric_events,
+    observed_outcome_cohort,
     outcome_rows,
     panel_rows,
     panel_spine,
@@ -135,6 +136,7 @@ from increment.query.builders import (
     unit_day_panel,
     unit_day_spine_stats,
     unit_totals,
+    units_after_cutoff,
     warn_censored_units,
     window_bound_stats,
     winsorize_unit_totals,
@@ -316,6 +318,65 @@ def _fact_freshness_table(fact_tbl: Table, fact: str) -> Table:
     """
     scoped = fact_tbl.filter(fact_tbl.event == fact)
     return scoped.aggregate(loaded_through=scoped.ts.max())
+
+
+def _enrolled_accounting(enrolled: Table, observed: Table, keys: Sequence[str]) -> Table:
+    """Assigned accounting over every enrolled unit.
+
+    *enrolled* holds one ``enrolled`` count per key. *observed* holds the units the
+    observation cutoff left in the readout: ``observed_units`` is their number, and
+    ``no_observed`` and ``not_mature`` their exclusions. An enrolled unit that *observed*
+    omits was enrolled after the cutoff, so it has no observed outcome and counts as
+    ``no_observed``.
+    """
+    joined = enrolled.left_join(observed, list(keys))
+    return joined.mutate(
+        assigned=joined.enrolled,
+        no_observed=ibis.coalesce(joined.no_observed, 0)
+        + joined.enrolled
+        - ibis.coalesce(joined.observed_units, 0),
+        not_mature=ibis.coalesce(joined.not_mature, 0),
+    ).drop("enrolled", "observed_units")
+
+
+def _display_group_summary(
+    combined: Table, accounting_rows: Sequence[Table], metrics: Sequence[Metric], exposures: Table
+) -> Table:
+    """Display-grade group summary: normalized per-metric moments joined onto assigned accounting."""
+    keys = ["metric", "__request", "group_id"]
+    window = ibis.window(group_by=keys)
+    scaled = combined.mutate(
+        scale_y=combined.y.abs().max().over(window),
+        scale_y_den=combined.y_den.abs().max().over(window),
+    )
+    normalized = scaled.mutate(
+        y=scaled.y / (scaled.scale_y > 0).ifelse(scaled.scale_y, 1.0),
+        y_den=scaled.y_den / (scaled.scale_y_den > 0).ifelse(scaled.scale_y_den, 1.0),
+    )
+    scales = scaled.group_by(keys).aggregate(
+        scale_y=scaled.scale_y.max(), scale_y_den=scaled.scale_y_den.max()
+    )
+    summary = group_summary(normalized, by=["__request"]).left_join(scales, keys)
+    all_units = ibis.union(*accounting_rows)
+    enrolled = ibis.union(
+        *(
+            exposures.group_by("group_id")
+            .aggregate(enrolled=exposures.unit_id.nunique())
+            .mutate(metric=ibis.literal(item.name), __request=ibis.literal(index))
+            for index, item in enumerate(metrics)
+        )
+    )
+    observed_accounting = all_units.group_by(keys).aggregate(
+        observed_units=all_units.count(),
+        no_observed=ibis.coalesce(all_units.count(where=~all_units.observed), 0),
+        not_mature=ibis.coalesce(
+            all_units.count(where=all_units.observed & ~all_units.complete), 0
+        ),
+        observation_end=all_units.observation_end.max(),
+        event_count=all_units.event_count.sum(where=all_units.observed & all_units.complete),
+    )
+    accounting = _enrolled_accounting(enrolled, observed_accounting, keys)
+    return accounting.left_join(summary, keys, rname="{name}_summary")
 
 
 class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin):
@@ -3024,6 +3085,10 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
             if den_events is not None:
                 den_events = self._after_trigger_events(den_events, exposures)
             outcome_exposures = exposures.mutate(first_exposure_ts=exposures.first_trigger_ts)
+        observed_cutoff = None if evidence is None else evidence.observation_cutoff_ts
+        outcome_exposures = observed_outcome_cohort(
+            outcome_exposures, outcome_exposures.first_exposure_ts, observed_cutoff
+        )
         spine_experiment, horizon, spine_end = self._metric_spine_bounds(
             metric, horizon_metrics=horizon_metrics
         )
@@ -3487,11 +3552,22 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
         table = self._get_fact_table(uptake_fs)
         uptake = self._uptake_source_events(table, design.uptake.fact)
         exposures = self._get_exposures()
-        spine = panel_spine(
-            exposures,
-            self._experiment,
-            end_date=compliance_event_horizon(exposures, uptake, self._experiment),
+        observed = observed_outcome_cohort(
+            exposures, exposures.first_exposure_ts, self._site_observation_cutoff()
         )
+        horizon = compliance_event_horizon(observed, uptake, self._experiment)
+        spine = panel_spine(observed, self._experiment, end_date=horizon)
+        evidence = self._session.source_snapshot_evidence
+        if evidence is not None:
+            # Uptake after the cutoff is unobserved even when the experiment declares a horizon;
+            # panel_spine ignores end_date for declared horizons, so cap the built spine.
+            snapshot_edge, _ = _effective_snapshot_edge(
+                evidence.observation_cutoff_ts,
+                evidence.complete_through_by_feed.get(uptake_fs.name),
+                self._experiment.day_boundary_offset,
+                self._experiment.observation_horizon_day,
+            )
+            spine = spine.filter(spine.ds <= ibis.literal(snapshot_edge))
         days = spine.filter(spine.ds.notnull()).select("ds").distinct().order_by("ds")
         return [row["ds"] for row in self._session.fetch_arrow(days).to_pylist()]
 
@@ -3617,14 +3693,18 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
                     _window_complete=window_complete,
                     _observation_end=observation_end,
                 )
-                accounting = flagged.group_by("group_id").aggregate(
-                    assigned=flagged.unit_id.nunique(),
+                enrolled = exposures.group_by("group_id").aggregate(
+                    enrolled=exposures.unit_id.nunique()
+                )
+                observed = flagged.group_by("group_id").aggregate(
+                    observed_units=flagged.unit_id.nunique(),
                     no_observed=flagged.unit_id.nunique(where=~flagged._has_observed_day),
                     not_mature=flagged.unit_id.nunique(
                         where=flagged._has_observed_day & ~flagged._window_complete
                     ),
                     observation_end=flagged._observation_end.max(),
                 )
+                accounting = _enrolled_accounting(enrolled, observed, ["group_id"])
                 eligible_days = flagged.semi_join(raw_totals.select("unit_id"), "unit_id")
                 event_dense = window_bound_stats(eligible_days, metric)
                 if isinstance(metric, RetentionMetric):
@@ -3732,6 +3812,17 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
             uptake_events = uptake_events.filter(
                 _local_date(uptake_events.ts, self._experiment) <= ibis.literal(as_of)
             )
+        # The compliance cohort is the population the cutoff observed: a unit anchored after
+        # the cutoff must not count as a non-uptaker. The summary names the cutoff only when
+        # it removed an enrolled unit; otherwise the cohort is the full enrollment.
+        anchor = exposures.first_trigger_ts if triggered else exposures.first_exposure_ts
+        cutoff = self._site_observation_cutoff()
+        removed_units = units_after_cutoff(exposures, anchor, cutoff)
+        cutoff_removed_units = (
+            removed_units is not None
+            and self._session.fetch_arrow(removed_units.limit(1)).num_rows > 0
+        )
+        exposures = observed_outcome_cohort(exposures, anchor, cutoff)
         uptake_exposures = exposures
         if triggered:
             uptake_exposures = self._get_exposures().semi_join(
@@ -3796,6 +3887,7 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
             cluster=cluster,
             as_of=as_of,
             arms=tuple(ComplianceArm(**row) for row in rows.values()),
+            observation_cutoff=cutoff if cutoff_removed_units else None,
         )
 
     def _preflight_breakout(self, breakout: Breakout, *, operation: str) -> FactSource:
@@ -4250,6 +4342,8 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
         if first.population == "triggered":
             anchors = exposures.mutate(first_exposure_ts=exposures.first_trigger_ts)
         evidence = self._session.source_snapshot_evidence
+        observed_cutoff = None if evidence is None else evidence.observation_cutoff_ts
+        anchors = observed_outcome_cohort(anchors, anchors.first_exposure_ts, observed_cutoff)
         experiment = self._experiment
         horizon = self._union_event_horizon(horizon_metrics)
         pinned_end = None
@@ -4467,33 +4561,7 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
             long.append(rows.select(*columns))
         combined = ibis.union(*long)
         if display:
-            keys = ["metric", "__request", "group_id"]
-            window = ibis.window(group_by=keys)
-            scaled = combined.mutate(
-                scale_y=combined.y.abs().max().over(window),
-                scale_y_den=combined.y_den.abs().max().over(window),
-            )
-            normalized = scaled.mutate(
-                y=scaled.y / (scaled.scale_y > 0).ifelse(scaled.scale_y, 1.0),
-                y_den=scaled.y_den / (scaled.scale_y_den > 0).ifelse(scaled.scale_y_den, 1.0),
-            )
-            scales = scaled.group_by(keys).aggregate(
-                scale_y=scaled.scale_y.max(), scale_y_den=scaled.scale_y_den.max()
-            )
-            summary = group_summary(normalized, by=["__request"]).left_join(scales, keys)
-            all_units = ibis.union(*accounting_rows)
-            accounting = all_units.group_by(keys).aggregate(
-                assigned=all_units.count(),
-                no_observed=ibis.coalesce(all_units.count(where=~all_units.observed), 0),
-                not_mature=ibis.coalesce(
-                    all_units.count(where=all_units.observed & ~all_units.complete), 0
-                ),
-                observation_end=all_units.observation_end.max(),
-                event_count=all_units.event_count.sum(
-                    where=all_units.observed & all_units.complete
-                ),
-            )
-            summary = accounting.left_join(summary, keys, rname="{name}_summary")
+            summary = _display_group_summary(combined, accounting_rows, metrics, exposures)
         elif first.grain == "total":
             summary = group_summary(combined, by=["__request"])
         else:
@@ -5461,7 +5529,12 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
             if pinned_edge is not None:
                 horizon = ibis.literal(pinned_edge)
                 outcome_edge = horizon
-                spine = panel_spine(outcome_exposures, spine_experiment, end_date=horizon)
+                outcome_cohort = observed_outcome_cohort(
+                    outcome_exposures,
+                    outcome_exposures.first_exposure_ts,
+                    evidence.observation_cutoff_ts,
+                )
+                spine = panel_spine(outcome_cohort, spine_experiment, end_date=horizon)
                 panel = _dense_unit_days(spine.filter(spine.ds.notnull()), stats).mutate(
                     metric=ibis.literal(metric.name)
                 )
@@ -6115,7 +6188,10 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
                 enrolled_counts = pinned._enrolled_counts(
                     population, through=as_of, arms=registered_arms(selected_registration)
                 )
-                cohort = anchors.filter(final_day(anchors) <= ibis.literal(as_of))
+                observed = observed_outcome_cohort(
+                    anchors, anchors.first_exposure_ts, pinned._site_observation_cutoff()
+                )
+                cohort = observed.filter(final_day(observed) <= ibis.literal(as_of))
                 metrics = {metric.name: metric for metric in pinned.context.metrics}
                 outcomes = [
                     metrics[model.metric]
@@ -6450,9 +6526,9 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
                 if spine_experiment.observation_horizon is not None
                 else horizon
             )
-            anchors = exposures.mutate(
-                first_exposure_date=_local_date(exposures.first_exposure_ts, self._experiment)
-            )
+            anchors = observed_outcome_cohort(
+                exposures, exposures.first_exposure_ts, self._site_observation_cutoff()
+            ).mutate(first_exposure_date=_local_date(exposures.first_exposure_ts, self._experiment))
             # Zero-defined outcomes keep every mature unit with an observed day.
             # Its last spine day suffices; no day expansion or outcome join is needed.
             anchors = anchors.mutate(

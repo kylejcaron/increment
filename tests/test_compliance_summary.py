@@ -986,6 +986,38 @@ def test_cube_rejects_compliance_assignment_population_disagreement(tmp_path, co
     assert error.value.code == "source.compliance_summary.invalid_state"
 
 
+def test_uncut_clustered_cube_without_assignment_counts_reports_compliance_clusters(tmp_path):
+    import pyarrow.parquet as pq
+
+    source, _pairs = clustered_source()
+    path = tmp_path / "cube.parquet"
+    source.export_moments(path)
+    rows = pq.read_table(path).to_pylist()
+    for row in rows:
+        row["assignment_counts"] = None
+    cube = MomentsSource(rows, metrics=source.context.metrics, study_id="unequal", design=design())
+    expected = {arm.group_id: arm.n_clusters for arm in _compliance(source, design()).arms}
+    assert cube.cluster_counts() == expected
+
+
+def test_cut_clustered_cube_without_assignment_counts_refuses_cluster_counts(tmp_path):
+    import pyarrow.parquet as pq
+
+    source, _pairs = clustered_source()
+    path = tmp_path / "cube.parquet"
+    source.export_moments(path)
+    rows = pq.read_table(path).to_pylist()
+    payload = json.loads(rows[0]["compliance_summary"])
+    payload["observation_cutoff"] = "2025-01-09T00:00:00+00:00"
+    for row in rows:
+        row["compliance_summary"] = payload
+        row["assignment_counts"] = None
+    cube = MomentsSource(rows, metrics=source.context.metrics, study_id="unequal", design=design())
+    with pytest.raises(CodedError) as error:
+        cube.cluster_counts()
+    assert error.value.code == "evidence.cluster_unavailable"
+
+
 def test_cube_allows_special_assignment_counts_outside_compliance(tmp_path):
     import pyarrow.parquet as pq
 
@@ -1047,6 +1079,40 @@ def test_cube_rejects_valid_compliance_arm_with_wrong_member_count(tmp_path):
     rows = pq.read_table(path).to_pylist()
     payload = json.loads(rows[0]["compliance_summary"])
     payload["arms"][1]["n_units"] += 1
+    for row in rows:
+        row["compliance_summary"] = payload
+    with pytest.raises(CodedError) as error:
+        MomentsSource(rows, metrics=source.context.metrics, study_id="witness", design=design())
+    assert error.value.code == "source.compliance_summary.invalid_state"
+
+
+def test_uncut_cube_rejects_compliance_cohort_below_enrolled_counts(tmp_path):
+    import pyarrow.parquet as pq
+
+    source = witness(("full",))
+    path = tmp_path / "cube.parquet"
+    source.export_moments(path)
+    rows = pq.read_table(path).to_pylist()
+    payload = json.loads(rows[0]["compliance_summary"])
+    assert "observation_cutoff" not in payload
+    payload["arms"][1]["n_units"] -= 1
+    for row in rows:
+        row["compliance_summary"] = payload
+    with pytest.raises(CodedError) as error:
+        MomentsSource(rows, metrics=source.context.metrics, study_id="witness", design=design())
+    assert error.value.code == "source.compliance_summary.invalid_state"
+
+
+@pytest.mark.parametrize("cutoff", ["2025-01-01T00:00:00", "not-a-timestamp", 1735689600])
+def test_cube_rejects_malformed_compliance_observation_cutoff(tmp_path, cutoff):
+    import pyarrow.parquet as pq
+
+    source = witness(("full",))
+    path = tmp_path / "cube.parquet"
+    source.export_moments(path)
+    rows = pq.read_table(path).to_pylist()
+    payload = json.loads(rows[0]["compliance_summary"])
+    payload["observation_cutoff"] = cutoff
     for row in rows:
         row["compliance_summary"] = payload
     with pytest.raises(CodedError) as error:
