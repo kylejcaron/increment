@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 from increment._moment_plan import X_SLOT_ROLES
-from increment.errors import InvalidRequestError, UnsupportedRequestError
+from increment.errors import IncrementWarning, InvalidRequestError, UnsupportedRequestError
 from increment.estimation.armstats import ArmStats, variance_slack
 from increment.estimation.variance import (
     MeanVarianceModel,
@@ -613,6 +613,37 @@ def test_zero_variance_clamped_at_ingest_accepts_a_covariance_within_its_floor()
         num_bar, den_bar, 0.0, var_den, cov, 1000, group_id="g", metric="m"
     )
     assert se_log == pytest.approx(math.sqrt(var_den) / den_bar / math.sqrt(1000), rel=1e-3)
+
+
+def test_positive_variance_clamped_at_ingest_accepts_a_covariance_within_its_floor() -> None:
+    # A denominator spread of 2 about a mean of 1e8 sits under the rounding floor of its centered
+    # sum at n=1000, so ingest stores a positive variance (about 2) where the true one is 4. The
+    # numerator is perfectly correlated with the denominator, so the true covariance is
+    # sqrt(var_num * 4), which that floor makes feasible against the stored variance.
+    n = 1000
+    z = np.tile([1.0, -1.0], n // 2)
+    y = 5.0 + 2.0 * z
+    den = 1e8 + 2.0 * z
+    with pytest.warns(IncrementWarning, match="noise floor"):
+        arm = ArmStats.from_raw_sums(
+            study_id="s",
+            metric="m",
+            group_id="g",
+            n=n,
+            sum_y=float(y.sum()),
+            sum_y2=float((y * y).sum()),
+            sum_den=float(den.sum()),
+            sum_den2=float((den * den).sum()),
+            sum_yden=float((y * den).sum()),
+        )
+    num_bar, den_bar, var_num, var_den, cov = ratio_moments(arm)
+    assert 0.0 < var_den < 4.0
+    _, se_abs = ratio_abs_diff_se(num_bar, den_bar, var_num, var_den, cov, n)
+    assert se_abs == pytest.approx(math.sqrt(var_num / n) / den_bar, rel=1e-6)
+    _, se_log = ratio_log_mean_se(
+        num_bar, den_bar, var_num, var_den, cov, n, group_id="g", metric="m"
+    )
+    assert se_log == pytest.approx(math.sqrt(var_num / n) / num_bar, rel=1e-6)
 
 
 def test_zero_variance_clamped_at_ingest_accepts_a_covariance_up_to_its_noise_floor() -> None:

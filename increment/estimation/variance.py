@@ -181,11 +181,21 @@ def ratio_residual_slack(magnitude: float, n: int) -> float:
 
 
 def _covariance_beyond_cauchy_schwarz(
-    var_num: float, var_den: float, cov: float, n: int, cov_rounding_bound_sq: Fraction
+    var_num: float,
+    var_den: float,
+    cov: float,
+    num_bar: float,
+    den_bar: float,
+    n: int,
+    cov_rounding_bound_sq: Fraction,
 ) -> bool:
     """True when no sample has covariance ``cov`` against variances ``var_num`` and ``var_den``.
 
-    The residual ``Var(Num - R*Den)`` is smallest at ``R = cov/var_den``, where it equals
+    A stored variance can sit below its true value by the ingest noise floor (see
+    :func:`_nonnegative_variance_bound`), so a covariance within that headroom is feasible and is
+    accepted before the residual is read.
+
+    Otherwise the residual ``Var(Num - R*Den)`` is smallest at ``R = cov/var_den``, where it equals
     ``var_num - cov**2/var_den``. A negative value there is the Cauchy-Schwarz violation. It is
     tested with the same exact quadratic and tolerance as the residual check, so the two agree
     on what is rounding.
@@ -195,6 +205,11 @@ def _covariance_beyond_cauchy_schwarz(
     Cauchy-Schwarz bound is accepted, so the bound is ``sqrt(var_num * var_den)`` widened by
     ``tolerance * sqrt(cov_rounding_bound_sq)``, decided exactly in rational arithmetic.
     """
+    headroom = _nonnegative_variance_bound(var_num, num_bar, n) * _nonnegative_variance_bound(
+        var_den, den_bar, n
+    )
+    if Fraction(cov) ** 2 <= headroom:
+        return False
     quadratic, value, magnitude = exact_quadratic(
         Fraction(1), -Fraction(cov) / Fraction(var_den), var_num, cov, var_den
     )
@@ -225,20 +240,27 @@ def _clamp_cancellation_quadratic(
     return quadratic
 
 
+def _ingest_noise_floor(bar: float, n: int) -> Fraction:
+    """Rounding floor of a centered sum of squares at mean ``bar`` over ``n`` units.
+
+    Ingest clamps a sum below its noise to zero. That noise is measured against the two
+    cancelled terms, about ``2 * n * bar**2``, so the per-unit floor is
+    :func:`~increment.estimation.armstats.variance_slack` of that magnitude over ``n - 1``.
+    """
+    return Fraction(variance_slack(1.0, n)) * 2 * n * Fraction(bar) ** 2 / max(n - 1, 1)
+
+
 def _nonnegative_variance_bound(var: float, bar: float, n: int) -> Fraction:
     """Largest variance a stored value can stand for.
 
-    A positive variance stands for itself. An exact zero stands for anything up to the rounding
-    of its centered sum: ingest clamps a sum below its noise to zero, and that noise is measured
-    against the two cancelled terms, about ``2 * n * bar**2``, so the per-unit floor is
-    :func:`~increment.estimation.armstats.variance_slack` of that magnitude over ``n - 1``. A
-    negative variance admits no covariance and bounds nothing.
+    Ingest can store a variance below its true value by up to the noise floor, whether it clamps
+    the sum to an exact zero or leaves a small positive remainder. A stored positive variance
+    therefore stands for itself plus that floor, as an exact zero does. A negative variance admits
+    no covariance and bounds nothing.
     """
-    if var > 0.0:
-        return Fraction(var)
     if var < 0.0:
         return Fraction(0)
-    return Fraction(variance_slack(1.0, n)) * 2 * n * Fraction(bar) ** 2 / max(n - 1, 1)
+    return Fraction(var) + _ingest_noise_floor(bar, n)
 
 
 def _refuse_covariance_against_nonpositive_variance(
@@ -545,7 +567,7 @@ def ratio_log_mean_se(
         var_num > 0.0
         and var_den > 0.0
         and _covariance_beyond_cauchy_schwarz(
-            var_num, var_den, cov_num_den, n, cov_rounding_bound_sq
+            var_num, var_den, cov_num_den, num_bar, den_bar, n, cov_rounding_bound_sq
         )
     ):
         _refuse_implied_correlation(
@@ -681,7 +703,7 @@ def ratio_abs_diff_se(
         var_num > 0.0
         and var_den > 0.0
         and _covariance_beyond_cauchy_schwarz(
-            var_num, var_den, cov_num_den, n, cov_rounding_bound_sq
+            var_num, var_den, cov_num_den, num_bar, den_bar, n, cov_rounding_bound_sq
         )
     ):
         _refuse_implied_correlation(what, None, None, cov_num_den, var_num, var_den)
