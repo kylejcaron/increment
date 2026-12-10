@@ -351,6 +351,13 @@ When `missing="allow"` actually encounters NaN, IPTW reuses its fit instance
 for the capability probe; AIPW/DML create one extra discarded probe instance
 per factory. Finite inputs skip probing; infinities refuse before it.
 
+Under the default learners, the additive estimate and its standard error do not
+depend on the outcome's level: adding a constant to every outcome leaves them
+unchanged up to floating-point precision. Residuals are formed relative to one
+cohort origin (the finite median outcome), and the default ridge outcome model
+fits a centered response. Custom learners receive raw labels and carry no such
+guarantee.
+
 #### Flexible IPTW learners can overfit
 
 Memorizing treatment makes fitted propensities approach treatment indicators

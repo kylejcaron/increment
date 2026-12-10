@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
@@ -21,6 +22,7 @@ from increment.estimation._adjust.common import (
     NuisancePredictions,
     OutcomeRole,
     _apply_overlap_gate,
+    _augmented_arm_mean,
     _cohort_clusters,
     _crossfit_nuisances,
     _infer_adjusted_contrast,
@@ -115,26 +117,6 @@ def _dml_theta(
     return theta_hat, psi, scores
 
 
-def _control_mean(
-    m0_hat: np.ndarray, weight: np.ndarray, y: np.ndarray
-) -> tuple[float, np.ndarray]:
-    """Augmented control-arm mean over the cohort and its influence.
-
-    With w = I_0 / p_0, W = sum(w), r = y - m0 and b = sum(w r) / W:
-    mu0 = mean(m0) + b and phi0 = m0 - mean(m0) + (N w / W)(r - b). The
-    control regression is fitted on control rows only; neither the pooled
-    regression nor a constant-effect shift of it is a control mean under
-    heterogeneous effects.
-    """
-    n = y.shape[0]
-    big_w = float(weight.sum())
-    r = y - m0_hat
-    b = float((weight * r).sum() / big_w)
-    mu0 = float(m0_hat.mean() + b)
-    psi0 = m0_hat + (n * weight / big_w) * (r - b) + b
-    return mu0, psi0 - mu0
-
-
 def _dml_contrast(
     request: AdjustedContrastRequest,
     a: int,
@@ -153,7 +135,7 @@ def _dml_contrast(
     combination with it, reduces over the cohort's clusters."""
     rows = support.rows
     d_tilde = (data.arm[rows] == a).astype(float) - nuisance.conditional[rows, a - 1]
-    y_tilde = data.y[rows] - nuisance.outcomes[OutcomeRole("pair", a)][rows]
+    y_tilde = data.u[rows] - nuisance.outcomes[OutcomeRole("pair", a)][rows]
     theta_hat, psi, theta_scores = _dml_theta(
         d_tilde,
         y_tilde,
@@ -252,7 +234,8 @@ def _dml_cohort(cohort: AdjustmentCohort, spec: NuisanceFoldSpec, folds: int) ->
     control_role = OutcomeRole("arm", 0)
     control: tuple[float, np.ndarray, ClusterSupport] | None = None
     if control_role in nuisance.outcomes:
-        mu0, phi0 = _control_mean(nuisance.outcomes[control_role], control_weight, data.y)
+        parts, phi0 = _augmented_arm_mean(nuisance.outcomes[control_role], control_weight, data.u)
+        mu0 = data.origin + math.fsum(parts)
         control = (mu0, phi0, clusters)
     return [
         _dml_contrast(request, a, data=data, nuisance=nuisance, support=support, control=control)

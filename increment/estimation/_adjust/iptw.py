@@ -27,8 +27,10 @@ from increment.estimation._adjust.common import (
     ClusterSupport,
     NuisancePredictions,
     _apply_overlap_gate,
+    _centered_weighted_mean,
     _cohort_clusters,
     _comparison_suffix,
+    _contrast_from_parts,
     _couple_propensities,
     _disclose_unseen_levels,
     _fit_predict,
@@ -185,7 +187,7 @@ def _iptw_contrast(
     *,
     data: AdjustmentData,
     support: ClusterSupport,
-    mu1: float,
+    tau: float,
     mu0: float,
     psi1: np.ndarray,
     psi0: np.ndarray,
@@ -194,7 +196,6 @@ def _iptw_contrast(
     """Infer one treatment's contrast from its arm and the shared control's
     Hájek means and aligned cohort influences, reduced on `support`: the rows
     those influences can be nonzero on and their clusters."""
-    tau = mu1 - mu0
     if_tau = psi1 - psi0
     abs_scores = _score_stats(
         if_tau,
@@ -278,10 +279,11 @@ def _iptw_cohort(cohort: AdjustmentCohort, factory: Callable[[], Learner]) -> li
         for a in range(1, data.n_treatments + 1)
     ]
     big_w = [w.sum() for w in weights]
-    mu = [(weights[t] * data.y).sum() / big_w[t] for t in arms]
+    centers = [_centered_weighted_mean(weights[t], data.y) for t in arms]
     fixed = np.empty((n, len(weights)), order="F")
     for t in arms:
-        fixed[:, t] = (n / big_w[t]) * indicators[t] * (data.y - mu[t]) / p[:, t]
+        anchor, shift = centers[t]
+        fixed[:, t] = (n / big_w[t]) * indicators[t] * ((data.y - anchor) - shift) / p[:, t]
     native = (
         not data.pattern_mode
         and not data.overlap_trimmed
@@ -310,13 +312,17 @@ def _iptw_cohort(cohort: AdjustmentCohort, factory: Callable[[], Learner]) -> li
     ]
     definition = "unclipped inverse marginal propensity I(A=a)/p_a(X), retained cohort"
     grain = "cluster" if clusters.inv is not None else "unit"
+    contrasts = {
+        a: _contrast_from_parts(centers[a], centers[0], 0.0)
+        for a in range(1, data.n_treatments + 1)
+    }
     return [
         _iptw_contrast(
             request,
             data=data,
             support=support,
-            mu1=float(mu[a]),
-            mu0=float(mu[0]),
+            tau=float(contrasts[a][0]),
+            mu0=float(contrasts[a][1]),
             psi1=influences[:, a],
             psi0=influences[:, 0],
             note=note,

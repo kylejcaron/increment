@@ -43,6 +43,7 @@ from increment.estimation._adjust.encoding import (
     is_null,
     learner_name,
     level_codes,
+    predictions,
     unseen_levels_text,
 )
 from increment.estimation._adjust.overlap import (
@@ -417,6 +418,8 @@ class AdjustmentData:
     own level encoding on its own training rows (`encoding.py`).
     `clusters` is the retained rows' cluster index once `_cohort_clusters`
     has built it; the overlap gate restricts it rather than sorting again.
+    `origin` is the outcome level that every origin-relative array is taken
+    from; `u` is `y - origin`, the outcome relative to it.
     """
 
     arm: np.ndarray
@@ -426,6 +429,7 @@ class AdjustmentData:
     unit_id: np.ndarray
     labels: np.ndarray | None
     layout: CovariateLayout
+    origin: float
     population: str | None = None
     note: str | None = None
     allow_mode: bool = False
@@ -442,6 +446,11 @@ class AdjustmentData:
     def covariates(self) -> list[str]:
         """Column names of `X`, in order."""
         return list(self.layout.names)
+
+    @property
+    def u(self) -> np.ndarray:
+        """The outcome relative to `origin`: small where the outcome is large."""
+        return self.y - self.origin
 
     def indicator(self, a: int) -> np.ndarray:
         """1.0 on arm ``a``'s rows, 0.0 elsewhere."""
@@ -569,7 +578,10 @@ def _prepare_adjustment_cohort(cohort: AdjustmentCohort) -> AdjustmentData:
     unit_id = np.asarray(rows["unit_id"].to_list())
     X, layout = _adjustment_columns(rows, lead.covariates, cohort)
     labels = rows["cluster_id"].to_numpy() if lead.cluster is not None else None
-    return AdjustmentData(arm, len(cohort.requests), y, X, unit_id, labels, layout)
+    finite = y[np.isfinite(y)]
+    # Any origin is exact; the finite median keeps the relative values small.
+    origin = float(np.median(finite)) if finite.size else 0.0
+    return AdjustmentData(arm, len(cohort.requests), y, X, unit_id, labels, layout, origin=origin)
 
 
 def _resolve_adjustment_missingness(
@@ -730,6 +742,7 @@ def _fit_predict(
     stage: str,
     what: str,
     allow_mode: bool,
+    origin: float | None = None,
 ) -> np.ndarray:
     """Fit one nuisance learner and predict `X_test`, refusing a mis-shaped
     prediction (and, under missing='allow', any learner raise)."""
@@ -746,10 +759,11 @@ def _fit_predict(
             treatment_groups=groups,
             control_group=cohort.control_group,
             method=cohort.method,
+            origin=origin,
         )
     learner.fit(X_train, label)
     return _prediction_shape_guard(
-        learner.predict(X_test),
+        predictions(learner, X_test, origin),
         expected_n=X_test.shape[0],
         learner_name=learner_name(learner),
         what=what,
@@ -976,6 +990,7 @@ def _crossfit_nuisances(
                 stage=_outcome_fit_stage(cohort, role, j),
                 what=_outcome_what(role),
                 allow_mode=data.allow_mode,
+                origin=data.origin,
             )
             learner_names[role] = learner_name(model)
             unseen.record(model, X_target, target)
@@ -1341,6 +1356,58 @@ def _refuse_near_zero_adjustment_denominator(
             control=request.control_group,
             estimator=request.method,
         )
+
+
+def _centered_weighted_mean(weight: np.ndarray, r: np.ndarray) -> tuple[float, float]:
+    """Anchor and shift with sum(w r) / W = anchor + shift.
+
+    The anchor is r at the first row carrying weight, so each deviation
+    r - anchor is exact within its binade and the shift sums only small
+    deviations. Differences of two arms' means then never cancel the
+    magnitude of the outcome itself.
+    """
+    support = np.flatnonzero(weight)
+    if support.size == 0:
+        return 0.0, 0.0
+    anchor = float(r[support[0]])
+    big_w = float(weight.sum())
+    shift = float(np.sum(weight[support] * (r[support] - anchor))) / big_w
+    return anchor, shift
+
+
+def _contrast_from_parts(
+    parts1: tuple[float, ...], parts0: tuple[float, ...], origin: float
+) -> tuple[float, float]:
+    """Contrast mu1 - mu0 and control mean mu0 on the outcome's raw level.
+
+    Each arm's parts are relative to `origin`. The contrast forms from them
+    before the origin is added back, so a small contrast is never rounded
+    away against a large outcome level.
+    """
+    tau = math.fsum((*parts1, *(-p for p in parts0)))
+    return tau, math.fsum((origin, *parts0))
+
+
+def _augmented_arm_mean(
+    m_hat: np.ndarray, weight: np.ndarray, u: np.ndarray
+) -> tuple[tuple[float, float, float, float], np.ndarray]:
+    """Normalized augmented mean of one arm over the cohort, relative to the
+    outcome origin, as its parts plus its centered influence.
+
+    The parts are the anchor and shift of mean(m) and then of the weighted
+    residual mean. With w = I_a / p_a, W = sum(w), residual r = u - m, the arm
+    mean relative to the origin is the exact sum of the parts. The influence
+    (m - mean(m)) + (N w / W)(r - anchor - shift) sums to zero over the cohort,
+    so it carries no outcome origin. At m == 0 it is the Hajek mean.
+    """
+    n = u.shape[0]
+    big_w = float(weight.sum())
+    r = u - m_hat
+    m_anchor, m_shift = _centered_weighted_mean(np.ones(n), m_hat)
+    anchor, shift = _centered_weighted_mean(weight, r)
+    mean_m = m_anchor + m_shift
+    psi = (m_hat - mean_m) + (n * weight / big_w) * ((r - anchor) - shift)
+    return (m_anchor, m_shift, anchor, shift), psi
 
 
 def _centered_totals(
