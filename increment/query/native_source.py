@@ -136,6 +136,7 @@ from increment.query.builders import (
     unit_day_panel,
     unit_day_spine_stats,
     unit_totals,
+    units_after_cutoff,
     warn_censored_units,
     window_bound_stats,
     winsorize_unit_totals,
@@ -3801,13 +3802,6 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
         )
         if cluster is not None:
             self._validate_cluster_labels(exposures, cluster)
-        # The compliance cohort is the population the cutoff observed: a unit anchored after
-        # the cutoff must not count as a non-uptaker.
-        exposures = observed_outcome_cohort(
-            exposures,
-            exposures.first_trigger_ts if triggered else exposures.first_exposure_ts,
-            self._site_observation_cutoff(),
-        )
         if as_of is not None:
             membership_anchor = (
                 exposures.first_trigger_ts if triggered else exposures.first_exposure_ts
@@ -3818,6 +3812,17 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
             uptake_events = uptake_events.filter(
                 _local_date(uptake_events.ts, self._experiment) <= ibis.literal(as_of)
             )
+        # The compliance cohort is the population the cutoff observed: a unit anchored after
+        # the cutoff must not count as a non-uptaker. The summary names the cutoff only when
+        # it removed an enrolled unit; otherwise the cohort is the full enrollment.
+        anchor = exposures.first_trigger_ts if triggered else exposures.first_exposure_ts
+        cutoff = self._site_observation_cutoff()
+        removed_units = units_after_cutoff(exposures, anchor, cutoff)
+        cutoff_removed_units = (
+            removed_units is not None
+            and self._session.fetch_arrow(removed_units.limit(1)).num_rows > 0
+        )
+        exposures = observed_outcome_cohort(exposures, anchor, cutoff)
         uptake_exposures = exposures
         if triggered:
             uptake_exposures = self._get_exposures().semi_join(
@@ -3882,7 +3887,7 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
             cluster=cluster,
             as_of=as_of,
             arms=tuple(ComplianceArm(**row) for row in rows.values()),
-            observation_cutoff=self._site_observation_cutoff(),
+            observation_cutoff=cutoff if cutoff_removed_units else None,
         )
 
     def _preflight_breakout(self, breakout: Breakout, *, operation: str) -> FactSource:

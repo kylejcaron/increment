@@ -198,6 +198,19 @@ def observed_outcome_cohort(
     return exposures.filter(anchor_ts <= _utc_timestamp_literal(anchor_ts, cutoff))
 
 
+def units_after_cutoff(
+    exposures: ir.Table, anchor_ts: ir.TimestampColumn, cutoff: dt.datetime | None
+) -> ir.Table | None:
+    """Exposures the observation cutoff removes from the outcome cohort.
+
+    Returns ``None`` without a cutoff. A caller probes the result for a row to learn
+    whether the cutoff excluded any enrolled unit.
+    """
+    if cutoff is None:
+        return None
+    return exposures.filter(anchor_ts > _utc_timestamp_literal(anchor_ts, cutoff))
+
+
 class _DailyRatioMomentSum(ops.Sum):
     """Use compensated accumulation for DuckDB's floating ratio moments."""
 

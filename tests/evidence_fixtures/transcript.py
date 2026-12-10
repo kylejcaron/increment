@@ -173,6 +173,7 @@ _ANSWER_FIELDS = {
             "as_of",
             "arms",
             "control_group",
+            "observation_cutoff",
         }
     ),
     "ComplianceSeries": None,
@@ -191,6 +192,10 @@ _TYPED_ANSWER_CLASSES = {
 }
 _TYPED_WIRE_EXTRA_FIELDS = {
     "ComplianceSummary": frozenset({"version"}),
+}
+# Wire keys a typed answer emits only when set.
+_OPTIONAL_ANSWER_FIELDS = {
+    "ComplianceSummary": frozenset({"observation_cutoff"}),
 }
 for _answer_type, _answer_class in _TYPED_ANSWER_CLASSES.items():
     declared_fields = frozenset(field.name for field in fields(_answer_class))
@@ -432,7 +437,13 @@ def _validate_answer_payload(answer_type: str, answer: Any) -> None:
         if answer_type == "ComplianceSeries":
             _validate_compliance_series(answer)
         return
-    if not isinstance(answer, dict) or (answer.keys() != answer_fields and not legacy_route):
+    optional = _OPTIONAL_ANSWER_FIELDS.get(answer_type, frozenset())
+    fields_match = (
+        answer_fields - optional <= answer.keys() <= answer_fields
+        if isinstance(answer, dict)
+        else False
+    )
+    if not isinstance(answer, dict) or (not fields_match and not legacy_route):
         raise ValueError("answer fields are incomplete or unexpected")
     if not _is_plain_json(answer):
         raise ValueError("answer contains a non-plain value")
@@ -512,7 +523,7 @@ def _validate_compliance_summary(summary: Any) -> None:
     }
     if (
         not isinstance(summary, dict)
-        or summary.keys() != fields_expected
+        or not fields_expected <= summary.keys() <= fields_expected | {"observation_cutoff"}
         or type(summary["version"]) is not int
         or summary["version"] != 1
         or not isinstance(summary["arms"], list)

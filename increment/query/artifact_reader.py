@@ -72,6 +72,7 @@ from increment.query.builders import (
     observed_outcome_cohort,
     panel_spine,
     unit_totals,
+    units_after_cutoff,
     window_bound_stats,
     winsorize_unit_totals,
 )
@@ -2867,11 +2868,6 @@ class ArtifactMomentSource(SequentialSourceMixin):
         exposures = self._ensure("exposures")
         if self._population_units is not None:
             exposures = restrict_to_units(exposures, self._population_units)
-        # The compliance cohort is the population the cutoff observed: a unit anchored after
-        # the cutoff must not count as a non-uptaker.
-        exposures = observed_outcome_cohort(
-            exposures, exposures.first_exposure_ts, self._manifest.observation_cutoff_ts
-        )
         if as_of is not None:
             offset = day_boundary_offset(self._manifest.day_boundary)
             as_of_date = cast(dt.date, as_of)
@@ -2887,6 +2883,15 @@ class ArtifactMomentSource(SequentialSourceMixin):
             uptake = uptake.filter(
                 _local_date_at_offset(uptake.first_uptake_ts, offset) <= ibis.literal(as_of)
             )
+        # The compliance cohort is the population the cutoff observed: a unit anchored after
+        # the cutoff must not count as a non-uptaker. The summary names the cutoff only when
+        # it removed an enrolled unit; otherwise the cohort is the full enrollment.
+        cutoff = self._manifest.observation_cutoff_ts
+        removed_units = units_after_cutoff(exposures, exposures.first_exposure_ts, cutoff)
+        cutoff_removed_units = removed_units is not None and bool(
+            _rows(self._snapshot.execute(removed_units.limit(1)))
+        )
+        exposures = observed_outcome_cohort(exposures, exposures.first_exposure_ts, cutoff)
         if completed_windows_only:
             exposures = exposures.filter(
                 exposures.first_exposure_date + ibis.interval(days=design.uptake.window_days)
@@ -2944,7 +2949,7 @@ class ArtifactMomentSource(SequentialSourceMixin):
             cluster=cluster,
             as_of=as_of,
             arms=tuple(ComplianceArm(**row) for row in rows.values()),
-            observation_cutoff=self._manifest.observation_cutoff_ts,
+            observation_cutoff=cutoff if cutoff_removed_units else None,
         )
 
     def _refuse_bound_observational_quantile(self, metric: Metric) -> NoReturn:
