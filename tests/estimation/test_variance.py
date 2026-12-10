@@ -2,12 +2,13 @@
 
 import math
 import sys
+from fractions import Fraction
 
 import numpy as np
 import pytest
 
 from increment._moment_plan import X_SLOT_ROLES
-from increment.errors import InvalidRequestError, UnsupportedRequestError
+from increment.errors import IncrementWarning, InvalidRequestError, UnsupportedRequestError
 from increment.estimation.armstats import ArmStats, variance_slack
 from increment.estimation.variance import (
     MeanVarianceModel,
@@ -18,6 +19,7 @@ from increment.estimation.variance import (
     cluster_uptake_moments,
     log_mean_interval,
     ratio_abs_diff_se,
+    ratio_log_mean_se,
     ratio_moments,
     ratio_residual_slack,
     se_log_mean,
@@ -258,7 +260,7 @@ class TestRatioVarianceModel:
             RatioVarianceModel().log_mean_se(arm)
         assert (
             exc_info.value.code
-            == "estimation.variance.ratio_variance.variance_scale_not_representable"
+            == "estimation.variance.ratio_variance.correlation_not_representable"
         )
 
     def test_ratio_moments_raises_for_single_unit_arm(self):
@@ -380,7 +382,7 @@ class TestRatioAbsDiffSe:
         refused, not silently returned as ``inf``."""
         with pytest.raises(InvalidRequestError) as exc_info:
             ratio_abs_diff_se(1e8, 1e-160, 1e16, 1e16, 1e16, 100)
-        assert exc_info.value.code == "estimation.variance.ratio_variance_term"
+        assert exc_info.value.code == "estimation.variance.ratio_se_final_not_representable"
 
     def test_impossible_covariance_is_refused_not_zeroed(self):
         """num variance and den variance both 2, covariance 4: Cauchy-
@@ -389,7 +391,10 @@ class TestRatioAbsDiffSe:
         this must refuse instead."""
         with pytest.raises(InvalidRequestError) as exc_info:
             ratio_abs_diff_se(10.0, 10.0, 2.0, 2.0, 4.0, 100)
-        assert exc_info.value.code == "estimation.variance.ratio_residual_variance_negative"
+        assert (
+            exc_info.value.code
+            == "estimation.variance.ratio_variance.correlation_not_representable"
+        )
 
     def test_matches_the_direct_expansion_at_ordinary_scale(self):
         """Ordinary scale: the residual form is a no-op against the
@@ -441,19 +446,264 @@ def test_ratio_residual_still_refuses_an_infeasible_covariance() -> None:
         # A covariance far above the Cauchy-Schwarz bound: the deficit is orders
         # of magnitude beyond any rounding of these terms.
         ratio_abs_diff_se(1.0, 1.0, 1.0, 1.0, 50.0, 100)
-    assert exc_info.value.code == "estimation.variance.ratio_residual_variance_negative"
+    assert exc_info.value.code == "estimation.variance.ratio_variance.correlation_not_representable"
 
 
-def test_ratio_residual_refuses_an_overflowed_quadratic_form() -> None:
-    """A NaN residual must refuse, not clamp.
-
-    `NaN` fails every ordering comparison, so an unguarded clamp would treat it
-    as within tolerance and report a zero standard error -- maximal confidence
-    from a computation that overflowed.
-    """
+def test_ratio_residual_refuses_a_negative_covariance_beyond_cauchy_schwarz() -> None:
+    # A covariance of -50 against unit variances is impossible on either sign. The -2*cov term
+    # of the residual is then positive, so only the Cauchy-Schwarz check refuses it.
     with pytest.raises(InvalidRequestError) as exc_info:
-        ratio_abs_diff_se(1e200, 1e-200, 1e308, 1e308, 1e308, 100)
-    assert exc_info.value.code == "estimation.variance.ratio_variance_term"
+        ratio_abs_diff_se(1.0, 1.0, 1.0, 1.0, -50.0, 100)
+    assert exc_info.value.code == "estimation.variance.ratio_variance.correlation_not_representable"
+
+
+def test_zero_variance_accepts_rounding_covariance_at_the_moment_scale_on_both_paths() -> None:
+    # A constant arm at 1/3 clamps both variances to zero, while the cross moment keeps rounding
+    # at the scale of the raw moments it is built from. That is not a covariance no sample has.
+    _, se_abs = ratio_abs_diff_se(1.0 / 3.0, 1.0 / 3.0, 0.0, 0.0, -9.25e-18, 3)
+    assert se_abs == 0.0
+    _, se_log = ratio_log_mean_se(
+        1.0 / 3.0, 1.0 / 3.0, 0.0, 0.0, -9.25e-18, 3, group_id="g", metric="m"
+    )
+    assert se_log == 0.0
+
+
+def test_zero_variance_clamps_rounding_covariance_on_both_paths() -> None:
+    # A constant denominator has zero covariance with any numerator, so a rounding-scale covariance
+    # against a zero variance does not move the SE. Both paths agree.
+    _, se_abs = ratio_abs_diff_se(1.0, 1.0, 1.0, 0.0, 1e-16, 100)
+    assert se_abs == pytest.approx(0.1)
+    _, se_log = ratio_log_mean_se(1.0, 1.0, 1.0, 0.0, 1e-16, 100, group_id="g", metric="m")
+    assert se_log == pytest.approx(0.1)
+
+
+def test_zero_numerator_variance_clamps_rounding_covariance_on_the_absolute_path() -> None:
+    _, se = ratio_abs_diff_se(1.0, 1.0, 0.0, 1.0, 1e-16, 100)
+    assert se == pytest.approx(0.1)
+
+
+def test_zero_variance_refuses_a_materially_nonzero_covariance_on_both_paths() -> None:
+    # No sample has nonzero covariance with a constant, so a covariance of -5 against a zero
+    # variance is corrupt input, not rounding, and it must not be silently discarded.
+    with pytest.raises(InvalidRequestError) as abs_exc:
+        ratio_abs_diff_se(1.0, 1.0, 1.0, 0.0, -5.0, 100)
+    assert abs_exc.value.code == "estimation.variance.ratio_variance.correlation_not_representable"
+    with pytest.raises(InvalidRequestError) as log_exc:
+        ratio_log_mean_se(1.0, 1.0, 1.0, 0.0, -5.0, 100, group_id="g", metric="m")
+    assert log_exc.value.code == "estimation.variance.ratio_variance.correlation_not_representable"
+
+
+def test_zero_numerator_variance_refuses_a_materially_nonzero_covariance() -> None:
+    with pytest.raises(InvalidRequestError) as exc_info:
+        ratio_abs_diff_se(1.0, 1.0, 0.0, 1.0, 5.0, 100)
+    assert exc_info.value.code == "estimation.variance.ratio_variance.correlation_not_representable"
+
+
+def test_both_variances_zero_refuses_a_materially_nonzero_covariance() -> None:
+    with pytest.raises(InvalidRequestError) as exc_info:
+        ratio_abs_diff_se(1.0, 1.0, 0.0, 0.0, 5.0, 100)
+    assert exc_info.value.code == "estimation.variance.ratio_variance.correlation_not_representable"
+
+
+def test_zero_variance_refusal_uses_the_scale_of_each_moment_on_asymmetric_arms() -> None:
+    # Numerator at 1e9 and denominator at 1e-9: the refusal is judged on the product of raw second
+    # moments, so a covariance of 100 is refused and a rounding-scale one is accepted.
+    with pytest.raises(InvalidRequestError) as exc_info:
+        ratio_abs_diff_se(1e9, 1e-9, 1e18, 0.0, 100.0, 100)
+    assert exc_info.value.code == "estimation.variance.ratio_variance.correlation_not_representable"
+    _, se = ratio_abs_diff_se(1e9, 1e-9, 0.0, 1e-18, 1e-16, 100)
+    assert se == pytest.approx(1e17, rel=1e-9)
+
+
+def test_zero_variance_accepts_covariance_within_a_caller_cancellation_scale() -> None:
+    # A caller that adjusted the moments from larger pre-adjustment moments passes an exact bound on
+    # the squared magnitude of the terms its covariance was summed from. Rounding of that size is not
+    # corrupt, so it is zeroed.
+    _, se = ratio_abs_diff_se(1.0, 1.0, 0.0, 0.0, 1e-9, 100, cov_rounding_bound_sq=Fraction(10**16))
+    assert se == 0.0
+    with pytest.raises(InvalidRequestError) as exc_info:
+        ratio_abs_diff_se(1.0, 1.0, 0.0, 0.0, 1e-9, 100)
+    assert exc_info.value.code == "estimation.variance.ratio_variance.correlation_not_representable"
+
+
+def test_positive_variance_clamps_covariance_within_the_cancellation_band_on_both_paths() -> None:
+    # Adjusted variances stay positive while the covariance carries rounding from much larger
+    # terms. A covariance a hair beyond sqrt(var_num * var_den) is rounding when the bound covers
+    # it, so the negative residual it leaves is zeroed rather than refused. Without the bound the
+    # same covariance is corrupt.
+    v = 1e-8
+    cov = v + 1e-12
+    bound = Fraction(10**8)
+    _, se_abs = ratio_abs_diff_se(1.0, 1.0, v, v, cov, 100, cov_rounding_bound_sq=bound)
+    assert se_abs == 0.0
+    _, se_log = ratio_log_mean_se(
+        1.0, 1.0, v, v, cov, 100, group_id="g", metric="m", cov_rounding_bound_sq=bound
+    )
+    assert se_log == 0.0
+    with pytest.raises(InvalidRequestError) as exc_info:
+        ratio_abs_diff_se(1.0, 1.0, v, v, cov, 100)
+    assert exc_info.value.code == "estimation.variance.ratio_variance.correlation_not_representable"
+
+
+def test_positive_variance_refuses_covariance_beyond_the_widened_cancellation_band() -> None:
+    # The band is sqrt(var_num * var_den) plus rounding of about 5e-11 at this bound. The
+    # covariance exceeds sqrt(var_num * var_den) by 1e-6, far beyond that band, so it is refused.
+    v = 1e-8
+    cov = v + 1e-6
+    bound = Fraction(10**8)
+    with pytest.raises(InvalidRequestError) as abs_exc:
+        ratio_abs_diff_se(1.0, 1.0, v, v, cov, 100, cov_rounding_bound_sq=bound)
+    assert abs_exc.value.code == "estimation.variance.ratio_variance.correlation_not_representable"
+    with pytest.raises(InvalidRequestError) as log_exc:
+        ratio_log_mean_se(
+            1.0, 1.0, v, v, cov, 100, group_id="g", metric="m", cov_rounding_bound_sq=bound
+        )
+    assert log_exc.value.code == "estimation.variance.ratio_variance.correlation_not_representable"
+
+
+def test_cancellation_bound_does_not_clamp_a_negative_variance_without_a_covariance_term() -> None:
+    # With no variance-covariance cross term, a negative variance is corrupt whatever the bound.
+    # The rounding clamp must not hide it.
+    with pytest.raises(InvalidRequestError) as exc_info:
+        ratio_abs_diff_se(1.0, 2.0, -1.0, 1.0, 0.0, 100, cov_rounding_bound_sq=Fraction(10**32))
+    assert exc_info.value.code == "estimation.variance.ratio_residual_variance_negative"
+    with pytest.raises(InvalidRequestError) as log_exc:
+        ratio_log_mean_se(
+            1.0,
+            2.0,
+            -1.0,
+            1.0,
+            0.0,
+            100,
+            group_id="g",
+            metric="m",
+            cov_rounding_bound_sq=Fraction(10**32),
+        )
+    assert (
+        log_exc.value.code == "estimation.variance.ratio_variance.variance_scale_not_representable"
+    )
+
+
+@pytest.mark.parametrize("cov", [5.0, -5.0])
+def test_negative_variance_refuses_a_corrupt_covariance_of_either_sign_on_both_paths(
+    cov: float,
+) -> None:
+    # A negative variance admits no covariance beyond rounding. The screen refuses such a
+    # covariance rather than zeroing it, so a sign that the residual would not expose still
+    # reaches a refusal.
+    with pytest.raises(InvalidRequestError) as abs_exc:
+        ratio_abs_diff_se(1.0, 1.0, -1e-20, 1.0, cov, 100)
+    assert abs_exc.value.code == "estimation.variance.ratio_variance.correlation_not_representable"
+    with pytest.raises(InvalidRequestError) as log_exc:
+        ratio_log_mean_se(1.0, 1.0, -1e-20, 1.0, cov, 100, group_id="g", metric="m")
+    assert log_exc.value.code == "estimation.variance.ratio_variance.correlation_not_representable"
+
+
+def test_zero_variance_clamped_at_ingest_accepts_a_covariance_within_its_floor() -> None:
+    # Ingest clamps a centered sum below its rounding floor to zero, so the numerator's zero
+    # variance is not exact. The covariance beside it is real and fits under that floor, so the
+    # standard errors remain the delta-method values rather than a refusal.
+    num_bar = 99999999.95197172
+    den_bar = 4.951971723237013
+    var_den = 0.9550013508242041
+    cov = 0.9550013160065209
+    _, se_abs = ratio_abs_diff_se(num_bar, den_bar, 0.0, var_den, cov, 1000)
+    assert se_abs == pytest.approx(126021.8, rel=1e-3)
+    _, se_log = ratio_log_mean_se(
+        num_bar, den_bar, 0.0, var_den, cov, 1000, group_id="g", metric="m"
+    )
+    assert se_log == pytest.approx(math.sqrt(var_den) / den_bar / math.sqrt(1000), rel=1e-3)
+
+
+def test_positive_variance_clamped_at_ingest_accepts_a_covariance_within_its_floor() -> None:
+    # A denominator spread of 2 about a mean of 1e8 sits under the rounding floor of its centered
+    # sum at n=1000, so ingest stores a positive variance (about 2) where the true one is 4. The
+    # numerator is perfectly correlated with the denominator, so the true covariance is
+    # sqrt(var_num * 4), which that floor makes feasible against the stored variance.
+    n = 1000
+    z = np.tile([1.0, -1.0], n // 2)
+    y = 5.0 + 2.0 * z
+    den = 1e8 + 2.0 * z
+    with pytest.warns(IncrementWarning) as record:
+        arm = ArmStats.from_raw_sums(
+            study_id="s",
+            metric="m",
+            group_id="g",
+            n=n,
+            sum_y=float(y.sum()),
+            sum_y2=float((y * y).sum()),
+            sum_den=float(den.sum()),
+            sum_den2=float((den * den).sum()),
+            sum_yden=float((y * den).sum()),
+        )
+    assert any(
+        getattr(w.message, "code", None) == "estimation.armstats.centered_sum_squares_noise_floor"
+        for w in record
+    )
+    num_bar, den_bar, var_num, var_den, cov = ratio_moments(arm)
+    assert 0.0 < var_den < 4.0
+    _, se_abs = ratio_abs_diff_se(num_bar, den_bar, var_num, var_den, cov, n)
+    assert se_abs == pytest.approx(math.sqrt(var_num / n) / den_bar, rel=1e-6)
+    _, se_log = ratio_log_mean_se(
+        num_bar, den_bar, var_num, var_den, cov, n, group_id="g", metric="m"
+    )
+    assert se_log == pytest.approx(math.sqrt(var_num / n) / num_bar, rel=1e-6)
+
+
+def test_positive_variances_below_their_floor_admit_a_residual_within_it() -> None:
+    # Num and Den are identical, so the true residual Var(Num - Den) is zero and a covariance of
+    # 0.6 is feasible for true variances of 0.6. The stored 0.5s sit 0.1 below that, inside the
+    # ingest floor at a mean of 1e8 over n=1000, so the residual is noise and reads as zero.
+    n = 1000
+    _, se_abs = ratio_abs_diff_se(1e8, 1e8, 0.5, 0.5, 0.6, n)
+    assert se_abs == 0.0
+    _, se_log = ratio_log_mean_se(1e8, 1e8, 0.5, 0.5, 0.6, n, group_id="g", metric="m")
+    assert se_log == 0.0
+
+
+def test_zero_variance_clamped_at_ingest_accepts_a_covariance_up_to_its_noise_floor() -> None:
+    # Ingest clamps a centered sum below its noise, about 8 eps n bar**2 per unit at this offset,
+    # so a true variance of 15 is stored as zero. A covariance of sqrt(15) against the unit
+    # variance beside it is a near-perfect correlation, which that floor makes feasible.
+    cov = math.sqrt(15.0)
+    _, se_abs = ratio_abs_diff_se(1e8, 5.0, 0.0, 1.0, cov, 1000)
+    assert math.isfinite(se_abs) and se_abs > 0.0
+    _, se_log = ratio_log_mean_se(1e8, 5.0, 0.0, 1.0, cov, 1000, group_id="g", metric="m")
+    assert math.isfinite(se_log) and se_log > 0.0
+
+
+def test_zero_variance_at_a_huge_mean_refuses_with_a_coded_error_not_an_overflow() -> None:
+    # The noise floor scales with the square of the mean. At a mean this large the floor
+    # itself is finite, but a covariance far beyond it must still refuse by code.
+    with pytest.raises(InvalidRequestError) as abs_exc:
+        ratio_abs_diff_se(1e160, 1.0, 0.0, 1.0, 1e200, 1000)
+    assert abs_exc.value.code == "estimation.variance.ratio_variance.correlation_not_representable"
+    with pytest.raises(InvalidRequestError) as log_exc:
+        ratio_log_mean_se(1e160, 1.0, 0.0, 1.0, 1e200, 1000, group_id="g", metric="m")
+    assert log_exc.value.code == "estimation.variance.ratio_variance.correlation_not_representable"
+
+
+def test_refusals_keep_the_context_keys_their_codes_have_named() -> None:
+    # Keys a published code names stay in its context, so callers that read them keep working.
+    with pytest.raises(InvalidRequestError) as corr:
+        ratio_log_mean_se(1.0, 1.0, 1.0, 1.0, 50.0, 100, group_id="g", metric="m")
+    assert corr.value.context["log_rho"] == pytest.approx(math.log(50.0))
+
+    with pytest.raises(InvalidRequestError) as scale:
+        ratio_log_mean_se(1.0, 1.0, -2.0, 1.0, 0.0, 10, group_id="g", metric="m")
+    assert scale.value.context["log_scale"] == pytest.approx(-0.5 * math.log(10))
+
+    with pytest.raises(InvalidRequestError) as se_exc:
+        ratio_abs_diff_se(1.0, 1.0, 5e-324, 0.0, 0.0, 10**700)
+    assert se_exc.value.context["clamped"] == 5e-324
+
+
+def test_ratio_residual_refuses_negative_variance_input_not_a_covariance() -> None:
+    # Var(N - R*D) = -1 + 0.25 at R = 1/2 with no covariance. A negative variance input is not a
+    # Cauchy-Schwarz violation, so it keeps the residual-sign code.
+    with pytest.raises(InvalidRequestError) as exc_info:
+        ratio_abs_diff_se(1.0, 2.0, -1.0, 1.0, 0.0, 100)
+    assert exc_info.value.code == "estimation.variance.ratio_residual_variance_negative"
 
 
 def test_clamp_primitive_refuses_non_finite_inputs() -> None:
@@ -483,7 +733,7 @@ class TestRepresentabilityAtTheExponentRange:
     def test_unrepresentable_variance_term_refuses_with_its_scale(self):
         with pytest.raises(InvalidRequestError) as exc_info:
             ratio_abs_diff_se(1e8, 1e-160, 1e16, 1e16, 1e16, 100)
-        assert exc_info.value.code == "estimation.variance.ratio_variance_term"
+        assert exc_info.value.code == "estimation.variance.ratio_se_final_not_representable"
 
     def test_se_log_mean_refuses_an_underflowing_se_instead_of_returning_zero(self):
         # A positive variance whose SE rounds to 0.0 under exp would read as
@@ -572,13 +822,11 @@ class TestRatioResidualSlackIsAnErrorBound:
     summed the moments, so the tolerance must be a derived bound, not a value
     fitted to one observed run."""
 
-    def test_the_budget_covers_the_derived_operation_count(self) -> None:
+    def test_the_margin_beyond_variance_slack_is_eight_eps_magnitude(self) -> None:
         magnitude, n = 102.089, 86
         beyond = ratio_residual_slack(magnitude, n) - variance_slack(magnitude, n)
-        # Nine half-ulps of quotient propagation (see the derivation); carried
-        # as 8 eps so the bound is not sitting exactly on its own estimate.
-        assert beyond >= 4.5 * sys.float_info.epsilon * magnitude
-        assert beyond == pytest.approx(8.0 * sys.float_info.epsilon * magnitude)
+        # The margin is the constant 8 * eps * magnitude named in the docstring, pinned exactly.
+        assert beyond == pytest.approx(8.0 * sys.float_info.epsilon * magnitude, rel=1e-9, abs=0.0)
 
     def test_the_budget_stays_negligible_against_a_real_violation(self) -> None:
         # A genuine Cauchy-Schwarz violation is an O(1) relative deficit; this
@@ -595,8 +843,9 @@ class TestRatioResidualSlackIsAnErrorBound:
 
 
 class TestLogRatioSeAcrossTheWholeExponentRange:
-    """The scale is carried as a log and only the ratio is exponentiated, so a
-    representable standard error must compute however extreme the mean is."""
+    """The SE is evaluated from an exact rational quadratic and scaled by a power
+    of two, so a representable standard error must compute however extreme the
+    mean is."""
 
     @staticmethod
     def _arm(n: int, n_bar: float, var_n: float) -> ArmStats:
@@ -647,7 +896,7 @@ class TestLogRatioSeAcrossTheWholeExponentRange:
             RatioVarianceModel().log_mean_se(arm)
         assert (
             exc_info.value.code
-            == "estimation.variance.ratio_variance.variance_scale_not_representable"
+            == "estimation.variance.ratio_variance.correlation_not_representable"
         )
 
 

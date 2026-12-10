@@ -7324,7 +7324,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/estimation/armstats.py#L1788).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/estimation/armstats.py#L1830).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -7340,7 +7340,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/estimation/armstats.py#L1865).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/estimation/armstats.py#L1907).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -9395,6 +9395,22 @@ The cause depends on the supplied context; read the raised message. [Message rul
 **Error class:** `InvalidRequestError`
 
 **Context keys:** `arm_group`, `arm_metric`, `cross_label`, `naive_var`, `pair`
+
+**Registering modules:** `increment.estimation.cuped.scalar`
+
+<span id="estimation.cuped.cuped_adjusted_variance_not_representable"></span>
+
+### `estimation.cuped.cuped_adjusted_variance_not_representable`
+
+**Cause and message:**
+
+<p>CUPED-adjusted variance for arm {arm_group!r}/{arm_metric!r} is not representable in float64 (naive_var={naive_var!r}): the exact {pair} residual variance exceeds the float64 range at this slope</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `arm_group`, `arm_metric`, `naive_var`, `pair`
 
 **Registering modules:** `increment.estimation.cuped.scalar`
 
@@ -14966,6 +14982,22 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Registering modules:** `increment.estimation.variance`
 
+<span id="estimation.variance.non_finite_moment"></span>
+
+### `estimation.variance.non_finite_moment`
+
+**Cause and message:**
+
+<p>{what}: a variance input is not finite; a variance built from non-finite moments is undefined, so the input is corrupt</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `cov_num_den`, `cross`, `den_bar`, `group_id`, `metric`, `num_bar`, `slope`, `var_den`, `var_num`, `var_x`, `var_y`, `what`
+
+**Registering modules:** `increment.estimation.variance`
+
 <span id="estimation.variance.positive_se_log"></span>
 
 ### `estimation.variance.positive_se_log`
@@ -15030,29 +15062,13 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Registering modules:** `increment.estimation.variance`
 
-<span id="estimation.variance.ratio_residual_variance"></span>
-
-### `estimation.variance.ratio_residual_variance`
-
-**Cause and message:**
-
-<p>{what}: ratio residual variance is not representable in float64 (residual={residual!r}) for num_bar={num_bar:.6g}, den_bar={den_bar:.6g}; the quadratic form overflowed at this scale</p>
-
-**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
-
-**Error class:** `InvalidRequestError`
-
-**Context keys:** `den_bar`, `num_bar`, `residual`, `what`
-
-**Registering modules:** `increment.estimation.variance`
-
 <span id="estimation.variance.ratio_residual_variance_negative"></span>
 
 ### `estimation.variance.ratio_residual_variance_negative`
 
 **Cause and message:**
 
-<p>{what}: ratio residual variance is {residual:.6g}, negative beyond floating-point rounding -- these moments are corrupt or were not produced together</p>
+<p>{what}: ratio residual variance is {residual:.6g} of its terms&#x27; own scale, negative beyond floating-point rounding -- these moments are corrupt or were not produced together</p>
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -15084,29 +15100,13 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-<p>{what}: ratio SE is not representable in float64 for num_bar={num_bar:.6g}, den_bar={den_bar:.6g}; a positive residual variance ({clamped:.6g}) underflows to a zero standard error at this scale</p>
+<p>{what}: ratio SE is not representable in float64 for num_bar={num_bar:.6g}, den_bar={den_bar:.6g}; a positive residual variance (about 1e{residual_log10:.0f}) underflows to a zero standard error at this scale</p>
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
 **Error class:** `InvalidRequestError`
 
-**Context keys:** `clamped`, `den_bar`, `num_bar`, `what`
-
-**Registering modules:** `increment.estimation.variance`
-
-<span id="estimation.variance.ratio_se_sqrt_not_representable"></span>
-
-### `estimation.variance.ratio_se_sqrt_not_representable`
-
-**Cause and message:**
-
-<p>{what}: ratio SE is not representable in float64 for num_bar={num_bar:.6g}, den_bar={den_bar:.6g}; sqrt(residual/n)={root:.6g} over a denominator this small overflows the exponent range</p>
-
-**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
-
-**Error class:** `InvalidRequestError`
-
-**Context keys:** `den_bar`, `num_bar`, `root`, `what`
+**Context keys:** `clamped`, `den_bar`, `num_bar`, `residual_log10`, `what`
 
 **Registering modules:** `increment.estimation.variance`
 
@@ -15116,13 +15116,13 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-<p>var_log_r for metric={metric!r} group={group_id!r}: the implied numerator/denominator correlation has log magnitude {log_rho:.6g}, astronomically beyond the Cauchy-Schwarz bound of 1; these moments are corrupt or were not produced together</p>
+<p>{what}: the covariance {cov_num_den:.6g} exceeds the Cauchy-Schwarz bound sqrt(var_num * var_den) for var_num={var_num:.6g} and var_den={var_den:.6g} (log magnitude of the implied correlation {log_rho:.6g}); no sample produces it, so these moments are corrupt or were not produced together</p>
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
 **Error class:** `InvalidRequestError`
 
-**Context keys:** `group_id`, `log_rho`, `metric`
+**Context keys:** `cov_num_den`, `group_id`, `log_rho`, `metric`, `var_den`, `var_num`, `what`
 
 **Registering modules:** `increment.estimation.variance`
 
@@ -15171,22 +15171,6 @@ The cause depends on the supplied context; read the raised message. [Message rul
 **Error class:** `InvalidRequestError`
 
 **Context keys:** `group_id`, `log_scale`, `metric`, `value`, `variance_slack`
-
-**Registering modules:** `increment.estimation.variance`
-
-<span id="estimation.variance.ratio_variance_term"></span>
-
-### `estimation.variance.ratio_variance_term`
-
-**Cause and message:**
-
-<p>{what}: the ratio variance term is not representable in float64 for num_bar={num_bar:.6g}, den_bar={den_bar:.6g}, var_den={var_den:.6g}; r*sqrt(var_den)={rooted:.6g} squares past the exponent range</p>
-
-**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
-
-**Error class:** `InvalidRequestError`
-
-**Context keys:** `den_bar`, `num_bar`, `rooted`, `var_den`, `what`
 
 **Registering modules:** `increment.estimation.variance`
 
@@ -20084,7 +20068,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/power/core.py#L3590).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/power/core.py#L3602).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -20148,7 +20132,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/power/core.py#L2846).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/power/core.py#L2858).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -20164,7 +20148,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/power/core.py#L3492).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/power/core.py#L3504).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -20180,7 +20164,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/power/core.py#L3514).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/power/core.py#L3526).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -20564,7 +20548,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/power/core.py#L2030).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/power/core.py#L2042).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -26868,6 +26852,9 @@ The cause depends on the supplied context; read the raised message. [Message rul
 | `estimation.targeting.treatment_binary` | `estimation.cate.treatment_binary` |
 | `estimation.variance.cluster_outcome_moments_needs_ref_den` | `estimation.variance.ratio_moments_needs_ref_den` |
 | `estimation.variance.cluster_uptake_moments_nonpositive_size` | `estimation.variance.cluster_outcome_moments_nonpositive_size` |
+| `estimation.variance.ratio_residual_variance` | `estimation.variance.non_finite_moment`, `estimation.variance.ratio_se_final_not_representable` |
+| `estimation.variance.ratio_se_sqrt_not_representable` | `estimation.variance.ratio_se_final_not_representable` |
+| `estimation.variance.ratio_variance_term` | `estimation.variance.ratio_se_final_not_representable` |
 | `estimation.winsor.bootstrap_replicate_failure` | Removed without replacement |
 | `estimation.winsor.bootstrap_tail_unresolved` | Removed without replacement |
 | `estimation.winsor.empty_region` | Removed without replacement |

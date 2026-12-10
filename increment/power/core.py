@@ -380,9 +380,21 @@ def ratio_linearized_variance(
     mean_num: float, mean_den: float, var_num: float, var_den: float, cov_num_den: float
 ) -> float:
     """Per-unit variance of a ratio metric, ``Var(Num - R*Den) / mean_den**2`` with
-    ``R = mean_num / mean_den``, unvalidated so callers can inspect a degenerate value."""
-    r = mean_num / mean_den
-    return (var_num + r * r * var_den - 2.0 * r * cov_num_den) / (mean_den**2)
+    ``R = mean_num / mean_den``, unvalidated so callers can inspect a degenerate value.
+
+    The quadratic is evaluated exactly over the float inputs: its three terms are of
+    comparable size near a proportional cell, so rounding them one by one cancels the
+    residual. A non-finite input falls back to plain float arithmetic so it propagates."""
+    inputs = (mean_num, mean_den, var_num, var_den, cov_num_den)
+    if not all(math.isfinite(x) for x in inputs):
+        r = mean_num / mean_den
+        return (var_num + r * r * var_den - 2.0 * r * cov_num_den) / (mean_den**2)
+    r = Fraction(mean_num) / Fraction(mean_den)
+    quad = Fraction(var_num) + r * r * Fraction(var_den) - 2 * r * Fraction(cov_num_den)
+    try:
+        return float(quad / Fraction(mean_den) ** 2)
+    except OverflowError:
+        return math.inf if quad > 0 else -math.inf
 
 
 def _pilot_variance_bound(var: float, df: int, confidence: float = 0.80) -> float:

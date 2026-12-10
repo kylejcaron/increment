@@ -89,7 +89,11 @@ sets only target power (default 0.80) and treatment allocation (default 0.5).
 - `Baseline.from_proportion`: a conversion or retention rate.
 - `Baseline.from_summary`: pilot moments, raising variance to its 80%
   one-sided chi-square upper estimate.
-- `Baseline.from_ratio`: numerator/denominator moments and covariance.
+- `Baseline.from_ratio`: numerator/denominator moments and covariance. The ratio
+  variance is the exact quadratic $\mathrm{Var}(N - R D)/\bar D^2$ over the pilot
+  moments, so a near-proportional pilot is not rounded to a spurious residual.
+  It returns the point variance; `increment.workflows.planning_baseline` applies
+  the pilot-uncertainty chi-square upper bound to it.
 - `Baseline.from_absorption`: a measured one-way factor reduction.
 - `increment.workflows.planning_baseline(experiment, reader, metric)`: read a
   prior/pilot experiment or pre-treatment data with its declared design.

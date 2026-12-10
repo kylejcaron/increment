@@ -1464,22 +1464,10 @@ def _mean_abs_from_log(mean: float, se_log: float) -> tuple[float, float]:
 
 
 def _ratio_abs_diff_se(arm: ArmStats) -> tuple[float, float]:
-    """Absolute-scale (R, SE) for a ratio arm, DIRECT form (not ``R *
-    sqrt(var_log_r)``).
+    """Absolute-scale (R, SE) for a ratio arm, evaluated on its stored moments.
 
-    The two forms are algebraically identical but not equal in floating
-    point: ``var_log_r`` carries a ``var_n/n_bar^2`` term that ``R^2``
-    cancels analytically, not numerically. On the package's pinned
-    ``n=200``/``d_bar=10`` test configuration, the relative route divides
-    by an underflowed ``n_bar**2``/``n_bar*d_bar`` and raises
-    ``ZeroDivisionError`` once ``n_bar`` drops below roughly ``1e-161``;
-    this direct form divides only by ``d_bar``, so it survives there,
-    though below roughly ``1e-159`` it can itself correctly underflow to
-    exactly zero - a legitimately negligible variance, not an error.
-    That range is precisely what the signed/near-zero-numerator ratio
-    metric exists to rescue, though through ``estimate_lift`` the rescue
-    window is only ``n_bar`` in roughly ``(1e-161, 1e-159)``: below it
-    the relative path's ``ZeroDivisionError`` aborts the whole call first.
+    Delegates to :func:`ratio_abs_diff_se`, whose residual is exact over the
+    stored floats. No range of ``n_bar`` is special-cased here.
     """
     n_bar, d_bar, var_n, var_d, cov_nd = ratio_moments(arm)
     return ratio_abs_diff_se(n_bar, d_bar, var_n, var_d, cov_nd, arm.n)
@@ -1505,7 +1493,13 @@ def _ratio_absolute_difference(treatment: ArmStats, control: ArmStats) -> float:
 
 
 def ratio_abs_diff_se(
-    num_bar: float, den_bar: float, var_num: float, var_den: float, cov_num_den: float, n: int
+    num_bar: float,
+    den_bar: float,
+    var_num: float,
+    var_den: float,
+    cov_num_den: float,
+    n: int,
+    cov_rounding_bound_sq: Fraction = Fraction(0),
 ) -> tuple[float, float]:
     """Absolute-scale (R, SE) for R = num/den, factored out so the
     cluster-robust LATE reduction reuses the identical delta method for
@@ -1518,7 +1512,14 @@ def ratio_abs_diff_se(
     """
     try:
         return variance_ratio_abs_diff_se(
-            num_bar, den_bar, var_num, var_den, cov_num_den, n, what="ratio absolute-scale SE"
+            num_bar,
+            den_bar,
+            var_num,
+            var_den,
+            cov_num_den,
+            n,
+            what="ratio absolute-scale SE",
+            cov_rounding_bound_sq=cov_rounding_bound_sq,
         )
     except ValueError as exc:
         _refuse("estimation.engine.ratio.negative_variance", reason=str(exc))
@@ -3300,6 +3301,7 @@ def _adjusted_log_mean_se(arm: ArmStats, moments: AdjustedRatioMoments) -> tuple
         moments.n,
         group_id=arm.group_id,
         metric=arm.metric,
+        cov_rounding_bound_sq=moments.cov_rounding_bound_sq,
     )
 
 
@@ -3311,6 +3313,7 @@ def _adjusted_abs_diff_se(moments: AdjustedRatioMoments) -> tuple[float, float]:
         moments.var_den,
         moments.cov_num_den,
         moments.n,
+        cov_rounding_bound_sq=moments.cov_rounding_bound_sq,
     )
 
 

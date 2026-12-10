@@ -462,6 +462,7 @@ class TestNonPositiveArmMeanFailsOneCell:
         coded error (not a bare math-domain ValueError); this must ALSO
         become an additive-only row, with its sidecar taken from
         strategy.absolute_moments."""
+        # Sums of a real sample: the covariance matrix of (y, den) must be positive semidefinite.
         control = ArmStats.from_raw_sums(
             study_id="e",
             metric="net_revenue",
@@ -471,7 +472,7 @@ class TestNonPositiveArmMeanFailsOneCell:
             sum_y2=1000.0,
             sum_den=100.0,
             sum_den2=120.0,
-            sum_yden=-50.0,
+            sum_yden=-280.0,
         )
         treatment = ArmStats.from_raw_sums(
             study_id="e",
@@ -482,7 +483,7 @@ class TestNonPositiveArmMeanFailsOneCell:
             sum_y2=900.0,
             sum_den=100.0,
             sum_den2=120.0,
-            sum_yden=40.0,
+            sum_yden=250.0,
         )
         df = _summary_df([control, treatment])
         metric = _ratio_metric("net_revenue")
@@ -1717,10 +1718,10 @@ class TestAbsoluteScalePair:
         "ignore:.*centered (sum of squares|cross sum).*floating-point noise.*:RuntimeWarning"
     )
     def test_ratio_family_both_routes_stay_well_behaved_at_a_tiny_numerator(self):
-        """At an extreme numerator mean the two routes disagree, and both
-        must stay informative. The direct form never divides by n_bar, only by
-        d_bar, so it underflows to exactly zero -- the signed/near-zero-numerator
-        case the absolute-scale derivation exists to rescue. The relative route
+        """At an extreme numerator mean the two routes must both stay informative.
+        The stored numerator moments underflow to exactly 0.0, but the exact
+        residual keeps the denominator term, so the direct form returns a
+        positive SE of n_bar/100/sqrt(199) rather than zero. The relative route
         (RatioVarianceModel.log_mean_se) used to divide by an underflowed
         ``n_bar**2`` and raise a bare ZeroDivisionError from a public estimator;
         each term now divides once by a mean, so it returns the scale-invariant
@@ -1749,9 +1750,10 @@ class TestAbsoluteScalePair:
 
         r_direct, se_direct = _ratio_abs_diff_se(arm)
         assert math.isfinite(r_direct)
-        # EXACT equality, not math.isfinite: 0.0 is finite too, so isfinite
-        # alone can't distinguish "correctly underflowed to zero" from a bug.
-        assert se_direct == 0.0
+        # The stored numerator moments underflow to exactly 0.0 (n_bar**2 is below
+        # the subnormal range); only the denominator term survives, with
+        # Var(den) = 200/199 and D = 10, so SE = n_bar/100/sqrt(199).
+        assert se_direct == pytest.approx(1e-200 / 100 / math.sqrt(199), rel=1e-12, abs=0.0)
 
         _log_mean, se_relative = RatioVarianceModel().log_mean_se(arm)
         assert math.isfinite(se_relative)
@@ -1863,20 +1865,14 @@ class TestAbsoluteScalePair:
     @pytest.mark.filterwarnings(
         "ignore:.*centered (sum of squares|cross sum).*floating-point noise.*:RuntimeWarning"
     )
-    def test_ratio_family_degenerate_abs_variance_withholds_abs_se(self):
-        """The absolute-scale variance (var_r, direct form) and the
-        log-scale variance (var_log_r, used for the relative lift) are
-        DIFFERENT quantities that can diverge under floating point: at an
-        extreme near-zero numerator mean, var_r underflows to exactly 0.0
-        (see test_ratio_family_both_routes_stay_well_behaved_at_a_tiny_numerator)
-        while var_log_r stays strictly positive, so infer_lift's own
-        "both arms zero variance" log-scale guard does NOT fire here - a
-        distinct guard is needed for the absolute-scale companion stat.
-        When it trips (both arms' direct-form SE == 0.0), abs_se is
-        withheld as None rather than returned as a live 0.0, which would be
-        an invalid meta-analytic weight (1/variance -> inf) downstream."""
+    def test_ratio_family_tiny_numerator_keeps_a_positive_abs_se(self):
+        """At n_bar=1e-170 the centered numerator moments underflow to exactly
+        0.0, but the denominator variance is ordinary (Var(den) = 200/199, D=10),
+        so the absolute-scale residual is the denominator term alone and is
+        positive. Its SE is n_bar/D**2 * sqrt(Var(den)/n) = n_bar/100/sqrt(199).
+        The direct form used to underflow this to 0.0 and withhold abs_se; the
+        exact residual keeps it, so the lift reports abs_se and stays finite."""
         from increment.estimation.engine import _ratio_abs_diff_se
-        from increment.estimation.variance import RatioVarianceModel
 
         def _extreme_numerator_arm(n, n_bar, group_id):
             sum_y = n_bar * n
@@ -1896,21 +1892,11 @@ class TestAbsoluteScalePair:
                 sum_yden=sum_yden,
             )
 
-        # 1e-170, not 1e-160: at 1e-160 the direct-form residual is subnormal
-        # but representable, and the SE now computes it (~7e-164) instead of
-        # underflowing. The trip condition needs a residual that reaches exactly
-        # zero, which is what this scale produces.
         control = _extreme_numerator_arm(200, 1e-170, "control")
         treatment = _extreme_numerator_arm(200, 1e-170, "treatment")
-
-        # Confirm the trip condition directly: both arms' direct-form SE is
-        # exactly 0.0 (absolute scale)...
-        assert _ratio_abs_diff_se(control)[1] == 0.0
-        assert _ratio_abs_diff_se(treatment)[1] == 0.0
-        # ...while the log-scale variance stays strictly positive, so
-        # infer_lift's degenerate-data guard does not raise first.
-        assert RatioVarianceModel().log_mean_se(control)[1] > 0.0
-        assert RatioVarianceModel().log_mean_se(treatment)[1] > 0.0
+        expected_se = 1e-170 / 100 / math.sqrt(199)
+        assert _ratio_abs_diff_se(control)[1] == pytest.approx(expected_se, rel=1e-12, abs=0.0)
+        assert _ratio_abs_diff_se(treatment)[1] == pytest.approx(expected_se, rel=1e-12, abs=0.0)
 
         df = _summary_df([control, treatment])
         result = estimate_lift(
@@ -1918,7 +1904,7 @@ class TestAbsoluteScalePair:
         ).results
         assert len(result) == 1
         assert math.isfinite(result[0].require_lift().value)
-        assert result[0].abs_se is None
+        assert result[0].abs_se is not None and result[0].abs_se > 0.0
 
     @staticmethod
     def _witness_arm(group_id: str, values: list[float]) -> ArmStats:

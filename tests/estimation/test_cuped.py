@@ -2526,3 +2526,201 @@ def test_scalar_cuped_additive_se_survives_a_subnormal_adjusted_variance(scale: 
     assert lower * (1 - 1e-12) <= result.abs_se <= upper * (1 + 1e-12)
     assert result.abs_diff == pytest.approx(scale, rel=1e-12)
     assert result.abs_lb < result.abs_diff < result.abs_ub
+
+
+def _exact_centered(
+    cross: float | None, a_sum: float | None, b_sum: float | None, n: int
+) -> Fraction:
+    """Exact centered sum of cross products, from retained raw sums and first moments."""
+    assert cross is not None and a_sum is not None and b_sum is not None
+    return Fraction(cross) - Fraction(a_sum) * Fraction(b_sum) / n
+
+
+class TestRatioCupedPropagatesNearProportionalResidual:
+    """A numerator that is twice the denominator plus a 1e-6 noise term leaves a
+    ratio residual about 1e-12 of the component scale.
+
+    The fitted-slope moments are stored as floats. Each is checked against its
+    exact value over the retained raw sums to a few ulps, and the ratio residual
+    is then evaluated exactly over those stored moments. A residual this small is
+    about 1e-12 of the moments' scale, so the rounding of the stored moments sets
+    the floor of the propagated SE and is not asserted away.
+    """
+
+    def test_propagated_ratio_se_matches_the_rational_residual_quadratic(self):
+        rng = np.random.default_rng(2024)
+        arms = []
+        for group, shift in (("control", 0.0), ("treatment", 0.2)):
+            n = 4000
+            x = rng.normal(10.0, 2.0, n)
+            den = 5.0 + 0.5 * x + rng.normal(0.0, 1.0, n) + shift
+            num = 2.0 * den + 1e-6 * rng.normal(0.0, 1.0, n)
+            arms.append(_ratio_arm(group, num, den, x))
+        control, treatment = arms
+        fit = fit_ratio_cuped([control, treatment])
+        slope_num, slope_den = fit.numerator.theta, fit.denominator.theta
+
+        for arm in (control, treatment):
+            dof = arm.n - 1
+            s_yy = _exact_centered(arm.cy2, arm.cy1, arm.cy1, arm.n)
+            s_xx = _exact_centered(arm.cx2, arm.cx1, arm.cx1, arm.n)
+            s_yx = _exact_centered(arm.cxy, arm.cy1, arm.cx1, arm.n)
+            s_dd = _exact_centered(arm.cden2, arm.cden1, arm.cden1, arm.n)
+            s_dx = _exact_centered(arm.cxden, arm.cden1, arm.cx1, arm.n)
+            s_yd = _exact_centered(arm.cyden, arm.cy1, arm.cden1, arm.n)
+            a, b = Fraction(slope_num), Fraction(slope_den)
+            var_num = (s_yy - 2 * a * s_yx + a * a * s_xx) / dof
+            var_den = (s_dd - 2 * b * s_dx + b * b * s_xx) / dof
+            cov = (s_yd - b * s_yx - a * s_dx + a * b * s_xx) / dof
+
+            moments = fit.at_fitted_slopes(arm)
+            for stored, exact in (
+                (moments.var_num, var_num),
+                (moments.cov_num_den, cov),
+                (moments.var_den, var_den),
+            ):
+                assert abs(Fraction(stored) - exact) <= 4 * math.ulp(stored)
+
+            r = Fraction(moments.num_bar) / Fraction(moments.den_bar)
+            q = (
+                Fraction(moments.var_num)
+                - 2 * r * Fraction(moments.cov_num_den)
+                + r * r * Fraction(moments.var_den)
+            )
+            expected = math.sqrt(q / (arm.n * Fraction(moments.den_bar) ** 2))
+
+            _, se = ratio_abs_diff_se(
+                moments.num_bar,
+                moments.den_bar,
+                moments.var_num,
+                moments.var_den,
+                moments.cov_num_den,
+                moments.n,
+            )
+            assert se > 0.0
+            assert se == pytest.approx(expected, rel=1e-12, abs=0.0)
+
+
+class TestRatioCupedZeroVarianceCancellation:
+    """Adjusted moments that clamp to zero while built from much larger pre-adjustment moments keep
+    the cancellation rounding of their covariance, which the zero-variance screen must accept."""
+
+    def test_identical_arms_with_large_covariate_are_not_refused(self):
+        x = np.array([-70000.0, 70000.0, -70000.0, 70000.0])
+        y = np.array([-9999.0, 10001.0, -9999.0, 10001.0])
+        den = np.array([1.0, 20001.0, 1.0, 20001.0])
+        arms = [_ratio_arm(group, y, den, x) for group in ("control", "treatment")]
+        fit = fit_ratio_cuped(arms)
+        for moments in fit.relative_moments(arms[1], arms[0]):
+            _, se = ratio_log_mean_se(
+                moments.num_bar,
+                moments.den_bar,
+                moments.var_num,
+                moments.var_den,
+                moments.cov_num_den,
+                moments.n,
+                group_id="treatment",
+                metric="ratio_rev",
+                cov_rounding_bound_sq=moments.cov_rounding_bound_sq,
+            )
+            assert math.isfinite(se)
+        for moments in fit.absolute_moments(arms[1], arms[0]):
+            _, se = ratio_abs_diff_se(
+                moments.num_bar,
+                moments.den_bar,
+                moments.var_num,
+                moments.var_den,
+                moments.cov_num_den,
+                moments.n,
+                cov_rounding_bound_sq=moments.cov_rounding_bound_sq,
+            )
+            assert math.isfinite(se)
+
+    def test_identical_arms_with_large_covariate_reach_the_zero_variance_guard(self):
+        """Through the engine, each arm's cancellation bound reaches both standard errors, so
+        the identical arms pass the covariance screen and stop at the zero-variance guard."""
+        x = np.array([-70000.0, 70000.0, -70000.0, 70000.0])
+        y = np.array([-9999.0, 10001.0, -9999.0, 10001.0])
+        den = np.array([1.0, 20001.0, 1.0, 20001.0])
+        arms = [_ratio_arm(group, y, den, x) for group in ("control", "treatment")]
+
+        computation = estimate_lift(
+            metrics=[_ratio_metric()],
+            summary=_summary_df(arms),
+            control_group="control",
+            methods=[Method(name="cuped", variance_reduction="cuped")],
+        )
+
+        (failure,) = computation.failures.values()
+        assert failure.code == "estimation.engine.lift_guard"
+        assert failure.context["reason"] == "zero_variance"
+
+    def test_large_arm_means_do_not_overflow_the_cancellation_bound(self):
+        """Arm means near 1e200 square past float range. The bound is exact, so the adjusted
+        moments still build and their standard errors stay finite."""
+        arms = [
+            ArmStats(
+                study_id="exp",
+                metric="ratio_rev",
+                group_id=group_id,
+                n=10,
+                ref_y=1e200,
+                cy1=0.0,
+                cy2=18.0,
+                ref_x=0.0,
+                cx1=0.0,
+                cx2=18.0,
+                cxy=0.0,
+                x_role="covariate",
+                ref_den=1e200,
+                cden1=0.0,
+                cden2=18.0,
+                cyden=9.0,
+                cxden=0.0,
+            )
+            for group_id in ("control", "treatment")
+        ]
+        fit = fit_ratio_cuped(arms)
+        for moments in fit.relative_moments(arms[1], arms[0]):
+            _, se = ratio_log_mean_se(
+                moments.num_bar,
+                moments.den_bar,
+                moments.var_num,
+                moments.var_den,
+                moments.cov_num_den,
+                moments.n,
+                group_id="treatment",
+                metric="ratio_rev",
+                cov_rounding_bound_sq=moments.cov_rounding_bound_sq,
+            )
+            assert math.isfinite(se)
+
+    @pytest.mark.parametrize(
+        "mirror_denominator", [False, True], ids=["cov_negative", "cov_positive"]
+    )
+    def test_small_positive_adjusted_variances_are_not_refused(self, mirror_denominator):
+        """Adjusted variances near 7e-9 are positive, so the zero-variance guard does not apply,
+        yet their covariance keeps the cancellation rounding of much larger moments. Mirroring the
+        denominator flips the sign of that covariance. Both signs are within that rounding and
+        must reach the interval through estimate_lift."""
+        e = 2.0**-13
+        x = np.array([-70000.0, 70000.0, -70000.0, 70000.0])
+        y = np.array([1 - 10000 - e, 1 + 10000 - e, 1 - 10000 + e, 1 + 10000 + e])
+        den = np.array([10001 - 10000 - e, 10001 + 10000 + e, 10001 - 10000 + e, 10001 + 10000 - e])
+        if mirror_denominator:
+            den = 2 * den.mean() - den
+        arms = [_ratio_arm(group, y, den, x) for group in ("control", "treatment")]
+
+        computation = estimate_lift(
+            metrics=[_ratio_metric()],
+            summary=_summary_df(arms),
+            control_group="control",
+            methods=[Method(name="cuped", variance_reduction="cuped")],
+        )
+
+        assert not computation.failures
+        (result,) = computation.results
+        lift = result.require_lift()
+        assert lift.lb is not None and lift.ub is not None
+        assert math.isfinite(lift.lb) and math.isfinite(lift.ub)
+        assert lift.lb < lift.ub
