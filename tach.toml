@@ -1636,7 +1636,7 @@ depends_on = ["increment.errors"]
 path = "increment.power.switchback"
 layer = "core"
 depends_on = [
-  "increment.compatibility", "increment.errors", "increment.estimation.decision_types",
+  "increment._unit_cycle", "increment.compatibility", "increment.errors", "increment.estimation.decision_types",
   "increment.power._noncentral_t", "increment.power._search", "increment.power._validation", "increment.semantics", "increment.estimation.contrast_results",
 ]
 

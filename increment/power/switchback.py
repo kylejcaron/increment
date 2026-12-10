@@ -16,13 +16,15 @@ import struct
 import sys
 import warnings
 from collections.abc import Mapping
-from decimal import Decimal, localcontext
+from decimal import ROUND_CEILING, ROUND_FLOOR, Context, Decimal, localcontext
 from fractions import Fraction
+from functools import lru_cache
 from typing import Literal, NoReturn
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 from scipy.optimize import brentq
 
+from increment._unit_cycle import unit_cycle_admission_rule
 from increment.compatibility import _conservative_divide
 from increment.errors import (
     CodedModel,
@@ -53,6 +55,7 @@ UnavailableReason = Literal[
     "unattained",
     "unrepresentable",
     "numerical_resolution",
+    "search_budget_exhausted",
 ]
 
 _REFUSALS = {
@@ -362,7 +365,14 @@ def _result(
     mde_reason: UnavailableReason | None = "not_requested",
     se_reason: UnavailableReason | None = None,
 ) -> SwitchbackPowerResult:
-    admission_probability = _admission_probability(n, baseline) if n is not None else None
+    admission_probability = _admission_value(n, baseline) if n is not None else None
+    admission_reason: UnavailableReason | None
+    if n is None:
+        admission_reason = reason
+    elif admission_probability is None:
+        admission_reason = "numerical_resolution"
+    else:
+        admission_reason = None
     return SwitchbackPowerResult(
         baseline=baseline,
         procedure=procedure,
@@ -375,7 +385,7 @@ def _result(
         admission_probability=admission_probability,
         n_unavailable_reason=reason if n is None else None,
         df_unavailable_reason=reason if n is None else None,
-        admission_probability_unavailable_reason=reason if n is None else None,
+        admission_probability_unavailable_reason=admission_reason,
         delta_unavailable_reason=reason if delta is None else None,
         standard_error_unavailable_reason=(se_reason or reason) if se is None else None,
         power_unavailable_reason=reason if power is None else None,
@@ -465,24 +475,145 @@ def _check_target(target: float) -> None:
         )
 
 
-def _admission_probability(n: int, baseline: SwitchbackBaseline) -> float:
-    """Probability a declared shared-schedule design realizes both cycle
-    orders across its n blocks (the increment/switchback.py positivity
-    refusal); 1.0 for an independent-order baseline, where that refusal
-    does not apply.
+_ADMISSION_PRECISIONS = (80, 160, 320)
+_ADMISSION_MAX_COUNTS = 65_536
+_ADMISSION_TAIL_SCALE = 2**72
+_ADMISSION_MAX_WIDTH = Fraction(1, 2**60)
+_REQUIRED_SCAN_LIMIT = 4096
+_ZERO = Decimal(0)
+_ONE = Decimal(1)
 
-    p**n + (1-p)**n is the probability every block lands the same
-    order (all-CT or all-TC); its complement is the probability the
-    shared-schedule construction admits at all. Strictly in (0, 1) for
-    n >= 2 and p in (0, 1) (both enforced by SharedScheduleOrder's own
-    validators and _check_n), so this never divides by zero.
+
+def _admission_bounds(n: int, baseline: SwitchbackBaseline) -> tuple[Fraction, Fraction] | None:
+    """Enclosure of the probability both cycle orders occur and the split passes the 1e-6 check.
+
+    Independent-order designs have no such refusal, so admission is exactly 1. None means the
+    enclosure is unresolved, which is distinct from any probability value.
     """
     if baseline.planning_grain != "shared_block":
-        return 1.0
+        return Fraction(1), Fraction(1)
     sequence = baseline.assignment.sequence
     assert sequence.scheme == "shared_schedule"
-    p = sequence.probability_ct
-    return 1.0 - p**n - (1.0 - p) ** n
+    return _shared_admission(n, sequence.probability_ct)
+
+
+def _published_admission(bounds: tuple[Fraction, Fraction]) -> float:
+    """Binary64 midpoint of an admission enclosure, within one ulp of the exact value.
+
+    The enclosure is at most 2**-60 wide and its endpoints round to adjacent binary64 values,
+    so the midpoint is within one ulp of the exact admission.
+    """
+    return float((bounds[0] + bounds[1]) / 2)
+
+
+def _admission_value(n: int, baseline: SwitchbackBaseline) -> float | None:
+    """Published binary64 admission, or None while its enclosure is unresolved."""
+    bounds = _admission_bounds(n, baseline)
+    return None if bounds is None else _published_admission(bounds)
+
+
+@lru_cache(maxsize=4096)
+def _shared_admission(n: int, p: float) -> tuple[Fraction, Fraction] | None:
+    """Enclose the mass of block counts whose two-sided binomial p-value clears 1e-6.
+
+    The accepted counts are the contiguous interval from unit_cycle_admission_rule, intersected
+    with the counts that realize both orders (1..n-1). An empty intersection is exactly zero
+    admission, not uncertainty; a refusal of the interval provider is unresolved.
+    """
+    try:
+        rule = unit_cycle_admission_rule(n, p)
+    except InvalidRequestError:
+        return None
+    low, high = max(1, rule.minimum_ct), min(n - 1, rule.maximum_ct)
+    if low > high:
+        return Fraction(0), Fraction(0)
+    for digits in _ADMISSION_PRECISIONS:
+        bounds = _admission_mass(n, p, low, high, digits)
+        if bounds is None:
+            # Count-window exhaustion is final; more digits only refine an enclosure.
+            return None
+        lower, upper = bounds
+        adjacent = math.nextafter(float(lower), 1.0) >= float(upper)
+        if upper - lower <= _ADMISSION_MAX_WIDTH and adjacent:
+            return bounds
+    return None
+
+
+def _admission_mass(
+    n: int, p: float, low: int, high: int, digits: int
+) -> tuple[Fraction, Fraction] | None:
+    """Outward-rounded bounds on the binomial mass of counts in [low, high].
+
+    Weights are masses divided by the modal mass, so the normalizer cancels. Each neighbouring
+    ratio is an exact integer quotient rounded outward. The ratio decreases away from the mode,
+    so each omitted tail is bounded by a geometric series in its boundary ratio. None means the
+    window exceeded the count budget.
+    """
+    a, b = p.as_integer_ratio()
+    c = b - a
+    down = Context(prec=digits, rounding=ROUND_FLOOR)
+    up = Context(prec=digits, rounding=ROUND_CEILING)
+
+    def ratio(numerator: int, denominator: int) -> tuple[Decimal, Decimal]:
+        return (
+            down.divide(Decimal(numerator), Decimal(denominator)),
+            up.divide(Decimal(numerator), Decimal(denominator)),
+        )
+
+    def tail(boundary_ratio: Decimal | None, boundary_weight: Decimal) -> Decimal | None:
+        if boundary_ratio is None:
+            return _ZERO
+        if boundary_ratio >= _ONE:
+            return None
+        return up.divide(
+            up.multiply(boundary_weight, boundary_ratio), down.subtract(_ONE, boundary_ratio)
+        )
+
+    mode = min(n, (n + 1) * a // b)
+    left, left_lo, left_hi = mode, _ONE, _ONE
+    right, right_lo, right_hi = mode, _ONE, _ONE
+    total_lo = total_hi = _ONE
+    accepted_lo = accepted_hi = _ONE if low <= mode <= high else _ZERO
+    window = 1
+    while True:
+        left_step = ratio(left * c, (n - left + 1) * a) if left > 0 else None
+        right_step = ratio((n - right) * a, (right + 1) * c) if right < n else None
+        left_tail = tail(None if left_step is None else left_step[1], left_hi)
+        right_tail = tail(None if right_step is None else right_step[1], right_hi)
+        if left_tail is not None and right_tail is not None:
+            omitted = up.add(left_tail, right_tail)
+            if Fraction(omitted) * _ADMISSION_TAIL_SCALE <= Fraction(total_lo):
+                excess = _ZERO
+                if left > 0 and low <= left - 1:
+                    excess = up.add(excess, left_tail)
+                if right < n and right + 1 <= high:
+                    excess = up.add(excess, right_tail)
+                lower = down.divide(accepted_lo, up.add(total_hi, omitted))
+                upper = up.divide(up.add(accepted_hi, excess), total_lo)
+                return Fraction(lower), min(Fraction(1), Fraction(upper))
+        if window >= _ADMISSION_MAX_COUNTS:
+            return None
+        expand_left = left_step is not None and (
+            left_tail is None or (right_tail is not None and left_tail >= right_tail)
+        )
+        if expand_left:
+            assert left_step is not None
+            left -= 1
+            left_lo = down.multiply(left_lo, left_step[0])
+            left_hi = up.multiply(left_hi, left_step[1])
+            new_lo, new_hi, count = left_lo, left_hi, left
+        else:
+            assert right_step is not None
+            right += 1
+            right_lo = down.multiply(right_lo, right_step[0])
+            right_hi = up.multiply(right_hi, right_step[1])
+            new_lo, new_hi, count = right_lo, right_hi, right
+        total_lo = down.add(total_lo, new_lo)
+        total_hi = up.add(total_hi, new_hi)
+        if low <= count <= high:
+            accepted_lo = down.add(accepted_lo, new_lo)
+            accepted_hi = up.add(accepted_hi, new_hi)
+        window += 1
 
 
 def _variance(delta: Fraction, baseline: SwitchbackBaseline) -> Fraction:
@@ -604,10 +735,11 @@ def switchback_achieved_power(
     power_given_admissible = _power(
         _nc(Fraction(delta) - Fraction(procedure.null_abs), variance, n), n, procedure
     )
+    admission = _admission_value(n, baseline)
     power = (
         None
-        if power_given_admissible is None
-        else power_given_admissible * _admission_probability(n, baseline)
+        if power_given_admissible is None or admission is None
+        else power_given_admissible * admission
     )
     return _result(
         baseline,
@@ -911,14 +1043,20 @@ def switchback_minimum_detectable_effect(
     baseline, procedure, reason = _prepare(baseline, procedure)
     if reason is not None:
         return failed(reason)
-    admission_probability = _admission_probability(n, baseline)
-    if admission_probability <= target_power:
+    bounds = _admission_bounds(n, baseline)
+    if bounds is None:
+        return failed("numerical_resolution")
+    admission_low, admission_high = bounds
+    if admission_high <= Fraction(target_power):
         # Conditional power is a survival probability below 1 at every finite delta, so a
         # rescaled target >= 1 is unattainable (equality included, as at the asymptote). Report
         # "unattained" before _required_nc sees it: with a=0 it would return None and misreport
-        # "numerical_resolution". More blocks or probability_ct nearer 0.5 raise admission.
+        # "numerical_resolution". Admission is not monotone in blocks; probability_ct nearer 0.5 raises the both-orders probability.
         return failed("unattained")
-    target_power_given_admissible = target_power / admission_probability
+    if admission_low <= Fraction(target_power):
+        # The enclosure straddles the target, so the ceiling is undecided at this resolution.
+        return failed("numerical_resolution")
+    target_power_given_admissible = target_power / _published_admission(bounds)
     sign = _search_sign(procedure)
     null = procedure.null_abs
     a, b, c = _coefficients(baseline, null, sign)
@@ -989,6 +1127,56 @@ def switchback_minimum_detectable_effect(
     return _finish_mde(result, descending_start, top_t, target_power)
 
 
+class _PowerUnavailable(Exception):
+    """Raised when a planning power cannot be enclosed during a size search."""
+
+    def __init__(self, reason: UnavailableReason) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+def _both_orders_probability(probability: float, count: int) -> float:
+    """Probability that count blocks realize both cycle orders, in binary64.
+
+    Logarithms keep tiny and large powers accurate.
+    """
+    all_ct = math.exp(count * math.log(probability))
+    all_control = math.exp(count * math.log1p(-probability))
+    return 1.0 - all_ct - all_control
+
+
+def _joint_requirement(
+    delta: float,
+    baseline: SwitchbackBaseline,
+    procedure: ContrastDecisionProcedure,
+    probability: float,
+    target_power: float,
+) -> int:
+    """Smallest n whose conditional power times both-orders probability reaches target.
+
+    Achieved shared-schedule power is conditional power times admission, and admission is at
+    most the probability that both cycle orders occur. Both factors are nondecreasing in n for
+    favorable effects, so their product is too, and this bounds the requirement from below.
+    The margin absorbs floating-point rounding so the bound never exceeds the true requirement.
+    """
+    variance = _variance(Fraction(delta), baseline)
+    distance = Fraction(delta) - Fraction(procedure.null_abs)
+    threshold = target_power - 1e-9
+
+    def reaches(count: int) -> bool:
+        power = _power(_nc(distance, variance, count), count, procedure)
+        if power is None:
+            raise _PowerUnavailable("numerical_resolution")
+        return power * _both_orders_probability(probability, count) >= threshold
+
+    low, high = 2, 4
+    while not reaches(high):
+        if high == 2**53:
+            raise _PowerUnavailable("unrepresentable")
+        low, high = high, min(2**53, high * 2)
+    return bisect_first_true(low + 1, high, reaches)
+
+
 def switchback_required_blocks_or_units(
     delta: float,
     baseline: SwitchbackBaseline,
@@ -1004,7 +1192,9 @@ def switchback_required_blocks_or_units(
     powerful in its class. Ignoring the added observation gives an admissible
     test at N+1 with the old power; optimality therefore proves nondecreasing
     power. This argument is for the planning reference, not the branch law.
-    Doubling and integer bisection use that property only for favorable effects.
+    Independent-order doubling and bisection use that property for favorable effects.
+    Shared-schedule admission breaks it: the product of conditional power and the both-orders
+    probability bounds the search from below, and candidates from that bound are scanned in order.
     The exact-integer float reference range is capped at 2**53.
     """
     _check_target(target_power)
@@ -1027,6 +1217,26 @@ def switchback_required_blocks_or_units(
         return failed("non_favorable_effect")
     if first.power >= target_power:
         return first
+    if baseline.planning_grain == "shared_block":
+        # Achieved power is at most conditional power times the both-orders probability. That
+        # product is nondecreasing in n, so its first crossing of the target bounds the search
+        # from below. Admission is not monotone, so candidates from that bound are checked in order.
+        sequence = baseline.assignment.sequence
+        assert sequence.scheme == "shared_schedule"
+        try:
+            start = _joint_requirement(
+                delta, baseline, procedure, float(sequence.probability_ct), target_power
+            )
+        except _PowerUnavailable as error:
+            return failed(error.reason)
+        for count in range(start, min(2**53, start + _REQUIRED_SCAN_LIMIT - 1) + 1):
+            row = switchback_achieved_power(count, delta, baseline, procedure)
+            if row.power is None:
+                return failed(row.power_unavailable_reason or "numerical_resolution")
+            if row.power >= target_power:
+                return row
+        # Every candidate up to the scan limit failed. A larger size may still reach the target.
+        return failed("search_budget_exhausted")
     low, high = 2, 4
     while True:
         row = switchback_achieved_power(high, delta, baseline, procedure)
@@ -1038,19 +1248,15 @@ def switchback_required_blocks_or_units(
             return failed("unrepresentable")
         low, high = high, min(2**53, high * 2)
 
-    class _BisectionUnavailable(Exception):
-        def __init__(self, reason: UnavailableReason) -> None:
-            self.reason = reason
-
     def accepts(n: int) -> bool:
         row = switchback_achieved_power(n, delta, baseline, procedure)
         if row.power is None:
-            raise _BisectionUnavailable(row.power_unavailable_reason or "numerical_resolution")
+            raise _PowerUnavailable(row.power_unavailable_reason or "numerical_resolution")
         return row.power >= target_power
 
     try:
         high = bisect_first_true(low + 1, high, accepts)
-    except _BisectionUnavailable as error:
+    except _PowerUnavailable as error:
         return failed(error.reason)
     result = switchback_achieved_power(high, delta, baseline, procedure)
     predecessor = switchback_achieved_power(high - 1, delta, baseline, procedure)

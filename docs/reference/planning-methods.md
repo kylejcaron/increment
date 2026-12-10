@@ -935,9 +935,15 @@ independent **blocks** for shared schedules, with `df = n - 1` and
 already averages within the independent replicate, and one cycle per unit is
 valid. `delta` and the MDE are **absolute** effects; there is no relative or
 standardized MDE. For a shared schedule the moment approximation multiplies
-power by the probability of realizing both orders (`admission_probability`).
-The independent-order model sets this factor to `1.0`. Unlike a profile
-simulation, this calculation does not replay every order split or failed fit.
+power by the probability of realizing both orders (`admission_probability`),
+and that realized split must also pass a two-sided binomial plausibility check
+at `1e-6`. The value is enclosed and rounded to binary64; when it cannot be
+resolved, power and sizing report `numerical_resolution`, so every solver
+reports or targets *available* power. The independent-order model sets this
+factor to `1.0`. Unlike a profile simulation, this calculation does not replay
+every order split or failed fit.
+
+A shared-block required-size search checks at most 4096 candidates past a joint lower bound, the first size where conditional power times the probability of realizing both orders reaches the target; when none reaches the target, the result is `search_budget_exhausted`, which does not prove the target is unattainable.
 
 !!! warning "A pilot fit is an approximation, not a certificate"
     The noncentral-t reference is a planning approximation, not an exact
@@ -1021,7 +1027,7 @@ numerical reference could not resolve the answer (for a runtime-binomial
 plan, also that the effect search would have stored more cells than the
 replay bound allows). `degenerate_zero_variance` identifies deterministic
 effects, and `non_favorable_effect` refuses required-N queries at or
-inside the null.
+inside the null. `search_budget_exhausted` means the shared-block required-size scan checked its 4096 candidates without reaching the target; a larger size may still reach it.
 
 For calibrated unit-cycle inference, a prospective `UnitCycleVarianceEnvelope`
 supplies a certified power lower bound, and `UnitCycleJointLaw` adds a
