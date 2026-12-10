@@ -122,6 +122,34 @@ def test_elapsed_uptake_endpoint_renders_fixed_seconds_on_every_dialect(dialect)
             assert "INTERVAL '604800' SECOND" in sql
 
 
+_SESSION_SENSITIVE_WEEK = re.compile(r"\bWEEK\b|DAYOFWEEK|WEEKDAY", re.IGNORECASE)
+
+
+@pytest.mark.parametrize("week_start", ["monday", "sunday"])
+@pytest.mark.parametrize("dialect", VERIFIED)
+def test_weekly_periods_compile_without_session_dependent_week_functions(dialect, week_start):
+    """A weekly spine is built from day arithmetic, never a week truncation.
+
+    Snowflake's ``DATE_TRUNC('WEEK')`` follows the session's ``WEEK_START``
+    setting, and BigQuery's ``WEEK`` is always Sunday-based, so neither
+    names the declared start. Weekday-number functions carry the same
+    session dependence, so the spine must avoid them too.
+    """
+    import datetime
+
+    from increment.query.calendar import calendar_periods
+
+    periods = calendar_periods(
+        datetime.date(2025, 1, 1),
+        end_edge=datetime.date(2025, 1, 31),
+        data_horizon=ibis.literal(datetime.date(2025, 1, 31)),
+        grain="week",
+        week_start=week_start,
+    )
+    sql = ibis.to_sql(periods, dialect=dialect)
+    assert _SESSION_SENSITIVE_WEEK.search(sql) is None, sql
+
+
 _SINGLESTOREDB_PREVIEWS = """
 import json
 import sys

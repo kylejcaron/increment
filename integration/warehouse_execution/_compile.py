@@ -883,6 +883,40 @@ _UPTAKE_SCHEMA = (
     ("first_uptake_ts", "TIMESTAMP_UTC_US", True),
 )
 
+_CALENDAR_EVENTS_SCHEMA = (
+    ("ts", "TIMESTAMP_UTC_US", False),
+    ("value", "FLOAT64", False),
+)
+
+
+def _calendar_builder(week_start):
+    def build(table_names, dialect):
+        import datetime as dt
+
+        from increment.query.calendar import calendar_periods, total_period_values
+
+        events = ibis.table(_schema(_CALENDAR_EVENTS_SCHEMA), name=table_names["events"])
+        start = dt.date(2025, 1, 6)
+        end_edge = dt.date(2025, 1, 12)
+        periods = calendar_periods(
+            start,
+            end_edge=end_edge,
+            data_horizon=ibis.literal(end_edge),
+            grain="week",
+            week_start=week_start,
+        )
+        return total_period_values(
+            events,
+            periods,
+            aggregation="avg_calendar_day",
+            grain="week",
+            week_start=week_start,
+            start=start,
+            end_edge=end_edge,
+        )
+
+    return build
+
 
 def compile_statement_cases(
     dialect: str, shard: tuple[int, int] | None = None
@@ -967,6 +1001,14 @@ def fixed_compile_cases(dialect: str) -> tuple[CompileCase, ...]:
         },
         _uptake_validation_builder,
     )
+    for week_start in ("monday", "sunday"):
+        _register(
+            cases,
+            dialect,
+            f"calendar.{week_start}",
+            {"events": _schema(_CALENDAR_EVENTS_SCHEMA)},
+            _calendar_builder(week_start),
+        )
     cases.extend(_switchback_statement_cases(dialect))
     return tuple(cases)
 

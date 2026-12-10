@@ -86,6 +86,66 @@ def test_week_grain_sunday_start(con):
     assert full["period_end"] == dt.date(2026, 1, 10)
 
 
+# (day, Monday-start period, Sunday-start period); each period is hand-counted
+# from the Gregorian calendar, including dates before the 1970 epoch.
+_WEEK_PERIOD_CASES = (
+    (dt.date(1969, 12, 31), dt.date(1969, 12, 29), dt.date(1969, 12, 28)),
+    (dt.date(1970, 1, 1), dt.date(1969, 12, 29), dt.date(1969, 12, 28)),
+    (dt.date(1970, 1, 4), dt.date(1969, 12, 29), dt.date(1970, 1, 4)),
+    (dt.date(1970, 1, 5), dt.date(1970, 1, 5), dt.date(1970, 1, 4)),
+    (dt.date(2025, 1, 5), dt.date(2024, 12, 30), dt.date(2025, 1, 5)),
+    (dt.date(2025, 1, 6), dt.date(2025, 1, 6), dt.date(2025, 1, 5)),
+    (dt.date(2025, 1, 12), dt.date(2025, 1, 6), dt.date(2025, 1, 12)),
+)
+
+
+@pytest.mark.parametrize(("day", "monday_period", "sunday_period"), _WEEK_PERIOD_CASES)
+def test_week_period_start_is_the_declared_start_for_each_day(
+    con, day, monday_period, sunday_period
+):
+    days = ibis.memtable({"ds": [day]}, schema={"ds": "date"})
+    row = con.to_pyarrow(
+        days.select(
+            monday=period_start_expr(days.ds, "week", "monday"),
+            sunday=period_start_expr(days.ds, "week", "sunday"),
+        )
+    ).to_pylist()[0]
+    assert row == {"monday": monday_period, "sunday": sunday_period}
+
+
+def test_week_totals_split_the_witness_only_under_a_sunday_start(con):
+    # Jan 6 2025 is a Monday (value 2); Jan 12 2025 is a Sunday (value 3).
+    # Under a Monday start both fall in the week of Jan 6; under a Sunday start
+    # Jan 6 falls in the week of Sun Jan 5 and Jan 12 begins its own week.
+    events = ibis.memtable(
+        {"ts": [dt.datetime(2025, 1, 6, 12), dt.datetime(2025, 1, 12, 12)], "value": [2.0, 3.0]},
+        schema={"ts": "timestamp", "value": "float64"},
+    )
+    totals = {}
+    for week_start, start in (("monday", dt.date(2025, 1, 6)), ("sunday", dt.date(2025, 1, 6))):
+        periods = calendar_periods(
+            start,
+            end_edge=dt.date(2025, 1, 12),
+            data_horizon=ibis.literal(dt.date(2025, 1, 12)),
+            grain="week",
+            week_start=week_start,
+        )
+        out = con.to_pyarrow(
+            total_period_values(
+                events,
+                periods,
+                aggregation="sum",
+                grain="week",
+                week_start=week_start,
+                start=start,
+                end_edge=dt.date(2025, 1, 12),
+            ).order_by("period")
+        ).to_pylist()
+        totals[week_start] = [(row["period"], row["value"]) for row in out]
+    assert totals["monday"] == [(dt.date(2025, 1, 6), 5.0)]
+    assert totals["sunday"] == [(dt.date(2025, 1, 5), 2.0), (dt.date(2025, 1, 12), 3.0)]
+
+
 def test_end_edge_as_ibis_scalar_horizon_bound(con):
     # Production usage passes end_edge as a computed ibis scalar (e.g. a source's max event date), not a python date; exercises the isinstance(end_edge, dt.date)==False branch without a real table.
     base_date = cast("ir.DateScalar", ibis.literal(dt.date(2026, 1, 20)))

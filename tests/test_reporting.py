@@ -1233,6 +1233,9 @@ def test_week_start_defaults_from_definitions():
     defs = Definitions.model_validate({**DEFS, "week_start": "sunday"})
     t = MetricTrends.from_definitions(defs, con).metric("purchase_rate", **KW)
     assert t.week_start == "sunday"  # governed default, no per-call arg
+    # Sunday weeks covering Mon Jan 5 - Sun Jan 18 2026: Sun Jan 4, Sun Jan 11, Sun Jan 18.
+    periods = sorted(t.to_frame(backend="pandas").period)
+    assert periods == [dt.date(2026, 1, 4), dt.date(2026, 1, 11), dt.date(2026, 1, 18)]
 
 
 @pytest.mark.integration

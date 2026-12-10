@@ -5,6 +5,7 @@ publish/adopt parity -- not a hand-assembled query-builder pipeline."""
 
 from __future__ import annotations
 
+import datetime as dt
 import tempfile
 from pathlib import Path
 from uuid import uuid4
@@ -741,3 +742,60 @@ def test_mixed_cuped_probe_cleans_source_table_when_setup_fails(tmp_path, monkey
 
     assert set(backend.list_tables()) == before
     backend.disconnect()
+
+
+# Oracle: Jan 6 2025 (Monday, value 2) and Jan 12 2025 (Sunday, value 3).
+_WEEK_TOTAL_ORACLE = {
+    "monday": [(dt.date(2025, 1, 6), 5.0)],
+    "sunday": [(dt.date(2025, 1, 5), 2.0), (dt.date(2025, 1, 12), 3.0)],
+}
+
+
+@pytest.mark.parametrize("session_week_start", [1, 7])
+def test_weekly_totals_ignore_session_week_start(snowflake_con, session_week_start):
+    """Declared week starts are unaffected by the session WEEK_START setting."""
+    import ibis
+    import pyarrow as pa
+
+    from increment.query.calendar import calendar_periods, total_period_values
+
+    table_name = f"week_start_events_{uuid4().hex[:10]}"
+    prior = snowflake_con.raw_sql("SHOW PARAMETERS LIKE 'WEEK_START' IN SESSION").fetchone()[1]
+    snowflake_con.create_table(
+        table_name,
+        pa.table(
+            {
+                "ts": pa.array(
+                    [dt.datetime(2025, 1, 6, 12), dt.datetime(2025, 1, 12, 12)],
+                    pa.timestamp("us"),
+                ),
+                "value": [2.0, 3.0],
+            }
+        ),
+    )
+    try:
+        snowflake_con.raw_sql(f"ALTER SESSION SET WEEK_START = {session_week_start}")
+        events = snowflake_con.table(table_name)
+        for week_start, expected in _WEEK_TOTAL_ORACLE.items():
+            periods = calendar_periods(
+                dt.date(2025, 1, 6),
+                end_edge=dt.date(2025, 1, 12),
+                data_horizon=ibis.literal(dt.date(2025, 1, 12)),
+                grain="week",
+                week_start=week_start,
+            )
+            out = snowflake_con.to_pyarrow(
+                total_period_values(
+                    events,
+                    periods,
+                    aggregation="sum",
+                    grain="week",
+                    week_start=week_start,
+                    start=dt.date(2025, 1, 6),
+                    end_edge=dt.date(2025, 1, 12),
+                ).order_by("period")
+            ).to_pylist()
+            assert [(row["period"], row["value"]) for row in out] == expected
+    finally:
+        snowflake_con.raw_sql(f"ALTER SESSION SET WEEK_START = {prior}")
+        snowflake_con.drop_table(table_name, force=True)
