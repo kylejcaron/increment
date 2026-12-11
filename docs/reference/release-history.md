@@ -139,6 +139,14 @@ reading data:
   units in the last place, and a request the float grid cannot resolve
   refuses (`power.minimum_detectable_effect.numerical_resolution`) instead of
   returning an unpowered MDE.
+- Sequential planning resolves each look to the analyzed counts it can
+  actually reach (at least two per arm, `ceil(k * M / K)` treatment units) and
+  places its boundaries on the information clock of those counts, so
+  imbalanced and small designs report different power, required sizes and
+  MDEs. `expected_n_total` is computed from the looks where the test can
+  stop, and early stopping in either direction ends enrollment. The sequential
+  size and MDE are the smallest values that are certified to reach the target
+  once every smaller one is excluded. These searches are slower than before.
 - Registered sequential e-BH families select at the exact rational `q` of the
   population's registration; decisions use the metric-side direction under a
   negative control; unavailable sequential and relative rows are

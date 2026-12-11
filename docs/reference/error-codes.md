@@ -19804,7 +19804,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `alpha`
 
-**Registering modules:** `increment.power.sequential`
+**Registering modules:** `increment.power._sequential_inverse`, `increment.power.sequential`
 
 <span id="power.baseline.avg_cluster_size"></span>
 
@@ -20100,7 +20100,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/power/core.py#L3706).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/power/core.py#L3819).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -20164,7 +20164,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/power/core.py#L2953).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/power/core.py#L3066).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -20180,7 +20180,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/power/core.py#L3608).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/power/core.py#L3721).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -20196,7 +20196,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/power/core.py#L3630).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/power/core.py#L3743).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -20220,7 +20220,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `reason`
 
-**Registering modules:** `increment.power.sequential`
+**Registering modules:** `increment.power._sequential_inverse`, `increment.power.sequential`
 
 <span id="power.bounded_metric.baseline"></span>
 
@@ -20572,7 +20572,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `direction`, `power_enclosure`, `stopping_reason`, `target_power`, `unresolved_interval`
 
-**Registering modules:** `increment.power._search`, `increment.power.core`, `increment.power.sequential`
+**Registering modules:** `increment.power._search`, `increment.power._sequential_inverse`, `increment.power.core`
 
 <span id="power.minimum_detectable_effect.unattainable"></span>
 
@@ -20580,7 +20580,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/power/core.py#L2075).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/power/core.py#L2095).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -20636,7 +20636,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `nodes`, `panel_nodes`
 
-**Registering modules:** `increment.power.sequential`
+**Registering modules:** `increment.power._sequential_inverse`, `increment.power.sequential`
 
 <span id="power.noncentral_t_unresolved"></span>
 
@@ -20900,7 +20900,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/power/core.py#L288).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/power/core.py#L295).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -20932,7 +20932,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/power/core.py#L298).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/power/core.py#L305).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -21084,7 +21084,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `se_full`
 
-**Registering modules:** `increment.power.sequential`
+**Registering modules:** `increment.power._sequential_inverse`, `increment.power.sequential`
 
 <span id="power.segment_clustered_baseline"></span>
 
@@ -21292,7 +21292,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `compliance`, `mde_relative`, `target_power`
 
-**Registering modules:** `increment.power.sequential`
+**Registering modules:** `increment.power._sequential_inverse`, `increment.power.sequential`
 
 <span id="power.sequential_mde.decrease_unrepresentable"></span>
 
@@ -21308,7 +21308,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `compliance`, `mde_relative`, `target_power`
 
-**Registering modules:** `increment.power.sequential`
+**Registering modules:** `increment.power._sequential_inverse`, `increment.power.sequential`
 
 <span id="power.sequential_mde.design_search_minimum"></span>
 
@@ -21324,7 +21324,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `estimate`, `target`
 
-**Registering modules:** `increment.power.sequential`
+**Registering modules:** `increment.power._sequential_inverse`, `increment.power.sequential`
 
 <span id="power.sequential_mde.unrepresentable"></span>
 
@@ -21340,7 +21340,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `mde_theta`, `se`, `target_power`
 
-**Registering modules:** `increment.power.sequential`
+**Registering modules:** `increment.power._sequential_inverse`, `increment.power.sequential`
 
 <span id="power.sequential_sample_size"></span>
 

@@ -7,17 +7,16 @@ from typing import cast
 
 from increment.estimation.arm_contract import RelativeDecisionPolicy
 from increment.power._search import _MdeRefusal
+from increment.power._sequential_inverse import _SequentialMde, _SequentialMdeSearch
 from increment.power.core import (
     _ArmPlan,
-    _assigned_minimum_per_arm,
     _bounded_preflight,
-    _compute_arms,
+    _count_schedule,
     _MdeSearch,
     _planned_looks,
     _prepare_solver,
     _sequential_side,
 )
-from increment.power.sequential import _SequentialMde, _SequentialMdeSearch
 
 
 def sequential_search(
@@ -28,9 +27,9 @@ def sequential_search(
     looks = _planned_looks(procedure, planned_looks)
     assert looks is not None
     bounded = _bounded_preflight(procedure, baseline, null_lift=decision.null_lift)
-    n_T, n_C = _compute_arms(
-        n_per_arm, design, minimum_per_arm=_assigned_minimum_per_arm(procedure, baseline)
-    )
+    # The schedule's final look is the allocation's own arm pair.
+    schedule = _count_schedule(looks, n_per_arm, design, procedure, baseline)
+    n_T, n_C = schedule.pairs[-1]
     plan = _ArmPlan(
         procedure, baseline, n_T * baseline.trigger_rate, n_C * baseline.trigger_rate, None, bounded
     )
@@ -43,6 +42,7 @@ def sequential_search(
     )
     return _SequentialMdeSearch.build(
         looks,
+        schedule,
         search,
         alpha_seq=alpha_seq,
         exit_side=exit_side,
@@ -58,4 +58,9 @@ def sequential_solve(
 
 def assert_sequential_solved(outcome: _SequentialMde | _MdeRefusal) -> _SequentialMde:
     assert isinstance(outcome, _SequentialMde)
+    return outcome
+
+
+def assert_sequential_refused(outcome: _SequentialMde | _MdeRefusal) -> _MdeRefusal:
+    assert isinstance(outcome, _MdeRefusal)
     return outcome

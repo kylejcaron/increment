@@ -1614,7 +1614,7 @@ layer = "core"
 depends_on = [
   "increment._finite_sample_refusals", "increment._literals", "increment.compatibility", "increment.decision", "increment.errors", "increment.estimation.sequential", "increment.semantics",
   "increment.power._binomial", "increment.power._search", "increment.power._shared",
-  "increment.power._validation", "increment.power.sequential", "increment.estimation._readout_refusals", "increment.estimation.diagnostics", "increment.estimation.arm_contract", "increment.estimation.binomial_rr", "increment.estimation.armstats", "increment.estimation.quantile", "increment.estimation.inference", "increment.estimation.meta", "increment.estimation.conversion_route",
+  "increment.power._validation", "increment.power.sequential", "increment.power._sequential_certificate", "increment.power._sequential_inverse", "increment.estimation._readout_refusals", "increment.estimation.diagnostics", "increment.estimation.arm_contract", "increment.estimation.binomial_rr", "increment.estimation.armstats", "increment.estimation.quantile", "increment.estimation.inference", "increment.estimation.meta", "increment.estimation.conversion_route",
 ]
 
 [[modules]]
@@ -1627,7 +1627,21 @@ path = "increment.power.sequential"
 layer = "core"
 depends_on = [
   "increment.errors", "increment.estimation.asymptotic_mean", "increment.estimation.sequential",
-  "increment.power._search", "increment.power._validation", "increment.sequential_state",
+  "increment.power._validation", "increment.sequential_state",
+]
+
+[[modules]]
+path = "increment.power._sequential_certificate"
+layer = "core"
+depends_on = [
+  "increment.estimation._certified", "increment.estimation.asymptotic_mean", "increment.power.sequential",
+]
+
+[[modules]]
+path = "increment.power._sequential_inverse"
+layer = "core"
+depends_on = [
+  "increment.power._search", "increment.power._sequential_certificate", "increment.power.sequential",
 ]
 
 [[modules]]

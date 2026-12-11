@@ -42,6 +42,9 @@ tests/power/test_procedure_api.py 2
 tests/power/test_sequential_evaluator.py 2
 tests/power/test_sequential_inverse.py 1
 tests/power/test_sequential_power.py 2
+# Lowers the interval-box ceiling through the public sample-size solver, as the
+# quadrature ceilings are lowered elsewhere, to reach its numerical refusal.
+tests/power/test_sequential_size.py 1
 tests/power/test_switchback_planning_calibration.py 1
 tests/power/test_unit_cycle_power.py 4
 tests/simulate/test_clustered_cate.py 1
@@ -238,7 +241,7 @@ tests/oracles/test_winsor_positive_roots_oracle.py 1
 # The existing two imports support sentinel and label contracts. The third lets
 # this parity case derive frame inputs from exact prepared unit slices.
 tests/parity_harness/cases.py 3
-tests/power/_sequential.py 11
+tests/power/_sequential.py 10
 tests/power/test_binomial_planning.py 27
 tests/power/test_calibration.py 1
 tests/power/test_cluster_design_effect.py 2
@@ -248,8 +251,18 @@ tests/power/test_evaluation_budget.py 6
 tests/power/test_hybrid_planning.py 6
 tests/power/test_procedure_api.py 4
 tests/power/test_search.py 4
-tests/power/test_sequential_evaluator.py 5
+# The interval power certificate is an internal inverse-search kernel; its tests
+# build boxes from the count resolver, rational intervals and the allocation helper.
+tests/power/test_sequential_certificate.py 13
+# Four more drive the resolved look-count kernel directly: the allocation helper,
+# the count resolver, the information clock and the resolved enclosure.
+tests/power/test_sequential_evaluator.py 9
 tests/power/test_sequential_inverse.py 2
+# The first-crossing oracle enumerates the resolved forward walk at every size:
+# the allocation helper, the count resolver and the resolved enclosure, plus the
+# certificate module whose box ceiling the refusal test lowers. Five more build
+# one size search over an injected point enclosure to classify a single size.
+tests/power/test_sequential_size.py 9
 tests/power/test_switchback.py 10
 tests/power/test_unit_cycle_power.py 9
 tests/property/test_sitewide_combination.py 2
