@@ -339,7 +339,7 @@ versus 2% at 100. Those are scenario measurements, not a universal size rule.
 ### An MDE against a shifted null
 
 `mde_relative` is measured from the declared null, not control. At full
-compliance, compose it as `(1 + null_lift) * (1 + mde_relative) - 1` before
+compliance, compose it as `null_lift + (1 + null_lift) * mde_relative` before
 passing it back as `relative_lift`; see the [complete example](../reference/planning-methods.md#an-mde-against-a-shifted-null).
 
 ## Switchback contrasts
