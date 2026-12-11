@@ -304,7 +304,7 @@ procedure = ArmPlanningProcedure.standard(
     "mean", inference=increment.InferenceSpec(kind="asymptotic_mean")
 )
 sized = required_sample_size(0.02, baseline, procedure, planned_looks=14)
-# Declare the same boundary at runtime registration:
+# Declare the same boundary family at runtime registration:
 runtime_inference = sized.inference_to_declare
 ```
 

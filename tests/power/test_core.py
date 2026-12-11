@@ -594,6 +594,7 @@ class TestNonInferiority:
         )
         assert p_shifted.power == pytest.approx(r_shifted.power)
 
+    @pytest.mark.slow
     def test_sequential_non_inferiority_guardrail_is_sizable(self):
         """The non-inferiority planning question - zero true lift against
         a -1% guardrail, monitored sequentially - returns a finite n at
@@ -614,6 +615,7 @@ class TestNonInferiority:
         assert result.n_per_arm > 2
         assert result.power == pytest.approx(0.80, abs=0.01)
 
+    @pytest.mark.slow
     def test_sequential_achieved_power_round_trips_shifted_null(self):
         """achieved_power at the sized n reproduces the target power under
         a shifted null with sequential inference."""
@@ -636,6 +638,7 @@ class TestNonInferiority:
         assert p_res.power == pytest.approx(d.power, abs=0.01)
         assert p_res.numerical_qualification == "sequential_crossing_quadrature_v1"
 
+    @pytest.mark.slow
     def test_sequential_mde_accepts_shifted_null_and_evaluates_its_own_variance(self):
         """minimum_detectable_effect under sequential inference accepts a
         shifted null. The distance beyond the null is no longer null-shift
@@ -2866,8 +2869,9 @@ class TestSequentialMdeUsesTheBoundarysOwnNullPower:
     refused as unresolved rather than answered."""
 
     # Zero-drift crossing probability of GaussianScoreMixture's own
-    # se-independent boundary at fourteen equal looks, alpha=0.05.
-    NULL_POWER = "0.00994547"
+    # se-independent boundary at fourteen looks resolved onto 5000 per arm,
+    # alpha=0.05.
+    NULL_POWER = "0.00994599"
 
     @staticmethod
     def _procedure():
@@ -2897,7 +2901,16 @@ class TestSequentialMdeUsesTheBoundarysOwnNullPower:
             null = search.point(0.0, search.doubled(null))
         return null
 
-    @pytest.mark.parametrize("power", [0.05, 0.03, 0.02, 0.0125, 0.0116])
+    @pytest.mark.parametrize(
+        "power",
+        [
+            0.05,
+            0.03,
+            pytest.param(0.02, marks=pytest.mark.slow),
+            pytest.param(0.0125, marks=pytest.mark.slow),
+            pytest.param(0.0116, marks=pytest.mark.slow),
+        ],
+    )
     def test_a_target_between_the_boundary_null_power_and_alpha_solves(self, power):
         # This boundary's zero-drift crossing probability is ~0.00995, well
         # below alpha=0.05; every target above it must yield a positive effect.
@@ -2918,6 +2931,7 @@ class TestSequentialMdeUsesTheBoundarysOwnNullPower:
         mdes = [self._mde(p).mde_relative for p in (0.02, 0.05, 0.10, 0.80)]
         assert mdes == sorted(mdes)
 
+    @pytest.mark.slow
     def test_a_target_just_above_the_null_power_solves(self):
         """As the target approaches the boundary's own null-crossing probability
         the effect approaches zero; the search starts at exactly zero, whose
@@ -2995,12 +3009,14 @@ class TestSequentialMdeLargeStandardError:
         from increment.power import sequential as sequential_module
 
         # The crossing is representable, but a lowered node ceiling exhausts
-        # it before the declared probability tolerance.
+        # it before the declared probability tolerance. Two per arm admit
+        # only one eligible look, whose tail is closed-form, so the schedule
+        # needs more units to carry several looks.
         monkeypatch.setattr(sequential_module, "NODES_MAX", 32)
         with pytest.raises(InvalidRequestError) as raised:
             minimum_detectable_effect(
                 procedure=self._procedure(),
-                n_per_arm=2,
+                n_per_arm=10,
                 baseline=Baseline(mean=1.0, var=36.0),
                 design=PowerDesign(power=0.4),
             )
@@ -3492,6 +3508,7 @@ class TestShiftedNullMdeReplay:
         assert replayed >= 0.8
         assert replayed == result.power
 
+    @pytest.mark.slow
     def test_sequential_decrease_replays_below_the_null_when_the_null_rounds_above_it(self):
         baseline = self._rounded_null_baseline()
         procedure = make_procedure(
@@ -5073,13 +5090,13 @@ class TestCodedRefusals:
     def test_sequential_design_gives_up_past_1024x_the_fixed_horizon_size(self, monkeypatch):
         # GaussianScoreMixture is tuned at its own se-independent optimum, so
         # it no longer diverges from the fixed-horizon size under ordinary
-        # parameters; force the never-detected branch to exercise the
-        # bracket-growth cap itself.
+        # parameters; lower the search's cap below the sequential answer to
+        # exercise the cap itself.
         from increment.power import core as core_module
 
         baseline = Baseline(mean=1.0, var=2.0)
         procedure = make_procedure(inference=GaussianScoreMixture(), population="assigned")
-        monkeypatch.setattr(core_module, "_sequential_sample_size_detected", lambda *a: False)
+        monkeypatch.setattr(core_module, "SEQUENTIAL_SIZE_MULTIPLE", 1)
         with pytest.raises(InvalidRequestError) as exc_info:
             required_sample_size(0.05, baseline, procedure, planned_looks=5)
         assert exc_info.value.code == "power.sequential_design_more"

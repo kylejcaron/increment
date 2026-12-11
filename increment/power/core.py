@@ -147,6 +147,16 @@ from increment.power._search import (
     float_from_ordinal,
     float_ordinal,
 )
+from increment.power._sequential_certificate import _BoundaryFamily, _CoefficientModel
+from increment.power._sequential_inverse import (
+    _resolved_point,
+    _SequentialMde,
+    _SequentialMdeSearch,
+    _SizeBeyondCap,
+    _SizeProblem,
+    _SizeSearch,
+    _SizeUnresolved,
+)
 from increment.power._shared import POWER_SOLVERS_RELATIVE
 from increment.power._shared import (
     cluster_counts as _cluster_counts,
@@ -176,17 +186,14 @@ from increment.power._validation import (
     _validate_planned_looks,
 )
 from increment.power.sequential import (
-    _NODE_CEILING,
     SequentialPlanningSpec,
-    _certified_crossing,
+    _CountSchedule,
     _CrossingEnclosure,
     _PlannedLooks,
-    _planning_bounds_from_log_se,
     _require_prospective,
+    _resolve_counts,
     _resolve_looks,
-    _sequential_estimates_from_log_se,
-    _SequentialMde,
-    _SequentialMdeSearch,
+    _resolved_estimates,
 )
 from increment.semantics.models import InferenceSpec, QuantileMetric
 
@@ -969,16 +976,14 @@ class PowerResult(CodedModel, BaseModel):
         no ``trigger_rate`` was declared; ``n_per_arm``/``n_total``
         always count assigned units.
     expected_n_total : int | None
-        Expected total N a sequential design stops at under the solved-for
-        effect: ``E[T] * n_total``, where ``E[T]`` charges each look's
-        first-boundary-exit mass its own information fraction and the
-        never-crossing remainder the final planned look (see
-        ``increment.power.sequential.sequential_expected_information_fraction``).
-        This is the honest economic counterpart to ``n_total`` (the
-        worst-case, never-stops-early size) -- early stopping is the
-        entire argument for monitoring sequentially. ``None`` when no
-        ``inference`` spec was given (a fixed-horizon design always runs
-        to ``n_total``).
+        Expected total assigned units a sequential design has enrolled when
+        it stops under the solved-for effect, rounded once. Each planned look
+        is resolved to the integer arm counts it analyzes; a first boundary
+        exit on either side is charged the units enrolled at its look, and
+        the never-crossing remainder ``n_total``. This is the economic
+        counterpart to ``n_total`` (the worst-case, never-stops-early size).
+        ``None`` when no ``inference`` spec was given (a fixed-horizon design
+        always runs to ``n_total``).
     inference_to_declare : InferenceSpec | None
         The exact runtime ``InferenceSpec`` this plan assumed -- pass it to
         ``InferenceSpec`` (or a YAML ``inference:`` block) at runtime
@@ -1149,16 +1154,16 @@ class PowerResult(CodedModel, BaseModel):
 # Internal helpers
 
 
-def _expected_n_total(expected_t: float | None, n_total: int) -> int | None:
-    """Round ``expected_t * n_total`` to an int, clamped to ``[0, n_total]``.
+def _expected_n_total(expected_fraction: float | None, n_total: int) -> int | None:
+    """Expected stopping enrollment, rounded once.
 
-    ``expected_t`` is ``None`` for fixed-horizon designs (no ``inference``
-    spec); floating-point error at ``expected_t`` near the boundary can
-    round fractionally outside ``[0, n_total]``, which the clamp corrects.
+    ``expected_fraction`` is the expected enrollment of a resolved count
+    schedule as a fraction of its final enrollment ``n_total``, or ``None``
+    for fixed-horizon designs.
     """
-    if expected_t is None:
+    if expected_fraction is None:
         return None
-    return max(0, min(n_total, round(expected_t * n_total)))
+    return round(expected_fraction * n_total)
 
 
 def _planned_quantile_fields(baseline: Baseline) -> tuple[str | None, float | None]:
@@ -1748,6 +1753,21 @@ def _assigned_minimum_per_arm(procedure: ArmPlanningProcedure, baseline: Baselin
     return math.ceil(_minimum_per_arm(procedure) / baseline.trigger_rate)
 
 
+def _count_schedule(
+    looks: _PlannedLooks,
+    n_t: int,
+    design: PowerDesign,
+    procedure: ArmPlanningProcedure,
+    baseline: Baseline,
+) -> _CountSchedule:
+    """The assigned arm counts each nominal look analyzes for final treatment
+    size ``n_t``, rounded through the same allocation rule as the final arms."""
+    minimum = _assigned_minimum_per_arm(procedure, baseline)
+    return _resolve_counts(
+        looks.looks, n_t, lambda m: _compute_arms(m, design, minimum_per_arm=minimum)
+    )
+
+
 def _refuse_non_integer_n_per_arm(n_per_arm: object) -> NoReturn:
     _raise("power.core.n_per_arm_int", n_per_arm=n_per_arm)
 
@@ -2176,6 +2196,22 @@ class _ArmPlan:
             theta=theta,
             bounded=self.bounded,
             alpha=self.procedure.compiled_alpha,
+        )
+
+    def look_log_se_sq(self, schedule: _CountSchedule, theta: float) -> tuple[float, ...]:
+        """``log S^2(theta)`` at each resolved look's assigned counts; the
+        final pair is this plan's own."""
+        trigger = self.baseline.trigger_rate
+        return tuple(
+            _arm_log_se_sq(
+                n_t * trigger,
+                n_c * trigger,
+                self.baseline,
+                theta=theta,
+                bounded=self.bounded,
+                alpha=self.procedure.compiled_alpha,
+            )
+            for n_t, n_c in schedule.pairs
         )
 
     def power(self, distance: float, theta: float) -> float:
@@ -2691,28 +2727,103 @@ def _solve_arm_mde(
     return search.decidable(m, search.power_of(point))
 
 
-def _sequential_sample_size_detected(
-    enclosure: _CrossingEnclosure, target: float, n_per_arm: int
-) -> bool:
-    """Classify one integer size only from rigorous enclosure bounds."""
-    if enclosure.lower >= target and (enclosure.cheap or enclosure.resolved):
-        return True
-    if enclosure.upper < target:
-        return False
-    if not enclosure.resolved or not enclosure.converged or not enclosure.expected_converged:
-        reason = enclosure.resolution_reason or _NODE_CEILING
-        _raise("power.sequential_sample_size", n_per_arm=n_per_arm, reason=reason)
-    _raise(
-        "power.sequential_sample_size_target_inside_enclosure",
-        n_per_arm=n_per_arm,
-        lower=enclosure.lower,
-        upper=enclosure.upper,
+def _sequential_point(
+    looks: _PlannedLooks, plan: _ArmPlan, schedule: _CountSchedule, *, theta: float, delta: float
+) -> _CrossingEnclosure:
+    """Resolved power enclosure of ``plan`` at ``schedule`` for the
+    alternative ``theta`` with drift numerator ``delta``. Looks closer than
+    the walk resolves are merged only while the coupling allowance stays
+    within the point tolerance; otherwise the estimate refuses
+    (``_resolved_point``)."""
+    alpha_seq, exit_side, e_value_dual = _sequential_side(plan.procedure)
+    baseline = plan.baseline
+    return _resolved_point(
+        looks.spec,
+        schedule,
+        plan.look_log_se_sq(schedule, theta),
+        model=_CoefficientModel(
+            effective_var=baseline.effective_var,
+            mean=baseline.mean,
+            bounded=plan.bounded,
+            trigger=baseline.trigger_rate,
+        ),
+        family=_BoundaryFamily(alpha_seq, exit_side, e_value_dual),
+        theta=theta,
+        delta=delta,
     )
+
+
+# The Normal seed bounds the sequential size search's region, not its start.
+SEQUENTIAL_SIZE_MULTIPLE = 1024
+
+
+def _sequential_size(
+    looks: _PlannedLooks,
+    procedure: ArmPlanningProcedure,
+    baseline: Baseline,
+    design: PowerDesign,
+    *,
+    theta: float,
+    delta: float,
+    seed: int,
+    bounded: bool,
+) -> int:
+    """First final treatment size whose resolved sequential power is
+    certified to reach ``design.power``, every smaller size from two being
+    certified below it (``_SizeSearch``). Sizes beyond
+    ``SEQUENTIAL_SIZE_MULTIPLE`` times the Normal ``seed`` refuse with
+    ``power.sequential_design_more``. A size the search cannot classify
+    refuses with ``power.sequential_sample_size_target_inside_enclosure``
+    when the target lies inside its resolved enclosure and with
+    ``power.sequential_sample_size`` otherwise, including an exhausted work
+    ceiling."""
+    alpha_seq, exit_side, e_value_dual = _sequential_side(procedure)
+    minimum = _assigned_minimum_per_arm(procedure, baseline)
+
+    def point(n_t: int) -> _CrossingEnclosure:
+        schedule = _count_schedule(looks, n_t, design, procedure, baseline)
+        n_T, n_C = schedule.pairs[-1]
+        candidate = _ArmPlan(procedure, baseline, n_T, n_C, None, bounded)
+        return _sequential_point(looks, candidate, schedule, theta=theta, delta=delta)
+
+    problem = _SizeProblem(
+        looks=looks.looks,
+        arms=lambda m: _compute_arms(m, design, minimum_per_arm=minimum),
+        allocation=design.allocation,
+        minimum=minimum,
+        model=_CoefficientModel(
+            effective_var=baseline.effective_var,
+            mean=baseline.mean,
+            bounded=bounded,
+            trigger=baseline.trigger_rate,
+        ),
+        family=_BoundaryFamily(alpha_seq, exit_side, e_value_dual),
+        theta=theta,
+        delta=delta,
+        target=design.power,
+        cap=SEQUENTIAL_SIZE_MULTIPLE * seed,
+        point=point,
+    )
+    outcome = _SizeSearch(problem).solve()
+    if isinstance(outcome, _SizeBeyondCap):
+        _raise("power.sequential_design_more", power=design.power)
+    if isinstance(outcome, _SizeUnresolved):
+        if outcome.enclosure is not None:
+            lower, upper = outcome.enclosure
+            _raise(
+                "power.sequential_sample_size_target_inside_enclosure",
+                n_per_arm=outcome.size,
+                lower=lower,
+                upper=upper,
+            )
+        _raise("power.sequential_sample_size", n_per_arm=outcome.size, reason=outcome.reason)
+    return outcome
 
 
 def _solve_sequential_mde(
     looks: _PlannedLooks,
     plan: _ArmPlan,
+    schedule: _CountSchedule,
     *,
     target: float,
     null_lift: float,
@@ -2724,13 +2835,15 @@ def _solve_sequential_mde(
 ) -> _SequentialMde | _MdeRefusal:
     """Smallest admissible complier-scale relative effect whose sequential
     boundary-crossing power is certified to reach ``target`` at the plan's
-    counts, with the alternative's own variance behind the drift and the
-    boundary at every candidate. Every missing answer is an ``_MdeRefusal``,
-    including a target at or below the null's own certified crossing
-    probability when zero is admissible (``at_or_below_null_power``)."""
+    resolved count schedule, with the alternative's own variances behind the
+    drift, the information clock and the boundary at every candidate. Every
+    missing answer is an ``_MdeRefusal``, including a target at or below the
+    null's own certified crossing probability when zero is admissible
+    (``at_or_below_null_power``)."""
     search = _MdeSearch.build(plan, target=target, null_lift=null_lift, alternative=alternative)
     solved = _SequentialMdeSearch.build(
         looks,
+        schedule,
         search,
         alpha_seq=alpha_seq,
         exit_side=exit_side,
@@ -4185,6 +4298,7 @@ def _binomial_replay_ceiling(
 def _sequential_companion(
     looks: _PlannedLooks,
     plan: _ArmPlan,
+    schedule: _CountSchedule,
     *,
     design: PowerDesign,
     alpha_seq: float,
@@ -4200,6 +4314,7 @@ def _sequential_companion(
     solved = _solve_sequential_mde(
         looks,
         plan,
+        schedule,
         target=design.power,
         null_lift=decision.null_lift,
         alternative=decision.alternative,
@@ -4352,10 +4467,13 @@ def required_sample_size(  # noqa: PLR0915
     and its companion is ``at_or_below_null_power``.
 
     ``GaussianScoreMixture`` computes the always-valid Gaussian-model
-    planning approximation the runtime's ``asymptotic_mean`` boundary
-    executes; equal-look batches default to 14 looks. Its crossing
-    enclosures do not certify power for Beta/NIG/NIW runtime likelihood
-    evidence. Registered runtime policies are refused.
+    planning approximation of the runtime's ``asymptotic_mean`` boundary
+    family; equal-look batches default to 14 looks. The planned boundary is
+    evaluated on the information clock of each look's resolved counts, so
+    on unequal arm counts it can differ at an intermediate look from the
+    runtime's count-clock boundary. Its crossing enclosures do not certify
+    power for Beta/NIG/NIW runtime likelihood evidence. Registered runtime
+    policies are refused.
 
     A sequential procedure with a ``trigger_rate < 1`` baseline is refused
     with ``sequential.route.unsupported``. Size a triggered experiment at a
@@ -4485,40 +4603,23 @@ def required_sample_size(  # noqa: PLR0915
                 cache={},
             )
         elif looks is not None:
-            spec, fractions = looks.spec, looks.fractions
-            bounds_cache = tuple(
-                _planning_bounds_from_log_se(
-                    spec, fractions, 0.0, alpha_seq, exit_side, e_value_dual=e_value_dual
-                )
-            )
-
-            def _seq_enclosure_at(n_t: int) -> _CrossingEnclosure:
-                nt, nc = _compute_arms(n_t, design, minimum_per_arm=_minimum_per_arm(procedure))
-                log_se_sq = _arm_log_se_sq(nt, nc, baseline, theta=theta, bounded=bounded)
-                return _certified_crossing(
-                    bounds_cache,
-                    fractions,
-                    _noncentrality(theta_dir, log_se_sq),
-                    exit_side,
-                )
-
-            lo, hi = n_T, 8 * n_T
-            cap = 1024 * n_T
-            while not _sequential_sample_size_detected(_seq_enclosure_at(hi), design.power, hi):
-                hi *= 2
-                if hi > cap:
-                    _raise("power.sequential_design_more", power=design.power)
+            # The search classifies ASSIGNED final treatment sizes, resolved
+            # with the same assigned minimum as every look's counts.
             n_T, n_C = _compute_arms(
-                bisect_first_true(
-                    lo,
-                    hi,
-                    lambda mid: _sequential_sample_size_detected(
-                        _seq_enclosure_at(mid), design.power, mid
-                    ),
+                _sequential_size(
+                    looks,
+                    procedure,
+                    baseline,
+                    design,
+                    theta=theta,
+                    delta=theta_dir,
+                    seed=n_T,
+                    bounded=bounded,
                 ),
                 design,
-                minimum_per_arm=_minimum_per_arm(procedure),
+                minimum_per_arm=_assigned_minimum_per_arm(procedure, baseline),
             )
+            searched_assigned = True
         else:
             # Search ASSIGNED treatment units. Triggering is applied after
             # recruitment, so the analyzed SE, the guard and any cluster
@@ -4544,8 +4645,8 @@ def required_sample_size(  # noqa: PLR0915
             searched_assigned = True
     # Re-compute power and MDE at the actual integer n.
     if searched_assigned:
-        # The fixed-horizon search already chose assigned units; do not ceil
-        # a second, independently rounded analyzed pair.
+        # The fixed-horizon and sequential searches already chose assigned
+        # units; do not ceil a second, independently rounded analyzed pair.
         assigned_T, assigned_C = n_T, n_C
         analyzed_T = assigned_T * baseline.trigger_rate
         analyzed_C = assigned_C * baseline.trigger_rate
@@ -4562,34 +4663,28 @@ def required_sample_size(  # noqa: PLR0915
     cluster_dof = _cluster_dof(assigned_T, assigned_C, baseline) if clustered else None
     plan = _ArmPlan(procedure, baseline, analyzed_T, analyzed_C, cluster_dof, bounded)
 
-    # Achieved power at this n, for the SUPPLIED effect.
+    # Achieved power and companion MDE at this n, for the SUPPLIED effect;
+    # the MDE is on the complier scale.
     if looks is not None:
-        power, expected_t = _sequential_estimates_from_log_se(
-            looks,
-            theta_dir,
-            plan.log_se_sq(theta),
-            alpha_seq,
-            exit_side,
-            e_value_dual=e_value_dual,
+        schedule = _count_schedule(looks, assigned_T, design, procedure, baseline)
+        power, expected_t = _resolved_estimates(
+            _sequential_point(looks, plan, schedule, theta=theta, delta=theta_dir)
         )
-    elif binomial_power is not None:
-        power = binomial_power.published
-        expected_t = None
-    else:
-        power = plan.power(distance, theta)
-        expected_t = None
-
-    # Companion MDE at this n, on the complier scale.
-    if looks is not None:
         mde_relative, _, mde_unavailable_reason = _sequential_companion(
             looks,
             plan,
+            schedule,
             design=design,
             alpha_seq=alpha_seq,
             exit_side=exit_side,
             e_value_dual=e_value_dual,
         )
     else:
+        if binomial_power is not None:
+            power = binomial_power.published
+        else:
+            power = plan.power(distance, theta)
+        expected_t = None
         mde_relative, mde_unavailable_reason = _companion_mde(plan, design, decision, model)
 
     triggered = baseline.trigger_rate < 1.0
@@ -4740,32 +4835,26 @@ def _achieved_power(
     )
     enclosure: BinomialPower | None = None
     if looks is not None:
-        power, expected_t = _sequential_estimates_from_log_se(
-            looks,
-            theta_dir,
-            plan.log_se_sq(theta),
-            alpha_seq,
-            exit_side,
-            e_value_dual=e_value_dual,
+        schedule = _count_schedule(looks, n_T, design, procedure, baseline)
+        power, expected_t = _resolved_estimates(
+            _sequential_point(looks, plan, schedule, theta=theta, delta=theta_dir)
         )
-    elif model is not None:
-        enclosure = model.supplied(theta, distance)
-        power = enclosure.published
-        expected_t = None
-    else:
-        power = plan.power(distance, theta)
-        expected_t = None
-
-    if looks is not None:
         mde_relative, _, mde_unavailable_reason = _sequential_companion(
             looks,
             plan,
+            schedule,
             design=design,
             alpha_seq=alpha_seq,
             exit_side=exit_side,
             e_value_dual=e_value_dual,
         )
     else:
+        if model is not None:
+            enclosure = model.supplied(theta, distance)
+            power = enclosure.published
+        else:
+            power = plan.power(distance, theta)
+        expected_t = None
         mde_relative, mde_unavailable_reason = _companion_mde(plan, design, decision, model)
 
     triggered = baseline.trigger_rate < 1.0
@@ -4885,6 +4974,7 @@ def _minimum_detectable_effect(
         sequential = _solve_sequential_mde(
             looks,
             plan,
+            _count_schedule(looks, n_T, design, procedure, baseline),
             target=design.power,
             null_lift=decision.null_lift,
             alternative=decision.alternative,
@@ -4895,7 +4985,8 @@ def _minimum_detectable_effect(
         if isinstance(sequential, _MdeRefusal):
             refuse(sequential.spec, **sequential.context)
         mde_relative, power = sequential.mde_relative, sequential.power
-        # The answer's own enclosure carries E[T] at its alternative's variance.
+        # The answer's own enclosure carries expected enrollment at its
+        # alternative's variances.
         expected_t = sequential.enclosure.expected_fraction
     else:
         solved = _fixed_mde(plan, model, target=design.power, decision=decision)

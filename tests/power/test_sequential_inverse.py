@@ -1,8 +1,9 @@
 """The certified sequential minimum-detectable-effect inverse.
 
 Every answer is a public float whose own certified power enclosure reaches
-the target, with the alternative's own variance behind both the drift and
-(for GaussianScoreMixture) the boundary. Ordinary inversions are pinned to the
+the target, with the alternative's own variances behind the drift, the
+information clock of the resolved look counts and (for
+GaussianScoreMixture) the boundary. Ordinary inversions are pinned to the
 values the independent Simpson reference validated; refusals carry the
 unresolved interval and enclosure the caller needs to act on them.
 """
@@ -23,21 +24,27 @@ from increment.power import (
     required_sample_size,
 )
 from increment.power import sequential as sequential_module
-from increment.power._search import _se_from_log
 from increment.power.sequential import (
     MAX_EVALUATIONS,
     RESOLUTION_MULTIPLE,
     _CrossingEnclosure,
+    _resolved_enclosure,
     planning_bounds,
 )
 
 from ._procedures import make_procedure
 from ._references import simpson_walk
 from ._results import available_mde
-from ._sequential import assert_sequential_solved, sequential_search, sequential_solve
+from ._sequential import (
+    assert_sequential_refused,
+    assert_sequential_solved,
+    sequential_search,
+    sequential_solve,
+)
 
 BASE = Baseline(mean=1.0, var=2.0)
 UNIT = Baseline(mean=1.0, var=1.0)
+HALF = Baseline(mean=0.5, var=0.5)
 SHIFTED = Baseline(mean=1.0, var=1.0, compliance=0.1)
 N_FIXED = 12576  # required_sample_size(make_procedure(), 0.05, BASE).n_per_arm
 NUMERICAL_RESOLUTION_CONTEXT = {
@@ -50,14 +57,16 @@ NUMERICAL_RESOLUTION_CONTEXT = {
 
 
 def _reference_power(n_per_arm, baseline, procedure, design, looks, m, points=4001) -> float:
-    """Simpson-rule power at candidate ``m`` with its own variance behind
-    the drift and the boundary."""
+    """Simpson-rule power at candidate ``m`` with its own variances behind
+    the drift, the information clock ``V_K / V_j`` of the resolved counts and
+    the boundary."""
     search = sequential_search(n_per_arm, baseline, procedure, design, looks)
     point = search.search.candidate(m)
     assert point is not None
     distance, theta = point
-    se_full = _se_from_log(search.search.plan.log_se_sq(theta))
-    fractions = [k / looks for k in range(1, looks + 1)]
+    log_vars = search.search.plan.look_log_se_sq(search.schedule, theta)
+    fractions = [math.exp(log_vars[-1] - log_var) for log_var in log_vars]
+    se_full = math.exp(0.5 * log_vars[-1])
     bounds = planning_bounds(
         search.inference, fractions, se_full, search.alpha_seq, search.exit_side
     )
@@ -87,6 +96,16 @@ def _assert_certified_answer(solved, target):
         assert abs(a_excl) <= abs(gap.start) <= abs(gap.end) <= abs(b)
         assert gap.lower <= target <= gap.upper
         assert gap.upper - gap.lower <= RESOLUTION_MULTIPLE * gap.half
+    _assert_left_first(solved)
+
+
+def _assert_left_first(solved):
+    """Every candidate before the answer is classified. Without a gap the
+    excluded prefix ends at the answer's predecessor in distance order, so
+    the answer is the first candidate the search did not exclude."""
+    a_excl, b = solved.bracket
+    if not solved.straddle_gaps:
+        assert a_excl == math.nextafter(b, 0.0)
 
 
 def test_fixed_horizon_anchor_is_unchanged():
@@ -104,8 +123,8 @@ class TestOrdinaryInversions:
     certified enclosure."""
 
     CASES = [
-        pytest.param("av05", 5, 0.06759378861419829, id="av05-k5"),
-        pytest.param("av05", 14, 0.06634631727956194, id="av05-k14"),
+        pytest.param("av05", 5, 0.06759368671316135, id="av05-k5"),
+        pytest.param("av05", 14, 0.06634614898666233, id="av05-k14"),
     ]
     SPECS = {
         "av05": GaussianScoreMixture(),
@@ -154,8 +173,8 @@ class TestDirectionalSigns:
             baseline=BASE,
             planned_looks=5,
         )
-        assert available_mde(greater) == pytest.approx(0.062419610296496536, rel=1e-9)
-        assert available_mde(less) == pytest.approx(-0.062428507282561434, rel=1e-9)
+        assert available_mde(greater) == pytest.approx(0.06241949997331128, rel=1e-9)
+        assert available_mde(less) == pytest.approx(-0.062428396896279985, rel=1e-9)
         assert greater.power >= 0.8 and less.power >= 0.8
 
 
@@ -301,6 +320,62 @@ class TestBoundedMetric:
         assert 0.9 * (1.0 + available_mde(result)) <= 1.0
 
 
+class TestAsymmetricInversions:
+    """Imbalanced schedules move each candidate's information clock: the
+    answer is certified, left-first and inside its own Simpson reference."""
+
+    @pytest.mark.parametrize(
+        ("allocation", "alternative", "n_per_arm", "looks"),
+        [
+            pytest.param(0.3, "greater", 400, 5, id="allocation-.3-greater"),
+            pytest.param(0.73, "less", 400, 5, id="allocation-.73-less", marks=pytest.mark.slow),
+            pytest.param(
+                0.37, "two-sided", N_FIXED, 14, id="allocation-.37-k14", marks=pytest.mark.slow
+            ),
+        ],
+    )
+    def test_answer_is_certified_against_the_reference(
+        self, allocation, alternative, n_per_arm, looks
+    ):
+        procedure = make_procedure(
+            inference=GaussianScoreMixture(), alternative=alternative, population="assigned"
+        )
+        design = PowerDesign(allocation=allocation)
+        solved = assert_sequential_solved(
+            sequential_solve(n_per_arm, HALF, procedure, design, looks)
+        )
+        _assert_certified_answer(solved, 0.8)
+        assert (solved.mde_relative < 0.0) == (alternative == "less")
+        reference = _reference_power(n_per_arm, HALF, procedure, design, looks, solved.mde_relative)
+        assert solved.enclosure.lower <= reference <= solved.enclosure.upper
+        before = math.nextafter(solved.mde_relative, 0.0)
+        predecessor = achieved_power(
+            n_per_arm, before, HALF, procedure, design, planned_looks=looks
+        )
+        # The predecessor is certified below the target unless a resolution
+        # gap holds it, where power lies within the gap's own range.
+        held = [gap for gap in solved.straddle_gaps if abs(gap.start) <= abs(before)]
+        if held and abs(before) <= abs(held[-1].end):
+            assert held[-1].lower <= predecessor.power <= held[-1].upper
+        else:
+            assert predecessor.power < 0.8
+
+
+class TestWorkCeilings:
+    def test_an_inadequate_box_budget_is_a_numerical_refusal(self):
+        search = sequential_search(
+            400,
+            HALF,
+            make_procedure(inference=GaussianScoreMixture(), population="assigned"),
+            PowerDesign(allocation=0.3),
+            5,
+        )
+        search.work.max_boxes = 4
+        refusal = assert_sequential_refused(search.solve())
+        assert refusal.spec.code == "power.minimum_detectable_effect.numerical_resolution"
+        assert set(refusal.context) == NUMERICAL_RESOLUTION_CONTEXT
+
+
 @pytest.mark.slow
 class TestNullTargets:
     """Targets at or near the boundary's own null-crossing probability."""
@@ -309,13 +384,13 @@ class TestNullTargets:
 
     def _null(self):
         search = sequential_search(N_FIXED, BASE, self.PROCEDURE, PowerDesign(), 14)
-        se_full = search.se_full(search.search.theta0)
-        return sequential_module.sequential_power_enclosure(
+        theta0 = search.search.theta0
+        return _resolved_enclosure(
             search.inference,
+            search.schedule,
+            search.search.plan.look_log_se_sq(search.schedule, theta0),
             0.0,
-            se_full,
             search.alpha_seq,
-            14,
             search.exit_side,
         )
 
@@ -568,4 +643,6 @@ class TestExtremeAlternativeVariance:
         assert achieved.expected_n_total == 40
         assert sized.n_per_arm == 2
         assert sized.power == 1.0
-        assert sized.expected_n_total == 1
+        # Two per arm admit one eligible look, (2, 2): a certain stop there
+        # accrues its four units.
+        assert sized.expected_n_total == 4

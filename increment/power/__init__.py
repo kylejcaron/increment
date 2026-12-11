@@ -27,7 +27,9 @@ guarantee, and reports point power evaluated at the returned effect.
 Sequential planning is declared through ``ArmPlanningProcedure.standard(
 inference=InferenceSpec(kind="asymptotic_mean"))``, the runtime's own
 declaration object -- it builds ``GaussianScoreMixture`` internally, tuned
-identically to the runtime's own boundary at every information fraction.
+to the runtime's boundary family. Planning evaluates it at each look's
+information time, so on unequal arm counts an intermediate look's planned
+boundary can differ from the runtime's count-clock boundary.
 """
 
 from increment.estimation.arm_contract import (

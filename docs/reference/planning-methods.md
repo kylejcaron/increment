@@ -606,33 +606,86 @@ not add an exact `AlwaysValid` planning route or multicovariate CUPED planning.
 
 ### Sequential crossing calculation
 
-The prospective Gaussian calculation evaluates the declared boundary at
-planned information fractions. Its numerical bounds apply to that model,
-not to arbitrary future outcomes.
-Sequential inversion recomputes the alternative-arm standard error and
-boundary at every candidate. The crossing evaluator uses composite
-Gauss–Legendre integration with propagated derivative-remainder,
-floating arithmetic, and normal-tail bounds; expected information is
-bounded independently. Internal arm-planning paths carry the log
-variance into both the boundary and standardized drift, avoiding a
-zero/infinite intermediate at extreme scales. An MDE is returned only
-when those bounds certify the first crossing at the solver's declared
-distance resolution. If quadrature, subdivision, float resolution, or
-the work or evaluation ceiling cannot distinguish the target, direct MDE
-calculation refuses with
-`power.minimum_detectable_effect.numerical_resolution`; an otherwise
-valid sample-size or achieved-power result remains available and records
-the missing companion MDE through `mde_unavailable_reason`.
+The prospective Gaussian calculation evaluates the declared boundary on the
+information clock of the counts each look analyzes. Its numerical bounds
+apply to that model, not to arbitrary future outcomes.
+
+Planned looks are resolved to integer arm counts before any numerical work.
+For a final treatment size `M` and `K` planned looks, look `k` analyzes
+`max(2, ceil(k * M / K))` treatment units, with control units from the same
+allocation rule as the final arms. A look whose counts repeat the previous
+look's is the same look, so a small design can have fewer looks than
+planned: two units per arm have one eligible look, `(2, 2)`. At the
+hypothesized effect, look `j` sits at information time `V_K / V_j`, where
+`V_j` is the planned contrast variance at its counts, and the boundary is
+evaluated at that time. On unequal arm counts this time differs from the
+look's share of enrollment, and from the count clock the runtime boundary
+uses, so planned and runtime boundaries need not match at an intermediate
+look. Looks with identical information carry one statistic and can exit
+only once.
+
+Sequential inversion recomputes the alternative-arm standard errors, the
+information clock and the boundary at every candidate. The crossing
+evaluator uses composite Gauss–Legendre integration with propagated
+derivative-remainder, floating arithmetic, and normal-tail bounds;
+expected enrollment is bounded independently. Internal arm-planning paths
+carry the log variance into both the boundary and standardized drift,
+avoiding a zero/infinite intermediate at extreme scales.
+
+### Sequential required size and MDE
+
+Neither sequential solver assumes that power grows with the size or the
+effect. On rounded, unequal arm counts each candidate has its own
+information clock, and power can fall from one size to the next. Both
+solvers search candidates in order. They return the first candidate whose
+own power range reaches the target, and only after every earlier candidate
+is shown to fall below it.
+
+One bound shows a whole group of candidates below the target. It starts
+from the crossing evaluator at one reference schedule and adds certified
+limits on how far a different information clock and a different drift can
+move any boundary-crossing probability.
+
+- `required_sample_size` starts at two units per arm. Sizes far below the
+  target are excluded in groups, and sizes near it one at a time. The
+  returned size reaches the target and every smaller size falls below it.
+  A size that is neither excluded nor shown to reach the target ends the
+  search with `power.sequential_sample_size_target_inside_enclosure` when
+  the target lies inside its power range, and with
+  `power.sequential_sample_size` otherwise. The search stops at 1,024 times
+  the fixed-horizon size with `power.sequential_design_more`.
+- `minimum_detectable_effect` and the companion `mde_relative` search the
+  representable effects outward from the null. Where power is within four
+  times the evaluator's own precision of the target, a group can be
+  neither excluded nor detected, and it is recorded as a resolution gap.
+  Every returned MDE is certified: its own power range reaches the target,
+  and every effect nearer the null falls below the target or lies in a gap. If
+  power later falls below a gap's range, the solver refuses rather than
+  return a larger effect. Under partial compliance, a decrease that no
+  public effect detects is searched past the −100% floor, to tell
+  `power.sequential_mde.decrease_unrepresentable` from an unattainable
+  target.
+
+If quadrature, subdivision, float resolution, or a work ceiling cannot
+distinguish the target, direct MDE calculation refuses with
+`power.minimum_detectable_effect.numerical_resolution`; an otherwise valid
+sample-size or achieved-power result remains available and records the
+missing companion MDE through `mde_unavailable_reason`.
 
 The Gaussian recursion is bounded to 256 planned looks, 300,000,000
-estimated kernel-work units, and 4,096 nodes. A design beyond these
+estimated kernel-work units, and 4,096 nodes, and each inverse search to
+4,096 crossing evaluations and 65,536 group bounds. A design beyond these
 limits is refused with `power.boundary_crossing_quadrature`,
 `power.sequential_sample_size`, or
 `power.minimum_detectable_effect.numerical_resolution`, as appropriate;
 it is not assigned a midpoint estimate or called statistically
-unattainable. Use fewer planned looks or group looks only if that changed
-schedule matches the design. The Gaussian log-SE planning approximations
-do not estimate power for the continuous `AsymptoticMean` construction.
+unattainable. Looks whose information gap is below the walk's resolution,
+such as looks that all hold the control arm at its minimum while the
+treatment arm's variance coefficient is negligible, refuse there with
+`power.boundary_crossing_quadrature`. Use fewer planned looks or group looks
+only if that changed schedule matches the design. The Gaussian log-SE
+planning approximations do not estimate power for the continuous
+`AsymptoticMean` construction.
 
 ## Reading `PowerResult`
 
@@ -682,11 +735,11 @@ Analyzed units when `trigger_rate < 1`, otherwise `None`
 
 ### `expected_n_total`
 
-Expected sequential stopping size, or `None` for fixed horizon
+Expected assigned units enrolled when a sequential design stops, rounded once, or `None` for fixed horizon. A first boundary exit on either side stops enrollment and is charged the units enrolled at its look; a design that never crosses enrolls `n_total`. Directional power counts only upper exits, but a lower exit still stops enrollment.
 
 ### `inference_to_declare`
 
-The `InferenceSpec` to declare at runtime registration for the same boundary, or `None` for fixed horizon
+The `InferenceSpec` to declare at runtime registration for the same boundary family and target sample size, or `None` for fixed horizon; on unequal arm counts the runtime's boundary at an intermediate look can differ from the planned one
 
 
 Read the result at its actual integer size and check `power_basis` and

@@ -1,5 +1,6 @@
 """Sequential-aware power: planning n for GaussianScoreMixture."""
 
+import math
 from collections.abc import MutableMapping
 from operator import setitem
 from typing import Any, cast
@@ -61,6 +62,7 @@ def test_sequential_power_supports_nonzero_cuped_rho(rho, solver):
         assert available_mde(with_cuped) < available_mde(without_cuped)
 
 
+@pytest.mark.slow
 def test_sequential_power_default_zero_cuped_rho_is_supported():
     result = achieved_power(
         100,
@@ -158,6 +160,7 @@ class TestExpectedNTotal:
         result = required_sample_size(procedure=make_procedure(), relative_lift=0.05, baseline=BASE)
         assert result.expected_n_total is None
 
+    @pytest.mark.slow
     def test_below_n_max_under_meaningful_early_stopping(self):
         from increment.estimation.sequential import GaussianScoreMixture
 
@@ -204,6 +207,38 @@ class TestExpectedNTotal:
             planned_looks=1,
         )
         assert result.expected_n_total == result.n_total
+
+    def test_ineligible_looks_collapse_to_the_first_eligible_count(self):
+        # Two per arm admit only one eligible look, (2, 2): ten nominal looks
+        # are the one-look design, and a certain stop costs four units.
+        procedure = make_procedure(inference=GaussianScoreMixture(), population="assigned")
+        strong = Baseline(mean=1.0, var=1e-8)
+        ten = achieved_power(2, 0.3, strong, procedure, planned_looks=10)
+        one = achieved_power(2, 0.3, strong, procedure, planned_looks=1)
+        sized = required_sample_size(0.3, strong, procedure, planned_looks=10)
+        assert ten.expected_n_total == 4
+        assert ten.power == one.power
+        assert (sized.n_per_arm, sized.expected_n_total) == (2, 4)
+
+    def test_two_look_power_runs_on_the_information_clock(self):
+        """Counts (2, 3) -> (3, 5), equal per-arm coefficients (treatment at
+        the control mean against a shifted null) and final drift 3: an
+        independent integration gives power .5073697362117675 and expected
+        enrollment 7.228256908294318; a converged walk is within 1e-12."""
+        procedure = make_procedure(
+            inference=GaussianScoreMixture(), population="assigned", null_lift=math.expm1(-0.3)
+        )
+        result = achieved_power(
+            3,
+            0.0,
+            Baseline(mean=1.0, var=0.01875),
+            procedure,
+            PowerDesign(allocation=0.4),
+            planned_looks=2,
+        )
+        assert result.n_total == 8
+        assert result.power == pytest.approx(0.5073697362117675, abs=1e-12)
+        assert result.expected_n_total == 7
 
 
 @pytest.mark.slow
@@ -567,7 +602,9 @@ class TestRuntimeStateRefusedInPlanning:
             procedure=make_procedure(inference=GaussianScoreMixture(), population="assigned"),
             planned_looks=3,
         )
-        assert plain.power == pytest.approx(0.5734914730354411, abs=1e-9)
+        # Looks at 167, 334 and 500 per arm; an independent Simpson walk on
+        # that clock gives 0.5735593103939047.
+        assert plain.power == pytest.approx(0.5735593103938523, abs=1e-9)
         with pytest.raises(CapabilityError) as raised:
             achieved_power(
                 n_per_arm=500,
@@ -590,6 +627,35 @@ class TestRuntimeStateRefusedInPlanning:
             with pytest.raises(CapabilityError) as raised:
                 call()
             assert raised.value.code == "sequential.route.unsupported"
+
+
+class TestNearlyEqualInformationLooks:
+    """Allocation .9 keeps every look's control count at two while a lift of
+    1e4 makes the treatment coefficient about 1e-8 of control's, so the
+    looks' information differs by about 1e-8: closer than the walk's node
+    ceiling resolves. Merging them costs a coupling allowance near 1e-4,
+    far beyond the declared point tolerance, so the power is refused."""
+
+    @pytest.mark.parametrize("n_per_arm", [10, 18])
+    def test_achieved_power_refuses_unresolvable_looks(self, n_per_arm):
+        from increment.errors import InvalidRequestError
+
+        null = math.expm1(math.log1p(1e4) - 1.0)
+        procedure = make_procedure(
+            inference=GaussianScoreMixture(), population="assigned", null_lift=null
+        )
+        with pytest.raises(InvalidRequestError) as refusal:
+            achieved_power(
+                n_per_arm,
+                1e4,
+                Baseline(mean=1.0, var=1.0),
+                procedure,
+                PowerDesign(allocation=0.9),
+                planned_looks=3,
+            )
+        assert refusal.value.code == "power.boundary_crossing_quadrature"
+        assert set(refusal.value.context) == {"reason"}
+        assert refusal.value.context["reason"] == "node floor exceeds the quadrature ceiling"
 
 
 class TestLookCountResolution:
