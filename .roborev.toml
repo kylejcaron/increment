@@ -12,13 +12,23 @@ Architecture:
   branch outside the owning family or dispatch seam.
 - Review the exact branch tip and full range; do not report a defect already
   fixed by a descendant commit in that range.
+- Apply the contributor rules in CLAUDE.md and AGENTS.md; a violation of a
+  stated rule is a finding even when this file does not repeat it.
 
 Change quality:
 - Usability: flag a new or changed public input that requires niche statistical
   knowledge, exposes an internal quantity, or lacks a defensible default.
 - Statistics: flag weakened guarantees, changed estimands or nulls, loosened
-  tolerances, sample estimates presented as certificates, or replacement of a
-  calibrated method with a less defensible one.
+  tolerances, sample estimates presented as certificates, replacement of a
+  calibrated method with a less defensible one, or advice offered to users
+  without evidence that it separates the cases it claims to separate.
+- Test reductions: flag a deleted test, a deleted assertion, or an assertion
+  replaced by a weaker form (an exact value by an inequality or a "differs"
+  check, a bound widened). Name it as a test reduction, and say whether the
+  test could instead check a code path that still exhibits the behavior.
+- Changed meaning: when a change alters what a public result or field means,
+  check docs and docstrings outside the diff for statements of the old
+  behavior.
 - Engineering: flag duplicated quantities without equivalence tests, message
   assertions on coded errors, silent fallbacks, and private cross-module
   reach-ins.
