@@ -305,12 +305,14 @@ without them; a pandas integer column with a missing value, which pandas holds a
 decimals, imports as whole numbers.
 
 `register_frame` checks every row before it keeps any, so when a row refuses,
-nothing is registered. The refusal names only the first row that refuses. Most
-refusals name the row in `model`, counted from 0 with its experiment ID, as in
-`ExperimentArchive.register_frame[row 2, 'north']`, and the column in `field`. A
-repeated ID refuses `portfolio.archive.duplicate_entry` and names the experiment
-ID, not the row. Correct that row and import the table again. `register_frame` has no
-`replace` column, so an import that was accepted but is wrong throughout, such as
+nothing is registered. The refusal names only the first row that refuses, and its
+`field` names the column to correct. Most refusals name the row in `model`, counted
+from 0 with its experiment ID, as in
+`ExperimentArchive.register_frame[row 2, 'north']`. A repeated ID refuses
+`portfolio.archive.duplicate_entry` with `field` set to `experiment_id`, and names the
+experiment ID in `name`, not the row. Correct that row and import the table again.
+`register_frame` has no `replace` column, so an import that was accepted but is
+wrong throughout, such as
 times shifted by a time zone or a column read into the wrong keyword, is corrected
 by importing the corrected table into a new archive file started with
 `ExperimentArchive.create`.
@@ -432,8 +434,10 @@ If `register_frame` refuses:
   archive already holds it, and the import never replaces an experiment. Remove the
   repeated row, or correct the existing experiment with
   `register(..., replace=True)`.
-- `portfolio.archive.missing_entry` naming a `program`: `model` names the row that
-  uses it. Declare the program with `add_program` first, or correct its name.
+- `portfolio.archive.missing_entry` with `field` set to `program`: `model` names the
+  row that uses it. Declare the program with `add_program` first, or correct its name.
+- `synthesis.target_mismatch`: the row's `control` or `treatment`, named in `field`,
+  makes its control and treatment the same arm; correct that cell.
 - Any other code is the refusal `register` gives for that row's values; see
   [results in a store](replication-synthesis.md#results-in-a-store). Its `model` or
   `experiment_id` names the row's experiment.
