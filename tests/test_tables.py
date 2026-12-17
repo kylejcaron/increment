@@ -4650,9 +4650,19 @@ def test_common_difference_table_shows_estimate_without_interval(planned_runs):
 
 
 @pytest.mark.integration
-def test_member_check_note_names_the_experiments(planned_runs):
+def test_member_check_notes_name_each_failed_check_and_its_experiments(planned_runs):
     pytest.importorskip("coeftable")
-    result = _synthesis(planned_runs[1:])
+    from increment.synthesis import capture as capture_replication
+    from tests.test_replication_evidence import _member, _terminal
+
+    undeclared = _member("checkout-u").model_copy(update={"finite_variance": None})
+    records = (
+        *planned_runs[1:],
+        capture_replication(
+            undeclared, _terminal("checkout-u", n_control=200, n_treat=200), scale="difference"
+        ),
+    )
+    result = _synthesis(records)
     reason = result.mean.interval_reason
     assert reason is not None and reason.context["reason"] == "member_checks_not_met"
     html = synthesis_table(result).gt().as_raw_html()
@@ -4662,9 +4672,12 @@ def test_member_check_note_names_the_experiments(planned_runs):
     )
     assert "Brazil_*x*_" in rows
     notes = _source_notes(html)
-    (named,) = [note for note in notes if "Brazil" in note]
-    assert "Brazil_*x*_" in named
-    assert "checkout-b" not in named
+    (planned,) = [note for note in notes if "Brazil" in note]
+    (variance,) = [note for note in notes if "checkout-u" in note]
+    assert "200" in planned and "checkout-u" not in planned
+    assert "finite_variance=True" in variance and "Brazil" not in variance
+    assert not any("checkout-b" in note for note in notes)
+    assert not [note for note in notes if _DOTTED_CODE.search(note) or "_not_" in note]
     assert not any("planned_arm_below_200" in note for note in notes)
 
 

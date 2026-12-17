@@ -2458,6 +2458,30 @@ _QUALIFICATION_TEXT: dict[_ComponentQualification, str] = {
         "so only the estimate is shown."
     ),
 }
+# Each experiment check an interval needs, completing "Experiments ...: <names>.".
+_MEMBER_CHECK_TEXT: dict[str, str] = {
+    "synthesis.assignment_integrity_missing": "whose run has no assignment check",
+    "failed": "whose assignment check failed",
+    "not_checked_missing_declaration": (
+        "whose assignment was not checked because its assignment declaration is incomplete"
+    ),
+    "not_checked_missing_counts": (
+        "whose assignment was not checked because its assignment counts are missing"
+    ),
+    "unsupported_assignment": "whose assignment design has no assignment check",
+    "not_applicable": "whose assignment check does not apply to the analyzed population",
+    "planned_arm_counts_missing": "without a planned size for each arm",
+    "planned_arm_below_200": "planned with fewer than 200 units in an arm",
+    "observed_arm_counts_missing": "whose run has no unit count for each arm",
+    "observed_arm_below_200": "with fewer than 200 units observed in an arm",
+    "finite_variance_not_declared": "not declared with finite_variance=True",
+    "positive_ratio_scale_not_declared": "not declared with positive_ratio_scale=True",
+    "covariate_imbalance": "adjusted with CUPED whose covariate differs between arms",
+    "allocation_not_qualified": "adjusted with CUPED with unequal planned arms",
+    "covariate_missing_not_qualified": (
+        "adjusted with CUPED whose rule for a missing covariate has no checked interval"
+    ),
+}
 _NO_RESULT = "No result is recorded for this experiment."
 _LEAVE_ONE_OUT_TOO_FEW = "Not shown: leaving this experiment out leaves only one."
 _RUN_REASON = (
@@ -2501,6 +2525,13 @@ def _reason_sentence(reason: EvidenceReason) -> str:
     if reason.code == _NOT_QUALIFIED:
         return _QUALIFICATION_TEXT[cast("_ComponentQualification", reason.context["reason"])]
     return _REASON_TEXT[reason.code]
+
+
+def _member_check_text(reason: EvidenceReason) -> str:
+    """The failed check of one of ``SynthesisResult.qualifications``."""
+    if reason.code == _NOT_QUALIFIED:
+        return _MEMBER_CHECK_TEXT[str(reason.context["reason"])]
+    return _MEMBER_CHECK_TEXT[str(reason.context.get("status", reason.code))]
 
 
 def _experiment_reason_sentence(reason: EvidenceReason, status: str) -> str:
@@ -2684,14 +2715,12 @@ def synthesis_table(
         and reason.context.get("reason") == "member_checks_not_met"
         for reason in (result.mean.interval_reason, result.prediction.interval_reason)
     ):
-        flagged = {reason.context.get("experiment_id") for reason in result.qualifications}
-        named = [
-            by_id[record.member.experiment_id]
-            for record in result.records
-            if record.member.experiment_id in flagged
-        ]
-        source_notes.append(
-            f"Experiments that do not meet the checks an interval needs: {', '.join(named)}."
+        failed: dict[str, list[str]] = {}
+        for reason in result.qualifications:
+            check = _member_check_text(reason)
+            failed.setdefault(check, []).append(by_id[reason.context["experiment_id"]])
+        source_notes.extend(
+            f"Experiments {check}: {', '.join(names)}." for check, names in failed.items()
         )
     source_notes.extend(_reason_sentence(caution) for caution in result.cautions)
 
