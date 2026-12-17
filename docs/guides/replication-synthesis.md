@@ -340,8 +340,10 @@ the run's decision method and a `reason`, and its message gives the route:
   or, for an unadjusted declaration, add `Method.unadjusted()` as a sensitivity
   method; for `recorded_before_cuped_hash_format`, rerun with this release.
 - `synthesis.unsupported_evidence`: declare `Method.unadjusted()` or CUPED with a
-  named covariate; rerun a ratio, clustered, sequential or winsorized analysis as
-  an ordinary fixed-horizon mean.
+  named covariate. A ratio metric, or a clustered, sequential or winsorized
+  analysis, cannot be combined: where the metric is a mean, rerun it as an
+  ordinary fixed-horizon mean and declare that method; otherwise leave the metric
+  out of the synthesis.
 - `synthesis.identity_conflict`: capture from a run of this experiment that
   analyzed this metric for this treatment, or keep one method that matches the
   declaration in the run.

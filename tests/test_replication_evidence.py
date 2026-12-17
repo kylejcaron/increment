@@ -599,6 +599,9 @@ def test_ratio_metric_cuped_row_is_unsupported_under_either_declaration():
         with pytest.raises(CapabilityError) as exc:
             capture(_revenue_member(method=method), envelope, scale="difference")
         assert exc.value.code == "synthesis.unsupported_evidence"
+        assert exc.value.context["reason"] == "no_supported_comparison"
+        # The route must not tell a ratio metric to become a mean.
+        assert "Rerun as an ordinary fixed-horizon mean" not in str(exc.value)
 
 
 @pytest.mark.integration
