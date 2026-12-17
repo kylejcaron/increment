@@ -154,7 +154,10 @@ def _render_target(
     declared: str | None = None,
     covariate: str | None = None,
     run_method: str | None = None,
+    model: str | None = None,
+    field: str | None = None,
 ) -> str:
+    del model, field  # a table row's position, kept in context only
     lead = f"Replication {experiment_id} does not match the declared comparison"
     return _declaration_text(lead, reason, metric, declared, covariate, run_method)
 
