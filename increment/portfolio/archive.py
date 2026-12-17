@@ -948,9 +948,11 @@ class ExperimentArchive:
         ``rule_version`` stores no override; a ``rule_available_at`` given with them must be
         that rule's own (re-date the program's rule with ``add_program``).
         ``backfilled=True`` marks a registration entered after the experiment's results,
-        from a catalog whose registration dates are unknown, with ``registered_at`` the
-        time it is entered. The decision roster includes the experiment only from that
-        time; a derived decision also respects the run pin and effective rule date.
+        as from a catalog: ``registered_at`` is the registration date when the catalog
+        holds it, else the time it is entered. Its run pins, exclusion and recorded facts
+        may then precede ``registered_at`` and the registration's availability, but the
+        decision roster includes the experiment only from ``registered_at``; a derived
+        decision also respects the run pin and effective rule date.
         ``replace=True`` corrects an experiment and keeps its runs, exclusion and
         recorded facts; ``registered_at`` then cannot fall after a removed run's pin or
         the exclusion, unless the registration is backfilled, and a rule its recorded
@@ -1042,6 +1044,7 @@ class ExperimentArchive:
             refuse(
                 _MISSING,
                 model=model,
+                field="program",
                 kind="program",
                 name=program,
                 action="add it with add_program first",
@@ -1122,6 +1125,7 @@ class ExperimentArchive:
                 _DUPLICATE,
                 kind="experiment",
                 name=experiment_id,
+                field="experiment_id" if table_row else "experiment",
                 action=_FRAME_DUPLICATE if table_row else _REGISTER_DUPLICATE,
             )
         declared = self._programs[program]
@@ -1185,7 +1189,10 @@ class ExperimentArchive:
             **recorded,
         )
         if len(set(_arms(declared, entry))) == 1:
-            refuse(_TARGET, experiment_id=experiment_id, reason=_SAME_ARMS)
+            # A table row names itself and the arm column it set.
+            arm_column = "treatment" if treatment is not None else "control"
+            row = {"model": method, "field": arm_column} if table_row else {}
+            refuse(_TARGET, experiment_id=experiment_id, reason=_SAME_ARMS, **row)
         if current is not None:
             _refuse_redating(
                 experiment_id,

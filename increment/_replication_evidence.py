@@ -87,7 +87,8 @@ _DECLARATION_REASONS: Mapping[str, tuple[str, str]] = {
         "A ratio metric, or a clustered, sequential or winsorized analysis, cannot be "
         "combined. Where the metric is a mean, rerun it as an ordinary fixed-horizon mean, "
         "unadjusted or with scalar CUPED on a named covariate, and declare that method; "
-        "otherwise leave the metric out of the synthesis.",
+        "otherwise leave the metric out of the synthesis. In an archive, register the "
+        "experiment again with methods={} before its first run.",
     ),
     "no_cell_for_member": (
         "the run has no estimate for this metric and treatment",

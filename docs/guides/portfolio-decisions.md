@@ -313,10 +313,12 @@ earlier cutoff shows `missing`. To preserve an earlier catalog decision date, im
 recorded event, with the rule (and, without backfill, registration availability) already
 available then.
 
-Set `backfilled=True` only when the catalog lacks the registration date. Earlier pins and
-events are then accepted, but the experiment counts only from its registration; the roster row
-shows `backfilled`. `selection="outcome_independent"` for a backfilled program is valid only if
-the import includes every experiment in that program regardless of result.
+Set `backfilled=True` for a registration entered after the experiment's results. Its
+`registered_at` is the registration date when the catalog holds it, else the import time, as
+above. Pins and events dated before `registered_at`, or before the registration became
+available, are then accepted, but the experiment counts only from `registered_at`; the roster
+row shows `backfilled`. `selection="outcome_independent"` for a backfilled program is valid
+only if the import includes every experiment in that program regardless of result.
 
 `register_frame` and `record_frame` accept timezone-aware values. Convert CSV columns before
 import with `pd.to_datetime(column, utc=True)`. Each import is all-or-nothing; only the first

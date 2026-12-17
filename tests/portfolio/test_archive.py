@@ -3122,15 +3122,22 @@ NORTH = f"{REGISTER_FRAME}[row 2, 'north']"
             pl.DataFrame,
             {"experiment_id": "east"},
             "portfolio.archive.duplicate_entry",
-            {"name": "east"},
+            {"name": "east", "field": "experiment_id"},
             id="repeated-id",
         ),
         pytest.param(
             pl.DataFrame,
             {"control": "new"},
             "synthesis.target_mismatch",
-            {"experiment_id": "north"},
+            {"experiment_id": "north", "model": NORTH, "field": "control"},
             id="control-equals-treatment",
+        ),
+        pytest.param(
+            pd.DataFrame,
+            {"program": "checkout-v3"},
+            "portfolio.archive.missing_entry",
+            {"model": NORTH, "field": "program", "kind": "program", "name": "checkout-v3"},
+            id="unknown-program",
         ),
         pytest.param(
             pd.DataFrame,
@@ -3157,7 +3164,7 @@ NORTH = f"{REGISTER_FRAME}[row 2, 'north']"
             pl.DataFrame,
             {"experiment_id": "south"},
             "portfolio.archive.duplicate_entry",
-            {"name": "south"},
+            {"name": "south", "field": "experiment_id"},
             id="id-already-in-archive",
         ),
     ],
@@ -4077,6 +4084,25 @@ def test_record_frame_changes_nothing_when_a_row_refuses(tmp_path, backend, last
     assert {key: excinfo.value.context[key] for key in context} == context
     archive.save()
     assert (tmp_path / "archive.json").read_bytes() == before
+
+
+def test_record_frame_misspelled_outcome_names_the_allowed_outcomes(tmp_path):
+    archive, _ = _saved_rule_archive(tmp_path)
+    row = _event_row(
+        "west",
+        "decision",
+        REGISTERED + 3 * DAY,
+        outcome="won",
+        rule_id="checkout-ship",
+        rule_version="1",
+    )
+    with pytest.raises(InvalidRequestError) as excinfo:
+        archive.record_frame(pl.DataFrame([row]))
+    assert (_code(excinfo), excinfo.value.context["field"]) == ("model.field.literal", "outcome")
+    constraint = excinfo.value.context["constraint"]
+    assert isinstance(constraint, str)
+    assert all(value in constraint for value in ("'win'", "'loss'", "'inconclusive'"))
+    assert "Input should" not in constraint
 
 
 def test_record_frame_repeated_row_advice_is_not_records(tmp_path):

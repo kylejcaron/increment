@@ -827,7 +827,7 @@ def _translate_field_errors(model_type: type[Any], exc: ValidationError) -> None
         field=field,
         loc=err.get("loc", ()),
         value=_safe_error_value(err.get("input")),
-        constraint=ctx.get("le", ctx.get("ge", err.get("msg", ""))),
+        constraint=ctx.get("expected", ctx.get("le", ctx.get("ge", err.get("msg", "")))),
     )
 
 
