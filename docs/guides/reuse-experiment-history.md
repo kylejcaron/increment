@@ -287,10 +287,10 @@ experiment: an `experiment_id` column and one column per required `register` key
 without it, no protocol is saved and the set's `Member.protocol_id` is `None`. The
 `backfilled`, `registration_available_at`, `rule_id`, `rule_version` and `rule_available_at`
 columns are optional keywords too. Use the registry's date as `registered_at` when your
-catalog holds it; when it does not, use the import time and set `backfilled=True` (see [Bring
-past experiments into an archive](portfolio-decisions.md#bring-past-experiments-into-an-archive)).
-Backfill accepts pins and facts dated before registration, but the experiment counts only from
-its registration.
+catalog holds it, else the import time. Set `backfilled=True` when you register experiments
+whose results already exist (see [Bring past experiments into an
+archive](portfolio-decisions.md#bring-past-experiments-into-an-archive)). Backfill accepts pins
+and facts dated before registration, but the experiment counts only from its registration.
 A CSV file holds times as text, which `register_frame` does not parse, so convert
 the column to timezone-aware times first, as the code below does with
 `pd.to_datetime(..., utc=True)`. Read the ID and label columns as text, as the
