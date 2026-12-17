@@ -558,6 +558,7 @@ class ExperimentArchive:
             refuse(
                 _MISSING,
                 model=model,
+                field="program",
                 kind="program",
                 name=program,
                 action="add it with add_program first",
@@ -637,13 +638,17 @@ class ExperimentArchive:
             excluded=None if current is None else current.excluded,
         )
         if len(set(_arms(self._programs[program], entry))) == 1:
-            refuse(_TARGET, experiment_id=experiment_id, reason=_SAME_ARMS)
+            # A table row names itself and the arm column it set.
+            arm_column = "treatment" if treatment is not None else "control"
+            row = {"model": method, "field": arm_column} if table_row else {}
+            refuse(_TARGET, experiment_id=experiment_id, reason=_SAME_ARMS, **row)
         if current is not None:
             if not replace:
                 refuse(
                     _DUPLICATE,
                     kind="experiment",
                     name=experiment_id,
+                    field="experiment_id" if table_row else "experiment",
                     action=_FRAME_DUPLICATE if table_row else _REGISTER_DUPLICATE,
                 )
             self._check_entry_order(experiment_id, entry, registration_moved=True)
