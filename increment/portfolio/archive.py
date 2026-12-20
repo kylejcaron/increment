@@ -8,7 +8,7 @@ import json
 import os
 import secrets
 import stat
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, Literal, NoReturn, Self, cast
@@ -85,10 +85,11 @@ from increment.kernel.contracts import method_estimator_id
 from increment.kernel.experiment import Experiment
 from increment.kernel.ports import RunRecord
 from increment.portfolio._archive_frames import (
+    FrameRow,
+    check_rows,
     frame_rows,
     require_aware,
     require_row_times,
-    row_model,
 )
 from increment.portfolio._archive_history import (
     _decision_arms_match,
@@ -1003,36 +1004,47 @@ class ExperimentArchive:
         """Register every experiment in a table, one row per experiment, or none when a row refuses.
 
         Columns are ``experiment_id`` and ``register``'s keywords but ``replace``; a null
-        cell is an omitted keyword. A row registers as ``register`` would register it by ID,
-        and the first refusing row is named in the refusal.
+        cell is an omitted keyword. A row registers as ``register`` would register it by ID.
+        Every row is checked: the refusal is the first refusing row's, and its context's
+        ``rows`` lists each refusing row's ``position``, ``experiment_id``, ``code`` and
+        ``field``.
         """
         method = "ExperimentArchive.register_frame"
         rows = frame_rows(
             frame, method=method, columns=_REGISTER_COLUMNS, required=_REGISTER_REQUIRED
         )
+
+        def register_row(model: str, row: FrameRow, refused: Collection[str]) -> None:
+            fields = dict(row.cells)
+            if "experiment_id" not in fields:
+                refuse(
+                    MODEL_FIELD_REFUSALS["model.field.missing"], model=model, field="experiment_id"
+                )
+            experiment_id = fields.pop("experiment_id")
+            _require_name(model, "experiment_id", experiment_id)
+            for name in _REGISTER_REQUIRED:
+                if name != "experiment_id" and name not in fields:
+                    refuse(MODEL_FIELD_REFUSALS["model.field.missing"], model=model, field=name)
+            require_row_times(row, model, _REGISTER_TIMES)
+            self._register(
+                cast(str, experiment_id),
+                method=model,
+                table_row=True,
+                **cast(dict[str, Any], fields),
+            )
+            if experiment_id in refused:
+                # An earlier row with this ID refused, so its repeat is caught here.
+                refuse(
+                    _DUPLICATE,
+                    kind="experiment",
+                    name=experiment_id,
+                    field="experiment_id",
+                    action=_FRAME_DUPLICATE,
+                )
+
         before = dict(self._entries)
         try:
-            for position, row in enumerate(rows):
-                fields = dict(row.cells)
-                model = row_model(method, position, fields.get("experiment_id"))
-                if "experiment_id" not in fields:
-                    refuse(
-                        MODEL_FIELD_REFUSALS["model.field.missing"],
-                        model=model,
-                        field="experiment_id",
-                    )
-                experiment_id = fields.pop("experiment_id")
-                _require_name(model, "experiment_id", experiment_id)
-                for name in _REGISTER_REQUIRED:
-                    if name != "experiment_id" and name not in fields:
-                        refuse(MODEL_FIELD_REFUSALS["model.field.missing"], model=model, field=name)
-                require_row_times(row, model, _REGISTER_TIMES)
-                self._register(
-                    cast(str, experiment_id),
-                    method=model,
-                    table_row=True,
-                    **cast(dict[str, Any], fields),
-                )
+            check_rows(method, rows, register_row, kept="registered")
         except BaseException:
             # ``_register`` changes only the experiments, so this restores the archive.
             self._entries = before
@@ -1571,45 +1583,63 @@ class ExperimentArchive:
         and the fields of the events: ``outcome``, ``rule_id``, ``rule_version``,
         ``reason`` and ``validation_link`` for a decision, ``reason`` for a stop or
         finding, ``launched`` for a deployment. A null cell is an omitted field. A row
-        records as ``record`` would record it, and the first refusing row is named in
-        the refusal. A decision with evidence is recorded with ``record``.
+        records as ``record`` would record it. A decision with evidence is recorded with
+        ``record``. Every row is checked: the refusal is the first refusing row's, and
+        its context's ``rows`` lists each refusing row's ``position``, ``experiment_id``,
+        ``code`` and ``field``.
         """
         method = "ExperimentArchive.record_frame"
         rows = frame_rows(frame, method=method, columns=_EVENT_COLUMNS, required=_EVENT_REQUIRED)
+        # Each experiment's earlier rows: "decision" for a decision row, read or not, since
+        # an experiment holds one; the event itself for any other row that was read.
+        earlier: dict[str, list[object]] = {}
+
+        def record_row(model: str, row: FrameRow, refused: Collection[str]) -> None:
+            fields = dict(row.cells)
+            if "experiment_id" not in fields:
+                refuse(
+                    MODEL_FIELD_REFUSALS["model.field.missing"], model=model, field="experiment_id"
+                )
+            experiment_id = fields.pop("experiment_id")
+            _require_name(model, "experiment_id", experiment_id)
+            if "event" not in fields:
+                refuse(MODEL_FIELD_REFUSALS["model.field.missing"], model=model, field="event")
+            label = fields.pop("event")
+            if not isinstance(label, str) or label not in _EVENT_LABELS:
+                refuse(
+                    MODEL_FIELD_REFUSALS["model.field.literal"],
+                    model=model,
+                    field="event",
+                    value=label,
+                    constraint="'decision', 'stop', 'integrity finding' or 'deployment'",
+                )
+            seen = earlier.setdefault(cast(str, experiment_id), [])
+            repeated = label in seen
+            if label == "decision":
+                seen.append(label)
+            require_row_times(row, model, _EVENT_TIMES)
+            for name in _EVENT_TIMES:
+                if name in fields:
+                    # The row's own check would raise a zone-less time uncoded.
+                    require_aware(model, name, fields[name])
+            kind = _EVENT_LABELS[label]
+            event = kind.model_validate(_build(_EVENT_ROWS[label], model, **fields).model_dump())
+            if label != "decision":
+                repeated = event in seen
+                seen.append(event)
+            self._record_event(cast(str, experiment_id), event, method=model, table_row=True)
+            if repeated and experiment_id in refused:
+                # An earlier row of this event refused, so its repeat is caught here.
+                refuse(
+                    _DUPLICATE,
+                    kind=f"{label} recorded for experiment",
+                    name=experiment_id,
+                    action=_EVENT_FRAME_DUPLICATE,
+                )
+
         before = dict(self._entries)
         try:
-            for position, row in enumerate(rows):
-                fields = dict(row.cells)
-                model = row_model(method, position, fields.get("experiment_id"))
-                if "experiment_id" not in fields:
-                    refuse(
-                        MODEL_FIELD_REFUSALS["model.field.missing"],
-                        model=model,
-                        field="experiment_id",
-                    )
-                experiment_id = fields.pop("experiment_id")
-                _require_name(model, "experiment_id", experiment_id)
-                if "event" not in fields:
-                    refuse(MODEL_FIELD_REFUSALS["model.field.missing"], model=model, field="event")
-                label = fields.pop("event")
-                if not isinstance(label, str) or label not in _EVENT_LABELS:
-                    refuse(
-                        MODEL_FIELD_REFUSALS["model.field.literal"],
-                        model=model,
-                        field="event",
-                        value=label,
-                        constraint="'decision', 'stop', 'integrity finding' or 'deployment'",
-                    )
-                require_row_times(row, model, _EVENT_TIMES)
-                for name in _EVENT_TIMES:
-                    if name in fields:
-                        # The row's own check would raise a zone-less time uncoded.
-                        require_aware(model, name, fields[name])
-                kind = _EVENT_LABELS[label]
-                event = kind.model_validate(
-                    _build(_EVENT_ROWS[label], model, **fields).model_dump()
-                )
-                self._record_event(cast(str, experiment_id), event, method=model, table_row=True)
+            check_rows(method, rows, record_row, kept="recorded")
         except BaseException:
             # ``_record_event`` changes only the experiments, so this restores the archive.
             self._entries = before

@@ -465,6 +465,9 @@ program. To register many experiments by ID at once, such as a registry's
 catalog of past experiments, pass a table with one row per experiment to
 `register_frame`; see
 [bring existing saved runs into an archive](reuse-experiment-history.md#bring-existing-saved-runs-into-an-archive).
+Include each plan's `planned_control` and `planned_treatment` counts: without
+them every combined interval is withheld, and each arm needs at least 200
+planned units.
 
 **Which path to use.** `combine` is the path for runs in a store. It builds the
 program's set, refuses the set's own hazards before reading any run (a selection
