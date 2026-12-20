@@ -411,8 +411,8 @@ for market, effect in zip(("north", "south", "west"), (1.0, 0.0, -2.0), strict=T
 archive.save()
 
 combined = archive.combine(
-    store,
     "checkout-v1",
+    store=store,
     model="exchangeable",
     scale="difference",
     selection="outcome_independent",
@@ -615,8 +615,8 @@ for market, effect in zip(("north", "south", "west"), (1.0, 0.0, -2.0), strict=T
 cuped_archive.save()
 
 cuped_combined = cuped_archive.combine(
-    store,
     "checkout-cuped-v1",
+    store=store,
     model="exchangeable",
     scale="difference",
     selection="outcome_independent",

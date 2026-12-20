@@ -338,11 +338,17 @@ experiment ID in `name`, not the row. Every row is checked, so the refusal's
 `context["rows"]` lists each refusing row in table order, with its `position`
 (counted from 0), `experiment_id`, `code` and `field`; correct them all and import
 the table again.
-`register_frame` has no `replace` column, so an import that was accepted but is
-wrong throughout, such as
-times shifted by a time zone or a column read into the wrong keyword, is corrected
-by importing the corrected table into a new archive file started with
-`ExperimentArchive.create`.
+To correct experiments already registered, such as adding planned counts the first
+import lacked, import a table of their corrected rows with
+`register_frame(frame, replace=True)`. Each row restates its experiment's
+registration as `register(..., replace=True)` does: a blank cell clears that field,
+except that blank `registration_available_at`, rule and `methods` cells keep their
+current values. Every row's experiment must already be registered, and a row that
+changes more than the availability or rule of an experiment with a recorded run
+refuses `portfolio.archive.duplicate_entry` until the run is removed. An import wrong
+throughout, such as times shifted by a time zone or a column read into the wrong
+keyword, can also be corrected by importing the corrected table into a new archive
+file started with `ExperimentArchive.create`.
 
 Then add the runs, one call per run, because each run is checked and replayed on
 its own. Open each catalogued run and check its manifest hash against the one

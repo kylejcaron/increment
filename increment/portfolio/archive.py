@@ -1000,19 +1000,22 @@ class ExperimentArchive:
             replace=replace,
         )
 
-    def register_frame(self, frame: IntoDataFrame) -> None:
+    def register_frame(self, frame: IntoDataFrame, *, replace: bool = False) -> None:
         """Register every experiment in a table, one row per experiment, or none when a row refuses.
 
         Columns are ``experiment_id`` and ``register``'s keywords but ``replace``; a null
         cell is an omitted keyword. A row registers as ``register`` would register it by ID.
-        Every row is checked: the refusal is the first refusing row's, and its context's
-        ``rows`` lists each refusing row's ``position``, ``experiment_id``, ``code`` and
-        ``field``.
+        With ``replace=True``, every row's experiment must already be registered, once per
+        table, and each row replaces its registration as ``register(..., replace=True)``
+        does, with the same refusals. Every row is checked: the refusal is the first
+        refusing row's, and its context's ``rows`` lists each refusing row's ``position``,
+        ``experiment_id``, ``code`` and ``field``.
         """
         method = "ExperimentArchive.register_frame"
         rows = frame_rows(
             frame, method=method, columns=_REGISTER_COLUMNS, required=_REGISTER_REQUIRED
         )
+        replaced: set[object] = set()
 
         def register_row(model: str, row: FrameRow, refused: Collection[str]) -> None:
             fields = dict(row.cells)
@@ -1022,6 +1025,25 @@ class ExperimentArchive:
                 )
             experiment_id = fields.pop("experiment_id")
             _require_name(model, "experiment_id", experiment_id)
+            if replace:
+                if experiment_id in replaced:
+                    refuse(
+                        _DUPLICATE,
+                        kind="experiment",
+                        name=experiment_id,
+                        field="experiment_id",
+                        action="remove the repeated row",
+                    )
+                replaced.add(experiment_id)
+                if experiment_id not in self._entries:
+                    refuse(
+                        _MISSING,
+                        model=model,
+                        field="experiment_id",
+                        kind="experiment",
+                        name=experiment_id,
+                        action="register it with register_frame without replace=True first",
+                    )
             for name in _REGISTER_REQUIRED:
                 if name != "experiment_id" and name not in fields:
                     refuse(MODEL_FIELD_REFUSALS["model.field.missing"], model=model, field=name)
@@ -1029,6 +1051,7 @@ class ExperimentArchive:
             self._register(
                 cast(str, experiment_id),
                 method=model,
+                replace=replace,
                 table_row=True,
                 **cast(dict[str, Any], fields),
             )
@@ -1919,9 +1942,9 @@ class ExperimentArchive:
 
     def combine(  # noqa: PLR0913
         self,
-        store: ResultsStore,
         program: str,
         *,
+        store: ResultsStore,
         metric: str | None = None,
         model: Literal["common", "exchangeable"],
         scale: Literal["difference", "log_ratio"],
