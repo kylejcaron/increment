@@ -181,6 +181,11 @@ See [what Increment checks and what you declare](reuse-experiment-history.md#wha
   the mean remains descriptive. The additive common-effect interval is
   withheld after failing [qualification](../reference/validation-evidence.md#ev-replication-synthesis);
   the additive common estimate is still available.
+- A program with more than 30 experiments gets intervals by combining at most
+  30 chosen without looking at their results, such as the 30 most recent:
+  pass their IDs to `combine(..., experiments=[...])` and say how you chose
+  them in `inclusion_rule`, for example
+  `inclusion_rule="The 30 most recent experiments by launch date."`
 
 ## Results in a store
 

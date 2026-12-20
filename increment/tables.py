@@ -2439,7 +2439,10 @@ _REASON_TEXT: dict[str, str] = {
 }
 _QUALIFICATION_TEXT: dict[_ComponentQualification, str] = {
     "study_count_outside_2_to_30": (
-        "No interval: intervals are checked only for 2 to 30 experiments."
+        "No interval: intervals are checked only for 2 to 30 experiments. With more than "
+        "30, combine at most 30 chosen without looking at their results, such as the 30 "
+        "most recent: pass their IDs as experiments= and say how you chose them in "
+        "inclusion_rule=."
     ),
     "setting_effect_distribution_unspecified": (
         "No interval: state how effects vary between settings with "
