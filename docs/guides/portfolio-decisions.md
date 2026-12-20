@@ -329,8 +329,9 @@ has no registration date. `selection="outcome_independent"` for a backfilled pro
 only if the import includes every experiment in that program regardless of result.
 
 `register_frame` and `record_frame` accept timezone-aware values. Convert CSV columns before
-import with `pd.to_datetime(column, utc=True)`. Each import checks every row and is
-all-or-nothing. The refusal is the first refusing row's: `model` names that row and `field`
+import with `pd.to_datetime(column, utc=True)`. Each import is all-or-nothing. A missing or
+unknown column refuses before any row is read; otherwise every row is checked, and a row
+refusal is the first refusing row's: `model` names that row and `field`
 its column, and `context["rows"]` lists every refusing row in table order with its `position`
 (counted from 0), `experiment_id`, `code` and `field`. If an import was accepted but the
 values were wrong throughout (for example, a shifted timezone or a misread outcome column),
