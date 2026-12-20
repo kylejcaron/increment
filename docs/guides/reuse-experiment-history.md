@@ -304,13 +304,21 @@ blank cell is an omitted keyword, so a row without planned counts registers
 without them; a pandas integer column with a missing value, which pandas holds as
 decimals, imports as whole numbers.
 
+Fill `planned_control` and `planned_treatment` with the number of units each
+experiment's plan assigned to each arm: a combined result shows an interval only
+when every experiment has both counts and each is at least 200. When any
+experiment lacks them, every interval is withheld.
+
 `register_frame` checks every row before it keeps any, so when a row refuses,
-nothing is registered. The refusal names only the first row that refuses, and its
+nothing is registered. The refusal carries the first refusing row's code, and its
 `field` names the column to correct. Most refusals name the row in `model`, counted
 from 0 with its experiment ID, as in
 `ExperimentArchive.register_frame[row 2, 'north']`. A repeated ID refuses
 `portfolio.archive.duplicate_entry` with `field` set to `experiment_id`, and names the
-experiment ID in `name`, not the row. Correct that row and import the table again.
+experiment ID in `name`, not the row. Every row is checked, so the refusal's
+`context["rows"]` lists each refusing row in table order, with its `position`
+(counted from 0), `experiment_id`, `code` and `field`; correct them all and import
+the table again.
 `register_frame` has no `replace` column, so an import that was accepted but is
 wrong throughout, such as
 times shifted by a time zone or a column read into the wrong keyword, is corrected

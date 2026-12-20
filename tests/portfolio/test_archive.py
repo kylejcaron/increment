@@ -3068,6 +3068,48 @@ def test_register_frame_refuses_the_first_failing_row_in_row_order(tmp_path, row
     assert excinfo.value.context["model"] == model
 
 
+def test_register_frame_lists_every_refusing_row_and_keeps_the_first_rows_refusal(tmp_path):
+    archive, path, before = _saved_with_south(tmp_path)
+    rows = [
+        _registry_row("east"),
+        _registry_row("west", registered_at=datetime(2026, 1, 5)),
+        _registry_row("north", program="nope"),
+        _registry_row("south"),
+        # Repeats a row that itself refused, so only the full check can see it.
+        _registry_row("west"),
+    ]
+    with pytest.raises(InvalidRequestError) as excinfo:
+        archive.register_frame(pd.DataFrame(rows))
+    error = excinfo.value
+    assert _code(excinfo) == "model.field.type"
+    assert (error.context["model"], error.context["field"]) == (
+        f"{REGISTER_FRAME}[row 1, 'west']",
+        "registered_at",
+    )
+    duplicate = "portfolio.archive.duplicate_entry"
+    expected = (
+        {
+            "position": 1,
+            "experiment_id": "west",
+            "code": "model.field.type",
+            "field": "registered_at",
+        },
+        {
+            "position": 2,
+            "experiment_id": "north",
+            "code": "portfolio.archive.missing_entry",
+            "field": "program",
+        },
+        {"position": 3, "experiment_id": "south", "code": duplicate, "field": "experiment_id"},
+        {"position": 4, "experiment_id": "west", "code": duplicate, "field": "experiment_id"},
+    )
+    assert error.context["rows"] == expected
+    for restored in (pickle.loads(pickle.dumps(error)), copy.deepcopy(error)):
+        assert (restored.code, restored.context) == (error.code, error.context)
+    archive.save()
+    assert path.read_bytes() == before
+
+
 def _two_rows(**west):
     return pl.DataFrame([_registry_row("east"), _registry_row("west", **west)])
 
@@ -3887,6 +3929,52 @@ def test_record_frame_refuses_the_first_failing_row_in_row_order(tmp_path, rows,
     assert (_code(excinfo), excinfo.value.context["model"]) == (code, model)
 
 
+def test_record_frame_lists_every_refusing_row_and_keeps_the_first_rows_refusal(tmp_path):
+    archive, before = _saved_rule_archive(tmp_path)
+    decision = {"rule_id": "checkout-ship", "rule_version": "1"}
+    rows = [
+        _stop_row("east", REGISTERED + DAY),
+        _event_row("west", "launch", REGISTERED + DAY),
+        _event_row("nowhere", "decision", REGISTERED + 3 * DAY, outcome="win", **decision),
+        _event_row("west", "decision", REGISTERED + 3 * DAY, outcome="won", **decision),
+        _stop_row("east", datetime(2026, 1, 7)),
+        # A second decision after one that itself refused, so only the full check sees it.
+        _event_row("west", "decision", REGISTERED + 3 * DAY, outcome="win", **decision),
+    ]
+    with pytest.raises(InvalidRequestError) as excinfo:
+        archive.record_frame(pd.DataFrame(rows))
+    error = excinfo.value
+    assert _code(excinfo) == "model.field.literal"
+    assert (error.context["model"], error.context["field"]) == (WEST_ROW_1, "event")
+    expected = (
+        {"position": 1, "experiment_id": "west", "code": "model.field.literal", "field": "event"},
+        {
+            "position": 2,
+            "experiment_id": "nowhere",
+            "code": "portfolio.archive.missing_entry",
+            "field": None,
+        },
+        {"position": 3, "experiment_id": "west", "code": "model.field.literal", "field": "outcome"},
+        {
+            "position": 4,
+            "experiment_id": "east",
+            "code": "model.field.type",
+            "field": "occurred_at",
+        },
+        {
+            "position": 5,
+            "experiment_id": "west",
+            "code": "portfolio.archive.duplicate_entry",
+            "field": None,
+        },
+    )
+    assert error.context["rows"] == expected
+    for restored in (pickle.loads(pickle.dumps(error)), copy.deepcopy(error)):
+        assert (restored.code, restored.context) == (error.code, error.context)
+    archive.save()
+    assert (tmp_path / "archive.json").read_bytes() == before
+
+
 def _fine_rows(column, cell=FINE):
     """A whole stop for east, then west's stop with ``cell`` in ``column``."""
     west = {"occurred_at": REGISTERED + DAY, "available_at": REGISTERED + 2 * DAY} | {column: cell}
@@ -3990,7 +4078,8 @@ def test_record_frame_refuses_an_unusable_frame_before_any_change(tmp_path, buil
     assert _code(excinfo) == code
     assert {key: excinfo.value.context[key] for key in context} == context
     if code == "model.field.missing":
-        assert excinfo.value.context == context
+        # A missing value names only its model and field; a row's refusal adds ``rows``.
+        assert excinfo.value.context.keys() - {"rows"} == context.keys()
     archive.save()
     assert (tmp_path / "archive.json").read_bytes() == before
 
