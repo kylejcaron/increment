@@ -33,7 +33,15 @@ from increment.estimation.meta import ISquared, i_squared
 from increment.estimation.replication import MeanFit, fit_mean, leave_one_out, study_interval
 from increment.estimation.replication_prediction import predict_new_effect
 
-__all__ = ["Member", "Replication", "ReplicationSet", "SynthesisResult", "capture", "synthesize"]
+__all__ = [
+    "Member",
+    "Replication",
+    "ReplicationSet",
+    "SummaryRows",
+    "SynthesisResult",
+    "capture",
+    "synthesize",
+]
 
 _QUALIFICATION_VERSION: Final = "replication_v1"
 _Finite = Annotated[float, Field(allow_inf_nan=False)]
@@ -106,6 +114,7 @@ _FRAME_COLUMNS = (
     "se",
     "reference",
     "reference_df",
+    "summary_row",
 )
 _FLOAT_COLUMNS = frozenset(
     {
@@ -188,21 +197,34 @@ class _Study(_ReadoutModel):
 
 
 @dataclass(frozen=True, slots=True)
-class _Origins:
-    """Experiments computed from summary table rows, those of them without assigned
-    counts, and those whose row was ignored for a recorded run."""
+class SummaryRows:
+    """Which experiments ``ExperimentArchive.combine`` took from a summary table.
 
-    from_table: tuple[str, ...] = ()
-    without_assigned: tuple[str, ...] = ()
-    superseded: tuple[str, ...] = ()
+    Each field lists experiment IDs in the set's order. ``used``: the estimate was
+    computed from the experiment's row. ``without_assigned_counts``: of those, rows
+    without ``assigned_*``, so every assigned unit is assumed analyzed.
+    ``ignored_for_runs``: rows ignored because the experiment has a run.
+    """
+
+    used: tuple[str, ...] = ()
+    without_assigned_counts: tuple[str, ...] = ()
+    ignored_for_runs: tuple[str, ...] = ()
+
+    def _frame_value(self, experiment_id: str) -> str | None:
+        if experiment_id in self.ignored_for_runs:
+            return "ignored_for_run"
+        if experiment_id in self.without_assigned_counts:
+            return "used_without_assigned_counts"
+        return "used" if experiment_id in self.used else None
 
 
 class SynthesisResult(_WireRecord):
     """The combined effect, experiment spread and reasons for missing results.
 
-    A result ``ExperimentArchive.combine`` computed from a summary table also notes
-    which experiments came from the table. The notes last for the session: ``to_json``
-    leaves them out, so a result read back with ``from_json`` has none.
+    A result ``ExperimentArchive.combine`` computed with a summary table notes which
+    experiments came from the table in ``summary_rows``. The notes last for the
+    session: ``to_json`` leaves them out, so a result read back with ``from_json`` has
+    none.
     """
 
     roster: ReplicationSet
@@ -219,7 +241,12 @@ class SynthesisResult(_WireRecord):
     qualification_version: Literal["replication_v1"] = _QUALIFICATION_VERSION
     alpha: float = Field(default=0.05, ge=0.05, le=0.05)
     # Runtime-only: a private attribute is never dumped, so the wire format is unchanged.
-    _origins: _Origins = PrivateAttr(default_factory=_Origins)
+    _summary_rows: SummaryRows = PrivateAttr(default_factory=SummaryRows)
+
+    @property
+    def summary_rows(self) -> SummaryRows:
+        """Experiments taken from a summary table, for a result ``combine`` just returned."""
+        return self._summary_rows
 
     @property
     def cautions(self) -> tuple[EvidenceReason, ...]:
@@ -243,9 +270,11 @@ class SynthesisResult(_WireRecord):
         exchangeable set. An experiment's ``lower`` and ``upper`` are its own 95%
         interval on the set's scale, not adjusted for multiple comparisons. Each
         ``*_reason_code`` and ``*_reason_context`` pair explains its own null value.
+        ``summary_row`` shows ``summary_rows`` per experiment.
         """
         rows = [
             _experiment_row(self.roster, record, study, self.alpha)
+            | {"summary_row": self._summary_rows._frame_value(record.member.experiment_id)}
             for record, study in zip(self.records, self.studies, strict=True)
         ]
         mean, prediction = self.mean, self.prediction
@@ -557,6 +586,7 @@ _EXPERIMENT_ONLY = (
     "se",
     "reference",
     "reference_df",
+    "summary_row",
 )
 
 
@@ -742,16 +772,10 @@ def _prediction(
     )
 
 
-def _note_origins(
-    result: SynthesisResult,
-    *,
-    from_table: tuple[str, ...],
-    without_assigned: tuple[str, ...],
-    superseded: tuple[str, ...],
-) -> None:
-    """Record where ``combine`` read each experiment from on ``result``, for this session."""
+def _note_summary_rows(result: SynthesisResult, rows: SummaryRows) -> None:
+    """Record on ``result``, for this session, which experiments came from a summary table."""
     # ty: ignore[invalid-assignment] -- pydantic PrivateAttr; frozen applies to fields, not this
-    result._origins = _Origins(from_table, without_assigned, superseded)
+    result._summary_rows = rows
 
 
 def synthesize(roster: ReplicationSet, records: Sequence[Replication]) -> SynthesisResult:

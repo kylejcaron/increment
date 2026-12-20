@@ -478,7 +478,8 @@ Include each plan's `planned_control` and `planned_treatment` counts: without
 them every combined interval is withheld, and each arm needs at least 200
 planned units.
 
-**Which path to use.** `combine` is the path for runs in a store. It builds the
+**Which path to use.** `combine` is the path for runs in a store, a
+[summary table](#combine-from-a-summary-table), or both. It builds the
 program's set, refuses the set's own hazards before reading any run (a selection
 other than `outcome_independent`, two experiments sharing an
 `independence_group`, a program that is not one final look on independent
@@ -907,6 +908,157 @@ If the archive refuses a request:
   with more than two arms: `remove_run` it and add a run analyzed with the
   registered two arms. Excluding it instead makes the program's selection
   `outcome_selected`, as above.
+
+### Combine from a summary table
+
+Many catalogs of past experiments kept each arm's count and mean, not a saved
+run. Pass such a table as `summaries=`, with one row per experiment, and
+`combine` computes each experiment's estimate from its row exactly as a run of
+the same per-arm numbers would. Give `store=`, `summaries=` or both.
+
+| Column | Required | Meaning |
+|---|---|---|
+| `experiment_id` | yes | A registered experiment of the program |
+| `n_control`, `n_treatment` | yes | Units analyzed in each arm, whole numbers of at least 2 |
+| `mean_control`, `mean_treatment`, `sd_control`, `sd_treatment` | one form | Each arm's mean and sample standard deviation (divided by n − 1) |
+| `successes_control`, `successes_treatment` | or the other | For a metric whose values are 0 or 1, such as converted or not: units with a 1 in each arm |
+| `assigned_control`, `assigned_treatment` | no | Units assigned to each arm, both or neither, at least the analyzed counts |
+| `metric` | no | The metric each row measured; rows for other metrics are ignored |
+
+Rows for experiments outside the program's set are ignored too, so one catalog
+can serve every program and metric. Registered planned counts give the
+allocation the assignment check compares against. This example registers one
+more market that only a catalog row describes, and also gives a row for north,
+which has a run:
+
+```python
+archive.register(
+    "checkout-central",
+    program="checkout-v1",
+    setting="central",
+    independence_group="central",
+    registered_at=datetime(2026, 1, 5, tzinfo=UTC),
+    planned_control=200,
+    planned_treatment=200,
+)
+summaries = pl.DataFrame(
+    {
+        "experiment_id": ["checkout-central", "checkout-north"],
+        "metric": ["revenue", "revenue"],
+        "n_control": [200, 200],
+        "n_treatment": [200, 200],
+        "mean_control": [11.5, 11.5],
+        "mean_treatment": [11.75, 12.5],
+        "sd_control": [1.12, 1.12],
+        "sd_treatment": [1.12, 1.12],
+    }
+)
+mixed = archive.combine(
+    "checkout-v1",
+    store=store,
+    summaries=summaries,
+    model="exchangeable",
+    scale="difference",
+    selection="outcome_independent",
+    setting_effects="approximately_normal",
+    setting_effects_rationale="similar market conditions with no distinct groups of effects",
+    new_setting_independent_draw=True,
+)
+assert mixed.summary_rows.used == ("checkout-central",)
+assert mixed.summary_rows.without_assigned_counts == ("checkout-central",)
+assert mixed.summary_rows.ignored_for_runs == ("checkout-north",)
+assert mixed.mean.lower is not None
+```
+
+An experiment with a run on record uses the run, and its row is ignored. The
+others use their row. An experiment with neither is missing with reason
+`summary_missing`, or `run_not_added` with the removal's date and note when its
+run was removed; either withholds the combined estimate until a run or row is
+added. An experiment declaring CUPED cannot use its row, which holds no
+covariate: it is unavailable with reason `summary_not_adjusted` until you add
+its run.
+
+`result.summary_rows` names the experiments computed from rows (`used`), those
+of them without assigned counts (`without_assigned_counts`) and the rows
+ignored for a run (`ignored_for_runs`). `to_frame()` shows the same in its
+`summary_row` column, and `synthesis_table` in the notes below the table. They
+last for the session only: `to_json` leaves them out.
+
+A row's estimate assumes what a run of an ordinary mean assumes: units were
+randomized independently and analyzed as one fixed-horizon mean, without
+clustering or a transformation. Without assigned counts, every assigned unit is
+assumed analyzed, so units lost after assignment are not checked; give
+`assigned_*` when the catalog has them.
+
+When the catalog kept each arm's standard error of the mean instead of its
+standard deviation, convert it first, SD = SE × √n:
+`pl.col("se_control") * pl.col("n_control").sqrt()`. A row holding only an
+experiment's estimate and its standard error cannot be combined: the arm means
+and counts are what the assignment check and the qualified intervals use.
+
+Every kept row is checked before any run is read, and nothing is combined when
+one refuses. The refusal carries the first refusing row's code and `field`, and
+`context["rows"]` lists every refusing row with its `position` (counted from 0),
+`experiment_id`, `code` and `field`; correct them all and combine again:
+
+- `moments.summaries.invalid`: a count below 2, successes outside 0 to n, a
+  negative or non-finite value. Correct the cell `field` names.
+- `model.field.type`: a row gives both value forms, neither, or only one of
+  `assigned_control` and `assigned_treatment`.
+- `model.field.range`: an assigned count is below its analyzed count.
+- `portfolio.archive.duplicate_entry`: two rows describe one experiment and
+  metric; remove the repeated row.
+
+Experiments that are not registered in an archive can still be combined from
+per-arm numbers: build each one's moments with `moments_from_summaries`, run them
+with `from_moments` and `run`, `capture` each run for your own `Member`, and
+combine with `synthesize`, as in
+[the first example](#register-the-comparisons-then-save-the-results).
+
+### Why no interval?
+
+A combined interval needs several conditions; when one fails, the estimate
+stays and `mean.interval_reason` or `prediction.interval_reason` is
+`synthesis.interval_not_qualified` with a `reason`:
+
+- `study_count_outside_2_to_30`: intervals are checked only for 2 to 30
+  experiments. With more, combine at most 30 chosen without looking at their
+  results, such as the 30 most recent: `combine(..., experiments=[...])` with
+  `inclusion_rule=` saying how you chose them.
+- `setting_effect_distribution_unspecified`: an exchangeable set needs
+  `setting_effects="approximately_normal"` and a rationale.
+- `new_setting_not_an_independent_draw` (the new-setting range only): pass
+  `new_setting_independent_draw=True` with `model="exchangeable"` only if a new
+  setting is like a random draw from these.
+- `estimated_se_not_qualified`: a common effect on the `difference` scale has no
+  checked interval. Choose another model or scale only if it answers your
+  question, before reading results.
+- `adjusted_estimate_not_qualified`: the set includes a CUPED estimate; its
+  intervals are not yet qualified, as
+  [above](#read-the-reasons-before-drawing-a-conclusion).
+- `member_checks_not_met`: at least one experiment fails a check, and
+  `result.qualifications` names each one with its own `reason`:
+    - `planned_arm_counts_missing`: register the planned counts. For many
+      experiments at once, import a table of `experiment_id`, `planned_control`
+      and `planned_treatment` with the other registration columns, using
+      `register_frame(table, replace=True)`.
+    - `planned_arm_below_200` or `observed_arm_below_200`: an arm has fewer than
+      200 units. Leave the experiment in: the combined point is still reported.
+    - `observed_arm_counts_missing`: the run kept no units per arm; add a run
+      that does.
+    - `finite_variance_not_declared` or `positive_ratio_scale_not_declared`:
+      declare `finite_variance=True`, or `positive_ratio_scale=True` for
+      `log_ratio`, on the program's `ArchivedMetric` with
+      `add_program(..., replace=True)`, when it holds for the metric.
+    - `covariate_imbalance`, `allocation_not_qualified` or
+      `covariate_missing_not_qualified`: a CUPED experiment falls short, as
+      [above](#read-the-reasons-before-drawing-a-conclusion).
+    - An assignment check that did not run, such as
+      `not_checked_missing_declaration` for an experiment without planned
+      counts: register them as for `planned_arm_counts_missing`. A failed check
+      withholds the combined estimate itself.
+
+The notes below a `synthesis_table` give the same reasons in words.
 
 ## See every experiment next to the combined effect
 

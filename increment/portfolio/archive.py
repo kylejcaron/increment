@@ -42,6 +42,8 @@ from increment._replication_evidence import (
     _TARGET,
     _UNSUPPORTED,
     RUN_NOT_ADDED,
+    SUMMARY_MISSING,
+    SUMMARY_NOT_ADJUSTED,
     DeclaredMethod,
     EvidenceReason,
     _method_label,
@@ -106,12 +108,7 @@ from increment.portfolio._archive_history import (
     _timeline,
     _trial_availability,
 )
-from increment.portfolio._archive_summaries import (
-    SUMMARY_MISSING,
-    SUMMARY_NOT_ADJUSTED,
-    read_summaries,
-    summary_record,
-)
+from increment.portfolio._archive_summaries import read_summaries, summary_record
 from increment.portfolio.corpus import (
     EvidenceCorpus,
     TrialEvidence,
@@ -136,8 +133,9 @@ from increment.synthesis import (
     Member,
     Replication,
     ReplicationSet,
+    SummaryRows,
     SynthesisResult,
-    _note_origins,
+    _note_summary_rows,
     capture,
     synthesize,
 )
@@ -173,7 +171,7 @@ _MISSING = RefusalSpec(
 _DUPLICATE = RefusalSpec(
     "portfolio.archive.duplicate_entry",
     InvalidRequestError,
-    template="The experiment archive already has {kind} {name!r}; {action}.",
+    template="Found an existing {kind} {name!r}; {action}.",
 )
 _REGISTER_DUPLICATE = "pass replace=True to correct its declared fields"
 _FRAME_DUPLICATE = (
@@ -602,6 +600,12 @@ def _aware_cutoff(cutoff: datetime, subject: str) -> datetime:
     return cutoff.astimezone(UTC)
 
 
+def _run_not_added(removal: _RemovedRun) -> EvidenceReason:
+    """The reason for an experiment whose latest run was removed, with its date and note."""
+    removed_at = removal.removed_at.astimezone(UTC).isoformat().replace("+00:00", "Z")
+    return run_not_added_reason(removed_at, removal.note)
+
+
 def _require_past(model: str, field: str, value: datetime) -> None:
     """Refuse a time later than now: a pin, removal or exclusion states what has happened."""
     now = _now()
@@ -698,7 +702,7 @@ def _refuse_redating(
     if before != after and before[:2] == after[:2]:
         refuse(
             _DUPLICATE,
-            kind=f"a decision recorded under rule {after[0]!r} for experiment",
+            kind=f"decision recorded under rule {after[0]!r} for experiment",
             name=experiment_id,
             action=("remove that decision with remove_event, or keep the rule's rule_available_at"),
         )
@@ -1320,7 +1324,7 @@ class ExperimentArchive:
         if entry.run is not None:
             refuse(
                 _DUPLICATE,
-                kind="a run for experiment",
+                kind="run for experiment",
                 name=experiment_id,
                 action="remove it with remove_run before adding another",
             )
@@ -1474,7 +1478,7 @@ class ExperimentArchive:
         if entry.run is not None:
             refuse(
                 _DUPLICATE,
-                kind="a run for experiment",
+                kind="run for experiment",
                 name=experiment_id,
                 action="remove it with remove_run first, which records when and why",
             )
@@ -2028,14 +2032,21 @@ class ExperimentArchive:
         for member in roster.members:
             experiment_id = member.experiment_id
             row = rows.get(experiment_id)
-            entry = self._entries[experiment_id]
-            if store is not None and _on_record(entry, None, inclusive=False).rows:
+            resolved = _on_record(self._entries[experiment_id], None, inclusive=False)
+            if store is not None and resolved.rows:
                 records.append(self._record(store, member, roster.scale, method=method))
                 if row is not None:
                     superseded.append(experiment_id)
             elif row is None:
-                missing = Replication.missing(member, scale=roster.scale, reason=SUMMARY_MISSING)
-                records.append(missing)
+                # A removed run's date and note say more than that no row was given.
+                reason = (
+                    EvidenceReason(code=SUMMARY_MISSING)
+                    if resolved.removal is None
+                    else _run_not_added(resolved.removal)
+                )
+                records.append(
+                    Replication(member=member, scale=roster.scale, status="missing", reason=reason)
+                )
             elif member.method is not None:
                 records.append(
                     Replication(
@@ -2051,11 +2062,8 @@ class ExperimentArchive:
                 if not row.assigned:
                     without_assigned.append(experiment_id)
         result = synthesize(roster, records)
-        _note_origins(
-            result,
-            from_table=tuple(from_table),
-            without_assigned=tuple(without_assigned),
-            superseded=tuple(superseded),
+        _note_summary_rows(
+            result, SummaryRows(tuple(from_table), tuple(without_assigned), tuple(superseded))
         )
         return result
 
@@ -2505,14 +2513,10 @@ class ExperimentArchive:
         entry = self._entries[member.experiment_id]
         resolved = _on_record(entry, None, inclusive=False)
         if not resolved.rows:
-            removal = resolved.removal
             reason = (
                 run_not_added_reason()
-                if removal is None
-                else run_not_added_reason(
-                    removal.removed_at.astimezone(UTC).isoformat().replace("+00:00", "Z"),
-                    removal.note,
-                )
+                if resolved.removal is None
+                else _run_not_added(resolved.removal)
             )
             return Replication(member=member, scale=scale, status="missing", reason=reason)
         handle, _ = self._open_checked(

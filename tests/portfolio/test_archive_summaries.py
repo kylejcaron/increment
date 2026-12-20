@@ -14,7 +14,7 @@ from increment import CupedCovariate, Method, MetricSpec, Randomized, from_frame
 from increment.errors import CodedError
 from increment.portfolio import ArchivedMetric, ExperimentArchive
 from increment.store import ParquetResultsStore
-from increment.synthesis import SynthesisResult, synthesize
+from increment.synthesis import SummaryRows, SynthesisResult, synthesize
 
 REGISTERED = datetime(2026, 1, 5, tzinfo=UTC)
 REVENUE = ArchivedMetric(
@@ -432,3 +432,55 @@ def test_one_catalog_combines_each_program_from_runs_and_rows(tmp_path, runs):
     )
     assert [record.status for record in signup.records] == ["available"] * len(EFFECTS)
     assert signup.mean.point is not None
+
+    ids = revenue.experiment_ids()
+    assert checkout.summary_rows == SummaryRows(
+        used=ids[2:], without_assigned_counts=ids[3:], ignored_for_runs=ids[:2]
+    )
+    assert signup.summary_rows == SummaryRows(used=conversion.experiment_ids())
+    shown = {
+        row["experiment_id"]: row["summary_row"]
+        for row in checkout.to_frame(backend="polars").to_dicts()
+        if row["row_kind"] == "experiment"
+    }
+    assert shown == {
+        "adjusted": None,
+        ids[0]: "ignored_for_run",
+        ids[1]: "ignored_for_run",
+        ids[2]: "used",
+        ids[3]: "used_without_assigned_counts",
+        "not-in-catalog": None,
+    }
+    # The notes last for the session only.
+    assert SynthesisResult.from_json(checkout.to_json()).summary_rows == SummaryRows()
+
+    pytest.importorskip("coeftable")
+    from increment.tables import synthesis_table
+
+    html = synthesis_table(checkout).gt().as_raw_html()
+    for note in (
+        f"From the summary table: {ids[2]}, {ids[3]}.",
+        f"every assigned unit is assumed analyzed: {ids[3]}.",
+        f"ignored because the experiment has a run: {ids[0]}, {ids[1]}.",
+    ):
+        assert note in html
+
+
+@pytest.mark.integration
+def test_a_removed_run_without_a_row_keeps_its_removal(tmp_path, runs):
+    variant = VARIANTS["continuous"]
+    ids = variant.experiment_ids()
+    archive = _variant_archive(tmp_path, variant, runs, ids[:1])
+    archive.remove_run(ids[0], at=datetime.now(UTC), note="window misconfigured")
+    table = pl.DataFrame([variant.row(i, assigned=False) for i in range(1, len(EFFECTS))])
+    arguments = {"scale": "difference", **SETTING_EFFECTS}
+
+    (from_runs, *_) = archive.combine("checkout-v1", store=runs, **arguments).records
+    assert from_runs.reason is not None
+    assert (from_runs.reason.code, from_runs.reason.context["note"]) == (
+        "run_not_added",
+        "window misconfigured",
+    )
+    for store in (None, runs):
+        result = archive.combine("checkout-v1", store=store, summaries=table, **arguments)
+        assert result.records[0] == from_runs

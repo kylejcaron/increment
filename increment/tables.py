@@ -39,7 +39,13 @@ from increment._interpretation import (
 from increment._optional import require_tables
 from increment._posterior_projection import _PosteriorQueryProjection, _project_posterior_query
 from increment._readout_html import _evidence_label, _metadata_context, readout_header
-from increment._replication_evidence import RUN_NOT_ADDED, EvidenceReason, removed_run_of
+from increment._replication_evidence import (
+    RUN_NOT_ADDED,
+    SUMMARY_MISSING,
+    SUMMARY_NOT_ADJUSTED,
+    EvidenceReason,
+    removed_run_of,
+)
 from increment.breakout.estimates import BreakoutEstimate, DailyLiftEstimate, DailyMetricValue
 from increment.breakout.projection import to_frame
 from increment.errors import InvalidRequestError, RefusalSpec, raiser, refusals
@@ -2439,6 +2445,11 @@ _REASON_TEXT: dict[str, str] = {
         "is not recorded."
     ),
     RUN_NOT_ADDED: "No run has been added for this experiment yet.",
+    SUMMARY_MISSING: "This experiment has no run and no row in the summary table.",
+    SUMMARY_NOT_ADJUSTED: (
+        "This experiment declares CUPED, which a summary table row cannot adjust for; "
+        "add its run to combine it."
+    ),
     "results.component.unavailable": "This experiment's run has no estimate on this scale.",
     "estimation.tails.unresolvable": "This experiment's interval is too wide to compute.",
 }
@@ -2494,6 +2505,15 @@ _MEMBER_CHECK_TEXT: dict[str, str] = {
         "adjusted with CUPED whose rule for a missing covariate has no checked interval"
     ),
 }
+# Each list of ``SynthesisResult.summary_rows``, completing "<text>: <names>.".
+_SUMMARY_ROW_TEXT = (
+    ("used", "From the summary table"),
+    (
+        "without_assigned_counts",
+        "Assigned counts not supplied; every assigned unit is assumed analyzed",
+    ),
+    ("ignored_for_runs", "Summary table rows ignored because the experiment has a run"),
+)
 _NO_RESULT = "No result is recorded for this experiment."
 _LEAVE_ONE_OUT_TOO_FEW = "Not shown: leaving this experiment out leaves only one."
 _RUN_REASON = (
@@ -2662,8 +2682,8 @@ def synthesis_table(
     experiment's interval is its own 95% interval, not adjusted for multiple comparisons.
     A ``log_ratio`` set shows each effect as a percent change. Wherever a number or
     interval is withheld, the Note column says why; the source notes give the spread
-    between experiments and how to read it. The title and subtitle default to the
-    compared interventions and the metric.
+    between experiments and how to read it, and which experiments came from a summary
+    table. The title and subtitle default to the compared interventions and the metric.
     """
     require_tables("synthesis_table")
     import coeftable as ct
@@ -2734,6 +2754,9 @@ def synthesis_table(
         source_notes.extend(
             f"Experiments {check}: {', '.join(names)}." for check, names in failed.items()
         )
+    for field, text in _SUMMARY_ROW_TEXT:
+        if ids := getattr(result.summary_rows, field):
+            source_notes.append(f"{text}: {', '.join(by_id[eid] for eid in ids)}.")
     source_notes.extend(_reason_sentence(caution) for caution in result.cautions)
 
     table = _readout_coef_table_type(ct.CoefTable)(

@@ -824,6 +824,7 @@ _COLUMN_TYPES = {
     "se": _FLOAT,
     "reference": _STRING,
     "reference_df": _FLOAT,
+    "summary_row": _STRING,
 }
 
 

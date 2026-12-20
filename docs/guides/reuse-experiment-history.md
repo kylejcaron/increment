@@ -350,6 +350,15 @@ throughout, such as times shifted by a time zone or a column read into the wrong
 keyword, can also be corrected by importing the corrected table into a new archive
 file started with `ExperimentArchive.create`.
 
+A catalog that kept each arm's count, mean and standard deviation, or count and
+successes for a 0/1 metric, instead of a saved run can be combined without runs:
+pass it to `combine(..., summaries=catalog)`, alone or with `store=`, and each
+experiment's run is used where it has one. See
+[combine from a summary table](replication-synthesis.md#combine-from-a-summary-table)
+for the columns and assumptions, and
+[why no interval?](replication-synthesis.md#why-no-interval) when the combined
+result has none, most often because the catalog lacked planned counts.
+
 Then add the runs, one call per run, because each run is checked and replayed on
 its own. Open each catalogued run and check its manifest hash against the one
 your catalog kept; this is the one moment that manifest is still needed, and a

@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from numbers import Integral, Real
-from typing import TYPE_CHECKING, Final, Literal, cast
+from typing import TYPE_CHECKING, Literal, cast
 
 from increment import Randomized, from_moments, run
 from increment.errors import MODEL_FIELD_REFUSALS, CodedError, RefusalSpec, refuse
@@ -15,10 +15,6 @@ from increment.synthesis import Member, Replication, capture
 
 if TYPE_CHECKING:
     from narwhals.typing import IntoDataFrame
-
-# Reasons a member's record is missing or unavailable when a summary table is given.
-SUMMARY_MISSING: Final = "summary_missing"
-SUMMARY_NOT_ADJUSTED: Final = "summary_not_adjusted"
 
 _SIDES = ("control", "treatment")
 _MEANS = ("mean_control", "mean_treatment", "sd_control", "sd_treatment")
@@ -71,7 +67,7 @@ def read_summaries(
                 duplicate,
                 model=model,
                 field="experiment_id",
-                kind="a summary row for experiment",
+                kind="summary row for experiment",
                 name=member.experiment_id,
                 action="remove the repeated row",
             )
