@@ -491,6 +491,7 @@ update_prior: Apply a qualified prior to its registered target.
 Member: Register one experiment and the comparison to use.
 ReplicationSet: Freeze which experiments to combine and what their mean represents.
 Replication: Save one experiment's sampling estimate or why it is missing.
+SummaryRows: See which experiments a combined result took from a summary table.
 SynthesisResult: Read and replay a combined effect and the influence of each experiment.
 capture: Save one registered comparison from a terminal experiment run.
 synthesize: Combine comparable experiments without dropping unavailable results.

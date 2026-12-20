@@ -107,6 +107,7 @@ program = [
   "increment.portfolio*",
   "increment.portfolio._archive_frames",
   "increment.portfolio._archive_history",
+  "increment.portfolio._archive_summaries",
   "increment.portfolio._frontier_calibration",
   "increment.portfolio._joint_capture",
   "increment.portfolio.archive",

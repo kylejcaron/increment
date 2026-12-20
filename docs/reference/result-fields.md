@@ -1231,6 +1231,7 @@ pyarrow they are `String`, `Float64` and `Int64`.
 | `n_control`, `n_treat` | integer | the run's arm counts | null | null |
 | `se` | float | the experiment's standard error on the set's scale | null | null |
 | `reference`, `reference_df` | string, float | the distribution the experiment's interval uses (`normal` or `t`) and, for `t`, its degrees of freedom | null | null |
+| `summary_row` | string | from `ExperimentArchive.combine` with a summary table: `used`, the estimate was computed from the experiment's row; `used_without_assigned_counts`, the same, with every assigned unit assumed analyzed; `ignored_for_run`, the row was ignored because the experiment has a run; else null | null | null |
 
 - **One reason per null.** Each reason pair is filled only when its own value
   is null and the value it derives from is present, so one row can explain a
@@ -1253,6 +1254,9 @@ pyarrow they are `String`, `Float64` and `Int64`.
   tool. They are null when `estimate` is, `reference_df` is also null for a
   `normal` reference, and all three are null on the `combined` and
   `new_setting` rows, whose uncertainty is in `lower` and `upper`.
+- **Summary table rows.** `summary_row` shows `result.summary_rows`, which
+  lasts only for the session: `to_json` leaves it out, so a result read back
+  with `SynthesisResult.from_json` has `summary_row` null on every row.
 
 The spread between experiments is reported once for the result, not per row,
 in `result.heterogeneity`. `i2`, `i2_lb` and `i2_ub` are Higgins and

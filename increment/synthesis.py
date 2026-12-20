@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from typing import Annotated, Final, Literal, Self, get_args
 
 import narwhals as nw
 from narwhals.typing import IntoDataFrame
-from pydantic import Field, model_validator
+from pydantic import Field, PrivateAttr, model_validator
 
 from increment._canonical import canonical_json_bytes
 from increment._literals import Backend, default_frame_backend
@@ -32,7 +33,15 @@ from increment.estimation.meta import ISquared, i_squared
 from increment.estimation.replication import MeanFit, fit_mean, leave_one_out, study_interval
 from increment.estimation.replication_prediction import predict_new_effect
 
-__all__ = ["Member", "Replication", "ReplicationSet", "SynthesisResult", "capture", "synthesize"]
+__all__ = [
+    "Member",
+    "Replication",
+    "ReplicationSet",
+    "SummaryRows",
+    "SynthesisResult",
+    "capture",
+    "synthesize",
+]
 
 _QUALIFICATION_VERSION: Final = "replication_v1"
 _ADJUSTED_VERSION: Final = "replication_v2"
@@ -120,6 +129,7 @@ _FRAME_COLUMNS = (
     "se",
     "reference",
     "reference_df",
+    "summary_row",
 )
 _FLOAT_COLUMNS = frozenset(
     {
@@ -201,8 +211,39 @@ class _Study(_ReadoutModel):
     omission_reason: EvidenceReason | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class SummaryRows:
+    """Which experiments ``ExperimentArchive.combine`` took from a summary table.
+
+    Each field lists experiment IDs in the set's order. ``used``: the estimate was
+    computed from the experiment's row. ``without_assigned_counts``: of those, rows
+    without ``assigned_*``, so every assigned unit is assumed analyzed.
+    ``ignored_for_runs``: rows ignored because the experiment has a run.
+    ``unmatched_rows``: how many rows matched no experiment of the set and its metric,
+    such as rows for another program, or an ID or metric name spelled differently.
+    """
+
+    used: tuple[str, ...] = ()
+    without_assigned_counts: tuple[str, ...] = ()
+    ignored_for_runs: tuple[str, ...] = ()
+    unmatched_rows: int = 0
+
+    def _frame_value(self, experiment_id: str) -> str | None:
+        if experiment_id in self.ignored_for_runs:
+            return "ignored_for_run"
+        if experiment_id in self.without_assigned_counts:
+            return "used_without_assigned_counts"
+        return "used" if experiment_id in self.used else None
+
+
 class SynthesisResult(_WireRecord):
-    """The combined effect, experiment spread and reasons for missing results."""
+    """The combined effect, experiment spread and reasons for missing results.
+
+    A result ``ExperimentArchive.combine`` computed with a summary table notes which
+    experiments came from the table in ``summary_rows``. The notes last for the
+    session: ``to_json`` leaves them out, so a result read back with ``from_json`` has
+    none.
+    """
 
     roster: ReplicationSet
     records: tuple[Replication, ...]
@@ -217,6 +258,13 @@ class SynthesisResult(_WireRecord):
     guarantee: Literal["descriptive", "approximate"] = "descriptive"
     qualification_version: Literal["replication_v1", "replication_v2"] = _QUALIFICATION_VERSION
     alpha: float = Field(default=0.05, ge=0.05, le=0.05)
+    # Runtime-only: a private attribute is never dumped, so the wire format is unchanged.
+    _summary_rows: SummaryRows = PrivateAttr(default_factory=SummaryRows)
+
+    @property
+    def summary_rows(self) -> SummaryRows:
+        """Experiments taken from a summary table, for a result ``combine`` just returned."""
+        return self._summary_rows
 
     @property
     def cautions(self) -> tuple[EvidenceReason, ...]:
@@ -260,9 +308,11 @@ class SynthesisResult(_WireRecord):
         exchangeable set. An experiment's ``lower`` and ``upper`` are its own 95%
         interval on the set's scale, not adjusted for multiple comparisons. Each
         ``*_reason_code`` and ``*_reason_context`` pair explains its own null value.
+        ``summary_row`` shows ``summary_rows`` per experiment.
         """
         rows = [
             _experiment_row(self.roster, record, study, self.alpha)
+            | {"summary_row": self._summary_rows._frame_value(record.member.experiment_id)}
             for record, study in zip(self.records, self.studies, strict=True)
         ]
         mean, prediction = self.mean, self.prediction
@@ -579,6 +629,7 @@ _EXPERIMENT_ONLY = (
     "se",
     "reference",
     "reference_df",
+    "summary_row",
 )
 
 
@@ -762,6 +813,12 @@ def _prediction(
         display_upper=display_upper,
         display_interval_reason=display_interval_reason,
     )
+
+
+def _note_summary_rows(result: SynthesisResult, rows: SummaryRows) -> None:
+    """Record on ``result``, for this session, which experiments came from a summary table."""
+    # ty: ignore[invalid-assignment] -- pydantic PrivateAttr; frozen applies to fields, not this
+    result._summary_rows = rows
 
 
 def synthesize(roster: ReplicationSet, records: Sequence[Replication]) -> SynthesisResult:
