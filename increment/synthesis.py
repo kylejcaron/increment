@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from typing import Annotated, Final, Literal, Self
 
-from pydantic import Field, model_validator
+from pydantic import Field, PrivateAttr, model_validator
 
 from increment._replication_evidence import (
     _INCOMPLETE_ASSIGNED_OUTCOMES,
@@ -93,8 +94,23 @@ class _Study(_ReadoutModel):
     omission_reason: EvidenceReason | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class _Origins:
+    """Experiments computed from summary table rows, those of them without assigned
+    counts, and those whose row was ignored for a recorded run."""
+
+    from_table: tuple[str, ...] = ()
+    without_assigned: tuple[str, ...] = ()
+    superseded: tuple[str, ...] = ()
+
+
 class SynthesisResult(_WireRecord):
-    """The combined effect, experiment spread and reasons for missing results."""
+    """The combined effect, experiment spread and reasons for missing results.
+
+    A result ``ExperimentArchive.combine`` computed from a summary table also notes
+    which experiments came from the table. The notes last for the session: ``to_json``
+    leaves them out, so a result read back with ``from_json`` has none.
+    """
 
     roster: ReplicationSet
     records: tuple[Replication, ...]
@@ -109,6 +125,8 @@ class SynthesisResult(_WireRecord):
     guarantee: Literal["descriptive", "approximate"] = "descriptive"
     qualification_version: Literal["replication_v1"] = _QUALIFICATION_VERSION
     alpha: float = Field(default=0.05, ge=0.05, le=0.05)
+    # Runtime-only: a private attribute is never dumped, so the wire format is unchanged.
+    _origins: _Origins = PrivateAttr(default_factory=_Origins)
 
     @property
     def cautions(self) -> tuple[EvidenceReason, ...]:
@@ -440,6 +458,18 @@ def _prediction(
         display_upper=display_upper,
         display_interval_reason=display_interval_reason,
     )
+
+
+def _note_origins(
+    result: SynthesisResult,
+    *,
+    from_table: tuple[str, ...],
+    without_assigned: tuple[str, ...],
+    superseded: tuple[str, ...],
+) -> None:
+    """Record where ``combine`` read each experiment from on ``result``, for this session."""
+    # ty: ignore[invalid-assignment] -- pydantic PrivateAttr; frozen applies to fields, not this
+    result._origins = _Origins(from_table, without_assigned, superseded)
 
 
 def synthesize(roster: ReplicationSet, records: Sequence[Replication]) -> SynthesisResult:

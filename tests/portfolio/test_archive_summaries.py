@@ -1,0 +1,434 @@
+"""Combine a program from a table of per-arm summaries, saved runs, or both."""
+
+import math
+import shutil
+import statistics
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Any, cast
+
+import polars as pl
+import pytest
+
+from increment import CupedCovariate, Method, MetricSpec, Randomized, from_frame, run
+from increment.errors import CodedError
+from increment.portfolio import ArchivedMetric, ExperimentArchive
+from increment.store import ParquetResultsStore
+from increment.synthesis import SynthesisResult, synthesize
+
+REGISTERED = datetime(2026, 1, 5, tzinfo=UTC)
+REVENUE = ArchivedMetric(
+    "seven-day revenue per assigned account v1",
+    "USD",
+    untransformed=True,
+    finite_variance=True,
+    positive_ratio_scale=True,
+)
+LATENCY = ArchivedMetric("seven-day mean page latency v1", "ms", untransformed=True)
+CONVERTED = ArchivedMetric(
+    "signed up within seven days",
+    "share of accounts",
+    untransformed=True,
+    finite_variance=True,
+    positive_ratio_scale=True,
+)
+CUPED = Method.cuped(covariates=CupedCovariate(name="pre_revenue", kind="continuous"))
+_PROGRAM: dict[str, Any] = {
+    "intervention_class": "checkout",
+    "intervention": "new checkout",
+    "comparator": "current checkout",
+    "population": "eligible checkout accounts",
+    "observation_window": "first seven days after assignment",
+    "randomization_unit": "account",
+    "control": "current",
+    "treatment": "new",
+    "one_fixed_look": True,
+    "independent_units": True,
+    "metrics": {"revenue": REVENUE},
+}
+JUDGMENTS: dict[str, Any] = {
+    "model": "exchangeable",
+    "scale": "difference",
+    "selection": "outcome_independent",
+}
+EXPERIMENTS = ("east", "north", "south", "west", "e5", "e6", "e7")
+
+
+def _register(archive, experiment_id, program="checkout-v1", **changes):
+    fields = {
+        "program": program,
+        "setting": experiment_id,
+        "independence_group": experiment_id,
+        "registered_at": REGISTERED,
+        "planned_control": 200,
+        "planned_treatment": 200,
+    }
+    archive.register(experiment_id, **(fields | changes))
+
+
+def _archive(tmp_path, experiments=EXPERIMENTS):
+    archive = ExperimentArchive.create(tmp_path / "archive.json")
+    archive.add_program("checkout-v1", **_PROGRAM)
+    for experiment_id in experiments:
+        _register(archive, experiment_id)
+    return archive
+
+
+def _mean_row(eid, **changes):
+    row = {
+        "experiment_id": eid,
+        "n_control": 200,
+        "n_treatment": 200,
+        "mean_control": 10.0,
+        "mean_treatment": 10.5,
+        "sd_control": 2.0,
+        "sd_treatment": 2.0,
+    }
+    return row | changes
+
+
+def _successes_row(eid, **changes):
+    row = {
+        "experiment_id": eid,
+        "n_control": 200,
+        "n_treatment": 200,
+        "successes_control": 40,
+        "successes_treatment": 50,
+    }
+    return row | changes
+
+
+def test_every_bad_row_is_listed_and_the_archive_is_unchanged(tmp_path):
+    archive = _archive(tmp_path)
+    archive.save()
+    saved = (tmp_path / "archive.json").read_bytes()
+    rows = [
+        _mean_row("east"),
+        _mean_row("north", n_control=1),
+        _successes_row("south", successes_treatment=250),
+        _mean_row("west", mean_control=float("inf")),
+        _mean_row("e5", successes_control=20),
+        _mean_row("e6", assigned_control=200),
+        _mean_row("e7", assigned_control=150, assigned_treatment=200),
+        _mean_row("east"),
+        _mean_row("not-registered", n_control=1),
+    ]
+    with pytest.raises(CodedError) as excinfo:
+        archive.combine("checkout-v1", summaries=pl.DataFrame(rows), **JUDGMENTS)
+    assert excinfo.value.code == "moments.summaries.invalid"
+    assert excinfo.value.context["field"] == "n_control"
+    listed = [
+        (row["position"], row["experiment_id"], row["code"], row["field"])
+        for row in cast(list[dict[str, object]], excinfo.value.context["rows"])
+    ]
+    assert listed == [
+        (1, "north", "moments.summaries.invalid", "n_control"),
+        (2, "south", "moments.summaries.invalid", "successes_treatment"),
+        (3, "west", "moments.summaries.invalid", "mean_control"),
+        (4, "e5", "model.field.type", "successes_control"),
+        (5, "e6", "model.field.type", "assigned_treatment"),
+        (6, "e7", "model.field.range", "assigned_control"),
+        (7, "east", "portfolio.archive.duplicate_entry", "experiment_id"),
+    ]
+    archive.save()
+    assert (tmp_path / "archive.json").read_bytes() == saved
+
+
+def test_neither_store_nor_summaries_refuses_before_the_program_is_read(tmp_path):
+    archive = _archive(tmp_path)
+    with pytest.raises(CodedError) as excinfo:
+        archive.combine("no-such-program", **JUDGMENTS)
+    assert (excinfo.value.code, dict(excinfo.value.context)) == (
+        "model.field.missing",
+        {"model": "ExperimentArchive.combine", "field": "store"},
+    )
+
+
+SETTING_EFFECTS: dict[str, Any] = {
+    "model": "exchangeable",
+    "selection": "outcome_independent",
+    "setting_effects": "approximately_normal",
+    "setting_effects_rationale": "similar markets with no distinct groups of effects",
+    "new_setting_independent_draw": True,
+}
+EFFECTS = (0.6, -0.4, 0.5, -0.3)
+
+
+@dataclass(frozen=True)
+class _Variant:
+    """Four experiments' unit data, saved as runs; each knows its per-arm summary row."""
+
+    name: str
+    binary: bool
+    n: tuple[int, int]
+
+    def experiment_ids(self):
+        return tuple(f"{self.name}-{i}" for i in range(len(EFFECTS)))
+
+    def values(self, index):
+        n_control, n_treatment = self.n
+        if self.binary:
+            # Conversion near 0.2 + 0.05 * effect, with a fixed pattern of converting units.
+            def arm(n, shift):
+                share = 0.2 + 0.05 * shift + 0.01 * index
+                return [1.0 if (i * share) % 1 + share >= 1 else 0.0 for i in range(n)]
+        else:
+
+            def arm(n, shift):
+                return [10.0 + index + (i * 7 % 11) / 3 + shift for i in range(n)]
+
+        return arm(n_control, 0.0), arm(n_treatment, EFFECTS[index])
+
+    def design(self):
+        return Randomized(
+            control_group="current",
+            allocation=dict(zip(("current", "new"), self.n, strict=True)),
+            allocation_scheme="independent",
+        )
+
+    def row(self, index, *, assigned):
+        control, treatment = self.values(index)
+        cells: dict[str, Any] = {"experiment_id": self.experiment_ids()[index]}
+        for side, values in (("control", control), ("treatment", treatment)):
+            cells[f"n_{side}"] = len(values)
+            if self.binary:
+                cells[f"successes_{side}"] = int(sum(values))
+            else:
+                cells[f"mean_{side}"] = statistics.fmean(values)
+                cells[f"sd_{side}"] = statistics.stdev(values)
+            if assigned:
+                cells[f"assigned_{side}"] = len(values)
+        return cells
+
+
+VARIANTS = {
+    variant.name: variant
+    for variant in (
+        _Variant("continuous", binary=False, n=(200, 200)),
+        _Variant("binary", binary=True, n=(200, 200)),
+        _Variant("continuous-90-10", binary=False, n=(360, 40)),
+        _Variant("binary-90-10", binary=True, n=(360, 40)),
+    )
+}
+
+
+@pytest.fixture(scope="module")
+def runs_template(tmp_path_factory):
+    """Every variant's experiments run from unit data and saved; never written by a test."""
+    root = tmp_path_factory.mktemp("summary-runs")
+    store = ParquetResultsStore(root)
+    for variant in VARIANTS.values():
+        for index, experiment_id in enumerate(variant.experiment_ids()):
+            control, treatment = variant.values(index)
+            units = pl.DataFrame(
+                {
+                    "unit": [f"{experiment_id}/{i}" for i in range(len(control) + len(treatment))],
+                    "arm": ["current"] * len(control) + ["new"] * len(treatment),
+                    "revenue": control + treatment,
+                }
+            )
+            experiment, reader = from_frame(
+                units,
+                shape="summary",
+                unit="unit",
+                group="arm",
+                experiment_id=experiment_id,
+                metrics=[MetricSpec(name="revenue", type="mean")],
+                design=variant.design(),
+            )
+            with reader:
+                run(experiment, reader, results_store=store)
+    return root
+
+
+@pytest.fixture
+def runs(runs_template, tmp_path):
+    root = tmp_path / "runs"
+    shutil.copytree(runs_template, root)
+    return ParquetResultsStore(root)
+
+
+def _variant_archive(tmp_path, variant, store: Any = None, with_runs=()):
+    archive = _archive(tmp_path, experiments=())
+    for experiment_id in variant.experiment_ids():
+        _register(
+            archive, experiment_id, planned_control=variant.n[0], planned_treatment=variant.n[1]
+        )
+    for experiment_id in with_runs:
+        (saved,) = store.saved_runs(experiment_id)
+        archive.add_run(store, saved)
+    return archive
+
+
+def _close(left, right):
+    if isinstance(left, float) and isinstance(right, float):
+        return math.isclose(left, right, rel_tol=1e-9, abs_tol=0.0)
+    return left == right
+
+
+_RECORD_FIELDS = (
+    "y",
+    "se",
+    "reference",
+    "reference_df",
+    "n_control",
+    "n_treat",
+    "status",
+    "reason",
+)
+
+
+def _parity(left, right):
+    """The fields that must agree between a run and a row of the same unit data."""
+    mismatches = []
+    for a, b in zip(left.records, right.records, strict=True):
+        for field in _RECORD_FIELDS:
+            if not _close(getattr(a, field), getattr(b, field)):
+                mismatches.append(
+                    (a.member.experiment_id, field, getattr(a, field), getattr(b, field))
+                )
+        statuses = [None if r.integrity is None else r.integrity.status for r in (a, b)]
+        if statuses[0] != statuses[1]:
+            mismatches.append((a.member.experiment_id, "integrity", *statuses))
+    combined = (
+        ("mean", ("point", "lower", "upper", "interval_reason")),
+        ("prediction", ("center", "lower", "upper", "interval_reason")),
+    )
+    for part, fields in combined:
+        for field in fields:
+            a, b = getattr(getattr(left, part), field), getattr(getattr(right, part), field)
+            if not _close(a, b):
+                mismatches.append((part, field, a, b))
+    return mismatches
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("variant", "scale", "assigned"),
+    [
+        pytest.param("continuous", "difference", False, id="continuous-difference"),
+        pytest.param("continuous", "log_ratio", True, id="continuous-log-ratio"),
+        pytest.param("binary", "difference", False, id="successes-difference"),
+        pytest.param("binary-90-10", "log_ratio", True, id="successes-90-10-log-ratio"),
+        pytest.param("continuous-90-10", "difference", True, id="continuous-90-10"),
+    ],
+)
+def test_rows_match_runs_of_the_same_unit_data(tmp_path, runs, variant, scale, assigned):
+    variant = VARIANTS[variant]
+    from_runs = _variant_archive(tmp_path / "from-runs", variant, runs, variant.experiment_ids())
+    from_rows = _variant_archive(tmp_path / "rows", variant)
+    table = pl.DataFrame([variant.row(i, assigned=assigned) for i in range(len(EFFECTS))])
+
+    expected = from_runs.combine("checkout-v1", store=runs, scale=scale, **SETTING_EFFECTS)
+    actual = from_rows.combine("checkout-v1", summaries=table, scale=scale, **SETTING_EFFECTS)
+
+    # Unequal planned arms withhold the combined interval on both paths.
+    assert (expected.mean.lower is not None) == (variant.n[0] == variant.n[1])
+    assert _parity(expected, actual) == []
+
+
+@pytest.mark.integration
+def test_a_mixed_set_equals_the_all_run_set(tmp_path, runs):
+    variant = VARIANTS["continuous"]
+    ids = variant.experiment_ids()
+    from_runs = _variant_archive(tmp_path / "from-runs", variant, runs, ids)
+    mixed = _variant_archive(tmp_path / "mixed", variant, runs, ids[:2])
+    table = pl.DataFrame([variant.row(i, assigned=False) for i in range(len(EFFECTS))])
+
+    expected = from_runs.combine("checkout-v1", store=runs, scale="difference", **SETTING_EFFECTS)
+    actual = mixed.combine(
+        "checkout-v1", store=runs, summaries=table, scale="difference", **SETTING_EFFECTS
+    )
+
+    assert _parity(expected, actual) == []
+    assert actual.records[:2] == expected.records[:2]
+    # The notes are not saved: the wire format is synthesize's for the same records.
+    assert actual.to_json() == synthesize(actual.roster, actual.records).to_json()
+    assert SynthesisResult.from_json(actual.to_json()).to_json() == actual.to_json()
+
+
+@pytest.mark.integration
+def test_rows_are_checked_after_the_set_and_before_any_run_is_read(tmp_path, runs):
+    variant = VARIANTS["continuous"]
+    ids = variant.experiment_ids()
+    archive = _variant_archive(tmp_path, variant, runs, ids[:1])
+    table = pl.DataFrame(
+        [variant.row(0, assigned=False), variant.row(1, assigned=False) | {"n_control": 1}]
+    )
+    shutil.rmtree(tmp_path / "runs")
+    arguments = {"store": runs, "summaries": table, "scale": "difference", **SETTING_EFFECTS}
+
+    with pytest.raises(CodedError) as excinfo:
+        archive.combine("checkout-v1", **arguments)
+    assert (excinfo.value.code, excinfo.value.context["field"]) == (
+        "moments.summaries.invalid",
+        "n_control",
+    )
+
+    _register(archive, ids[2], independence_group=ids[3], replace=True)
+    with pytest.raises(CodedError) as excinfo:
+        archive.combine("checkout-v1", **arguments)
+    assert excinfo.value.code == "synthesis.dependent"
+
+
+@pytest.mark.integration
+def test_one_catalog_combines_each_program_from_runs_and_rows(tmp_path, runs):
+    """A catalog of two programs and three metrics; some experiments also have runs."""
+    revenue, conversion = VARIANTS["continuous"], VARIANTS["binary"]
+    archive = _variant_archive(tmp_path, revenue, runs, revenue.experiment_ids()[:2])
+    archive.add_program(
+        "checkout-v1",
+        **_PROGRAM | {"metrics": {"revenue": REVENUE, "latency": LATENCY}},
+        replace=True,
+    )
+    archive.add_program("signup-v1", **_PROGRAM | {"metrics": {"converted": CONVERTED}})
+    for experiment_id in conversion.experiment_ids():
+        _register(archive, experiment_id, "signup-v1")
+    _register(archive, "adjusted", "checkout-v1", methods={"revenue": CUPED})
+    _register(archive, "not-in-catalog", "checkout-v1")
+    rows = [
+        revenue.row(i, assigned=i % 2 == 0) | {"metric": "revenue"} for i in range(len(EFFECTS))
+    ]
+    rows += [revenue.row(0, assigned=False) | {"metric": "latency", "n_control": 1}]
+    rows += [
+        conversion.row(i, assigned=True) | {"metric": "converted"} for i in range(len(EFFECTS))
+    ]
+    rows += [revenue.row(1, assigned=False) | {"experiment_id": "adjusted", "metric": "revenue"}]
+    catalog = pl.DataFrame(rows)
+
+    checkout = archive.combine(
+        "checkout-v1",
+        store=runs,
+        summaries=catalog,
+        metric="revenue",
+        scale="difference",
+        **SETTING_EFFECTS,
+    )
+    signup = archive.combine(
+        "signup-v1", store=runs, summaries=catalog, scale="log_ratio", **SETTING_EFFECTS
+    )
+
+    by_id = {record.member.experiment_id: record for record in checkout.records}
+    for experiment_id in revenue.experiment_ids():
+        assert by_id[experiment_id].status == "available"
+    for experiment_id in revenue.experiment_ids()[:2]:
+        (saved,) = runs.saved_runs(experiment_id)
+        binding = by_id[experiment_id].binding
+        assert binding is not None and binding.run_id == saved.run_id
+    assert (by_id["adjusted"].status, by_id["adjusted"].reason.code) == (
+        "unavailable",
+        "summary_not_adjusted",
+    )
+    assert (by_id["not-in-catalog"].status, by_id["not-in-catalog"].reason.code) == (
+        "missing",
+        "summary_missing",
+    )
+    # Withheld until the two experiments without a usable row have a run.
+    reason = checkout.mean.interval_reason
+    assert reason is not None
+    assert (reason.code, reason.context["experiment_ids"]) == (
+        "synthesis.incomplete_roster",
+        ("adjusted", "not-in-catalog"),
+    )
+    assert [record.status for record in signup.records] == ["available"] * len(EFFECTS)
+    assert signup.mean.point is not None

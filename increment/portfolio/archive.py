@@ -43,6 +43,7 @@ from increment._replication_evidence import (
     _UNSUPPORTED,
     RUN_NOT_ADDED,
     DeclaredMethod,
+    EvidenceReason,
     _method_label,
     admit_roster,
     classify_declaration,
@@ -105,6 +106,12 @@ from increment.portfolio._archive_history import (
     _timeline,
     _trial_availability,
 )
+from increment.portfolio._archive_summaries import (
+    SUMMARY_MISSING,
+    SUMMARY_NOT_ADJUSTED,
+    read_summaries,
+    summary_record,
+)
 from increment.portfolio.corpus import (
     EvidenceCorpus,
     TrialEvidence,
@@ -130,6 +137,7 @@ from increment.synthesis import (
     Replication,
     ReplicationSet,
     SynthesisResult,
+    _note_origins,
     capture,
     synthesize,
 )
@@ -1944,7 +1952,8 @@ class ExperimentArchive:
         self,
         program: str,
         *,
-        store: ResultsStore,
+        store: ResultsStore | None = None,
+        summaries: IntoDataFrame | None = None,
         metric: str | None = None,
         model: Literal["common", "exchangeable"],
         scale: Literal["difference", "log_ratio"],
@@ -1957,18 +1966,41 @@ class ExperimentArchive:
         setting_effects_rationale: str | None = None,
         new_setting_independent_draw: bool = False,
     ) -> SynthesisResult:
-        """Combine a program's recorded runs from ``store`` into one ``SynthesisResult``.
+        """Combine a program's recorded runs, summary table rows, or both into one result.
 
         Builds the set ``replication_set`` builds, with ``dependence="independent"``
         because each experiment's ``independence_group`` states it, and refuses the
-        set's own hazards before reading any run. ``metric`` defaults to the program's
-        only metric. ``selection`` is your claim that the experiments were chosen
-        without using results. ``result.roster`` and ``result.records`` hold the set and
-        the records read.
+        set's own hazards before reading any run or row. ``metric`` defaults to the
+        program's only metric. ``selection`` is your claim that the experiments were
+        chosen without using results. ``result.roster`` and ``result.records`` hold the
+        set and the records read. Pass ``store``, ``summaries`` or both.
+
+        ``summaries`` is a table with one row per experiment: ``experiment_id``,
+        ``n_control`` and ``n_treatment`` (units analyzed per arm, at least 2), then
+        either ``mean_*`` and ``sd_*`` (sample SD, n - 1) or, for a metric whose values
+        are 0 or 1, ``successes_*``. ``assigned_control`` and ``assigned_treatment``,
+        given together and at least the analyzed counts, are the units assigned; without
+        them every assigned unit is taken to be analyzed. A ``metric`` column keeps only
+        rows for the combined metric. Rows for experiments outside the set are ignored.
+        Every kept row is checked before any run is read: the refusal is the first
+        refusing row's, with every refusing row in its context's ``rows``.
+
+        An experiment's record is its run when ``store`` is given and a run is recorded;
+        its row is then ignored. Otherwise its row is computed as a run of the same
+        moments would be, allocated by the registered planned counts when both are set;
+        an experiment declaring CUPED is unavailable with reason
+        ``summary_not_adjusted``, since a row holds no covariate. Without a run or row
+        it is missing with reason ``summary_missing`` when ``summaries`` is given, else
+        ``run_not_added``. The result notes, for this session only, the experiments
+        computed from rows, those without assigned counts and the rows ignored for a
+        run; ``to_json`` leaves the notes out and ``from_json`` returns none.
         """
+        method = "ExperimentArchive.combine"
+        if store is None and summaries is None:
+            refuse(MODEL_FIELD_REFUSALS["model.field.missing"], model=method, field="store")
         roster = self._replication_set(
             program,
-            method="ExperimentArchive.combine",
+            method=method,
             metric=metric,
             experiments=experiments,
             model=model,
@@ -1983,7 +2015,49 @@ class ExperimentArchive:
             new_setting_independent_draw=new_setting_independent_draw,
         )
         admit_roster(roster)
-        return synthesize(roster, self._records(store, roster, method="ExperimentArchive.combine"))
+        if summaries is None:
+            assert store is not None
+            return synthesize(roster, self._records(store, roster, method=method))
+        rows = read_summaries(
+            summaries, method=method, members=roster.members, duplicate=_DUPLICATE
+        )
+        records: list[Replication] = []
+        from_table: list[str] = []
+        without_assigned: list[str] = []
+        superseded: list[str] = []
+        for member in roster.members:
+            experiment_id = member.experiment_id
+            row = rows.get(experiment_id)
+            entry = self._entries[experiment_id]
+            if store is not None and _on_record(entry, None, inclusive=False).rows:
+                records.append(self._record(store, member, roster.scale, method=method))
+                if row is not None:
+                    superseded.append(experiment_id)
+            elif row is None:
+                missing = Replication.missing(member, scale=roster.scale, reason=SUMMARY_MISSING)
+                records.append(missing)
+            elif member.method is not None:
+                records.append(
+                    Replication(
+                        member=member,
+                        scale=roster.scale,
+                        status="unavailable",
+                        reason=EvidenceReason(code=SUMMARY_NOT_ADJUSTED),
+                    )
+                )
+            else:
+                records.append(summary_record(member, row, roster.scale))
+                from_table.append(experiment_id)
+                if not row.assigned:
+                    without_assigned.append(experiment_id)
+        result = synthesize(roster, records)
+        _note_origins(
+            result,
+            from_table=tuple(from_table),
+            without_assigned=tuple(without_assigned),
+            superseded=tuple(superseded),
+        )
+        return result
 
     def replication_set(  # noqa: PLR0913
         self,

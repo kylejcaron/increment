@@ -155,6 +155,7 @@ stacklevel: Warning call-site stack depth.
 step: Column identifying steps within a switchback period.
 store: Policy for materializing warehouse reductions.
 study_id: Stable identifier for the study.
+summaries: Table of per-arm summaries, one row per experiment.
 summary: Per-arm summary statistics.
 target: Policy or target population to evaluate.
 withheld: Arm-specific adjustment evidence omitted with its refusal.
