@@ -325,10 +325,13 @@ depends_on = [
 path = "increment.synthesis"
 layer = "core"
 depends_on = [
+  "increment._canonical",
+  "increment._literals",
   "increment._replication_evidence",
   "increment.declarations",
   "increment.errors",
   "increment.estimation._tails",
+  "increment.estimation.meta",
   "increment.estimation.replication",
   "increment.estimation.replication_prediction",
 ]
@@ -1933,8 +1936,9 @@ path = "increment.tables"
 layer = "core"
 depends_on = [
   "increment._canonical", "increment._display", "increment._readout_html",
+  "increment._replication_evidence",
   "increment._posterior_projection",
-  "increment.breakout.estimates", "increment.errors",
+  "increment.breakout.estimates", "increment.errors", "increment.estimation._tails",
   "increment.estimation.sequential_result", "increment.breakout.projection", "increment._interpretation",
   "increment._optional", "increment.estimation.contrast_results", "increment.estimation.results", "increment.estimation.contrast",
 ]

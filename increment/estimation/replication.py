@@ -1,4 +1,9 @@
-"""Mean, spread and omission estimates for independent replications."""
+"""Mean, spread and omission estimates for independent replications.
+
+``study_interval`` reproduces a readout's Wald interval for one experiment;
+``_bounds`` builds the combined and prediction intervals, widened by one ulp
+so a bound never rounds onto its point.
+"""
 
 from __future__ import annotations
 
@@ -14,9 +19,10 @@ from typing import Literal
 from scipy.special import gammaincc, ndtri
 
 from increment.errors import InvalidRequestError, RefusalSpec, refuse
-from increment.estimation._tails import student_t_isf
+from increment.estimation._tails import student_t_isf, two_sided_critical_value, wald_bounds
 
 _Model = Literal["common", "exchangeable"]
+_Reference = Literal["normal", "t"]
 _INVALID_FIT_INPUT = RefusalSpec(
     "synthesis.invalid_fit_input",
     InvalidRequestError,
@@ -40,14 +46,52 @@ class MeanFit:
     interval_scale: float | None
     lower: float | None
     upper: float | None
-    interval_reason: str | None
+    interval_reason: Literal["numeric_range"] | None
     q: float | None
     q_p_value: float | None
     df: int
     tau2: float | None
     tau: float | None
-    heterogeneity_reason: str | None
+    heterogeneity_reason: Literal["not_applicable", "numeric_range"] | None
     weights: tuple[float, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class StudyInterval:
+    lower: float | None
+    upper: float | None
+    reason: Literal["estimation.tails.unresolvable"] | None
+
+
+def study_interval(
+    y: float,
+    se: float,
+    *,
+    reference: _Reference,
+    reference_df: float | None,
+    alpha: float,
+) -> StudyInterval:
+    """One experiment's unadjusted two-sided Wald interval at ``alpha``, from its saved
+    estimate and standard error; it matches the experiment's readout only when that readout
+    used the same alpha with no multiple-comparison adjustment."""
+    what = "experiment interval"
+    if not 0.0 < alpha < 1.0:
+        refuse(_INVALID_FIT_INPUT, reason="alpha must lie strictly between 0 and 1")
+    if reference == "t" and reference_df is None:
+        refuse(_INVALID_FIT_INPUT, reason="a t reference requires its degrees of freedom")
+    try:
+        if reference_df is not None and reference == "t":
+            critical = two_sided_critical_value(student_t_isf, alpha, reference_df, what=what)
+        else:
+            from scipy.stats import norm
+
+            critical = two_sided_critical_value(norm.isf, alpha, what=what)
+        lower, upper = wald_bounds(y, critical, se, what=what)
+    except InvalidRequestError as error:
+        if error.code != "estimation.tails.unresolvable":
+            raise
+        return StudyInterval(None, None, "estimation.tails.unresolvable")
+    return StudyInterval(lower, upper, None)
 
 
 def _validate(y: Sequence[float], se: Sequence[float]) -> None:

@@ -12,7 +12,6 @@ def _():
     from datetime import UTC, datetime
     from pathlib import Path
 
-    import coeftable as ct
     import marimo as mo
     import numpy as np
     import polars as pl
@@ -20,7 +19,7 @@ def _():
     from increment import MetricSpec, Randomized, from_frame, run
     from increment.portfolio import ArchivedMetric, ExperimentArchive
     from increment.store import ParquetResultsStore
-    from increment.synthesis import synthesize
+    from increment.tables import synthesis_table
 
     return (
         ArchivedMetric,
@@ -30,7 +29,6 @@ def _():
         Path,
         Randomized,
         UTC,
-        ct,
         datetime,
         from_frame,
         json,
@@ -39,7 +37,7 @@ def _():
         pl,
         run,
         shutil,
-        synthesize,
+        synthesis_table,
         tempfile,
     )
 
@@ -316,14 +314,12 @@ def _(
     first_five = [country for country in COUNTRIES if country != "Brazil"]
     five_reported_path = step_archive_path(copy_of=archive_path)
     archive_with_five = ExperimentArchive.open(five_reported_path)
-    own_results = {}
     for country in first_five:
         result = analyze(country, store)
         archive_with_five.add_run(store, result.run)
-        own_results[country] = result.readout()[0]
     archive_with_five.save()
     mo.show_code(position="above")
-    return archive_with_five, five_reported_path, own_results
+    return archive_with_five, five_reported_path
 
 
 @app.cell
@@ -331,8 +327,9 @@ def _(mo):
     mo.md(r"""
     ## Step 4. Try to combine while Brazil is still running
 
-    `replication_set` lists every registered country, whether or not its run
-    was added, together with the choices that define the combined effect:
+    `combine` reads every registered country's saved run back from the store and
+    combines them. It lists each country whether or not its run was added,
+    and the choices that define the combined effect are its arguments:
 
     - `model="exchangeable"`: the true effect may differ by country, and every
       country counts equally in the average.
@@ -344,16 +341,15 @@ def _(mo):
     - `new_setting_independent_draw=True`: a new country is like one more draw
       from the same set of countries, which allows the range for a new country.
 
-    `records` reads each country's saved run back from the store, and
-    `synthesize` combines them.
+    The program has one metric, so `metric` is not needed. The result's
+    `records` hold each country's record, whether or not it was available.
     """)
     return
 
 
 @app.cell
-def _(archive_with_five, mo, store, synthesize):
+def _(archive_with_five, mo, store):
     synthesis_choices = {
-        "metric": "revenue",
         "model": "exchangeable",
         "scale": "difference",
         "selection": "outcome_independent",
@@ -361,15 +357,14 @@ def _(archive_with_five, mo, store, synthesize):
         "setting_effects_rationale": "similar online markets with no distinct groups of effects",
         "new_setting_independent_draw": True,
     }
-    replications_before = archive_with_five.replication_set("checkout-v1", **synthesis_choices)
-    records_before = archive_with_five.records(store, replications_before)
-    combined_before = synthesize(replications_before, records_before)
+    combined_before = archive_with_five.combine(store, "checkout-v1", **synthesis_choices)
     mo.show_code(position="above")
-    return combined_before, records_before, synthesis_choices
+    return combined_before, synthesis_choices
 
 
 @app.cell(hide_code=True)
-def _(combined_before, mo, pl, records_before):
+def _(combined_before, mo, pl):
+    records_before = combined_before.records
     missing = [r for r in records_before if r.status != "available"]
     mo.vstack(
         [
@@ -417,7 +412,6 @@ def _(
     five_reported_path,
     json,
     mo,
-    own_results,
     step_archive_path,
     store,
 ):
@@ -426,16 +420,15 @@ def _(
     archive_with_all = ExperimentArchive.open(all_reported_path)
     archive_with_all.add_run(store, brazil.run)
     archive_with_all.save()
-    own_estimates = own_results | {"Brazil": brazil.readout()[0]}
     archive_file = json.loads(all_reported_path.read_text())
     mo.show_code(position="above")
-    return archive_file, archive_with_all, own_estimates
+    return archive_file, archive_with_all
 
 
 @app.cell(hide_code=True)
-def _(archive_file, experiment_ids, pl, records_before):
+def _(archive_file, combined_before, experiment_ids, pl):
     # Brazil in the archive in Step 4 and after Step 5.
-    brazil_before = next(r for r in records_before if r.member.setting == "Brazil")
+    brazil_before = next(r for r in combined_before.records if r.member.setting == "Brazil")
     brazil_after = archive_file["experiments"][experiment_ids["Brazil"]]["run"]
     pl.DataFrame(
         {
@@ -458,10 +451,8 @@ def _(mo):
 
 
 @app.cell
-def _(archive_with_all, mo, store, synthesis_choices, synthesize):
-    replications = archive_with_all.replication_set("checkout-v1", **synthesis_choices)
-    records = archive_with_all.records(store, replications)
-    combined = synthesize(replications, records)
+def _(archive_with_all, mo, store, synthesis_choices):
+    combined = archive_with_all.combine(store, "checkout-v1", **synthesis_choices)
     mo.show_code(position="above")
     return (combined,)
 
@@ -479,65 +470,43 @@ def _(combined, mo):
 
 
 @app.cell(hide_code=True)
-def _(COUNTRIES, combined, ct, experiment_ids, own_estimates, pl, true_effect):
-    def usd(value):
-        return f"{'-' if value < 0 else '+'}${abs(value):.2f}"
-
-    omission = {s.experiment_id: s.omission_point for s in combined.studies}
-    forest_rows = [
+def _(combined, experiment_ids, mo, pl, synthesis_table, true_effect):
+    # The simulated true effects, beside each country's own interval from the same frame.
+    truth = pl.DataFrame(
         {
-            "section": "Each country",
-            "Country": country,
-            "estimate": own_estimates[country].abs_diff,
-            "lower": own_estimates[country].abs_lb,
-            "upper": own_estimates[country].abs_ub,
-            "truth": usd(true_effect[country]),
-            "without": usd(omission[experiment_ids[country]]),
+            "experiment_id": [experiment_ids[country] for country in true_effect],
+            "simulated true effect (USD)": list(true_effect.values()),
         }
-        for country in COUNTRIES
-    ] + [
-        {
-            "section": "Combined",
-            "Country": "All countries",
-            "estimate": combined.mean.point,
-            "lower": combined.mean.lower,
-            "upper": combined.mean.upper,
-            "truth": usd(sum(true_effect.values()) / len(true_effect)),
-            "without": "",
-        },
-        {
-            "section": "Combined",
-            "Country": "A new country",
-            "estimate": combined.prediction.center,
-            "lower": combined.prediction.lower,
-            "upper": combined.prediction.upper,
-            "truth": "",
-            "without": "",
-        },
-    ]
-    (
-        ct.CoefTable(
-            pl.DataFrame(
-                forest_rows,
-                schema_overrides=dict.fromkeys(("estimate", "lower", "upper"), pl.Float64),
-            ),
-            rows="Country",
-            groups="section",
-            sort_rows=False,
-        )
-        .estimate(
-            "Effect (USD per account)",
+    )
+    own_results = (
+        combined.to_frame(backend="polars")
+        .filter(pl.col("row_kind") == "experiment")
+        .join(truth, on="experiment_id")
+        .select(
+            "setting",
             "estimate",
-            ci=("lower", "upper"),
-            fmt=ct.Currency(decimals=2, signed=True),
+            "lower",
+            "upper",
+            "simulated true effect (USD)",
+            (
+                (pl.col("lower") <= pl.col("simulated true effect (USD)"))
+                & (pl.col("simulated true effect (USD)") <= pl.col("upper"))
+            ).alias("interval covers true effect"),
         )
-        .forest("Effect and 95% interval", of="Effect (USD per account)", width=260)
-        .passthrough("Simulated true effect", "truth")
-        .passthrough("Combined without this country", "without")
-        .header(
-            "New checkout: 28-day revenue per account, new minus current",
-            "Each country's own result, the combined effect and the range for a new country",
-        )
+        .with_columns(pl.selectors.float().round(2))
+    )
+    mo.vstack(
+        [
+            synthesis_table(
+                combined,
+                title="New checkout: 28-day revenue per account, new minus current",
+            ),
+            mo.md(
+                "Each country's own 95% interval (not adjusted for multiple comparisons) "
+                "next to its simulated true effect:"
+            ),
+            own_results,
+        ]
     )
     return
 
@@ -555,7 +524,7 @@ def _(mo):
       combined interval describes the average; a single new country can sit
       anywhere in the spread of country effects, and six countries pin that
       spread down only loosely.
-    - **"Combined without this country"** shows how much the combined effect
+    - **"Combined without this experiment"** shows how much the combined effect
       leans on each country. It is a sensitivity check, not a reason to drop a
       country after seeing its result.
     - **A missing country withholds the combined result.** In Step 4, Brazil was
