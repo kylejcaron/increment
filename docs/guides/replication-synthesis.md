@@ -1051,10 +1051,12 @@ there; when it is empty, no row has its experiment ID.
 A row's estimate assumes what a run of an ordinary mean assumes: units were
 randomized independently and analyzed as one fixed-horizon mean, without
 clustering or a transformation. Without assigned counts, every assigned unit is
-assumed analyzed, so units lost after assignment are not checked: the
-assignment check compares the analyzed counts with the planned split instead,
-so uneven drop-out between arms can still withhold the interval. Give
-`assigned_*` when the catalog has them.
+assumed analyzed, so units lost after assignment are not checked. When the
+experiment has registered planned counts or a `planned_split`, the assignment
+check compares the analyzed counts with that split instead, so uneven drop-out
+between arms can still withhold the interval; without either, the assignment is
+not checked and the result says so in its cautions. Give `assigned_*` when the
+catalog has them.
 
 When the catalog kept each arm's standard error of the mean instead of its
 standard deviation, convert it first, SD = SE × √n:

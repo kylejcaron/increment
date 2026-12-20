@@ -437,7 +437,10 @@ names.
 `helper:calibration/reports/replication_synthesis_large_k.json.gz` (uncompressed SHA-256
 `0271457f006904da0f7697322df3cdd2a24f278e35ad043cc7fce0e6483704c2`). Every
 production bound matched the batched campaign bound within `1e-9` relative in
-904 comparisons before outcomes were computed. Run once in 489 seconds. Run
+904 comparisons before outcomes were computed. One deviation from the protocol:
+the self-check seeded stream 3 directly from `[seed, 3, family, K index]` rather
+than spawning one child per batch; it changes only which replicates were
+compared, not any coverage count. Run once in 489 seconds. Run
 `uv run python -m calibration.replication_synthesis_large_k --output <path>` to
 regenerate it. Environment: Python 3.15.2, NumPy 2.5.4 and SciPy 1.18.1.
 Passing the gate is not exact coverage outside these designs: other outcome
