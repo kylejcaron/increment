@@ -204,11 +204,14 @@ class SummaryRows:
     computed from the experiment's row. ``without_assigned_counts``: of those, rows
     without ``assigned_*``, so every assigned unit is assumed analyzed.
     ``ignored_for_runs``: rows ignored because the experiment has a run.
+    ``unmatched_rows``: how many rows matched no experiment of the set and its metric,
+    such as rows for another program, or an ID or metric name spelled differently.
     """
 
     used: tuple[str, ...] = ()
     without_assigned_counts: tuple[str, ...] = ()
     ignored_for_runs: tuple[str, ...] = ()
+    unmatched_rows: int = 0
 
     def _frame_value(self, experiment_id: str) -> str | None:
         if experiment_id in self.ignored_for_runs:

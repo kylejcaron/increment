@@ -2576,6 +2576,12 @@ def _experiment_reason_sentence(reason: EvidenceReason, status: str) -> str:
             return f"Run removed on {day}."
         stop = "" if note.endswith((".", "?", "!")) else "."
         return f"Run removed on {day}: {note}{stop}"
+    if reason.code == SUMMARY_MISSING and (metrics := reason.context.get("table_metrics")):
+        listed = ", ".join(str(metric) for metric in cast(Sequence[object], metrics))
+        return (
+            "This experiment has no run, and the summary table has rows for it only "
+            f"under other metric names: {listed}."
+        )
     if reason.code in _REASON_TEXT:
         return _REASON_TEXT[reason.code]
     return _NO_RESULT if status == "missing" else _RUN_REASON
@@ -2757,6 +2763,12 @@ def synthesis_table(
     for field, text in _SUMMARY_ROW_TEXT:
         if ids := getattr(result.summary_rows, field):
             source_notes.append(f"{text}: {', '.join(by_id[eid] for eid in ids)}.")
+    if unmatched := result.summary_rows.unmatched_rows:
+        source_notes.append(
+            f"Summary table rows that matched no experiment and metric here: {unmatched}. "
+            "Expected for rows of other programs or metrics; otherwise check how experiment "
+            "IDs and metric names are spelled."
+        )
     source_notes.extend(_reason_sentence(caution) for caution in result.cautions)
 
     table = _readout_coef_table_type(ct.CoefTable)(

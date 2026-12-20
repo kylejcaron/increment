@@ -108,7 +108,7 @@ from increment.portfolio._archive_history import (
     _timeline,
     _trial_availability,
 )
-from increment.portfolio._archive_summaries import read_summaries, summary_record
+from increment.portfolio._archive_summaries import SummaryRow, read_summaries, summary_record
 from increment.portfolio.corpus import (
     EvidenceCorpus,
     TrialEvidence,
@@ -1987,17 +1987,22 @@ class ExperimentArchive:
         them every assigned unit is taken to be analyzed. A ``metric`` column keeps only
         rows for the combined metric. Rows for experiments outside the set are ignored.
         Every kept row is checked before any run is read: the refusal is the first
-        refusing row's, with every refusing row in its context's ``rows``.
+        refusing row's, with every refusing row in its context's ``rows``. Every
+        experiment's evidence is then chosen before any run is read or row computed.
 
         An experiment's record is its run when ``store`` is given and a run is recorded;
-        its row is then ignored. Otherwise its row is computed as a run of the same
-        moments would be, allocated by the registered planned counts when both are set;
-        an experiment declaring CUPED is unavailable with reason
-        ``summary_not_adjusted``, since a row holds no covariate. Without a run or row
-        it is missing with reason ``summary_missing`` when ``summaries`` is given, else
+        its row is then ignored. Without ``store``, rows are used and recorded runs are
+        not read. Otherwise its row is computed as a run of the same moments would be,
+        allocated by the registered planned counts when both are set; an experiment
+        declaring CUPED is unavailable with reason ``summary_not_adjusted``, since a row
+        holds no covariate. Without a run or row it is missing: with reason
+        ``run_not_added`` and the removal's date and note when its run was removed, else
+        ``summary_missing`` when ``summaries`` is given, whose context's
+        ``table_metrics`` lists the metrics of the table's rows for it, else
         ``run_not_added``. The result notes, for this session only, the experiments
-        computed from rows, those without assigned counts and the rows ignored for a
-        run; ``to_json`` leaves the notes out and ``from_json`` returns none.
+        computed from rows, those without assigned counts, the rows ignored for a run
+        and how many rows matched no experiment; ``to_json`` leaves the notes out and
+        ``from_json`` returns none.
         """
         method = "ExperimentArchive.combine"
         if store is None and summaries is None:
@@ -2022,33 +2027,38 @@ class ExperimentArchive:
         if summaries is None:
             assert store is not None
             return synthesize(roster, self._records(store, roster, method=method))
-        rows = read_summaries(
+        table = read_summaries(
             summaries, method=method, members=roster.members, duplicate=_DUPLICATE
         )
-        records: list[Replication] = []
+        # Every experiment's evidence is chosen before any run is read or row computed:
+        # a record decided here, its row, or None for its run.
+        chosen: list[Replication | SummaryRow | None] = []
         from_table: list[str] = []
         without_assigned: list[str] = []
         superseded: list[str] = []
         for member in roster.members:
             experiment_id = member.experiment_id
-            row = rows.get(experiment_id)
+            row = table.rows.get(experiment_id)
             resolved = _on_record(self._entries[experiment_id], None, inclusive=False)
             if store is not None and resolved.rows:
-                records.append(self._record(store, member, roster.scale, method=method))
+                chosen.append(None)
                 if row is not None:
                     superseded.append(experiment_id)
             elif row is None:
                 # A removed run's date and note say more than that no row was given.
                 reason = (
-                    EvidenceReason(code=SUMMARY_MISSING)
+                    EvidenceReason(
+                        code=SUMMARY_MISSING,
+                        context={"table_metrics": table.other_metrics.get(experiment_id, ())},
+                    )
                     if resolved.removal is None
                     else _run_not_added(resolved.removal)
                 )
-                records.append(
+                chosen.append(
                     Replication(member=member, scale=roster.scale, status="missing", reason=reason)
                 )
             elif member.method is not None:
-                records.append(
+                chosen.append(
                     Replication(
                         member=member,
                         scale=roster.scale,
@@ -2057,13 +2067,25 @@ class ExperimentArchive:
                     )
                 )
             else:
-                records.append(summary_record(member, row, roster.scale))
+                chosen.append(row)
                 from_table.append(experiment_id)
                 if not row.assigned:
                     without_assigned.append(experiment_id)
+        records: list[Replication] = []
+        for member, source in zip(roster.members, chosen, strict=True):
+            if source is None:
+                assert store is not None  # a run is chosen only with a store
+                records.append(self._record(store, member, roster.scale, method=method))
+            elif isinstance(source, SummaryRow):
+                records.append(summary_record(member, source, roster.scale))
+            else:
+                records.append(source)
         result = synthesize(roster, records)
         _note_summary_rows(
-            result, SummaryRows(tuple(from_table), tuple(without_assigned), tuple(superseded))
+            result,
+            SummaryRows(
+                tuple(from_table), tuple(without_assigned), tuple(superseded), table.unmatched
+            ),
         )
         return result
 

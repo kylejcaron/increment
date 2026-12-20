@@ -42,9 +42,23 @@ class SummaryRow:
     assigned: bool
 
 
+@dataclass(frozen=True, slots=True)
+class SummaryTable:
+    """A table's checked rows by experiment, and its rows that matched no experiment.
+
+    ``other_metrics``: per experiment ID in the set, the metrics of its rows for
+    another metric, in table order. ``unmatched``: rows matching no experiment and
+    the combined metric.
+    """
+
+    rows: dict[str, SummaryRow]
+    other_metrics: dict[str, tuple[str, ...]]
+    unmatched: int
+
+
 def read_summaries(
     frame: IntoDataFrame, *, method: str, members: Sequence[Member], duplicate: RefusalSpec
-) -> dict[str, SummaryRow]:
+) -> SummaryTable:
     """Check the rows for ``members`` and the combined metric, ignoring every other row.
 
     All-or-nothing as ``check_rows`` is: the refusal lists every refusing row. A second
@@ -54,13 +68,22 @@ def read_summaries(
     by_id = {member.experiment_id: member for member in members}
     seen: set[str] = set()
     kept: dict[str, SummaryRow] = {}
+    other_metrics: dict[str, dict[str, None]] = {}
+    unmatched = 0
 
     def check(model: str, row: FrameRow, refused: Collection[str]) -> None:
+        nonlocal unmatched
         del refused  # a repeat is caught by ``seen``, which also holds refused rows
         experiment_id = row.cells.get("experiment_id")
         member = by_id.get(experiment_id) if isinstance(experiment_id, str) else None
+        if member is None:
+            unmatched += 1
+            return
         # A null metric cell, like an absent column, means the combined metric.
-        if member is None or row.cells.get("metric", member.metric) != member.metric:
+        metric = row.cells.get("metric", member.metric)
+        if metric != member.metric:
+            unmatched += 1
+            other_metrics.setdefault(member.experiment_id, {})[str(metric)] = None
             return
         if member.experiment_id in seen:
             refuse(
@@ -75,7 +98,9 @@ def read_summaries(
         kept[member.experiment_id] = _checked(model, row.cells, member)
 
     check_rows(method, rows, check, kept="combined")
-    return kept
+    return SummaryTable(
+        kept, {eid: tuple(metrics) for eid, metrics in other_metrics.items()}, unmatched
+    )
 
 
 def _checked(model: str, cells: Mapping[str, object], member: Member) -> SummaryRow:

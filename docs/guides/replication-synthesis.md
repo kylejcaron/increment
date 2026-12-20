@@ -970,24 +970,36 @@ assert mixed.summary_rows.ignored_for_runs == ("checkout-north",)
 assert mixed.mean.lower is not None
 ```
 
-An experiment with a run on record uses the run, and its row is ignored. The
-others use their row. An experiment with neither is missing with reason
-`summary_missing`, or `run_not_added` with the removal's date and note when its
-run was removed; either withholds the combined estimate until a run or row is
-added. An experiment declaring CUPED cannot use its row, which holds no
-covariate: it is unavailable with reason `summary_not_adjusted` until you add
-its run.
+When `store=` is given, an experiment with a run on record uses the run, and
+its row is ignored. Without `store=`, every experiment uses its row, even one
+with a run on record. An experiment with neither a run used nor a row is
+missing with reason `summary_missing`, or `run_not_added` with the removal's
+date and note when its run was removed; a row given for an experiment whose run
+was removed is used instead. Either reason withholds the combined estimate
+until a run or row is added. An experiment declaring CUPED cannot use its row,
+which holds no covariate: it is unavailable with reason `summary_not_adjusted`
+until you add its run.
 
 `result.summary_rows` names the experiments computed from rows (`used`), those
 of them without assigned counts (`without_assigned_counts`) and the rows
-ignored for a run (`ignored_for_runs`). `to_frame()` shows the same in its
-`summary_row` column, and `synthesis_table` in the notes below the table. They
-last for the session only: `to_json` leaves them out.
+ignored for a run (`ignored_for_runs`), and counts the rows that matched no
+experiment of the set and its metric (`unmatched_rows`). `to_frame()` shows the
+lists in its `summary_row` column, and `synthesis_table` all of them in the
+notes below the table. They last for the session only: `to_json` leaves them
+out.
+
+Rows for other programs and metrics are expected to go unmatched. When an
+experiment you expected from the table is `summary_missing`, its reason's
+`context["table_metrics"]` lists the metric names of the table's rows for it,
+so a name spelled differently, such as `"Revenue"` for `"revenue"`, shows
+there; when it is empty, no row has its experiment ID.
 
 A row's estimate assumes what a run of an ordinary mean assumes: units were
 randomized independently and analyzed as one fixed-horizon mean, without
 clustering or a transformation. Without assigned counts, every assigned unit is
-assumed analyzed, so units lost after assignment are not checked; give
+assumed analyzed, so units lost after assignment are not checked: the
+assignment check compares the analyzed counts with the planned split instead,
+so uneven drop-out between arms can still withhold the interval. Give
 `assigned_*` when the catalog has them.
 
 When the catalog kept each arm's standard error of the mean instead of its
@@ -1001,11 +1013,12 @@ one refuses. The refusal carries the first refusing row's code and `field`, and
 `context["rows"]` lists every refusing row with its `position` (counted from 0),
 `experiment_id`, `code` and `field`; correct them all and combine again:
 
-- `moments.summaries.invalid`: a count below 2, successes outside 0 to n, a
-  negative or non-finite value. Correct the cell `field` names.
+- `moments.summaries.invalid`: a count below 2, successes outside 0 to n, or a
+  non-finite value. Correct the cell `field` names.
 - `model.field.type`: a row gives both value forms, neither, or only one of
   `assigned_control` and `assigned_treatment`.
-- `model.field.range`: an assigned count is below its analyzed count.
+- `model.field.range`: a negative standard deviation, or an assigned count
+  below its analyzed count.
 - `portfolio.archive.duplicate_entry`: two rows describe one experiment and
   metric; remove the repeated row.
 

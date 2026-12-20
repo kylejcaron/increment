@@ -1,6 +1,7 @@
 """Combine a program from a table of per-arm summaries, saved runs, or both."""
 
 import math
+import re
 import shutil
 import statistics
 from dataclasses import dataclass
@@ -172,12 +173,12 @@ class _Variant:
             def arm(n, shift):
                 share = 0.2 + 0.05 * shift + 0.01 * index
                 return [1.0 if (i * share) % 1 + share >= 1 else 0.0 for i in range(n)]
-        else:
 
-            def arm(n, shift):
-                return [10.0 + index + (i * 7 % 11) / 3 + shift for i in range(n)]
-
-        return arm(n_control, 0.0), arm(n_treatment, EFFECTS[index])
+            return arm(n_control, 0.0), arm(n_treatment, EFFECTS[index])
+        # Unequal spreads, so the arms' standard deviations cannot stand in for each other.
+        control = [10.0 + index + (i * 7 % 11) / 3 for i in range(n_control)]
+        treatment = [10.0 + index + (i * 7 % 11) / 2 + EFFECTS[index] for i in range(n_treatment)]
+        return control, treatment
 
     def design(self):
         return Randomized(
@@ -290,6 +291,8 @@ def _parity(left, right):
         statuses = [None if r.integrity is None else r.integrity.status for r in (a, b)]
         if statuses[0] != statuses[1]:
             mismatches.append((a.member.experiment_id, "integrity", *statuses))
+    if left.cautions != right.cautions:
+        mismatches.append(("cautions", left.cautions, right.cautions))
     combined = (
         ("mean", ("point", "lower", "upper", "interval_reason")),
         ("prediction", ("center", "lower", "upper", "interval_reason")),
@@ -325,6 +328,31 @@ def test_rows_match_runs_of_the_same_unit_data(tmp_path, runs, variant, scale, a
     # Unequal planned arms withhold the combined interval on both paths.
     assert (expected.mean.lower is not None) == (variant.n[0] == variant.n[1])
     assert _parity(expected, actual) == []
+
+
+@pytest.mark.integration
+def test_units_lost_after_assignment_fail_the_assignment_check(tmp_path):
+    variant = VARIANTS["continuous"]
+    ids = variant.experiment_ids()
+    rows = [variant.row(i, assigned=True) for i in range(len(EFFECTS))]
+    rows[1] |= {"assigned_treatment": 300}
+    archive = _variant_archive(tmp_path, variant)
+
+    result = archive.combine(
+        "checkout-v1", summaries=pl.DataFrame(rows), scale="difference", **SETTING_EFFECTS
+    )
+
+    lossy = result.records[1]
+    assert lossy.integrity is not None and lossy.integrity.status == "failed"
+    assert lossy.reason is not None
+    assert lossy.reason.code == "synthesis.incomplete_assigned_outcomes"
+    assert [r.status for r in result.records] == ["available", "unavailable", *["available"] * 2]
+    reason = result.mean.interval_reason
+    assert reason is not None
+    assert (reason.code, reason.context["experiment_ids"]) == (
+        "synthesis.assignment_integrity_failed",
+        (ids[1],),
+    )
 
 
 @pytest.mark.integration
@@ -434,10 +462,11 @@ def test_one_catalog_combines_each_program_from_runs_and_rows(tmp_path, runs):
     assert signup.mean.point is not None
 
     ids = revenue.experiment_ids()
+    # Rows for the other program or metric match nothing here.
     assert checkout.summary_rows == SummaryRows(
-        used=ids[2:], without_assigned_counts=ids[3:], ignored_for_runs=ids[:2]
+        used=ids[2:], without_assigned_counts=ids[3:], ignored_for_runs=ids[:2], unmatched_rows=5
     )
-    assert signup.summary_rows == SummaryRows(used=conversion.experiment_ids())
+    assert signup.summary_rows == SummaryRows(used=conversion.experiment_ids(), unmatched_rows=6)
     shown = {
         row["experiment_id"]: row["summary_row"]
         for row in checkout.to_frame(backend="polars").to_dicts()
@@ -458,12 +487,38 @@ def test_one_catalog_combines_each_program_from_runs_and_rows(tmp_path, runs):
     from increment.tables import synthesis_table
 
     html = synthesis_table(checkout).gt().as_raw_html()
-    for note in (
-        f"From the summary table: {ids[2]}, {ids[3]}.",
-        f"every assigned unit is assumed analyzed: {ids[3]}.",
-        f"ignored because the experiment has a run: {ids[0]}, {ids[1]}.",
-    ):
-        assert note in html
+    notes = re.findall(r"<td[^>]*\bgt_sourcenote\b[^>]*>(.*?)</td>", html, flags=re.DOTALL)
+    # One note per list, each naming exactly that list's experiments.
+    listed = sorted(named for note in notes if (named := tuple(i for i in ids if i in note)))
+    assert listed == sorted([ids[:2], ids[2:], ids[3:]])
+
+
+@pytest.mark.integration
+def test_a_missing_experiment_names_the_metrics_its_rows_gave(tmp_path):
+    """A metric spelled differently leaves its experiment missing, and says so."""
+    variant = VARIANTS["continuous"]
+    ids = variant.experiment_ids()
+    archive = _variant_archive(tmp_path, variant)
+    rows = [variant.row(i, assigned=False) | {"metric": "revenue"} for i in range(2)]
+    rows += [
+        variant.row(2, assigned=False) | {"metric": "Revenue"},
+        variant.row(2, assigned=False) | {"metric": "Revenue"},
+        variant.row(2, assigned=False) | {"metric": "latency"},
+        variant.row(0, assigned=False) | {"experiment_id": "elsewhere", "metric": "revenue"},
+    ]
+
+    result = archive.combine(
+        "checkout-v1", summaries=pl.DataFrame(rows), scale="difference", **SETTING_EFFECTS
+    )
+
+    reasons = {r.member.experiment_id: r.reason for r in result.records if r.reason is not None}
+    assert {eid: (r.code, dict(r.context)) for eid, r in reasons.items()} == {
+        ids[2]: ("summary_missing", {"table_metrics": ("Revenue", "latency")}),
+        ids[3]: ("summary_missing", {"table_metrics": ()}),
+    }
+    assert result.summary_rows == SummaryRows(
+        used=ids[:2], without_assigned_counts=ids[:2], unmatched_rows=4
+    )
 
 
 @pytest.mark.integration
