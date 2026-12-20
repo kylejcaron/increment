@@ -4685,6 +4685,59 @@ def test_member_check_notes_name_each_failed_check_and_its_experiments(planned_r
     assert not any("planned_arm_below_200" in note for note in notes)
 
 
+def _summary_row(result, kind: str) -> dict[str, Any]:
+    (row,) = [
+        row for row in result.to_frame(backend="polars").to_dicts() if row["row_kind"] == kind
+    ]
+    return row
+
+
+@pytest.mark.integration
+def test_cuped_log_ratio_common_row_says_why_its_interval_is_withheld():
+    pytest.importorskip("coeftable")
+    import json
+
+    from increment.synthesis import synthesize
+    from tests.test_synthesis import _class_set, _revenue_record
+
+    records = (
+        _revenue_record("checkout-a", scale="log_ratio"),
+        _revenue_record("checkout-b", effect=0.0, scale="log_ratio"),
+    )
+    result = synthesize(_class_set(records, "log_ratio", "common"), records)
+    combined = _summary_row(result, "combined")
+    assert combined["estimate"] is not None and combined["lower"] is None
+    assert combined["interval_reason_code"] == "synthesis.interval_not_qualified"
+    context = json.loads(combined["interval_reason_context"])
+    assert context["reason"] == "adjusted_estimate_not_qualified"
+    html = synthesis_table(result).gt().as_raw_html()
+    note = _body_rows(html)["Combined"][1][-1]
+    assert note == _reason_text(
+        "synthesis.interval_not_qualified", "adjusted_estimate_not_qualified"
+    )
+    assert not _DOTTED_CODE.findall(" ".join(_Dom(html)._text))
+
+
+@pytest.mark.integration
+def test_filled_covariate_caution_is_a_note_below_the_table():
+    pytest.importorskip("coeftable")
+    from increment.synthesis import synthesize
+    from tests.test_synthesis import _class_set, _filled, _revenue_record
+
+    records = (
+        _revenue_record("checkout-a", method=_filled("zero")),
+        _revenue_record("checkout-b", effect=0.0),
+    )
+    result = synthesize(_class_set(records, "difference", "exchangeable"), records)
+    assert [caution.code for caution in result.cautions] == [
+        "synthesis.covariate_fill_share_unmeasured"
+    ]
+    html = synthesis_table(result).gt().as_raw_html()
+    caution = _reason_text("synthesis.covariate_fill_share_unmeasured")
+    assert caution in _source_notes(html)
+    assert not _DOTTED_CODE.findall(" ".join(_Dom(html)._text))
+
+
 @pytest.mark.integration
 def test_log_ratio_table_shows_percent_change_and_withholds_overflow():
     pytest.importorskip("coeftable")
