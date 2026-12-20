@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Collection, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
 import narwhals as nw
 
 from increment._frame_validation import eager_frame, require_eager_frame
-from increment.errors import MODEL_FIELD_REFUSALS, refuse
+from increment.errors import MODEL_FIELD_REFUSALS, CodedError, refuse
 
 # pandas' missing values, matched by type name so this module never imports pandas.
 _MISSING_TYPES = frozenset({"NaTType", "NAType"})
@@ -18,6 +18,7 @@ _MISSING_TYPES = frozenset({"NaTType", "NAType"})
 # mapping as written, so a nested column would read differently per backend.
 _NESTED = "a column holding one value per cell"
 _MICROSECONDS = "a time in whole microseconds"
+_LISTED_ROWS = 10  # refusing rows a message names; its context keeps every one
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,6 +54,64 @@ def frame_rows(
     return tuple(
         _row(row, nanoseconds)
         for row, nanoseconds in zip(table.rows(named=True), _nanoseconds(table), strict=True)
+    )
+
+
+def check_rows(
+    method: str,
+    rows: Sequence[FrameRow],
+    check: Callable[[str, FrameRow, Collection[str]], None],
+) -> None:
+    """Run ``check`` on every row, then refuse once if any row refused.
+
+    ``check`` receives the row's name for refusals, the row, and the experiment IDs of
+    earlier rows that refused, so a repeat of one can refuse too. The refusal is the
+    first refusing row's code and context plus ``rows``: each refusing row's
+    ``position``, ``experiment_id`` (None when unusable), ``code`` and ``field``, in
+    table order.
+    """
+    first: CodedError | None = None
+    refused: list[dict[str, object]] = []
+    refused_ids: set[str] = set()
+    for position, row in enumerate(rows):
+        experiment_id = row.cells.get("experiment_id")
+        usable = experiment_id if isinstance(experiment_id, str) and experiment_id else None
+        try:
+            check(row_model(method, position, experiment_id), row, refused_ids)
+        except CodedError as error:
+            first = first or error
+            refused.append(
+                {
+                    "position": position,
+                    "experiment_id": usable,
+                    "code": error.code,
+                    "field": error.context.get("field"),
+                }
+            )
+            if usable is not None:
+                refused_ids.add(usable)
+    if first is not None:
+        context = {**first.context, "rows": refused}
+        raise type(first)(_listing(first, refused), code=first.code, context=context) from first
+
+
+def _listing(first: CodedError, refused: Sequence[dict[str, object]]) -> str:
+    """The first row's message, then each refusing row when there are several."""
+    if len(refused) == 1:
+        return str(first)
+    named = []
+    for row in refused[:_LISTED_ROWS]:
+        label = f"row {row['position']}"
+        if row["experiment_id"] is not None:
+            label += f", {row['experiment_id']!r}"
+        column = "" if row["field"] is None else f" in column {row['field']}"
+        named.append(f"{label}: {row['code']}{column}")
+    more = len(refused) - _LISTED_ROWS
+    if more > 0:
+        named.append(f"and {more} more, all listed in the error's context['rows']")
+    return (
+        f"{first} {len(refused)} rows refused; nothing was registered. "
+        f"Correct each before importing the table again: {'; '.join(named)}."
     )
 
 

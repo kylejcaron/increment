@@ -3052,6 +3052,48 @@ def test_register_frame_refuses_the_first_failing_row_in_row_order(tmp_path, row
     assert excinfo.value.context["model"] == model
 
 
+def test_register_frame_lists_every_refusing_row_and_keeps_the_first_rows_refusal(tmp_path):
+    archive, path, before = _saved_with_south(tmp_path)
+    rows = [
+        _registry_row("east"),
+        _registry_row("west", registered_at=datetime(2026, 1, 5)),
+        _registry_row("north", program="nope"),
+        _registry_row("south"),
+        # Repeats a row that itself refused, so only the full check can see it.
+        _registry_row("west"),
+    ]
+    with pytest.raises(InvalidRequestError) as excinfo:
+        archive.register_frame(pd.DataFrame(rows))
+    error = excinfo.value
+    assert _code(excinfo) == "model.field.type"
+    assert (error.context["model"], error.context["field"]) == (
+        f"{REGISTER_FRAME}[row 1, 'west']",
+        "registered_at",
+    )
+    duplicate = "portfolio.archive.duplicate_entry"
+    expected = (
+        {
+            "position": 1,
+            "experiment_id": "west",
+            "code": "model.field.type",
+            "field": "registered_at",
+        },
+        {
+            "position": 2,
+            "experiment_id": "north",
+            "code": "portfolio.archive.missing_entry",
+            "field": "program",
+        },
+        {"position": 3, "experiment_id": "south", "code": duplicate, "field": "experiment_id"},
+        {"position": 4, "experiment_id": "west", "code": duplicate, "field": "experiment_id"},
+    )
+    assert error.context["rows"] == expected
+    for restored in (pickle.loads(pickle.dumps(error)), copy.deepcopy(error)):
+        assert (restored.code, restored.context) == (error.code, error.context)
+    archive.save()
+    assert path.read_bytes() == before
+
+
 def _two_rows(**west):
     return pl.DataFrame([_registry_row("east"), _registry_row("west", **west)])
 

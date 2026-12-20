@@ -8,7 +8,7 @@ import json
 import os
 import secrets
 import stat
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, Literal, NoReturn, Self, cast
@@ -53,6 +53,8 @@ from increment.errors import (
 from increment.kernel.experiment import Experiment
 from increment.kernel.ports import RunRecord
 from increment.portfolio._archive_frames import (
+    FrameRow,
+    check_rows,
     frame_rows,
     require_aware,
     require_row_times,
@@ -865,36 +867,47 @@ class ExperimentArchive:
         """Register every experiment in a table, one row per experiment, or none when a row refuses.
 
         Columns are ``experiment_id`` and ``register``'s keywords but ``replace``; a null
-        cell is an omitted keyword. A row registers as ``register`` would register it by ID,
-        and the first refusing row is named in the refusal.
+        cell is an omitted keyword. A row registers as ``register`` would register it by ID.
+        Every row is checked: the refusal is the first refusing row's, and its context's
+        ``rows`` lists each refusing row's ``position``, ``experiment_id``, ``code`` and
+        ``field``.
         """
         method = "ExperimentArchive.register_frame"
         rows = frame_rows(
             frame, method=method, columns=_REGISTER_COLUMNS, required=_REGISTER_REQUIRED
         )
+
+        def register_row(model: str, row: FrameRow, refused: Collection[str]) -> None:
+            fields = dict(row.cells)
+            if "experiment_id" not in fields:
+                refuse(
+                    MODEL_FIELD_REFUSALS["model.field.missing"], model=model, field="experiment_id"
+                )
+            experiment_id = fields.pop("experiment_id")
+            _require_name(model, "experiment_id", experiment_id)
+            for name in _REGISTER_REQUIRED:
+                if name != "experiment_id" and name not in fields:
+                    refuse(MODEL_FIELD_REFUSALS["model.field.missing"], model=model, field=name)
+            require_row_times(row, model, _REGISTER_TIMES)
+            self._register(
+                cast(str, experiment_id),
+                method=model,
+                table_row=True,
+                **cast(dict[str, Any], fields),
+            )
+            if experiment_id in refused:
+                # An earlier row with this ID refused, so its repeat is caught here.
+                refuse(
+                    _DUPLICATE,
+                    kind="experiment",
+                    name=experiment_id,
+                    field="experiment_id",
+                    action=_FRAME_DUPLICATE,
+                )
+
         before = dict(self._entries)
         try:
-            for position, row in enumerate(rows):
-                fields = dict(row.cells)
-                model = row_model(method, position, fields.get("experiment_id"))
-                if "experiment_id" not in fields:
-                    refuse(
-                        MODEL_FIELD_REFUSALS["model.field.missing"],
-                        model=model,
-                        field="experiment_id",
-                    )
-                experiment_id = fields.pop("experiment_id")
-                _require_name(model, "experiment_id", experiment_id)
-                for name in _REGISTER_REQUIRED:
-                    if name != "experiment_id" and name not in fields:
-                        refuse(MODEL_FIELD_REFUSALS["model.field.missing"], model=model, field=name)
-                require_row_times(row, model, _REGISTER_TIMES)
-                self._register(
-                    cast(str, experiment_id),
-                    method=model,
-                    table_row=True,
-                    **cast(dict[str, Any], fields),
-                )
+            check_rows(method, rows, register_row)
         except BaseException:
             # ``_register`` changes only the experiments, so this restores the archive.
             self._entries = before
