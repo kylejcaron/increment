@@ -2433,6 +2433,11 @@ _REASON_TEXT: dict[str, str] = {
     "synthesis.metric_definitions_differ": (
         "Experiments saved different metric definitions; check that they measured the same outcome."
     ),
+    "synthesis.covariate_fill_share_unmeasured": (
+        "Some experiments fill missing covariate values; the combined intervals were checked "
+        "with only part of each experiment's units filled, and how many units each one filled "
+        "is not recorded."
+    ),
     RUN_NOT_ADDED: "No run has been added for this experiment yet.",
     "results.component.unavailable": "This experiment's run has no estimate on this scale.",
     "estimation.tails.unresolvable": "This experiment's interval is too wide to compute.",
@@ -2458,6 +2463,10 @@ _QUALIFICATION_TEXT: dict[_ComponentQualification, str] = {
     ),
     "estimated_se_not_qualified": (
         "No interval: a common effect on the difference scale has no checked interval, "
+        "so only the estimate is shown."
+    ),
+    "adjusted_estimate_not_qualified": (
+        "No interval: this interval is not checked for a set that includes a CUPED estimate, "
         "so only the estimate is shown."
     ),
 }
