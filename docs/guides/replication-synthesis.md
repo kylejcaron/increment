@@ -213,8 +213,8 @@ cuped_records = [
 ]
 cuped_result = synthesize(cuped_roster, cuped_records)
 assert cuped_result.mean.point is not None and abs(cuped_result.mean.point + 1 / 3) < 1e-9
-assert cuped_result.mean.lower is None and cuped_result.mean.interval_reason is not None
-assert cuped_result.mean.interval_reason.context["reason"] == "adjusted_estimate_not_qualified"
+assert cuped_result.qualification_version == "replication_v2"
+assert cuped_result.mean.lower is not None and cuped_result.prediction.lower is not None
 
 try:
     capture(members[0], cuped_envelopes[0], scale=roster.scale)
@@ -224,11 +224,12 @@ else:
     raise AssertionError("An unadjusted member must not take a CUPED estimate")
 ```
 
-The combined point is the same −$0.33 per account; the intervals are withheld
-until their coverage with CUPED estimates is qualified (see the conditions
-[below](#read-the-reasons-before-drawing-a-conclusion)). The member declared
-unadjusted refuses the CUPED run, because that run has no unadjusted estimate;
-the run would need `Method.unadjusted()` as a sensitivity method.
+The combined point is the same −$0.33 per account. Both intervals are offered:
+a set with a CUPED estimate is checked against the intervals qualified for
+CUPED estimates, recorded as `qualification_version="replication_v2"` (see the
+conditions [below](#read-the-reasons-before-drawing-a-conclusion)). The member
+declared unadjusted refuses the CUPED run, because that run has no unadjusted
+estimate; the run would need `Method.unadjusted()` as a sensitivity method.
 
 An archive declares each experiment's method for you:
 `ExperimentArchive.register(experiment, ...)` reads it from the experiment, and
@@ -238,12 +239,19 @@ Without an archive, `Member(..., method=...)` combines CUPED estimates as above.
 
 ## Read the reasons before drawing a conclusion
 
-`result.cautions` groups experiments by saved metric hash when the hashes differ.
-It does not change estimates or intervals. An empty tuple means no difference
-was detected among the available hashes. A rename can flag an unchanged
+`result.cautions` groups experiments by saved metric hash when the hashes differ
+(`synthesis.metric_definitions_differ`). It does not change estimates or
+intervals. Without that caution, no difference was detected among the
+available hashes. A rename can flag an unchanged
 outcome; switching a frame column from gross to net revenue can go undetected.
 Check the source columns, missing-value policies, filters and windows either way.
 See [what Increment checks and what you declare](reuse-experiment-history.md#what-increment-checks-and-what-you-declare) before pooling the estimates.
+
+When the result has an interval, `result.cautions` also names each CUPED
+experiment whose covariate fills missing pre-period values (`missing="zero"` or
+`"impute"`), with `synthesis.covariate_fill_share_unmeasured`. The intervals
+were checked with 30% of units filled (its `measured_share`), and a saved
+result does not record how many units each experiment filled.
 
 - `difference` combines additive effects in the metric's units. `log_ratio`
   combines log ratios of two positive arm means on an ordinary mean metric.
@@ -280,18 +288,22 @@ See [what Increment checks and what you declare](reuse-experiment-history.md#wha
   them in `inclusion_rule`, for example
   `inclusion_rule="The 30 most recent experiments by launch date."`
 - A set that includes a CUPED estimate keeps its combined point, spread,
-  weights and leave-one-out estimates, but withholds both intervals until their
-  coverage with CUPED estimates is qualified: `interval_reason` is
-  `synthesis.interval_not_qualified` with reason `adjusted_estimate_not_qualified`.
-  Each CUPED experiment must also have equal planned arms, the covariate
-  missing-value policy the qualification covers (`refuse` today), and no
-  covariate imbalance warning (`estimation.cuped.covariate_imbalance`).
+  weights and leave-one-out estimates, and gets the exchangeable mean and
+  new-effect intervals on both scales, which were
+  [qualified with CUPED estimates](../reference/validation-evidence.md#ev-replication-synthesis-cuped).
+  Its common-effect interval stays withheld on both scales:
+  `interval_reason` is `synthesis.interval_not_qualified` with reason
+  `estimated_se_not_qualified` on the difference scale and
+  `adjusted_estimate_not_qualified` on the log-ratio scale. Each CUPED
+  experiment must also have equal planned arms and no covariate imbalance
+  warning (`estimation.cuped.covariate_imbalance`); any covariate missing-value
+  policy (`refuse`, `zero` or `impute`) qualifies.
   `result.qualifications` names each CUPED experiment that falls short, with
-  reason `allocation_not_qualified`, `covariate_missing_not_qualified` or
-  `covariate_imbalance`, and the intervals then stay withheld as
-  `member_checks_not_met`. An imbalance warning means the covariate differs
-  between arms more than chance allows: check how it was built in each arm and
-  how units were assigned.
+  reason `allocation_not_qualified` or `covariate_imbalance`, and the intervals
+  then stay withheld as `member_checks_not_met`. An imbalance warning means
+  the covariate differs between arms more than chance allows: check how it was
+  built in each arm and how units were assigned. See the
+  [measured range](../limitations.md#combined-intervals-with-cuped-estimates-are-measured-in-a-narrow-range).
 
 ### Which estimate each experiment contributes
 

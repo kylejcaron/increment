@@ -35,6 +35,7 @@ from increment.estimation.replication_prediction import predict_new_effect
 __all__ = ["Member", "Replication", "ReplicationSet", "SynthesisResult", "capture", "synthesize"]
 
 _QUALIFICATION_VERSION: Final = "replication_v1"
+_ADJUSTED_VERSION: Final = "replication_v2"
 _Finite = Annotated[float, Field(allow_inf_nan=False)]
 _Component = Literal["common", "exchangeable", "prediction"]
 # Frozen qualification of version one, not selected by outcomes or heterogeneity.
@@ -48,10 +49,24 @@ _QUALIFIED_INTERVALS = frozenset(
     }
 )
 # Classes qualified for sets with a CUPED estimate, by qualification version; a
-# version's table holds only the classes its calibration campaign passed.
-_ADJUSTED_INTERVALS: Mapping[str, frozenset[tuple[Scale, _Component]]] = {}
-# Covariate missing policies whose CUPED estimates the campaign measured.
-_QUALIFIED_MISSING_POLICIES = frozenset({"refuse"})
+# version's table holds only the classes its calibration campaign passed
+# (calibration/reports/replication_synthesis_v2.json.xz). The log-ratio common-effect
+# interval missed its gate there and stays withheld.
+_ADJUSTED_INTERVALS: Mapping[str, frozenset[tuple[Scale, _Component]]] = {
+    _ADJUSTED_VERSION: frozenset(
+        {
+            ("difference", "exchangeable"),
+            ("difference", "prediction"),
+            ("log_ratio", "exchangeable"),
+            ("log_ratio", "prediction"),
+        }
+    )
+}
+# Covariate missing policies whose CUPED estimates the campaign measured; the fill
+# policies were measured with 30% of units filled.
+_QUALIFIED_MISSING_POLICIES = frozenset({"refuse", "zero", "impute"})
+_FILL_POLICIES = frozenset({"zero", "impute"})
+_MEASURED_FILL_SHARE: Final = 0.3
 _COVARIATE_IMBALANCE = "estimation.cuped.covariate_imbalance"
 _ReasonLabel = Literal[
     "assignment_integrity_failed",
@@ -200,12 +215,13 @@ class SynthesisResult(_WireRecord):
     qualifications: tuple[EvidenceReason, ...]
     method: Literal["common_inverse_variance", "exchangeable_equal_weight"]
     guarantee: Literal["descriptive", "approximate"] = "descriptive"
-    qualification_version: Literal["replication_v1"] = _QUALIFICATION_VERSION
+    qualification_version: Literal["replication_v1", "replication_v2"] = _QUALIFICATION_VERSION
     alpha: float = Field(default=0.05, ge=0.05, le=0.05)
 
     @property
     def cautions(self) -> tuple[EvidenceReason, ...]:
-        """Group experiments when their saved metric definitions have different hashes."""
+        """Name saved metric definitions that differ and interval-bearing filled covariates."""
+        cautions = []
         groups: dict[str, list[str]] = {}
         for record in self.records:
             if (
@@ -213,10 +229,29 @@ class SynthesisResult(_WireRecord):
                 and (key := record.binding.identity.metric_hash) is not None
             ):
                 groups.setdefault(key, []).append(record.member.experiment_id)
-        if len(groups) < 2:
-            return ()
-        experiment_groups = tuple(tuple(ids) for ids in groups.values())
-        return (_reason("metric_definitions_differ", experiment_groups=experiment_groups),)
+        if len(groups) >= 2:
+            experiment_groups = tuple(tuple(ids) for ids in groups.values())
+            cautions.append(
+                _reason("metric_definitions_differ", experiment_groups=experiment_groups)
+            )
+        # A record keeps no count of filled units; the campaign measured one share.
+        filled = tuple(
+            record.member.experiment_id
+            for record in self.records
+            if is_cuped_record(record)
+            and record.y is not None
+            and record.member.method is not None
+            and record.member.method.covariate.missing in _FILL_POLICIES
+        )
+        if filled and self.guarantee == "approximate":
+            cautions.append(
+                _reason(
+                    "covariate_fill_share_unmeasured",
+                    experiment_ids=filled,
+                    measured_share=_MEASURED_FILL_SHARE,
+                )
+            )
+        return tuple(cautions)
 
     def to_frame(self, *, backend: Backend | None = None) -> IntoDataFrame:
         """Return one row per experiment, then the combined estimate and new-setting rows.
@@ -272,6 +307,10 @@ class SynthesisResult(_WireRecord):
             or self.method != _method(self.roster)
         ):
             refuse(_WIRE, record="synthesis result", reason="result and roster do not align")
+        if self.qualification_version == _ADJUSTED_VERSION and not any(
+            is_cuped_record(record) for record in self.records
+        ):
+            refuse(_WIRE, record="synthesis result", reason="replication_v2 without a CUPED record")
         _validate_intervals(self)
         return self
 
@@ -456,6 +495,7 @@ def _native_interval_reasons(records: Sequence[Replication]) -> tuple[EvidenceRe
                 cuped and member.planned_n_control != member.planned_n_treat,
                 "allocation_not_qualified",
             ),
+            # Fail-closed guard for policies added later; every scalar CUPED accepts is qualified.
             (
                 cuped and missing not in _QUALIFIED_MISSING_POLICIES,
                 "covariate_missing_not_qualified",
@@ -728,7 +768,12 @@ def synthesize(roster: ReplicationSet, records: Sequence[Replication]) -> Synthe
     """Combine a complete roster without dropping missing or unfavorable experiments."""
     ordered = admit(roster, records)
     qualifications = _integrity_qualifications(ordered) + _native_interval_reasons(ordered)
-    version = _QUALIFICATION_VERSION
+    # Sets with a CUPED estimate are qualified against v2; unadjusted sets keep v1 and its bytes.
+    version = (
+        _ADJUSTED_VERSION
+        if any(is_cuped_record(record) for record in ordered)
+        else _QUALIFICATION_VERSION
+    )
     blocked = _aggregate_reason(ordered)
     if blocked is not None:
         mean = _Mean(interval_reason=blocked)

@@ -15,6 +15,7 @@ mathematical guarantee.
 | Benjamini–Hochberg selection | [EV-BH-P-ADJUST](#ev-bh-p-adjust) |
 | Meta-analysis: DL, HKSJ and HT | [EV-META-DL-HKSJ-HT](#ev-meta-dl-hksj-ht) |
 | Independent replication synthesis | [EV-REPLICATION-SYNTHESIS](#ev-replication-synthesis) |
+| Replication synthesis with CUPED estimates | [EV-REPLICATION-SYNTHESIS-CUPED](#ev-replication-synthesis-cuped) |
 | Quantile order-statistic bracket | [EV-QUANTILE-QBINOM](#ev-quantile-qbinom) |
 | DML, AIPW and IPTW aggregation | [EV-ADJ-DML-AIPW-IPTW](#ev-adj-dml-aipw-iptw) |
 | Marginal confounding bound | [EV-CONFOUNDING-MARGINAL](#ev-confounding-marginal) |
@@ -292,6 +293,82 @@ receipt and a correction to the independently seeded near-zero stress case.
 Run `uv run python -m calibration.replication_synthesis --profile qualification --output <path>`
 to regenerate the measured cells. Environment: Python 3.15.2, NumPy 2.5.4
 and SciPy 1.18.1. Passing the gate is not exact coverage outside these designs.
+
+
+### EV-REPLICATION-SYNTHESIS-CUPED
+
+**Public workflow:** `increment.synthesis.synthesize` on sets that include a
+CUPED estimate, declared with `Member(..., method=...)`. Results carry
+`qualification_version="replication_v2"`.
+
+**First stage:** The batched CUPED estimate, standard error and covariate
+balance test match native `run()` results and `covariate_balance` to relative
+`1e-12` on both scales, including covariates filled under `missing="zero"`
+and `missing="impute"`. See
+`tests/calibration/test_replication_synthesis.py::test_batched_cuped_first_stage_matches_native_runs`
+and
+`tests/calibration/test_replication_synthesis.py::test_batched_imbalance_test_matches_covariate_balance`.
+
+**Coverage:** Frozen seed `2026120201`; 12,480 design cells, 50,000
+replications per cell, and 28,080 primary checks over two scales, 200 units
+per planned arm (fixed 200 and 200 in every replicate) and 1,000 units per
+planned arm (realized arm sizes drawn binomially, so unequal arms were
+measured only here), 2–30 experiments with none, one or half of them
+unadjusted, five covariate correlations (arm-specific slopes
+included), and three covariate settings: fully observed, and 30% of units
+filled with zero or with the observed mean. Coverage counts only replicates
+without a covariate imbalance flag, as production does; at most 3.1% of a
+cell's replicates were flagged. Each check uses a one-sided exact lower bound
+with family error 5% and threshold 0.94 for nominal 95% intervals. A class
+needed v1's qualification and every fully observed check; a fill policy
+needed every qualified class to pass all of its checks. No primary cell had a
+missing or nonfinite interval. Minimum lower bounds:
+
+| Input scale | Covariate | Common mean | Exchangeable mean | New true effect |
+|---|---|---:|---:|---:|
+| Mean difference | Observed | 0.941287 (withheld in v1) | 0.942843 | 0.987504 |
+| Mean difference | 30% zero-filled | 0.941872 | 0.943709 | 0.987425 |
+| Mean difference | 30% mean-filled | 0.940775 | 0.942904 | 0.987360 |
+| Log ratio of two means | Observed | 0.939490 (failed) | 0.941810 | 0.987534 |
+| Log ratio of two means | 30% zero-filled | 0.940311 | 0.942383 | 0.987549 |
+| Log ratio of two means | 30% mean-filled | 0.940066 | 0.942016 | 0.987758 |
+
+The exchangeable mean and new-effect intervals qualified on both scales, and
+both fill policies qualified. The log-ratio common-effect interval failed in
+two observed-covariate cells, both with 200 units per arm, 10 experiments,
+correlation 0.9 in control and 0.45 in treatment, and zero heterogeneity:
+46,750 of 49,502 retained replicates covered with every experiment CUPED, and
+47,011 of 49,754 with five of them unadjusted. Neither result was rerun or
+excluded; the common point estimate remains available. The ratio of the
+average reported CUPED standard error to the empirical SD stayed between 0.994
+and 1.001.
+
+**Stress panels** (10 experiments, 200 units per arm unless stated, recorded and never
+used to qualify; conditional coverage of the exchangeable mean and the new effect):
+4:1 allocation (800 control units) with arm-specific slopes 0.953 and 0.998; skewed lognormal
+outcomes on the additive scale 0.958 and 0.997; correlation rising with the
+effect 0.952 and 0.997; correlation 0.9 with 30 experiments 0.951 and 0.995;
+80% of units zero-filled 0.958 and 0.996, mean-filled 0.956 and 0.996. All
+50,000 near-zero log-ratio rosters lacked a complete set of usable log
+estimates.
+
+**Protocol and artifact:** `helper:calibration/protocols/replication_synthesis_adjusted.md`;
+`helper:calibration/reports/replication_synthesis_v2.json.xz` (uncompressed SHA-256
+`1c5d2edf8615410e204910bf73be4f787b0bcbe396576970f98ce73fbb4c85da`). The artifact
+stores each cell's design, its replicate counts (retained, covered,
+unconditional covered, available, unavailable) and its diagnostics to six
+significant digits; coverage, flag rates and lower bounds are recomputed
+exactly from the counts. It was converted, not rerun, from the campaign's full
+output (SHA-256 `e9e89e9fc186a83ed67fafd3498cb856e9cfd787aa7c0604e5e74da6b8f1fda1`).
+At conversion every class and fill-policy decision and every primary lower bound
+recomputed from the compact report matched the full output's, checked once. CI
+recomputes the shipped classes and fill policies from the compact counts
+(`tests/calibration/test_replication_synthesis.py::test_compact_report_qualifies_exactly_the_shipped_classes_and_policies`).
+Campaign code at `355078f1`, run once in 3,899 seconds. Run
+`uv run python -m calibration.replication_synthesis --campaign adjusted --profile qualification --output <path>`
+to regenerate the measured cells. Environment: Python 3.15.2, NumPy 2.5.4
+and SciPy 1.18.1. Passing the gate is not exact coverage outside these designs:
+equal planned arms, these outcome laws, and fill shares other than 30%.
 
 
 ### EV-QUANTILE-QBINOM
