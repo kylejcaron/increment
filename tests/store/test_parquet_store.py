@@ -3,6 +3,7 @@ import errno
 import json
 import os
 import pickle
+import shutil
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -13,7 +14,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
-from increment import from_frame
+from increment import CupedCovariate, Method, MetricSpec, from_frame
 from increment import run as run_views
 from increment.errors import CodedError
 from increment.estimation.readout_types import ReadoutResults
@@ -31,6 +32,11 @@ _FRAME = {
 _PERSISTED_READOUT = (
     Path(__file__).parents[1] / "fixtures" / "readout_persisted_cells_reference.json"
 )
+# One run of ``_cuped_history_analysis`` saved by the build at cc13659d, before
+# scalar CUPED hashes moved to the ``method_config_v2`` format.
+_PRECHANGE_CUPED_STORE = Path(__file__).parents[1] / "fixtures" / "cuped_store_cc13659d_prechange"
+_PRECHANGE_SPEC_HASH = "d572ae8a015dd0a3939ccefdaee5603555126a2ba1ab7a1b6cda18074bcda8d8"
+_PRECHANGE_RUN_ID = "run-1733cc25c917426d8db5f39d46c8df31"
 
 
 def _analysis(*, control="control", treatment="treatment", metrics=None):
@@ -147,6 +153,69 @@ def test_latest_run_identity_includes_effective_cuped_covariates(tmp_path):
         finally:
             resolver.close()
     assert hashes[0] != hashes[1]
+
+
+def _cuped_history_analysis():
+    frame = pd.DataFrame(
+        {
+            "unit": [f"c{i}" for i in range(8)] + [f"t{i}" for i in range(8)],
+            "arm": ["control"] * 8 + ["treatment"] * 8,
+            "pre_revenue": [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0] * 2,
+            "revenue": [1.5, 2.0, 3.5, 4.0, 5.5, 6.0, 7.5, 8.0]
+            + [2.0, 3.5, 4.0, 5.5, 6.0, 7.5, 8.0, 9.5],
+        }
+    )
+    cuped = Method.cuped(covariates=CupedCovariate(name="pre_revenue", kind="continuous"))
+    return from_frame(
+        frame,
+        shape="summary",
+        unit="unit",
+        group="arm",
+        control="control",
+        metrics=[
+            MetricSpec(
+                name="revenue",
+                type="mean",
+                decision_method=cuped,
+                sensitivity_methods=[Method.unadjusted()],
+            )
+        ],
+        experiment_id="cuped-history",
+    )
+
+
+def _history_run_ids(store, run, role):
+    (cell,) = (cell for cell in run.cells if cell.identity.key.method_role == role)
+    identity = cell.identity
+    assert identity.metric_hash is not None
+    assert identity.estimator_id is not None
+    assert identity.method_config_hash is not None
+    assert identity.method_instance_id is not None
+    assert identity.scope is not None
+    selector = HistorySelector(
+        metric_hash=identity.metric_hash,
+        estimator_id=identity.estimator_id,
+        method_config_hash=identity.method_config_hash,
+        method_instance_id=identity.method_instance_id,
+        scope_hash=identity.scope.hash(),
+        role=role,
+    )
+    return set(store.history("cuped-history", selector)["run_id"].to_pylist())
+
+
+@pytest.mark.integration
+def test_cuped_history_splits_at_the_hash_format(tmp_path):
+    shutil.copytree(_PRECHANGE_CUPED_STORE, tmp_path / "store")
+    store = ParquetResultsStore(tmp_path / "store")
+    old = store.open_run("cuped-history", _PRECHANGE_SPEC_HASH, _PRECHANGE_RUN_ID).run
+    experiment, reader = _cuped_history_analysis()
+    try:
+        new = run_views(experiment, reader, results_store=store).run
+    finally:
+        reader.close()
+    assert _history_run_ids(store, old, "decision") == {old.run_id}
+    assert _history_run_ids(store, new, "decision") == {new.run_id}
+    assert _history_run_ids(store, new, "sensitivity") == {old.run_id, new.run_id}
 
 
 def _cells(

@@ -15,8 +15,10 @@ from increment.decision_wire import compiled_plan_from_dict
 from increment.frame import MetricSpec, synthesise_metric
 from increment.kernel.contracts import Registration
 from increment.plan import compile_decision_plan
+from tests._override_warnings import allow_declared_overrides
 from tests.analysis_factory import view_readout
 from tests.capability_consumers_auxiliary import assert_refusal, assert_support
+from tests.covariate_cases import allow_tenure_imbalance
 
 
 def test_top_level_run_surface_is_public():
@@ -2532,3 +2534,314 @@ def test_restored_family_with_genuinely_missing_evidence_is_not_evaluated():
         assert all(member.discovery is None for member in family.members)
         assert {"results.operation.unsupported", code} <= set(family.reason_codes)
     assert _bh_family(restored) == _bh_family(live)
+
+
+def _alias_binding(name: str, prop: str, *, missing: str = "zero") -> Any:
+    from increment.semantics.models import CupedCovariateBinding
+
+    return CupedCovariateBinding(
+        name=name, property=prop, source="events", kind="continuous", missing=cast(Any, missing)
+    )
+
+
+def _alias_definitions(tmp_path, decision, sensitivity=(), *, pre_periods: bool = False):
+    """Definitions over `_scalar_native_case` data with ``revenue``'s declared methods replaced.
+
+    The catalog adds ``revenue_copy`` (``revenue``'s fact and aggregation) and a ``segment``
+    breakout. With ``pre_periods``, the experiment reads 30 pre-period days and every unit
+    has one pre-period purchase, so implicit and exploratory CUPED have a covariate.
+    """
+    import yaml
+
+    from tests.test_cuped_covariate_sources import _scalar_native_case
+
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    path, con, *_ = _scalar_native_case(tmp_path)
+    definition = yaml.safe_load(path.read_text())
+    definition["metrics"].append({**definition["metrics"][0], "name": "revenue_copy"})
+    declared = definition["experiments"][0]
+    declared["breakouts"] = [{"property": "segment", "source": "events"}]
+    declared["plan"]["primary"]["decision_method"] = decision.model_dump(
+        mode="json", exclude_none=True
+    )
+    declared["plan"]["primary"]["sensitivity_methods"] = [
+        method.model_dump(mode="json", exclude_none=True) for method in sensitivity
+    ]
+    if pre_periods:
+        declared["n_pre_periods"] = 30
+        con.raw_sql(
+            "INSERT INTO cov_events SELECT user_id, TIMESTAMP '2025-07-25', 'purchase', "
+            "NULL, NULL, tenure, tenure, history_b, segment FROM cov_events "
+            "WHERE tenure IS NOT NULL"
+        )
+    path.write_text(yaml.safe_dump(definition))
+    return path, con
+
+
+def _decision_cells(result: RunResult, view: View, metric: str) -> dict[Any, tuple[Any, Any]]:
+    """*metric*'s decision cells keyed by day and segment, each with its readout row."""
+    rows = {
+        (getattr(row, "ds", None), getattr(row, "dimension_value", None)): row
+        for row in cast("list[Any]", result.readout(view))
+        if row.metric == metric and row.method_role == "decision"
+    }
+    cells = {
+        (cell.identity.key.ds, cell.identity.key.dimension_value): cell.identity
+        for cell in result.cells
+        if cell.identity.key.metric == metric and cell.identity.key.method_role == "decision"
+    }
+    assert cells and cells.keys() == rows.keys()
+    return {key: (rows[key], identity) for key, identity in cells.items()}
+
+
+def _config_hash(method: Any, identity: Any) -> str:
+    from increment.kernel.contracts import method_config_hash
+
+    return method_config_hash(method, method_instance_id=identity.method_instance_id)
+
+
+_WHOLE_WINDOW = View(view="run", grain="total")
+
+
+@pytest.mark.integration
+@allow_declared_overrides
+@allow_tenure_imbalance
+def test_hash_names_the_alias_binding_the_source_read(tmp_path, monkeypatch):
+    from increment import Method
+    from increment.errors import CodedError
+    from increment.semantics.models import CupedCovariate
+    from tests.test_artifact_covariates import _publish_and_reopen
+    from tests.test_cuped_covariate_sources import _scalar_native_case
+
+    bare = Method.cuped(
+        covariates=CupedCovariate(name="history_a", kind="continuous", missing="zero")
+    )
+    bound = Method.cuped(covariates=_alias_binding("history_a", "tenure"))
+    (tmp_path / "override").mkdir()
+    path, con, *_ = _scalar_native_case(tmp_path / "override")
+    experiment, reader = from_definitions(path, con, experiment_name="cov_test")
+    try:
+        ((overridden, identity),) = _decision_cells(
+            run(experiment, reader, decision_method=bare), _WHOLE_WINDOW, "revenue"
+        ).values()
+        ((reference, _),) = _decision_cells(
+            run(experiment, reader, decision_method=bound), _WHOLE_WINDOW, "revenue"
+        ).values()
+    finally:
+        reader.close()
+    assert identity.method_config_hash == _config_hash(bound, identity)
+    assert identity.method_config_hash != _config_hash(bare, identity)
+    assert overridden.abs_diff == pytest.approx(reference.abs_diff, rel=1e-10)
+    assert overridden.abs_se == pytest.approx(reference.abs_se, rel=1e-10)
+
+    # A declared bare covariate takes the same metric's declared binding of its name.
+    declared = Method.cuped(
+        covariates=CupedCovariate(name="tenure", kind="continuous", missing="zero")
+    )
+    companion = Method.cuped(
+        name="cuped_bound", covariates=_alias_binding("tenure", "tenure", missing="refuse")
+    )
+    declared_path, declared_con = _alias_definitions(tmp_path / "declared", declared, (companion,))
+    experiment, reader = from_definitions(declared_path, declared_con, experiment_name="cov_test")
+    try:
+        ((row, identity),) = _decision_cells(
+            run(experiment, reader), _WHOLE_WINDOW, "revenue"
+        ).values()
+    finally:
+        reader.close()
+        declared_con.disconnect()
+    assert identity.method_config_hash == _config_hash(
+        Method.cuped(covariates=_alias_binding("tenure", "tenure")), identity
+    )
+    assert row.abs_diff == pytest.approx(overridden.abs_diff, rel=1e-10)
+
+    (artifact, artifact_reader), _ = _publish_and_reopen(
+        path, con, request_covariate=False, full_catalog=True
+    )
+    monkeypatch.setattr(
+        con, "to_pyarrow", lambda *args, **kwargs: pytest.fail("refusal must precede reads")
+    )
+    try:
+        with pytest.raises(CodedError) as raised:
+            run(artifact, artifact_reader, decision_method=bare)
+        assert raised.value.code == "readout.scalar_method_evidence"
+    finally:
+        artifact_reader.close()
+        con.disconnect()
+
+
+@pytest.mark.integration
+@allow_tenure_imbalance
+def test_declared_multicovariate_hash_names_the_alias_binding(tmp_path):
+    from increment import Method
+    from increment.semantics.models import CupedCovariate
+
+    declared = Method.cuped_multicovariate(
+        covariates=CupedCovariate(name="tenure", kind="continuous", missing="refuse")
+    )
+    companion = Method.cuped(
+        name="cuped_bound", covariates=_alias_binding("tenure", "tenure", missing="refuse")
+    )
+    path, con = _alias_definitions(tmp_path, declared, (companion,))
+    experiment, reader = from_definitions(path, con, experiment_name="cov_test")
+    try:
+        ((_, identity),) = _decision_cells(
+            run(experiment, reader), _WHOLE_WINDOW, "revenue"
+        ).values()
+    finally:
+        reader.close()
+        con.disconnect()
+    bound = Method.cuped_multicovariate(
+        covariates=_alias_binding("tenure", "tenure", missing="refuse")
+    )
+    assert identity.method_config_hash == _config_hash(bound, identity)
+
+
+def test_call_wide_cuped_hash_for_a_metric_passed_to_run():
+    import pyarrow as pa
+
+    from tests.test_cuped_route_evidence import _records, _scalar
+
+    cuped = _scalar("cuped", "history_a")
+    experiment, reader = from_frame(
+        pa.Table.from_pylist(_records()),
+        shape="summary",
+        unit="unit",
+        group="arm",
+        control="control",
+        metrics=[MetricSpec(name="outcome", type="mean")],
+    )
+    metric = synthesise_metric(MetricSpec(name="outcome", type="mean"))
+    try:
+        result = run(experiment, reader, metrics=[metric], decision_method=cuped)
+    finally:
+        reader.close()
+    ((_, identity),) = _decision_cells(result, _WHOLE_WINDOW, "outcome").values()
+    assert identity.method_config_hash == _config_hash(cuped, identity)
+
+
+@pytest.mark.integration
+@allow_declared_overrides
+@allow_tenure_imbalance
+def test_call_wide_cuped_hash_for_an_exploratory_metric(tmp_path):
+    from increment import Method
+
+    cuped = Method.cuped(covariates=_alias_binding("history_a", "tenure"))
+    path, con = _alias_definitions(tmp_path, Method.unadjusted(), pre_periods=True)
+    experiment, reader = from_definitions(path, con, experiment_name="cov_test")
+    try:
+        result = run(
+            experiment, reader, decision_method=cuped, exploratory_metrics=["revenue_copy"]
+        )
+    finally:
+        reader.close()
+        con.disconnect()
+    ((_, identity),) = _decision_cells(result, _WHOLE_WINDOW, "revenue_copy").values()
+    assert identity.method_config_hash == _config_hash(cuped, identity)
+
+
+def test_per_metric_cuped_on_an_anonymous_cube_hashes_the_implicit_method():
+    from increment import Method, from_moments
+    from tests.test_analysis_moments import _legacy_fixed10_rows
+    from tests.test_cuped_route_evidence import _scalar
+
+    named = _scalar("named", "history_a")
+    rows = _legacy_fixed10_rows(ref_x=10.0, cx1=1.0, cx2=20.0, cxy=4.0, x_role="covariate")
+    experiment, reader = from_moments(
+        rows, metrics=[MetricSpec(name="revenue", decision_method=named)], control="control"
+    )
+    try:
+        result = run(experiment, reader)
+    finally:
+        reader.close()
+    ((_, identity),) = _decision_cells(result, _WHOLE_WINDOW, "revenue").values()
+    assert identity.method_config_hash == _config_hash(Method.cuped(), identity)
+    assert identity.method_config_hash != _config_hash(named, identity)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("view", ["run", "breakout", "asof"])
+@allow_declared_overrides
+@allow_tenure_imbalance
+def test_cell_hash_and_estimate_agree_across_views_and_method_forms(tmp_path, view):
+    from increment import Method
+    from increment.semantics.models import CupedCovariate
+    from tests.analysis_factory import declare_views
+
+    scope = {
+        "run": _WHOLE_WINDOW,
+        "breakout": View(view="breakout", grain="total"),
+        "asof": View(view="asof", grain="asof"),
+    }[view]
+    if view == "asof":
+        # Day-axis views admit only the implicit pre-period covariate.
+        bound = bare = Method.cuped()
+        other = Method.unadjusted()
+    else:
+        bound = Method.cuped(covariates=_alias_binding("history_a", "tenure"))
+        bare = Method.cuped(
+            covariates=CupedCovariate(name="history_a", kind="continuous", missing="zero")
+        )
+        other = Method.cuped(covariates=_alias_binding("history_b", "history_b"))
+    # Declares the alias without using it: a same-named bare covariate cannot sit beside it.
+    companion = Method.cuped(
+        name="cuped_bound", covariates=_alias_binding("history_a", "tenure", missing="refuse")
+    )
+
+    def decision_cells(name, decision, sensitivity=(), metric="revenue", **options):
+        path, con = _alias_definitions(tmp_path / name, decision, sensitivity, pre_periods=True)
+        experiment, reader = from_definitions(path, con, experiment_name="cov_test")
+        try:
+            result = run(declare_views(experiment, scope), reader, views=(scope,), **options)
+        finally:
+            reader.close()
+            con.disconnect()
+        return _decision_cells(result, scope, metric)
+
+    reference = decision_cells("reference", bound)
+    for name, cells in {
+        "declared unadjusted, bound override": decision_cells(
+            "bound",
+            Method.unadjusted(),
+            (companion,),
+            decision_method=bound,
+            sensitivity_methods=(),
+        ),
+        "declared unadjusted, bare override": decision_cells(
+            "bare",
+            Method.unadjusted(),
+            (companion,),
+            decision_method=bare,
+            sensitivity_methods=(),
+        ),
+        "exploratory": decision_cells(
+            "exploratory",
+            Method.unadjusted(),
+            metric="revenue_copy",
+            decision_method=bound,
+            exploratory_metrics=["revenue_copy"],
+        ),
+    }.items():
+        assert cells.keys() == reference.keys(), name
+        for key, (row, identity) in cells.items():
+            expected_row, expected_identity = reference[key]
+            assert _estimate(row) == pytest.approx(_estimate(expected_row), rel=1e-10), name
+            assert identity.method_config_hash == expected_identity.method_config_hash, name
+            assert identity.method_config_hash == _config_hash(bound, identity), name
+    different = decision_cells(
+        "other", Method.unadjusted(), (companion,), decision_method=other, sensitivity_methods=()
+    )
+    assert any(_estimate(row) for row, _ in reference.values())
+    for key, (row, identity) in different.items():
+        expected_row, expected_identity = reference[key]
+        if _estimate(expected_row):
+            assert _estimate(row) != pytest.approx(_estimate(expected_row), rel=1e-6)
+        assert identity.method_config_hash != expected_identity.method_config_hash
+
+
+def _estimate(row: Any) -> tuple[float, ...]:
+    """A row's absolute difference and its standard error; empty before any outcome."""
+    if row.abs_diff is None:
+        assert row.abs_se is None
+        return ()
+    return (row.abs_diff, row.abs_se)

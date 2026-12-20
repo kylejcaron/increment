@@ -35,7 +35,9 @@ from increment.kernel.contracts import (
     analysis_spec_hash,
     execution_identity_hash,
     method_config_hash,
+    scalar_cuped_config_hash,
 )
+from increment.semantics.models import CupedCovariate, CupedCovariateBinding, Measure
 
 
 def test_with_views_adds_to_declared_views():
@@ -555,7 +557,7 @@ def test_snapshot_id_is_part_of_identity():
     assert CellIdentity.from_row(row).source_snapshot_id is None
 
 
-def test_method_config_hash_ignores_name_and_tracks_every_other_field():
+def test_method_config_hash_ignores_name_and_tracks_reduction_covariate_and_folds():
     method_instance_id = "m"
     assert method_config_hash(
         Method(name="alpha"), method_instance_id=method_instance_id
@@ -1226,6 +1228,146 @@ def test_method_config_hash_matches_hand_built_golden_payload():
     assert method_config_hash(
         method, implementations, method_instance_id="method-1"
     ) == _golden_contract_hash("method_config", expected)
+
+
+_PRE_REVENUE = CupedCovariate(name="pre_revenue", kind="continuous")
+
+
+def test_scalar_cuped_config_hash_payload_is_pinned():
+    property_binding = CupedCovariateBinding(name="history_a", kind="continuous", property="tenure")
+    measure = Measure(fact="purchase", aggregation="sum")
+    measure_binding = CupedCovariateBinding(
+        name="purchases_pre", kind="continuous", missing="zero", measure=measure
+    )
+    cases = [
+        (
+            _PRE_REVENUE,
+            {"name": "pre_revenue", "kind": "continuous", "missing": "refuse"},
+        ),
+        (
+            property_binding,
+            {
+                "name": "history_a",
+                "kind": "continuous",
+                "missing": "refuse",
+                "property": "tenure",
+                "source": None,
+                "measure": None,
+            },
+        ),
+        (
+            measure_binding,
+            {
+                "name": "purchases_pre",
+                "kind": "continuous",
+                "missing": "zero",
+                "property": None,
+                "source": None,
+                "measure": measure.model_dump(mode="json"),
+            },
+        ),
+        (None, None),
+    ]
+    for covariate, expected in cases:
+        assert scalar_cuped_config_hash(covariate) == _golden_contract_hash(
+            "method_config_v2", {"variance_reduction": "cuped", "covariate": expected}
+        )
+
+
+class _Wider(Method):
+    extra: int | None = None
+
+
+def test_scalar_cuped_hash_is_stable_for_a_method_field_left_at_its_default():
+    wider = method_config_hash(_Wider.cuped(covariates=_PRE_REVENUE), method_instance_id="m")
+    plain = method_config_hash(Method.cuped(covariates=_PRE_REVENUE), method_instance_id="m")
+    assert wider == plain == scalar_cuped_config_hash(_PRE_REVENUE)
+
+
+def test_scalar_cuped_hash_folds_in_method_fields_set_away_from_their_default():
+    covariate = {"name": "pre_revenue", "kind": "continuous", "missing": "refuse"}
+    cases = [
+        (
+            _Wider(name="cuped", variance_reduction="cuped", covariates=(_PRE_REVENUE,), extra=3),
+            {"extra": 3},
+        ),
+        (
+            Method(
+                name="cuped",
+                variance_reduction="cuped",
+                covariates=(_PRE_REVENUE,),
+                procedure="unadjusted",
+                folds=4,
+            ),
+            {"folds": 4, "procedure": "unadjusted"},
+        ),
+    ]
+    for method, non_default in cases:
+        assert method_config_hash(method, method_instance_id="m") == _golden_contract_hash(
+            "method_config_v2",
+            {
+                "variance_reduction": "cuped",
+                "covariate": covariate,
+                "non_default_fields": non_default,
+            },
+        )
+
+
+def test_scalar_cuped_method_with_a_learner_and_no_implementation_ref_refuses():
+    method = Method(
+        name="cuped",
+        variance_reduction="cuped",
+        covariates=(_PRE_REVENUE,),
+        propensity_learner=lambda: None,
+    )
+    with pytest.raises(CodedError) as raised:
+        method_config_hash(method, method_instance_id="m")
+    assert raised.value.code == "kernel.method.implementation_ref_missing"
+
+
+def test_observational_method_with_cuped_keeps_its_full_method_config_hash():
+    for folds in (5, 3):
+        method = Method(name="dml", variance_reduction="cuped", covariates="pre", folds=folds)
+        assert method_config_hash(method, method_instance_id="m") == _golden_contract_hash(
+            "method_config",
+            {
+                "variance_reduction": "cuped",
+                "conversion_inference": "auto",
+                "covariates": [{"name": "pre", "kind": "continuous", "missing": "refuse"}],
+                "procedure": None,
+                "propensity_learner": None,
+                "outcome_learner": None,
+                "folds": folds,
+            },
+        )
+
+
+def test_other_methods_keep_their_hash_kind():
+    unadjusted = {
+        "variance_reduction": "none",
+        "conversion_inference": "auto",
+        "covariates": None,
+        "procedure": None,
+        "propensity_learner": None,
+        "outcome_learner": None,
+        "folds": None,
+    }
+    assert method_config_hash(
+        Method(name="unadjusted"), method_instance_id="m"
+    ) == _golden_contract_hash("method_config", unadjusted)
+    second = CupedCovariate(name="sessions_pre", kind="continuous")
+    multicovariate = Method.cuped_multicovariate(covariates=[_PRE_REVENUE, second])
+    assert method_config_hash(multicovariate, method_instance_id="m") == _golden_contract_hash(
+        "method_config",
+        {
+            **unadjusted,
+            "variance_reduction": "cuped_multicovariate",
+            "covariates": [
+                {"name": "pre_revenue", "kind": "continuous", "missing": "refuse"},
+                {"name": "sessions_pre", "kind": "continuous", "missing": "refuse"},
+            ],
+        },
+    )
 
 
 def test_analysis_spec_hash_matches_hand_built_golden_payload():

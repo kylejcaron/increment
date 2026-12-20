@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 import polars as pl
 import pytest
 
-from increment import from_frame, run
+from increment import CupedCovariate, Method, from_frame, run
 from increment.errors import CapabilityError, InvalidRequestError
 from increment.frame import MetricSpec
 from increment.historical_prior_evidence import (
@@ -20,7 +20,10 @@ from increment.historical_prior_evidence import (
 from increment.semantics.design import Randomized
 from increment.store import ParquetResultsStore
 from increment.synthesis import Replication, ReplicationSet, capture
+from tests.refusal_registry import walk_refusal_registries
 from tests.test_replication_evidence import _member, _roster
+
+_WORKING_LIKELIHOOD = "portfolio.historical_prior.sampling_profile_unsupported"
 
 
 @pytest.fixture
@@ -28,20 +31,34 @@ def terminal():
     return _terminal()
 
 
-def _terminal(counts=(197, 203), *, scheme="independent"):
+_CUPED = Method.cuped(covariates=CupedCovariate(name="pre_rev", kind="continuous"))
+_MULTICOVARIATE = Method.cuped_multicovariate(covariates=["pre_rev", "pre_sessions"])
+
+
+def _terminal(counts=(197, 203), *, scheme="independent", decision=None, sensitivity=()):
+    total = sum(counts)
     experiment, reader = from_frame(
         pl.DataFrame(
             {
-                "unit": range(sum(counts)),
+                "unit": range(total),
                 "arm": ["control"] * counts[0] + ["treatment"] * counts[1],
-                "rev": [10 + (i % 17) / 10 + (i >= counts[0]) * 0.1 for i in range(sum(counts))],
+                "rev": [10 + (i % 17) / 10 + (i >= counts[0]) * 0.1 for i in range(total)],
+                "pre_rev": [float(i % 7) + (i % 3) / 5 for i in range(total)],
+                "pre_sessions": [float(i % 5) + (i % 11) / 7 for i in range(total)],
             }
         ),
         shape="summary",
         unit="unit",
         group="arm",
         experiment_id="signed-terminal",
-        metrics=[MetricSpec(name="rev", type="mean")],
+        metrics=[
+            MetricSpec(
+                name="rev",
+                type="mean",
+                decision_method=decision,
+                sensitivity_methods=sensitivity,
+            )
+        ],
         design=Randomized(
             control_group="control",
             allocation={"control": 0.5, "treatment": 0.5},
@@ -51,11 +68,11 @@ def _terminal(counts=(197, 203), *, scheme="independent"):
     return run(experiment, reader, run_id="original-terminal")
 
 
-def _history(terminal, *, phase="training", committed_at=None):
+def _history(terminal, *, phase="training", committed_at=None, method=None):
     t = terminal.run.committed_at if committed_at is None else committed_at
     day = timedelta(days=1)
     entered = t - day
-    actual = _member(terminal.run.experiment_id).model_copy(
+    actual = _member(terminal.run.experiment_id, method=method).model_copy(
         update={
             "intervention_class": "checkout",
             "intervention": "new-v2",
@@ -312,3 +329,70 @@ def test_sampling_basis_selected_after_first_enrollment_is_refused(terminal):
             ),
         )
     assert error.value.code == "portfolio.historical_prior.chronology"
+
+
+def test_prior_returns_a_captured_sensitivity_estimate_as_working_likelihood():
+    terminal = _terminal((200, 200), decision=_CUPED, sensitivity=(Method.unadjusted(),))
+    history, member = _history(terminal)
+    record = capture(member, terminal.envelope, scale="difference")
+    assert record.binding is not None
+    assert record.binding.identity.key.method_role == "sensitivity"
+    (row,) = capture_phase(history, "training", {member.experiment_id: _pin(terminal)})
+    assert row.record is None and row.reason is not None
+    assert row.reason.code == _WORKING_LIKELIHOOD
+    assert row.reason.context["run_method"] == "randomized.unadjusted"
+    assert row.reason.context["method_role"] == "sensitivity"
+
+
+@pytest.mark.parametrize(
+    ("decision", "sensitivity", "code"),
+    [
+        pytest.param(_CUPED, (), "synthesis.target_mismatch", id="cuped-only"),
+        pytest.param(
+            _CUPED,
+            (Method.cuped(covariates="pre_rev", name="second"),),
+            "synthesis.target_mismatch",
+            id="cuped-with-cuped-sensitivity",
+        ),
+        pytest.param(
+            _MULTICOVARIATE,
+            (Method.unadjusted(),),
+            "synthesis.target_mismatch",
+            id="multicovariate-with-unadjusted-sensitivity",
+        ),
+        pytest.param(
+            _MULTICOVARIATE,
+            (Method.cuped_multicovariate(covariates=["pre_rev", "pre_sessions"], name="again"),),
+            "synthesis.unsupported_evidence",
+            id="multicovariate-with-multicovariate-sensitivity",
+        ),
+    ],
+)
+def test_prior_refusal_codes_for_cuped_runs(decision, sensitivity, code):
+    terminal = _terminal((200, 200), decision=decision, sensitivity=sensitivity)
+    history, member = _history(terminal)
+    with pytest.raises((InvalidRequestError, CapabilityError)) as error:
+        capture_phase(history, "training", {member.experiment_id: _pin(terminal)})
+    assert error.value.code == code
+
+
+def test_prior_does_not_admit_a_captured_cuped_record():
+    terminal = _terminal((200, 200), decision=_CUPED)
+    history, member = _history(terminal, method=_CUPED)
+    record = capture(member, terminal.envelope, scale="difference")
+    assert record.binding is not None and record.y is not None
+    assert record.binding.identity.estimator_id == "randomized.cuped"
+    (row,) = capture_phase(history, "training", {member.experiment_id: _pin(terminal)})
+    assert row.record is None and row.reason is not None
+    assert row.reason.code == _WORKING_LIKELIHOOD
+    assert row.reason.context["run_method"] == "randomized.cuped"
+    assert row.reason.context["method_role"] == "decision"
+
+
+def test_non_admission_reason_context_renders_through_its_own_spec():
+    terminal = _terminal((200, 200), decision=_CUPED)
+    history, member = _history(terminal, method=_CUPED)
+    (row,) = capture_phase(history, "training", {member.experiment_id: _pin(terminal)})
+    assert row.reason is not None
+    ((_owner, spec),) = walk_refusal_registries()[row.reason.code]
+    assert isinstance(spec.render(**row.reason.context), str)

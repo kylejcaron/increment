@@ -4273,6 +4273,7 @@ _SYNTHESIS_REASONS = (
     "synthesis.not_applicable",
     "synthesis.numeric_range",
     "synthesis.metric_definitions_differ",
+    "synthesis.covariate_fill_share_unmeasured",
     "run_not_added",
     "results.component.unavailable",
     "estimation.tails.unresolvable",
@@ -4283,6 +4284,7 @@ _QUALIFICATIONS = (
     "new_setting_not_an_independent_draw",
     "member_checks_not_met",
     "estimated_se_not_qualified",
+    "adjusted_estimate_not_qualified",
 )
 _NOT_ESTIMATED = "Spread between experiments not estimated: "
 

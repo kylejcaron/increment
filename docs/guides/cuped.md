@@ -14,7 +14,14 @@ example, last month's spending predicts this month's revenue.
 
 Supply one row per unit with its outcome and pre-experiment measurement
 (the **covariate**). This complete example compares unadjusted inference with
-scalar CUPED as a sensitivity analysis:
+scalar CUPED as a sensitivity analysis. It passes the decision method to `run`,
+which applies it to every metric. To combine experiments through an archive,
+bind each metric's method instead, as in
+[combining CUPED results](#combining-cuped-results-across-experiments): a run
+given a method in `run` cannot be saved with `results_store=`, and if you save it
+afterwards with `store.put(result.run)`, `add_run` warns
+`portfolio.archive.run_method_mismatch` for each metric declared unadjusted that
+the run gave no unadjusted estimate.
 
 ```python
 import numpy as np
@@ -182,6 +189,56 @@ Here only `purchase_rate` gets both methods. Call-wide methods passed to
 artifacts and moments, use the [source contracts](../reference/variance-reduction.md#in-yaml-definitions).
 Fixed-horizon panels require covariates constant within each unit and support
 only unwindowed mean/ratio CUPED; see [panel restrictions](../reference/variance-reduction.md#dataframe-covariates).
+
+## Combining CUPED results across experiments
+
+[Replication synthesis](replication-synthesis.md#combine-cuped-estimates) combines
+one declared estimate per experiment. Bind CUPED to each metric, as synthesis needs:
+
+```python
+revenue = increment.MetricSpec(
+    name="revenue",
+    type="mean",
+    decision_method=increment.Method.cuped(
+        covariates=increment.CupedCovariate(name="pre_revenue", kind="continuous")
+    ),
+)
+```
+
+Synthesis checks a CUPED estimate against the covariate the run names. The implicit
+`n_pre_periods` total names none:
+
+```yaml
+    n_pre_periods: 14
+    plan:
+      primary:
+        metric: revenue
+        decision_method: {name: cuped, variance_reduction: cuped}
+```
+
+Bind the same pre-period total as a named measure instead:
+
+```yaml
+    n_pre_periods: 14
+    plan:
+      primary:
+        metric: revenue
+        decision_method:
+          name: cuped
+          variance_reduction: cuped
+          covariates:
+            - name: pre_revenue
+              kind: continuous
+              missing: zero
+              measure: {fact: purchase, aggregation: sum}
+```
+
+`missing: zero` counts a unit without pre-period events as zero, as `n_pre_periods`
+does. Make this change before the experiment's first run is added to an archive;
+after that, its declaration is fixed. A covariate declared `missing="zero"` or
+`missing="impute"`, as in the first example, gives a combined point, and an
+interval once the coverage of that fill policy is qualified; until then the interval
+is withheld with reason `covariate_missing_not_qualified`.
 
 ## When CUPED does nothing
 

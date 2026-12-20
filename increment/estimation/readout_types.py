@@ -71,7 +71,34 @@ from increment.estimation.sequential_result import AsymptoticSequentialResult
 from increment.sequential_state import SequentialCheckpoint, SequentialSnapshot
 
 if TYPE_CHECKING:
+    from increment.declarations import Method
     from increment.kernel.contracts import View
+    from increment.semantics.models import Metric
+
+
+@dataclass(frozen=True, slots=True)
+class CellMethods:
+    """The method each estimated cell ran, keyed ``(metric, method name, role)``.
+
+    ``metrics`` holds the metric each of those cells estimated, by name.
+    """
+
+    methods: Mapping[tuple[str, str, str], Method]
+    metrics: Mapping[str, Metric]
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "methods", _FrozenMapping(self.methods))
+        object.__setattr__(self, "metrics", _FrozenMapping(self.metrics))
+
+    def merge(self, other: CellMethods) -> CellMethods:
+        """The union of two records; one key never names two methods or metrics."""
+        for key, method in other.methods.items():
+            if self.methods.get(key, method) != method:
+                raise AssertionError(key)
+        for name, metric in other.metrics.items():
+            if self.metrics.get(name, metric) != metric:
+                raise AssertionError(name)
+        return CellMethods({**self.methods, **other.methods}, {**self.metrics, **other.metrics})
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,6 +107,7 @@ class ScopedReadout:
     scope: View | None
     options: Mapping[str, object]
     analysis_spec_hash: str | None = None
+    cell_methods: CellMethods | None = None
 
 
 @dataclass(frozen=True, slots=True)

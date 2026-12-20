@@ -154,7 +154,7 @@ from increment.sequential_state import SequentialSnapshot, require_public_laws, 
 if TYPE_CHECKING:
     from increment.decision import AdvisoryKey, CompiledDecisionPlan, DecisionComputation
     from increment.estimation.advisory import ReadoutAdvisory
-    from increment.estimation.readout_types import ReadoutMetadata
+    from increment.estimation.readout_types import CellMethods, ReadoutMetadata
     from increment.result_envelope import ResultCell
 
 Renderer = Callable[..., str]
@@ -1087,6 +1087,8 @@ class EstimateList[M: BaseModel](list[M]):
     _model: ClassVar[type[BaseModel]]
     _summary_columns: ClassVar[tuple[str, ...] | None] = None
     _default_backend: Backend | None
+    # The methods an executed view ran; runtime only, never serialized or copied.
+    _cell_methods: CellMethods | None
 
     def __init__(
         self,
@@ -1110,6 +1112,7 @@ class EstimateList[M: BaseModel](list[M]):
         self._envelope_view = envelope_view
         self._envelope_completion_policy = completion_policy
         self._persisted_cells = None
+        self._cell_methods = None
         validate_collection(self, metadata)
 
     def _current_metadata(self, metadata: ReadoutMetadata | None) -> ReadoutMetadata | None:

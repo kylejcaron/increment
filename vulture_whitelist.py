@@ -13,3 +13,5 @@ RawOutcomeSource  # increment/estimation/winsor.py:59, increment/readouts/_metri
 case
 algo
 fmt
+sampling_basis_declared  # increment/historical_prior_evidence.py: a context key the
+# refusal renderer names so its signature guards the reason's context.

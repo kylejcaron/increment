@@ -309,6 +309,25 @@ experiment's plan assigned to each arm: a combined result shows an interval only
 when every experiment has both counts and each is at least 200. When any
 experiment lacks them, every interval is withheld.
 
+A `methods` column declares the estimate each experiment contributes to replication
+synthesis. Each cell holds one mapping of metric name to `Method`, as
+`register(..., methods=)` takes it, in a pandas object column or a Polars `pl.Object`
+column; build that column in Python, because no catalog export holds `Method` objects. A
+null cell leaves every metric of that experiment unadjusted. A run saved before this release
+refuses a CUPED declaration at `add_run` (`synthesis.target_mismatch`, reason
+`recorded_before_cuped_hash_format`), so a backfill leaves those experiments' `methods` cells
+null: each such run then contributes its unadjusted sensitivity estimate when it has one, and
+CUPED is declared only for experiments rerun with this release. A run that `add_run` records
+with the `portfolio.archive.run_method_mismatch` warning cannot contribute to that metric;
+when it cannot be rerun, combine without it with
+`combine(..., experiments=[...], inclusion_rule="runs without an unadjusted estimate of this metric")`,
+listing the experiments the warnings did not name. Choose each experiment's method by a rule
+fixed without looking at estimates, for example the decision method its original analysis
+used where the archive can take it; never choose it by comparing an experiment's estimates.
+When `add_run` refused a CUPED declaration with reason `recorded_before_cuped_hash_format`,
+it recorded nothing, so clear the declaration with
+`register(<ID>, replace=True, ..., methods={})` and add the run again.
+
 `register_frame` checks every row before it keeps any, so when a row refuses,
 nothing is registered. The refusal carries the first refusing row's code, and its
 `field` names the column to correct. Most refusals name the row in `model`, counted
@@ -442,6 +461,9 @@ If `register_frame` refuses:
   archive already holds it, and the import never replaces an experiment. Remove the
   repeated row, or correct the existing experiment with
   `register(..., replace=True)`.
+- `portfolio.archive.missing_entry` naming a `metric`: a key of that row's `methods` cell is
+  not a metric of its program, and `action` names the experiment. Correct the key, or add the
+  metric to the program with `add_program(..., replace=True)`.
 - `portfolio.archive.missing_entry` with `field` set to `program`: `model` names the
   row that uses it. Declare the program with `add_program` first, or correct its name.
 - `synthesis.target_mismatch`: the row's `control` or `treatment`, named in `field`,
