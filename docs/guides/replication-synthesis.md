@@ -648,11 +648,11 @@ cuped_combined = cuped_archive.combine(
 )
 assert cuped_combined.mean.point is not None
 assert abs(cuped_combined.mean.point + 1 / 3) < 1e-9
-assert cuped_combined.mean.lower is None
+assert cuped_combined.mean.lower is not None and cuped_combined.prediction.lower is not None
 ```
 
-The combined point matches the CUPED example above, and its intervals are
-withheld for the same reason. To register an experiment by ID before it exists,
+The combined point matches the CUPED example above, and both intervals are offered
+for the same reason. To register an experiment by ID before it exists,
 pass the same `Method` object its metric will bind:
 `archive.register("checkout-cuped-east", ..., methods={"revenue": cuped})`.
 For a definitions experiment, register the experiment itself, or
@@ -1126,10 +1126,13 @@ combined rows only.
 A combined interval needs, from every experiment, planned and observed arms of
 at least 200 units each, `finite_variance=True`, `positive_ratio_scale=True` on
 the `log_ratio` scale, and an assignment check on its run that found no
-imbalance. When an experiment misses one of these and that is the reason the
-interval is withheld, the combined row's Note says so, and the notes below the
-table give one line per missed check, such as "Experiments planned with fewer
-than 200 units in an arm: north", naming the experiments that missed it.
+imbalance; a CUPED experiment also needs equal planned arms and no covariate
+imbalance warning. When an experiment misses one of these and that is the
+reason the interval is withheld, the combined row's Note says so, and the notes
+below the table give one line per missed check, such as "Experiments planned
+with fewer than 200 units in an arm: north", naming the experiments that missed
+it. When a combined interval rests on a CUPED experiment that fills missing
+covariate values, a note below the table says so.
 
 The notes below the table also report the spread between experiments, one
 statistic at a time, each followed by how to read it:
