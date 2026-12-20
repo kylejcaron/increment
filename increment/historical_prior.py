@@ -281,7 +281,8 @@ class PriorHeader:
             refuse(_CHRONOLOGY, experiment_id=eid, reason="baseline declared after training began")
         if _aware(history.holdout.registered_at, eid) > _aware(history.frozen_at, eid):
             refuse(_CHRONOLOGY, experiment_id=eid, reason="holdout registered after freeze")
-        if not history.holdout.roster.new_setting_independent_draw:
+        # Stated, not assumed: synthesis's unstated default does not qualify a prior.
+        if history.holdout.roster.new_setting_independent_draw is not True:
             refuse(
                 _TARGET, experiment_id=eid, reason="holdout is not declared as independent draws"
             )

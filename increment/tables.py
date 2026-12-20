@@ -2447,6 +2447,15 @@ _REASON_TEXT: dict[str, str] = {
         "with only part of each experiment's units filled, and how many units each one filled "
         "is not recorded."
     ),
+    "synthesis.assumptions_defaulted": (
+        "The set does not state these assumptions; the new-setting interval depends most on "
+        "the Normal shape of the effects between settings. To state your own, pass "
+        "setting_effects= and new_setting_independent_draw= to combine."
+    ),
+    "synthesis.study_count_beyond_measured": (
+        "The combined intervals are expected to keep their coverage for more experiments than "
+        "were checked, but coverage was not measured at this size."
+    ),
     RUN_NOT_ADDED: "No run has been added for this experiment yet.",
     SUMMARY_MISSING: "This experiment has no run and no row in the summary table.",
     SUMMARY_NOT_ADJUSTED: (
@@ -2457,19 +2466,20 @@ _REASON_TEXT: dict[str, str] = {
     "estimation.tails.unresolvable": "This experiment's interval is too wide to compute.",
 }
 _QUALIFICATION_TEXT: dict[_ComponentQualification, str] = {
-    "study_count_outside_2_to_30": (
-        "No interval: intervals are checked only for 2 to 30 experiments. With more than "
-        "30, combine at most 30 chosen without looking at their results, such as the 30 "
-        "most recent: pass their IDs as experiments= and say how you chose them in "
-        "inclusion_rule=."
+    "study_count_outside_qualified_range": (
+        "No interval: intervals for more than 30 experiments are not checked yet on the "
+        "log-ratio scale or with a CUPED estimate. Combine at most 30 chosen without looking "
+        "at their results, such as the 30 most recent: pass their IDs as experiments= and say "
+        "how you chose them in inclusion_rule=."
     ),
     "setting_effect_distribution_unspecified": (
-        "No interval: state how effects vary between settings with "
-        'setting_effects="approximately_normal" and a rationale.'
+        'No interval: setting_effects="unspecified" withholds it. Pass '
+        'setting_effects="approximately_normal" if true effects vary between settings '
+        "roughly like a Normal distribution."
     ),
     "new_setting_not_an_independent_draw": (
-        "No interval: declare new_setting_independent_draw=True only if a new setting is "
-        "like a random draw from these."
+        "No interval: new_setting_independent_draw=False withholds it. Pass True only if a "
+        "new setting is like a random draw from these."
     ),
     "member_checks_not_met": (
         "No interval: the experiments named in the notes below do not meet the checks "
@@ -2537,6 +2547,13 @@ _FAILED_CHECK_ROUTE = (
     "it with ExperimentArchive.exclude."
 )
 _NOT_CHECKED = "synthesis.assignment_not_checked"
+_ASSUMED = "synthesis.assumptions_defaulted"
+_BEYOND_MEASURED = "synthesis.study_count_beyond_measured"
+# Each assumption ``synthesis.assumptions_defaulted`` names, completing "Assumed: <texts>.".
+_ASSUMPTION_TEXT = {
+    "setting_effects": "true effects vary between settings roughly like a Normal distribution",
+    "new_setting_independent_draw": "a new setting is like a random draw from these",
+}
 _NOT_QUALIFIED = "synthesis.interval_not_qualified"
 _NOTE_REASONS = (
     "reason",
@@ -2553,6 +2570,25 @@ def _reason_sentence(reason: EvidenceReason) -> str:
     if reason.code == _NOT_QUALIFIED:
         return _QUALIFICATION_TEXT[cast("_ComponentQualification", reason.context["reason"])]
     return _REASON_TEXT[reason.code]
+
+
+def _caution_note(caution: EvidenceReason, by_id: Mapping[str, str]) -> str:
+    """A caution's sentence, led by the experiments, assumptions or counts it names."""
+    sentence = _reason_sentence(caution)
+    context = caution.context
+    if caution.code == _NOT_CHECKED:
+        names = ", ".join(by_id[eid] for eid in cast(Sequence[str], context["experiment_ids"]))
+        return f"Experiments whose assignment was not checked: {names}. {sentence}"
+    if caution.code == _ASSUMED:
+        assumed = cast(Sequence[str], context["assumptions"])
+        return f"Assumed: {'; '.join(_ASSUMPTION_TEXT[a] for a in assumed)}. {sentence}"
+    if caution.code == _BEYOND_MEASURED:
+        k, measured = context["k"], context["k_measured"]
+        return (
+            f"This set has {k:,} experiments; the intervals were checked with up to "
+            f"{measured:,}. {sentence}"
+        )
+    return sentence
 
 
 def _member_check_text(reason: EvidenceReason) -> str:
@@ -2767,13 +2803,7 @@ def synthesis_table(
             "Expected for rows of other programs or metrics; otherwise check how experiment "
             "IDs and metric names are spelled."
         )
-    for caution in result.cautions:
-        sentence = _reason_sentence(caution)
-        if caution.code == _NOT_CHECKED:
-            unchecked = cast(Sequence[object], caution.context["experiment_ids"])
-            names = ", ".join(by_id[eid] for eid in unchecked)
-            sentence = f"Experiments whose assignment was not checked: {names}. {sentence}"
-        source_notes.append(sentence)
+    source_notes.extend(_caution_note(caution, by_id) for caution in result.cautions)
 
     table = _readout_coef_table_type(ct.CoefTable)(
         frame,

@@ -50,9 +50,9 @@ def _training(registered: int) -> tuple[Member, ...]:
     return tuple(_slot(f"train-{i}", 1) for i in range(registered))
 
 
-def _header(heldout: int, *, training: int = 5) -> PriorHeader:
+def _header(heldout: int, *, training: int = 5, draw: bool | None = True) -> PriorHeader:
     cohort = _roster(*(_slot(f"holdout-{i:03}", 6) for i in range(heldout))).model_copy(
-        update={"model": "exchangeable", "new_setting_independent_draw": True}
+        update={"model": "exchangeable", "new_setting_independent_draw": draw}
     )
     return PriorHeader(
         history=History(
@@ -105,6 +105,15 @@ def test_qualification_before_freeze_is_rejected_across_the_repeated_hour():
     with pytest.raises(InvalidRequestError) as error:
         capture_phase(history, "holdout", {}, qualification_at=time.replace(minute=45, fold=0))
     assert error.value.code == "portfolio.historical_prior.chronology"
+
+
+@pytest.mark.parametrize("draw", [None, False])
+def test_holdout_must_state_that_a_new_setting_is_an_independent_draw(draw):
+    # Synthesis assumes an unstated draw; a learned prior does not.
+    assert _header(1).history.holdout.roster.new_setting_independent_draw is True
+    with pytest.raises(InvalidRequestError) as error:
+        _header(1, draw=draw)
+    assert error.value.code == "synthesis.target_mismatch"
 
 
 def test_missing_history_cutoff_has_a_coded_error():

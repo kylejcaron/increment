@@ -139,7 +139,8 @@ records = archive.records(store, replications)
 corpus = archive.corpus(store, "checkout-v1", selection="outcome_independent")
 pooled = synthesize(replications, records)
 assert pooled.method == "exchangeable_equal_weight" and abs(pooled.mean.point - 0.1) < 1e-10
-assert pooled.mean.lower is None and pooled.cautions == ()
+assert pooled.mean.lower is not None and pooled.mean.lower < 0 < pooled.mean.upper
+assert [caution.code for caution in pooled.cautions] == ["synthesis.assumptions_defaulted"]
 corpus = EvidenceCorpus.from_json(corpus.to_json())
 relationship = estimate_trial_relationship(corpus, metrics=metrics)
 assert relationship.experiment_ids == markets and relationship.unavailable_reason is None
@@ -204,8 +205,10 @@ priors never read the paired summaries; the corpus does. Keep the summaries of
 removed runs too: a program report or `corpus(..., as_of=)` at a cutoff when a
 removed run was on record replays its summary.
 
-The estimated average across these four markets is **$0.10 per account**; this
-roster does not qualify for an interval. With three markets and three metrics,
+The estimated average across these four markets is **$0.10 per account**, with
+a 95% interval of about −$0.73 to +$0.93. The set does not state how effects
+vary between markets, so the interval assumes roughly Normal setting effects
+and `pooled.cautions` says so. With three markets and three metrics,
 the corrected covariance is unavailable: add comparable experiments or request
 fewer metrics. The observed correlation is not the corrected correlation.
 Neither establishes that one metric is a valid surrogate for another. A pooled

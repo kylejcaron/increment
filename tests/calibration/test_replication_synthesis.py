@@ -79,7 +79,13 @@ def test_exchangeable_setting_declaration_controls_interval_reason_on_replay():
     from tests.test_replication_evidence import _roster
 
     a, b = _member("market-a"), _member("market-b")
-    roster = _roster(a, b).model_copy(update={"model": "exchangeable"})
+    roster = _roster(a, b).model_copy(
+        update={
+            "model": "exchangeable",
+            "setting_effects": "unspecified",
+            "new_setting_independent_draw": False,
+        }
+    )
     records = tuple(
         capture(
             member, _terminal(member.experiment_id, n_control=200, n_treat=200), scale=roster.scale

@@ -1272,8 +1272,11 @@ intervals null, with its `reason`, such as `assignment_check_failed` for an
 assignment check that found an imbalance; the combined estimate, weights and
 leave-one-out estimates stay. `result.cautions` names what an interval rests on
 without being checked, such as `synthesis.assignment_not_checked` with the
-`experiment_ids` whose assignment was not checked; it is derived from the
-records, so a result read back with `from_json` has the same cautions.
+`experiment_ids` whose assignment was not checked,
+`synthesis.assumptions_defaulted` with the setting `assumptions` the set left
+unstated, or `synthesis.study_count_beyond_measured` with `k` experiments past
+the `k_measured` the intervals were checked with; it is derived from the
+result, so a result read back with `from_json` has the same cautions.
 `result.qualification_version` names the qualification the intervals follow:
 `replication_v3` for a set without a CUPED estimate, `replication_v2` for one
 with.

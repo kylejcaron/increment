@@ -1966,9 +1966,9 @@ class ExperimentArchive:
         inclusion_rule: str | None = None,
         independence_basis: str | None = None,
         model_rationale: str | None = None,
-        setting_effects: Literal["approximately_normal", "unspecified"] = "unspecified",
+        setting_effects: Literal["approximately_normal", "unspecified"] | None = None,
         setting_effects_rationale: str | None = None,
-        new_setting_independent_draw: bool = False,
+        new_setting_independent_draw: bool | None = None,
         planned_split: tuple[int, int] | Mapping[str, tuple[int, int]] | None = None,
     ) -> SynthesisResult:
         """Combine a program's recorded runs, summary table rows, or both into one result.
@@ -2011,6 +2011,12 @@ class ExperimentArchive:
         planned counts take precedence, and a run is checked against its own design.
         Without either, the row's assignment is not checked and ``result.cautions``
         names the experiment.
+
+        For ``model="exchangeable"``, leaving ``setting_effects`` or
+        ``new_setting_independent_draw`` unset assumes roughly Normal setting effects
+        and a new setting like a random draw from these; ``result.cautions`` names each
+        assumption an interval relies on. Pass ``"unspecified"`` or ``False`` to
+        withhold the intervals that need it.
         """
         method = "ExperimentArchive.combine"
         if store is None and summaries is None:
@@ -2112,9 +2118,9 @@ class ExperimentArchive:
         dependence: Literal["independent", "dependent", "unknown"] = "independent",
         independence_basis: str | None = None,
         model_rationale: str | None = None,
-        setting_effects: Literal["approximately_normal", "unspecified"] = "unspecified",
+        setting_effects: Literal["approximately_normal", "unspecified"] | None = None,
         setting_effects_rationale: str | None = None,
-        new_setting_independent_draw: bool = False,
+        new_setting_independent_draw: bool | None = None,
     ) -> ReplicationSet:
         """Build the ``ReplicationSet`` that ``synthesize`` takes, one member per experiment.
 
@@ -2157,9 +2163,9 @@ class ExperimentArchive:
         dependence: Literal["independent", "dependent", "unknown"],
         independence_basis: str | None,
         model_rationale: str | None,
-        setting_effects: Literal["approximately_normal", "unspecified"],
+        setting_effects: Literal["approximately_normal", "unspecified"] | None,
         setting_effects_rationale: str | None,
-        new_setting_independent_draw: bool,
+        new_setting_independent_draw: bool | None,
     ) -> ReplicationSet:
         """Build a program's set; ``method`` is the public method its refusals name."""
         declared, entries = self._select(program, experiments, method)

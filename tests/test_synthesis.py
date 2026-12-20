@@ -483,6 +483,73 @@ def test_qualified_intervals_match_for_live_and_replayed_evidence():
     assert descriptive.prediction.interval_reason.code == "synthesis.interval_not_qualified"
 
 
+@pytest.mark.parametrize(
+    ("declared", "mean", "prediction", "assumed"),
+    [
+        ({}, True, True, ("setting_effects", "new_setting_independent_draw")),
+        ({"new_setting_independent_draw": False}, True, False, ("setting_effects",)),
+        (
+            {"setting_effects": "approximately_normal"},
+            True,
+            True,
+            ("new_setting_independent_draw",),
+        ),
+        (
+            {"setting_effects": "approximately_normal", "new_setting_independent_draw": True},
+            True,
+            True,
+            (),
+        ),
+        ({"setting_effects": "unspecified"}, False, False, ()),
+    ],
+)
+def test_unstated_setting_assumptions_are_assumed_and_named(declared, mean, prediction, assumed):
+    from increment.synthesis import SynthesisResult, synthesize
+
+    result = synthesize(*_difference_runs({"model": "exchangeable", **declared}, (200, 200, 200)))
+    stated = synthesize(*_difference_runs(_QUALIFIED, (200, 200, 200)))
+    assert (result.mean.lower is not None, result.prediction.lower is not None) == (
+        mean,
+        prediction,
+    )
+    if mean:
+        assert result.mean == stated.mean
+    if prediction:
+        assert result.prediction == stated.prediction
+    cautions = [
+        dict(c.context) for c in result.cautions if c.code == "synthesis.assumptions_defaulted"
+    ]
+    assert cautions == ([{"assumptions": assumed}] if assumed else [])
+    reopened = SynthesisResult.from_json(result.to_json())
+    assert reopened.cautions == result.cautions
+    assert reopened.roster.setting_effects == declared.get("setting_effects")
+
+
+@pytest.mark.parametrize(
+    ("update", "refused"),
+    [
+        ({}, False),
+        ({"setting_effects": "unspecified", "new_setting_independent_draw": False}, False),
+        ({"setting_effects": "approximately_normal"}, True),
+        ({"new_setting_independent_draw": True}, True),
+        ({"model": "exchangeable", "setting_effects": "approximately_normal"}, False),
+    ],
+)
+def test_set_declarations_are_optional_and_a_common_set_refuses_a_setting_claim(update, refused):
+    from increment.errors import InvalidRequestError
+    from increment.synthesis import ReplicationSet
+
+    payload = _roster(_member("checkout-a")).model_dump() | update
+    if refused:
+        with pytest.raises(InvalidRequestError) as error:
+            ReplicationSet.model_validate(payload)
+        assert error.value.code == "synthesis.target_mismatch"
+    else:
+        assert ReplicationSet.model_validate(payload).setting_effects == update.get(
+            "setting_effects"
+        )
+
+
 def test_common_effect_interval_is_withheld_on_both_scales():
     from increment.synthesis import capture, synthesize
 
@@ -510,26 +577,79 @@ def test_common_effect_interval_is_withheld_on_both_scales():
         assert result.prediction.interval_reason.code == "synthesis.not_applicable"
 
 
-@pytest.mark.integration
-def test_31_replications_keep_points_but_exceed_the_interval_domain():
-    from increment.synthesis import capture, synthesize
+@pytest.fixture(scope="module")
+def large_sets():
+    """1,001 unadjusted difference and 31 log-ratio and CUPED records, cloned from one run each."""
+    bases = {
+        "difference": _revenue_record("base", method=None),
+        "log_ratio": _revenue_record("base", method=None, scale="log_ratio"),
+        "cuped": _revenue_record("base"),
+    }
+    return {
+        kind: _clones(base, 1001 if kind == "difference" else 31) for kind, base in bases.items()
+    }
 
-    members = tuple(_member(f"checkout-{i:02}") for i in range(31))
-    records = tuple(
-        capture(m, _terminal(m.experiment_id, n_control=200, n_treat=200), scale="log_ratio")
-        for m in members
-    )
-    results = [
-        synthesize(
-            _roster(*members[:k]).model_copy(update={**_QUALIFIED, "scale": "log_ratio"}),
-            records[:k],
+
+def _clones(record, count: int):
+    """``count`` distinct experiments carrying ``record``'s run, with spread estimates."""
+    from increment.synthesis import Replication
+
+    payload = json.loads(record.to_json())
+    clones = []
+    for index in range(count):
+        eid = f"market-{index:04}"
+        member = payload["member"] | {
+            "experiment_id": eid,
+            "setting": eid,
+            "independence_group": eid,
+            "protocol_id": f"registry/{eid}/v1",
+        }
+        identity = payload["binding"]["identity"] | {
+            "experiment_id": eid,
+            "source_snapshot_id": f"snapshot-{eid}",
+        }
+        binding = payload["binding"] | {"identity": identity, "run_id": f"run-{eid}"}
+        y = payload["y"] + (index % 7 - 3) * 0.1
+        clones.append(
+            Replication.model_validate(payload | {"member": member, "binding": binding, "y": y})
         )
-        for k in (30, 31)
-    ]
-    assert results[0].mean.lower is not None and results[1].mean.lower is None
-    assert results[0].mean.point == results[1].mean.point
-    assert results[1].mean.interval_reason is not None
-    assert results[1].mean.interval_reason.context["reason"] == "study_count_outside_2_to_30"
+    return tuple(clones)
+
+
+@pytest.mark.parametrize(
+    ("kind", "k", "interval", "beyond"),
+    [
+        ("difference", 31, True, False),
+        ("difference", 1000, True, False),
+        ("difference", 1001, True, True),
+        ("log_ratio", 30, True, False),
+        ("log_ratio", 31, False, False),
+        ("cuped", 31, False, False),
+    ],
+)
+def test_study_count_limit_follows_the_measured_range(large_sets, kind, k, interval, beyond):
+    from increment.synthesis import SynthesisResult, synthesize
+
+    records = large_sets[kind][:k]
+    scale = "log_ratio" if kind == "log_ratio" else "difference"
+    roster = _roster(*(r.member for r in records)).model_copy(update={**_QUALIFIED, "scale": scale})
+    result = synthesize(roster, records)
+    assert result.mean.point is not None and result.prediction.center is not None
+    for part in (result.mean, result.prediction):
+        if interval:
+            assert part.lower is not None and part.interval_reason is None
+        else:
+            assert part.lower is None and part.interval_reason is not None
+            assert dict(part.interval_reason.context) == {
+                "reason": "study_count_outside_qualified_range",
+                "k": k,
+                "k_measured": 30,
+            }
+    cautions = [(c.code, dict(c.context)) for c in result.cautions]
+    assert cautions == (
+        [("synthesis.study_count_beyond_measured", {"k": k, "k_measured": 1000})] if beyond else []
+    )
+    assert SynthesisResult.from_json(result.to_json()).cautions == result.cautions
 
 
 @pytest.mark.parametrize(

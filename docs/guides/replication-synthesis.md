@@ -139,6 +139,16 @@ mean interval is about `[−$4.13, +$3.46]`; the wider new-effect interval is
 about `[−$25.18, +$24.51]`. Removing the assumption about the new setting
 withholds prediction without changing the mean.
 
+`setting_effects` and `new_setting_independent_draw` state what an
+exchangeable set assumes. Left out, the set still gets both intervals,
+assuming the true effects vary between settings roughly like a Normal
+distribution and a new setting is like a random draw from these, and
+`result.cautions` names each assumption an interval relies on
+(`synthesis.assumptions_defaulted`, with `assumptions`). The new-setting
+interval depends most on the Normal shape. Pass
+`setting_effects="unspecified"` or `new_setting_independent_draw=False` when
+an assumption does not hold; that withholds the intervals that need it.
+
 `result.heterogeneity` also reports **I²**; the section
 [See every experiment next to the combined effect](#see-every-experiment-next-to-the-combined-effect)
 says how to read it and when it is withheld.
@@ -286,20 +296,27 @@ result does not record how many units each experiment filled.
   its CUPED estimate when the member declares CUPED, as
   [below](#which-estimate-each-experiment-contributes). A prior on an eligible
   readout does not replace the original sampling estimate.
-- Approximate intervals require 2–30 independent experiments, at least 200
-  observed independent units in each arm, no assignment check that found an
-  imbalance, and the stated outcome assumptions. For an exchangeable mean
+- Approximate intervals require at least 2 independent experiments, at least
+  200 observed independent units in each arm, no assignment check that found
+  an imbalance, and the stated outcome assumptions. For an exchangeable mean
   interval, the true effects across settings must be approximately Normal on
-  the scale you choose; without that declaration the mean remains descriptive.
+  the scale you choose; `setting_effects="unspecified"` keeps the mean
+  descriptive.
   The common-effect interval is withheld on both scales: on the difference
   scale it failed [qualification](../reference/validation-evidence.md#ev-replication-synthesis),
   and on the log-ratio scale it can undercover for skewed metrics with unequal
   arms. The common estimate is still available; combine with
   `model="exchangeable"` for an interval.
-- A program with more than 30 experiments gets intervals by combining at most
-  30 chosen without looking at their results, such as the 30 most recent:
-  pass their IDs to `combine(..., experiments=[...])` and say how you chose
-  them in `inclusion_rule`, for example
+- On the difference scale, a set without a CUPED estimate has no limit on the
+  number of experiments: its intervals were
+  [checked up to 1,000](../reference/validation-evidence.md#ev-replication-synthesis-large-k),
+  and a larger set keeps them with the caution
+  `synthesis.study_count_beyond_measured` (`k`, `k_measured`). On the
+  log-ratio scale, or with a CUPED estimate, intervals are checked up to 30
+  experiments; with more, combine at most 30 chosen without looking at their
+  results, such as the 30 most recent: pass their IDs to
+  `combine(..., experiments=[...])` and say how you chose them in
+  `inclusion_rule`, for example
   `inclusion_rule="The 30 most recent experiments by launch date."`
 - A set that includes a CUPED estimate keeps its combined point, spread,
   weights and leave-one-out estimates, and gets the exchangeable mean and
@@ -1071,15 +1088,20 @@ A combined interval needs several conditions; when one fails, the estimate
 stays and `mean.interval_reason` or `prediction.interval_reason` is
 `synthesis.interval_not_qualified` with a `reason`:
 
-- `study_count_outside_2_to_30`: intervals are checked only for 2 to 30
-  experiments. With more, combine at most 30 chosen without looking at their
+- `study_count_outside_qualified_range` (with `k` and `k_measured`): on the
+  log-ratio scale, or with a CUPED estimate, intervals are checked only up to
+  30 experiments; a campaign to check more is tracked as internal issue
+  `7q4h`. Until then, combine at most 30 chosen without looking at their
   results, such as the 30 most recent: `combine(..., experiments=[...])` with
-  `inclusion_rule=` saying how you chose them.
-- `setting_effect_distribution_unspecified`: an exchangeable set needs
-  `setting_effects="approximately_normal"` and a rationale.
-- `new_setting_not_an_independent_draw` (the new-setting range only): pass
-  `new_setting_independent_draw=True` with `model="exchangeable"` only if a new
-  setting is like a random draw from these.
+  `inclusion_rule=` saying how you chose them. The difference scale without
+  CUPED has no such limit.
+- `setting_effect_distribution_unspecified`: the set states
+  `setting_effects="unspecified"`. Pass `"approximately_normal"`, or leave it
+  out to assume it, if true effects vary between settings roughly like a
+  Normal distribution.
+- `new_setting_not_an_independent_draw` (the new-setting range only): the set
+  states `new_setting_independent_draw=False`. Pass `True`, or leave it out to
+  assume it, only if a new setting is like a random draw from these.
 - `estimated_se_not_qualified`: a common effect has no checked interval on
   either scale. Combine with `model="exchangeable"` for an interval, if a mean
   across settings answers your question, before reading results.

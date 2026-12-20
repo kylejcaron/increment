@@ -487,8 +487,8 @@ def test_register_refuses_dating_the_programs_rule(tmp_path):
 
 
 # The digest of the canonical JSON of the four markets' set, written before a protocol
-# reference could be omitted.
-FOUR_MARKET_SET_SHA256 = "f2100668df626d4d0155bad6835c0914b9275bae2845cdb20c71feeeb5e414a7"
+# reference could be omitted; the set leaves both setting declarations unstated (null).
+FOUR_MARKET_SET_SHA256 = "b851be4a8fe7f58a2867c6f61f06c2cf9eeaba1e8b9b02e51d09d6581b99cdfe"
 
 
 def test_protocol_id_is_optional(tmp_path):

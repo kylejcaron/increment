@@ -16,6 +16,7 @@ mathematical guarantee.
 | Meta-analysis: DL, HKSJ and HT | [EV-META-DL-HKSJ-HT](#ev-meta-dl-hksj-ht) |
 | Independent replication synthesis | [EV-REPLICATION-SYNTHESIS](#ev-replication-synthesis) |
 | Replication synthesis with CUPED estimates | [EV-REPLICATION-SYNTHESIS-CUPED](#ev-replication-synthesis-cuped) |
+| Replication synthesis past 30 experiments | [EV-REPLICATION-SYNTHESIS-LARGE-K](#ev-replication-synthesis-large-k) |
 | Quantile order-statistic bracket | [EV-QUANTILE-QBINOM](#ev-quantile-qbinom) |
 | DML, AIPW and IPTW aggregation | [EV-ADJ-DML-AIPW-IPTW](#ev-adj-dml-aipw-iptw) |
 | Marginal confounding bound | [EV-CONFOUNDING-MARGINAL](#ev-confounding-marginal) |
@@ -381,6 +382,66 @@ Campaign code at `355078f1`, run once in 3,899 seconds. Run
 to regenerate the measured cells. Environment: Python 3.15.2, NumPy 2.5.4
 and SciPy 1.18.1. Passing the gate is not exact coverage outside these designs:
 equal planned arms, these outcome laws, and fill shares other than 30%.
+
+
+### EV-REPLICATION-SYNTHESIS-LARGE-K
+
+**Public workflow:** `increment.portfolio.ExperimentArchive.combine`, or
+`increment.synthesis.synthesize`, on the difference scale with no CUPED
+estimate. The exchangeable mean and new-effect intervals have no upper limit
+on the number of experiments; a set of more than 1,000 carries the caution
+`synthesis.study_count_beyond_measured`. The log-ratio scale and sets with a
+CUPED estimate keep the 2–30 range of the records above. The limit and this
+report are tied by
+`tests/calibration/test_replication_synthesis_large_k.py::test_study_count_limit_is_the_protocol_rule_applied_to_the_committed_report`.
+
+**Coverage:** Frozen seed `2026122001`; 224 primary checks (four outcome
+families, seven study counts, four heterogeneity levels, two intervals), each
+with 20,000 replications and a one-sided exact lower bound at family error 5%
+against threshold 0.94 for nominal 95% intervals. Each family has one pool of
+100,000 studies simulated from unit outcomes, mixing 200/200, 2,000/2,000,
+200/1,800 and 2,000/18,000 control/treatment units; a replicate draws K
+studies from the pool and adds Normal setting effects with SD 0, 0.25, 1 or 3
+times the pool's median standard error. Families: Normal; lognormal with
+coefficient of variation 1 and 3; 80% zeros with lognormal (coefficient of
+variation 3) positives. Every check passed. Minimum lower bounds:
+
+| Experiments | Exchangeable mean | New true effect |
+|---:|---:|---:|
+| 2 | 0.996320 | 0.988018 |
+| 10 | 0.943372 | 0.994603 |
+| 30 | 0.940224 | 0.992768 |
+| 50 | 0.942374 | 0.990000 |
+| 100 | 0.942742 | 0.986449 |
+| 300 | 0.943634 | 0.981854 |
+| 1,000 | 0.944317 | 0.976506 |
+
+**Descriptive cells** (recorded, never used to set the limit): with skewed
+(shifted lognormal) or heavy-tailed (Student t, 3 df) setting effects instead
+of Normal ones, the new-effect interval covered at least 96.7% and 96.9% over
+every family and study count. The log-ratio common-effect interval, at
+lognormal coefficient of variation 3, 500 and 4,500 units and 30 experiments
+with no heterogeneity, covered 60.0% of the true effect; the log-ratio
+exchangeable mean covered 96.4% in the same design, supporting its withdrawal
+[above](#ev-replication-synthesis).
+
+**Past 1,000 experiments:** an argument, not a measurement. The difference
+estimates are unbiased and the setting effects have mean zero, so the mean
+interval's error is the `t` interval's error for a mean of K independent
+draws, which shrinks as K grows. The new-effect interval's coverage at large K
+rests on Normal setting effects, which the caution for unstated assumptions
+names.
+
+**Protocol and artifact:** `helper:calibration/protocols/replication_synthesis_large_k.md`
+(committed at `b8b8759c3` before any outcome was generated);
+`helper:calibration/reports/replication_synthesis_large_k.json.gz` (uncompressed SHA-256
+`0271457f006904da0f7697322df3cdd2a24f278e35ad043cc7fce0e6483704c2`). Every
+production bound matched the batched campaign bound within `1e-9` relative in
+904 comparisons before outcomes were computed. Run once in 489 seconds. Run
+`uv run python -m calibration.replication_synthesis_large_k --output <path>` to
+regenerate it. Environment: Python 3.15.2, NumPy 2.5.4 and SciPy 1.18.1.
+Passing the gate is not exact coverage outside these designs: other outcome
+laws, arms below 200 units, or study selection that changes with K.
 
 
 ### EV-QUANTILE-QBINOM

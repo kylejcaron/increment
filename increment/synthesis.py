@@ -58,6 +58,14 @@ _QUALIFIED_INTERVALS: frozenset[tuple[Scale, _Component]] = frozenset(
         ("log_ratio", "prediction"),
     }
 )
+# Study counts each class was measured at. Sets with a CUPED estimate and the log-ratio
+# scale: 2 to 30 (replication_synthesis_v2). Unadjusted difference-scale intervals: 2 to
+# 1,000 (replication_synthesis_large_k), and kept past 1,000 with a caution.
+_STUDY_COUNT_MEASURED: Final = 30
+_LARGE_K_MEASURED: Final = 1000
+_LARGE_K_CLASSES: frozenset[tuple[Scale, _Component]] = frozenset(
+    {("difference", "exchangeable"), ("difference", "prediction")}
+)
 _NOT_CHECKED = frozenset({"not_checked_missing_declaration", "not_checked_missing_counts"})
 # Covariate missing policies whose CUPED estimates the campaign measured; the fill
 # policies were measured with 30% of units filled.
@@ -76,9 +84,11 @@ _ReasonLabel = Literal[
     "numeric_range",
     "metric_definitions_differ",
     "covariate_fill_share_unmeasured",
+    "assumptions_defaulted",
+    "study_count_beyond_measured",
 ]
 _ComponentQualification = Literal[
-    "study_count_outside_2_to_30",
+    "study_count_outside_qualified_range",
     "setting_effect_distribution_unspecified",
     "new_setting_not_an_independent_draw",
     "member_checks_not_met",
@@ -255,9 +265,10 @@ class SynthesisResult(_WireRecord):
 
     @property
     def cautions(self) -> tuple[EvidenceReason, ...]:
-        """Name differing metric definitions, unchecked assignments and filled covariates.
+        """Name differing metric definitions, unchecked assignments, filled covariates,
+        assumed setting declarations and a study count past the measured range.
 
-        A filled covariate is named only when the result has an interval.
+        All but the first two are named only when the result has an interval.
         """
         cautions = []
         groups: dict[str, list[str]] = {}
@@ -291,6 +302,24 @@ class SynthesisResult(_WireRecord):
                     measured_share=_MEASURED_FILL_SHARE,
                 )
             )
+        roster, emitted = self.roster, _emitted(self)
+        assumed = []
+        if roster.model == "exchangeable" and emitted and roster.setting_effects is None:
+            assumed.append("setting_effects")
+        if "prediction" in emitted and roster.new_setting_independent_draw is None:
+            assumed.append("new_setting_independent_draw")
+        if assumed:
+            cautions.append(_reason("assumptions_defaulted", assumptions=tuple(assumed)))
+        k = len(self.records)
+        beyond = sorted(
+            measured
+            for measured, past in (
+                _study_count_limit(roster, self.records, component) for component in emitted
+            )
+            if past == "caution" and k > measured
+        )
+        if beyond:
+            cautions.append(_reason("study_count_beyond_measured", k=k, k_measured=beyond[0]))
         return tuple(cautions)
 
     def to_frame(self, *, backend: Backend | None = None) -> IntoDataFrame:
@@ -430,16 +459,37 @@ def _validate_intervals(result: SynthesisResult) -> None:
     if not approximate:
         return
     checks = _assignment_verdicts(result.records)[0] + _native_interval_reasons(result.records)
-    components = ((have_mean, result.roster.model), (have_prediction, "prediction"))
     if any(
-        present and _qualification_reason(result.roster, checks, component) is not None
-        for present, component in components
+        _qualification_reason(result.roster, result.records, checks, component) is not None
+        for component in _emitted(result)
     ):
         refuse(
             _WIRE,
             record="synthesis result",
             reason="interval does not meet its recorded qualification",
         )
+
+
+def _emitted(result: SynthesisResult) -> tuple[_Component, ...]:
+    """The classes whose interval ``result`` holds."""
+    present = (
+        (result.mean.lower is not None, result.roster.model),
+        (result.prediction.lower is not None, "prediction"),
+    )
+    return tuple(component for shown, component in present if shown)
+
+
+def _study_count_limit(
+    roster: ReplicationSet,
+    records: Sequence[Replication],
+    component: _Component,
+) -> tuple[int, Literal["refuse", "caution"]]:
+    """The largest study count a class was measured at, and what a larger set gets."""
+    if (roster.scale, component) in _LARGE_K_CLASSES and not any(
+        is_cuped_record(record) for record in records
+    ):
+        return _LARGE_K_MEASURED, "caution"
+    return _STUDY_COUNT_MEASURED, "refuse"
 
 
 def _version(records: Sequence[Replication]) -> Literal["replication_v2", "replication_v3"]:
@@ -570,16 +620,26 @@ def _native_interval_reasons(records: Sequence[Replication]) -> tuple[EvidenceRe
 
 def _qualification_reason(
     roster: ReplicationSet,
+    records: Sequence[Replication],
     qualifications: tuple[EvidenceReason, ...],
     component: _Component,
 ) -> EvidenceReason | None:
+    # Fewer than two experiments never reaches here: the aggregate itself is withheld.
+    k = len(roster.members)
+    k_measured, past = _study_count_limit(roster, records, component)
+    if past == "refuse" and k > k_measured and (roster.scale, component) in _QUALIFIED_INTERVALS:
+        return _reason(
+            "interval_not_qualified",
+            reason="study_count_outside_qualified_range",
+            k=k,
+            k_measured=k_measured,
+        )
     reason: _ComponentQualification
-    if not (2 <= len(roster.members) <= 30):
-        reason = "study_count_outside_2_to_30"
-    elif roster.model == "exchangeable" and roster.setting_effects != "approximately_normal":
+    # An unstated declaration (None) is assumed and named in ``cautions``.
+    if roster.model == "exchangeable" and roster.setting_effects == "unspecified":
         reason = "setting_effect_distribution_unspecified"
     elif component == "prediction" and (
-        roster.model != "exchangeable" or not roster.new_setting_independent_draw
+        roster.model != "exchangeable" or roster.new_setting_independent_draw is False
     ):
         reason = "new_setting_not_an_independent_draw"
     elif qualifications:
@@ -842,14 +902,14 @@ def synthesize(roster: ReplicationSet, records: Sequence[Replication]) -> Synthe
         effects, errors = zip(*pairs, strict=True)
         fit = fit_mean(effects, errors, model=roster.model)
         mean = _mean_result(
-            roster, fit, _qualification_reason(roster, qualifications, roster.model)
+            roster, fit, _qualification_reason(roster, ordered, qualifications, roster.model)
         )
         prediction = _prediction(
             roster,
             effects,
             errors,
             fit.estimate,
-            _qualification_reason(roster, qualifications, "prediction"),
+            _qualification_reason(roster, ordered, qualifications, "prediction"),
         )
         heterogeneity = _Heterogeneity(
             q=fit.q,

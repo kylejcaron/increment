@@ -1890,6 +1890,24 @@ skewed metric with unequal arms, and the interval
 such a design. The exchangeable mean interval does not weight by estimated
 standard errors.
 
+An exchangeable set that does not state `setting_effects` or
+`new_setting_independent_draw` is assumed to have roughly Normal setting
+effects and a new setting like a random draw from these, and its result
+carries `synthesis.assumptions_defaulted`. The new-setting interval depends
+most on that shape.
+
+On the difference scale without a CUPED estimate, the exchangeable mean and
+new-effect intervals were
+[measured](reference/validation-evidence.md#ev-replication-synthesis-large-k)
+up to 1,000 experiments. Larger sets keep them, with
+`synthesis.study_count_beyond_measured`, on an argument rather than a
+measurement: the mean interval's error shrinks as experiments are added, while
+the new-effect interval at many experiments rests on Normal setting effects.
+With skewed or heavy-tailed setting effects in that campaign it still covered
+at least 96.7%, which does not extend the measured range. On the log-ratio
+scale, and for sets with a CUPED estimate, intervals were measured only up to
+30 experiments and are withheld past that.
+
 ### Combined intervals with CUPED estimates are measured in a narrow range
 
 A set that includes a CUPED estimate gets the exchangeable mean and new-effect

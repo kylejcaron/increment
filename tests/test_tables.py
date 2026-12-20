@@ -4274,6 +4274,8 @@ _SYNTHESIS_REASONS = (
     "synthesis.numeric_range",
     "synthesis.metric_definitions_differ",
     "synthesis.covariate_fill_share_unmeasured",
+    "synthesis.assumptions_defaulted",
+    "synthesis.study_count_beyond_measured",
     "run_not_added",
     "summary_missing",
     "summary_not_adjusted",
@@ -4281,7 +4283,7 @@ _SYNTHESIS_REASONS = (
     "estimation.tails.unresolvable",
 )
 _QUALIFICATIONS = (
-    "study_count_outside_2_to_30",
+    "study_count_outside_qualified_range",
     "setting_effect_distribution_unspecified",
     "new_setting_not_an_independent_draw",
     "member_checks_not_met",
@@ -4712,6 +4714,27 @@ def test_filled_covariate_caution_is_a_note_below_the_table():
     caution = _reason_text("synthesis.covariate_fill_share_unmeasured")
     assert caution in _source_notes(html)
     assert not _DOTTED_CODE.findall(" ".join(_Dom(html)._text))
+
+
+@pytest.mark.integration
+def test_assumed_declarations_note_names_only_what_was_assumed():
+    pytest.importorskip("coeftable")
+    from increment.synthesis import synthesize
+    from tests.test_synthesis import _difference_runs
+
+    update = {"model": "exchangeable", "new_setting_independent_draw": False}
+    result = synthesize(*_difference_runs(update, (200, 200, 200)))
+    assert result.mean.lower is not None and result.prediction.lower is None
+    (note,) = [
+        note
+        for note in _source_notes(synthesis_table(result).gt().as_raw_html())
+        if note.startswith("Assumed:")
+    ]
+    assert note.endswith(_reason_text("synthesis.assumptions_defaulted"))
+    assert "Normal distribution" in note.removesuffix(
+        _reason_text("synthesis.assumptions_defaulted")
+    )
+    assert "random draw" not in note
 
 
 @pytest.mark.integration
