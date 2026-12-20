@@ -61,6 +61,8 @@ def check_rows(
     method: str,
     rows: Sequence[FrameRow],
     check: Callable[[str, FrameRow, Collection[str]], None],
+    *,
+    kept: str,
 ) -> None:
     """Run ``check`` on every row, then refuse once if any row refused.
 
@@ -68,7 +70,7 @@ def check_rows(
     earlier rows that refused, so a repeat of one can refuse too. The refusal is the
     first refusing row's code and context plus ``rows``: each refusing row's
     ``position``, ``experiment_id`` (None when unusable), ``code`` and ``field``, in
-    table order.
+    table order. ``kept`` names what the import would have done, as in "registered".
     """
     first: CodedError | None = None
     refused: list[dict[str, object]] = []
@@ -92,10 +94,12 @@ def check_rows(
                 refused_ids.add(usable)
     if first is not None:
         context = {**first.context, "rows": refused}
-        raise type(first)(_listing(first, refused), code=first.code, context=context) from first
+        raise type(first)(
+            _listing(first, refused, kept), code=first.code, context=context
+        ) from first
 
 
-def _listing(first: CodedError, refused: Sequence[dict[str, object]]) -> str:
+def _listing(first: CodedError, refused: Sequence[dict[str, object]], kept: str) -> str:
     """The first row's message, then each refusing row when there are several."""
     if len(refused) == 1:
         return str(first)
@@ -110,7 +114,7 @@ def _listing(first: CodedError, refused: Sequence[dict[str, object]]) -> str:
     if more > 0:
         named.append(f"and {more} more, all listed in the error's context['rows']")
     return (
-        f"{first} {len(refused)} rows refused; nothing was registered. "
+        f"{first} {len(refused)} rows refused; nothing was {kept}. "
         f"Correct each before importing the table again: {'; '.join(named)}."
     )
 

@@ -211,6 +211,11 @@ for experiment_id in experiment_ids:
         saved_runs.append(run(experiment, reader, results_store=store).run)
 
 imported = datetime.now(UTC).replace(microsecond=0)
+registered_dates = (
+    datetime(2026, 1, 5, tzinfo=UTC),
+    datetime(2026, 1, 12, tzinfo=UTC),
+    datetime(2026, 1, 19, tzinfo=UTC),
+)
 experiments = pd.DataFrame(
     [
         {
@@ -219,10 +224,12 @@ experiments = pd.DataFrame(
             "setting": experiment_id,
             "independence_group": experiment_id,
             "protocol_id": f"registry/{experiment_id}/v1",
-            "registered_at": imported.isoformat(),
+            "registered_at": registered_at.isoformat(),
             "pinned_at": saved_run.committed_at.isoformat(),
         }
-        for experiment_id, saved_run in zip(experiment_ids, saved_runs, strict=True)
+        for experiment_id, registered_at, saved_run in zip(
+            experiment_ids, registered_dates, saved_runs, strict=True
+        )
     ]
 )
 events = pd.DataFrame(
@@ -274,16 +281,15 @@ events = pd.read_csv(
         "reason": str,
     },
 )
-for column in ("pinned_at", "registration_available_at", "rule_available_at", "enrollment_start"):
+times = ("registered_at", "pinned_at", "registration_available_at", "rule_available_at")
+for column in (*times, "enrollment_start"):
     if column in experiments:
         experiments[column] = pd.to_datetime(experiments[column], utc=True)
 for column in ("occurred_at", "available_at"):
     events[column] = pd.to_datetime(events[column], utc=True)
 
 archive = ExperimentArchive.open(archive_path)
-archive.register_frame(
-    experiments.drop(columns="pinned_at").assign(registered_at=imported, backfilled=True)
-)
+archive.register_frame(experiments.drop(columns="pinned_at").assign(backfilled=True))
 archive.record_frame(events)
 for experiment_id, pinned_at in experiments[["experiment_id", "pinned_at"]].itertuples(
     index=False, name=None
@@ -314,15 +320,19 @@ recorded event, with the rule (and, without backfill, registration availability)
 available then.
 
 Set `backfilled=True` for a registration entered after the experiment's results. Its
-`registered_at` is the registration date when the catalog holds it, else the import time, as
-above. Pins and events dated before `registered_at`, or before the registration became
-available, are then accepted, but the experiment counts only from `registered_at`; the roster
-row shows `backfilled`. `selection="outcome_independent"` for a backfilled program is valid
+`registered_at` is the registration date when the catalog holds it, as the example passes
+through, else the import time. Pins and events dated before `registered_at`, or before the
+registration became available, are then accepted, but the experiment counts only from
+`registered_at`; the roster row shows `backfilled`. Using the import time instead hides every
+backfilled experiment from a report dated before the import, so use it only when the catalog
+has no registration date. `selection="outcome_independent"` for a backfilled program is valid
 only if the import includes every experiment in that program regardless of result.
 
 `register_frame` and `record_frame` accept timezone-aware values. Convert CSV columns before
-import with `pd.to_datetime(column, utc=True)`. Each import is all-or-nothing; only the first
-refusing row is named in `model`, and its column is `field`. If an import was accepted but the
+import with `pd.to_datetime(column, utc=True)`. Each import checks every row and is
+all-or-nothing. The refusal is the first refusing row's: `model` names that row and `field`
+its column, and `context["rows"]` lists every refusing row in table order with its `position`
+(counted from 0), `experiment_id`, `code` and `field`. If an import was accepted but the
 values were wrong throughout (for example, a shifted timezone or a misread outcome column),
 rebuild into a new file from the corrected tables with `ExperimentArchive.create`, both frame
 imports and the saved-run loop; do not correct events one at a time.
