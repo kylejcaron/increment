@@ -178,6 +178,8 @@ values.
   - The [learned prior](guides/priors-and-decisions.md#check-a-frozen-prior-on-later-experiments) uses only unadjusted decision estimates. A run that decided with CUPED or another adjusted method is left out of its checked profile, with a reason naming the run's estimator and cell role.
   - The `estimation.cuped.covariate_imbalance` warning is now raised, and kept on the result, when a balance statistic is past the float range on fixed-horizon and sequential CUPED analyses, where it was previously dropped; those statistics are null in its context.
 - [Combine CUPED estimates from an archive](guides/replication-synthesis.md#combine-cuped-estimates-from-an-archive): archive file version 2 records each experiment's `methods`, the scalar CUPED estimate each metric contributes (`{}` when every metric is unadjusted). `ExperimentArchive.register(experiment, ...)` reads each program metric's decision method from the experiment's decision plan, declaring scalar CUPED with a named covariate on a mean analyzed at one fixed look without clustering or winsorization and leaving any other method or analysis unadjusted, and refuses a `methods=` entry it would not store with the code `records` would give: `synthesis.target_mismatch` for another method than the experiment decides with, `synthesis.unsupported_evidence` for an analysis synthesis cannot combine, and `synthesis.identity_conflict` for a metric the experiment does not analyze. `register(..., methods=...)` and `register_frame`'s `methods` column declare methods for an experiment registered by ID; a key that is not a program metric refuses `portfolio.archive.missing_entry`, and a method synthesis cannot combine refuses `synthesis.unsupported_evidence`. Once an experiment has had a run, changing its methods refuses `portfolio.archive.method_fixed`, and `add_program(..., replace=True)` cannot drop a metric an experiment declares. `add_run` refuses a run without an experiment's declared CUPED estimate with the code `records` would give, and records a run whose metric left unadjusted `records` will refuse, warning `portfolio.archive.run_method_mismatch`. The `synthesis.target_mismatch` route for a covariate the run did not name now includes the archive's routes.
+- `SynthesisResult.to_frame()` returns a combined result as one frame: one row per experiment with its own 95% interval (not adjusted for multiple comparisons), weight, estimate without it and sampling inputs, then the combined and new-setting rows, each null value with its reason. `heterogeneity.i2`, `i2_lb` and `i2_ub` report I² and its 95% range by the rule breakouts use. See [combined experiment results](reference/result-fields.md#combined-experiment-results).
+- `increment.tables.synthesis_table` shows each experiment's result next to the combined effect, with a forest plot and a plain-sentence note wherever a number is withheld; it needs the `tables` extra. `SynthesisResult.to_frame()` gives the same rows without it.
 
 - Correct small relative mean effects that rounded to zero, paired effects that
   depended on row order, delayed-outcome differences that lost small gaps, and
@@ -2133,6 +2135,8 @@ Use `ParquetResultsStore` for the
 ::: increment.tables.contrast_results_to_readout
 
 ::: increment.tables.trend_table
+
+::: increment.tables.synthesis_table
 
 ## Synthetic data (`increment.simulate`)
 

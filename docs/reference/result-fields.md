@@ -1202,6 +1202,67 @@ assert additive["lower"] <= additive["lift"] <= additive["higher"]
     a dataframe input prefer `pandas`, then `polars`, then `pyarrow`; pass
     `backend="pandas"`, `"polars"`, or `"pyarrow"` to choose explicitly.
 
+## Combined experiment results
+
+`SynthesisResult.to_frame(backend=...)` returns a combined result as one
+frame: one row per experiment, in the order of `records` (sorted by
+experiment ID), then a `combined` row and, when the set's `model` is
+`"exchangeable"`, a `new_setting` row for the effect in a new setting. Every
+column can be null. On pandas the columns use the extension dtypes `string`,
+`Float64` and `Int64`, so a null shows as `<NA>`, never `NaN`; on polars and
+pyarrow they are `String`, `Float64` and `Int64`.
+
+| Column | Type | Experiment row | `combined` row | `new_setting` row |
+|---|---|---|---|---|
+| `row_kind` | string | `"experiment"` | `"combined"` | `"new_setting"` |
+| `experiment_id`, `setting` | string | the experiment's | null | null |
+| `scale` | string | the set's `scale` | same | same |
+| `status` | string | `available`; `unavailable`, the run gave no estimate on this scale; or `missing`, no run was added | `available` when `estimate` is present, else `unavailable` | same as `combined` |
+| `estimate` | float | the experiment's estimate | the combined estimate | the center of the new-setting interval |
+| `lower`, `upper` | float | the experiment's own 95% interval | the combined interval | the range for the effect in a new setting |
+| `display_estimate`, `display_lower`, `display_upper` | float | `estimate`, `lower` and `upper` as shown: unchanged on `difference`, a fractional lift on `log_ratio` | same | same |
+| `reason_code`, `reason_context` | string | why `estimate` is null | same | same |
+| `interval_reason_code`, `interval_reason_context` | string | why `lower` and `upper` are null although `estimate` is present | same | same |
+| `display_reason_code`, `display_reason_context` | string | why `display_estimate` is null although `estimate` is present | same | same |
+| `display_interval_reason_code`, `display_interval_reason_context` | string | why the display bounds are null although `lower` and `upper` are present | same | same |
+| `weight` | float | the experiment's share of the combined estimate | null | null |
+| `without_this_experiment_estimate` | float | the combined estimate with this experiment left out | null | null |
+| `without_this_experiment_reason_code`, `without_this_experiment_reason_context` | string | why `without_this_experiment_estimate` is null | null | null |
+| `n_control`, `n_treat` | integer | the run's arm counts | null | null |
+| `se` | float | the experiment's standard error on the set's scale | null | null |
+| `reference`, `reference_df` | string, float | the distribution the experiment's interval uses (`normal` or `t`) and, for `t`, its degrees of freedom | null | null |
+
+- **One reason per null.** Each reason pair is filled only when its own value
+  is null and the value it derives from is present, so one row can explain a
+  missing interval, a missing display value and a missing leave-one-out
+  estimate at once. A context is JSON text: a run removed from the archive
+  keeps its `removed_at` and `note`.
+- **Experiment intervals.** An experiment row's `lower` and `upper` are that
+  experiment's own unadjusted 95% interval on the set's scale, computed from
+  its saved estimate and standard error. They match the interval in its
+  readout only when that readout used alpha 0.05 with no multiple-comparison
+  adjustment. Read them as each experiment's result, not as a test across the
+  set.
+- **Weights.** `weight` is null only when the combined estimate is withheld,
+  and then on every experiment row, with the reason for both nulls in
+  `without_this_experiment_reason_code`. With two experiments, leaving one out
+  leaves too few to combine, so `without_this_experiment_estimate` is null
+  with `synthesis.too_few`.
+- **Sampling inputs.** `se`, `reference` and `reference_df` are each
+  experiment's own, for re-running or checking the combination in another
+  tool. They are null when `estimate` is, `reference_df` is also null for a
+  `normal` reference, and all three are null on the `combined` and
+  `new_setting` rows, whose uncertainty is in `lower` and `upper`.
+
+The spread between experiments is reported once for the result, not per row,
+in `result.heterogeneity`. `i2`, `i2_lb` and `i2_ub` are Higgins and
+Thompson's I² from Cochran's Q and its 95% range, the same quantities a
+breakout reports (see [are segment effects different?](../guides/heterogeneity-and-rollout.md#segment_heterogeneity-are-segment-effects-different)):
+the point is null below five experiments and the range is null with two.
+When the combined estimate is present, `heterogeneity.reason` explains only a
+null `tau` and `tau2`, and a null `q` means Q was outside the representable
+numeric range.
+
 ## Report a guardrail that cannot be checked
 
 This example samples assignment independently with probability 0.5, then

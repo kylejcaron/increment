@@ -12,8 +12,9 @@ import re
 import warnings
 from datetime import date
 from fractions import Fraction
+from functools import cache
 from html.parser import HTMLParser
-from typing import Any, TypedDict
+from typing import Any, TypedDict, get_args
 
 import pytest
 
@@ -32,6 +33,7 @@ from increment.tables import (
     contrast_results_to_readout,
     estimates_to_readout,
     readout_table,
+    synthesis_table,
 )
 from tests.sequential_cases import capture, records, registration
 
@@ -4254,3 +4256,470 @@ def test_restored_collection_keeps_recorded_query_failure_in_table_and_csv():
     assert json.loads(exported["posterior_queries"]) == [query]
     assert pd.isna(exported["posterior_query_0_value"])
     assert json.loads(exported["posterior_query_0_context"]) == query["context"]
+
+
+_MULTIPLICITY_NOTE = (
+    "Each experiment's interval is its own 95% interval, not adjusted for multiple comparisons."
+)
+_DOTTED_CODE = re.compile(r"\b[a-z_]+\.[a-z_.]+\b")
+# Stable reason codes and interval qualifications a combined result can carry.
+_SYNTHESIS_REASONS = (
+    "synthesis.assignment_integrity_failed",
+    "synthesis.assignment_integrity_missing",
+    "synthesis.incomplete_assigned_outcomes",
+    "synthesis.incomplete_roster",
+    "synthesis.too_few",
+    "synthesis.transformation_range",
+    "synthesis.not_applicable",
+    "synthesis.numeric_range",
+    "synthesis.metric_definitions_differ",
+    "synthesis.covariate_fill_share_unmeasured",
+    "run_not_added",
+    "results.component.unavailable",
+    "estimation.tails.unresolvable",
+)
+_QUALIFICATIONS = (
+    "study_count_outside_2_to_30",
+    "setting_effect_distribution_unspecified",
+    "new_setting_not_an_independent_draw",
+    "member_checks_not_met",
+    "estimated_se_not_qualified",
+    "adjusted_estimate_not_qualified",
+)
+_NOT_ESTIMATED = "Spread between experiments not estimated: "
+
+
+@pytest.fixture(scope="module")
+def replication_runs():
+    """Five small captured runs, one per market, on the difference scale."""
+    from increment.synthesis import capture as capture_replication
+    from tests.test_replication_evidence import _member, _terminal
+
+    members = tuple(_member(f"checkout-{market}") for market in "abcde")
+    return tuple(
+        capture_replication(
+            member, _terminal(member.experiment_id, effect=effect), scale="difference"
+        )
+        for member, effect in zip(members, (1.0, 0.0, -2.0, 3.0, 0.5), strict=True)
+    )
+
+
+@pytest.fixture(scope="module")
+def planned_runs():
+    """Runs of 200 per arm; ``br-1`` (setting ``Brazil_*x*_``) was planned at 100 per arm."""
+    from increment.synthesis import capture as capture_replication
+    from tests.test_replication_evidence import _member, _terminal
+
+    brazil = _member("br-1").model_copy(
+        update={"setting": "Brazil_*x*_", "planned_n_control": 100, "planned_n_treat": 100}
+    )
+    members = (_member("checkout-a"), _member("checkout-b"), brazil)
+    return tuple(
+        capture_replication(
+            member,
+            _terminal(member.experiment_id, n_control=200, n_treat=200),
+            scale="difference",
+        )
+        for member in members
+    )
+
+
+def _synthesis(records, **update):
+    from increment.synthesis import synthesize
+    from tests.test_replication_evidence import _roster
+
+    roster = _roster(*(record.member for record in records)).model_copy(update=update)
+    return synthesize(roster, records)
+
+
+def _missing_run(member):
+    from increment.synthesis import Replication
+
+    return Replication.missing(member, scale="difference", reason="run_not_added")
+
+
+def _with_spread(result, **update):
+    """``result`` with its spread statistics replaced and revalidated."""
+    spread = result.heterogeneity
+    spread = type(spread).model_validate(spread.model_copy(update=update))
+    return result.model_copy(update={"heterogeneity": spread})
+
+
+@cache
+def _reason_text(code: str, qualification: str | None = None) -> str:
+    """The table's sentence for a reason, read from the spread note of a withheld set."""
+    from increment.synthesis import Replication
+    from tests.test_replication_evidence import _member
+
+    members = tuple(_member(f"checkout-{market}") for market in "abc")
+    blocked = _synthesis(
+        [Replication.missing(m, scale="difference", reason="report.not_archived") for m in members]
+    )
+    context = {} if qualification is None else {"reason": qualification}
+    shown = _with_spread(blocked, reason={"code": code, "context": context})
+    notes = _source_notes(synthesis_table(shown).gt().as_raw_html())
+    (sentence,) = [n.removeprefix(_NOT_ESTIMATED) for n in notes if n.startswith(_NOT_ESTIMATED)]
+    return sentence
+
+
+def _body_rows(html: str) -> dict[str, tuple[str, list[str]]]:
+    """Each body row's label, mapped to the row's HTML and its visible cell texts."""
+    body = html.split("<tbody", 1)[1].split("</tbody>", 1)[0]
+    rows: dict[str, tuple[str, list[str]]] = {}
+    for row in re.findall(r"<tr\b.*?</tr>", body, flags=re.DOTALL):
+        cells = [
+            " ".join(_Dom(cell).text.split())
+            for cell in re.findall(r"<t[dh]\b.*?</t[dh]>", row, flags=re.DOTALL)
+        ]
+        if cells and cells[0]:
+            rows[cells[0]] = (row, cells)
+    return rows
+
+
+def _source_notes(html: str) -> list[str]:
+    cells = re.findall(r"<td[^>]*\bgt_sourcenote\b[^>]*>(.*?)</td>", html, flags=re.DOTALL)
+    return [" ".join(_Dom(cell).text.split()) for cell in cells]
+
+
+def _row_label(row: dict[str, Any]) -> str:
+    return {"combined": "Combined", "new_setting": "A new setting"}.get(
+        row["row_kind"], row["setting"]
+    )
+
+
+@pytest.mark.integration
+def test_every_synthesis_reason_reads_as_its_own_sentence():
+    pytest.importorskip("coeftable")
+    sentences = [_reason_text(code) for code in _SYNTHESIS_REASONS]
+    sentences += [_reason_text("synthesis.interval_not_qualified", q) for q in _QUALIFICATIONS]
+    assert all(sentences)
+    assert len(set(sentences)) == len(sentences)
+    labels = (*_SYNTHESIS_REASONS, *_QUALIFICATIONS)
+    assert not [s for s in sentences if _DOTTED_CODE.search(s) or any(c in s for c in labels)]
+
+
+def test_reason_lists_cover_every_reason_synthesis_can_give():
+    # Private on purpose: synthesis publishes no list of its reason labels, and a
+    # label added without a table sentence would raise KeyError in synthesis_table.
+    from increment.synthesis import _SYNTHESIS_REASON_CODES, _ComponentQualification
+
+    interval = {"synthesis.interval_not_qualified"}  # read through its qualification
+    assert _SYNTHESIS_REASON_CODES - interval <= set(_SYNTHESIS_REASONS)
+    assert set(get_args(_ComponentQualification)) <= set(_QUALIFICATIONS)
+
+
+@pytest.mark.integration
+def test_synthesis_table_shows_every_row_and_no_codes(replication_runs):
+    pytest.importorskip("coeftable")
+    from increment.synthesis import Replication
+
+    four = _synthesis(replication_runs[:4], model="exchangeable")
+    html = synthesis_table(four).gt().as_raw_html()
+    notes = _source_notes(html)
+    labels = {"checkout-a", "checkout-b", "checkout-c", "checkout-d", "Combined", "A new setting"}
+    assert labels <= _body_rows(html).keys()
+    assert _MULTIPLICITY_NOTE in notes
+    assert "Descriptive: no combined interval qualified." in notes
+    assert any("I²" in note for note in notes)
+
+    kept, last = replication_runs[:2], replication_runs[2].member
+    absent = (
+        _missing_run(last),
+        Replication(
+            member=last,
+            scale="difference",
+            status="unavailable",
+            reason={
+                "code": "synthesis.incomplete_assigned_outcomes",
+                "context": {"experiment_id": last.experiment_id},
+            },
+        ),
+        Replication(
+            member=last,
+            scale="difference",
+            status="unavailable",
+            reason={
+                "code": "results.component.unavailable",
+                "context": {"reason": "additive_sampling_not_retained"},
+            },
+        ),
+    )
+    codes = (*_SYNTHESIS_REASONS, *_QUALIFICATIONS)
+    for result in (four, *(_synthesis((*kept, record)) for record in absent)):
+        html = synthesis_table(result).gt().as_raw_html()
+        rows = _body_rows(html)
+        for row in result.to_frame(backend="polars").to_dicts():
+            withheld = row["estimate"] is None or row["lower"] is None
+            withheld |= row["display_estimate"] is None
+            if row["row_kind"] == "experiment":
+                withheld |= row["weight"] is None
+                withheld |= row["without_this_experiment_estimate"] is None
+            if withheld:
+                assert rows[_row_label(row)][1][-1], _row_label(row)
+        text = " ".join(_Dom(html)._text)
+        assert not [code for code in codes if code in text]
+        assert not _DOTTED_CODE.findall(text)
+
+    missing_run = _synthesis((*kept, absent[0]))
+    rows = _body_rows(synthesis_table(missing_run).gt().as_raw_html())
+    bounded = {
+        _row_label(row): row["lower"] is not None
+        for row in missing_run.to_frame(backend="polars").to_dicts()
+    }
+    assert set(bounded.values()) == {True, False}
+    for label, has_bounds in bounded.items():
+        assert ("<svg" in rows[label][0]) == has_bounds, label
+
+
+@pytest.mark.integration
+def test_note_follows_the_reason_and_the_row_status():
+    pytest.importorskip("coeftable")
+    from increment.synthesis import Replication
+    from tests.test_replication_evidence import _member
+
+    a, b, c = (_member(f"checkout-{market}") for market in "abc")
+
+    def removed(note):
+        context = {"removed_at": "2026-03-01T00:00:00+00:00", "note": note}
+        return Replication(
+            member=b,
+            scale="difference",
+            status="missing",
+            reason={"code": "run_not_added", "context": context},
+        )
+
+    def unavailable(code):
+        return Replication(
+            member=b, scale="difference", status="unavailable", reason={"code": code}
+        )
+
+    targets = {
+        "never_added": Replication.missing(b, scale="difference", reason="run_not_added"),
+        "removed": removed("window misconfigured"),
+        "removed_punctuated": removed("was the window wrong?"),
+        "removed_trailing_space": removed("window misconfigured "),
+        "removed_blank_note": removed("   "),
+        "not_archived": Replication.missing(b, scale="difference", reason="report.not_archived"),
+        "run_failed": unavailable("readout.metric.failed"),
+        "no_estimate": unavailable("results.component.unavailable"),
+    }
+    others = [
+        Replication.missing(m, scale="difference", reason="report.not_archived") for m in (a, c)
+    ]
+    own = {}
+    for case, target in targets.items():
+        result = _synthesis((others[0], target, others[1]))
+        (row,) = [
+            row
+            for row in result.to_frame(backend="polars").to_dicts()
+            if row["experiment_id"] == b.experiment_id
+        ]
+        note = _body_rows(synthesis_table(result).gt().as_raw_html())["checkout-b"][1][-1]
+        omitted = f" {_reason_text(row['without_this_experiment_reason_code'])}"
+        assert note.endswith(omitted), case
+        own[case] = note.removesuffix(omitted)
+
+    assert own["never_added"] == _reason_text("run_not_added")
+    assert own["no_estimate"] == _reason_text("results.component.unavailable")
+    assert own["removed"] == "Run removed on 2026-03-01: window misconfigured."
+    assert own["removed_trailing_space"] == own["removed"]
+    assert own["removed_punctuated"] == "Run removed on 2026-03-01: was the window wrong?"
+    assert own["removed_blank_note"] == "Run removed on 2026-03-01."
+    # A code the table has no sentence for reads by status: no result, or a failed run.
+    assert own["not_archived"] == "No result is recorded for this experiment."
+    assert own["run_failed"] == (
+        "This experiment's run gave no estimate for this comparison; its own readout states why."
+    )
+
+
+def _spread_case(case, runs):
+    if case == "common_five":
+        return _synthesis(runs)
+    if case == "blocked":
+        return _synthesis((*runs[:2], _missing_run(runs[2].member)))
+    if case == "two":
+        return _synthesis(runs[:2])
+    if case == "q_withheld":
+        return _with_spread(_synthesis(runs), q=None, q_p_value=None)
+    result = _synthesis(runs[:3], model="exchangeable")
+    if case == "tau":
+        return result
+    return _with_spread(result, tau=None, tau2=None, reason={"code": "synthesis.numeric_range"})
+
+
+@pytest.fixture(scope="module")
+def spread_readings(replication_runs):
+    """How the table reads Q, I², a withheld I² and τ, taken from sets that show each."""
+    pytest.importorskip("coeftable")
+
+    def captured(case, pattern):
+        notes = _source_notes(
+            synthesis_table(_spread_case(case, replication_runs)).gt().as_raw_html()
+        )
+        (reading,) = [m[1] for note in notes if (m := re.fullmatch(pattern, note))]
+        return reading
+
+    i2 = captured("common_five", r"I² = \d+% \(95% range \d+% to \d+%\)\. (.+)")
+    return {
+        "q": captured("common_five", r"Q = [\d.]+ on 4 df(?: \(p [=<] [\d.]+\))?\. (.+)"),
+        "i2": i2,
+        "i2_withheld": captured(
+            "tau",
+            r"I² not shown below 5 experiments \(95% range \d+% to \d+%\)\. "
+            + re.escape(i2)
+            + r" (.+)",
+        ),
+        "tau": captured("tau", r"τ = \S+ USD\. (.+)"),
+    }
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "case", ["common_five", "tau", "tau_withheld", "blocked", "q_withheld", "two"]
+)
+def test_spread_note_by_case(case, replication_runs, spread_readings):
+    result = _spread_case(case, replication_runs)
+    notes = _source_notes(synthesis_table(result).gt().as_raw_html())
+    text = " ".join(notes)
+    if case == "common_five":
+        assert "Q = " in text and "on 4 df" in text
+        assert "I² = " in text and "95% range" in text
+        assert spread_readings["i2_withheld"] not in text
+        assert f"τ: {_reason_text('synthesis.not_applicable')}" in text
+        assert "τ =" not in text and spread_readings["tau"] not in text
+    elif case == "tau":
+        tau = result.heterogeneity.tau
+        assert tau is not None
+        assert f"τ = {tau:.3g} USD. {spread_readings['tau']}" in text
+        assert "I² not shown below 5 experiments (95% range" in text
+    elif case == "tau_withheld":
+        assert f"τ: {_reason_text('synthesis.numeric_range')}" in text
+        assert "τ =" not in text and spread_readings["tau"] not in text
+    elif case == "blocked":
+        assert f"{_NOT_ESTIMATED}{_reason_text('synthesis.incomplete_roster')}" in notes
+        assert not any(marker in text for marker in ("Q =", "I²", "τ"))
+    elif case == "q_withheld":
+        assert "Q and I² could not be computed" in text
+        assert "I² = " not in text and "I² not shown" not in text
+        assert spread_readings["i2"] not in text and spread_readings["q"] not in text
+    else:
+        assert "its range needs at least 3" in text
+
+
+@pytest.mark.integration
+def test_repeated_setting_labels_stay_distinct():
+    pytest.importorskip("coeftable")
+    from tests.test_replication_evidence import _member
+
+    members = (
+        _member("br-1").model_copy(update={"setting": "Brazil"}),
+        _member("br-2").model_copy(update={"setting": "Brazil"}),
+        _member("cl-1").model_copy(update={"setting": "Chile"}),
+    )
+    rows = _body_rows(
+        synthesis_table(_synthesis([_missing_run(m) for m in members])).gt().as_raw_html()
+    )
+    assert {"Brazil (br-1)", "Brazil (br-2)", "Chile"} <= rows.keys()
+
+
+@pytest.mark.integration
+def test_two_experiment_table_does_not_call_the_experiments_uncombined(replication_runs):
+    pytest.importorskip("coeftable")
+    result = _synthesis(replication_runs[:2], model="exchangeable")
+    assert result.mean.point is not None
+    rows = _body_rows(synthesis_table(result).gt().as_raw_html())
+    assert rows["Combined"][1][1].startswith(("+", "−", "-"))
+    for member in (record.member for record in replication_runs[:2]):
+        cells = rows[member.setting][1]
+        assert cells[-3] == "\u2014"
+        assert cells[-1]
+        assert _reason_text("synthesis.too_few") not in cells[-1]
+
+
+@pytest.mark.integration
+def test_common_difference_table_shows_estimate_without_interval(planned_runs):
+    pytest.importorskip("coeftable")
+    result = _synthesis(planned_runs[:2])
+    reason = result.mean.interval_reason
+    assert reason is not None and reason.context["reason"] == "estimated_se_not_qualified"
+    assert result.mean.point == pytest.approx(1.0)
+    html_row, cells = _body_rows(synthesis_table(result).gt().as_raw_html())["Combined"]
+    assert cells[1].startswith("+1.00")
+    assert "<svg" not in html_row
+    assert cells[-1] == _reason_text(
+        "synthesis.interval_not_qualified", "estimated_se_not_qualified"
+    )
+
+
+@pytest.mark.integration
+def test_member_check_notes_name_each_failed_check_and_its_experiments(planned_runs):
+    pytest.importorskip("coeftable")
+    from increment.synthesis import capture as capture_replication
+    from tests.test_replication_evidence import _member, _terminal
+
+    undeclared = _member("checkout-u").model_copy(update={"finite_variance": None})
+    records = (
+        *planned_runs[1:],
+        capture_replication(
+            undeclared, _terminal("checkout-u", n_control=200, n_treat=200), scale="difference"
+        ),
+    )
+    result = _synthesis(records)
+    reason = result.mean.interval_reason
+    assert reason is not None and reason.context["reason"] == "member_checks_not_met"
+    html = synthesis_table(result).gt().as_raw_html()
+    rows = _body_rows(html)
+    assert rows["Combined"][1][-1] == _reason_text(
+        "synthesis.interval_not_qualified", "member_checks_not_met"
+    )
+    assert "Brazil_*x*_" in rows
+    notes = _source_notes(html)
+    (planned,) = [note for note in notes if "Brazil" in note]
+    (variance,) = [note for note in notes if "checkout-u" in note]
+    assert "200" in planned and "checkout-u" not in planned
+    assert "finite_variance=True" in variance and "Brazil" not in variance
+    assert not any("checkout-b" in note for note in notes)
+    assert not [note for note in notes if _DOTTED_CODE.search(note) or "_not_" in note]
+    assert not any("planned_arm_below_200" in note for note in notes)
+
+
+@pytest.mark.integration
+def test_log_ratio_table_shows_percent_change_and_withholds_overflow():
+    pytest.importorskip("coeftable")
+    import math
+
+    import coeftable as ct
+
+    from increment.synthesis import capture
+    from tests.test_replication_evidence import _member, _terminal
+
+    members = tuple(_member(f"checkout-{market}") for market in "abc")
+    records = tuple(
+        capture(member, _terminal(member.experiment_id, effect=effect), scale="log_ratio")
+        for member, effect in zip(members, (0.2, 0.1, -0.3), strict=True)
+    )
+    result = _synthesis(records, scale="log_ratio")
+    percent = ct.Percent(scale=100.0, decimals=1)
+    frame = {row["experiment_id"]: row for row in result.to_frame(backend="polars").to_dicts()}
+    html = synthesis_table(result).gt().as_raw_html()
+    assert "Lift (ratio − 1)" in " ".join(_Dom(html)._text)
+    rows = _body_rows(html)
+    for member in members:
+        raw = frame[member.experiment_id]["without_this_experiment_estimate"]
+        assert raw is not None
+        cells = rows[member.setting][1]
+        assert cells[-3] == percent(math.expm1(raw))
+        assert _reason_text("synthesis.transformation_range") not in cells[-1]
+
+    overflowing = result.model_copy(
+        update={
+            "studies": tuple(
+                study.model_copy(update={"omission_point": 1000.0}) for study in result.studies
+            )
+        }
+    )
+    rows = _body_rows(synthesis_table(overflowing).gt().as_raw_html())
+    for member in members:
+        cells = rows[member.setting][1]
+        assert cells[-3] == "\u2014"
+        assert _reason_text("synthesis.transformation_range") in cells[-1]
