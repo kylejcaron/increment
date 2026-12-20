@@ -247,6 +247,14 @@ outcome; switching a frame column from gross to net revenue can go undetected.
 Check the source columns, missing-value policies, filters and windows either way.
 See [what Increment checks and what you declare](reuse-experiment-history.md#what-increment-checks-and-what-you-declare) before pooling the estimates.
 
+`result.cautions` names the experiments whose assignment was not checked
+(`synthesis.assignment_not_checked`, with `experiment_ids`): a run without a
+declared allocation, or a [summary table](#combine-from-a-summary-table) row
+without planned counts. Their intervals are kept, but an imbalance between arms
+would go unnoticed. For a table row, register the planned counts or pass
+`combine(..., planned_split=...)`; for a saved run, declare the design's
+allocation and run it again.
+
 When the result has an interval, `result.cautions` also names each CUPED
 experiment whose covariate fills missing pre-period values (`missing="zero"` or
 `"impute"`), with `synthesis.covariate_fill_share_unmeasured`. The intervals
@@ -261,9 +269,13 @@ result does not record how many units each experiment filled.
 - If a registered experiment has no archived final result, use
   `Replication.missing(member, scale=roster.scale, reason="terminal_not_saved")`.
   The result retains that slot and withholds the combined estimate rather than
-  silently dropping it. A detected assignment imbalance also withholds the
-  combined estimate. An unchecked assignment can leave a descriptive point,
-  but does not establish that assignments were sound.
+  silently dropping it.
+- An experiment whose assignment check found an imbalance between arms
+  withholds the combined intervals; the point, spread, weights and
+  leave-one-out estimates stay, and `result.qualifications` names it with
+  reason `assignment_check_failed`. To combine without it, leave it out with
+  `combine(..., experiments=[...])` and say why in `inclusion_rule`, or, when
+  it has no run on record, `exclude` it.
 - A retained estimate based only on units with observed outcomes cannot stand
   for all assigned units. When the analyzed counts differ from the assigned
   counts, synthesis keeps that experiment in the roster but withholds the
@@ -275,13 +287,15 @@ result does not record how many units each experiment filled.
   [below](#which-estimate-each-experiment-contributes). A prior on an eligible
   readout does not replace the original sampling estimate.
 - Approximate intervals require 2–30 independent experiments, at least 200
-  planned and observed independent units in each arm, checks that did not
-  detect assignment imbalance, and the stated outcome assumptions. For an
-  exchangeable mean interval, the true effects across settings must be
-  approximately Normal on the scale you choose; without that declaration
-  the mean remains descriptive. The additive common-effect interval is
-  withheld after failing [qualification](../reference/validation-evidence.md#ev-replication-synthesis);
-  the additive common estimate is still available.
+  observed independent units in each arm, no assignment check that found an
+  imbalance, and the stated outcome assumptions. For an exchangeable mean
+  interval, the true effects across settings must be approximately Normal on
+  the scale you choose; without that declaration the mean remains descriptive.
+  The common-effect interval is withheld on both scales: on the difference
+  scale it failed [qualification](../reference/validation-evidence.md#ev-replication-synthesis),
+  and on the log-ratio scale it can undercover for skewed metrics with unequal
+  arms. The common estimate is still available; combine with
+  `model="exchangeable"` for an interval.
 - A program with more than 30 experiments gets intervals by combining at most
   30 chosen without looking at their results, such as the 30 most recent:
   pass their IDs to `combine(..., experiments=[...])` and say how you chose
@@ -291,12 +305,11 @@ result does not record how many units each experiment filled.
   weights and leave-one-out estimates, and gets the exchangeable mean and
   new-effect intervals on both scales, which were
   [qualified with CUPED estimates](../reference/validation-evidence.md#ev-replication-synthesis-cuped).
-  Its common-effect interval stays withheld on both scales:
+  Its common-effect interval is withheld on both scales, as for any set:
   `interval_reason` is `synthesis.interval_not_qualified` with reason
-  `estimated_se_not_qualified` on the difference scale and
-  `adjusted_estimate_not_qualified` on the log-ratio scale. Each CUPED
-  experiment must also have equal planned arms and no covariate imbalance
-  warning (`estimation.cuped.covariate_imbalance`); any covariate missing-value
+  `estimated_se_not_qualified`. Each CUPED experiment must also have equal
+  registered planned counts and no covariate imbalance warning
+  (`estimation.cuped.covariate_imbalance`); any covariate missing-value
   policy (`refuse`, `zero` or `impute`) qualifies.
   `result.qualifications` names each CUPED experiment that falls short, with
   reason `allocation_not_qualified` or `covariate_imbalance`, and the intervals
@@ -486,9 +499,9 @@ program. To register many experiments by ID at once, such as a registry's
 catalog of past experiments, pass a table with one row per experiment to
 `register_frame`; see
 [bring existing saved runs into an archive](reuse-experiment-history.md#bring-existing-saved-runs-into-an-archive).
-Include each plan's `planned_control` and `planned_treatment` counts: without
-them every combined interval is withheld, and each arm needs at least 200
-planned units.
+Include each plan's `planned_control` and `planned_treatment` counts: a
+summary-table row's assignment is checked against them, and a CUPED
+experiment's interval needs them equal.
 
 **Which path to use.** `combine` is the path for runs in a store, a
 [summary table](#combine-from-a-summary-table), or both. It builds the
@@ -514,9 +527,10 @@ required `independence_group` states it, and `combine` refuses two experiments
 that share one before reading any run. `replication_set` keeps every value of
 both, for building and inspecting a set.
 
-Choose `scale` before reading results. With `model="common"`,
-`scale="difference"` keeps the estimate but withholds its interval, with reason
-`interval_not_qualified` (`estimated_se_not_qualified`).
+Choose `scale` before reading results. With `model="common"`, either scale
+keeps the estimate but withholds its interval, with reason
+`interval_not_qualified` (`estimated_se_not_qualified`); combine with
+`model="exchangeable"` for an interval.
 
 To compare a result with another tool, these are the constructions, for k
 experiments. The common effect is the inverse-variance weighted mean with a
@@ -982,6 +996,17 @@ assert mixed.summary_rows.ignored_for_runs == ("checkout-north",)
 assert mixed.mean.lower is not None
 ```
 
+A catalog often lacks planned counts. Pass the planned ratio of control to
+treatment units instead: `combine(..., planned_split=(1, 9))` checks every row
+without registered planned counts against a 1:9 split, and a mapping such as
+`planned_split={"checkout-central": (1, 1), "checkout-east": (1, 9)}` gives one
+per experiment ID. Registered planned counts take precedence, and a run is
+checked against its own design. Without either, the row's assignment is not
+checked: the intervals are kept and `result.cautions` names the experiment
+(`synthesis.assignment_not_checked`). A mapping naming an experiment outside
+the program refuses `portfolio.archive.missing_entry`, and a count that is not
+positive refuses `model.field.range`, before any row is read.
+
 When `store=` is given, an experiment with a run on record uses the run, and
 its row is ignored. Without `store=`, every experiment uses its row, even one
 with a run on record. An experiment with neither a run used nor a row is
@@ -1055,20 +1080,17 @@ stays and `mean.interval_reason` or `prediction.interval_reason` is
 - `new_setting_not_an_independent_draw` (the new-setting range only): pass
   `new_setting_independent_draw=True` with `model="exchangeable"` only if a new
   setting is like a random draw from these.
-- `estimated_se_not_qualified`: a common effect on the `difference` scale has no
-  checked interval. Choose another model or scale only if it answers your
-  question, before reading results.
-- `adjusted_estimate_not_qualified`: the set includes a CUPED estimate; its
-  intervals are not yet qualified, as
-  [above](#read-the-reasons-before-drawing-a-conclusion).
+- `estimated_se_not_qualified`: a common effect has no checked interval on
+  either scale. Combine with `model="exchangeable"` for an interval, if a mean
+  across settings answers your question, before reading results.
 - `member_checks_not_met`: at least one experiment fails a check, and
   `result.qualifications` names each one with its own `reason`:
-    - `planned_arm_counts_missing`: register the planned counts. For many
-      experiments at once, import a table of `experiment_id`, `planned_control`
-      and `planned_treatment` with the other registration columns, using
-      `register_frame(table, replace=True)`.
-    - `planned_arm_below_200` or `observed_arm_below_200`: an arm has fewer than
-      200 units. Leave the experiment in: the combined point is still reported.
+    - `assignment_check_failed`: the experiment's assignment check found an
+      imbalance between arms. To combine without it, leave it out with
+      `experiments=` and say why in `inclusion_rule=`, or, when it has no run
+      on record, `exclude` it.
+    - `observed_arm_below_200`: an arm has fewer than 200 units. Leave the
+      experiment in: the combined point is still reported.
     - `observed_arm_counts_missing`: the run kept no units per arm; add a run
       that does.
     - `finite_variance_not_declared` or `positive_ratio_scale_not_declared`:
@@ -1077,11 +1099,14 @@ stays and `mean.interval_reason` or `prediction.interval_reason` is
       `add_program(..., replace=True)`, when it holds for the metric.
     - `covariate_imbalance`, `allocation_not_qualified` or
       `covariate_missing_not_qualified`: a CUPED experiment falls short, as
-      [above](#read-the-reasons-before-drawing-a-conclusion).
-    - An assignment check that did not run, such as
-      `not_checked_missing_declaration` for an experiment without planned
-      counts: register them as for `planned_arm_counts_missing`. A failed check
-      withholds the combined estimate itself.
+      [above](#read-the-reasons-before-drawing-a-conclusion). For
+      `allocation_not_qualified`, register equal planned counts; for many
+      experiments at once, import a table of `experiment_id`,
+      `planned_control` and `planned_treatment` with the other registration
+      columns, using `register_frame(table, replace=True)`.
+
+An assignment check that did not run withholds nothing; `result.cautions`
+names the experiment, as [above](#read-the-reasons-before-drawing-a-conclusion).
 
 The notes below a `synthesis_table` give the same reasons in words.
 
@@ -1123,16 +1148,18 @@ metrics or arms shows a wider one. The note "The combined intervals are
 approximate", or "Descriptive: no combined interval qualified", describes the
 combined rows only.
 
-A combined interval needs, from every experiment, planned and observed arms of
-at least 200 units each, `finite_variance=True`, `positive_ratio_scale=True` on
-the `log_ratio` scale, and an assignment check on its run that found no
-imbalance; a CUPED experiment also needs equal planned arms and no covariate
+A combined interval needs, from every experiment, observed arms of at least
+200 units each, `finite_variance=True`, `positive_ratio_scale=True` on the
+`log_ratio` scale, and no assignment check that found an imbalance; a CUPED
+experiment also needs equal registered planned counts and no covariate
 imbalance warning. When an experiment misses one of these and that is the
 reason the interval is withheld, the combined row's Note says so, and the notes
-below the table give one line per missed check, such as "Experiments planned
-with fewer than 200 units in an arm: north", naming the experiments that missed
-it. When a combined interval rests on a CUPED experiment that fills missing
-covariate values, a note below the table says so.
+below the table give one line per missed check, such as "Experiments with fewer
+than 200 units observed in an arm: north", naming the experiments that missed
+it; a failed assignment check adds how to combine without the experiment. A note
+also names the experiments whose assignment was not checked. When a combined
+interval rests on a CUPED experiment that fills missing covariate values, a note
+below the table says so.
 
 The notes below the table also report the spread between experiments, one
 statistic at a time, each followed by how to read it:

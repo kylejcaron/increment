@@ -305,9 +305,13 @@ without them; a pandas integer column with a missing value, which pandas holds a
 decimals, imports as whole numbers.
 
 Fill `planned_control` and `planned_treatment` with the number of units each
-experiment's plan assigned to each arm: a combined result shows an interval only
-when every experiment has both counts and each is at least 200. When any
-experiment lacks them, every interval is withheld.
+experiment's plan assigned to each arm when the catalog has them: a summary-table
+row's assignment is checked against them, and an experiment contributing a CUPED
+estimate needs them equal for a combined interval. A row without them is not
+checked unless
+[`combine(..., planned_split=...)`](replication-synthesis.md#combine-from-a-summary-table)
+gives the planned ratio: the combined result keeps its intervals and names the
+experiment in `result.cautions`.
 
 A `methods` column declares the estimate each experiment contributes to replication
 synthesis. Each cell holds one mapping of metric name to `Method`, as
@@ -357,7 +361,7 @@ experiment's run is used where it has one. See
 [combine from a summary table](replication-synthesis.md#combine-from-a-summary-table)
 for the columns and assumptions, and
 [why no interval?](replication-synthesis.md#why-no-interval) when the combined
-result has none, most often because the catalog lacked planned counts.
+result has none.
 
 Then add the runs, one call per run, because each run is checked and replayed on
 its own. Open each catalogued run and check its manifest hash against the one

@@ -231,16 +231,21 @@ def _moments(
 
 
 def summary_record(
-    member: Member, row: SummaryRow, scale: Literal["difference", "log_ratio"]
+    member: Member,
+    row: SummaryRow,
+    scale: Literal["difference", "log_ratio"],
+    planned_split: tuple[int, int] | None = None,
 ) -> Replication:
     """Compute a member's record from its row as a run of the same moments would.
 
-    The design allocates by the registered planned counts when both are set.
+    The design allocates by the registered planned counts when both are set, else by
+    ``planned_split`` (control, treatment); without either, assignment is not checked.
     """
-    planned = (member.planned_n_control, member.planned_n_treat)
+    registered = (member.planned_n_control, member.planned_n_treat)
+    planned = planned_split if None in registered else registered
     allocation = (
         None
-        if None in planned
+        if planned is None
         else dict(zip((member.control, member.treatment), planned, strict=True))
     )
     design = Randomized(

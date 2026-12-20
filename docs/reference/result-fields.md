@@ -1267,6 +1267,17 @@ When the combined estimate is present, `heterogeneity.reason` explains only a
 null `tau` and `tau2`, and a null `q` means Q was outside the representable
 numeric range.
 
+`result.qualifications` names each experiment that keeps the combined
+intervals null, with its `reason`, such as `assignment_check_failed` for an
+assignment check that found an imbalance; the combined estimate, weights and
+leave-one-out estimates stay. `result.cautions` names what an interval rests on
+without being checked, such as `synthesis.assignment_not_checked` with the
+`experiment_ids` whose assignment was not checked; it is derived from the
+records, so a result read back with `from_json` has the same cautions.
+`result.qualification_version` names the qualification the intervals follow:
+`replication_v3` for a set without a CUPED estimate, `replication_v2` for one
+with.
+
 ## Report a guardrail that cannot be checked
 
 This example samples assignment independently with probability 0.5, then

@@ -1882,25 +1882,32 @@ standard errors are estimated. The intervals have
 in named designs, not finite-sample coverage for arbitrary outcomes or a
 guarantee for a specific future market.
 
+The common-effect interval is withheld on both scales. On the mean-difference
+scale it missed its coverage gate. On the log-ratio scale, inverse-variance
+weights computed from estimated standard errors move with the estimates of a
+skewed metric with unequal arms, and the interval
+[covered 60%](reference/validation-evidence.md#ev-replication-synthesis) in
+such a design. The exchangeable mean interval does not weight by estimated
+standard errors.
+
 ### Combined intervals with CUPED estimates are measured in a narrow range
 
 A set that includes a CUPED estimate gets the exchangeable mean and new-effect
 intervals on both scales. Their
 [coverage was measured](reference/validation-evidence.md#ev-replication-synthesis-cuped)
 only with equal planned arms, and with each CUPED experiment's covariate fully
-observed or filled for 30% of its units. Unequal planned arms withhold the
-interval (`allocation_not_qualified`). A filled covariate (`missing="zero"` or
+observed or filled for 30% of its units. Unequal or unregistered planned counts
+withhold the interval (`allocation_not_qualified`). A filled covariate (`missing="zero"` or
 `"impute"`) gets the interval, but a saved result does not record how many
 units were filled, so the result carries `synthesis.covariate_fill_share_unmeasured`.
 With 80% of units filled, the exchangeable mean still covered 95.8% under
 zero fill and 95.6% under mean fill in a stress check, which does not extend the
 measured range.
 
-The common-effect interval stays withheld for these sets on both scales: on
-the mean-difference scale it was never qualified, and on the log-ratio scale it
-missed its coverage gate at 200 units per arm, 10 experiments and a covariate
-correlation of 0.9 in control and 0.45 in treatment. Its point estimate remains
-available.
+The common-effect interval is withheld for these sets on both scales, as for
+any set; on the log-ratio scale it also missed its coverage gate here at 200
+units per arm, 10 experiments and a covariate correlation of 0.9 in control and
+0.45 in treatment. Its point estimate remains available.
 
 ### Meta-analysis can be anticonservative at small K
 

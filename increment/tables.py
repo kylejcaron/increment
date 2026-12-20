@@ -2421,10 +2421,13 @@ def trend_table[V](
 
 
 _REASON_TEXT: dict[str, str] = {
-    "synthesis.assignment_integrity_failed": (
-        "An experiment failed its assignment check, so the experiments are not combined."
-    ),
     "synthesis.assignment_integrity_missing": "This experiment's run has no assignment check.",
+    "synthesis.assignment_not_checked": (
+        "Without an assignment check, an imbalance between arms would go unnoticed. For an "
+        "experiment from a summary table, register its planned counts or pass "
+        "planned_split= to combine; for a saved run, declare the design's allocation and "
+        "run it again."
+    ),
     "synthesis.incomplete_assigned_outcomes": (
         "An experiment is missing outcomes for some assigned units, "
         "so the experiments are not combined."
@@ -2473,34 +2476,21 @@ _QUALIFICATION_TEXT: dict[_ComponentQualification, str] = {
         "an interval needs."
     ),
     "estimated_se_not_qualified": (
-        "No interval: a common effect on the difference scale has no checked interval, "
-        "so only the estimate is shown."
-    ),
-    "adjusted_estimate_not_qualified": (
-        "No interval: this interval is not checked for a set that includes a CUPED estimate, "
-        "so only the estimate is shown."
+        "No interval: a common effect has no checked interval, so only the estimate is "
+        'shown. Combine with model="exchangeable" for an interval.'
     ),
 }
 # Each experiment check an interval needs, completing "Experiments ...: <names>.".
 _MEMBER_CHECK_TEXT: dict[str, str] = {
-    "synthesis.assignment_integrity_missing": "whose run has no assignment check",
-    "failed": "whose assignment check failed",
-    "not_checked_missing_declaration": (
-        "whose assignment was not checked because its assignment declaration is incomplete"
-    ),
-    "not_checked_missing_counts": (
-        "whose assignment was not checked because its assignment counts are missing"
-    ),
+    "assignment_check_failed": "whose assignment check failed",
     "unsupported_assignment": "whose assignment design has no assignment check",
     "not_applicable": "whose assignment check does not apply to the analyzed population",
-    "planned_arm_counts_missing": "without a planned size for each arm",
-    "planned_arm_below_200": "planned with fewer than 200 units in an arm",
     "observed_arm_counts_missing": "whose run has no unit count for each arm",
     "observed_arm_below_200": "with fewer than 200 units observed in an arm",
     "finite_variance_not_declared": "not declared with finite_variance=True",
     "positive_ratio_scale_not_declared": "not declared with positive_ratio_scale=True",
     "covariate_imbalance": "adjusted with CUPED whose covariate differs between arms",
-    "allocation_not_qualified": "adjusted with CUPED with unequal planned arms",
+    "allocation_not_qualified": "adjusted with CUPED without equal planned arms",
     "covariate_missing_not_qualified": (
         "adjusted with CUPED whose rule for a missing covariate has no checked interval"
     ),
@@ -2541,6 +2531,12 @@ _SPREAD_TEXT = {
         "effects do not differ, so it is not shown."
     ),
 }
+_FAILED_CHECK_ROUTE = (
+    "To combine without an experiment whose assignment check failed, leave it out with "
+    "experiments= and say why in inclusion_rule=, or, if it has no run on record, exclude "
+    "it with ExperimentArchive.exclude."
+)
+_NOT_CHECKED = "synthesis.assignment_not_checked"
 _NOT_QUALIFIED = "synthesis.interval_not_qualified"
 _NOTE_REASONS = (
     "reason",
@@ -2760,6 +2756,8 @@ def synthesis_table(
         source_notes.extend(
             f"Experiments {check}: {', '.join(names)}." for check, names in failed.items()
         )
+        if _MEMBER_CHECK_TEXT["assignment_check_failed"] in failed:
+            source_notes.append(_FAILED_CHECK_ROUTE)
     for field, text in _SUMMARY_ROW_TEXT:
         if ids := getattr(result.summary_rows, field):
             source_notes.append(f"{text}: {', '.join(by_id[eid] for eid in ids)}.")
@@ -2769,7 +2767,13 @@ def synthesis_table(
             "Expected for rows of other programs or metrics; otherwise check how experiment "
             "IDs and metric names are spelled."
         )
-    source_notes.extend(_reason_sentence(caution) for caution in result.cautions)
+    for caution in result.cautions:
+        sentence = _reason_sentence(caution)
+        if caution.code == _NOT_CHECKED:
+            unchecked = cast(Sequence[object], caution.context["experiment_ids"])
+            names = ", ".join(by_id[eid] for eid in unchecked)
+            sentence = f"Experiments whose assignment was not checked: {names}. {sentence}"
+        source_notes.append(sentence)
 
     table = _readout_coef_table_type(ct.CoefTable)(
         frame,

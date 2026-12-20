@@ -325,7 +325,7 @@ def test_rows_match_runs_of_the_same_unit_data(tmp_path, runs, variant, scale, a
     expected = from_runs.combine("checkout-v1", store=runs, scale=scale, **SETTING_EFFECTS)
     actual = from_rows.combine("checkout-v1", summaries=table, scale=scale, **SETTING_EFFECTS)
 
-    # Unequal planned arms withhold the combined interval on both paths.
+    # An arm below 200 units withholds the combined interval on both paths.
     assert (expected.mean.lower is not None) == (variant.n[0] == variant.n[1])
     assert _parity(expected, actual) == []
 
@@ -350,9 +350,97 @@ def test_units_lost_after_assignment_fail_the_assignment_check(tmp_path):
     reason = result.mean.interval_reason
     assert reason is not None
     assert (reason.code, reason.context["experiment_ids"]) == (
-        "synthesis.assignment_integrity_failed",
+        "synthesis.incomplete_assigned_outcomes",
         (ids[1],),
     )
+
+
+def _unplanned(tmp_path, ids, planned=()):
+    """An archive of ``ids`` registered without planned counts, except those in ``planned``."""
+    archive = _archive(tmp_path, experiments=())
+    for experiment_id in ids:
+        counts = (1000, 1000) if experiment_id in planned else (None, None)
+        _register(archive, experiment_id, planned_control=counts[0], planned_treatment=counts[1])
+    return archive
+
+
+def _split_rows(splits):
+    """A row per experiment of 1,000 control units and ``1,000 * ratio`` treatment units."""
+    return pl.DataFrame(
+        [
+            _mean_row(eid, n_control=1000, n_treatment=1000 * ratio, mean_treatment=10.4 + i / 10)
+            for i, (eid, ratio) in enumerate(splits.items())
+        ]
+    )
+
+
+@pytest.mark.integration
+def test_planned_split_checks_rows_without_planned_counts(tmp_path):
+    ids = ("e1", "e2", "e3")
+    archive = _unplanned(tmp_path, ids)
+    table = _split_rows(dict.fromkeys(ids, 9))
+
+    def combine(**split):
+        return archive.combine(
+            "checkout-v1", summaries=table, scale="difference", **SETTING_EFFECTS, **split
+        )
+
+    unchecked = combine()
+    assert [(c.code, c.context["experiment_ids"]) for c in unchecked.cautions] == [
+        ("synthesis.assignment_not_checked", ids)
+    ]
+    assert unchecked.mean.lower is not None and unchecked.prediction.lower is not None
+
+    checked = combine(planned_split=(1, 9))
+    assert checked.cautions == () and checked.qualifications == ()
+    assert checked.mean.lower is not None and checked.prediction.lower is not None
+    assert checked.mean.point == unchecked.mean.point
+
+    wrong = combine(planned_split=(1, 1))
+    assert wrong.mean.point == unchecked.mean.point
+    assert wrong.mean.lower is None and wrong.prediction.lower is None
+    assert [(q.context["reason"], q.context["experiment_id"]) for q in wrong.qualifications] == [
+        ("assignment_check_failed", eid) for eid in ids
+    ]
+
+
+@pytest.mark.integration
+def test_planned_split_by_experiment_and_registered_counts_check_a_mixed_catalog(tmp_path):
+    splits = {"even-1": 1, "even-2": 1, "skewed-1": 9, "skewed-2": 9}
+    archive = _unplanned(tmp_path, splits, planned=("even-1",))
+    result = archive.combine(
+        "checkout-v1",
+        summaries=_split_rows(splits),
+        scale="difference",
+        # Registered planned counts win over a split given for the same experiment.
+        planned_split={"even-1": (1, 9), "even-2": (1, 1), "skewed-1": (1, 9), "skewed-2": (1, 9)},
+        **SETTING_EFFECTS,
+    )
+    assert result.cautions == () and result.qualifications == ()
+    assert [r.integrity and r.integrity.status for r in result.records] == ["not_rejected"] * 4
+    assert result.mean.lower is not None and result.prediction.lower is not None
+
+
+@pytest.mark.parametrize(
+    ("planned_split", "code"),
+    [
+        pytest.param({"elsewhere": (1, 1)}, "portfolio.archive.missing_entry", id="unknown-id"),
+        pytest.param((0, 1), "model.field.range", id="zero"),
+        pytest.param({"e1": (1, -2)}, "model.field.range", id="negative"),
+    ],
+)
+def test_planned_split_refuses_before_any_row_is_read(tmp_path, planned_split, code):
+    archive = _unplanned(tmp_path, ("e1",))
+    unreadable = pl.DataFrame([_mean_row("e1", n_control=1)])
+    with pytest.raises(CodedError) as excinfo:
+        archive.combine(
+            "checkout-v1",
+            summaries=unreadable,
+            scale="difference",
+            planned_split=planned_split,
+            **SETTING_EFFECTS,
+        )
+    assert excinfo.value.code == code
 
 
 @pytest.mark.integration

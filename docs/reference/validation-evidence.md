@@ -241,8 +241,10 @@ These records compare the named estimator and assumptions, not every use of the 
 ### EV-REPLICATION-SYNTHESIS
 
 **Public workflow:** `increment.portfolio.ExperimentArchive.combine`, or
-`increment.synthesis.capture` and `synthesize`. The separate segment estimator
-above is unchanged.
+`increment.synthesis.capture` and `synthesize`. Results without a CUPED
+estimate carry `qualification_version="replication_v3"`: these classes without
+the log-ratio common-effect interval. The separate segment estimator above is
+unchanged.
 
 **Independent arithmetic checks:** R 4.4.2 and metafor 4.8.0 for the common
 mean and Paule–Mandel variance; base R for the equal-experiment mean interval
@@ -259,13 +261,22 @@ The minimum lower bounds over the estimated-SE designs were:
 | Input scale | Common mean | Exchangeable mean | New true effect |
 |---|---:|---:|---:|
 | Mean difference | 0.939408 (withheld) | 0.941252 | 0.986825 |
-| Log ratio of two means | 0.940251 | 0.941727 | 0.987052 |
+| Log ratio of two means | 0.940251 (withheld from `replication_v3`) | 0.941727 | 0.987052 |
 
 The two additive common-effect failures were at zero heterogeneity: 18,917 of
 20,000 covered with 200 units per arm, 30 experiments and one fourfold-more
 precise study; 18,922 with 1,000 per arm, 10 experiments and one tenfold-more
 precise study. The gate requires 18,929. Neither result was rerun or excluded.
 The shared-effect point estimate remains available.
+
+The log-ratio common-effect interval passed here with equal arms only, and is
+withheld from `replication_v3` on: inverse-variance weights computed from
+estimated standard errors move with the estimates when the metric is skewed
+and the arms are unequal. A probe with the production estimator, lognormal
+outcomes with coefficient of variation 3, arms of 500 and 4,500, 30
+experiments and no heterogeneity, covered 60% at nominal 95%; the exchangeable
+mean covered 94.6% in the same design. The probe is not a pre-registered
+campaign. The common point estimate remains available.
 
 **Scope and widths:** Known-variance Normal designs were also measured.
 Estimated-SE designs used additive Gaussian and positive lognormal outcomes,
@@ -299,7 +310,8 @@ and SciPy 1.18.1. Passing the gate is not exact coverage outside these designs.
 
 **Public workflow:** `increment.synthesis.synthesize` on sets that include a
 CUPED estimate, declared with `Member(..., method=...)`. Results carry
-`qualification_version="replication_v2"`.
+`qualification_version="replication_v2"`. A CUPED experiment's interval needs
+equal registered planned counts, the only allocation measured.
 
 **First stage:** The batched CUPED estimate, standard error and covariate
 balance test match native `run()` results and `covariate_balance` to relative

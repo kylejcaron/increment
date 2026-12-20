@@ -24,40 +24,29 @@ from tests.test_replication_evidence import _CUPED, _member, _roster, _terminal
 from tests.warning_codes import allow_warning_codes
 
 _IMBALANCE = "estimation.cuped.covariate_imbalance"
-# Interval classes v1 qualified, and those the adjusted campaign qualified for sets with a
-# CUPED estimate (calibration/reports/replication_synthesis_v2.json.xz): the log-ratio
-# common-effect interval missed its gate there, in two cells at 200 units per arm.
-_V1_CLASSES = (
+# Interval classes with a checked interval, with or without a CUPED estimate
+# (calibration/reports/replication_synthesis_v2.json.xz). Common-effect intervals are
+# withheld on both scales: on the log-ratio scale, inverse-variance weights from estimated
+# SEs correlate with skewed estimates and undercover.
+_CLASSES = (
     ("difference", "exchangeable"),
     ("difference", "prediction"),
-    ("log_ratio", "common"),
     ("log_ratio", "exchangeable"),
     ("log_ratio", "prediction"),
 )
-_V2_CLASSES = frozenset(
-    {
-        ("difference", "exchangeable"),
-        ("difference", "prediction"),
-        ("log_ratio", "exchangeable"),
-        ("log_ratio", "prediction"),
-    }
-)
-# Results saved by the build before sets with a CUPED estimate could carry intervals:
-# an unadjusted exchangeable set and the mixed set of ``_mixed_records``.
-_PRECHANGE_RESULTS = (
-    Path(__file__).parent / "fixtures" / "synthesis_replication_v1_355078f1_prechange.json"
-)
+# Saved results: an unadjusted exchangeable set and the mixed set of ``_mixed_records``.
+_SAVED_RESULTS = Path(__file__).parent / "fixtures" / "synthesis_results.json"
 
 
-def _prechange_result(kind: Literal["unadjusted", "cuped"]) -> str:
-    return json.loads(_PRECHANGE_RESULTS.read_text())[kind]
+def _saved_result(kind: Literal["unadjusted", "cuped"]) -> str:
+    return json.loads(_SAVED_RESULTS.read_text())[kind]
 
 
 def _revenue_record(
     experiment_id: str,
     *,
     method: Method | None = _CUPED,
-    planned: tuple[int, int] = (2000, 2000),
+    planned: tuple[int | None, int | None] = (2000, 2000),
     effect: float = 1.0,
     pre_shift: float = 0.0,
     scale: Literal["difference", "log_ratio"] = "difference",
@@ -156,6 +145,9 @@ def test_cuped_member_checks_report_one_reason_each():
         _revenue_record("checkout-b", planned=(3000, 1000)),
         _revenue_record("checkout-d", pre_shift=2.0, planned=(3000, 1000)),
         _revenue_record("checkout-e", method=None, planned=(3000, 1000)),
+        # Without planned counts the allocation is not known to be equal.
+        _revenue_record("checkout-f", planned=(None, None)),
+        _revenue_record("checkout-g", method=None, planned=(None, None)),
     )
     assert [advisory.code for advisory in records[0].advisories] == [_IMBALANCE]
     result = synthesize(_exchangeable(records), records)
@@ -168,6 +160,7 @@ def test_cuped_member_checks_report_one_reason_each():
             ("checkout-a", "covariate_imbalance"),
             ("checkout-b", "allocation_not_qualified"),
             ("checkout-d", "covariate_imbalance"),
+            ("checkout-f", "allocation_not_qualified"),
         )
     ]
     assert result.mean.interval_reason is not None
@@ -203,18 +196,16 @@ def test_cuped_set_gets_a_qualified_interval_under_v2():
         )
         mixed = (*cuped, _revenue_record("checkout-c", method=None, effect=-2.0, scale=scale))
         for records in (cuped, mixed):
-            for scale_class, component in _V1_CLASSES:
-                if scale_class != scale:
-                    continue
+            for component in ("common", "exchangeable", "prediction"):
                 result = synthesize(_class_set(records, scale, component), records)
                 assert result.qualification_version == "replication_v2"
                 interval = _interval(result, component)
-                if (scale, component) in _V2_CLASSES:
+                if (scale, component) in _CLASSES:
                     assert interval.lower is not None and interval.interval_reason is None
                 else:
                     assert interval.lower is None and interval.interval_reason is not None
                     reason = interval.interval_reason.context["reason"]
-                    assert reason == "adjusted_estimate_not_qualified"
+                    assert reason == "estimated_se_not_qualified"
 
     for policy in ("zero", "impute"):
         records = (
@@ -261,58 +252,26 @@ def test_filled_member_without_an_estimate_adds_nothing_to_the_share_caution():
     assert [c.context["experiment_ids"] for c in partial.cautions] == [("checkout-b",)]
 
 
-def test_saved_v1_result_with_a_cuped_interval_refuses():
+@pytest.mark.parametrize(
+    ("kind", "version"),
+    [("unadjusted", "replication_v3"), ("cuped", "replication_v2")],
+)
+def test_saved_result_keeps_its_bytes_and_refuses_another_version(kind, version):
     from increment.errors import WireFormatError
-    from increment.synthesis import SynthesisResult
-
-    payload = json.loads(_prechange_result("cuped"))
-    point = payload["mean"]["point"]
-    payload["mean"].update(
-        {
-            "lower": point - 1.0,
-            "upper": point + 1.0,
-            "display_lower": point - 1.0,
-            "display_upper": point + 1.0,
-            "interval_reason": None,
-        }
-    )
-    payload["guarantee"] = "approximate"
-    with pytest.raises(WireFormatError) as error:
-        SynthesisResult.from_json(json.dumps(payload))
-    assert error.value.code == "synthesis.invalid_wire"
-
-
-def test_saved_v1_cuped_result_without_intervals_still_reads():
-    from increment.synthesis import SynthesisResult
-
-    saved = _prechange_result("cuped")
-    result = SynthesisResult.from_json(saved)
-    assert result.qualification_version == "replication_v1"
-    assert result.mean.lower is None and result.mean.interval_reason is not None
-    assert result.mean.interval_reason.context["reason"] == "adjusted_estimate_not_qualified"
-    assert result.to_json() == saved
-
-
-def test_v2_result_without_a_cuped_record_refuses_on_reading():
-    from increment.errors import WireFormatError
-    from increment.synthesis import SynthesisResult
-
-    payload = json.loads(_prechange_result("unadjusted"))
-    payload["qualification_version"] = "replication_v2"
-    with pytest.raises(WireFormatError) as error:
-        SynthesisResult.from_json(json.dumps(payload))
-    assert error.value.code == "synthesis.invalid_wire"
-
-
-def test_unadjusted_set_keeps_its_v1_bytes():
     from increment.synthesis import SynthesisResult, synthesize
 
-    saved = _prechange_result("unadjusted")
+    saved = _saved_result(kind)
     reopened = SynthesisResult.from_json(saved)
     result = synthesize(reopened.roster, reopened.records)
-    assert result.qualification_version == "replication_v1"
+    assert result.qualification_version == version
     assert result.mean.lower is not None
     assert result.to_json() == saved
+    for other in {"replication_v1", "replication_v2", "replication_v3"} - {version}:
+        payload = json.loads(saved)
+        payload["qualification_version"] = other
+        with pytest.raises(WireFormatError) as error:
+            SynthesisResult.from_json(json.dumps(payload))
+        assert error.value.code == "synthesis.invalid_wire"
 
 
 def test_three_native_runs_keep_losses_and_omission_points_on_replay():
@@ -335,9 +294,7 @@ def test_three_native_runs_keep_losses_and_omission_points_on_replay():
     assert synthesize(roster, replay) == result == SynthesisResult.from_json(result.to_json())
 
 
-@pytest.mark.parametrize(
-    "blocker", ["incomplete-population", "failed-assignment", "missing-record"]
-)
+@pytest.mark.parametrize("blocker", ["incomplete-population", "missing-record"])
 def test_saved_descriptive_synthesis_refuses_point_from_blocked_roster(blocker):
     from increment.errors import WireFormatError
     from increment.synthesis import Replication, SynthesisResult, capture, synthesize
@@ -350,9 +307,6 @@ def test_saved_descriptive_synthesis_refuses_point_from_blocked_roster(blocker):
     payload = json.loads(result.to_json())
     if blocker == "incomplete-population":
         payload["records"][1]["n_treat"] = 2
-    elif blocker == "failed-assignment":
-        failed = capture(b, _terminal(b.experiment_id, n_control=198), scale="difference")
-        payload["records"][1] = json.loads(failed.to_json())
     else:
         missing = Replication.missing(b, scale="difference", reason="report.not_archived")
         payload["records"][1] = json.loads(missing.to_json())
@@ -397,23 +351,79 @@ def test_saved_blocked_synthesis_rejects_aggregate_numbers_on_the_display(sectio
     assert error.value.code == "synthesis.invalid_wire"
 
 
-def test_failed_assigned_integrity_blocks_aggregate_but_unchecked_does_not():
+def test_failed_assignment_check_withholds_only_the_intervals_and_names_the_experiment():
     from increment.synthesis import SynthesisResult, capture, synthesize
 
-    a, b = _member("checkout-a"), _member("checkout-b")
-    valid = capture(a, _terminal(a.experiment_id), scale="difference")
-    roster = _roster(a, b)
-    skewed = capture(b, _terminal(b.experiment_id, n_control=198), scale="difference")
-    failed = synthesize(roster, (valid, skewed))
-    assert failed.mean.point is None and failed.k_estimable == 2
-    assert failed.records[1].integrity is not None
-    assert failed.records[1].integrity.status == "failed"
-    assert SynthesisResult.from_json(failed.to_json()) == failed
-    unchecked = capture(b, _terminal(b.experiment_id, effect=2.0, check=False), scale="difference")
-    descriptive = synthesize(roster, (valid, unchecked))
-    assert descriptive.mean.point == pytest.approx(1.5)
-    assert descriptive.mean.lower is None
-    assert descriptive.qualifications[0].code == "integrity.allocation_scheme_missing"
+    roster, records = _difference_runs(_QUALIFIED, (200, 200, 200))
+    b = records[1].member
+    skewed = capture(b, _terminal(b.experiment_id, n_control=200, n_treat=300), scale="difference")
+    assert skewed.integrity is not None and skewed.integrity.status == "failed"
+    result = synthesize(roster, (records[0], skewed, records[2]))
+    assert result.mean.point is not None and result.heterogeneity.q is not None
+    assert result.prediction.center is not None
+    assert all(s.weight is not None and s.omission_point is not None for s in result.studies)
+    for interval in (result.mean, result.prediction):
+        assert interval.lower is None and interval.interval_reason is not None
+        assert interval.interval_reason.context["reason"] == "member_checks_not_met"
+    assert [(q.context["reason"], q.context["experiment_id"]) for q in result.qualifications] == [
+        ("assignment_check_failed", "checkout-b")
+    ]
+    assert result.cautions == ()
+    assert SynthesisResult.from_json(result.to_json()) == result
+
+
+def _unchecked(record, status: str | None):
+    """``record`` as a saved result holds it with an assignment check that did not run."""
+    from increment.synthesis import Replication
+
+    payload = json.loads(record.to_json())
+    if status is None:
+        payload["integrity"] = None
+    else:
+        payload["integrity"] |= {"status": status, "code": "integrity.counts_missing"}
+        payload["integrity"]["observed"] = None
+    return Replication.from_json(json.dumps(payload))
+
+
+@pytest.mark.parametrize(
+    "unchecked",
+    ["not_checked_missing_declaration", "not_checked_missing_counts", "no_check"],
+)
+def test_unchecked_assignment_keeps_the_intervals_and_names_the_experiment(unchecked):
+    from increment.synthesis import SynthesisResult, capture, synthesize
+
+    roster, records = _difference_runs(_QUALIFIED, (200, 200, 200))
+    b = records[1].member
+    if unchecked == "not_checked_missing_declaration":
+        terminal = _terminal(b.experiment_id, n_control=200, n_treat=200, effect=0.0, check=False)
+        record = capture(b, terminal, scale="difference")
+    else:
+        status = None if unchecked == "no_check" else unchecked
+        record = _unchecked(records[1], status)
+    assert (record.integrity and record.integrity.status) == (
+        None if unchecked == "no_check" else unchecked
+    )
+    result = synthesize(roster, (records[0], record, records[2]))
+    assert result.qualifications == ()
+    assert result.mean.lower is not None and result.prediction.lower is not None
+    (caution,) = result.cautions
+    assert (caution.code, caution.context["experiment_ids"]) == (
+        "synthesis.assignment_not_checked",
+        ("checkout-b",),
+    )
+    assert SynthesisResult.from_json(result.to_json()).cautions == result.cautions
+
+
+def test_saved_record_with_an_unsupported_assignment_refuses():
+    from increment.errors import CapabilityError
+    from increment.synthesis import Replication
+
+    _, records = _difference_runs(_QUALIFIED, (200, 200, 200))
+    payload = json.loads(records[1].to_json())
+    payload["integrity"] |= {"status": "unsupported_assignment", "code": None}
+    with pytest.raises(CapabilityError) as error:
+        Replication.from_json(json.dumps(payload))
+    assert error.value.code == "synthesis.unsupported_evidence"
 
 
 def test_unrepresentable_fractional_display_keeps_valid_log_point():
@@ -473,7 +483,7 @@ def test_qualified_intervals_match_for_live_and_replayed_evidence():
     assert descriptive.prediction.interval_reason.code == "synthesis.interval_not_qualified"
 
 
-def test_common_additive_class_is_withheld_independently_of_log_ratio_class():
+def test_common_effect_interval_is_withheld_on_both_scales():
     from increment.synthesis import capture, synthesize
 
     a, b = _member("checkout-a"), _member("checkout-b")
@@ -490,13 +500,14 @@ def test_common_additive_class_is_withheld_independently_of_log_ratio_class():
         )
         for roster in (additive, log_scale)
     )
-    assert add.mean.point == pytest.approx(1.0) and add.mean.lower is None
-    assert add.mean.interval_reason is not None
-    assert add.mean.interval_reason.context["reason"] == "estimated_se_not_qualified"
+    assert add.mean.point == pytest.approx(1.0)
     assert ratio.mean.point == pytest.approx(0.09097177820572679)
-    assert ratio.mean.lower is not None and ratio.mean.interval_reason is None
-    assert ratio.prediction.interval_reason is not None
-    assert ratio.prediction.interval_reason.code == "synthesis.not_applicable"
+    for result in (add, ratio):
+        assert result.qualifications == ()
+        assert result.mean.lower is None and result.mean.interval_reason is not None
+        assert result.mean.interval_reason.context["reason"] == "estimated_se_not_qualified"
+        assert result.prediction.interval_reason is not None
+        assert result.prediction.interval_reason.code == "synthesis.not_applicable"
 
 
 @pytest.mark.integration
@@ -509,7 +520,10 @@ def test_31_replications_keep_points_but_exceed_the_interval_domain():
         for m in members
     )
     results = [
-        synthesize(_roster(*members[:k]).model_copy(update={"scale": "log_ratio"}), records[:k])
+        synthesize(
+            _roster(*members[:k]).model_copy(update={**_QUALIFIED, "scale": "log_ratio"}),
+            records[:k],
+        )
         for k in (30, 31)
     ]
     assert results[0].mean.lower is not None and results[1].mean.lower is None

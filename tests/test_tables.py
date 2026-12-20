@@ -4264,8 +4264,8 @@ _MULTIPLICITY_NOTE = (
 _DOTTED_CODE = re.compile(r"\b[a-z_]+\.[a-z_.]+\b")
 # Stable reason codes and interval qualifications a combined result can carry.
 _SYNTHESIS_REASONS = (
-    "synthesis.assignment_integrity_failed",
     "synthesis.assignment_integrity_missing",
+    "synthesis.assignment_not_checked",
     "synthesis.incomplete_assigned_outcomes",
     "synthesis.incomplete_roster",
     "synthesis.too_few",
@@ -4286,7 +4286,6 @@ _QUALIFICATIONS = (
     "new_setting_not_an_independent_draw",
     "member_checks_not_met",
     "estimated_se_not_qualified",
-    "adjusted_estimate_not_qualified",
 )
 _NOT_ESTIMATED = "Spread between experiments not estimated: "
 
@@ -4307,19 +4306,19 @@ def replication_runs():
 
 
 @pytest.fixture(scope="module")
-def planned_runs():
-    """Runs of 200 per arm; ``br-1`` (setting ``Brazil_*x*_``) was planned at 100 per arm."""
+def checked_runs():
+    """Runs of 200 per arm; ``br-1`` (setting ``Brazil_*x*_``) fails its assignment check."""
     from increment.synthesis import capture as capture_replication
     from tests.test_replication_evidence import _member, _terminal
 
-    brazil = _member("br-1").model_copy(
-        update={"setting": "Brazil_*x*_", "planned_n_control": 100, "planned_n_treat": 100}
-    )
+    brazil = _member("br-1").model_copy(update={"setting": "Brazil_*x*_"})
     members = (_member("checkout-a"), _member("checkout-b"), brazil)
     return tuple(
         capture_replication(
             member,
-            _terminal(member.experiment_id, n_control=200, n_treat=200),
+            _terminal(
+                member.experiment_id, n_control=200, n_treat=300 if member is brazil else 200
+            ),
             scale="difference",
         )
         for member in members
@@ -4639,9 +4638,9 @@ def test_two_experiment_table_does_not_call_the_experiments_uncombined(replicati
 
 
 @pytest.mark.integration
-def test_common_difference_table_shows_estimate_without_interval(planned_runs):
+def test_common_difference_table_shows_estimate_without_interval(checked_runs):
     pytest.importorskip("coeftable")
-    result = _synthesis(planned_runs[:2])
+    result = _synthesis(checked_runs[:2])
     reason = result.mean.interval_reason
     assert reason is not None and reason.context["reason"] == "estimated_se_not_qualified"
     assert result.mean.point == pytest.approx(1.0)
@@ -4654,16 +4653,22 @@ def test_common_difference_table_shows_estimate_without_interval(planned_runs):
 
 
 @pytest.mark.integration
-def test_member_check_notes_name_each_failed_check_and_its_experiments(planned_runs):
+def test_member_check_notes_name_each_failed_check_and_its_experiments(checked_runs):
     pytest.importorskip("coeftable")
     from increment.synthesis import capture as capture_replication
     from tests.test_replication_evidence import _member, _terminal
 
     undeclared = _member("checkout-u").model_copy(update={"finite_variance": None})
+    unchecked = _member("checkout-n")
     records = (
-        *planned_runs[1:],
+        *checked_runs[1:],
         capture_replication(
             undeclared, _terminal("checkout-u", n_control=200, n_treat=200), scale="difference"
+        ),
+        capture_replication(
+            unchecked,
+            _terminal("checkout-n", n_control=200, n_treat=200, check=False),
+            scale="difference",
         ),
     )
     result = _synthesis(records)
@@ -4676,46 +4681,17 @@ def test_member_check_notes_name_each_failed_check_and_its_experiments(planned_r
     )
     assert "Brazil_*x*_" in rows
     notes = _source_notes(html)
-    (planned,) = [note for note in notes if "Brazil" in note]
+    # One note per check, each naming exactly the experiments that miss it.
+    named = sorted(
+        tuple(name for name in ("Brazil", "checkout-u", "checkout-n") if name in note)
+        for note in notes
+        if any(name in note for name in ("Brazil", "checkout-u", "checkout-n"))
+    )
+    assert named == [("Brazil",), ("checkout-n",), ("checkout-u",)]
     (variance,) = [note for note in notes if "checkout-u" in note]
-    assert "200" in planned and "checkout-u" not in planned
-    assert "finite_variance=True" in variance and "Brazil" not in variance
+    assert "finite_variance=True" in variance
     assert not any("checkout-b" in note for note in notes)
     assert not [note for note in notes if _DOTTED_CODE.search(note) or "_not_" in note]
-    assert not any("planned_arm_below_200" in note for note in notes)
-
-
-def _summary_row(result, kind: str) -> dict[str, Any]:
-    (row,) = [
-        row for row in result.to_frame(backend="polars").to_dicts() if row["row_kind"] == kind
-    ]
-    return row
-
-
-@pytest.mark.integration
-def test_cuped_log_ratio_common_row_says_why_its_interval_is_withheld():
-    pytest.importorskip("coeftable")
-    import json
-
-    from increment.synthesis import synthesize
-    from tests.test_synthesis import _class_set, _revenue_record
-
-    records = (
-        _revenue_record("checkout-a", scale="log_ratio"),
-        _revenue_record("checkout-b", effect=0.0, scale="log_ratio"),
-    )
-    result = synthesize(_class_set(records, "log_ratio", "common"), records)
-    combined = _summary_row(result, "combined")
-    assert combined["estimate"] is not None and combined["lower"] is None
-    assert combined["interval_reason_code"] == "synthesis.interval_not_qualified"
-    context = json.loads(combined["interval_reason_context"])
-    assert context["reason"] == "adjusted_estimate_not_qualified"
-    html = synthesis_table(result).gt().as_raw_html()
-    note = _body_rows(html)["Combined"][1][-1]
-    assert note == _reason_text(
-        "synthesis.interval_not_qualified", "adjusted_estimate_not_qualified"
-    )
-    assert not _DOTTED_CODE.findall(" ".join(_Dom(html)._text))
 
 
 @pytest.mark.integration

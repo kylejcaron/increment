@@ -1969,6 +1969,7 @@ class ExperimentArchive:
         setting_effects: Literal["approximately_normal", "unspecified"] = "unspecified",
         setting_effects_rationale: str | None = None,
         new_setting_independent_draw: bool = False,
+        planned_split: tuple[int, int] | Mapping[str, tuple[int, int]] | None = None,
     ) -> SynthesisResult:
         """Combine a program's recorded runs, summary table rows, or both into one result.
 
@@ -2003,6 +2004,13 @@ class ExperimentArchive:
         computed from rows, those without assigned counts, the rows ignored for a run
         and how many rows matched no experiment; ``to_json`` leaves the notes out and
         ``from_json`` returns none.
+
+        ``planned_split`` is the planned (control, treatment) ratio of units, such as
+        ``(1, 9)``, that a row's assignment is checked against when its experiment has
+        no registered planned counts; a mapping gives one per experiment ID. Registered
+        planned counts take precedence, and a run is checked against its own design.
+        Without either, the row's assignment is not checked and ``result.cautions``
+        names the experiment.
         """
         method = "ExperimentArchive.combine"
         if store is None and summaries is None:
@@ -2023,6 +2031,7 @@ class ExperimentArchive:
             setting_effects_rationale=setting_effects_rationale,
             new_setting_independent_draw=new_setting_independent_draw,
         )
+        splits = self._planned_splits(program, planned_split, roster.members, method)
         admit_roster(roster)
         if summaries is None:
             assert store is not None
@@ -2077,7 +2086,8 @@ class ExperimentArchive:
                 assert store is not None  # a run is chosen only with a store
                 records.append(self._record(store, member, roster.scale, method=method))
             elif isinstance(source, SummaryRow):
-                records.append(summary_record(member, source, roster.scale))
+                split = splits.get(member.experiment_id)
+                records.append(summary_record(member, source, roster.scale, split))
             else:
                 records.append(source)
         result = synthesize(roster, records)
@@ -2196,6 +2206,57 @@ class ExperimentArchive:
             setting_effects_rationale=setting_effects_rationale,
             new_setting_independent_draw=new_setting_independent_draw,
         )
+
+    def _planned_splits(
+        self,
+        program: str,
+        planned_split: tuple[int, int] | Mapping[str, tuple[int, int]] | None,
+        members: Sequence[Member],
+        method: str,
+    ) -> dict[str, tuple[int, int]]:
+        """Each member's checked ``planned_split``; a mapping names only program experiments."""
+        if planned_split is None:
+            return {}
+        given: list[tuple[str, str, tuple[int, int]]]
+        if isinstance(planned_split, Mapping):
+            by_id = cast("Mapping[str, tuple[int, int]]", planned_split)
+            for experiment_id in by_id:
+                entry = self._entries.get(experiment_id)
+                if entry is None or entry.program != program:
+                    refuse(
+                        _MISSING,
+                        model=method,
+                        kind=f"experiment in program {program!r} named",
+                        name=experiment_id,
+                        action="register it in that program, or leave it out of planned_split=",
+                    )
+            given = [(eid, f"planned_split[{eid!r}]", split) for eid, split in by_id.items()]
+        else:
+            given = [(member.experiment_id, "planned_split", planned_split) for member in members]
+        splits: dict[str, tuple[int, int]] = {}
+        for experiment_id, field, split in given:
+            if not (
+                isinstance(split, tuple)
+                and len(split) == 2
+                and all(isinstance(n, int) and not isinstance(n, bool) for n in split)
+            ):
+                refuse(
+                    MODEL_FIELD_REFUSALS["model.field.type"],
+                    model=method,
+                    field=field,
+                    value=split,
+                    constraint="a (control, treatment) pair of whole numbers",
+                )
+            if min(split) <= 0:
+                refuse(
+                    MODEL_FIELD_REFUSALS["model.field.range"],
+                    model=method,
+                    field=field,
+                    value=split,
+                    constraint="a positive number of units in each arm",
+                )
+            splits[experiment_id] = split
+        return splits
 
     def _program_metric(self, program: str, metric: str | None, method: str) -> str:
         """``metric``, or the program's only metric when it is ``None``."""

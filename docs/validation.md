@@ -114,7 +114,7 @@ Independent replication synthesis separates a confidence interval for the
 mean from a prediction interval for a new true effect. The
 [replication evidence record](reference/validation-evidence.md#ev-replication-synthesis)
 shows which combinations of scale and interval passed simulated coverage
-checks, and why the additive common-effect interval is withheld. Sets that
+checks, and why the common-effect interval is withheld. Sets that
 include CUPED estimates have their own
 [record](reference/validation-evidence.md#ev-replication-synthesis-cuped).
 
