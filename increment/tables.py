@@ -2448,13 +2448,19 @@ _REASON_TEXT: dict[str, str] = {
         "is not recorded."
     ),
     "synthesis.assumptions_defaulted": (
-        "The set does not state these assumptions; the new-setting interval depends most on "
-        "the Normal shape of the effects between settings. To state your own, pass "
-        "setting_effects= and new_setting_independent_draw= to combine."
+        "The set does not state these assumptions. Both the combined-effect and "
+        "new-setting intervals rely on roughly Normal setting effects; the combined-effect "
+        "interval can cover well under 95% at small or moderate numbers of experiments "
+        "when a few settings account for most of the effect. In descriptive checks, "
+        "sparse-positive effects gave 73.4% at 10 experiments and 79.3% at 30; "
+        "symmetric sparse effects gave 90.3% for the new-setting interval at 1,000. "
+        "These are not general guarantees. To state your own, pass setting_effects= and "
+        "new_setting_independent_draw= to combine."
     ),
     "synthesis.study_count_beyond_measured": (
-        "The combined intervals are expected to keep their coverage for more experiments than "
-        "were checked, but coverage was not measured at this size."
+        "The evidence stops at 1,000 experiments, so coverage at this size is not measured. "
+        "The new-setting interval also relies on roughly Normal setting effects, and a "
+        "bias shared by experiments does not shrink as more experiments are added."
     ),
     RUN_NOT_ADDED: "No run has been added for this experiment yet.",
     SUMMARY_MISSING: "This experiment has no run and no row in the summary table.",

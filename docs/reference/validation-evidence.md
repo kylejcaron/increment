@@ -421,16 +421,31 @@ variation 3) positives. Every check passed. Minimum lower bounds:
 of Normal ones, the new-effect interval covered at least 96.7% and 96.9% over
 every family and study count. The log-ratio common-effect interval, at
 lognormal coefficient of variation 3, 500 and 4,500 units and 30 experiments
-with no heterogeneity, covered 60.0% of the true effect; the log-ratio
-exchangeable mean covered 96.4% in the same design, supporting its withdrawal
-[above](#ev-replication-synthesis).
+with no heterogeneity, covered 60.0% of the true effect while the log-ratio
+exchangeable mean covered 94.7% of that same true effect. Against the pool
+mean, the common and exchangeable intervals covered 72.2% and 96.4%,
+supporting the common-effect withdrawal [above](#ev-replication-synthesis).
 
-**Past 1,000 experiments:** an argument, not a measurement. The difference
-estimates are unbiased and the setting effects have mean zero, so the mean
-interval's error is the `t` interval's error for a mean of K independent
-draws, which shrinks as K grows. The new-effect interval's coverage at large K
-rests on Normal setting effects, which the caution for unstated assumptions
-names.
+**Descriptive setting-effect addendum** (not a gate and not a general
+guarantee): both the exchangeable mean and new-effect intervals rely on
+roughly Normal setting effects. The mean can cover well under 95% at small or
+moderate K when a few settings account for most of the effect: with
+sparse-positive setting effects at tau 3 times the median standard error, the
+exchangeable mean covered 73.4% at K=10 and 79.3% at K=30 in the Normal
+outcome family. At K=1000 and tau 10 times the median standard error, the
+new-effect interval covered 90.3% under symmetric sparse setting effects
+(89.5% to 90.4% across outcome families); large-K new-effect coverage depends
+on the setting-effect tail shape. In the same Normal family, it covered 96.9%
+under skewed lognormal and 97.1% under Student t (3 df) effects, and the
+exchangeable mean covered 94.3% under sparse-positive effects. For skewed
+lognormal setting effects at tau 3, the exchangeable mean covered 88.4% at
+K=10 and 90.4% at K=30.
+
+**Past 1,000 experiments:** an argument, not a measurement. The evidence stops
+at K=1000. The difference estimates are unbiased and the setting effects have
+mean zero, so the mean interval's sampling error shrinks as K grows, but a
+bias shared by experiments would not shrink with K. The new-effect interval's
+coverage at large K also relies on Normal setting effects.
 
 **Protocol and artifact:** `helper:calibration/protocols/replication_synthesis_large_k.md`
 (committed at `b8b8759c3` before any outcome was generated);
@@ -444,7 +459,20 @@ compared, not any coverage count. Run once in 489 seconds. Run
 `uv run python -m calibration.replication_synthesis_large_k --output <path>` to
 regenerate it. Environment: Python 3.15.2, NumPy 2.5.4 and SciPy 1.18.1.
 Passing the gate is not exact coverage outside these designs: other outcome
-laws, arms below 200 units, or study selection that changes with K.
+laws, arms below 200 units, allocations more unequal than 1:9, or study
+selection that changes with K.
+
+**Addendum protocol and artifact:**
+`helper:calibration/protocols/replication_synthesis_large_k_addendum.md`
+(SHA-256 `7801d0be87b7f4673a2d36f4a2e244c713a4007a2567e13b3990880dba54d647`);
+`helper:calibration/reports/replication_synthesis_large_k_addendum.json`
+(SHA-256 `fdb81bee0253fc22b98952db260fbf7768301251ff72c3edc5e1dda887e58c27`).
+The first descriptive run was withdrawn after its pool and replicate random
+streams were found to collide; these values are from the amended rerun.
+Seed `2026122005`; 576 descriptive cells: four outcome families, six study
+counts (2, 10, 30, 100, 300 and 1,000), three tau ratios (1, 3 and 10), four
+setting-effect laws and two intervals. Each cell has 20,000 replicates below
+K=1000 and 4,000 at K=1000.
 
 
 ### EV-QUANTILE-QBINOM

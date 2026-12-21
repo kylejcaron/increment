@@ -45,23 +45,48 @@ def _protocol_limits(checks: list[dict]) -> dict[_Class, tuple[int, str] | None]
 
 @pytest.mark.slow
 def test_study_count_limit_is_the_protocol_rule_applied_to_the_committed_report():
-    from increment.synthesis import _study_count_limit
+    from increment.synthesis import synthesize
     from tests.test_replication_evidence import _roster
-    from tests.test_synthesis import _revenue_record
+    from tests.test_synthesis import _clones, _revenue_record
 
     report = json.loads(gzip.decompress(_REPORT.read_bytes()))
     checks = report["checks"]
     assert len(checks) == report["primary_checks"]
     assert {check["reps"] for check in checks} == {20_000}
     limits = _protocol_limits(checks)
+    assert limits == {"exchangeable": (1000, "caution"), "prediction": (1000, "caution")}
 
-    unadjusted = (_revenue_record("a", method=None), _revenue_record("b", method=None))
-    cuped = (_revenue_record("c"), unadjusted[1])
-    for records, adjusted in ((unadjusted, False), (cuped, True)):
-        roster = _roster(*(record.member for record in records)).model_copy(
-            update={"model": "exchangeable"}
-        )
-        for name, expected in limits.items():
-            # A CUPED estimate keeps the range its own campaign measured.
-            want = (30, "refuse") if adjusted else expected
-            assert _study_count_limit(roster, records, name) == want, (name, adjusted)
+    records = _clones(_revenue_record("base", method=None), 1001)
+    roster = _roster(*(record.member for record in records)).model_copy(
+        update={"model": "exchangeable"}
+    )
+    result = synthesize(roster, records)
+    assert result.mean.lower is not None
+    assert result.prediction.lower is not None
+    assert result.cautions[-1].code == "synthesis.study_count_beyond_measured"
+    assert dict(result.cautions[-1].context) == {"k": 1001, "k_measured": 1000}
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("cuped", [False, True])
+@pytest.mark.parametrize("component", ["exchangeable", "prediction"])
+def test_log_ratio_study_count_limit_is_visible_for_each_class(cuped, component):
+    from increment.synthesis import synthesize
+    from tests.test_replication_evidence import _roster
+    from tests.test_synthesis import _clones, _revenue_record
+
+    base = (
+        _revenue_record("base", scale="log_ratio")
+        if cuped
+        else _revenue_record("base", method=None, scale="log_ratio")
+    )
+    records = _clones(base, 31)
+    roster = _roster(*(record.member for record in records)).model_copy(
+        update={"model": "exchangeable", "scale": "log_ratio"}
+    )
+    result = synthesize(roster, records)
+    interval = result.mean if component == "exchangeable" else result.prediction
+    assert interval.interval_reason is not None
+    assert interval.interval_reason.context["reason"] == "study_count_outside_qualified_range"
+    assert interval.interval_reason.context["k"] == 31
+    assert interval.interval_reason.context["k_measured"] == 30

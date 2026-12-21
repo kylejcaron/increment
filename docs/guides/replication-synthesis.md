@@ -144,8 +144,17 @@ exchangeable set assumes. Left out, the set still gets both intervals,
 assuming the true effects vary between settings roughly like a Normal
 distribution and a new setting is like a random draw from these, and
 `result.cautions` names each assumption an interval relies on
-(`synthesis.assumptions_defaulted`, with `assumptions`). The new-setting
-interval depends most on the Normal shape. Pass
+(`synthesis.assumptions_defaulted`, with `assumptions`). Both the
+combined-effect and new-setting intervals rely on roughly Normal setting
+effects. The combined-effect interval can cover well under 95% at small or
+moderate numbers of experiments when a few settings account for most of the
+effect. In a descriptive check, not a general guarantee, sparse-positive
+effects gave 73.4% coverage at 10 experiments and 79.3% at 30; symmetric
+sparse effects gave 90.3% coverage for the new-setting interval at 1,000
+([evidence](../reference/validation-evidence.md#ev-replication-synthesis-large-k)).
+A learned prior is separate: it needs an explicit
+`new_setting_independent_draw=True` and checks its new-setting prediction on
+holdout experiments; it does not use the combined-effect interval. Pass
 `setting_effects="unspecified"` or `new_setting_independent_draw=False` when
 an assumption does not hold; that withholds the intervals that need it.
 
@@ -311,7 +320,10 @@ result does not record how many units each experiment filled.
   number of experiments: its intervals were
   [checked up to 1,000](../reference/validation-evidence.md#ev-replication-synthesis-large-k),
   and a larger set keeps them with the caution
-  `synthesis.study_count_beyond_measured` (`k`, `k_measured`). On the
+  `synthesis.study_count_beyond_measured` (`k`, `k_measured`). That evidence
+  stops at 1,000 experiments. The new-setting interval still relies on roughly
+  Normal setting effects, and a bias shared by experiments does not shrink as
+  more experiments are added. On the
   log-ratio scale, or with a CUPED estimate, intervals are checked up to 30
   experiments; with more, combine at most 30 chosen without looking at their
   results, such as the 30 most recent: pass their IDs to

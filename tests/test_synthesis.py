@@ -385,6 +385,50 @@ def _unchecked(record, status: str | None):
     return Replication.from_json(json.dumps(payload))
 
 
+def test_frame_includes_every_result_caution_only_on_summary_rows(large_sets):
+    from increment.synthesis import synthesize
+
+    records = list(large_sets["difference"])
+    records[0] = _unchecked(records[0], None)
+    roster = _roster(*(record.member for record in records)).model_copy(
+        update={"model": "exchangeable"}
+    )
+    result = synthesize(roster, records)
+
+    rows = _polars(result).to_dicts()
+    assert [row["cautions"] for row in rows[:-2]] == [None] * len(records)
+    expected = ";".join(caution.code for caution in result.cautions)
+    assert [row["cautions"] for row in rows[-2:]] == [expected, expected]
+    assert {
+        "synthesis.assignment_not_checked",
+        "synthesis.assumptions_defaulted",
+        "synthesis.study_count_beyond_measured",
+    } <= set(expected.split(";"))
+
+
+def test_interval_applicability_is_reported_before_the_study_count_limit():
+    from increment.synthesis import synthesize
+
+    records = _clones(_revenue_record("base", method=None, scale="log_ratio"), 31)
+    members = tuple(record.member for record in records)
+    common = synthesize(_roster(*members).model_copy(update={"scale": "log_ratio"}), records)
+    assert common.mean.interval_reason is not None
+    assert common.mean.interval_reason.context["reason"] == "estimated_se_not_qualified"
+    assert common.prediction.interval_reason is not None
+    assert common.prediction.interval_reason.code == "synthesis.not_applicable"
+
+    no_new_setting = _roster(*members).model_copy(
+        update={
+            "model": "exchangeable",
+            "scale": "log_ratio",
+            "new_setting_independent_draw": False,
+        }
+    )
+    prediction = synthesize(no_new_setting, records).prediction
+    assert prediction.interval_reason is not None
+    assert prediction.interval_reason.context["reason"] == "new_setting_not_an_independent_draw"
+
+
 @pytest.mark.parametrize(
     "unchecked",
     ["not_checked_missing_declaration", "not_checked_missing_counts", "no_check"],
@@ -1093,6 +1137,7 @@ _COLUMN_TYPES = {
     "reference": _STRING,
     "reference_df": _FLOAT,
     "summary_row": _STRING,
+    "cautions": _STRING,
 }
 
 

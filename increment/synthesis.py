@@ -127,6 +127,7 @@ _FRAME_COLUMNS = (
     "reference",
     "reference_df",
     "summary_row",
+    "cautions",
 )
 _FLOAT_COLUMNS = frozenset(
     {
@@ -329,14 +330,19 @@ class SynthesisResult(_WireRecord):
         exchangeable set. An experiment's ``lower`` and ``upper`` are its own 95%
         interval on the set's scale, not adjusted for multiple comparisons. Each
         ``*_reason_code`` and ``*_reason_context`` pair explains its own null value.
-        ``summary_row`` shows ``summary_rows`` per experiment.
+        ``summary_row`` shows ``summary_rows`` per experiment. ``cautions`` joins the
+        result's caution codes with semicolons on summary rows.
         """
         rows = [
             _experiment_row(self.roster, record, study, self.alpha)
-            | {"summary_row": self._summary_rows._frame_value(record.member.experiment_id)}
+            | {
+                "summary_row": self._summary_rows._frame_value(record.member.experiment_id),
+                "cautions": None,
+            }
             for record, study in zip(self.records, self.studies, strict=True)
         ]
         mean, prediction = self.mean, self.prediction
+        cautions = ";".join(caution.code for caution in self.cautions) or None
         rows.append(
             _summary_row(
                 "combined",
@@ -345,6 +351,7 @@ class SynthesisResult(_WireRecord):
                 (mean.display_point, mean.display_lower, mean.display_upper),
                 (mean.interval_reason, mean.display_reason, mean.display_interval_reason),
             )
+            | {"cautions": cautions}
         )
         if self.roster.model == "exchangeable":
             display, display_reason = (
@@ -364,6 +371,7 @@ class SynthesisResult(_WireRecord):
                         prediction.display_interval_reason,
                     ),
                 )
+                | {"cautions": cautions}
             )
         return _native_frame(rows, default_frame_backend(backend))
 
@@ -625,6 +633,14 @@ def _qualification_reason(
     component: _Component,
 ) -> EvidenceReason | None:
     # Fewer than two experiments never reaches here: the aggregate itself is withheld.
+    reason: _ComponentQualification
+    # An unstated declaration (None) is assumed and named in ``cautions``.
+    if roster.model == "exchangeable" and roster.setting_effects == "unspecified":
+        return _reason("interval_not_qualified", reason="setting_effect_distribution_unspecified")
+    if component == "prediction" and (
+        roster.model != "exchangeable" or roster.new_setting_independent_draw is False
+    ):
+        return _reason("interval_not_qualified", reason="new_setting_not_an_independent_draw")
     k = len(roster.members)
     k_measured, past = _study_count_limit(roster, records, component)
     if past == "refuse" and k > k_measured and (roster.scale, component) in _QUALIFIED_INTERVALS:
@@ -634,15 +650,7 @@ def _qualification_reason(
             k=k,
             k_measured=k_measured,
         )
-    reason: _ComponentQualification
-    # An unstated declaration (None) is assumed and named in ``cautions``.
-    if roster.model == "exchangeable" and roster.setting_effects == "unspecified":
-        reason = "setting_effect_distribution_unspecified"
-    elif component == "prediction" and (
-        roster.model != "exchangeable" or roster.new_setting_independent_draw is False
-    ):
-        reason = "new_setting_not_an_independent_draw"
-    elif qualifications:
+    if qualifications:
         reason = "member_checks_not_met"
     elif (roster.scale, component) not in _QUALIFIED_INTERVALS:
         reason = "estimated_se_not_qualified"

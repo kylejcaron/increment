@@ -1893,20 +1893,22 @@ standard errors.
 An exchangeable set that does not state `setting_effects` or
 `new_setting_independent_draw` is assumed to have roughly Normal setting
 effects and a new setting like a random draw from these, and its result
-carries `synthesis.assumptions_defaulted`. The new-setting interval depends
-most on that shape.
+carries `synthesis.assumptions_defaulted`. Both the exchangeable mean and
+new-setting intervals rely on that shape; the mean can cover well under 95% at
+small or moderate numbers of experiments when a few settings account for most
+of the effect.
 
 On the difference scale without a CUPED estimate, the exchangeable mean and
 new-effect intervals were
 [measured](reference/validation-evidence.md#ev-replication-synthesis-large-k)
 up to 1,000 experiments. Larger sets keep them, with
 `synthesis.study_count_beyond_measured`, on an argument rather than a
-measurement: the mean interval's error shrinks as experiments are added, while
-the new-effect interval at many experiments rests on Normal setting effects.
-With skewed or heavy-tailed setting effects in that campaign it still covered
-at least 96.7%, which does not extend the measured range. On the log-ratio
-scale, and for sets with a CUPED estimate, intervals were measured only up to
-30 experiments and are withheld past that.
+measurement: the mean interval's sampling error shrinks as experiments are
+added, but a bias shared by experiments does not, and the new-effect interval
+at many experiments still relies on Normal setting effects. A descriptive
+symmetric-sparse check covered 89.5% to 90.4% at 1,000 experiments. On the
+log-ratio scale, and for sets with a CUPED estimate, intervals were measured
+only up to 30 experiments and are withheld past that.
 
 ### Combined intervals with CUPED estimates are measured in a narrow range
 
