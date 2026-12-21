@@ -26,12 +26,13 @@ from numpy.random import PCG64, Generator, SeedSequence
 from calibration.replication_synthesis_large_k import (
     FAMILIES,
     Pool,
+    _batches,
     _resample,
     candidate_bounds,
     difference_pool,
 )
 
-SEED = 2026122003
+SEED = 2026122005
 DRY_SEED = 2026122004
 K_GRID = (2, 10, 30, 100, 300, 1000)
 TAU_GRID = (1.0, 3.0, 10.0)
@@ -98,32 +99,40 @@ def _cell(
     collect: bool,
 ) -> Iterator[dict[str, Any]]:
     k_index = K_GRID.index(k)
-    rng = Generator(PCG64(SeedSequence([seed, family_index, k_index, law_index])))
-    base, se = _resample(rng, pool, reps, k)
-    theta = SETTING_LAWS[tuple(SETTING_LAWS)[law_index]](rng, (reps, k + 1))
-    for tau_ratio in TAU_GRID:
-        tau = tau_ratio * pool.median_se
-        bounds = candidate_bounds(base + tau * theta[:, :k], se)
-        targets = {
-            "exchangeable": pool.mean,
-            "prediction": pool.mean + tau * theta[:, k],
-        }
-        if collect:
-            for cls in CLASSES:
-                lower, upper = bounds[cls]
-                available = np.isfinite(lower) & np.isfinite(upper) & (upper > lower)
-                covered = available & (lower <= targets[cls]) & (targets[cls] <= upper)
-                count = int(np.count_nonzero(covered))
-                yield {
-                    "family": FAMILIES[family_index],
-                    "k": k,
-                    "tau_ratio": tau_ratio,
-                    "setting_law": tuple(SETTING_LAWS)[law_index],
-                    "class": cls,
-                    "replicates": reps,
-                    "covered": count,
-                    "coverage": count / reps,
-                }
+    rng = Generator(PCG64(SeedSequence([seed, 1, family_index, k_index, law_index])))
+    covered = {(tau, cls): 0 for tau in TAU_GRID for cls in CLASSES}
+    for rows in _batches(k, reps):
+        base, se = _resample(rng, pool, rows, k)
+        theta = SETTING_LAWS[tuple(SETTING_LAWS)[law_index]](rng, (rows, k + 1))
+        for tau_ratio in TAU_GRID:
+            tau = tau_ratio * pool.median_se
+            bounds = candidate_bounds(base + tau * theta[:, :k], se)
+            targets = {
+                "exchangeable": pool.mean,
+                "prediction": pool.mean + tau * theta[:, k],
+            }
+            if collect:
+                for cls in CLASSES:
+                    lower, upper = bounds[cls]
+                    available = np.isfinite(lower) & np.isfinite(upper) & (upper > lower)
+                    covered[(tau_ratio, cls)] += int(
+                        np.count_nonzero(
+                            available & (lower <= targets[cls]) & (targets[cls] <= upper)
+                        )
+                    )
+    if collect:
+        for tau_ratio, cls in covered:
+            count = covered[tau_ratio, cls]
+            yield {
+                "family": FAMILIES[family_index],
+                "k": k,
+                "tau_ratio": tau_ratio,
+                "setting_law": tuple(SETTING_LAWS)[law_index],
+                "class": cls,
+                "replicates": reps,
+                "covered": count,
+                "coverage": count / reps,
+            }
 
 
 def _measure_cells(

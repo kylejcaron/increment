@@ -1,6 +1,10 @@
 # Replication synthesis: descriptive setting-effect addendum
 
 This pre-registered addendum measures coverage under non-Normal setting effects.
+The first descriptive run was invalidated after finding a collision between its
+pool-generation and replicate RNG streams. This amendment separates those
+streams, adds bounded replicate batches, and uses a new full-run seed; the
+invalidated output is not evidence.
 It is descriptive only: no coverage result changes a study-count limit or any
 other acceptance rule. It uses the production-equivalent interval equations
 already checked by `replication_synthesis_large_k.py` and the same outcome
@@ -26,8 +30,10 @@ law.
 
 ## Design
 
-- Seed: `2026122003` for all measurement draws, using NumPy `PCG64` and
-  `SeedSequence` streams indexed by family, K, and setting-effect law.
+- Seed: `2026122005` for all measurement draws, using NumPy `PCG64` and
+  `SeedSequence` streams indexed by a stream tag, family, K, and setting-effect law.
+  Stream 0 generates pools; stream 1 resamples and draws setting effects. The tags
+  prevent reuse of the pool-generation stream.
 - Outcome families and unit-level study pool generation: exactly those of
   `replication_synthesis_large_k.py` (`normal`, `lognormal_cv1`,
   `lognormal_cv3`, and `zero_inflated_cv3`; 100,000 studies per family and the
