@@ -222,7 +222,7 @@ unit and projects the full run from them; it writes no coverage, width or bias.
 
 `calibration/reports/program_track_record.json.gz`, gzip JSON under 1 MB: every check
 (counts, lower bound, threshold, pass); measured cells (counts, coverage, widths, bias
-and SD of the plain average, share stopped early); pool summaries (bias, bias in median
+and SD of the plain average in Parts 1 and 2, share stopped early); pool summaries (bias, bias in median
 SEs, median and RMS SE, SD, single-experiment coverage, dropped experiments); the tails;
 the verdict (`passed`, failing checks, `small_group`, `cuped_unequal_limit`); core
 seconds per part and peak worker memory; and provenance (git commit, protocol SHA-256 and
