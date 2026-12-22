@@ -404,7 +404,12 @@ depends_on = [
 [[modules]]
 path = "increment.estimation.historical_effects"
 layer = "core"
-depends_on = ["increment.errors"]
+depends_on = ["increment.errors", "increment.estimation._tail_inversion"]
+
+[[modules]]
+path = "increment.estimation._tail_inversion"
+layer = "core"
+depends_on = []
 
 [[modules]]
 path = "increment.estimation._historical_student_t"
@@ -1153,6 +1158,11 @@ depends_on = ["increment.errors", "increment.estimation._tails"]
 path = "increment.estimation.replication"
 layer = "core"
 depends_on = ["increment.errors", "increment.estimation._tails"]
+
+[[modules]]
+path = "increment.estimation.program_effects"
+layer = "core"
+depends_on = ["increment.estimation._tail_inversion", "increment.estimation.replication"]
 
 [[modules]]
 path = "increment.estimation.replication_prediction"

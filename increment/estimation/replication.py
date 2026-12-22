@@ -57,6 +57,15 @@ class MeanFit:
 
 
 @dataclass(frozen=True, slots=True)
+class IncludedAverage:
+    estimate: float
+    se: float
+    df: float | None
+    lower: float
+    upper: float
+
+
+@dataclass(frozen=True, slots=True)
 class StudyInterval:
     lower: float | None
     upper: float | None
@@ -305,6 +314,27 @@ def fit_mean(y: Sequence[float], se: Sequence[float], *, model: _Model) -> MeanF
         heterogeneity_reason=heterogeneity_reason,
         weights=weights,
     )
+
+
+def average_of_included(
+    y: Sequence[float], se: Sequence[float], df: Sequence[float | None]
+) -> IncludedAverage:
+    """Equal-weight mean of the experiments with a 95% interval for their mean true effect.
+
+    No assumption is made about how effects vary. Student-t degrees of freedom are
+    Satterthwaite's ``(sum se^2)^2 / sum(se^4 / df)``; a Normal reference (``None``)
+    adds nothing to the denominator, and all-Normal experiments give a Normal interval.
+    """
+    _validate(y, se)
+    largest = max(se)
+    shares = [(error / largest) ** 2 for error in se]
+    spread = fsum(share * share / dof for share, dof in zip(shares, df, strict=True) if dof)
+    dof = fsum(shares) ** 2 / spread if spread else None
+    point = _average(y)
+    mean_se = hypot(*se) / len(se)
+    critical = _NORMAL_975 if dof is None else student_t_isf(0.025, dof)
+    lower, upper = wald_bounds(point, critical, mean_se, what="average of included experiments")
+    return IncludedAverage(point, mean_se, dof, lower, upper)
 
 
 def leave_one_out(

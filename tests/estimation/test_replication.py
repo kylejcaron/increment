@@ -168,3 +168,28 @@ def test_study_interval_alpha_outside_unit_interval_is_refused_not_nulled(alpha)
     with pytest.raises(InvalidRequestError) as error:
         study_interval(1.0, 0.5, reference="normal", reference_df=None, alpha=alpha)
     assert error.value.code == "synthesis.invalid_fit_input"
+
+
+def test_average_matches_metafor_equal_effects_unweighted():
+    from increment.estimation.replication import average_of_included
+
+    ten = [0.1, -0.2, 0.3, 0.0, -0.1, 0.2, -0.3, 0.1, 0.0, 10.0]
+    a = average_of_included(ten, [1.0] * 10, [None] * 10)
+    assert (a.estimate, a.se) == pytest.approx((1.01, 0.31622777), rel=1e-7)
+    assert (a.lower, a.upper) == pytest.approx((0.390205, 1.629795), abs=1e-6)
+    assert a.df is None
+
+
+def test_average_uses_satterthwaite_degrees_of_freedom():
+    from scipy.stats import t
+
+    from increment.estimation.replication import average_of_included
+
+    a = average_of_included([0.0, 1.0], [1.0, 2.0], [10.0, 20.0])
+    df = 25 / (1 / 10 + 16 / 20)
+    assert a.df == pytest.approx(df)
+    half = t.isf(0.025, df) * sqrt(5) / 2
+    assert (a.lower, a.upper) == pytest.approx((0.5 - half, 0.5 + half), rel=1e-9)
+    assert average_of_included([0.0, 1.0], [1.0, 2.0], [None, 20.0]).df == pytest.approx(
+        25 / (16 / 20)
+    )

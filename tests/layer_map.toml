@@ -24,6 +24,8 @@ core = [
   "increment.estimation.trial_relationship",
   "increment.estimation._historical_student_t",
   "increment.estimation.historical_effects",
+  "increment.estimation.program_effects",
+  "increment.estimation._tail_inversion",
   "increment.estimation.historical_validation",
   "increment.estimation._relative_conjugate",
   "increment.estimation._relative_posterior",

@@ -8,10 +8,10 @@ from math import ceil, exp, expm1, hypot, inf, isfinite, log, log1p, pi, sqrt, u
 
 import numpy as np
 from numpy.typing import NDArray
-from scipy.optimize import brentq
 from scipy.special import log_ndtr, logsumexp, roots_legendre
 
 from increment.errors import InvalidRequestError, RefusalSpec, refuse
+from increment.estimation._tail_inversion import invert_tail
 
 _Array = NDArray[np.float64]
 _LogWeight = Callable[[_Array, _Array, _Array], _Array]
@@ -244,21 +244,13 @@ def _invert_tail(
             reason="use a probability strictly between zero and one",
             tail_probability=tail_probability,
         )
-    level = log(tail_probability)
-
-    def difference(x: float) -> float:
-        return log_tail(x, level) - level
-
-    for _ in range(20):
-        at_lower, at_upper = difference(-width), difference(width)
-        if min(at_lower, at_upper) <= 0 <= max(at_lower, at_upper):
-            root = brentq(difference, -width, width, xtol=tolerance, maxiter=1200)
-            quantile = root * scale
-            if isfinite(quantile) and abs(difference(quantile / scale)) <= 8 * _RELATIVE_ERROR:
-                return quantile
-            break
-        width *= 2
-    raise ArithmeticError("Cannot resolve requested quantile in effect units")
+    return invert_tail(
+        log_tail,
+        tail_probability=tail_probability,
+        width=width,
+        scale=scale,
+        tolerance=tolerance,
+    )
 
 
 @dataclass(frozen=True, slots=True)
